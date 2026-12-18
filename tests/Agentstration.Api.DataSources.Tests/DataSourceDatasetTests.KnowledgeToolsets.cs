@@ -328,7 +328,7 @@ public sealed partial class DataSourceDatasetTests
     };
 
     private static async Task<RuntimeRun> RunKnowledgeAgentAsync(WebApplicationFactory<Program> factory, AgentResource agent,
-        string input, ResourceScopeRef executionScope)
+        string input, ResourceScopeRef executionScope, RuntimeRunState expectedState = RuntimeRunState.Succeeded)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct = timeout.Token;
@@ -344,7 +344,7 @@ public sealed partial class DataSourceDatasetTests
             await Task.Delay(35, ct);
             run = (await runtimeRuns.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
         }
-        Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
+        Assert.AreEqual(expectedState, run.Status.State, JsonSerializer.Serialize(run.Status));
         return run;
     }
 

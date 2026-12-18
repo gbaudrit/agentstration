@@ -2,13 +2,13 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Knowledge;
 
@@ -39,9 +39,9 @@ public sealed partial class KnowledgeAccessService(
     IResourceStore resources, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IAuthorizationService authorization, IKnowledgeSnapshotContentReader content,
     IKnowledgeAccessTokenProtector protector, TimeProvider clock, IKnowledgeAccessLifetime? lifetime = null, ISecurityAuditWriter? audit = null,
-    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null, KnowledgeAccessOptions? options = null)
+    KnowledgeToolMetadataService? metadata = null, IStorePublicationQuery? structured = null, KnowledgeAccessOptions? options = null)
 {
-    private readonly IDataSpacePublicationQuery? structuredDocuments = structured;
+    private readonly IStorePublicationQuery? structuredDocuments = structured;
     private readonly KnowledgeAccessOptions limits = options ?? new();
     public const string SessionKind = "KnowledgeReadSession";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

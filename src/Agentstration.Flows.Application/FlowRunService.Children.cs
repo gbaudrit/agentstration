@@ -214,6 +214,7 @@ public sealed partial class FlowRunService
         var now = timeProvider.GetUtcNow();
         var child = new FlowRun
         {
+            VerifiedOrigin = parent.VerifiedOrigin?.WithCurrentContext(LogicalContextKind.FlowRun, childRunId),
             WorkspaceId = parent.WorkspaceId,
             Id = childRunId,
             FlowId = targetId,

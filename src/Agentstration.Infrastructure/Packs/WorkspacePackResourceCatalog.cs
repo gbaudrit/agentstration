@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Agentstration.Agents;
 using Agentstration.Application.Work;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Infrastructure.Declarative;
@@ -13,6 +14,8 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Secrets;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
@@ -45,6 +48,18 @@ public sealed class WorkspacePackResourceCatalog(
             .Select(value => ParameterItem(value.Value)));
         resources.AddRange((await store.ListAsync<KnowledgeSourceResource>(ResourceNamespace.Default, KnowledgeResourceKinds.KnowledgeSource, 0, 1000, cancellationToken))
             .Select(value => KnowledgeSourceItem(value.Value)));
+        resources.AddRange((await store.ListAsync<KnowledgeResource>(ResourceNamespace.Default, KnowledgeKinds.Knowledge, 0, 1000, cancellationToken))
+            .Select(value => KnowledgeItem(value.Value)));
+        resources.AddRange((await store.ListAsync<StoreProfileDefinitionResource>(ResourceNamespace.Default, StoreProfileKinds.Definition, 0, 1000, cancellationToken))
+            .Select(value => StoreProfileItem(value.Value)));
+        resources.AddRange((await store.ListAsync<StorageResource>(ResourceNamespace.Default, StorageResourceKinds.Storage, 0, 1000, cancellationToken))
+            .Select(value => BindingItem(value.Value, value.Value.Definition.DisplayName, "Storage is selected at installation.")));
+        resources.AddRange((await store.ListAsync<ProjectionResource>(ResourceNamespace.Default, ProjectionKinds.Projection, 0, 1000, cancellationToken))
+            .Select(value => ProjectionItem(value.Value)));
+        resources.AddRange((await store.ListAsync<DataSourceResource>(ResourceNamespace.Default, DataSourceResourceKinds.DataSource, 0, 1000, cancellationToken))
+            .Select(value => BindingItem(value.Value, value.Value.Definition.DisplayName, "The Data Source is selected at installation.")));
+        resources.AddRange((await store.ListAsync<KnowledgeBindingResource>(ResourceNamespace.Default, KnowledgeKinds.Binding, 0, 1000, cancellationToken))
+            .Select(value => BindingItem(value.Value, value.Value.Name, "The Knowledge binding is selected at installation.")));
         resources.AddRange((await store.ListAsync<RuntimeProfileResource>(ResourceNamespace.Default, RuntimeProfileResourceKinds.RuntimeProfile, 0, 1000, cancellationToken))
             .Select(value => RuntimeProfileItem(value.Value)));
         resources.AddRange((await store.ListAsync<SecretResource>(ResourceNamespace.Default, SecretResourceKinds.Secret, 0, 1000, cancellationToken))
@@ -74,6 +89,13 @@ public sealed class WorkspacePackResourceCatalog(
             ModelResourceKinds.ModelProvider => await GetModelProviderAsync(resource, cancellationToken),
             ParameterResourceKinds.Parameter => await GetParameterAsync(resource, cancellationToken),
             KnowledgeResourceKinds.KnowledgeSource => await GetKnowledgeSourceAsync(resource, cancellationToken),
+            StoreProfileKinds.Definition when resource.BindingScope is not null =>
+                await GetBindingAsync<StoreProfileDefinitionResource>(resource, PackBindingTargetKind.StoreProfile, cancellationToken),
+            StoreProfileKinds.Definition => await GetStoreProfileAsync(resource, cancellationToken),
+            StorageResourceKinds.Storage => await GetBindingAsync<StorageResource>(resource, PackBindingTargetKind.Storage, cancellationToken),
+            ProjectionKinds.Projection => await GetProjectionAsync(resource, cancellationToken),
+            DataSourceResourceKinds.DataSource => await GetBindingAsync<DataSourceResource>(resource, PackBindingTargetKind.DataSource, cancellationToken),
+            KnowledgeKinds.Binding => await GetBindingAsync<KnowledgeBindingResource>(resource, PackBindingTargetKind.KnowledgeBinding, cancellationToken),
             RuntimeProfileResourceKinds.RuntimeProfile => await GetRuntimeProfileAsync(resource, cancellationToken),
             SecretResourceKinds.Secret => await GetBindingAsync<SecretResource>(resource, PackBindingTargetKind.Secret, cancellationToken),
             ExtensionKinds.ExtensionRegistration => await GetBindingAsync<ExtensionRegistrationResource>(resource, PackBindingTargetKind.ExtensionRegistration, cancellationToken),
@@ -83,7 +105,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     public async Task<JsonElement> ExportAsync(
         PackCompositionResourceKey resource,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken cancellationToken) => resource.Kind switch
         {
             AgentResourceKinds.Agent => await ExportAgentAsync(resource, bindings, cancellationToken),
@@ -93,6 +115,9 @@ public sealed class WorkspacePackResourceCatalog(
             ModelResourceKinds.ModelProvider => await ExportModelProviderAsync(resource, bindings, cancellationToken),
             ParameterResourceKinds.Parameter => await ExportParameterAsync(resource, cancellationToken),
             KnowledgeResourceKinds.KnowledgeSource => await ExportKnowledgeSourceAsync(resource, cancellationToken),
+            KnowledgeKinds.Knowledge => await ExportKnowledgeAsync(resource, cancellationToken),
+            StoreProfileKinds.Definition => await ExportStoreProfileAsync(resource, bindings, cancellationToken),
+            ProjectionKinds.Projection => await ExportProjectionAsync(resource, bindings, cancellationToken),
             RuntimeProfileResourceKinds.RuntimeProfile => await ExportRuntimeProfileAsync(resource, cancellationToken),
             _ => throw new InvalidOperationException($"Resource kind '{resource.Kind}' is not exportable by the Pack Composer.")
         };
@@ -108,6 +133,22 @@ public sealed class WorkspacePackResourceCatalog(
             BindingDependency(agent.Definition.RuntimeProfile, agent.Namespace, RuntimeProfileResourceKinds.RuntimeProfile, PackBindingTargetKind.RuntimeProfile, "runtimeProfile")
         };
         dependencies.AddRange(agent.Definition.Tools.Select(tool => UnsupportedDependency(tool, agent.Namespace, ToolResourceKinds.Tool, "tool")));
+        foreach (var requirement in agent.Definition.Knowledge.Where(item => item.Binding is not null))
+        {
+            var local = requirement.Binding!.Address;
+            dependencies.Add(BindingDependency(new(local.Name, local.ScopeRef, local.Namespace), local.Namespace,
+                KnowledgeKinds.Binding, PackBindingTargetKind.KnowledgeBinding, $"knowledge.{requirement.Key}") with
+            { Required = requirement.Required });
+        }
+        foreach (var requirement in agent.Definition.PrivateStores.Where(item => item.Target.Profile is not null))
+        {
+            var exact = requirement.Target.Profile!.Address;
+            var publication = (await store.GetExactAsync<StoreProfileVersionResource>(exact, token))?.Value;
+            if (publication is null) throw new InvalidOperationException("The private Store profile publication is unavailable.");
+            var local = publication.Definition;
+            dependencies.Add(BindingDependency(new(local.Name, local.ScopeRef, local.Namespace), local.Namespace,
+                StoreProfileKinds.Definition, PackBindingTargetKind.StoreProfile, $"privateStores.{requirement.Key}"));
+        }
         return new(AgentItem(agent) with { DependencyCount = dependencies.Count }, dependencies);
     }
 
@@ -203,7 +244,9 @@ public sealed class WorkspacePackResourceCatalog(
         PackBindingTargetKind targetKind,
         CancellationToken token) where T : Resource
     {
-        var stored = await store.GetAsync<T>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), token);
+        var stored = key.BindingScope is { } scope
+            ? await store.GetExactAsync<T>(new(scope, key.NamespaceValue, key.Kind, key.Name), token)
+            : await store.GetAsync<T>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), token);
         if (stored is null) return null;
         var displayName = stored.Value switch
         {
@@ -216,7 +259,7 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<JsonElement> ExportAgentAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var agent = (await store.GetAsync<AgentResource>(ResourceKey.Create(AgentResourceKinds.Agent, key.Name, key.NamespaceValue), token))?.Value
@@ -234,14 +277,89 @@ public sealed class WorkspacePackResourceCatalog(
         var definition = node["definition"]!.AsObject();
         var modelProfile = agent.Definition.ModelProfile.Resolve(agent.Namespace, ModelResourceKinds.ModelProfile);
         var runtimeProfile = agent.Definition.RuntimeProfile.Resolve(agent.Namespace, RuntimeProfileResourceKinds.RuntimeProfile);
-        definition["modelProfile"] = ReferenceNode(bindings, modelProfile);
-        definition["runtimeProfile"] = ReferenceNode(bindings, runtimeProfile);
+        definition["modelProfile"] = ReferenceNode(bindings, modelProfile, agent.Definition.ModelProfile.ScopeRef);
+        definition["runtimeProfile"] = ReferenceNode(bindings, runtimeProfile, agent.Definition.RuntimeProfile.ScopeRef);
+        definition.Remove("knowledge");
+        definition.Remove("privateStores");
+        if (agent.Definition.Knowledge.Count > 0) node["knowledgeRequirements"] = await ExportAgentKnowledgeAsync(agent, bindings, token);
+        if (agent.Definition.PrivateStores.Count > 0) node["privateStoreRequirements"] = await ExportPrivateStoresAsync(agent, bindings, token);
         return ToElement(node);
+    }
+
+    private async Task<JsonArray> ExportAgentKnowledgeAsync(AgentResource agent,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
+    {
+        var result = new JsonArray();
+        foreach (var use in agent.Definition.Knowledge)
+        {
+            var entry = new JsonObject
+            {
+                ["key"] = use.Key,
+                ["description"] = use.Description,
+                ["required"] = use.Required,
+                ["operations"] = new JsonArray(),
+                ["contextProviders"] = new JsonArray()
+            };
+            if (use.Binding is { } exact && use.Version is { } adopted)
+            {
+                var target = (await store.GetExactAsync<KnowledgeBindingResource>(exact.Address, ct))?.Value;
+                var version = (await store.GetExactAsync<KnowledgeVersionResource>(adopted.Address, ct))?.Value;
+                if (target is null || target.Uid != exact.Uid || version is null || version.Uid != adopted.Uid || version.Digest != adopted.Digest)
+                    throw new InvalidOperationException("The Agent's Knowledge selection has changed.");
+                entry["binding"] = BindingNode(bindings, exact.Address.Address, exact.Address.ScopeRef);
+                entry["version"] = version.Version;
+                var offer = target.ToolOfferPublications.SingleOrDefault(item => item.Digest == use.ToolOfferDigest);
+                entry["operations"] = JsonSerializer.SerializeToNode((use.Operations ?? []).Select(item =>
+                {
+                    var selected = offer?.Operations.SingleOrDefault(operation => operation.UnitUid == item.UnitUid && operation.Name == item.Name)
+                        ?? throw new InvalidOperationException("The selected Tool offer is missing.");
+                    return new AgentPackInformationBindings.SelectedOperation(selected.UnitKey, selected.Name,
+                        AgentPackInformationBindings.OperationContract(selected.Operation, selected.Contract));
+                }).ToArray(), JsonOptions);
+                entry["contextProviders"] = JsonSerializer.SerializeToNode((use.ContextProviders ?? []).Select(digest =>
+                {
+                    var provider = target.ContextProviderPublications.Single(item => item.Digest == digest);
+                    return new AgentPackInformationBindings.SelectedProvider(provider.Definition.Name,
+                        AgentPackInformationBindings.ProviderContract(version, provider));
+                }).ToArray(), JsonOptions);
+            }
+            else if (use.Required) throw new InvalidOperationException("The Agent's required Knowledge is unbound.");
+            result.Add(entry);
+        }
+        return result;
+    }
+
+    private async Task<JsonArray> ExportPrivateStoresAsync(AgentResource agent,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
+    {
+        var result = new JsonArray();
+        foreach (var use in agent.Definition.PrivateStores)
+        {
+            if (use.Target is { Profile: not null, Existing: null } && use.ExpectedModelDigest is null)
+            {
+                var exact = use.Target.Profile;
+                var publication = (await store.GetExactAsync<StoreProfileVersionResource>(exact.Address, ct))?.Value;
+                if (publication is null || publication.Uid != exact.Uid || publication.Digest != exact.Digest)
+                    throw new InvalidOperationException("The Agent's private Store profile publication has changed.");
+                var local = publication.Definition;
+                result.Add(new JsonObject
+                {
+                    ["key"] = use.Key,
+                    ["version"] = publication.Version,
+                    ["knowledgeKey"] = use.KnowledgeKey,
+                    ["profile"] = BindingNode(bindings, local.Address, local.ScopeRef),
+                    ["policy"] = JsonSerializer.SerializeToNode(use.Target.Policy, JsonOptions),
+                    ["operations"] = JsonSerializer.SerializeToNode(use.Operations, JsonOptions)
+                });
+            }
+            else throw new InvalidOperationException("The Agent's private Store requires an installation-specific target or model.");
+        }
+        return result;
     }
 
     private async Task<JsonElement> ExportFlowAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var flow = (await flows.GetAsync(workplaceContext.WorkspaceId, new(key.Name, key.NamespaceValue), token))?.Value
@@ -278,9 +396,148 @@ public sealed class WorkspacePackResourceCatalog(
         return ToElement(node);
     }
 
+    private async Task<JsonElement> ExportKnowledgeAsync(PackCompositionResourceKey key, CancellationToken ct)
+    {
+        var stored = await store.GetAsync<KnowledgeResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
+            ?? throw new KeyNotFoundException($"Knowledge '{key.Name}' was not found.");
+        var definition = stored.Value;
+        var versions = await PublicationsAsync<KnowledgeVersionResource>(definition.ScopeRef!.Value, KnowledgeKinds.Version,
+            item => item.KnowledgeUid == definition.Uid, ct);
+        var publication = versions.Where(item => item.DisplayName == definition.Definition.DisplayName
+            && item.Description == definition.Definition.Description && SameJson(item.Units.Select(unit => unit.Definition).ToArray(), definition.Definition.Units))
+            .MaxBy(item => item.PublishedAt);
+        if (publication is null && versions.Count > 0)
+            throw new InvalidOperationException("Publish the current Knowledge definition before exporting it.");
+        return JsonSerializer.SerializeToElement(new
+        {
+            apiVersion = ResourceApiVersions.CoreV1,
+            kind = KnowledgeKinds.Knowledge,
+            metadata = new ResourceMetadata { Name = definition.Name },
+            definition = definition.Definition,
+            publication = publication?.Version
+        }, JsonOptions);
+    }
+
+    private async Task<PackCompositionResourceSnapshot?> GetStoreProfileAsync(PackCompositionResourceKey key, CancellationToken ct)
+    {
+        var stored = await store.GetAsync<StoreProfileDefinitionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct);
+        if (stored is null) return null;
+        var profile = stored.Value;
+        var target = profile.Definition.Storage.Storage;
+        var binding = new PackCompositionDependency
+        {
+            Target = new(StorageResourceKinds.Storage, target.Name, target.Namespace) { BindingScope = target.ScopeRef },
+            Relationship = "storage",
+            Mode = PackCompositionDependencyMode.Binding,
+            BindingTargetKind = PackBindingTargetKind.Storage
+        };
+        return new(StoreProfileItem(profile) with { DependencyCount = 1 }, [binding]);
+    }
+
+    private async Task<PackCompositionResourceSnapshot?> GetProjectionAsync(PackCompositionResourceKey key, CancellationToken ct)
+    {
+        var stored = await store.GetAsync<ProjectionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct);
+        if (stored is null) return null;
+        var projection = stored.Value;
+        var dependencies = projection.Definition.DataSources.Select(source => BindingDependency(source.DataSource, projection.Namespace,
+            DataSourceResourceKinds.DataSource, PackBindingTargetKind.DataSource, $"dataSources.{source.Name}")).ToList();
+        if (projection.Definition.ProjectionFlow is { } flow)
+            dependencies.Add(IncludeDependency(flow.Name, flow.Namespace ?? projection.Namespace, FlowResourceKinds.Flow, "projectionFlow"));
+        dependencies.AddRange(projection.Definition.DataSources.Where(source => source.TransformationFlow is not null).Select(source =>
+            IncludeDependency(source.TransformationFlow!.Name, source.TransformationFlow.Namespace ?? projection.Namespace,
+                FlowResourceKinds.Flow, $"dataSources.{source.Name}.transformationFlow")));
+        return new(ProjectionItem(projection) with { DependencyCount = dependencies.Count }, dependencies);
+    }
+
+    private async Task<JsonElement> ExportProjectionAsync(PackCompositionResourceKey key,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
+    {
+        var stored = await store.GetAsync<ProjectionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
+            ?? throw new KeyNotFoundException($"Projection '{key.Name}' was not found.");
+        var definition = stored.Value.Definition;
+        if (!ProjectionPackResourceHandler.IsPortable(definition))
+            throw new InvalidOperationException("The selected Projection requires installation-specific output or acquisition targets.");
+        var envelope = new DeclarativeResourceEnvelope<ProjectionDefinition>
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ProjectionKinds.Projection,
+            Metadata = new() { Name = stored.Value.Name },
+            Definition = definition with
+            {
+                ProjectionFlow = Relative(definition.ProjectionFlow),
+                DataSources = definition.DataSources.Select(source => source with { TransformationFlow = Relative(source.TransformationFlow) }).ToArray()
+            }
+        };
+        var json = JsonSerializer.SerializeToNode(envelope, JsonOptions)!.AsObject();
+        var sources = json["definition"]!["dataSources"]!.AsArray();
+        for (var index = 0; index < sources.Count; index++)
+        {
+            var source = definition.DataSources[index].DataSource;
+            sources[index]!["dataSource"] = BindingNode(bindings,
+                source.Resolve(stored.Value.Namespace, DataSourceResourceKinds.DataSource), source.ScopeRef);
+        }
+        return ToElement(json);
+    }
+
+    private static KnowledgeFlowTarget? Relative(KnowledgeFlowTarget? target) =>
+        target is null ? null : target with { ScopeRef = null, Namespace = null };
+
+    private async Task<JsonElement> ExportStoreProfileAsync(PackCompositionResourceKey key,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
+    {
+        var stored = await store.GetAsync<StoreProfileDefinitionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
+            ?? throw new KeyNotFoundException($"Store profile '{key.Name}' was not found.");
+        var definition = stored.Value.Definition;
+        if (definition.ExpectedModel is not null)
+            throw new InvalidOperationException("The selected Store profile requires an installation-specific schema binding.");
+        var storage = definition.Storage.Storage;
+        var versions = await PublicationsAsync<StoreProfileVersionResource>(stored.Value.ScopeRef!.Value, StoreProfileKinds.Version,
+            item => item.DefinitionUid == stored.Value.Uid, ct);
+        var publication = versions.Where(item => item.Snapshot.Storage == definition.Storage && item.Snapshot.StoreType == definition.StoreType
+            && item.Snapshot.ExpectedModel is null && item.Snapshot.MinimumDeletionGuarantee == definition.MinimumDeletionGuarantee
+            && item.Snapshot.Implementation.Operations.SequenceEqual(definition.Operations) && JsonElement.DeepEquals(item.Snapshot.Options, definition.Options))
+            .MaxBy(item => item.PublishedAt);
+        if (publication is null && versions.Count > 0)
+            throw new InvalidOperationException("Publish the current Store profile before exporting it.");
+        return ToElement(new JsonObject
+        {
+            ["apiVersion"] = ResourceApiVersions.CoreV1,
+            ["kind"] = StoreProfileKinds.Definition,
+            ["publication"] = publication?.Version,
+            ["metadata"] = JsonSerializer.SerializeToNode(new ResourceMetadata { Name = stored.Value.Name }, JsonOptions),
+            ["definition"] = new JsonObject
+            {
+                ["displayName"] = definition.DisplayName,
+                ["description"] = definition.Description,
+                ["enabled"] = definition.Enabled,
+                ["storage"] = BindingNode(bindings, storage.Address, storage.ScopeRef),
+                ["storeType"] = JsonSerializer.SerializeToNode(definition.StoreType, JsonOptions),
+                ["options"] = JsonNode.Parse(definition.Options.GetRawText()),
+                ["operations"] = JsonSerializer.SerializeToNode(definition.Operations, JsonOptions),
+                ["minimumDeletionGuarantee"] = JsonSerializer.SerializeToNode(definition.MinimumDeletionGuarantee, JsonOptions)
+            }
+        });
+    }
+
+    private static bool SameJson<T>(T left, T right) =>
+        JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
+
+    private async Task<IReadOnlyList<T>> PublicationsAsync<T>(ResourceScopeRef scope, string kind, Func<T, bool> matches, CancellationToken ct)
+        where T : Resource
+    {
+        const int pageSize = 100;
+        var found = new List<T>();
+        for (var skip = 0; ; skip += pageSize)
+        {
+            var page = await store.ListExactAsync<T>(scope, kind, skip, pageSize, ct);
+            found.AddRange(page.Select(item => item.Value).Where(matches));
+            if (page.Count < pageSize) return found;
+        }
+    }
+
     private async Task<JsonElement> ExportModelProfileAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var profile = (await store.GetAsync<ModelProfileResource>(ResourceKey.Create(ModelResourceKinds.ModelProfile, key.Name, key.NamespaceValue), token))?.Value
@@ -296,13 +553,13 @@ public sealed class WorkspacePackResourceCatalog(
         };
         var node = JsonSerializer.SerializeToNode(clean, JsonOptions)!.AsObject();
         var target = profile.Definition.Provider.Resolve(profile.Namespace, ModelResourceKinds.ModelProvider);
-        node["definition"]!.AsObject()["provider"] = ReferenceNode(bindings, target);
+        node["definition"]!.AsObject()["provider"] = ReferenceNode(bindings, target, profile.Definition.Provider.ScopeRef);
         return ToElement(node);
     }
 
     private async Task<JsonElement> ExportModelProviderAsync(
         PackCompositionResourceKey key,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
         var provider = (await store.GetAsync<ModelProviderResource>(ResourceKey.Create(ModelResourceKinds.ModelProvider, key.Name, key.NamespaceValue), token))?.Value
@@ -319,16 +576,16 @@ public sealed class WorkspacePackResourceCatalog(
         var node = JsonSerializer.SerializeToNode(clean, JsonOptions)!.AsObject();
         var target = provider.Definition.Extension.Resolve(provider.Namespace, ExtensionKinds.ExtensionRegistration);
         var definition = node["definition"]!.AsObject();
-        definition["extension"] = BindingNode(bindings, target);
+        definition["extension"] = BindingNode(bindings, target, provider.Definition.Extension.ScopeRef);
         var valueBindings = definition["valueBindings"]?.AsArray();
         for (var index = 0; index < provider.Definition.ValueBindings.Count; index++)
         {
             var binding = provider.Definition.ValueBindings[index];
             var bindingNode = valueBindings![index]!.AsObject();
             if (binding.Kind == ModelProviderValueBindingKind.Parameter && binding.Parameter is { } parameter)
-                bindingNode["parameter"] = ExactBindingNode(bindings, parameter.Address, "parameter");
+                bindingNode["parameter"] = BindingNode(bindings, parameter.Address, parameter.ScopeRef, "parameter");
             else if (binding.Kind == ModelProviderValueBindingKind.Secret && binding.Secret is { } secret)
-                bindingNode["secret"] = ExactBindingNode(bindings, secret.Address, "secret");
+                bindingNode["secret"] = BindingNode(bindings, secret.Address, secret.ScopeRef, "secret");
         }
         return ToElement(node);
     }
@@ -467,19 +724,62 @@ public sealed class WorkspacePackResourceCatalog(
     private static PackCompositionCatalogItem ModelProviderItem(ModelProviderResource value) => new() { Resource = new(ModelResourceKinds.ModelProvider, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"AEP contribution: {value.Definition.ContributionId}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem ParameterItem(ParameterResource value) => new() { Resource = new(ParameterResourceKinds.Parameter, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = "Visible nonsecret configuration. Explicit selection includes its reviewed value in the Pack.", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem KnowledgeSourceItem(KnowledgeSourceResource value) => new() { Resource = new(KnowledgeResourceKinds.KnowledgeSource, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Definition.Enabled ? "Enabled" : "Disabled" };
+    private static PackCompositionCatalogItem KnowledgeItem(KnowledgeResource value) => new()
+    {
+        Resource = new(KnowledgeKinds.Knowledge, value.Name, value.Namespace),
+        DisplayName = value.Definition.DisplayName,
+        Description = value.Definition.Description,
+        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        Status = value.Status.ProvisioningState.ToString()
+    };
+    private static PackCompositionCatalogItem StoreProfileItem(StoreProfileDefinitionResource value) => new()
+    {
+        Resource = new(StoreProfileKinds.Definition, value.Name, value.Namespace),
+        DisplayName = value.Definition.DisplayName,
+        Description = value.Definition.Description,
+        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        Status = value.Status.ProvisioningState.ToString(),
+        Availability = value.Definition.ExpectedModel is null ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
+        AvailabilityReason = value.Definition.ExpectedModel is null ? null : "The Store profile requires an installation-specific schema binding."
+    };
+    private static PackCompositionCatalogItem ProjectionItem(ProjectionResource value) => new()
+    {
+        Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace),
+        DisplayName = value.Definition.DisplayName,
+        Description = value.Definition.Description,
+        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        Status = value.Status.ProvisioningState.ToString(),
+        Availability = ProjectionPackResourceHandler.IsPortable(value.Definition) ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
+        AvailabilityReason = ProjectionPackResourceHandler.IsPortable(value.Definition) ? null : "The Projection requires installation-specific output or acquisition targets."
+    };
     private static PackCompositionCatalogItem RuntimeProfileItem(RuntimeProfileResource value) => new() { Resource = new(RuntimeProfileResourceKinds.RuntimeProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"Runtime type: {value.Definition.RuntimeType}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem BindingItem(Resource value, string displayName, string reason) => new() { Resource = new(value.Kind, value.Name, value.Namespace), DisplayName = displayName, Status = value.Status.ProvisioningState.ToString(), Availability = PackCompositionAvailability.BindingOnly, AvailabilityReason = reason };
     private static PackCompositionDependency IncludeDependency(string name, ResourceNamespace @namespace, string kind, string relationship) => new() { Target = new(kind, name, @namespace), Relationship = relationship };
-    private static PackCompositionDependency BindingDependency(ResourceReference reference, ResourceNamespace owner, string kind, PackBindingTargetKind targetKind, string relationship) => new() { Target = new(kind, reference.Name, reference.Namespace ?? owner), Relationship = relationship, Mode = PackCompositionDependencyMode.Binding, BindingTargetKind = targetKind };
+    private static PackCompositionDependency BindingDependency(ResourceReference reference, ResourceNamespace owner, string kind,
+        PackBindingTargetKind targetKind, string relationship) => new()
+        {
+            Target = BindingKey(reference.Resolve(owner, kind), reference.ScopeRef),
+            Relationship = relationship,
+            Mode = PackCompositionDependencyMode.Binding,
+            BindingTargetKind = targetKind
+        };
     private static PackCompositionDependency UnsupportedDependency(ResourceReference reference, ResourceNamespace owner, string kind, string relationship) => new() { Target = new(kind, reference.Name, reference.Namespace ?? owner), Relationship = relationship, Mode = PackCompositionDependencyMode.Unsupported };
-    private static JsonObject BindingNode(IReadOnlyDictionary<ResourceAddress, string> bindings, ResourceAddress target) => new() { ["binding"] = bindings.TryGetValue(target, out var name) ? name : throw new InvalidOperationException($"No Pack binding was generated for '{target}'.") };
-    private static JsonObject ExactBindingNode(IReadOnlyDictionary<ResourceAddress, string> bindings, ResourceAddress target, string referenceKind) => new()
+    private static PackCompositionResourceKey BindingKey(ResourceAddress address, ResourceScopeRef? scope) =>
+        new(address.Kind, address.Name, address.Namespace) { BindingScope = scope };
+
+    private static JsonObject BindingNode(IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        ResourceAddress target, ResourceScopeRef? scope, string? referenceKind = null)
     {
-        ["binding"] = bindings.TryGetValue(target, out var name) ? name : throw new InvalidOperationException($"No Pack binding was generated for '{target}'."),
-        ["referenceKind"] = referenceKind
-    };
-    private static JsonNode ReferenceNode(IReadOnlyDictionary<ResourceAddress, string> bindings, ResourceAddress target) =>
-        bindings.TryGetValue(target, out var name)
+        if (!bindings.TryGetValue(BindingKey(target, scope), out var name))
+            throw new InvalidOperationException($"No Pack binding was generated for '{target}'.");
+        var node = new JsonObject { ["binding"] = name };
+        if (referenceKind is not null) node["referenceKind"] = referenceKind;
+        return node;
+    }
+
+    private static JsonNode ReferenceNode(IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        ResourceAddress target, ResourceScopeRef? scope = null) =>
+        bindings.TryGetValue(BindingKey(target, scope), out var name)
             ? new JsonObject { ["binding"] = name }
             : JsonSerializer.SerializeToNode(new ResourceReference(target.Name), JsonOptions)!;
     private static JsonElement ToElement(JsonNode node) { using var document = JsonDocument.Parse(node.ToJsonString(JsonOptions)); return document.RootElement.Clone(); }

@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 
 namespace Agentstration.Knowledge;
@@ -32,7 +32,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
     IRequestContextScopeFactory requestScopes,
     ISecurityAuditWriter audit,
     IKnowledgeAccessToolResolver? nativeTools = null, KnowledgeSnapshotService? snapshots = null,
-    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
+    KnowledgeToolMetadataService? metadata = null, IStorePublicationQuery? structured = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly ToolExecutionPolicy ImmediateExecution = new();

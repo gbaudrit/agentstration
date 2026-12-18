@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Flows;
@@ -12,6 +13,7 @@ using Agentstration.Tools;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -19,6 +21,94 @@ namespace Agentstration.Runtime.Tests;
 [TestCategory("Component")]
 public sealed class RuntimeWorkerOperationGatewayTests
 {
+    [TestMethod]
+    public async Task ArtifactAccessAfterStepAdmissionRevalidatesTheOriginalDelegation()
+    {
+        var scope = new FlowRunScope(Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
+        var token = new ExecutionDelegationEvidence(Guid.NewGuid(), scope.WorkspaceId.Value, [AuthorizationPermissions.RunsExecute]);
+        var graph = new FlowGraphDefinition { EntryStep = "files", Steps = [new ForeachArtifactsFlowStepDefinition { Name = "files" }] };
+        var flow = new FlowRun
+        {
+            Id = "run",
+            Scope = scope,
+            WorkspaceId = scope.WorkspaceId,
+            FlowId = new("processing"),
+            FlowVersion = "1.0.0",
+            VerifiedOrigin = ExecutionOriginEvidence.User(scope.PrincipalId, "run", LogicalContextKind.FlowRun) with { Delegation = token },
+            Input = JsonSerializer.SerializeToElement(new { }),
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            DefinitionSnapshot = new(scope.ScopeRef, new("processing"), "1.0.0", null, null!,
+                new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, graph)
+        };
+        var repository = new Mock<IFlowRepository>();
+        repository.Setup(value => value.GetRunExactAsync(scope.ScopeRef, flow.Id, default))
+            .ReturnsAsync(new StoredFlowRun(flow, "v1", DateTimeOffset.UnixEpoch));
+        var identities = new Mock<IIdentityStore>();
+        identities.Setup(value => value.GetPrincipalAsync(scope.PrincipalId, default)).ReturnsAsync(
+            new Principal(scope.PrincipalId, PrincipalKind.Human, "Caller", null, PrincipalStatus.Active, DateTimeOffset.UnixEpoch));
+        var tokens = new Mock<IPersonalAccessTokenStore>();
+        tokens.Setup(value => value.GetCredentialAsync(token.TokenUid, default)).ReturnsAsync((PersonalAccessTokenCredential?)null);
+        var context = new CurrentRequestContext();
+        var execution = new WorkspaceFlowRunExecutionScope(identities.Object, null!, null!, context, new(tokens.Object, TimeProvider.System));
+        var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, null!, repository.Object, null!, null!, null!, null!,
+            TimeProvider.System, context, NullLogger<RuntimeWorkerOperationGateway>.Instance, flowScopes: execution);
+
+        var refusal = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            gateway.ProcessArtifactAsync(scope.ScopeRef, scope.WorkspaceId, flow.Id, "files", 0, "open", flow.Input, default));
+        Assert.AreEqual("flow_run_authorization_denied", refusal.Code);
+        tokens.Verify(value => value.GetCredentialAsync(token.TokenUid, default), Times.Once);
+        Assert.AreEqual(ControlPlaneAccessMode.Unavailable, context.AccessMode);
+    }
+
+    [TestMethod]
+    public async Task PreparationReceivesTheTriggerOriginAndRechecksTheDelegationWhenResumed()
+    {
+        var scope = new FlowRunScope(Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
+        var delegation = new ExecutionDelegationEvidence(Guid.NewGuid(), scope.WorkspaceId.Value, [AuthorizationPermissions.RunsExecute]);
+        var origin = new ExecutionOriginEvidence(new(InitiatorKind.Trigger, Guid.NewGuid()), new(InitiatorKind.Trigger, Guid.NewGuid()), [], delegation);
+        var contexts = new CurrentRequestContext();
+        var input = JsonSerializer.SerializeToElement(new { });
+        var pipeline = new Mock<IToolExecutionPipeline>();
+        RequestContext? captured = null;
+        pipeline.Setup(value => value.ExecuteAsync(It.IsAny<ToolExecutionContext>(), default))
+            .Callback<ToolExecutionContext, CancellationToken>((_, _) => captured = contexts.Current)
+            .ReturnsAsync((JsonElement?)JsonSerializer.SerializeToElement(new { text = "ready" }));
+        var gateway = new RuntimeWorkerOperationGateway(null!, pipeline.Object, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, contexts, NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var tool = new RuntimeExecutionToolMaterial("catalog-tool", ResourceNamespace.Default, "Catalog Tool", null,
+            input, null, false, "provider", ResourceNamespace.Default, "external");
+        var request = new RuntimeGovernedToolRequest(Agent(), tool, Guid.NewGuid(), Guid.Empty, Guid.Empty, null, scope.TenantId,
+            scope.WorkspaceId, scope.PrincipalId, "runtime-run", input, null)
+        {
+            ContextPreparation = new("provider", "sha256:digest", tool, input, "/text", 100),
+            VerifiedOrigin = origin,
+            Delegation = delegation
+        };
+        _ = await gateway.InvokeToolAsync(request, default);
+        Assert.IsNotNull(captured);
+        Assert.AreEqual(origin, captured.VerifiedOrigin);
+        Assert.AreEqual(delegation.TokenUid, captured.Restriction?.PersonalAccessTokenId);
+        Assert.AreEqual(ControlPlaneAccessMode.Unavailable, contexts.AccessMode);
+
+        var credential = new PersonalAccessToken(delegation.TokenUid, scope.PrincipalId, scope.WorkspaceId.Value, "test", "test",
+            delegation.PermissionCeiling, DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, null, null);
+        var tokens = new Mock<IPersonalAccessTokenStore>();
+        tokens.Setup(value => value.GetCredentialAsync(credential.Id, default))
+            .ReturnsAsync(() => new PersonalAccessTokenCredential(credential, []));
+        var identities = new Mock<IIdentityStore>();
+        identities.Setup(value => value.GetPrincipalAsync(scope.PrincipalId, default)).ReturnsAsync(
+            new Principal(scope.PrincipalId, PrincipalKind.Human, "Caller", null, PrincipalStatus.Active, DateTimeOffset.UnixEpoch));
+        identities.Setup(value => value.GetTenantAsync(scope.TenantId, default)).ReturnsAsync(
+            new Tenant(scope.TenantId, "test", "Test", TenantStatus.Active, DateTimeOffset.UnixEpoch));
+        var platform = new Mock<IPlatformAuthorizationService>();
+        platform.Setup(value => value.IsPlatformAdministratorAsync(scope.PrincipalId, default)).ReturnsAsync(true);
+        var policy = new PermissionAuthorizationService(identities.Object, platform.Object, tokens.Object, TimeProvider.System);
+        Assert.IsTrue((await policy.GetPermissionsAsync(captured, default)).SetEquals(delegation.PermissionCeiling));
+        credential = credential with { RevokedAt = DateTimeOffset.UnixEpoch };
+        var resumed = RequestContext.Resume(captured.PrincipalId, captured.TenantId, captured.WorkspaceId, captured.VerifiedOrigin);
+        Assert.IsEmpty(await policy.GetPermissionsAsync(resumed, default));
+    }
+
     [TestMethod]
     public async Task ModelInvocationRunsInsideAssignedWorkspaceContext()
     {
@@ -138,6 +228,60 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
+    [DataRow(false, "{\"request\":{\"request\":{}}}", "$.request.request")]
+    [DataRow(true, "{\"request\":{\"request\":{},\"pageSize\":1}}", "$.request.request")]
+    [DataRow(true, "{\"request\":{\"request\":{\"unknown\":1}}}", "$.request.unknown")]
+    [DataRow(true, "{\"request\":{\"request\":{\"request\":{}}}}", "$.request.request")]
+    public void QueryEnvelopeCompatibilityStillRejectsInvalidToolArguments(bool knowledgeQuery, string json, string expectedPath)
+    {
+        using var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, new RecordingRequestContextScopes(), NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"request":{"type":"object","properties":{"pageSize":{"type":"integer"}},
+            "additionalProperties":false}},"additionalProperties":false}
+            """);
+        var tool = new RuntimeExecutionToolMaterial("query", ResourceNamespace.Default, "query", null, schema, null, false,
+            "provider", ResourceNamespace.Default, "external")
+        { UsesDataSourceQueryCursor = knowledgeQuery };
+
+        var error = Assert.ThrowsExactly<RuntimeGovernedOperationException>(() =>
+            gateway.ValidateDeferredToolArguments(tool, JsonSerializer.Deserialize<JsonElement>(json)));
+
+        Assert.AreEqual("tool_argument_unknown", error.Code);
+        Assert.AreEqual(expectedPath, error.ContractFailure?.Path);
+    }
+
+    [TestMethod]
+    [DataRow("/text", true)]
+    [DataRow("/missing", false)]
+    public async Task RequiredContextProjectsTheGovernedResultAndDisablesOrdinaryCapture(string outputPath, bool present)
+    {
+        var pipeline = new RecordingToolPipeline { Result = JsonSerializer.SerializeToElement(new { text = "Required context", locator = "protected" }) };
+        var gateway = new RuntimeWorkerOperationGateway(null!, pipeline, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, new RecordingRequestContextScopes(), NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var input = JsonSerializer.SerializeToElement(new { });
+        var tool = new RuntimeExecutionToolMaterial("catalog-tool", ResourceNamespace.Default, "Catalog Tool", null,
+            input, null, false, "provider", ResourceNamespace.Default, "external");
+        var request = new RuntimeGovernedToolRequest(Agent(), tool, Guid.NewGuid(), Guid.Empty, Guid.Empty, null, Guid.NewGuid(),
+            new WorkspaceId(Guid.NewGuid()), Guid.NewGuid(), "runtime-run", input, null)
+        {
+            ContextPreparation = new("provider", "sha256:digest", tool, input, outputPath, 100),
+            PersistArguments = true,
+            PersistResponse = true
+        };
+
+        if (present)
+            Assert.AreEqual("Required context", (await gateway.InvokeToolAsync(request, default))?.GetString());
+        else
+            Assert.AreEqual("required_context_unavailable",
+                (await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => gateway.InvokeToolAsync(request, default))).Code);
+
+        var invocation = pipeline.Invocations.Single();
+        Assert.AreEqual(false, invocation.PersistArguments);
+        Assert.AreEqual(false, invocation.PersistResponse);
+    }
+
+    [TestMethod]
     public async Task ToolCallsReusingAProviderIdInTheSameTurnHaveDistinctInvocationIds()
     {
         var pipeline = new RecordingToolPipeline();
@@ -227,11 +371,15 @@ public sealed class RuntimeWorkerOperationGatewayTests
     private sealed class RecordingToolPipeline : IToolExecutionPipeline
     {
         public List<ToolExecutionContext> Invocations { get; } = [];
+        public JsonElement? Result { get; init; }
+
+        public ValueTask ValidateAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
 
         public ValueTask<JsonElement?> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
         {
             Invocations.Add(context);
-            return ValueTask.FromResult<JsonElement?>(null);
+            return ValueTask.FromResult(Result);
         }
     }
 

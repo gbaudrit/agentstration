@@ -1,9 +1,9 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.DataSources;
 
@@ -63,7 +63,7 @@ public sealed partial class DataSourceDocumentAccessService
             var profile = description.QueryProfiles.FirstOrDefault() ?? throw Error("data_source_document_contract_mismatch");
             return new(selection with { Contract = StructuredContract(description, profile) }, "", Guid.Empty, "", description);
         }
-        catch (DataSpaceException exception) { throw Error(exception.Code); }
+        catch (StoreException exception) { throw Error(exception.Code); }
     }
 
     private async Task<DataSourceDocumentDescription> ResolveDirectAsync(DataSourceResource source,
@@ -78,7 +78,7 @@ public sealed partial class DataSourceDocumentAccessService
         DataSourceDocumentSelection selection, CancellationToken ct)
     {
         if (compositions is null || source.Definition.Dataset is not { Retained: false, Lifecycle.AllowDirect: true }
-            || selection.Mode != DataSourceDocumentSelectionModes.Latest || selection.DataSpacePublication is not null
+            || selection.Mode != DataSourceDocumentSelectionModes.Latest || selection.StorePublication is not null
             || selection.ReadModelRevisionUid is not null)
             throw Error("data_source_direct_query_unavailable");
         var dataset = await compositions.ResolveAsync(source, execution.ConsumerScope, ct);
@@ -135,14 +135,7 @@ public sealed partial class DataSourceDocumentAccessService
             _ = queryProfile.Evaluate(description.Documents, query, JsonSerializer.SerializeToElement(Array.Empty<object>()), 0, size);
             var started = await acquisitions.StartAsync(source.Namespace, source.Name, source.ScopeRef,
                 JsonSerializer.SerializeToElement(new { }), null, null, ct);
-            var deadline = clock.GetUtcNow().Add(options.DirectQueryTimeout);
-            while (true)
-            {
-                acquisition = (await acquisitions.GetAsync(source.Namespace, started.Value.Name, ct)).Value;
-                if (acquisition.State is not (DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running)) break;
-                if (clock.GetUtcNow() >= deadline) throw Error("data_source_direct_query_timeout");
-                await Task.Delay(options.DirectQueryPollInterval, clock, ct);
-            }
+            acquisition = await WaitForAcquisitionAsync(started.Value, ct);
             if (acquisition.State != DataSourceAcquisitionState.Succeeded || acquisition.DirectResult is not { } result)
                 throw Error(acquisition.ErrorCode ?? "data_source_direct_query_unavailable");
             cursor = new(Hash(selection), caller.PrincipalId, caller.WorkspaceId, caller.TenantId, execution.ConsumerScope.Value,

@@ -65,7 +65,7 @@ internal static class RuntimeWorkerAssignmentModel
 public sealed class SqliteRuntimeWorkerAssignmentStore(
     IDbContextFactory<RuntimeRunDbContext> contextFactory, IRuntimeAssignmentPayloadPersistence? payloads = null, TimeProvider? timeProvider = null) : IRuntimeWorkerAssignmentStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {

@@ -7599,13 +7599,13 @@
       }
     },
     {
-      "id": "data-space-configuration-summary",
-      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaceDetails.razor",
-      "line": 118,
+      "id": "store-configuration-summary",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreDetails.razor",
+      "line": 130,
       "host": "console",
       "routes": [
-        "/data-spaces/{Name}",
-        "/data-spaces/new"
+        "/stores/{Name}",
+        "/stores/new"
       ],
       "renderer": "CollectionView",
       "itemType": "(string Label, string Value)",
@@ -7618,17 +7618,17 @@
         "sourceReviewed": true,
         "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
         "routeEvidence": [],
-        "interpretation": "Saved DataSpace properties retain their meaning in the standard details layout."
+        "interpretation": "Saved Store properties are shown in the standard details layout."
       }
     },
     {
-      "id": "data-space-model-properties",
-      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaceModelSchema.razor",
+      "id": "store-model-properties",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreModelSchema.razor",
       "line": 13,
       "host": "console",
       "routes": [
-        "/data-spaces/{Name}",
-        "/data-spaces/new",
+        "/stores/{Name}",
+        "/stores/new",
         "/data-materializations/{Name}",
         "/data-materializations/new"
       ],
@@ -7647,15 +7647,38 @@
       }
     },
     {
-      "id": "data-spaces-collection",
-      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaces.razor",
+      "id": "knowledge-definitions-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionsPage.razor",
+      "line": 12,
+      "host": "console",
+      "routes": [
+        "/knowledge",
+        "/knowledge/definitions"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "KnowledgeResource",
+      "scope": true,
+      "state": false,
+      "actions": true,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "routeEvidence": [],
+        "interpretation": "Lists visible Knowledge definitions with server continuation and links to the exact scoped resource."
+      }
+    },
+    {
+      "id": "stores-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/Stores.razor",
       "line": 11,
       "host": "console",
       "routes": [
-        "/data-spaces"
+        "/stores"
       ],
       "renderer": "ResourceCollectionTemplate",
-      "itemType": "DataSpaceResource",
+      "itemType": "StoreResource",
       "scope": true,
       "state": true,
       "actions": true,
@@ -7665,7 +7688,7 @@
         "sourceReviewed": true,
         "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
         "routeEvidence": [],
-        "interpretation": "Lists scoped DataSpaces and links to their canonical definitions."
+        "interpretation": "Lists scoped Stores and links to their details and adopted profile."
       }
     }
   ],
@@ -18368,15 +18391,60 @@
       "validation": "source-reviewed-current-validation-pending"
     },
     {
-      "id": "data-space-model-revisions",
-      "source": "src/Agentstration.Console.Components/Components/Pages/DataSpaceDetails.razor",
+      "id": "store-model-revisions",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreDetails.razor",
       "host": "console",
       "routes": [
-        "/data-spaces/{Name}",
-        "/data-spaces/new"
+        "/stores/{Name}",
+        "/stores/new"
       ],
       "renderer": "native-specialized",
       "adaptation": "Lists immutable model revisions and entity sets with exact active revision context.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "store-producer-freshness",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreProducersPanel.razor",
+      "host": "console",
+      "routes": ["/stores/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Shows each producer's freshness, publication time and authorized refresh or edit actions. Browser coverage is tracked in #1606.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "knowledge-published-units",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
+      "host": "console",
+      "routes": ["/knowledge/definitions/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Lists stable keys and descriptions in the selected Knowledge publication. Browser coverage is tracked in #1608.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "knowledge-unit-bindings",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeLocalBindings.razor",
+      "host": "console",
+      "routes": ["/knowledge/definitions/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Groups target selection, available operations and readiness by published unit. Browser coverage is tracked in #1611.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "knowledge-unit-tool-offers",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeLocalBindings.razor",
+      "host": "console",
+      "routes": ["/knowledge/definitions/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Shows unavailable operations and Tool offers with published unit identities, input schemas and approval requirements. Browser coverage is tracked in #1612.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "agent-knowledge-tool-preview",
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentKnowledgeConfiguration.razor",
+      "host": "console",
+      "routes": ["/agents/new", "/agents/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Lists existing Tool names alongside the qualified names for selected Knowledge operations. Browser coverage is tracked in #1609.",
       "validation": "source-reviewed-current-validation-pending"
     },
     {
@@ -18395,6 +18463,11 @@
     }
   ],
   "sourceAudit": [
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreBindingPage.razor",
+      "classification": "non-collection-control",
+      "reason": "Repeated Store and Store profile choices belong to the binding form selectors."
+    },
     {
       "source": "src/Agentstration.Workplace.Components/InteractionView.razor",
       "classification": "inventoried",

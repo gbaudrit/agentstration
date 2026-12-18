@@ -84,10 +84,10 @@ public sealed partial class KnowledgeAccessService
             var publications = new List<KnowledgeQueryablePublication>();
             if (detailed && structuredDocuments is not null)
             {
-                foreach (var retained in artifacts.Select(artifact => artifact.Content?.DataSpace).OfType<Agentstration.Storage.Contracts.DataSpaceMaterializationReference>())
+                foreach (var retained in artifacts.Select(artifact => artifact.Content?.Store).OfType<Agentstration.Storage.Contracts.StoreMaterializationReference>())
                 {
                     var model = await DescribeRetainedModelAsync(retained, source, ct);
-                    publications.Add(new(retained.DataSpaceUid, retained.ModelRevisionUid, retained.EntitySetUid,
+                    publications.Add(new(retained.StoreUid, retained.ModelRevisionUid, retained.EntitySetUid,
                         retained.PublicationId, retained.PublicationDigest, retained.MappingDigest, retained.Members.Count,
                         model with { SchemaSnapshot = null })
                     { SchemaDefinitionHash = model.SchemaSnapshot?.DefinitionHash });
@@ -110,7 +110,7 @@ public sealed partial class KnowledgeAccessService
                 InputFixed = inputDescribe is not null,
                 FlatArguments = KnowledgeToolMetadataService.UsesFlatArguments(describe?.Proposal?.InputSchema ?? candidate.InputSchema),
                 RecordSchemas = detailed ? publications.Select(publication => publication.Contract.Schema)
-                    .Concat(artifacts.Where(a => a.Content?.DataSpace is null && a.RecordContract?.Schema is not null)
+                    .Concat(artifacts.Where(a => a.Content?.Store is null && a.RecordContract?.Schema is not null)
                         .Select(a => a.RecordContract!.Schema!.Value)).DistinctBy(schema => schema.GetRawText()).ToArray() : [],
                 Publications = publications,
                 Description = business.Description,

@@ -7,7 +7,6 @@ using Agentstration.Artifacts;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
-using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
@@ -19,6 +18,7 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools.Contracts;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -193,7 +193,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(HttpStatusCode.Conflict, toolCall.StatusCode, await toolCall.Content.ReadAsStringAsync());
         var problem = await toolCall.Content.ReadFromJsonAsync<JsonElement>();
         StringAssert.EndsWith(problem.GetProperty("type").GetString(), "deferred_tool_admission_required");
-        var spaces = factory.Services.GetRequiredService<DataSpaceService>();
+        var spaces = factory.Services.GetRequiredService<StoreService>();
         var old = design.Destination;
         var space = await spaces.GetAsync(old.Address.ScopeRef, old.Address.Namespace, old.Address.Name, default);
         var model = space.Value.ModelRevisions.Single();
@@ -241,7 +241,7 @@ public sealed partial class DataSourceDatasetTests
             artifact.RecordContract is { MediaType: "application/json", Schema: { } schema } && schema.GetProperty("properties").TryGetProperty("value", out _)
                 && artifact.DataContract?.Schema?.GetProperty("type").GetString() == "array")));
 
-        Assert.IsTrue(snapshots.All(s => s.Snapshot.Artifacts.All(artifact => artifact.Content?.DataSpace is not null)));
+        Assert.IsTrue(snapshots.All(s => s.Snapshot.Artifacts.All(artifact => artifact.Content?.Store is not null)));
         Assert.HasCount(1, await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(input.Value.Namespace, input.Value.Name, Owner, default));
         var acquisition = (await factory.Services.GetRequiredService<DataSourceAcquisitionService>().ListAsync(input.Value.Namespace, input.Value.Name, Owner, default)).Single();
         Assert.IsNotNull(acquisition.Publication?.Records, "The original acquisition remains available through its exact content publication.");
@@ -336,12 +336,12 @@ public sealed partial class DataSourceDatasetTests
         StructuredStorageFixture.RequirePostgreSql();
         var referenceLimit = restrictReference ? 8_000 : 2_500_000;
         await using var factory = Factory().WithWebHostBuilder(builder => builder
-            .UseSetting($"{ArtifactStorageReferenceLimits.SectionName}:MaximumDataSpaceReferenceCharacters",
+            .UseSetting($"{ArtifactStorageReferenceLimits.SectionName}:MaximumStoreReferenceCharacters",
                 referenceLimit.ToString(System.Globalization.CultureInfo.InvariantCulture))
             .ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
-        Assert.AreEqual(referenceLimit, factory.Services.GetRequiredService<ArtifactStorageReferenceLimits>().MaximumDataSpaceReferenceCharacters);
+        Assert.AreEqual(referenceLimit, factory.Services.GetRequiredService<ArtifactStorageReferenceLimits>().MaximumStoreReferenceCharacters);
         var fixture = await PrepareAsync(factory.Services);
         var requestScopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
         using var caller = requestScopes.PushInstance(fixture.Context);
@@ -431,9 +431,9 @@ public sealed partial class DataSourceDatasetTests
         using var workspace = requestScopes.Push(fixture.Context);
         var artifactId = FlowRunArtifactId.Parse(snapshotArtifact.ArtifactId);
         var artifact = (await factory.Services.GetRequiredService<ArtifactManagementService>().GetFlowRunArtifactAsync(artifactId, default))!.Value;
-        Assert.AreEqual(snapshotArtifact.Content!.DataSpace!.PublicationDigest, artifact.Receipt.Materialization!.Publication!.DataSpace!.PublicationDigest);
+        Assert.AreEqual(snapshotArtifact.Content!.Store!.PublicationDigest, artifact.Receipt.Materialization!.Publication!.Store!.PublicationDigest);
         Assert.IsGreaterThan(131_072, artifact.Receipt.OpaqueReference.Length);
-        var reference = ArtifactStorageReferences.Parse(artifact.Receipt.OpaqueReference)!.Publication!.DataSpace!;
+        var reference = ArtifactStorageReferences.Parse(artifact.Receipt.OpaqueReference)!.Publication!.Store!;
         Assert.HasCount(count, reference.Members);
         var content = await factory.Services.GetRequiredService<IArtifactDurableStore>().ReadAsync(
             artifact.WorkspaceId, artifact.Receipt.OpaqueReference, 0, (int)artifact.Receipt.Length, default);

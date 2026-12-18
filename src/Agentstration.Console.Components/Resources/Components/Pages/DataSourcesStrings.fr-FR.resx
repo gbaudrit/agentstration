@@ -188,7 +188,7 @@
   <data name="SequenceOpenVersion" xml:space="preserve"><value>Ouvrir cette version du Flow</value></data>
   <data name="BeforePublicationTitle" xml:space="preserve"><value>Transformations avant publication</value></data>
   <data name="BeforePublicationHelp" xml:space="preserve"><value>Ces transformations traitent les résultats réunis de toutes les sources d’entrée, avant la création et la publication du Snapshot.</value></data>
-  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirmez le mapping du DataSpace avant d’enregistrer la Data Source.</value></data>
+  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirmez le mapping du espace de stockage avant d’enregistrer la Data Source.</value></data>
   <data name="SequenceFunction" xml:space="preserve"><value>Fonction et version</value></data>
   <data name="SequenceAddFunction" xml:space="preserve"><value>Ajouter une fonction</value></data>
   <data name="AcquisitionOutputSchema" xml:space="preserve"><value>Schéma adopté pour la réponse de l’opération</value></data>
@@ -252,7 +252,7 @@
   <data name="WizardEdit" xml:space="preserve"><value>Modifier</value></data>
   <data name="WizardIdentityRequired" xml:space="preserve"><value>Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.</value></data>
   <data name="WizardAcquisitionRequired" xml:space="preserve"><value>Sélectionnez un service connecté et une opération d’acquisition exacte.</value></data>
-  <data name="WizardStorageRequired" xml:space="preserve"><value>Configurez un DataSpace ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.</value></data>
+  <data name="WizardStorageRequired" xml:space="preserve"><value>Configurez un espace de stockage ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.</value></data>
   <data name="WizardLifecycleInvalid" xml:space="preserve"><value>Vérifiez les durées de fraîcheur et d’historique et leurs exigences de Storage.</value></data>
   <data name="WizardInlineContract" xml:space="preserve"><value>Contrat intégré</value></data>
   <data name="WizardNoContract" xml:space="preserve"><value>Non configuré</value></data>

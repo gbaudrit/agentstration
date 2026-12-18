@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Agentstration.DataSpaces;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Knowledge;
@@ -12,6 +11,7 @@ using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -288,7 +288,7 @@ public sealed partial class KnowledgeMetadataTests
             Source = source;
             var target = new StorageContentRequest(new(new(ownership, ResourceNamespace.Default, "Storage", "output"),
                 Guid.NewGuid(), 1, "binding"), new(ownership, source.Address), new());
-            var publication = new DataSpaceMaterializationReference(new(ownership, ResourceNamespace.Default, "DataSpace", "output"),
+            var publication = new StoreMaterializationReference(new(ownership, ResourceNamespace.Default, "Store", "output"),
                 Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "publication-a", "digest", "schema", "mapping", null,
                 [new("document-0", "content")]);
             Snapshot = new()
@@ -321,7 +321,7 @@ public sealed partial class KnowledgeMetadataTests
                     Sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(structured ? "[{}]" : Text))),
                     Content = structured ? new(target, publication.PublicationId, publication.PublicationDigest, 4,
                         Convert.ToHexStringLower(SHA256.HashData("[{}]"u8)))
-                    { DataSpace = publication with { PublicationId = index == 0 ? publication.PublicationId : "publication-" + index, Members = [new("document-" + index, "content")] } }
+                    { Store = publication with { PublicationId = index == 0 ? publication.PublicationId : "publication-" + index, Members = [new("document-" + index, "content")] } }
                     : index % 2 == 0 ? new(target, "document-" + index, "exact-version", Encoding.UTF8.GetByteCount(Text),
                         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Text))))
                     : null
@@ -347,7 +347,7 @@ public sealed partial class KnowledgeMetadataTests
         }
 
         public KnowledgeAccessService CreateAccess(KnowledgeProjectionService? projections = null, TimeProvider? clock = null,
-            IDataSpacePublicationQuery? documents = null)
+            IStorePublicationQuery? documents = null)
         {
             var reader = new KnowledgeSnapshotContentReader(Publications, null!, Store, Context, Context, Authorization);
             return new(Sources, Snapshots, projections ?? Projections, Store, Context, Context, Authorization, reader, new Protector(),
@@ -391,25 +391,25 @@ public sealed partial class KnowledgeMetadataTests
         public Task<StoragePublicationReference> PrepareAsync(StorageContentRequest target, string id, ReadOnlyMemory<byte> content, CancellationToken ct) => throw new InvalidOperationException("Unexpected preparation.");
         public Task SealAsync(StoragePublicationReference reference, CancellationToken ct) => throw new InvalidOperationException("Unexpected seal.");
     }
-    private sealed class Documents : IDataSpacePublicationQuery
+    private sealed class Documents : IStorePublicationQuery
     {
         public StorageQueryProfilePin Profile { get; } = new("odata/4.01", "1.0", "odata-options+json", "schema");
         public StorageDocumentPage? Page { get; set; }
-        public List<DataSpaceMaterializationReference> Inspections { get; } = [];
-        public List<DataSpaceMaterializationReference> Queries { get; } = [];
-        public Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference reference, Guid entitySetUid,
+        public List<StoreMaterializationReference> Inspections { get; } = [];
+        public List<StoreMaterializationReference> Queries { get; } = [];
+        public Task<StorageDocumentDescription> DescribeModelAsync(StoreReference reference, Guid entitySetUid,
             StorageResolutionContext consumer, CancellationToken ct) =>
             Task.FromResult(new StorageDocumentDescription(new(true, false, false, true, true, [new(Profile.Id, Profile.Version, Profile.Encoding)]),
                 new(Query: true), [Profile], JsonSerializer.SerializeToElement(new { type = "object" }), "schema"));
-        public Task<StorageQueryProfilePin> ValidateQueryAsync(DataSpaceReference reference, Guid entitySetUid, JsonElement query,
+        public Task<StorageQueryProfilePin> ValidateQueryAsync(StoreReference reference, Guid entitySetUid, JsonElement query,
             StorageQueryProfilePin? profile, CancellationToken ct) => Task.FromResult(Profile);
-        public Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication, StorageResolutionContext consumer,
+        public Task<StorageDocumentDescription> DescribeAsync(StoreMaterializationReference publication, StorageResolutionContext consumer,
             CancellationToken ct, Guid? readModelRevisionUid = null)
         {
             Inspections.Add(publication);
-            return DescribeModelAsync(new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid), publication.EntitySetUid, consumer, ct);
+            return DescribeModelAsync(new(publication.Address, publication.StoreUid, publication.ModelRevisionUid), publication.EntitySetUid, consumer, ct);
         }
-        public Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication, StorageResolutionContext consumer,
+        public Task<StorageDocumentPage> QueryAsync(StoreMaterializationReference publication, StorageResolutionContext consumer,
             StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
         {
             lock (Queries) Queries.Add(publication);

@@ -30,7 +30,8 @@ public sealed class StructuredPublicationContractTests
         Assert.AreEqual("publication:" + storage.StorageUid.ToString("N") + ":doc",
             Agentstration.Artifacts.Contracts.ArtifactStorageReferences.PublicationIdentity(content));
         var pin = new StorageQueryProfilePin("fixture", "1", "json", "model");
-        var documents = new StorageDocumentTarget(storage, consumer, Guid.NewGuid(), new());
+        var documents = new StorageDocumentTarget(storage, consumer,
+            new(new(storage.Storage.ScopeRef, storage.Storage.Namespace, "Store", "documents"), Guid.NewGuid(), Guid.NewGuid()), new());
         StoragePublicationReference Publication(string name) => content with
         { Document = new(new(documents with { Publication = name }, new(name, "digest", 1, "model"), pin), "doc", "revision") };
         Assert.AreNotEqual(Agentstration.Artifacts.Contracts.ArtifactStorageReferences.PublicationIdentity(Publication("a")),

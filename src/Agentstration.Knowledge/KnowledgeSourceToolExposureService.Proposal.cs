@@ -1,11 +1,11 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Agentstration.DataSpaces;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Knowledge;
 
@@ -99,7 +99,7 @@ public sealed partial class KnowledgeSourceToolExposureService
             if (structured is not null && KnowledgeAccessService.ContributionModel(source, selection) is { } model)
             {
                 try { description = await structured.DescribeModelAsync(model.Space, model.Set, new(scope, source.Address), ct); }
-                catch (DataSpaceException error) { capabilityIssue = error.Code; }
+                catch (StoreException error) { capabilityIssue = error.Code; }
             }
             Add(KnowledgeSourceOperation.Describe, selection, name, businessDescription, issue, description);
             var members = currentSnapshot?.Artifacts.Where(a => KnowledgeContributions.FromSnapshot(currentSnapshot, a) == selection).ToArray();

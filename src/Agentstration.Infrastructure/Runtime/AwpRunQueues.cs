@@ -28,7 +28,7 @@ public sealed class AwpRuntimeRunQueue(
             item.Scope.TenantId == Guid.Empty ? null : item.Scope.TenantId,
             RuntimeAssignmentTargetKind.RuntimeRun, item.RunId,
             MicrosoftAgentFramework, "1.0", deferred ? RuntimeDeferredToolProtocol.MaterialVersion : RuntimeExecutionMaterialVersions.V1,
-            $"runtime-run:{item.RunId}", Digest($"{item.Scope.ScopeRef}:{item.RunId}:{run.Value.Properties.Agent.Namespace}:{run.Value.Properties.Agent.ResourceId}:{run.Value.Properties.Agent.Version}"),
+            $"runtime-run:{item.RunId}", AwpRunIdentityProof.Runtime(run.Value),
             cancellationToken, run.Value.Status.CreatedAt.AddSeconds(run.Value.Properties.Execution.TimeoutSeconds));
     }
 
@@ -48,7 +48,6 @@ public sealed class AwpRuntimeRunQueue(
             await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
     }
 
-    private static string Digest(string value) => $"sha256:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))}";
 }
 
 public sealed class AwpFlowRunQueue(
@@ -94,7 +93,6 @@ public sealed class AwpFlowRunQueue(
             ? RuntimeExecutionMaterialVersions.DurableGraph : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
             || step is FlowCallStepDefinition or RepeatFlowStepDefinition || step.ArtifactOutput is not null) == true
                 ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.V1;
-        var hash = run.Value.DefinitionHash ?? Digest(JsonSerializer.Serialize(run.Value.DefinitionSnapshot));
         var deadline = run.Value.ToolExecutionDeadline;
         if (materialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
         {
@@ -105,7 +103,7 @@ public sealed class AwpFlowRunQueue(
             item.Scope.TenantId == Guid.Empty ? null : item.Scope.TenantId,
             RuntimeAssignmentTargetKind.FlowRun, item.RunId,
             MicrosoftAgentFramework, "1.0", materialVersion,
-            $"flow-run:{item.RunId}", Digest($"{item.Scope.ScopeRef}:{item.RunId}:{run.Value.FlowId}:{run.Value.FlowVersion}:{hash}"),
+            $"flow-run:{item.RunId}", AwpRunIdentityProof.Flow(run.Value),
             cancellationToken, deadline, run.Value.ToolInvocationOwner);
     }
 
@@ -120,5 +118,27 @@ public sealed class AwpFlowRunQueue(
             await assignments.RequestCancellationExactAsync(item.Scope.ScopeRef, assignment.Value.Id, cancellationToken);
     }
 
-    private static string Digest(string value) => $"sha256:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))}";
+}
+
+internal static class AwpRunIdentityProof
+{
+    public static string Runtime(RuntimeRun run) => Digest(JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        run.Scope.ScopeRef,
+        run.Id,
+        run.Properties.Agent,
+        run.Properties.VerifiedOrigin
+    }));
+
+    public static string Flow(FlowRun run) => Digest(JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        run.Scope.ScopeRef,
+        run.Id,
+        run.FlowId,
+        run.FlowVersion,
+        Definition = run.DefinitionHash ?? Digest(JsonSerializer.SerializeToUtf8Bytes(run.DefinitionSnapshot)),
+        run.VerifiedOrigin
+    }));
+
+    private static string Digest(byte[] bytes) => $"sha256:{Convert.ToHexStringLower(SHA256.HashData(bytes))}";
 }

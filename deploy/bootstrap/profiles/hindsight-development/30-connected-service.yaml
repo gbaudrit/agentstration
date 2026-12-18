@@ -1,0 +1,23 @@
+apiVersion: agentstration.io/v1
+kind: ConnectedService
+metadata: { name: hindsight-development }
+definition:
+  displayName: Hindsight development API
+  options: {}
+  type:
+    extensionContribution:
+      extensionId: agentstration.extensions.hindsight
+      contributionId: hindsight
+      kind: ConnectedServiceType
+      version: 1.0.0
+  bindings:
+    - inputId: endpoint
+      kind: literal
+      literal:
+        valueFrom:
+          configuration: Agentstration:Bootstrap:Parameters:HindsightEndpoint
+          type: string
+    - inputId: token
+      kind: secret
+      secret:
+        resourceRef: { name: hindsight-api-token }

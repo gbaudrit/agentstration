@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Knowledge.Contracts;
 
@@ -13,7 +13,7 @@ public static class KnowledgeResourceKinds
     public const string KnowledgeSource = "KnowledgeSource";
     public const string KnowledgeToolExposureVersion = "KnowledgeToolExposureVersion";
     public const string KnowledgeSourceToolExposure = "KnowledgeSourceToolExposure";
-    public const string KnowledgeProjection = "KnowledgeProjection";
+    public const string KnowledgeProjection = ProjectionKinds.Run;
     public const string KnowledgeSnapshot = "KnowledgeSnapshot";
     public const string KnowledgeSnapshotObservedState = "KnowledgeSnapshotObservedState";
 }
@@ -66,23 +66,9 @@ public sealed record KnowledgeFlowTarget
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record KnowledgeOutputStorage(StorageRevisionReference Storage, StorageContentPolicy Rule);
 
-public sealed record KnowledgeSourceProperties
+public sealed record KnowledgeSourceProperties : ProjectionDefinition
 {
-    public required string DisplayName { get; init; }
-    public string? Description { get; init; }
-    public bool Enabled { get; init; } = true;
     public KnowledgeFlowTarget? RetrievalFlow { get; init; }
-    public JsonElement ProjectionParameters { get; init; } = JsonSerializer.SerializeToElement(new { });
-    public IReadOnlyList<KnowledgeDataSourceBinding> DataSources { get; init; } = [];
-    public KnowledgeFlowTarget? ProjectionFlow { get; init; }
-    public KnowledgeOutputStorage? Output { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public StructuredIngestionDesign? StructuredOutput { get; init; }
-    public KnowledgeProjectionPolicy? Lifecycle { get; init; }
-    public FlowCallReference? Orchestration { get; init; }
-    public IReadOnlyList<FlowCompositionCall> Transformations { get; init; } = [];
-    public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; }
-        = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
 }
 
 public sealed record KnowledgeDataSourceBinding
@@ -93,6 +79,8 @@ public sealed record KnowledgeDataSourceBinding
     public ResourceReference? AcquisitionTarget { get; init; }
     public KnowledgeFlowTarget? TransformationFlow { get; init; }
     public JsonElement Configuration { get; init; } = JsonSerializer.SerializeToElement(new { });
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? AcquisitionParameters { get; init; }
     public IReadOnlyList<FlowCompositionCall> Transformations { get; init; } = [];
     public bool Required { get; init; } = true;
     public TimeSpan? MaximumAge { get; init; }
@@ -131,7 +119,7 @@ public sealed record ResolvedKnowledgeDataSourceBinding
     public required long DataSourceGeneration { get; init; }
     public string? DatasetDependencyHash { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DataSpaceReference? DataSpace { get; init; }
+    public StoreReference? Store { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? EntitySetUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -306,8 +294,17 @@ public sealed record KnowledgePublicationLimitWarning(int ReceivedDocuments, int
     [JsonIgnore] public int OmittedDocuments => ReceivedDocuments - PublishedDocuments;
 }
 
-public sealed record KnowledgeProjectionResource : Resource
+public sealed record KnowledgeProjectionResource : Resource, IExecutionOriginRecord
 {
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
+    public ProjectionReference? Projection { get; init; }
+    public ProjectionStoreEvidence? DestinationEvidence { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeProjectionPolicy? OutputRetention { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeSnapshotLifecycleState? OutputLifecycleState { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProducerPublicationPending { get; init; }
     public string? OrchestrationFlowRunId { get; init; }
     public KnowledgeProjectionStage? FailureStage { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

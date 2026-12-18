@@ -305,9 +305,11 @@ public sealed class KnowledgeSourceManagementService(
                 && value.Value.KnowledgeSourceScopeRef == sourceScopeRef);
     }
 
-    private async Task<(KnowledgeSourceReadiness Readiness, ResolvedKnowledgeSourceComposition? Composition)> ValidateAsync(
-        KnowledgeSourceResource resource,
-        CancellationToken cancellationToken)
+    private Task<(KnowledgeSourceReadiness Readiness, ResolvedKnowledgeSourceComposition? Composition)> ValidateAsync(
+        KnowledgeSourceResource resource, CancellationToken cancellationToken) => ValidateAsync(resource, false, cancellationToken);
+
+    internal async Task<(KnowledgeSourceReadiness Readiness, ResolvedKnowledgeSourceComposition? Composition)> ValidateAsync(
+        KnowledgeSourceResource resource, bool allowDirectResult, CancellationToken cancellationToken)
     {
         ValidateStructure(resource);
         if (resource.Definition.Output is { } output && publications is not null)
@@ -315,7 +317,7 @@ public sealed class KnowledgeSourceManagementService(
             try { await publications.ValidateAsync(new(output.Storage, new(RequireScope(resource), resource.Address), output.Rule), cancellationToken); }
             catch (StorageException exception) { throw new KnowledgeSourceValidationException(exception.Code, exception.Message); }
         }
-        var composition = await ResolveCompositionAsync(resource, cancellationToken);
+        var composition = await ResolveCompositionAsync(resource, allowDirectResult, cancellationToken);
         var readiness = await EvaluateReadinessAsync(resource with { Composition = composition }, RequireScope(resource),
             includeOperationalState: false, rejectInvalidBindings: composition is not null, cancellationToken);
         return (readiness, composition);
@@ -375,6 +377,10 @@ public sealed class KnowledgeSourceManagementService(
             if (binding.Configuration.ValueKind != JsonValueKind.Object)
                 throw new KnowledgeSourceValidationException("knowledge_source_transformation_configuration_invalid",
                     $"Binding '{binding.Name}' transformation configuration must be a JSON object.");
+            if (binding.AcquisitionParameters is { } acquisitionParameters
+                && (acquisitionParameters.ValueKind != JsonValueKind.Object
+                    || Encoding.UTF8.GetByteCount(acquisitionParameters.GetRawText()) > KnowledgeProjectionService.MaximumParametersBytes))
+                throw new KnowledgeSourceValidationException("projection_acquisition_parameters_invalid", "Acquisition parameters must be a bounded JSON object.");
             if (binding.MaximumAge is { } maximumAge && maximumAge < TimeSpan.Zero)
                 throw new KnowledgeSourceValidationException("knowledge_source_data_source_maximum_age_invalid",
                     $"Binding '{binding.Name}' maximum age cannot be negative.");
@@ -491,7 +497,7 @@ public sealed class KnowledgeSourceManagementService(
 
     private async Task<ResolvedKnowledgeSourceComposition?> ResolveCompositionAsync(
         KnowledgeSourceResource resource,
-        CancellationToken cancellationToken)
+        bool allowDirectResult, CancellationToken cancellationToken)
     {
         var ownerScope = RequireScope(resource);
         var projectionTarget = resource.Definition.ProjectionFlow
@@ -515,7 +521,7 @@ public sealed class KnowledgeSourceManagementService(
                 {
                     var dependency = await projectionInputs.ResolveDependencyAsync(ownerScope, resource.Namespace,
                         binding, cancellationToken);
-                    if (dependency.DatasetDependencyHash is not null && dependency.DataSpace is null
+                    if (!allowDirectResult && dependency.DatasetDependencyHash is not null && dependency.Store is null
                         && resource.Definition.Output is null && resource.Definition.StructuredOutput is null)
                         throw new KnowledgeSourceValidationException("knowledge_projection_dataset_input_unsupported",
                             "Native inputs require a retained output Storage before activation.");
@@ -547,8 +553,8 @@ public sealed class KnowledgeSourceManagementService(
         }
         if (unsupportedDataset) return null;
         if (resource.Definition.Lifecycle is not null && resource.Definition.Output is null
-            && resource.Definition.StructuredOutput is null && dependencies.All(input => input.DataSpace is null))
-            throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a DataSpace input.");
+            && resource.Definition.StructuredOutput is null && dependencies.All(input => input.Store is null))
+            throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a Store input.");
         ResolvedFlowComposition? projectionComposition = null;
         if (resource.Definition.Orchestration is not null || resource.Definition.Transformations.Count > 0 || resource.Definition.Compositions.Count > 0)
         {

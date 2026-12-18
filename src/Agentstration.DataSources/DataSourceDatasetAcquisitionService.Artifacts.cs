@@ -85,14 +85,14 @@ public sealed partial class DataSourceDatasetAcquisitionService
             var output = outputs?[index];
             var artifactContract = output?.DataContract;
             if (output is null)
-                artifactContract = member.DataSpace is { } retained
+                artifactContract = member.Store is { } retained
                     ? DataContracts.Declared(JsonSerializer.SerializeToElement(new
                     {
                         type = "array",
                         minItems = retained.Members.Count,
                         maxItems = retained.Members.Count,
                         items = recordContract.Schema
-                    }), "data-space/materialization", "application/json")! with
+                    }), "store/materialization", "application/json")! with
                     { Validated = true }
                     : JsonRecordProjection.Collection(recordContract);
             var materialization = new ArtifactStorageMaterialization(new(acquisition.WorkspaceId), member.Target,

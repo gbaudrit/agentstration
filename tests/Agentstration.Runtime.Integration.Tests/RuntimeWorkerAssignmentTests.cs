@@ -682,6 +682,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         public RuntimeAssignmentLeaseGuardRegistry LeaseGuards { get; }
         public ControlledOperationGateway Operations { get; }
         public RuntimeWorkerExecutionService Execution { get; }
+        public IRuntimeExecutionStateStore ExecutionStates => provider.GetRequiredService<IRuntimeExecutionStateStore>();
         public string RunId { get; } = $"run-{Guid.NewGuid():N}";
         public RuntimeAssignmentId AssignmentId { get; private set; }
 
@@ -766,6 +767,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         private sealed class UnusedMaterialResolver : IRuntimeExecutionMaterialResolver
         {
+            public Task ValidateAccessAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+                Task.CompletedTask;
+
             public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
                 Task.FromException<RuntimeExecutionMaterial>(new AssertFailedException("Material resolution was not expected."));
 
@@ -781,6 +785,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public int ToolInvocations => Volatile.Read(ref toolInvocations);
             public bool AllowDeferredValidation { get; set; }
+            public Func<RuntimeGovernedToolRequest, System.Text.Json.JsonElement>? DeferredResponse { get; set; }
 
             public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) => Unexpected<RuntimeGovernedModelResponse>();
             public IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
@@ -793,6 +798,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public Task<System.Text.Json.JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
             {
                 Interlocked.Increment(ref toolInvocations);
+                if (DeferredResponse is { } respond) return Task.FromResult<System.Text.Json.JsonElement?>(respond(request));
                 return Unexpected<System.Text.Json.JsonElement?>();
             }
             public Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,

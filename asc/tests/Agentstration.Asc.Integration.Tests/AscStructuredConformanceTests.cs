@@ -79,7 +79,7 @@ public sealed class AscStructuredConformanceTests
         var valid = await ingestion.IngestAsync(Input("atomic", """{"items":[{"title":"valid"}]}"""));
         Assert.HasCount(1, valid.Members);
         await AscTestHost.Error("forbidden", () => AscDocumentClient.ConnectAsync(mcp, "ascdoc", Store,
-            Target with { Target = Target.Target! with { DataSpaceId = "foreign" } }));
+            Target with { Target = Target.Target! with { StoreUid = "foreign" } }));
         await AscTestHost.Error("forbidden", () => AscDocumentClient.ConnectAsync(mcp, "ascdoc", Store,
             Target with { Collection = "foreign", Target = Target.Target! with { EntitySetId = "foreign" } }));
     }

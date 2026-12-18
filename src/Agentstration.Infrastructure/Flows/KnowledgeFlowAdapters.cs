@@ -334,7 +334,7 @@ public sealed class KnowledgeSnapshotArtifactResolver(IResourceStore store)
             {
                 DataContract = artifact.Value.Receipt.DataContract,
                 RecordContract = artifact.Value.Receipt.Materialization?.RecordContract,
-                Content = artifact.Value.Receipt.Materialization?.Publication is { DataSpace: not null } retained ? retained : null
+                Content = artifact.Value.Receipt.Materialization?.Publication is { Store: not null } retained ? retained : null
             });
         }
         return result;

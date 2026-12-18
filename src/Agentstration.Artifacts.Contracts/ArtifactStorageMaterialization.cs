@@ -28,31 +28,33 @@ public sealed record ArtifactStorageReferenceLimits
 {
     public const string SectionName = "Agentstration:ArtifactStorageReferences";
     public const int DefaultMaximumReferenceCharacters = 131_072;
-    public const int DefaultMaximumDataSpaceReferenceCharacters = 2_500_000;
+    public const int DefaultMaximumStoreReferenceCharacters = 2_500_000;
 
     public int MaximumReferenceCharacters { get; init; } = DefaultMaximumReferenceCharacters;
-    public int MaximumDataSpaceReferenceCharacters { get; init; } = DefaultMaximumDataSpaceReferenceCharacters;
+    public int MaximumStoreReferenceCharacters { get; init; } = DefaultMaximumStoreReferenceCharacters;
 
     public void Validate()
     {
         if (MaximumReferenceCharacters < 1 || MaximumReferenceCharacters >= Array.MaxLength
-            || MaximumDataSpaceReferenceCharacters < 1 || MaximumDataSpaceReferenceCharacters >= Array.MaxLength)
+            || MaximumStoreReferenceCharacters < 1 || MaximumStoreReferenceCharacters >= Array.MaxLength)
             throw new InvalidOperationException($"{SectionName} requires positive limits that fit an in-memory reference.");
     }
 }
 
 public static class ArtifactStorageReferences
 {
-    private const string Prefix = "artifact-storage-v3.";
+    private const string Prefix = "artifact-storage-v4.";
     private static readonly ArtifactStorageReferenceLimits DefaultLimits = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static string PublicationIdentity(StoragePublicationReference reference) =>
         reference.Records is not null
             ? "record-publication:" + reference.Target.Storage.StorageUid.ToString("N") + ":" + reference.Key
+                + ":" + reference.Records.DocumentPublication?.Target.Collection.StoreUid.ToString("N")
                 + ":" + reference.Records.DocumentPublication?.Target.CollectionUid.ToString("N")
                 + ":" + reference.Records.DocumentPublication?.Publication.Id + ":" + reference.Version
         : reference.Document is { } document
-            ? "document-publication:" + reference.Target.Storage.StorageUid.ToString("N") + ":" + document.Publication.Target.CollectionUid.ToString("N")
+            ? "document-publication:" + reference.Target.Storage.StorageUid.ToString("N")
+                + ":" + document.Publication.Target.Collection.StoreUid.ToString("N") + ":" + document.Publication.Target.CollectionUid.ToString("N")
                 + ":" + document.Publication.Publication.Id + ":" + document.DocumentId
             : "publication:" + reference.Target.Storage.StorageUid.ToString("N") + ":" + reference.Key;
     public static FlowRunArtifactId Identity(WorkspaceId workspaceId, string identity)
@@ -79,7 +81,7 @@ public static class ArtifactStorageReferences
     }
 
     private static int MaximumLength(ArtifactStorageMaterialization value, ArtifactStorageReferenceLimits limits) =>
-        value.Publication?.DataSpace is null ? limits.MaximumReferenceCharacters : limits.MaximumDataSpaceReferenceCharacters;
+        value.Publication?.Store is null ? limits.MaximumReferenceCharacters : limits.MaximumStoreReferenceCharacters;
 
     public static ArtifactStorageMaterialization? Parse(string value, ArtifactStorageReferenceLimits? limits = null)
     {
@@ -87,7 +89,7 @@ public static class ArtifactStorageReferences
         var effective = limits ?? DefaultLimits;
         try
         {
-            if (value.Length > Math.Max(effective.MaximumReferenceCharacters, effective.MaximumDataSpaceReferenceCharacters)) throw new FormatException();
+            if (value.Length > Math.Max(effective.MaximumReferenceCharacters, effective.MaximumStoreReferenceCharacters)) throw new FormatException();
             var decoded = JsonSerializer.Deserialize<ArtifactStorageMaterialization>(Convert.FromBase64String(value[Prefix.Length..]), Json)
                 ?? throw new FormatException();
             if (value.Length > MaximumLength(decoded, effective)) throw new FormatException();

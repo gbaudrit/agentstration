@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Flows;
 using Agentstration.Resources;
 
@@ -73,4 +74,7 @@ public sealed record WorkItemSnapshot(
     WorkResult? Result,
     WorkError? Error,
     long Version,
-    ResourceScopeRef? ScopeRef = null);
+    ResourceScopeRef? ScopeRef = null) : IExecutionOriginRecord
+{
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
+}

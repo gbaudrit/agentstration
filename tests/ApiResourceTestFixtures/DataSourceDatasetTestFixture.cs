@@ -244,7 +244,12 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         for (var attempt = 0; attempt < 300; attempt++)
         {
             var value = (await client.GetFromJsonAsync<DataSourceAcquisitionResource>($"/api/datasourceacquisitions/{name}"))!;
-            if (value.State == expected) return value;
+            if (value.State == expected && !value.ProducerPublicationPending) return value;
+            if (value.ProducerPublicationPending && expected == DataSourceAcquisitionState.Succeeded)
+            {
+                await Task.Delay(20);
+                continue;
+            }
             if (value.State is DataSourceAcquisitionState.Succeeded or DataSourceAcquisitionState.Failed
                 or DataSourceAcquisitionState.Cancelled or DataSourceAcquisitionState.TimedOut)
                 Assert.Fail($"Expected acquisition state {expected}, received {value.State} with {value.ErrorCode}. {value.ErrorMessage}");

@@ -1,12 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Agentstration.DataSpaces;
 using Agentstration.JsonSchemaToEdm;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
@@ -29,7 +29,7 @@ public sealed class DataSourceStructuredDestinationTests
         using var api = new DestinationApi();
         using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
@@ -56,16 +56,18 @@ public sealed class DataSourceStructuredDestinationTests
     }
 
     [TestMethod]
-    [DataRow("existing")]
-    [DataRow("generate")]
-    public async Task PreviewHasNoSideEffectsAndConfirmPinsTheAdoptedModel(string mode)
+    [DataRow("existing", false)]
+    [DataRow("generate", false)]
+    [DataRow("existing", true)]
+    [DataRow("generate", true)]
+    public async Task PreviewHasNoSideEffectsAndConfirmPinsTheAdoptedModel(string mode, bool includeUnavailable)
     {
         using var locale = new TestCultureScope("en-US");
         using var context = new BunitContext();
         using var api = new DestinationApi();
         using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
@@ -75,16 +77,21 @@ public sealed class DataSourceStructuredDestinationTests
             .Add(component => component.OwnerScope, ResourceScopeRef.Instance)
             .Add(component => component.OwnerNamespace, ResourceNamespace.Default)
             .Add(component => component.OwnerName, "rss")
-            .Add(component => component.Storages, [api.Storage])
+            .Add(component => component.Storages, includeUnavailable
+                ? [api.Storage with { Uid = Guid.NewGuid(), ObservedState = new(StorageAvailability.Stale, DateTimeOffset.UnixEpoch, null, []) }, api.Storage]
+                : [api.Storage])
             .Add(component => component.SampleContent, "<div data-testid='mock-source-sample'></div>")
             .Add(component => component.ValueChanged, value => saved = value));
         rendered.Find("[data-testid='structured-destination-configure']").Click();
+        if (includeUnavailable)
+            StringAssert.Contains(rendered.Find("[role=status]").TextContent, "Some Storage resources are unavailable");
         rendered.Find("[data-testid='structured-destination-mode']").Change(mode);
         if (mode == "generate")
         {
             rendered.Find("[data-testid='structured-destination-display-name']").Input("Feed");
             Assert.AreEqual("feed", rendered.Find("[data-testid='structured-destination-name']").GetAttribute("value"));
-            rendered.Find("[data-testid='structured-destination-storage']").Change(api.Storage.Uid.ToString());
+            var storage = rendered.FindAll("[data-testid='structured-destination-storage'] option:not([value=''])").Single();
+            rendered.Find("[data-testid='structured-destination-storage']").Change(storage.GetAttribute("value"));
             rendered.Find("[data-testid='structured-destination-schema-name']").Input("feed-model");
         }
         using var schema = JsonDocument.Parse("""
@@ -141,10 +148,10 @@ public sealed class DataSourceStructuredDestinationTests
         public DataMaterializationPreviewRequest? Design { get; private set; }
         public DataMaterializationPreview? PreviousPreview { get; private set; }
         public ConfirmDataMaterializationRequest? Confirmation { get; private set; }
-        public DataSpaceResource Space { get; } = new()
+        public StoreResource Space { get; } = new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = DataSpaceResourceKinds.DataSpace,
+            Kind = StoreResourceKinds.Store,
             Uid = Guid.NewGuid(),
             ScopeRef = ResourceScopeRef.Instance,
             Metadata = new() { Name = "feed" },
@@ -157,7 +164,7 @@ public sealed class DataSourceStructuredDestinationTests
             Namespace = ResourceNamespace.Default,
             ScopeRef = ResourceScopeRef.Instance
         };
-        public DataSpaceModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
+        public StoreModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
             new("", SchemaFormatIds.CsdlJson, "4.01", Empty, "hash", Reference), [new(Guid.NewGuid(), "Records")], DateTimeOffset.UnixEpoch);
 
         public StructuredIngestionDesign SeedPinnedMapping()
@@ -206,7 +213,7 @@ public sealed class DataSourceStructuredDestinationTests
                     selection, converted.Mapping, options, [], "test", "preview");
                 return Reply(PreviousPreview);
             }
-            if (request.Method == HttpMethod.Post) Writes.Add(path);
+            if (request.Method == HttpMethod.Post && path != "/api/store-profiles/compatible-types") Writes.Add(path);
             if (path == "/api/data-materializations/confirm")
             {
                 Confirmation = await request.Content!.ReadFromJsonAsync<ConfirmDataMaterializationRequest>(cancellationToken);
@@ -234,11 +241,16 @@ public sealed class DataSourceStructuredDestinationTests
             return path switch
             {
                 "/api/schemas" => Reply(new { value = Array.Empty<SchemaResource>() }),
+                "/api/store-profiles/compatible-types" => Reply(new StoreProfileTypeOption[]
+                {
+                    new(new("fixture-documents", "1.0.0", "digest"), "Documents", JsonSerializer.SerializeToElement(new { }),
+                        [new("check_model", "asc.documents/1", "1.0.0")])
+                }),
                 _ when request.Method == HttpMethod.Get && pinned is { } stored && path == $"/api/data-materializations/{stored.Name}" => Reply(stored),
                 "/api/data-materializations" => Reply(new { value = Array.Empty<DataMaterializationResource>() }),
-                "/api/data-spaces" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),
-                "/api/data-spaces" or "/api/data-spaces/feed" => Reply(Space),
-                "/api/data-spaces/feed/adopt" => Reply(Space with { ModelRevisions = [Revision] }),
+                "/api/stores" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),
+                "/api/stores" or "/api/stores/feed" => Reply(Space),
+                "/api/stores/feed/adopt" => Reply(Space with { ModelRevisions = [Revision] }),
                 _ => throw new AssertFailedException("Unexpected API request: " + path)
             };
         }

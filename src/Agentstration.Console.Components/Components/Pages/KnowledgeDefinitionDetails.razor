@@ -1,0 +1,385 @@
+@page "/knowledge/definitions/new"
+@page "/knowledge/definitions/{Name}"
+@using Agentstration.Knowledge.Contracts
+@using Agentstration.Stores
+@implements IDisposable
+@inject KnowledgeDefinitionsApiClient Client
+@inject ConsoleContextState Context
+@inject NavigationManager Navigation
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
+
+<PageTitle>@(saved?.Value.Definition.DisplayName ?? Name ?? T("New")) · Agentstration</PageTitle>
+@if (Name is null)
+{
+    <PageHeader CollectionHref="@CollectionUrl" CollectionLabel="@T("Title")" Title="@T("New")" />
+    @Feedback
+    <ResourceDefinitionForm Id="knowledge-create-form" EditContext="editContext" FieldLabels="FieldLabels" ReadOnly="@(!CanEdit)" Busy="busy">
+        <CreationWizard Steps="CreationSteps" OnFinish="CreateAsync" Busy="busy" Disabled="@(!CanEdit)"
+            CanFinish="Complete" FinishLabel="@T("Save")" FinishTestId="knowledge-create-submit" />
+    </ResourceDefinitionForm>
+}
+else
+{
+    <ConsoleResourceDetailsTemplate CollectionHref="@CollectionUrl" CollectionLabel="@T("Title")"
+        Resource="@(saved?.Value)" RequestedAddress="@requestedAddress" ResourceIdentity="@($"{Owner}|{NamespaceQuery}|{Name}")"
+        Name="@(saved?.Value.Definition.DisplayName ?? Name)" ResourceType="@T("Identity")" IconName="brain"
+        Description="@saved?.Value.Definition.Description" LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync" ShowRefreshAction
+        SectionState="sections" SectionPresentations="Presentations" SectionTestIdPrefix="knowledge" TestId="knowledge-details"
+        AdditionalSections="AdditionalSections" Busy="busy" HasDraft="@(CanEdit && dirty)" Feedback="@Feedback" Yaml="@ResourceYaml">
+        <OverviewContent>
+            @if (saved is { Value: var knowledge })
+            {
+                <FormSection Title="@T("Units")">
+                    <CollectionView TItem="KnowledgeUnitDefinition" Items="knowledge.Definition.Units" Compact ShowViewSwitch="false"
+                        IdentityLabel="@T("UnitKey")" InformationLabels="@(new[] { T("UnitDescription"), T("Operations") })" StateLabel="@T("UnitRequired")">
+                        <Identity Context="unit"><strong>@unit.Key</strong></Identity>
+                        <State Context="unit"><StatusBadge Text="@T(unit.Required ? "Required" : "Optional")" Status="@(unit.Required ? UiStatus.Info : UiStatus.Neutral)" /></State>
+                        <Information Context="unit">
+                            <CollectionValue Label="@T("UnitDescription")">@unit.Description</CollectionValue>
+                            <CollectionValue Label="@T("Operations")">@string.Join(" · ", unit.Requirements.Operations.Select(FormatOperation))</CollectionValue>
+                        </Information>
+                    </CollectionView>
+                </FormSection>
+            }
+        </OverviewContent>
+        <OverviewConfiguration>
+            @if (saved is { Value: var knowledge })
+            {
+                <dl class="resource-details">
+                    <dt>@T("Units")</dt><dd>@knowledge.Definition.Units.Count</dd>
+                </dl>
+            }
+        </OverviewConfiguration>
+        <DefinitionContent Context="section">
+            @if (saved is not null)
+            {
+                <ResourceDefinitionForm Id="knowledge-definition-form" EditContext="editContext" FieldLabels="FieldLabels" OnValidSubmit="SaveAsync"
+                    Busy="busy" ReadOnly="@(!CanEdit)" Sections="Presentations" SectionState="sections" SectionContent="DefinitionContent" />
+            }
+        </DefinitionContent>
+        <AdditionalContent Context="section">
+            @if (section == "versions" && saved is not null)
+            {
+                <KnowledgeVersionsPanel @key="(saved.Value.Uid, BindingOwner)" Definition="saved" BindingOwner="BindingOwner"
+                    CanPublish="@(CanEdit && !dirty)" CanEditBindings="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)" />
+            }
+        </AdditionalContent>
+        <DraftActions>
+            <button type="button" class="button-secondary" @onclick="Discard" disabled="@busy">@Forms["Cancel"]</button>
+            <button type="submit" class="button-primary" form="knowledge-definition-form" disabled="@(busy || !Complete)">@T("Save")</button>
+        </DraftActions>
+    </ConsoleResourceDetailsTemplate>
+}
+
+@code {
+    [Parameter] public string? Name { get; set; }
+    [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "uid")] public Guid? ExpectedUid { get; set; }
+    [SupplyParameterFromQuery(Name = "context")] public string? ContextQuery { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly ResourceSectionState sections = new();
+    private readonly EditContext editContext = new(new object());
+    private static readonly IReadOnlyDictionary<string, string> FieldLabels = new Dictionary<string, string>();
+    private List<UnitDraft> units = [new()];
+    private ResourceSnapshot<KnowledgeResource>? saved;
+    private ResourceAddress? requestedAddress;
+    private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private (string? Name, string? Namespace, string? Owner, string? Context, Guid? Uid)? loadedRoute;
+    private int loadRevision;
+    private ResourceScopeRef? creationScope;
+    private string name = "", displayName = "", resourceNamespace = ResourceNamespace.Default.Value, labels = "";
+    private string? error, description;
+    private bool busy, dirty;
+    private bool CanEdit => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
+        && (Name is null || saved is not null && saved.Value.ScopeRef == Owner
+            && ResourceOwnershipContext.CanManage(saved.Value.ScopeRef, Services));
+    private bool Complete => !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName)
+        && units.All(unit => !string.IsNullOrWhiteSpace(unit.Key) && !string.IsNullOrWhiteSpace(unit.Description) && !unit.InvalidOperation);
+    private ResourceScopeRef Owner => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? ResourceScopeRef.Instance.Value);
+    private ResourceScopeRef BindingOwner => ResourceScopeRef.Parse(Context.Current?.SelectedScopeRef ?? Owner.Value);
+    private string CollectionUrl => ResourceOwnershipContext.PreserveNavigation("/knowledge", Services);
+    private string ResourceYaml => saved is { Value: var resource }
+        ? ResourceManifestSerializer.ToYaml(new { resource.ApiVersion, resource.Kind, resource.Metadata, resource.ScopeRef, resource.Definition })
+        : string.Empty;
+    private string T(string key) => Localizer["Definitions." + key].Value;
+    private RenderFragment Feedback => @<text>@if (error is not null) { <p role="alert" class="field-error">@error</p> }</text>;
+    private IReadOnlyList<ResourceNavigationItem> AdditionalSections => [new("versions", T("Versions"), "code")];
+    private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
+    {
+        ["definition/identity"] = new() { ReadOnly = !CanEdit },
+        ["definition/configuration"] = new() { ReadOnly = !CanEdit },
+        ["yaml"] = new() { ReadOnly = true }
+    };
+    private IReadOnlyList<CreationWizardStep> CreationSteps =>
+    [
+        new("identity", Forms["Identity"], Identity) { IsComplete = !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName) },
+        new("units", T("Units"), UnitFields) { IsComplete = Complete },
+        new("review", T("Review"), Review) { IsComplete = Complete }
+    ];
+
+    private RenderFragment DefinitionContent(string path) => path == "definition/identity" ? Identity : UnitFields;
+    private RenderFragment Identity => @<ResourceIdentityEditor ResourceKind="@KnowledgeKinds.Knowledge"
+        @bind-DisplayName="displayName" @bind-DisplayName:after="Changed" @bind-TechnicalName="name" @bind-TechnicalName:after="Changed"
+        @bind-Namespace="resourceNamespace" @bind-Namespace:after="Changed" NamespaceEditable @bind-Description="description" @bind-Description:after="Changed"
+        ScopeRef="@(Name is null ? creationScope : saved?.Value.ScopeRef)" ScopeRefChanged="scope => creationScope = scope"
+        IsNew="@(Name is null)" ReadOnly="@(!CanEdit)" LabelsReadOnly="@(Name is not null)" @bind-Labels="labels" @bind-Labels:after="Changed" DisplayNameTestId="knowledge-display-name" TechnicalNameTestId="knowledge-name" />;
+
+    private RenderFragment Review => @<FormSection Title="@T("Review")">
+        <ResourceIdentitySummary DisplayName="@displayName" TechnicalName="@name" Namespace="@resourceNamespace" Description="@description">
+            <Scope><ResourceScopeBadge ScopeRef="@(creationScope ?? Owner)" /></Scope>
+            <AdditionalDetails><dt>@T("Units")</dt><dd>@string.Join(", ", units.Select(unit => unit.Key))</dd></AdditionalDetails>
+        </ResourceIdentitySummary>
+    </FormSection>;
+
+    private RenderFragment UnitFields => @<text>
+        @foreach (var unit in units)
+        {
+            <FormSection @key="unit" Title="@(string.IsNullOrWhiteSpace(unit.Key) ? T("Unit") : unit.Key)">
+                <FormGrid>
+                    <FormField Label="@T("UnitKey")" Required>
+                        <ClearableText data-testid="knowledge-unit-key" @bind-Value="unit.Key" @bind-Value:after="Changed" Disabled="@(!CanEdit || busy || unit.Existing)" />
+                    </FormField>
+                    <FormField Label="@T("UnitDescription")" Required>
+                        <ClearableText data-testid="knowledge-unit-description" @bind-Value="unit.Description" @bind-Value:after="Changed" Disabled="@(!CanEdit || busy)" />
+                    </FormField>
+                    <ResourceActivationToggle Label="@T("UnitRequired")" @bind-Enabled="unit.Required" @bind-Enabled:after="Changed" Disabled="@(!CanEdit || busy)" />
+                </FormGrid>
+                <FormField Label="@T("Operations")">
+                    <ClearableSelect TValue="string" Value="@unit.OperationChoice" ValueChanged="choice => ChooseOperation(unit, choice)"
+                        data-testid="knowledge-unit-operations" Disabled="@(!CanEdit || busy)">
+                        <option value="">@T("ChooseOperation")</option>
+                        @foreach (var operation in StandardOperations.Where(operation => !unit.Operations.Contains(operation)))
+                        {
+                            <option value="@FormatOperation(operation)">@OperationLabel(operation)</option>
+                        }
+                        <option value="custom">@T("CustomOperation")</option>
+                    </ClearableSelect>
+                </FormField>
+                @if (unit.OperationChoice == "custom")
+                {
+                    <FormGrid>
+                        <FormField Label="@T("CustomOperation")" Help="@T("OperationFormat")">
+                            <ChildContent><ClearableText @bind-Value="unit.Custom" @bind-Value:after="() => ValidateOperation(unit)"
+                                data-testid="knowledge-unit-custom-operation" Disabled="@(!CanEdit || busy)" /></ChildContent>
+                            <Validation>@if (unit.InvalidOperation) { <span class="validation-message" data-testid="knowledge-operation-validation">@T("InvalidOperation")</span> }</Validation>
+                        </FormField>
+                        <FormActions><button type="button" class="button-secondary" disabled="@(!CanEdit || busy || string.IsNullOrWhiteSpace(unit.Custom) || unit.InvalidOperation)"
+                            @onclick="() => AddCustomOperation(unit)">@T("AddOperation")</button></FormActions>
+                    </FormGrid>
+                }
+                @if (unit.Operations.Count > 0)
+                {
+                    <CollectionView TItem="StoreOperationRequirement" Items="unit.Operations" Compact ShowViewSwitch="false" IdentityLabel="@T("Operations")" InformationLabels="@(Array.Empty<string>())">
+                        <Identity Context="operation"><code>@FormatOperation(operation)</code></Identity>
+                        <Information Context="operation">@string.Empty</Information>
+                        <Actions Context="operation">
+                            @if (CanEdit)
+                            {
+                                <button type="button" class="button-secondary" disabled="@busy" @onclick="() => RemoveOperation(unit, operation)">@T("RemoveOperation")</button>
+                            }
+                        </Actions>
+                    </CollectionView>
+                }
+                @if (CanEdit)
+                {
+                    <FormActions><button type="button" class="button-secondary" disabled="@(busy || units.Count == 1)" @onclick="() => Remove(unit)">@T("RemoveUnit")</button></FormActions>
+                }
+            </FormSection>
+        }
+        @if (CanEdit)
+        {
+            <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="Add"><UiIcon Name="plus" /> @T("AddUnit")</button></FormActions>
+        }
+    </text>;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await Context.EnsureLoadedAsync(cancellation.Token);
+        var route = (Name, NamespaceQuery, ScopeQuery ?? Context.Current?.SelectedScopeRef, ContextQuery, ExpectedUid);
+        if (loadedRoute == route) return;
+        loadedRoute = route;
+        saved = null;
+        requestedAddress = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var revision = ++loadRevision;
+        error = null;
+        if (Name is null)
+        {
+            saved = null;
+            creationScope = Owner;
+            Discard();
+            return;
+        }
+        load = saved is null ? new(ResourceLoadStatus.Loading) : new(ResourceLoadStatus.Refreshing) { HasContent = true };
+        if (!Context.HasPermission(AuthorizationPermissions.ResourcesRead))
+        {
+            saved = null;
+            load = new(ResourceLoadStatus.Forbidden);
+            return;
+        }
+        try
+        {
+            var address = new ScopedResourceAddress(Owner, ResourceNamespace.Parse(NamespaceQuery), KnowledgeKinds.Knowledge, Name);
+            requestedAddress = address.Address;
+            var loaded = await Client.GetAsync(address, cancellation.Token);
+            if (revision != loadRevision) return;
+            if (loaded.Value.ScopeRef != address.ScopeRef || loaded.Value.Address != address.Address
+                || ExpectedUid is { } uid && loaded.Value.Uid != uid)
+                throw new InvalidOperationException("The response did not match the requested Knowledge definition.");
+            saved = loaded;
+            Discard();
+            load = new(ResourceLoadStatus.Ready);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+        {
+            if (revision != loadRevision) return;
+            saved = null;
+            load = new(exception.StatusCode == System.Net.HttpStatusCode.NotFound ? ResourceLoadStatus.NotFound : ResourceLoadStatus.Forbidden);
+        }
+        catch (Exception exception) when (IsRequestFailure(exception))
+        {
+            if (revision != loadRevision) return;
+            load = new(ResourceLoadStatus.Failed) { HasContent = saved is not null };
+        }
+    }
+
+    private void Discard()
+    {
+        displayName = saved?.Value.Definition.DisplayName ?? "";
+        name = saved?.Value.Name ?? "";
+        description = saved?.Value.Definition.Description ?? "";
+        labels = saved is null ? "" : string.Join(Environment.NewLine,
+            saved.Value.Metadata.Tags.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => $"{pair.Key}={pair.Value}"));
+        resourceNamespace = saved?.Value.Namespace.Value ?? ResourceNamespace.Default.Value;
+        units = saved?.Value.Definition.Units.Select(unit => new UnitDraft
+        {
+            Key = unit.Key, Description = unit.Description, Required = unit.Required,
+            Existing = true, Requirements = unit.Requirements,
+            Operations = unit.Requirements.Operations.ToList()
+        }).ToList() ?? [new()];
+        dirty = false;
+    }
+
+    private async Task CreateAsync(CreationWizardFinish finish)
+    {
+        if (!editContext.Validate())
+        {
+            finish.ReturnToStepId = "identity";
+            return;
+        }
+
+        await SaveAsync();
+        if (saved is null) finish.ReturnToStepId = "units";
+    }
+
+    private Task SaveAsync() => ExecuteAsync(async () =>
+    {
+        if (!CanEdit || !Complete) return;
+        var unitDefinitions = units.Select(unit => new KnowledgeUnitDefinition(unit.Key.Trim(), unit.Description.Trim(), unit.Required,
+            unit.Requirements with { Operations = unit.Operations.ToArray() })).ToArray();
+        var result = await Client.SaveAsync(new CreateKnowledgeRequest(name, new(displayName, unitDefinitions, description,
+            saved?.Value.Definition.Enabled ?? true), Name is null ? creationScope ?? Owner : Owner, ResourceNamespace.Parse(resourceNamespace))
+            { Tags = Name is null ? AgentEditorModel.ParseMap(labels, "tag") : null },
+            saved is null ? null : Address(saved.Value), saved?.ETag, cancellation.Token);
+        saved = result;
+        Discard();
+        if (Name is null)
+            Navigation.NavigateTo(ResourceOwnershipContext.Resource(Services, "/knowledge/definitions", result.Value.Name, result.Value.Namespace, result.Value.ScopeRef) + "#overview");
+    });
+
+    private static string FormatOperation(StoreOperationRequirement operation) =>
+        operation.Profile is null ? operation.Operation : $"{operation.Profile}@{operation.ProfileVersion}:{operation.Operation}";
+
+    private static readonly StoreOperationRequirement[] StandardOperations =
+    [
+        new("query"), new("acquire"), new("recall"), new("retain"), new("reflect"),
+        new("query", "asc.documents/1", "1.0.0"),
+        new("read_text", "asc.content/1", "1.0.0")
+    ];
+
+    private string OperationLabel(StoreOperationRequirement operation) => operation.Profile is null
+        ? T("Operation." + operation.Operation) : FormatOperation(operation);
+
+    private void ChooseOperation(UnitDraft unit, string choice)
+    {
+        unit.OperationChoice = choice;
+        unit.Custom = "";
+        unit.InvalidOperation = false;
+        if (StandardOperations.FirstOrDefault(operation => FormatOperation(operation) == choice) is { } selected)
+        {
+            unit.Operations.Add(selected);
+            unit.OperationChoice = "";
+            Changed();
+        }
+    }
+
+    private static StoreOperationRequirement? ParseOperation(string value)
+    {
+        if (value.Length == 0 || value.Contains(',') || value.Any(char.IsWhiteSpace)) return null;
+        if (!value.Contains(':') && !value.Contains('@')) return new(value);
+        var parts = value.Split(['@', ':']);
+        return parts.Length == 3 && parts.All(part => part.Length > 0) && value.IndexOf('@') < value.IndexOf(':')
+            ? new(parts[2], parts[0], parts[1]) : null;
+    }
+
+    private static void ValidateOperation(UnitDraft unit) =>
+        unit.InvalidOperation = unit.Custom.Length != 0 && (ParseOperation(unit.Custom.Trim()) is not { } parsed || unit.Operations.Contains(parsed));
+
+    private void AddCustomOperation(UnitDraft unit)
+    {
+        if (ParseOperation(unit.Custom.Trim()) is not { } operation || unit.Operations.Contains(operation)) return;
+        unit.Operations.Add(operation);
+        ChooseOperation(unit, "");
+        Changed();
+    }
+
+    private void RemoveOperation(UnitDraft unit, StoreOperationRequirement operation)
+    {
+        unit.Operations.Remove(operation);
+        ValidateOperation(unit);
+        Changed();
+    }
+
+    private async Task ExecuteAsync(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (IsRequestFailure(exception))
+        { error = T("Error"); }
+        finally { busy = false; }
+    }
+
+    private static bool IsRequestFailure(Exception exception) => exception is HttpRequestException or AgentstrationApiException
+        or ArgumentException or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException;
+
+    private void Changed() => dirty = true;
+    private void Add() { units.Add(new()); Changed(); }
+    private void Remove(UnitDraft unit) { units.Remove(unit); Changed(); }
+    private static ScopedResourceAddress Address(KnowledgeResource resource) =>
+        new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name);
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+
+    private sealed class UnitDraft
+    {
+        public string Key { get; set; } = "";
+        public string Description { get; set; } = "";
+        public List<StoreOperationRequirement> Operations { get; init; } = [];
+        public string OperationChoice { get; set; } = "";
+        public string Custom { get; set; } = "";
+        public bool InvalidOperation { get; set; }
+        public bool Required { get; set; } = true;
+        public bool Existing { get; set; }
+        public KnowledgeUnitRequirements Requirements { get; init; } = new([]);
+    }
+}

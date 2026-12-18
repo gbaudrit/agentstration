@@ -1,0 +1,58 @@
+apiVersion: agentstration.io/v1
+kind: ModelProvider
+metadata: { name: nantes-ollama }
+definition:
+  displayName: Nantes - Ollama local
+  extension: { id: Agentstration.Extensions.Ollama }
+  contributionId: ollama
+---
+apiVersion: agentstration.io/v1
+kind: ModelProfile
+metadata: { name: nantes-ollama-chat }
+definition:
+  displayName: Nantes - Modèle Ollama
+  provider: { name: nantes-ollama, scopeRef: /instance }
+  model:
+    name:
+      valueFrom:
+        configuration: Agentstration:Bootstrap:Parameters:NantesOllamaModel
+        type: string
+        default: "qwen3:1.7b"
+  generation:
+    temperature: 0.2
+---
+apiVersion: agentstration.io/v1
+kind: Agent
+metadata: { name: nantes-veille-memoire }
+definition:
+  displayName: Nantes - Assistant de veille avec mémoire
+  handler: prompt-agent
+  instructions: |
+    Réponds en français sur les alertes et les actualités de Nantes.
+    Pour les alertes officielles, consulte nantes_alertes_query.
+    Pour les actualités, consulte nantes_actualites_query et cite les liens disponibles.
+    Distingue clairement les notifications officielles des articles de presse et date les informations.
+    Si la question dépend d'une préférence ou d'un élément de contexte déjà connu, consulte nantes_memoire_recall.
+    Si l’utilisateur demande de mémoriser une préférence ou un fait durable, enregistre uniquement ce fait avec nantes_memoire_retain.
+    Confirme un enregistrement terminé si le résultat est stored. Si le résultat est queued, indique que la demande est en cours de traitement.
+    Si une source est indisponible ou que la mémoire ne renvoie rien, indique ce que tu as pu vérifier.
+  modelProfile: { name: nantes-ollama-chat, scopeRef: /instance }
+  runtimeProfile: { name: maf-builtin, scopeRef: /instance }
+  knowledgeRequirements:
+    - key: nantes
+      required: true
+      binding: { name: nantes-metropole-knowledge-local }
+      version: 1.0.0
+      operations:
+        - { unit: alertes, name: query }
+        - { unit: actualites, name: query }
+  privateStoreRequirements:
+    - key: memoire
+      knowledgeKey: nantes
+      profile: { name: hindsight-memory, scopeRef: /instance }
+      version: 1.0.0
+      policy:
+        visibility: private
+        lifetime: durable
+        isolation: perInitiatorIdentity
+      operations: [{ operation: recall }, { operation: retain }]

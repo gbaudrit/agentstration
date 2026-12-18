@@ -7,6 +7,48 @@ namespace Agentstration.Asc.Abstractions;
 // The executable schema is shared by server publication and client compatibility checks.
 public static class AscSchemas
 {
+    public static bool MatchesOperation(string profile, string operation, JsonElement input, JsonElement output)
+    {
+        try
+        {
+            return profile switch
+            {
+                AscStoreLifecycle.Profile => JsonElement.DeepEquals(input, StoreLifecycleInput(operation))
+                    && JsonElement.DeepEquals(output, StoreLifecycleOutput(operation)),
+                AscContract.Profile => JsonElement.DeepEquals(input, Input(operation))
+                    && JsonElement.DeepEquals(output, Output(operation)),
+                AscDocuments.Profile => JsonElement.DeepEquals(input, AscDocumentSchemas.Input(operation))
+                    && JsonElement.DeepEquals(output, AscDocumentSchemas.Output(operation)),
+                _ => false
+            };
+        }
+        catch (AscException)
+        {
+            return false;
+        }
+    }
+
+    public static JsonElement StoreLifecycleInput(string operation) => AscStoreLifecycle.IsOperation(operation)
+        ? For<AscStoreLifecycleRequest>()
+        : throw new AscException("unsupported_operation", "Unknown ASC Store lifecycle operation.");
+
+    public static JsonElement StoreLifecycleOutput(string operation)
+    {
+        AscValidation.Require(AscStoreLifecycle.IsOperation(operation), "unsupported_operation",
+            "Unknown ASC Store lifecycle operation.");
+        var schema = JsonNode.Parse(ForReply<AscStoreLifecycleReceipt>().GetRawText())!.AsObject();
+        var receipt = schema["properties"]!["data"]!["properties"]!;
+        receipt["operation"] = new JsonObject { ["const"] = operation };
+        var result = receipt["result"]!["properties"]!;
+        result["status"] = new JsonObject
+        {
+            ["enum"] = JsonSerializer.SerializeToNode(AscStoreLifecycle.Statuses(operation), AscContract.JsonOptions)
+        };
+        if (operation != AscStoreLifecycle.Ensure) result["locator"] = JsonValue.Create(false);
+        if (operation != AscStoreLifecycle.Delete) result["removal"] = JsonValue.Create(false);
+        return JsonSerializer.SerializeToElement(schema);
+    }
+
     public static JsonElement Input(string operation) => operation switch
     {
         "describe" => For<AscInvocation<AscDescribeRequest>>(),

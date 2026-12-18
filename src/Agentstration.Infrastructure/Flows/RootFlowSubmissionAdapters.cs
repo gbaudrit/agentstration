@@ -48,6 +48,7 @@ public sealed class RootFlowRunGateway(FlowRunService runs) : IRootFlowRunGatewa
             request.Scope)
         {
             DefinitionScopeRef = request.Target.ScopeRef,
+            VerifiedOrigin = request.VerifiedOrigin,
             SecretInputs = request.SecretInputs,
             ToolInvocationOwner = request.ToolInvocationOwner,
             ToolExecutionDeadline = request.ToolExecutionDeadline,

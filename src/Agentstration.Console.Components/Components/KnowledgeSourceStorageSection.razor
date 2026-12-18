@@ -9,13 +9,13 @@
                 <ClearableSelect TValue="string" AllowClear="false" Value="@Model.OutputMode"
                     ValueExpression="@(() => Model.OutputMode)" ValueChanged="ChangeOutputMode" data-testid="knowledge-output-mode">
                     <option value="retain">@T("ArtifactOutputDefault")</option>
-                    <option value="structured">@T("StructuredOutputDataSpace")</option>
+                    <option value="structured">@T("StructuredOutputStore")</option>
                     <option value="content">@T("OutputStorage")</option>
                 </ClearableSelect>
             </FormField>
             @if (Model.OutputMode == "retain")
             {
-                <p class="form-help form-span-2">@T("RetainedDataSpaceHelp")</p>
+                <p class="form-help form-span-2">@T("RetainedStoreHelp")</p>
             }
             @if (Model.OutputMode == "content")
             {
@@ -91,7 +91,7 @@
         await NotifyChangedAsync();
     }
 
-    private Task ChangeStructuredOutput(Agentstration.DataSpaces.StructuredIngestionDesign? value)
+    private Task ChangeStructuredOutput(Agentstration.Stores.StructuredIngestionDesign? value)
     {
         Model.StructuredOutput = value;
         return NotifyChangedAsync();

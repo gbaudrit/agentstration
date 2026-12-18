@@ -295,11 +295,12 @@ public sealed class ToolSetBootstrapResourceHandler(ToolSetService service) : IB
     }
 }
 
-public sealed class AgentBootstrapResourceHandler(
+internal sealed class AgentBootstrapResourceHandler(
     AgentManagementService service,
     ModelProfileManagementService modelProfiles,
     RuntimeProfileManagementService runtimeProfiles,
-    ToolSetService serviceToolSets) : IBootstrapResourceHandler
+    ToolSetService serviceToolSets,
+    AgentBootstrapInformationBindings information) : IBootstrapResourceHandler
 {
     public string Kind => AgentResourceKinds.Agent;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -315,8 +316,15 @@ public sealed class AgentBootstrapResourceHandler(
         {
             ScopeRef = DataSourceProfileBootstrapResourceHandler.TargetScope(operation)
         };
-        if (await service.GetAgentExactAsync(value.ScopeRef.Value, value.Namespace, value.Name, cancellationToken) is not null)
+        var existing = await service.GetAgentExactAsync(value.ScopeRef.Value, value.Namespace, value.Name, cancellationToken);
+        var resolved = await information.ResolveAsync(resource, value, existing?.Value, planning, cancellationToken);
+        if (existing is not null)
+        {
+            if (AgentBootstrapInformationBindings.HasRequirements(resource)
+                && (resolved is null || !SameInformation(existing.Value, resolved)))
+                throw new InvalidOperationException("bootstrap_agent_information_conflict");
             return new(BootstrapResourceDisposition.Skip);
+        }
         ValidateBasic(value);
         var model = value.Definition.ModelProfile.Resolve(value.Namespace, ModelResourceKinds.ModelProfile);
         var runtime = value.Definition.RuntimeProfile.Resolve(value.Namespace, RuntimeProfileResourceKinds.RuntimeProfile);
@@ -335,8 +343,13 @@ public sealed class AgentBootstrapResourceHandler(
             throw new InvalidOperationException($"Referenced model profile '{model}' does not exist and was not planned earlier.");
         if (!runtimeExists && !WorkspaceBootstrapResource.IsAvailable(planning, runtime.Kind, runtime.Name, runtime.Namespace))
             throw new InvalidOperationException($"Referenced runtime profile '{runtime}' does not exist and was not planned earlier.");
-        if (modelExists && runtimeExists && toolSetsExist)
-            await service.ValidateForCreateAsync(value, cancellationToken);
+        if (resolved is not null)
+        {
+            if (modelExists && runtimeExists && toolSetsExist)
+                await service.ValidateForCreateAsync(resolved, cancellationToken);
+            else if (AgentBootstrapInformationBindings.HasRequirements(resource))
+                await information.ValidateResolvedAsync(resolved, cancellationToken);
+        }
         return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace);
     }
 
@@ -350,8 +363,12 @@ public sealed class AgentBootstrapResourceHandler(
             ScopeRef = DataSourceProfileBootstrapResourceHandler.TargetScope(operation)
         };
         var existing = await service.GetAgentExactAsync(value.ScopeRef.Value, value.Namespace, value.Name, cancellationToken);
+        value = await information.ResolveAsync(resource, value, existing?.Value, null, cancellationToken)
+            ?? throw new InvalidOperationException("bootstrap_agent_information_dependency_missing");
         if (existing is not null)
         {
+            if (AgentBootstrapInformationBindings.HasRequirements(resource) && !SameInformation(existing.Value, value))
+                return BootstrapResourceApplyResult.Conflict;
             // Resume an interrupted initial preparation, including Agents created by
             // older Bootstrap versions. Never activate later user-authored generations
             // or substitute a changed catalog definition for the saved definition.
@@ -375,6 +392,12 @@ public sealed class AgentBootstrapResourceHandler(
         operation.ObserveOperation?.Invoke("generation_apply", "succeeded");
         return BootstrapResourceApplyResult.Created;
     }
+
+    private static bool SameInformation(AgentResource existing, AgentResource desired) =>
+        JsonElement.DeepEquals(JsonSerializer.SerializeToElement(existing.Definition.Knowledge),
+            JsonSerializer.SerializeToElement(desired.Definition.Knowledge))
+        && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(existing.Definition.PrivateStores),
+            JsonSerializer.SerializeToElement(desired.Definition.PrivateStores));
 
     private static void ValidateBasic(AgentResource resource)
     {

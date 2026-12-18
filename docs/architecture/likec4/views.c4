@@ -42,6 +42,11 @@ views {
     include agentstration.server.transport -> agentstration.server.flow
     include agentstration.server.transport -> agentstration.server.runtime
     include agentstration.server.transport -> agentstration.server.tools
+    include agentstration.server.transport -> agentstration.server.information
+    include agentstration.server.distribution -> agentstration.server.information
+    include agentstration.server.runtime -> agentstration.server.information
+    include agentstration.server.information -> agentstration.server.storageExecution
+    include agentstration.server.tools -> agentstration.server.storageExecution
     include agentstration.server.distribution -> agentstration.server.resources
     include agentstration.server.distribution -> agentstration.server.flow
     include agentstration.server.scheduling -> agentstration.server.resources

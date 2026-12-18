@@ -104,7 +104,7 @@ public sealed partial class DataSourceDatasetTests
         var artifact = snapshot.Artifacts.Single();
         if (structured is not null)
         {
-            Assert.HasCount(2, artifact.Content!.DataSpace!.Members);
+            Assert.HasCount(2, artifact.Content!.Store!.Members);
             var result = await services.GetRequiredService<KnowledgeAccessService>().QueryDocumentsAsync(id, new()
             {
                 SnapshotId = snapshot.Name,

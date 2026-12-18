@@ -1,9 +1,9 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.DataSources;
 
@@ -13,7 +13,7 @@ public sealed partial class DataSourceDocumentAccessService
         string ConsumerScope, DateTimeOffset Expires, StorageDocumentQuery Query);
 
     private async Task<DataSourceDocumentDescription> DescribeStandaloneAsync(
-        DataSourceDocumentSelection selection, DataSpaceMaterializationReference publication, CancellationToken ct)
+        DataSourceDocumentSelection selection, StoreMaterializationReference publication, CancellationToken ct)
     {
         var consumer = ValidateStandaloneSelection(selection, publication);
         try
@@ -22,11 +22,11 @@ public sealed partial class DataSourceDocumentAccessService
             EnsureStructuredContract(selection, capabilities);
             return new(selection, "", Guid.Empty, publication.PublicationId, capabilities);
         }
-        catch (DataSpaceException exception) { throw Error(exception.Code); }
+        catch (StoreException exception) { throw Error(exception.Code); }
     }
 
     private async Task<DataSourceDocumentQueryResult> QueryStandaloneAsync(DataSourceDocumentSelection selection,
-        DataSpaceMaterializationReference publication, DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct)
+        StoreMaterializationReference publication, DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct)
     {
         var consumer = ValidateStandaloneSelection(selection, publication);
         if (request.AcquisitionId is not null || request.Profile != selection.Contract.Profile)
@@ -70,23 +70,23 @@ public sealed partial class DataSourceDocumentAccessService
             return new("", Guid.Empty, publication.PublicationId, selection.Contract, page with { Cursor = null }, next,
                 next is null ? null : cursor.Expires)
             {
-                DataSpaceUid = publication.DataSpaceUid,
+                StoreUid = publication.StoreUid,
                 Records = page.Documents.Select(document => membership[document.Id]).ToArray()
             };
         }
-        catch (DataSpaceException exception) { throw Error(exception.Code); }
+        catch (StoreException exception) { throw Error(exception.Code); }
     }
 
     private StorageResolutionContext ValidateStandaloneSelection(DataSourceDocumentSelection selection,
-        DataSpaceMaterializationReference publication)
+        StoreMaterializationReference publication)
     {
         if (structured is null || selection.Source is null || selection.Contract?.Profile is null
-            || publication.Address.Kind != DataSpaceResourceKinds.DataSpace || publication.Address.Name != selection.Source.Name
+            || publication.Address.Kind != StoreResourceKinds.Store || publication.Address.Name != selection.Source.Name
             || publication.Address.ScopeRef != selection.Source.ScopeRef || publication.Address.Namespace != selection.Source.Namespace
-            || selection.SourceUid != publication.DataSpaceUid || selection.AcquisitionId is not null || selection.AcquisitionUid is not null
+            || selection.SourceUid != publication.StoreUid || selection.AcquisitionId is not null || selection.AcquisitionUid is not null
             || selection.AcquisitionScope != execution.ConsumerScope || publication.Members is null
             || publication.Members.Select(member => member.Id).Distinct(StringComparer.Ordinal).Count() != publication.Members.Count)
-            throw Error("data_space_query_selection_invalid");
+            throw Error("store_query_selection_invalid");
         return new(execution.ConsumerScope, ResourceAddress.Create(publication.Address.Namespace, publication.Address.Kind, publication.Address.Name));
     }
 }

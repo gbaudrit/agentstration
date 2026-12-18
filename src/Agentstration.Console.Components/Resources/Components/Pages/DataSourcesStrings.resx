@@ -188,7 +188,7 @@
   <data name="SequenceOpenVersion" xml:space="preserve"><value>Open this Flow version</value></data>
   <data name="BeforePublicationTitle" xml:space="preserve"><value>Transformations before publication</value></data>
   <data name="BeforePublicationHelp" xml:space="preserve"><value>These transformations process the results gathered from all input sources before the Snapshot is created and published.</value></data>
-  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirm the DataSpace mapping before saving the Data Source.</value></data>
+  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirm the Store mapping before saving the Data Source.</value></data>
   <data name="SequenceFunction" xml:space="preserve"><value>Function and version</value></data>
   <data name="SequenceAddFunction" xml:space="preserve"><value>Add a function</value></data>
   <data name="AcquisitionOutputSchema" xml:space="preserve"><value>Adopted operation response schema</value></data>
@@ -252,7 +252,7 @@
   <data name="WizardEdit" xml:space="preserve"><value>Edit</value></data>
   <data name="WizardIdentityRequired" xml:space="preserve"><value>Enter a display name, technical name, valid namespace and owner scope.</value></data>
   <data name="WizardAcquisitionRequired" xml:space="preserve"><value>Select a Connected Service and an exact acquisition operation.</value></data>
-  <data name="WizardStorageRequired" xml:space="preserve"><value>Configure a DataSpace or select a Content Storage. You can also explicitly allow direct acquisition.</value></data>
+  <data name="WizardStorageRequired" xml:space="preserve"><value>Configure a Store or select a Content Storage. You can also explicitly allow direct acquisition.</value></data>
   <data name="WizardLifecycleInvalid" xml:space="preserve"><value>Check the freshness and history durations and their Storage requirements.</value></data>
   <data name="WizardInlineContract" xml:space="preserve"><value>Inline contract</value></data>
   <data name="WizardNoContract" xml:space="preserve"><value>Not configured</value></data>

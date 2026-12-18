@@ -240,8 +240,13 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, CancellationToken ct) =>
         ExecuteAsync(reference, request, expectedContract, acquisition, false, ct);
 
+    public Task<DataSourceQueryExecutionResult> ExecuteAsync(DataSourceQueryReference reference,
+        DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible, CancellationToken ct) =>
+        ExecuteAsync(reference, request, expectedContract, acquisition, followCompatible, null, ct);
+
     public async Task<DataSourceQueryExecutionResult> ExecuteAsync(DataSourceQueryReference reference,
-        DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible, CancellationToken ct)
+        DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible,
+        Guid? contextPreparationId, CancellationToken ct)
     {
         await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.RunsExecute, ct);
         DataSourceQueryVersionResource version;
@@ -268,7 +273,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         var selection = version.Definition.Selection;
         if (acquisition is not null)
         {
-            if (selection.DataSpacePublication is not null || selection.Direct) throw Error("data_source_query_acquisition_not_applicable");
+            if (selection.StorePublication is not null || selection.Direct) throw Error("data_source_query_acquisition_not_applicable");
             if (request.AcquisitionId is not null && request.AcquisitionId != acquisition.Id) throw Error("data_source_document_acquisition_mismatch");
             selection = selection with { Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = acquisition.Id, AcquisitionUid = acquisition.Uid };
         }
@@ -280,7 +285,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             PageSize = innerCursor is null ? request.PageSize : null,
             AcquisitionId = request.AcquisitionId,
             Cursor = innerCursor
-        }, ct);
+        }, contextPreparationId, ct);
         var exact = reference with { Version = version.Version };
         var next = result.NextCursor is null ? null : protector.Protect(JsonSerializer.Serialize(new Continuation("query/v1",
             referenceHash, exact, version.Uid, version.DefinitionDigest, result.NextCursor, effective), Json));
@@ -327,10 +332,10 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
                 value.Fields,
                 value.Selection.Direct,
                 value.Selection.PreferCompatibleModel,
-                value.Selection.DataSpacePublication,
+                value.Selection.StorePublication,
                 value.Selection.ReadModelRevisionUid
             });
-        if (value.Selection.DataSpacePublication is { } standalone)
+        if (value.Selection.StorePublication is { } standalone)
             return Digest(new { Contract = contract, standalone, value.Selection.ReadModelRevisionUid });
         return value.Selection.ReadModelRevisionUid is { } readModel
             ? Digest(new { Contract = contract, ReadModelRevisionUid = readModel })

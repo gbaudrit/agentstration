@@ -49,7 +49,7 @@ public sealed class AepEnrollmentService(
     AepEnrollmentSettingsService enrollmentSettings,
     IEnumerable<IAepEnrollmentAnnouncementProvisioner> announcementProvisioners,
     IEnumerable<IAepEnrollmentResourceProvisioner> resourceProvisioners,
-    TimeProvider timeProvider, ISecretResolver? secretResolver = null)
+    TimeProvider timeProvider, ISecretResolver? secretResolver = null, AepDescriptorDiscovery? descriptorDiscovery = null)
 {
     public const int MaximumAttempts = 5;
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromSeconds(60);
@@ -397,7 +397,7 @@ public sealed class AepEnrollmentService(
             var token = await ReadTokenAsync(stored.Value, cancellationToken);
             using var http = httpClients.CreateClient("agentstration-aep");
             http.BaseAddress = definition.Endpoint;
-            var manifest = await new AepClient(http, new StaticAepAccessTokenProvider(token), transportOptions, definition.ExtensionId)
+            var manifest = await new AepClient(http, new StaticAepAccessTokenProvider(token), transportOptions, definition.ExtensionId, descriptorDiscovery)
                 .GetManifestAsync(cancellationToken);
             try
             {
@@ -671,7 +671,7 @@ public sealed class AepEnrollmentService(
         http.BaseAddress = request.Definition.Endpoint;
         try
         {
-            _ = await new AepClient(http, new StaticAepAccessTokenProvider(token), transportOptions, request.Definition.ExtensionId)
+            _ = await new AepClient(http, new StaticAepAccessTokenProvider(token), transportOptions, request.Definition.ExtensionId, descriptorDiscovery)
                 .GetManifestAsync(cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -720,7 +720,7 @@ public sealed class AepEnrollmentService(
             using var http = httpClients.CreateClient("agentstration-aep");
             http.BaseAddress = registration.Value.Definition.Endpoint;
             authenticatedManifest = await new AepClient(http, new StaticAepAccessTokenProvider(bearer), transportOptions,
-                registration.Value.Definition.ExpectedExtensionId).GetManifestAsync(cancellationToken);
+                registration.Value.Definition.ExpectedExtensionId, descriptorDiscovery).GetManifestAsync(cancellationToken);
         }
         foreach (var provisioner in resourceProvisioners)
             await provisioner.ProvisionAsync(registration.Value, authenticatedManifest, cancellationToken);

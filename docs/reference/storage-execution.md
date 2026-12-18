@@ -45,6 +45,27 @@ Expired receipts are pruned at a subsequent write. Capacity refusal is explicit.
 Overwritten object versions become unavailable; no stable-version or durable
 Snapshot retention capability is advertised.
 
+### Managed local Store allocations
+
+Only `store.ensure` initializes a managed local partition. It persists an
+allocation marker tied to the partition UID and the profile configuration,
+alongside the initial object inventory. Each content operation checks this
+evidence even when the profile omits `store.inspect`. Writes and retirement
+of individual objects check it under the provider lock. If the partition,
+marker or inventory disappears, the operation fails. Restore the original
+allocation before resuming use. Direct Storage writes retain lazy allocation.
+
+An omitted filter on a managed Store list starts at the Storage envelope's
+authorized prefix. Explicit filters and object keys must stay within that
+prefix. Cursors retain the effective query restrictions.
+
+For profiles offering inspection, a manual provisioning check records a
+confirmed missing allocation or configuration conflict as failed. An
+uncertain inspection is pending and the next check repeats inspection.
+Neither outcome authorizes a fresh allocation. Profile publication orders
+option object properties ordinally, including nested objects. Reordering
+properties preserves the configuration digest. Array order remains significant.
+
 ### Operator ceilings and per-Storage limits
 
 Configure the authoritative server in `appsettings.json` or environment variables:
@@ -227,7 +248,7 @@ retains both volumes between phases. It does not use an external model or servic
 
 ## AEP/ASC extension contract
 
-Each Storage Type version explicitly declares `asc.contract` as
+Each Storage Type version offering direct ASC access declares `asc.contract` as
 `agentstration.storage.contracts.mcp.v1` (`ASC.mcp.v1`), `asc.revision` as `1.0`
 and `asc.mcpProtocolVersion` as `2026-07-28`, alongside its profile, MCP server,
 Tool prefix and exact provider pins. These identities are validated independently
@@ -236,7 +257,8 @@ of AEP capability and provider software versions. See the
 
 An extension advertises `aep.storage-types` version `1.0` and versioned
 `StorageTypes` contributions. Each includes exact schema digests, typed/protected
-requirements, actual capabilities/limits and an `asc.content/1` MCP mapping.
+requirements and actual capabilities and limits. It may offer native direct
+operations without an ASC mapping.
 Requirements use the existing bound-values/Secret-access capabilities as needed.
 Enrollment keeps the exact registration UID/generation, extension namespace and
 contribution digest. An unchanged version cannot absorb provider drift.
@@ -247,6 +269,22 @@ manual export bindings are resolved. The protected authenticated
 opaque envelope and consumer restrictions separately. A short-lived lease selects
 the configured target through `X-Agentstration-Asc-Binding`; MCP business arguments
 remain the SDK's `{ store, arguments }` envelope.
+
+An extension can also publish separate `aep.store-types` contributions. Each
+StoreType version pins compatible StorageType contributions by ID, version
+and digest. It describes its option schema, ASC profiles, native operations
+and exact MCP routes. Enrollment rejects unknown profiles and declared ASC
+operations whose schemas differ from the SDK contract.
+
+The same protected exchange accepts an `operationSelection` for direct
+Storage access, Store business use or Store lifecycle. Each lease binds its
+authenticated subject to one exact operation and target. The extension
+reauthorizes at dispatch and checks the declared input paths against the
+binding. Management routes require lifecycle authority. Their schema accepts
+only a correlation ID. Revoke the lease with an authenticated
+`DELETE /aep/storage/bindings` using the binding header. An expired or revoked
+lease cannot authorize another dispatch. Keep the optional provider locator
+and any connection values inside the protected exchange.
 
 The optional independent `Agentstration.Asc.Aep` library provides bounded lease
 handling and the configuration endpoint. Its `IAscAepBindingFactory` must validate

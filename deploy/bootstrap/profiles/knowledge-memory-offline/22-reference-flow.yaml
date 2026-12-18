@@ -1,0 +1,43 @@
+apiVersion: agentstration.io/v1
+kind: Flow
+metadata:
+  name: investigation-reference-acquisition
+definition:
+  displayName: Offline investigation reference acquisition
+  version: 1.0.0
+  metadata:
+    flow.contract: datasource.acquisition/v1
+  spec:
+    flowKind: workflow
+    entryNodeId: input
+    nodes: [{ id: input, kind: input }]
+    edges: []
+  graph:
+    entryStep: input
+    inputSchema: &acquisitionInput
+      type: object
+      properties:
+        dataSourceId: { type: string }
+        dataSourceUid: { type: string }
+        dataSourceGeneration: { type: integer }
+        profile: { type: object }
+        sourceConfiguration: { type: object }
+        parameters: { type: object }
+        caller: { type: object }
+        correlationId: { type: string }
+        acquisitionId: { type: string }
+      required: [dataSourceId, dataSourceUid, dataSourceGeneration, profile, sourceConfiguration, parameters, caller, correlationId, acquisitionId]
+    outputSchema:
+      type: object
+      properties:
+        artifacts: { type: array }
+      required: [artifacts]
+    steps:
+      - { type: input, name: input, schema: *acquisitionInput }
+      - type: output
+        name: completed
+        outcome: success
+        outputMapping:
+          artifacts: []
+    transitions:
+      - { id: input-completed, fromStep: input, event: completed, toStep: completed }

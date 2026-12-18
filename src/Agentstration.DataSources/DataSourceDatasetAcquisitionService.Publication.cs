@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.DataSources;
 
@@ -45,14 +45,14 @@ public sealed partial class DataSourceDatasetAcquisitionService
 
     internal static string? StructuredIngestionErrorMessage(string? code) => code switch
     {
-        "data_space_provider_schema_validation" => "The logical input does not match the declared source schema.",
+        "store_provider_schema_validation" => "The logical input does not match the declared source schema.",
         "structured_ingestion_input_limit" => "The original input exceeds the configured ingestion size limit.",
         "structured_ingestion_logical_limit" => "The logical input exceeds the configured ingestion size limit.",
         "structured_ingestion_request_limit" => "The request exceeds the configured ingestion request size limit.",
         "structured_ingestion_records_limit" => "The projected collection exceeds the configured publication record limit.",
         "structured_ingestion_receipt_limit" => "The structured ingestion receipt exceeds the configured size limit.",
         "data_source_write_outcome_unknown" => "The publication deadline expired before Storage confirmed the write outcome.",
-        _ => DataSpaceProviderDiagnostics.Message(code)
+        _ => StoreProviderDiagnostics.Message(code)
     };
 
     /// <summary>Called exclusively by the accepted root's governed publication Tool steps.</summary>
@@ -173,11 +173,11 @@ public sealed partial class DataSourceDatasetAcquisitionService
                     if (acquisition.PublicationSealedAt is null || acquisition.StructuredReceipt is not { } sealedReceipt)
                         throw Invalid("data_source_publication_not_sealed", "Artifact registration requires confirmed sealing.");
                     var publication = await ingestion.RetainAsync(plan, sealedReceipt, ct);
-                    var schema = await (dataSpaceQueries ?? throw Invalid("data_source_structured_storage_unavailable",
+                    var schema = await (storeQueries ?? throw Invalid("data_source_structured_storage_unavailable",
                         "Structured query contracts are unavailable.")).DescribeRecordSchemaAsync(
                             plan.Destination, plan.EntitySetUid, ct);
                     var recordContract = DataContracts.Declared(schema,
-                        $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
+                        $"store:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
                         with
                     { Validated = true };
                     var manifest = await RegisterPublicationArtifactsAsync(acquisition, publication, recordContract, "publication-register", ct);
@@ -195,13 +195,13 @@ public sealed partial class DataSourceDatasetAcquisitionService
             }
             _ = await execution.InWorkspaceAsync(() => store.PutExactAsync(address.ScopeRef, acquisition, stored.ETag, false, ct));
         }
-        catch (DataSpaceException error)
+        catch (StoreException error)
         {
             throw TranslatePublicationError(error);
         }
     }
 
-    internal static Exception TranslatePublicationError(DataSpaceException error) =>
+    internal static Exception TranslatePublicationError(StoreException error) =>
         error.IsPublicDiagnostic || error.Status is 503 or 504
             ? new Agentstration.Storage.StorageException(error.Code, error.Message, error.Status) { IsPublicDiagnostic = error.IsPublicDiagnostic }
             : Invalid(error.Code, error.Message);

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Components;
 using Agentstration.Web.Console;
@@ -43,6 +44,36 @@ public sealed class ExecutionInspectionTests
         Assert.AreEqual("retained prompt", rows[1].QuerySelector("dialog pre")!.TextContent);
         Assert.AreEqual((run.ExecutionScopeRef, run.Id, later.ModelCall!.Id), audit.PromptRequest);
         Assert.AreEqual(1, audit.Reads);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "data_source_context_required", "The agent could not prepare its data source")]
+    [DataRow("fr-FR", "data_source_context_required", "L’agent n’a pas pu préparer sa source de données")]
+    [DataRow("fr-FR", "http_error", "Une erreur inattendue a interrompu l’exécution de l’agent.")]
+    public void FailedAgentActivityShowsTheLocalizedCauseAndDiagnosticCode(string culture, string code, string expected)
+    {
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            using var context = new BunitContext();
+            context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+            var run = InspectionRun();
+            run = run with { Status = run.Status with { State = RuntimeRunState.Failed, ErrorCode = code, Error = "Internal exception text" } };
+            var failed = Entry(run, 1, RuntimeRunEventKind.RunCompleted) with { State = RuntimeRunState.Failed };
+            var rendered = context.Render<FlowRunTimeline>(parameters => parameters
+                .Add(value => value.Events, ExecutionInspectionProjection.RuntimeActivity(run, [failed]))
+                .Add(value => value.View, FlowRunTimeline.TimelineView.Activity)
+                .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun));
+            var detail = rendered.Find(".flow-timeline-item p").TextContent;
+            StringAssert.Contains(detail, expected);
+            StringAssert.Contains(detail, code);
+            Assert.DoesNotContain("Internal exception text", detail);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previousCulture;
+        }
     }
 
     [TestMethod]
@@ -293,6 +324,42 @@ public sealed class ExecutionInspectionTests
             CompletedAt = now.AddMilliseconds(completed),
             DurationMilliseconds = completed - started
         };
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Acquisition Flow")]
+    [DataRow("fr-FR", "Flow d’acquisition")]
+    public void FailedToolAttemptLinksToItsAcquisitionFlow(string culture, string expectedLabel)
+    {
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            using var context = new BunitContext();
+            context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+            var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+            var call = new InspectionToolCall("call-1", "attempt-1", "news_feed_query", "collector", null,
+                "failed", DateTimeOffset.UnixEpoch, null, null, false, null, "knowledge_acquisition_failed")
+            {
+                AcquisitionId = "acquisition-1",
+                AcquisitionFlowRunId = "acquisition-flow-1"
+            };
+            var rendered = context.Render<ExecutionToolDetail>(parameters => parameters
+                .Add(value => value.Call, call)
+                .Add(value => value.Scope, scope)
+                .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+                .Add(value => value.RunId, "run-1"));
+
+            var link = rendered.Find(".tool-attempt-body a");
+            StringAssert.Contains(link.TextContent, expectedLabel);
+            StringAssert.Contains(link.TextContent, "acquisition-1");
+            Assert.AreEqual($"/flow-runs/acquisition-flow-1?scopeRef={Uri.EscapeDataString(scope.Value)}", link.GetAttribute("href"));
+            Assert.AreEqual("knowledge_acquisition_failed", rendered.Find(".tool-attempt-error span").TextContent);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previousCulture;
+        }
     }
 
     [TestMethod]

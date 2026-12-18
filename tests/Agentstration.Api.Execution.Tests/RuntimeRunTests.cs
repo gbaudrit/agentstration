@@ -1,3 +1,5 @@
+extern alias awpworker;
+
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -23,6 +25,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -376,6 +379,63 @@ public sealed class RuntimeRunTests
         Assert.AreEqual(claim.Ownership.WorkerId.Value, activeInstances[0].WorkerId);
         Assert.IsFalse(eventHistory.Any(item => item.Kind is RuntimeRunEventKind.ResponseDelta or RuntimeRunEventKind.RunCompleted));
         Assert.AreEqual(workBefore!.Value.Count, workAfter!.Value.Count);
+    }
+
+    [TestMethod]
+    public async Task AwpCheckpointAndArtifactAccessRevalidatesTheOriginalTokenAfterOpeningTheTurn()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            AwpTestWorker.Configure(builder);
+        });
+        using var client = factory.CreateClient();
+        var agent = await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert");
+        Assert.IsNotNull(agent);
+        var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var tokens = factory.Services.GetRequiredService<PersonalAccessTokenService>();
+        var requests = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var expiresAt = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddHours(1);
+        CreatedPersonalAccessToken created;
+        using (requests.Push(current))
+        {
+            created = await tokens.CreateAsync(new("Run", current.WorkspaceId,
+                [AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsExecute, AuthorizationPermissions.RunsRead,
+                    AuthorizationPermissions.ArtifactsReadContent, AuthorizationPermissions.ArtifactsWrite], expiresAt), default);
+        }
+        var scope = new RuntimeRunScope(current.TenantId, new(current.WorkspaceId), current.PrincipalId)
+        {
+            Delegation = new(created.Metadata.Id, current.WorkspaceId, [.. created.Metadata.Permissions])
+        };
+        var run = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(scope,
+            new(agent.Name, agent.Generation), Input("test"), new(), RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default);
+        await using var worker = await AwpTestWorker.StartAsync(factory, processAssignments: false);
+        var claim = await worker.ClaimAsync();
+        Assert.IsNotNull(claim.Assignment);
+        var session = worker.OpenSession(claim.Assignment, claim.ServerTime);
+        await session.Client.OpenTurnAsync(new(session.Context, run.Value.Id, ParticipantId: "agent"), Guid.NewGuid(), default);
+        var compatibility = claim.Assignment.ExecutionMaterial.Digest;
+        var payload = JsonSerializer.SerializeToElement(new { state = "test" });
+        await session.Client.StoreCheckpointAsync(new(session.Context, "saved", "maf-json-v1", compatibility, payload), default);
+        var artifact = await session.Client.StoreArtifactAsync(new(session.Context, "test.txt", "text/plain", "fixture"u8.ToArray()), default);
+        await session.Client.GetCheckpointAsync(new(session.Context, "saved"), default);
+        await session.Client.GetArtifactAsync(new(session.Context, artifact.ArtifactId), default);
+
+        using (requests.Push(current))
+            Assert.IsTrue(await tokens.RevokeCurrentAsync(created.Metadata.Id, default));
+
+        await DeniedAsync(() => session.Client.GetCheckpointAsync(new(session.Context, "saved"), default));
+        await DeniedAsync(() => session.Client.StoreCheckpointAsync(new(session.Context, "new", "maf-json-v1", compatibility, payload), default));
+        await DeniedAsync(() => session.Client.GetArtifactAsync(new(session.Context, artifact.ArtifactId), default));
+        await DeniedAsync(() => session.Client.StoreArtifactAsync(new(session.Context, "new.txt", "text/plain", "new"u8.ToArray()), default));
+
+        static async Task DeniedAsync(Func<Task> operation)
+        {
+            var denied = await Assert.ThrowsExactlyAsync<AwpWorker.AwpClientException>(operation);
+            Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+            Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
+        }
     }
 
     [TestMethod]

@@ -56,7 +56,7 @@ public sealed class BootstrapResourcePreparation(
             var configured = status == SecretValueStatus.Configured;
             _ = await InputAsync(initializer, secured: true, configured, null);
         }
-        else if (resource.Kind is "Parameter" or "DataSource")
+        else if (resource.Kind is "Parameter" or "DataSource" or "ModelProfile")
             await InitializeAsync(root);
 
         if (resource.Kind is "ConnectedService" or "Storage")
@@ -228,11 +228,11 @@ public sealed class BootstrapResourcePreparation(
             var version = await storages.ValidateConfigurationAsync(scope, resource.Metadata.Namespace,
                 root["type"]!.Deserialize<StorageTypeReference>(Json)!, JsonSerializer.SerializeToElement(root["configuration"]),
                 JsonSerializer.SerializeToElement(root["envelope"]), cancellationToken);
-            await storages.ValidateCollectionsAsync(version, root["collections"]?.Deserialize<StorageDocumentCollection[]>(Json) ?? [],
-                cancellationToken, allowUnresolvedSchemaBindings: true);
             if (selectedExports is not null)
                 StorageManagementService.ValidateExportBindings(version, root["bindings"]?.Deserialize<StorageExportBinding[]>(Json) ?? [], selectedExports);
         }
+        if (resource.Kind == "Storage" && root.ContainsKey("collections"))
+            throw new InvalidOperationException("bootstrap_storage_collections_require_store");
         return (result, deferred);
 
         void ResolveExports(IReadOnlyList<ConnectedServiceExportDescriptor> exports)

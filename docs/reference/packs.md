@@ -117,7 +117,7 @@ An installation may consequently be ready, need configuration, or report a missi
 
 ### Resource bindings
 
-A Pack can declare logical bindings for workspace resources that must be selected at installation time. V1 supports `modelProfile` and `secret` targets. A contained resource references a declaration instead of embedding an environment-specific resource name:
+A Pack declares logical bindings for resources selected at installation time. Supported targets include `modelProfile`, `modelProvider`, `runtimeProfile`, `extensionRegistration`, `parameter`, `secret`, `storage`, `dataSource`, `knowledgeBinding` and `storeProfile`. A contained resource references a declaration by name.
 
 ```yaml
 definition:
@@ -127,7 +127,13 @@ definition:
 
 The installer shows every binding, the contained resources that use it, and the currently selected workspace target. It then replaces the placeholder with a normal explicit `ResourceReference` before delegating validation and creation to the resource owner.
 
-Selections are stored against the stable `publisher/name` Pack identity and survive uninstall and reinstall. Updating the Pack version therefore reuses available selections. A fork has a different identity: it keeps the logical requirements but asks for its own selections.
+Selections are stored against the stable `publisher/name` Pack identity and survive uninstall and reinstall. Updating a Pack reuses available selections for matching binding names and target kinds. A fork has its own identity and asks for its own selections.
+
+A `StoreProfileDefinition` requires a binding of target kind `storage`. Its `definition.storage` selector must contain only the binding name, for example `{ "binding": "documentation-storage" }`. Preview rejects a selector that also supplies a local name, namespace or scope. The Composer generates separate logical bindings for Storages with the same name in different scopes. Profiles that use the same scoped Storage share one choice.
+
+Agent information requirements use the same single-selector rule. Declare a required `storeProfile` binding for each `privateStoreRequirements[].profile` and a `knowledgeBinding` binding for each `knowledgeRequirements[].binding`. A required Knowledge requirement needs a required binding. An optional Knowledge requirement can omit the selector. The installer resolves each selected local publication before installing the Agent.
+
+The Composer keeps distinct choices for homonymous Data Sources, Knowledge bindings and Store profiles in different scopes, even when one resource uses both. Consumers of the same scoped dependency share a selection. The generated archive contains the binding names only.
 
 A Secret binding stores only the Secret resource namespace and name. Secret values remain in the selected Vault and are never included in the archive, preview, installed Pack, or browser state. Deleting a selected target makes the binding unavailable and blocks a required installation until a replacement is chosen.
 
@@ -161,6 +167,8 @@ Read local archive
 ```
 
 Validation completes before mutation. Application must be an explicit durable operation: it either succeeds coherently or records enough state to compensate or resume. Direct cross-store writes that bypass module validation are not allowed.
+
+Preview and installation compare requested Knowledge and Store profile publications with retained versions in the Pack namespace. A conflicting publication blocks the replacement before any new definition is saved. Projection validation checks the selected Data Sources and the contracts of the projection and transformation Flows. A Flow provided by this Pack must publish the requested version and activate it when the Projection selects the active version. Unresolved required selections keep installation blocked.
 
 Uninstall checks Pack dependencies, live resource references, ownership, and local modifications. It removes only still-managed resources and then the InstalledPack record. Detached or changed resources are preserved unless a later explicit conflict policy authorizes another outcome.
 
@@ -205,7 +213,9 @@ Invoke-RestMethod http://localhost:5100/api/packs
 Invoke-RestMethod -Method Delete http://localhost:5100/api/packs/agentstration/offline-runtime
 ```
 
-Installation refuses to replace an existing resource in the same namespace. It records progress after every applied resource and compensates in reverse order on failure. Uninstall compares each current ETag or module version token with its installation evidence; modified resources are preserved and the Pack becomes `degraded`.
+Installation refuses to replace an existing resource in the same namespace. It records progress after every applied resource and compensates in reverse order on failure. Uninstall compares each current ETag or module version token with its installation evidence. It preserves modified resources and marks the Pack `degraded`.
+
+Preview rejects a publication request for a disabled Knowledge or Store profile definition. The installer records each saved definition and its revision in the Pack inventory before publishing the version. If publication fails during initial installation, compensation can remove the unchanged draft. Sealed versions keep their definitions in the inventory. Replacement checks planned removals before writing incoming resources, so a retained publication can block an incompatible update before the installed version changes.
 
 The repository also contains `samples/packs/who-am-i`, a five-resource distribution smoke test with three role-specific Agents, a Direct Flow, and a conversational Entry. Namespaced Agents and Flows appear in their global Console catalogs. The first local Flow run prepares the referenced Agent generation in the same namespace, so installing a Pack does not need to create mutable runtime deployments eagerly. The sample deliberately documents rather than conceals the remaining execution gaps: Workspace exposure, multi-agent turns, private state, and generic human-input suspension are not supplied by Pack V1.
 

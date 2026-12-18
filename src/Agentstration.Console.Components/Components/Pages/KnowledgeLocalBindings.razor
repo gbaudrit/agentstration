@@ -1,0 +1,368 @@
+@using Agentstration.Api.Contracts
+@using Agentstration.DataSources.Contracts
+@using Agentstration.Knowledge.Contracts
+@using Agentstration.Stores
+@implements IDisposable
+@inject KnowledgeDefinitionsApiClient Client
+@inject IStoresClient Stores
+@inject IDataSourcesClient Sources
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+
+<FormSection Title="@T("Title")">
+    @if (error is not null) { <p role="alert">@error</p> }
+    @if (Existing is null)
+    {
+        <FormField Label="@T("Name")" Required><ClearableText @bind-Value="name" @bind-Value:after="Reset" Disabled="@busy" /></FormField>
+    }
+    <FormGrid>
+        <FormField Label="@T("Isolation")">
+            <ClearableSelect TValue="InitiatorIsolationMode" @bind-Value="isolation" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
+                @foreach (var value in Enum.GetValues<InitiatorIsolationMode>())
+                {
+                    <option value="@value">@T(value.ToString())</option>
+                }
+            </ClearableSelect>
+        </FormField>
+        <FormField Label="@T("Context")">
+            <ClearableSelect TValue="LogicalContextKind?" @bind-Value="contextScope" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
+                <option value="">@T("Durable")</option>
+                @foreach (var value in Enum.GetValues<LogicalContextKind>())
+                {
+                    <option value="@value">@T(value.ToString())</option>
+                }
+            </ClearableSelect>
+        </FormField>
+    </FormGrid>
+    @foreach (var draft in drafts)
+    {
+        <FormSection @key="draft.Unit.Uid" Title="@draft.Unit.Definition.Key">
+            <p>@draft.Unit.Definition.Description</p>
+            @if (draft.Saved?.DataSource is { } sourceReference)
+            {
+                <a class="resource-name-link" href="@ResourceLink("/data-sources", sourceReference.Address)">@sourceReference.Address.Name</a>
+            }
+            @if (draft.Saved?.ExistingStore is { } storeReference)
+            {
+                <a class="resource-name-link" href="@ResourceLink("/stores", storeReference.Address)">@storeReference.Address.Name</a>
+            }
+            <FormGrid>
+                <FormField Label="@T("Target")">
+                    <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
+                        <option value="">@T("Unbound")</option>
+                        @if (draft.Saved?.StoreProfile is { } retained)
+                        {
+                            <option value="@retained.Uid">@T("RetainedProfile") · @retained.Address.Name</option>
+                        }
+                        @if (draft.Saved?.DataSource is { } currentSource && !sources.Any(source => source.Uid == currentSource.Uid))
+                        {
+                            <option value="@currentSource.Uid">@T("DataSource") · @currentSource.Address.Name</option>
+                        }
+                        @if (draft.Saved?.ExistingStore is { } currentStore && !stores.Any(store => store.Uid == currentStore.Uid))
+                        {
+                            <option value="@currentStore.Uid">@T("Store") · @currentStore.Address.Name</option>
+                        }
+                        @foreach (var source in sources)
+                        {
+                            <option value="@source.Uid">@T("DataSource") · @source.Definition.DisplayName · @source.Namespace/@source.Name</option>
+                        }
+                        @foreach (var store in stores)
+                        {
+                            <option value="@store.Uid">@T("Store") · @store.Definition.DisplayName · @store.Namespace/@store.Name</option>
+                        }
+                        @foreach (var profile in profiles)
+                        {
+                            <option value="@profile.Uid">@T("Profile") · @profile.Definition.DisplayName · @profile.Namespace/@profile.Name</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+                @if (profiles.Any(profile => profile.Uid == draft.Target))
+                {
+                    <FormField Label="@T("Version")"><ClearableText @bind-Value="draft.Version" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" /></FormField>
+                }
+                @if (sources.Any(source => source.Uid == draft.Target) && draft.Operations.Any(operation => operation.Operation == "query"))
+                {
+                    <FormField Label="@T("QueryToolName")"><ClearableText @bind-Value="draft.QueryToolName" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" /></FormField>
+                }
+            </FormGrid>
+            @if (draft.Target is not null)
+            {
+                @foreach (var operation in draft.Unit.Definition.Requirements.Operations)
+                {
+                    <ResourceActivationToggle Label="@operation.Operation" Enabled="@draft.Operations.Contains(operation)"
+                        EnabledChanged="value => Select(draft, operation, value)" Disabled="@(busy || !CanEdit)" />
+                }
+            }
+            @if (status?.Units.SingleOrDefault(unit => unit.UnitUid == draft.Unit.Uid) is { } unitStatus)
+            {
+                <p>@T(unitStatus.Readiness.ToString())</p>
+            }
+        </FormSection>
+    }
+    @if (status is not null) { <p role="status">@T(status.CanInstantiate ? "Ready" : "Incomplete")</p> }
+    @if (CanEdit)
+    {
+        <FormActions>
+            <button type="button" class="button-primary" disabled="@(busy || rejected || string.IsNullOrWhiteSpace(name))" @onclick="SaveAsync">@T("Save")</button>
+        </FormActions>
+    }
+    @if (saved is not null && !dirty)
+    {
+        <button type="button" class="button-secondary" disabled="@busy" @onclick="ReviewAsync">@T("ReviewTools")</button>
+    }
+    @if (proposal is not null)
+    {
+        <FormSection Title="@T("ToolOffer")">
+            @foreach (var unavailable in proposal.Unavailable) { <p>@unavailable · @T("OperationUnavailable")</p> }
+            @foreach (var draft in offer)
+            {
+                <FormSection @key="draft" Title="@(draft.Operation.UnitKey + " · " + draft.Operation.Contract.Label)">
+                    <ResourceActivationToggle Label="@T("IncludeTool")" Enabled="@draft.Selected"
+                        EnabledChanged="value => draft.Selected = value" Disabled="@(busy || !CanEdit)" />
+                    <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" Disabled="@(busy || !CanEdit)" /></FormField>
+                    <FormField Label="@T("ToolDescription")"><ClearableText @bind-Value="draft.Description" Disabled="@(busy || !CanEdit)" /></FormField>
+                    @if (draft.Operation.Contract.RequiresApproval) { <p>@T("RequiresApproval")</p> }
+                    <details>
+                        <summary>@T("CallerSchema")</summary>
+                        <pre>@draft.Operation.Contract.CallerSchema.GetRawText()</pre>
+                    </details>
+                </FormSection>
+            }
+            @if (CanEdit)
+            {
+                <FormActions><button type="button" class="button-primary" disabled="@busy" @onclick="PublishToolsAsync">@T("PublishTools")</button></FormActions>
+            }
+        </FormSection>
+    }
+    @if (!dirty && saved?.Value.ActiveToolOffer is not null) { <p role="status">@T("OfferPublished")</p> }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public KnowledgeVersionResource Publication { get; set; } = null!;
+    [Parameter, EditorRequired] public ResourceScopeRef Owner { get; set; }
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public KnowledgeBindingResource? Existing { get; set; }
+    [Parameter] public EventCallback<KnowledgeBindingResource> Saved { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<DataSourceResource> sources = [];
+    private IReadOnlyList<StoreResource> stores = [];
+    private IReadOnlyList<StoreProfileDefinitionResource> profiles = [];
+    private IReadOnlyList<UnitDraft> drafts = [];
+    private ResourceSnapshot<KnowledgeBindingResource>? saved;
+    private KnowledgeBindingStatus? status;
+    private KnowledgeToolOfferProposal? proposal;
+    private IReadOnlyList<ToolDraft> offer = [];
+    private InitiatorIsolationMode isolation;
+    private LogicalContextKind? contextScope;
+    private string name = "";
+    private bool busy, dirty, rejected;
+    private string? error;
+    private string T(string key) => Localizer["Bindings." + key].Value;
+    private string ResourceLink(string collection, ScopedResourceAddress target) =>
+        ResourceOwnershipContext.Resource(Services, collection, target.Name, target.Namespace, target.ScopeRef);
+    private ScopedResourceAddress Address => Existing is { } binding ? Exact(binding) : new(Owner, Publication.Namespace, KnowledgeKinds.Binding, name.Trim());
+    private KnowledgeVersionReference Version => new(Exact(Publication), Publication.Uid, Publication.Digest);
+
+    protected override Task OnInitializedAsync() => ExecuteAsync(async ct =>
+    {
+        drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
+        if (Existing is { } existing)
+        {
+            name = existing.Name;
+            await ReadAsync(ct);
+        }
+        sources = (await Sources.GetAsync(ct)).Where(source => source.Definition.Enabled).ToArray();
+        stores = (await LoadAllAsync(Stores.ListAsync, ct)).Where(store => store.Definition.Enabled
+            && store.Status.ProvisioningState == ProvisioningState.Succeeded && store.Provisioning?.Policy?.Visibility != StoreVisibility.Private).ToArray();
+        profiles = (await LoadAllAsync(Stores.ListProfilesAsync, ct)).Where(profile => profile.Definition.Enabled).ToArray();
+    });
+
+    private async Task ReadAsync(CancellationToken ct)
+    {
+        var found = await Client.GetBindingAsync(Address, ct);
+        if (!AcceptBinding(found)) return;
+        var definition = found.Value.Definition;
+        isolation = definition.Policy.Isolation;
+        contextScope = definition.Policy.ContextScope;
+        drafts = Publication.Units.Select(unit => new UnitDraft(unit, definition.Units.SingleOrDefault(item => item.UnitUid == unit.Uid))).ToArray();
+        status = await Client.GetBindingStatusAsync(Address, ct);
+    }
+
+    private bool AcceptBinding(ResourceSnapshot<KnowledgeBindingResource> found)
+    {
+        if (found.Value.Definition.Version != Version || Exact(found.Value) != Address
+            || (saved?.Value.Uid ?? Existing?.Uid) is { } uid && found.Value.Uid != uid)
+        {
+            Reject("PublicationMismatch");
+            return false;
+        }
+        saved = found;
+        dirty = false;
+        return true;
+    }
+
+    private Task SaveAsync() => ExecuteAsync(async ct =>
+    {
+        if (!CanEdit || rejected) return;
+        ClearOffer();
+        var units = new List<KnowledgeUnitBinding>();
+        foreach (var draft in drafts)
+        {
+            if (draft.Target is not { } target) continue;
+            var operations = draft.Unit.Definition.Requirements.Operations.Where(draft.Operations.Contains).ToArray();
+            if (sources.SingleOrDefault(source => source.Uid == target) is { } source)
+                units.Add(new(draft.Unit.Uid, operations, DataSource: new(Exact(source), source.Uid, source.Generation),
+                    PublishedQueryTool: string.IsNullOrWhiteSpace(draft.QueryToolName) ? null
+                        : new(draft.QueryToolName.Trim(), source.ScopeRef, source.Namespace)));
+            else if (stores.SingleOrDefault(store => store.Uid == target) is { } store)
+                units.Add(new(draft.Unit.Uid, operations, ExistingStore: new(Exact(store), store.Uid), StorePolicy: store.Provisioning?.Policy is { } inherited
+                    ? Policy(inherited.ContextScope, inherited.Isolation) : Policy(null, InitiatorIsolationMode.None)));
+            else if (profiles.SingleOrDefault(profile => profile.Uid == target) is { } profile)
+            {
+                var published = await Stores.GetProfileVersionAsync(Exact(profile), draft.Version.Trim(), ct);
+                var policy = Policy(contextScope, draft.Unit.Definition.Requirements.RequiredIsolation ?? isolation)
+                    with { MinimumRemoval = draft.Unit.Definition.Requirements.MinimumRemoval };
+                units.Add(new(draft.Unit.Uid, operations, StoreProfile: new(Exact(published), published.Uid, published.Digest), StorePolicy: policy));
+            }
+            else if (draft.Saved is { } existing &&
+                (existing.StoreProfile?.Uid == target || existing.DataSource?.Uid == target || existing.ExistingStore?.Uid == target))
+                units.Add(existing with { Operations = operations });
+            else throw new InvalidOperationException("The selected unit target is unavailable.");
+        }
+        var binding = new KnowledgeBindingDefinition(Version, Policy(contextScope, isolation), units);
+        var updated = await Client.SaveBindingAsync(new(Address.Name, binding, Owner, Address.Namespace),
+            saved is null ? null : Address, saved?.ETag, ct);
+        if (!AcceptBinding(updated)) return;
+        status = await Client.GetBindingStatusAsync(Address, ct);
+        await Saved.InvokeAsync(updated.Value);
+    });
+
+    private Task ReviewAsync() => ExecuteAsync(async ct =>
+    {
+        ClearOffer();
+        if (saved is null || dirty) return;
+        var latest = await Client.GetBindingAsync(Address, ct);
+        if (latest.ETag != saved.ETag || latest.Value.Uid != saved.Value.Uid || latest.Value.Definition.Version != Version
+            || Exact(latest.Value) != Address)
+        {
+            Reject("BindingChanged");
+            return;
+        }
+        var reviewed = await Client.ReviewToolsAsync(Address, ct);
+        if (!MatchesBinding(reviewed))
+        {
+            Reject("BindingChanged");
+            return;
+        }
+        proposal = reviewed;
+        var binding = latest.Value;
+        var published = binding.ToolOfferPublications.SingleOrDefault(item =>
+            item.Digest == binding.ActiveToolOffer && item.BindingGeneration == binding.Generation && item.Version == reviewed.Version);
+        offer = reviewed.Operations.Select(operation => new ToolDraft(operation, published?.Operations.SingleOrDefault(item =>
+            item.UnitUid == operation.UnitUid && item.Operation == operation.Operation
+            && item.Contract.Source == operation.Contract.Source && item.Contract.MappingDigest == operation.Contract.MappingDigest))).ToArray();
+    });
+
+    private bool MatchesBinding(KnowledgeToolOfferProposal review) =>
+        !dirty && saved is not null && Exact(saved.Value) == Address && saved.Value.Definition.Version == Version
+        && review.Version == Version && review.BindingUid == saved.Value.Uid && review.BindingGeneration == saved.Value.Generation;
+
+    private Task PublishToolsAsync() => ExecuteAsync(async ct =>
+    {
+        if (!CanEdit || saved is null || proposal is null || !MatchesBinding(proposal)) return;
+        var choices = offer.Where(draft => draft.Selected).Select(draft => new KnowledgeToolOfferChoice(
+            draft.Operation.UnitUid, draft.Operation.Operation, draft.Name, draft.Description)).ToArray();
+        var review = new KnowledgeToolOfferReview(proposal.Digest, choices);
+        _ = await Client.PublishToolsAsync(Address, review, saved.ETag, ct);
+        ClearOffer();
+        var updated = await Client.GetBindingAsync(Address, ct);
+        if (AcceptBinding(updated)) await Saved.InvokeAsync(updated.Value);
+    });
+
+    private void ClearOffer()
+    {
+        proposal = null;
+        offer = [];
+    }
+
+    private void Changed()
+    {
+        dirty = true;
+        status = null;
+        ClearOffer();
+    }
+
+    private void Reject(string key)
+    {
+        Reset();
+        rejected = true;
+        error = T(key);
+    }
+
+    private void Reset()
+    {
+        saved = null;
+        rejected = false;
+        error = null;
+        Changed();
+        isolation = InitiatorIsolationMode.None;
+        contextScope = null;
+        drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
+    }
+
+    private static StoreBindingPolicy Policy(LogicalContextKind? scope, InitiatorIsolationMode mode) =>
+        new(StoreVisibility.Shared, scope is null ? StoreLifetime.Durable : StoreLifetime.Contextual, mode, scope);
+
+    private void Select(UnitDraft draft, StoreOperationRequirement operation, bool selected)
+    {
+        if (selected) draft.Operations.Add(operation);
+        else draft.Operations.Remove(operation);
+        Changed();
+    }
+
+    private static ScopedResourceAddress Exact(Resource resource) =>
+        new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name);
+
+    private static async Task<IReadOnlyList<T>> LoadAllAsync<T>(Func<int, int, CancellationToken, Task<PagedResponse<T>>> list, CancellationToken ct)
+    {
+        var result = new List<T>();
+        for (var skip = 0; ; skip += 100)
+        {
+            var page = await list(skip, 100, ct);
+            result.AddRange(page.Value);
+            if (page.NextLink is null || page.Value.Count == 0) return result;
+        }
+    }
+
+    private async Task ExecuteAsync(Func<CancellationToken, Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        error = null;
+        try { await action(cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException or InvalidOperationException or OperationCanceledException)
+        { error = T("Error"); }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+
+    private sealed class UnitDraft(KnowledgeUnit unit, KnowledgeUnitBinding? saved = null)
+    {
+        public KnowledgeUnit Unit { get; } = unit;
+        public KnowledgeUnitBinding? Saved { get; } = saved;
+        public Guid? Target { get; set; } = saved?.DataSource?.Uid ?? saved?.ExistingStore?.Uid ?? saved?.StoreProfile?.Uid;
+        public string Version { get; set; } = "1.0.0";
+        public string QueryToolName { get; set; } = saved?.PublishedQueryTool?.Name ?? "";
+        public HashSet<StoreOperationRequirement> Operations { get; } = new(saved?.Operations ?? []);
+    }
+
+    private sealed class ToolDraft(KnowledgeUnitToolOffer operation, KnowledgeUnitToolOffer? published)
+    {
+        public KnowledgeUnitToolOffer Operation { get; } = operation;
+        public bool Selected { get; set; } = published is not null;
+        public string Name { get; set; } = published?.Name ?? operation.Name;
+        public string Description { get; set; } = published?.Description ?? operation.Description ?? "";
+    }
+}

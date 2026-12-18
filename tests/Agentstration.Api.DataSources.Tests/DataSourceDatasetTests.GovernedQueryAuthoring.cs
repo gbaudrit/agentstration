@@ -1,21 +1,256 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Agentstration.Agents;
+using Agentstration.Asc.Abstractions;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Management.Tests;
 
 public sealed partial class DataSourceDatasetTests
 {
+    [TestMethod]
+    [DataRow(false, false, false)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
+    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails, bool doubleWrapped)
+    {
+        var catalog = Directory.CreateTempSubdirectory("agentstration-knowledge-query-bootstrap-");
+        try
+        {
+            var profile = catalog.CreateSubdirectory("query-knowledge");
+            await File.WriteAllTextAsync(Path.Combine(profile.FullName, "profile.yaml"), """
+                apiVersion: agentstration.io/v1
+                kind: BootstrapProfile
+                metadata: { name: query-knowledge }
+                definition: { displayName: Query Knowledge, targetScope: instance }
+                """);
+            await File.WriteAllTextAsync(Path.Combine(profile.FullName, "10-knowledge.yaml"), """
+                apiVersion: agentstration.io/v1
+                kind: DataSourceQueryExposure
+                metadata: { name: bootstrap-query-source }
+                definition: {}
+                ---
+                apiVersion: agentstration.io/v1
+                kind: Knowledge
+                metadata: { name: query-knowledge }
+                definition:
+                  publish: 1.0.0
+                  content:
+                    displayName: Query Knowledge
+                    units:
+                      - key: feed
+                        description: Published feed
+                        required: true
+                        requirements: { operations: [{ operation: query }] }
+                ---
+                apiVersion: agentstration.io/v1
+                kind: KnowledgeBinding
+                metadata: { name: query-knowledge-local }
+                definition:
+                  knowledge: { name: query-knowledge }
+                  version: 1.0.0
+                  policy: { visibility: shared, lifetime: durable, isolation: none }
+                  units:
+                    - unit: feed
+                      dataSource: { name: bootstrap-query-source }
+                      operations: [{ operation: query }]
+                      useDefaultQueryTool: true
+                  toolOffers: [{ unit: feed, operation: { operation: query }, name: query }]
+                ---
+                apiVersion: agentstration.io/v1
+                kind: Agent
+                metadata: { name: query-knowledge-agent }
+                definition:
+                  displayName: Query Knowledge reader
+                  instructions: Consult the Knowledge feed.
+                  modelProfile: { name: reasoning-default, scopeRef: /instance }
+                  runtimeProfile: { name: maf-builtin, scopeRef: /instance }
+                  knowledgeRequirements:
+                    - key: news
+                      required: true
+                      binding: { name: query-knowledge-local, scopeRef: /instance }
+                      version: 1.0.0
+                      operations: [{ unit: feed, name: query }]
+                """);
+            var model = new QueryOfferProbeModel(retained, doubleWrapped);
+            await using var factory = Factory().WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName);
+                builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
+                if (retained) builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+                builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model)));
+            });
+            await using var worker = await AwpTestWorker.StartAsync(factory);
+            var services = factory.Services;
+            var schema = StructuredStorageFixture.Json("""
+                {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}}}
+                """);
+            var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: false,
+                operationResult: retained ? StructuredStorageFixture.Json("""{"items":[{"title":"Fresh news"},{"title":"Next news"}]}""") : null,
+                operationOutputSchema: schema);
+            var desired = Source("bootstrap-query-source", fixture, Empty);
+            using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+            using var storageClient = factory.CreateClient();
+            SelectConsoleContext(storageClient, Owner);
+            await using var storage = retained ? await StructuredStorageFixture.StartAsync(services, storageClient, Owner, false,
+                legacyCollections: false) : null;
+            var design = storage is null ? null : await storage.AdoptAsync(services, Owner, "knowledge-query-store",
+                StructuredStorageFixture.InlineSchema(schema), ["title"], "/items");
+            var source = (await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
+            {
+                Definition = desired.Definition with
+                { Dataset = desired.Definition.Dataset! with { Storage = null, Structured = design, Lifecycle = new() { AllowDirect = !retained } } }
+            }, default)).Value;
+
+            var bootstrap = services.GetRequiredService<IBootstrapProfileApiService>();
+            var selection = new BootstrapProfileSelection(["query-knowledge"]);
+            var actor = fixture.Context.PrincipalId;
+            var preview = await bootstrap.PreviewAsync(selection, actor, default);
+            Assert.IsTrue(preview.CanApply, string.Join("\n", preview.Resources.Select(item => item.Message)));
+            var applied = await bootstrap.ApplyAsync(selection, preview.Digest, actor, default);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Definition.Status, applied.Definition.Error);
+            Assert.AreEqual(BootstrapResourceDisposition.Create,
+                applied.Definition.Resources.Single(item => item.Kind == KnowledgeKinds.Binding).Disposition);
+
+            var replay = await bootstrap.PreviewAsync(selection, actor, default);
+            Assert.IsTrue(replay.CanApply, string.Join("\n", replay.Resources.Select(item => item.Message)));
+            Assert.IsTrue(replay.Resources.All(item => item.Disposition == BootstrapResourceDisposition.Skip));
+            var reapplied = await bootstrap.ApplyAsync(selection, replay.Digest, actor, default);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, reapplied.Definition.Status, reapplied.Definition.Error);
+
+            var agent = await services.GetRequiredService<IResourceStore>().GetExactAsync<AgentResource>(
+                new(Owner, ResourceNamespace.Default, AgentResourceKinds.Agent, "query-knowledge-agent"), default);
+            Assert.IsNotNull(agent);
+            var acquisitionService = services.GetRequiredService<DataSourceAcquisitionService>();
+            Assert.HasCount(0, await acquisitionService.ListAsync(source.Namespace, source.Name, Owner, default));
+            if (acquisitionFails)
+                storage!.Bindings.Failure = new("sample.rejected", "The fixture rejected the acquisition.")
+                { ProviderFailure = AscProviderFailureKind.Rejected };
+            var run = await RunKnowledgeAgentAsync(factory, agent.Value, "Read the feed", Owner);
+            Assert.AreEqual(ResourceScopeRef.Workspace(fixture.Context.WorkspaceId), run.ExecutionScopeRef);
+            if (retained)
+            {
+                var acquired = (await acquisitionService.ListAsync(source.Namespace, source.Name, Owner, default)).Single();
+                var callId = RuntimeToolCallIdentity.FromModelCallId("read-feed");
+                var call = run.Status.ToolCalls.Single(item => item.Id == callId.ToString());
+                Assert.AreEqual("news_feed_query", call.Name);
+                Assert.AreEqual(callId.ToString(), call.Id);
+                Assert.AreEqual(acquired.Name, call.AcquisitionId);
+                Assert.AreEqual(acquired.FlowRunId, call.AcquisitionFlowRunId);
+                Assert.AreEqual(acquisitionFails ? DataSourceAcquisitionState.Failed : DataSourceAcquisitionState.Succeeded,
+                    acquired.State, $"{acquired.ErrorCode}: {acquired.ErrorMessage}");
+                Assert.AreEqual(acquisitionFails ? RuntimeRunState.Failed : RuntimeRunState.Succeeded, call.State);
+                var pages = model.Pages;
+                Assert.HasCount(acquisitionFails ? 1 : 2, pages);
+                if (acquisitionFails)
+                    StringAssert.Contains(pages[0].GetRawText(), "knowledge_acquisition_failed");
+                else
+                {
+                    var handle = pages[0].GetProperty("nextCursor").GetString();
+                    Assert.IsNotNull(handle);
+                    StringAssert.StartsWith(handle, "p_");
+                    Assert.AreEqual(24, handle.Length);
+                    Assert.AreEqual(JsonValueKind.Null, pages[1].GetProperty("nextCursor").ValueKind);
+                    Assert.IsTrue(pages.All(page => !page.GetRawText().Contains("CfDJ8", StringComparison.Ordinal)));
+                    CollectionAssert.AreEquivalent(new[] { "Fresh news", "Next news" },
+                        pages.Select(page => page.GetProperty("result").GetProperty("page").GetProperty("documents")[0]
+                            .GetProperty("value").GetProperty("title").GetString()).ToArray());
+                }
+                var events = await services.GetRequiredService<IRuntimeRunStore>().ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, default);
+                var requested = events.Single(entry => entry.ModelCall?.RequestedToolCallIds.Contains(callId) == true);
+                var acquisition = events.Single(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted);
+                var received = events.First(entry => entry.ModelCall?.ReceivedToolCallIds.Contains(callId) == true);
+                Assert.IsTrue(requested.Sequence < acquisition.Sequence && acquisition.Sequence < received.Sequence);
+                Assert.AreEqual(acquired.FlowRunId, acquisition.ToolCall?.AcquisitionFlowRunId);
+                if (!acquisitionFails)
+                {
+                    _ = await RunKnowledgeAgentAsync(factory, agent.Value, "Read the feed again", Owner);
+                    Assert.HasCount(1, await acquisitionService.ListAsync(source.Namespace, source.Name, Owner, default));
+                }
+                return;
+            }
+            Assert.AreEqual("news_feed_query", run.Status.Response);
+
+            var query = await services.GetRequiredService<DataSourceQueryService>()
+                .EnsureDefaultAsync(Owner, new(source.Name, Owner, source.Namespace), source.Uid, default);
+            Assert.IsNotNull(query);
+            var exposure = await services.GetRequiredService<DataSourceQueryToolService>().SetExposureAsync(query, false, null, default);
+            Assert.IsFalse(exposure.Enabled);
+            var failed = await RunKnowledgeAgentAsync(factory, agent.Value, "Read the feed", Owner, RuntimeRunState.Failed);
+            Assert.AreEqual("knowledge_tool_changed", failed.Status.ErrorCode);
+            Assert.AreEqual("A reviewed Knowledge Tool contract has changed.", failed.Status.Error);
+        }
+        finally { catalog.Delete(recursive: true); }
+    }
+
+    private sealed class QueryOfferProbeModel(bool invokeTool, bool doubleWrapped) : IChatClientResolver, IChatClient
+    {
+        public IReadOnlyList<JsonElement> Pages { get; private set; } = [];
+
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<IChatClient>(this);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var tools = (options?.Tools ?? []).OfType<AIFunctionDeclaration>().ToArray();
+            if (!invokeTool)
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, string.Join(", ", tools.Select(tool => tool.Name))))
+                { FinishReason = ChatFinishReason.Stop });
+            var toolName = tools.Single(tool => tool.Name == "news_feed_query").Name;
+            var results = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+                .Select(result => JsonSerializer.SerializeToElement(result.Result)).ToArray();
+            if (results.Length > 0)
+            {
+                if (results.Length == 1 && results[0].TryGetProperty("nextCursor", out var next)
+                    && next.ValueKind == JsonValueKind.String)
+                    return Call("read-next", new { cursor = next.GetString() });
+
+                Pages = results;
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received the Knowledge Tool result"))
+                { FinishReason = ChatFinishReason.Stop });
+            }
+            return Call("read-feed", new { pageSize = 1 });
+
+            Task<ChatResponse> Call(string id, object request) =>
+                Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new FunctionCallContent(id, toolName, new Dictionary<string, object?>
+                    { ["request"] = doubleWrapped ? new { request } : request })]))
+                { FinishReason = ChatFinishReason.ToolCalls });
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            foreach (var update in (await GetResponseAsync(messages, options, cancellationToken)).ToChatResponseUpdates())
+                yield return update;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+
+        public void Dispose() { }
+    }
+
     [TestMethod]
     public async Task DirectQueryPaginatesTheSameAcquisitionAndExposesOnlyItsProjectedContract()
     {
@@ -127,7 +362,48 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(revised.ContractDigest, updatedTool.ContractDigest);
         Assert.AreNotEqual(exposure.Tool, updatedTool.Tool);
 
+        var operation = new BootstrapResourceOperationContext("knowledge-query", ".", BootstrapProfileScope.Instance);
+        var handlers = factory.Services.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
+        var knowledge = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Knowledge,
+            Metadata = new() { Name = "query-knowledge" },
+            Definition = StructuredStorageFixture.Json("""
+                {"publish":"1.0.0","content":{"displayName":"Query Knowledge","units":[
+                  {"key":"titles","description":"Feed titles","required":true,"requirements":{"operations":[{"operation":"query"}]}}]}}
+                """)
+        };
+        var binding = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Binding,
+            Metadata = new() { Name = "query-knowledge-local" },
+            Definition = StructuredStorageFixture.Json("""
+                {"knowledge":{"name":"query-knowledge"},"version":"1.0.0",
+                  "policy":{"visibility":"shared","lifetime":"durable","isolation":"none"},
+                  "units":[{"unit":"titles","dataSource":{"name":"direct-query-source"},
+                            "operations":[{"operation":"query"}],"useDefaultQueryTool":true}],
+                  "toolOffers":[{"unit":"titles","operation":{"operation":"query"},"name":"query"}]}
+                """)
+        };
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handlers[knowledge.Kind].ApplyAsync(knowledge, operation, default));
+        var bindingHandler = handlers[binding.Kind];
+        var planning = new BootstrapPlanningContext();
+        var missing = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            bindingHandler.PlanAsync(binding, operation, planning, default));
+        Assert.AreEqual("bootstrap_knowledge_binding_default_query_tool_unavailable", missing.Message);
+        planning.Register("DataSourceQueryExposure", source.Name, source.Namespace.Value);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, (await bindingHandler.PlanAsync(binding, operation, planning, default)).Disposition);
         var defaultTool = await tools.SetExposureAsync(defaultQuery, true, null, default);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await bindingHandler.ApplyAsync(binding, operation, default));
+        var bound = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<KnowledgeBindingResource>(
+            new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, binding.Metadata.Name), default))!.Value;
+        Assert.AreEqual(defaultTool.Tool, bound.Definition.Units.Single().PublishedQueryTool);
+        Assert.AreNotEqual(updatedTool.Tool, bound.Definition.Units.Single().PublishedQueryTool);
+        Assert.AreEqual("query", bound.ToolOfferPublications.Single().Operations.Single().Name);
+        Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await bindingHandler.ApplyAsync(binding, operation, default));
+
         var setPath = $"/api/datasourcequeries/tools/set?scopeRef=/instance&sourceUid={source.Uid}";
         var set = (await client.GetFromJsonAsync<ResourceReference>(setPath))!;
         var shared = (await toolSets.GetExactAsync(Owner, source.Namespace, set.Name, default))!.Value;

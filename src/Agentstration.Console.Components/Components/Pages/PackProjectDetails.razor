@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IPacksClient Client
 @inject ConsoleContextState ContextState
+@inject PackInformationTargets InformationTargets
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
@@ -103,7 +104,7 @@
                         {
                             <FormField Label="@BindingKindLabel(binding.TargetKind)"><LabelContent>@binding.DisplayName <small>@(binding.Required ? T("Required") : T("Optional")) · @BindingKindLabel(binding.TargetKind)</small></LabelContent><ChildContent><ClearableSelect TValue="string" Value="@Convert.ToString(SelectedBinding(binding.Name), System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => BindingChanged(binding.Name, new ChangeEventArgs { Value = changed })" disabled="@(commandBusy || !CanInstallPermission)">
                                     <option value="">@T("SelectBinding", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>
-                                    @if (SelectedBinding(binding.Name) is { Length: > 0 } retained && !BindingOptions(binding.TargetKind).Contains(retained, StringComparer.Ordinal)) { <option value="@retained" disabled>@T("Project.RetainedBindingReference") · @retained</option> }
+                                    @if (SelectedBinding(binding.Name) is { Length: > 0 } retained && !BindingOptions(binding.TargetKind).Contains(retained, StringComparer.Ordinal)) { <option value="@retained" disabled>@T("Project.RetainedBindingReference")</option> }
                                     @if (binding.TargetKind == PackBindingTargetKind.ModelProfile)
                                     {
                                         @foreach (var profile in modelProfiles)
@@ -139,11 +140,20 @@
                                             <option value="@BindingValue(parameter)">@parameter.Definition.DisplayName — @parameter.ScopeRef/@parameter.Namespace/@parameter.Name</option>
                                         }
                                     }
-                                    else
+                                    else if (binding.TargetKind == PackBindingTargetKind.Secret)
                                     {
                                         @foreach (var secret in secrets)
                                         {
                                             <option value="@BindingValue(secret.Resource.Name, secret.Resource.Namespace, secret.Resource.ScopeRef)">@secret.Resource.Definition.DisplayName — @secret.Resource.Name (@T($"SecretStatus.{secret.ValueStatus}"))</option>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        var targets = informationOptions.Choices(binding.TargetKind);
+                                        @if (targets.Count == 0) { <option disabled>@T("NoBindingTarget")</option> }
+                                        @foreach (var target in targets)
+                                        {
+                                            <option value="@target.Key">@target.Label</option>
                                         }
                                     }
                                 </ClearableSelect>

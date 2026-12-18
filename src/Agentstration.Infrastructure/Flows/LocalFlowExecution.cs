@@ -6,6 +6,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Runtime;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -21,7 +22,7 @@ public sealed class WorkspaceFlowRunExecutionScope(
     IIdentityStore identities,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
-    IRequestContextScopeFactory scopeFactory) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
+    IRequestContextScopeFactory scopeFactory, ExecutionDelegationPolicy? delegations = null) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
 {
     private readonly AsyncLocal<FlowRunScope?> current = new();
 
@@ -31,6 +32,8 @@ public sealed class WorkspaceFlowRunExecutionScope(
     {
         var principal = await identities.GetPrincipalAsync(scope.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
+        if (scope.Delegation is not null && (scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace || delegations is null
+            || !await delegations.IsCurrentAsync(scope.Delegation, scope.PrincipalId, scope.WorkspaceId, cancellationToken))) throw Denied();
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)
         {
             if (!await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) throw Denied();
@@ -48,7 +51,11 @@ public sealed class WorkspaceFlowRunExecutionScope(
         }
         var workspace = await identities.GetWorkspaceAsync(scope.TenantId, scope.WorkspaceId.Value, cancellationToken);
         if (workspace?.Status != WorkspaceStatus.Active || scope.AccessScopeRef != ResourceScopeRef.Workspace(scope.WorkspaceId.Value)) throw Denied();
-        try { await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value), AuthorizationPermissions.RunsExecute, cancellationToken); }
+        try
+        {
+            await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation)), AuthorizationPermissions.RunsExecute, cancellationToken);
+        }
         catch (AuthorizationDeniedException) { throw Denied(); }
     }
 
@@ -56,7 +63,8 @@ public sealed class WorkspaceFlowRunExecutionScope(
     {
         var previous = current.Value;
         current.Value = scope;
-        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value);
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation));
         var requestScope = scope.AccessScopeRef.Kind switch
         {
             ResourceScopeKind.Instance => scopeFactory.PushInstance(operational),
@@ -102,6 +110,7 @@ public sealed class CurrentWorkExecutionScopeAccessor(ICurrentRequestContext req
         or ControlPlaneAccessMode.TenantAdministration
         ? new FlowRunScope(requestContext.Current.TenantId, new WorkspaceId(requestContext.Current.WorkspaceId), requestContext.Current.PrincipalId)
         {
+            Delegation = requestContext.Current.Restriction?.ToExecutionEvidence(),
             LogicalScopeRef = requestContext.AccessMode switch
             {
                 ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
@@ -613,6 +622,7 @@ public sealed class ManagedFlowToolExecutor(
                 CorrelationId = request.CorrelationId,
                 SecretInputs = request.SecretInputs,
                 TransientPayloads = request.TransientPayloads,
+                VerifiedOrigin = request.VerifiedOrigin,
                 HasSensitiveArguments = request.TransientPayloads || request.SecretInputs.Count > 0,
                 PersistArguments = request.TransientPayloads || request.SecretInputs.Count > 0 ? false : request.PersistToolArguments,
                 Arguments = effectiveArguments.Clone()

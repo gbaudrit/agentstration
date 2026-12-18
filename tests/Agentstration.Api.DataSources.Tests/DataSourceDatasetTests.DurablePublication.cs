@@ -122,8 +122,8 @@ public sealed partial class DataSourceDatasetTests
     {
         var scenarios = new[]
         {
-            (Name: "busy", Code: "data_space_provider_sample.busy", Status: 503, Attempts: 3, Public: true, Diagnostic: "The sample provider is busy."),
-            (Name: "internal", Code: "data_space_provider_sample.internal", Status: 422, Attempts: 1, Public: false, Diagnostic: "Storage publication failed.")
+            (Name: "busy", Code: "store_provider_sample.busy", Status: 503, Attempts: 3, Public: true, Diagnostic: "The sample provider is busy."),
+            (Name: "internal", Code: "store_provider_sample.internal", Status: 422, Attempts: 1, Public: false, Diagnostic: "Storage publication failed.")
         };
         PublicationBarrier? publication = null;
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>

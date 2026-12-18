@@ -5,12 +5,12 @@ namespace Agentstration.Asc.Abstractions;
 /// <summary>Additional set, mapping and permitted route resolved by the trusted binding host.</summary>
 public sealed record AscRelatedSetBinding(string EntitySetId, string EntitySetName, AscModelDefinition Mapping, string Navigation, IReadOnlyList<string>? ParentReadProperties = null);
 
-public sealed record AscRelatedIngestReceipt(AscDataSpaceTarget ChildTarget, AscDataSpaceTarget ParentTarget,
+public sealed record AscRelatedIngestReceipt(AscStoreTarget ChildTarget, AscStoreTarget ParentTarget,
     AscDocumentPublication ChildPublication, AscDocumentPublication ParentPublication, string InputDigest,
     IReadOnlyList<AscMaterializationReference> Members);
 
 public sealed record AscRelatedRead(string RequestId, string RecordId);
-public sealed record AscRelatedRecord(AscDataSpaceTarget Target, string PublicationId, string PublicationDigest, AscDocument Record);
+public sealed record AscRelatedRecord(AscStoreTarget Target, string PublicationId, string PublicationDigest, AscDocument Record);
 
 public interface IAscRelatedPublications
 {

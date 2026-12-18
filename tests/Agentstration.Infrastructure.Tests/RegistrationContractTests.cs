@@ -1,5 +1,4 @@
 using Agentstration.Agents;
-using Agentstration.DataSpaces;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -21,6 +20,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Local;
 using Agentstration.Secrets.Abstractions;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Agentstration.Work;
 using Microsoft.Extensions.Configuration;
@@ -41,18 +41,19 @@ public sealed class RegistrationContractTests
             [typeof(ISecretVaultProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),
-            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (1, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = (1, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (34, ServiceLifetime.Scoped),
+            [typeof(IBootstrapResourceHandler)] = (40, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
-            [typeof(IPackResourceHandler)] = (12, ServiceLifetime.Singleton),
+            [typeof(IPackResourceHandler)] = (15, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolDefinitionProvider)] = (57, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolHandler)] = (57, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolDefinitionProvider)] = (60, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolHandler)] = (60, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton)
@@ -76,6 +77,12 @@ public sealed class RegistrationContractTests
             .Select(group => $"{group.Key.FullName}: {group.Count()}")
             .ToArray();
         Assert.HasCount(0, accidentalDuplicates, string.Join(Environment.NewLine, accidentalDuplicates));
+        var bootstrapHandlers = services.Where(descriptor => descriptor.ServiceType == typeof(IBootstrapResourceHandler)).ToArray();
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(ProjectionBootstrapResourceHandler)));
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreProducerBootstrapResourceHandler)));
+        Assert.IsTrue(bootstrapHandlers.Any(descriptor => descriptor.ImplementationType == typeof(StoreToolActivationBootstrapHandler)));
+        Assert.AreEqual(ServiceLifetime.Scoped,
+            services.Single(descriptor => descriptor.ServiceType == typeof(AgentBootstrapInformationBindings)).Lifetime);
         AssertSingleton<IRuntimeRunExecutionScope>(services, typeof(WorkspaceRuntimeRunExecutionScope));
         AssertSingleton<ConnectedServiceAcquisitionExecutor>(services);
         AssertSingleton<DataMaterializationService>(services);

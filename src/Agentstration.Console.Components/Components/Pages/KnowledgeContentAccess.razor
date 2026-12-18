@@ -118,9 +118,9 @@
     private bool busy, interactive;
     private string? errorCode, diagnostic, contributionName, publicationId;
     private IReadOnlyList<KnowledgeContributionSelection> Contributions => SelectedSnapshotEvidence is { } snapshot
-        ? snapshot.Artifacts.Where(artifact => artifact.Content?.DataSpace is not null)
+        ? snapshot.Artifacts.Where(artifact => artifact.Content?.Store is not null)
             .Select(artifact => artifact.Contribution).OfType<KnowledgeContributionSelection>().Distinct().ToArray()
-        : Source?.Composition?.DataSources.Where(input => input.DataSpace is not null || Source?.Definition.StructuredOutput is not null)
+        : Source?.Composition?.DataSources.Where(input => input.Store is not null || Source?.Definition.StructuredOutput is not null)
             .Select(input => new KnowledgeContributionSelection(input.BindingName, input.DataSourceUid)).ToArray() ?? [];
     private KnowledgeSnapshotResource? SelectedSnapshotEvidence => Snapshots
         .FirstOrDefault(view => SelectedSnapshot is not null ? view.Snapshot.Name == SelectedSnapshot
@@ -129,8 +129,8 @@
     private KnowledgeContributionSelection? SelectedContribution =>
         Contributions.FirstOrDefault(input => input.BindingName == contributionName) ?? Contributions.FirstOrDefault();
     private IReadOnlyList<string> Publications => SelectedSnapshotEvidence?.Artifacts
-        .Where(artifact => artifact.Contribution == SelectedContribution && artifact.Content?.DataSpace is not null)
-        .Select(artifact => artifact.Content!.DataSpace!.PublicationId).ToArray() ?? [];
+        .Where(artifact => artifact.Contribution == SelectedContribution && artifact.Content?.Store is not null)
+        .Select(artifact => artifact.Content!.Store!.PublicationId).ToArray() ?? [];
     private string SelectedPublication => Publications.Contains(publicationId) ? publicationId! : Publications.FirstOrDefault() ?? string.Empty;
     private void ChangeContribution(string value) { contributionName = value; publicationId = null; Reset(); }
     private void ChangePublication(string value) { publicationId = value; Reset(); }

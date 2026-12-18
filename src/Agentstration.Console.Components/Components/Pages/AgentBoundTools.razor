@@ -1,0 +1,70 @@
+@implements IDisposable
+@inject KnowledgeDefinitionsApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<FormSection Title="@T("BoundTools")" Description="@T("BoundToolsHelp")" TestId="agent-bound-tools">
+    <Actions>
+        <a class="button-secondary" href="@KnowledgeHref">@T("Title")</a>
+    </Actions>
+    <ChildContent>
+        @if (busy)
+        {
+            <LoadingState />
+        }
+        else if (error)
+        {
+            <p role="alert">@T("Error")</p>
+            <button type="button" class="button-secondary" @onclick="LoadAsync">@Shared["RetryResourceLoad"]</button>
+        }
+        else if (tools.Count == 0)
+        {
+            <p class="muted">@T("NoBoundTools")</p>
+        }
+        else
+        {
+            <CollectionView TItem="AgentKnowledgeToolPreview" Items="tools" Compact ShowViewSwitch="false"
+                IdentityLabel="@T("BoundToolName")" InformationLabels="@(new[] { Shared["Description"].Value })">
+                <Identity Context="tool"><code>@tool.Name</code></Identity>
+                <Information Context="tool"><CollectionValue Label="@Shared["Description"]">@tool.Description</CollectionValue></Information>
+            </CollectionView>
+        }
+    </ChildContent>
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public AgentResourceRequest Request { get; set; } = null!;
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter, EditorRequired] public string KnowledgeHref { get; set; } = "";
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<AgentKnowledgeToolPreview> tools = [];
+    private bool busy, error;
+
+    private string T(string key) => Localizer["Knowledge." + key].Value;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (busy) return;
+        busy = true;
+        error = false;
+        try
+        {
+            var preview = await Client.PreviewAgentKnowledgeAsync(Request, Scope, cancellation.Token);
+            tools = preview.KnowledgeTools;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or InvalidOperationException)
+        {
+            error = true;
+        }
+        finally { busy = false; }
+    }
+
+    public void Dispose()
+    {
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
+}

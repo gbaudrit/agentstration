@@ -1,0 +1,170 @@
+using System.Text.Json;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Infrastructure.Storage;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Schemas.Contracts;
+using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
+using Agentstration.Tools.Mcp;
+using Moq;
+
+namespace Agentstration.Infrastructure.Tests;
+
+public sealed partial class KnowledgeMetadataTests
+{
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task FailedRetentionAfterSealCannotPublishAPartialProjection()
+    {
+        var fixture = new Fixture(structured: true);
+        using var requestScope = fixture.Push();
+        var clock = new HistoryClock();
+        var (_, projection) = CreateAutonomousProjection(fixture, clock);
+        var plan = StructuredPlan(projection);
+        var ingestion = new Mock<IStructuredIngestion>();
+        var receipt = new StructuredIngestionReceipt("first", "digest", "model", 1, "source", "input", "logical",
+            "mapping", "application/json", null, []);
+        ingestion.Setup(api => api.PrepareAsync(plan, It.IsAny<string>(), "application/json", It.IsAny<Stream>(),
+            It.IsAny<DateTimeOffset>(), default)).ReturnsAsync(receipt);
+        ingestion.Setup(api => api.RetainAsync(plan, receipt, default))
+            .ThrowsAsync(new StoreException("retention_refused", "Publication unavailable."));
+        var queries = new Mock<IStorePublicationQuery>();
+        queries.Setup(api => api.DescribeRecordSchemaAsync(plan.Destination, plan.EntitySetUid, default))
+            .ReturnsAsync(JsonSerializer.SerializeToElement(new { type = "object" }));
+        var publisher = new KnowledgeOutputPublisher(fixture.Publications, fixture.Store, null!, fixture.Authorization,
+            fixture.Context, fixture.Context, null!, clock, ingestion: ingestion.Object, queries: queries.Object);
+        var inline = new KnowledgeProjectionArtifact
+        {
+            ArtifactId = "part-a",
+            Kind = KnowledgeArtifactKind.Inline,
+            Disposition = KnowledgeArtifactDisposition.Publishable,
+            MediaType = "application/json",
+            ContentBase64 = Convert.ToBase64String("{}"u8)
+        };
+        var manifest = new KnowledgeProjectionManifest { Artifacts = [inline, inline with { ArtifactId = "part-b" }] };
+
+        var error = await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+            publisher.PublishAsync(fixture.Source, projection with { StructuredOutput = plan }, manifest, null, default));
+
+        Assert.AreEqual("retention_refused", error.Code);
+        ingestion.Verify(api => api.SealAsync(plan, receipt, default), Times.Once);
+        ingestion.Verify(api => api.RecordPublicationAsync(plan, It.IsAny<StoreProducerPublication>(), default), Times.Never);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ProducerRecoveryUsesExactReceiptsAndOldestInputAfterSuccess(bool multiple)
+    {
+        var fixture = new Fixture(structured: true);
+        using var requestScope = fixture.Push();
+        var clock = new HistoryClock();
+        var (definition, initial) = CreateAutonomousProjection(fixture, clock);
+        var plan = StructuredPlan(initial);
+        var scope = plan.Destination.Address.ScopeRef;
+        var acquired = clock.Now.AddHours(-2);
+        var projection = initial with
+        {
+            StructuredOutput = plan,
+            ProducerPublicationPending = true,
+            Inputs = [Input("new", "new", scope) with { AcquiredAt = clock.Now }, Input("old", "old", scope) with { AcquiredAt = acquired }]
+        };
+        var current = (await fixture.Store.GetExactAsync<StoreResource>(plan.Destination.Address, default))!.Value;
+        var producer = new StoreProducerBinding(Guid.NewGuid(), new(plan.ProducerRevision!, new(plan.EntitySetUid),
+            new(TimeSpan.FromMinutes(15), true)));
+        fixture.Store.Add(current with { Status = new() { ProvisioningState = ProvisioningState.Succeeded }, Producers = [producer] });
+        var first = fixture.Snapshot.Artifacts.Single();
+        var reference = first.Content!;
+        var second = first with
+        {
+            ArtifactId = "second",
+            Content = reference with { Store = reference.Store! with { PublicationId = "physical-second", PublicationDigest = "second-digest" } }
+        };
+        var completed = fixture.Snapshot with
+        {
+            Metadata = new() { Name = projection.SnapshotName! },
+            Uid = Guid.NewGuid(),
+            ProjectionUid = projection.Uid,
+            ProjectionId = projection.Name,
+            PublishedAt = clock.Now,
+            KnowledgeSourceUid = definition.Uid,
+            Artifacts = multiple ? [first, second] : [first]
+        };
+        fixture.Store.Add(completed);
+        fixture.Store.Add(fixture.Observed with
+        {
+            Metadata = new() { Name = KnowledgeProjectionService.HistoryAddress(projection)!.Value.Name },
+            ActiveSnapshotUid = completed.Uid,
+            KnowledgeSourceUid = definition.Uid
+        });
+        fixture.Store.Add(projection);
+        var identities = new Mock<IResourceIdentityCatalog>();
+        identities.Setup(api => api.GetIdentityByUidAsync(definition.Uid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResourceIdentitySnapshot(definition.Uid, scope, definition.Namespace, definition.Kind,
+                definition.Name, definition.Generation, null, "etag"));
+        var access = new Mock<IResourceAccessPolicyService>();
+        access.Setup(api => api.EvaluateAsync(new(definition.Uid, scope, definition.Namespace, definition.Kind, definition.Generation),
+            scope, ResourceAccessAction.Use, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
+        var scopes = new Mock<IResourceScopeOperations>();
+        scopes.Setup(api => api.DefaultScopeRef(StoreResourceKinds.Store)).Returns(scope);
+        var stores = new StoreService(fixture.Store, scopes.Object, null!, null!, access.Object, null!, [], clock);
+        var ingestion = new StructuredContentIngestion(stores, null!, null!, null!, null!, null!, null!, scopes.Object,
+            fixture.Context, fixture.Authorization, new(), new(), identities.Object, access.Object, fixture.Store);
+        var projections = new KnowledgeProjectionService(fixture.Store, scopes.Object, fixture.Context, fixture.Context,
+            fixture.Authorization, fixture.Sources, null!, Mock.Of<IKnowledgeProjectionInputResolver>(),
+            null!, null!, fixture.Resolver, new Audit(), clock, null!, ingestion: ingestion);
+
+        fixture.Authorization.Denied.Add(AuthorizationPermissions.RunsExecute);
+        await projections.RecoverPendingAsync(default);
+        Assert.IsNull((await GetStoreAsync()).Producers.Single().Publication);
+        fixture.Authorization.Denied.Clear();
+        await projections.RecoverPendingAsync(default);
+        var writes = fixture.Store.Writes;
+        await projections.RecoverPendingAsync(default);
+        Assert.AreEqual(writes, fixture.Store.Writes, "A completed update must not be replayed.");
+        var store = await GetStoreAsync();
+        var binding = store.Producers.Single();
+        var published = binding.Publication;
+        Assert.IsNotNull(published);
+        Assert.AreEqual(reference.Store!.PublicationId, published.Reference);
+        Assert.AreEqual(reference.Store.PublicationDigest, published.Digest);
+        Assert.AreEqual(acquired, published.AcquiredAt);
+        Assert.AreEqual(StoreProducerFreshness.Stale, StoreProducerPolicy.Observe(binding, clock.Now).State);
+        Assert.IsFalse((await projections.GetAsync(projection.Name, projection.Namespace, default)).Value.ProducerPublicationPending);
+        Assert.AreEqual(multiple, published.References("physical-second", "second-digest"));
+        if (multiple)
+        {
+            var revision = new StoreModelRevision(plan.Destination.ModelRevisionUid, null!, plan.LogicalSource,
+                [new(plan.EntitySetUid, "items")], clock.Now);
+            var profile = new StoreProfileSnapshot(current.Definition.Storage, null!, default, null!, plan.LogicalSource, default);
+            var tools = new StoreReadToolExecution(null!, null!, null!, null!);
+            var failure = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() =>
+                tools.InvokeAsync(StoreReadTool.QueryDefinition.Name, store with { ModelRevisions = [revision] }, profile,
+                    new(scope, store.Address), JsonSerializer.SerializeToElement(new { storeUid = store.Uid }), Guid.NewGuid(), default));
+            Assert.AreEqual("store_tool_publication_unavailable", failure.Code);
+        }
+
+        async Task<StoreResource> GetStoreAsync() =>
+            (await fixture.Store.GetExactAsync<StoreResource>(plan.Destination.Address, default))!.Value;
+    }
+
+    private static AcceptedStructuredIngestion StructuredPlan(KnowledgeProjectionResource projection)
+    {
+        var target = projection.DestinationEvidence!;
+        var source = projection.Projection!;
+        var schema = new SchemaBindingSnapshot("/logicalSource", "json-schema", null,
+            JsonSerializer.SerializeToElement(new { type = "object" }), "schema");
+        return new(new(target.Address, target.StoreUid, target.ModelRevisionUid), target.EntitySetUid, schema,
+            JsonSerializer.SerializeToElement(new { sourcePointer = "" }), "1", source.Address, null)
+        {
+            ProducerRevision = new(source.Address, source.Uid, source.Generation)
+        };
+    }
+}

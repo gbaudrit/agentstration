@@ -415,3 +415,22 @@ Use **Proposed** when implementation or repository evidence does not establish a
 308. [ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
 
 309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
+
+310. [ADR-0310 — Initiators isolate Knowledge and Store instances](0310-initiators-isolate-knowledge-and-store-instances.md)
+
+311. [ADR-0311 — Store profiles select Storage and StoreType](0311-store-profiles-select-storage-and-store-type.md)
+
+312. [ADR-0312 — Agents bind Tool exposures at admission](0312-agents-bind-tool-exposures-at-admission.md)
+
+313. [ADR-0313 — Store producers govern context freshness](0313-store-producers-govern-context-freshness.md)
+
+314. [ADR-0314 — Core preserves instance identity and delegation](0314-core-preserves-instance-identity-and-delegation.md)
+
+315. [ADR-0315 — Governed Store reads and Projection output retirement](0315-governed-store-reads-and-projection-output-retirement.md)
+
+316. [ADR-0316 — Namespace and Storage revision in Store resolution](0316-namespace-and-storage-revision-in-store-resolution.md)
+
+317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)
+
+318. [ADR-0318 — Knowledge Tool calls prepare bound Data Sources](0318-knowledge-tool-calls-prepare-bound-data-sources.md)
+319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)

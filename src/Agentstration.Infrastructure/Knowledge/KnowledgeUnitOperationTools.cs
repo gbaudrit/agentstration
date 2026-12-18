@@ -1,0 +1,78 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Agentstration.Aep.Client;
+using Agentstration.DataSources;
+using Agentstration.Infrastructure.Storage;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
+using Agentstration.Stores;
+using Agentstration.Tools;
+using Agentstration.Tools.Mcp;
+
+namespace Agentstration.Infrastructure.Knowledge;
+
+internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeTools, DataSourceQueryToolService queries,
+    IResourceStore resources, IResourceAccessPolicyService access) : IKnowledgeUnitOperationTools
+{
+    public async Task<KnowledgeUnitToolContract?> DescribeAsync(KnowledgeBindingResource binding, KnowledgeUnitBinding unit,
+        StoreOperationRequirement operation, CancellationToken ct)
+    {
+        var scope = binding.ScopeRef!.Value;
+        if (unit.DataSource is { } source)
+        {
+            if (operation is not { Operation: "query", Profile: null }
+                || unit.PublishedQueryTool is not { ScopeRef: { } toolScope, Namespace: { } toolNamespace } selection)
+                return null;
+            var available = await queries.ListAsync(source.Address.ScopeRef, source.Uid, ct);
+            var selected = available.Where(item => item.Tool == selection && item.Exposed && !item.Generic && !item.Legacy && item.Acquisition is null)
+                .Take(2).ToArray();
+            if (selected is not [var query]) return null;
+            var tool = (await resources.GetExactAsync<ToolResource>(new(toolScope, toolNamespace, ToolResourceKinds.Tool, selection.Name), ct))?.Value;
+            if (tool is null || !tool.Definition.Enabled || tool.Definition.Schema is not { } schema
+                || tool.Definition.Provider is not { ScopeRef: { } providerScope, Namespace: { } providerNamespace } providerRef)
+                return null;
+            var provider = (await resources.GetExactAsync<ToolProviderResource>(
+                new(providerScope, providerNamespace, ToolResourceKinds.ToolProvider, providerRef.Name), ct))?.Value;
+            if (provider?.Definition is not { Enabled: true, Mcp.Internal: true }
+                || !await CanUseAsync(tool, scope, ct) || !await CanUseAsync(provider, scope, ct))
+                return null;
+            var evidence = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+                new { source, query.QueryUid, query.ToolVersion, query.SelectedQueryVersion, schema.Input, schema.Output })));
+            return Contract(tool, provider, evidence, schema.Input, schema.Output, null);
+        }
+
+        var profile = unit.StoreProfile;
+        if (profile is null && unit.ExistingStore is { } existing)
+        {
+            var store = (await resources.GetExactAsync<StoreResource>(existing.Address, ct))?.Value;
+            if (store?.Uid != existing.Uid) return null;
+            profile = store.Definition.ProfileVersion;
+        }
+        if (profile is null) return null;
+        try
+        {
+            var resolved = await storeTools.DescribeAsync(profile, operation, new(scope, binding.Address), ct);
+            return Contract(resolved.Tool, resolved.Provider, resolved.MappingDigest, resolved.CallerSchema, resolved.Mapping.Output.Schema, profile);
+        }
+        catch (Exception exception) when (exception is StoreException or ToolResolutionException or ToolDefinitionValidationException or AepProtocolException)
+        { return null; }
+    }
+
+    private async Task<bool> CanUseAsync(Resource resource, ResourceScopeRef consumer, CancellationToken ct) =>
+        (await access.EvaluateAsync(new(resource.Uid, resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Generation),
+            consumer, ResourceAccessAction.Use, ct)).Allowed;
+
+    internal static KnowledgeUnitToolContract Contract(ToolResource tool, ToolProviderResource provider, string mapping,
+        JsonElement input, JsonElement? output, StoreProfileVersionReference? profile)
+    {
+        var policy = tool.Definition.Execution;
+        return new(new(Exact(tool), tool.Uid, tool.Generation, Exact(provider), provider.Uid, provider.Generation,
+            tool.Definition.ExternalId ?? tool.Name), mapping, input, output, tool.Definition.DisplayName,
+            tool.Definition.Description, tool.Definition.RequiresApproval, profile,
+            new(policy.Mode == ToolExecutionMode.Deferred, policy.AttemptTimeout, policy.TotalTimeout));
+    }
+
+    private static ScopedResourceAddress Exact(Resource item) => new(item.ScopeRef!.Value, item.Namespace, item.Kind, item.Name);
+}

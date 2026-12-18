@@ -222,8 +222,8 @@
   <data name="ProjectionDocumentsPrepared" xml:space="preserve"><value>{0} documents préparés sur {1}</value></data>
   <data name="PublicationWithWarning" xml:space="preserve"><value>Publié avec avertissement</value></data>
   <data name="PublicationDocumentLimit" xml:space="preserve"><value>{0} documents publiés sur {1}. Le plafond de {3} a laissé de côté un total de {2}.</value></data>
-  <data name="RetainedDataSpaceHelp" xml:space="preserve"><value>Les publications structurées conservent leur DataSpace, leur révision de modèle et leur jeu d’entités d’origine.</value></data>
-  <data name="StructuredOutputDataSpace" xml:space="preserve"><value>DataSpace de sortie</value></data>
+  <data name="RetainedStoreHelp" xml:space="preserve"><value>Les publications structurées conservent leur espace de stockage, leur révision de modèle et leur jeu d’entités d’origine.</value></data>
+  <data name="StructuredOutputStore" xml:space="preserve"><value>espace de stockage de sortie</value></data>
   <data name="StructuredOutputModel" xml:space="preserve"><value>Révision du modèle</value></data>
   <data name="StructuredOutputEntitySet" xml:space="preserve"><value>Jeu d’entités</value></data>
   <data name="StructuredContribution" xml:space="preserve"><value>Contribution à interroger</value></data>
@@ -247,4 +247,85 @@
   <data name="OpenPublishedTool" xml:space="preserve"><value>Ouvrir le Tool publié</value></data>
   <data name="CloseToolContract" xml:space="preserve"><value>Fermer</value></data>
   <data name="OpenKnowledgeSourceTools" xml:space="preserve"><value>Tools de la source de connaissances</value></data>
+  <data name="Definitions.Title" xml:space="preserve"><value>Définitions de connaissances</value></data>
+  <data name="Definitions.Select" xml:space="preserve"><value>Définition de connaissances</value></data>
+  <data name="Definitions.New" xml:space="preserve"><value>Nouvelle définition</value></data>
+  <data name="Definitions.Unit" xml:space="preserve"><value>Unité de connaissance</value></data>
+  <data name="Definitions.UnitKey" xml:space="preserve"><value>Clé de l’unité</value></data>
+  <data name="Definitions.UnitDescription" xml:space="preserve"><value>Description de l’unité</value></data>
+  <data name="Definitions.Operations" xml:space="preserve"><value>Opérations autorisées</value></data>
+  <data name="Definitions.UnitRequired" xml:space="preserve"><value>Unité requise</value></data>
+  <data name="Definitions.RemoveUnit" xml:space="preserve"><value>Retirer l’unité</value></data>
+  <data name="Definitions.AddUnit" xml:space="preserve"><value>Ajouter une unité</value></data>
+  <data name="Definitions.Save" xml:space="preserve"><value>Enregistrer la définition</value></data>
+  <data name="Definitions.Version" xml:space="preserve"><value>Version</value></data>
+  <data name="Definitions.ReadVersion" xml:space="preserve"><value>Consulter la version</value></data>
+  <data name="Definitions.Publish" xml:space="preserve"><value>Publier la version</value></data>
+  <data name="Definitions.Error" xml:space="preserve"><value>L’action sur les connaissances a échoué.</value></data>
+  <data name="Bindings.Title" xml:space="preserve"><value>Liaisons locales de connaissances</value></data>
+  <data name="Bindings.Name" xml:space="preserve"><value>Nom de la liaison</value></data>
+  <data name="Bindings.Read" xml:space="preserve"><value>Charger la liaison</value></data>
+  <data name="Bindings.Isolation" xml:space="preserve"><value>Isolation par initiateur</value></data>
+  <data name="Bindings.Context" xml:space="preserve"><value>Durée de vie et contexte</value></data>
+  <data name="Bindings.None" xml:space="preserve"><value>Mutualisé entre initiateurs</value></data>
+  <data name="Bindings.PerInitiatorIdentity" xml:space="preserve"><value>Par initiateur</value></data>
+  <data name="Bindings.PerInitiatorRun" xml:space="preserve"><value>Par déclenchement</value></data>
+  <data name="Bindings.Durable" xml:space="preserve"><value>Durable</value></data>
+  <data name="Bindings.Interaction" xml:space="preserve"><value>Interaction</value></data>
+  <data name="Bindings.Work" xml:space="preserve"><value>Dossier de travail</value></data>
+  <data name="Bindings.FlowRun" xml:space="preserve"><value>Exécution de flow</value></data>
+  <data name="Bindings.RuntimeRun" xml:space="preserve"><value>Exécution d’agent</value></data>
+  <data name="Bindings.Target" xml:space="preserve"><value>Cible de l’unité</value></data>
+  <data name="Bindings.DataSource" xml:space="preserve"><value>Source de données</value></data>
+  <data name="Bindings.Store" xml:space="preserve"><value>Store existant</value></data>
+  <data name="Bindings.Profile" xml:space="preserve"><value>Profil de Store</value></data>
+  <data name="Bindings.RetainedProfile" xml:space="preserve"><value>Publication de profil de Store adoptée</value></data>
+  <data name="Bindings.Version" xml:space="preserve"><value>Version exacte du profil</value></data>
+  <data name="Bindings.Unbound" xml:space="preserve"><value>Sans liaison</value></data>
+  <data name="Bindings.Direct" xml:space="preserve"><value>Acquisition directe</value></data>
+  <data name="Bindings.Borrowed" xml:space="preserve"><value>Store emprunté</value></data>
+  <data name="Bindings.NeedsProvisioning" xml:space="preserve"><value>Store à provisionner</value></data>
+  <data name="Bindings.Ready" xml:space="preserve"><value>Prêt à instancier.</value></data>
+  <data name="Bindings.Incomplete" xml:space="preserve"><value>Une unité obligatoire est sans cible.</value></data>
+  <data name="Bindings.Save" xml:space="preserve"><value>Enregistrer la liaison</value></data>
+  <data name="Bindings.Error" xml:space="preserve"><value>Impossible de charger ou d’enregistrer la liaison locale de connaissances.</value></data>
+  <data name="Bindings.QueryToolName" xml:space="preserve"><value>Nom technique du Tool de requête publié</value></data>
+  <data name="Bindings.ReviewTools" xml:space="preserve"><value>Examiner l’offre de Tools</value></data>
+  <data name="Bindings.ToolOffer" xml:space="preserve"><value>Offre de Tools</value></data>
+  <data name="Bindings.OperationUnavailable" xml:space="preserve"><value>Opération indisponible</value></data>
+  <data name="Bindings.IncludeTool" xml:space="preserve"><value>Inclure dans l’offre</value></data>
+  <data name="Bindings.ToolName" xml:space="preserve"><value>Nom d’appel</value></data>
+  <data name="Bindings.ToolDescription" xml:space="preserve"><value>Description du Tool</value></data>
+  <data name="Bindings.RequiresApproval" xml:space="preserve"><value>Approbation requise.</value></data>
+  <data name="Bindings.CallerSchema" xml:space="preserve"><value>Schéma des entrées de l’appelant</value></data>
+  <data name="Bindings.PublishTools" xml:space="preserve"><value>Publier l’offre de Tools</value></data>
+  <data name="Bindings.OfferPublished" xml:space="preserve"><value>Offre de Tools publiée.</value></data>
+  <data name="Definitions.OperationFormat" xml:space="preserve"><value>Saisissez le nom natif ou profil@version:opération, par exemple asc.content/1@1.0.0:read_text.</value></data>
+  <data name="Definitions.InvalidOperation" xml:space="preserve"><value>Saisissez un nom natif ou un profil, une version et une opération.</value></data>
+  <data name="Bindings.BindingChanged" xml:space="preserve"><value>La liaison a changé. Rechargez-la avant de vérifier ses Tools.</value></data>
+  <data name="Bindings.PublicationMismatch" xml:space="preserve"><value>Cette liaison ne correspond pas à la publication de connaissances sélectionnée. Vérifiez le nom et la version de la liaison.</value></data>
+  <data name="Definitions.Identity" xml:space="preserve"><value>Définition de connaissances</value></data>
+  <data name="Definitions.Empty" xml:space="preserve"><value>Aucune définition de connaissances</value></data>
+  <data name="Definitions.Units" xml:space="preserve"><value>Unités</value></data>
+  <data name="Definitions.Versions" xml:space="preserve"><value>Versions et liaisons</value></data>
+  <data name="Definitions.Review" xml:space="preserve"><value>Vérification</value></data>
+  <data name="Definitions.Required" xml:space="preserve"><value>Requise</value></data>
+  <data name="Definitions.Optional" xml:space="preserve"><value>Facultative</value></data>
+  <data name="Definitions.ChooseOperation" xml:space="preserve"><value>Choisir une opération</value></data>
+  <data name="Definitions.CustomOperation" xml:space="preserve"><value>Opération personnalisée</value></data>
+  <data name="Definitions.AddOperation" xml:space="preserve"><value>Ajouter l’opération</value></data>
+  <data name="Definitions.RemoveOperation" xml:space="preserve"><value>Retirer l’opération</value></data>
+  <data name="Definitions.Operation.query" xml:space="preserve"><value>Interroger les données</value></data>
+  <data name="Definitions.Operation.acquire" xml:space="preserve"><value>Acquérir les données</value></data>
+  <data name="Definitions.Operation.recall" xml:space="preserve"><value>Rechercher des souvenirs</value></data>
+  <data name="Definitions.Operation.retain" xml:space="preserve"><value>Mémoriser une information</value></data>
+  <data name="Definitions.Operation.reflect" xml:space="preserve"><value>Analyser les souvenirs</value></data>
+  <data name="Definitions.PublishedAt" xml:space="preserve"><value>Publication</value></data>
+  <data name="Definitions.Digest" xml:space="preserve"><value>Empreinte</value></data>
+  <data name="Definitions.RefreshVersions" xml:space="preserve"><value>Recharger les versions</value></data>
+  <data name="Definitions.NoVersions" xml:space="preserve"><value>Aucune version publiée</value></data>
+  <data name="Definitions.NoBindings" xml:space="preserve"><value>Aucune liaison pour cette version</value></data>
+  <data name="Definitions.CloseDetails" xml:space="preserve"><value>Fermer les détails</value></data>
+  <data name="Definitions.ReadBinding" xml:space="preserve"><value>Consulter la liaison</value></data>
+  <data name="Definitions.AddBinding" xml:space="preserve"><value>Ajouter une liaison</value></data>
 </root>

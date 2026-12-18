@@ -1551,7 +1551,8 @@ public sealed class DependencyTests
                 // This opt-in instrumentation is owned by the test root, not another module.
                 if (include.Replace('\\', '/') == "../TestHostMetrics.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests"
-                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests") continue;
+                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests"
+                        or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests") continue;
 
                 if (include.Replace('\\', '/') == "../AepEnrollmentTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Aep.Tests"
@@ -1603,11 +1604,13 @@ public sealed class DependencyTests
                         or "Agentstration.Api.DataSources.Rss.Tests") continue;
 
                 // These test-root fixtures are compiled into the independently
-                // bounded Management API and Model API test processes.
+                // bounded management and resource-family integration test processes.
                 if (include.Replace('\\', '/') is "../ManagementApiTestFixtures/ModelManagementApiTestBase.cs"
                         or "../ManagementApiTestFixtures/AwpTestWorker.cs"
+                        or "../ManagementApiTestFixtures/AwpTestHostConfiguration.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Api.Tests"
-                        or "Agentstration.Management.Models.Api.Tests") continue;
+                        or "Agentstration.Management.Models.Api.Tests"
+                        or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests") continue;
 
                 var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var sourcePath = Path.GetFullPath(Path.Combine(projectDirectory, normalized));
@@ -1644,6 +1647,7 @@ public sealed class DependencyTests
             "tests/RuntimeTestFixtures/RuntimeExecutionScopePersistenceTests.Fixture.cs" or
             "tests/RuntimeTestFixtures/ToolExecutionLifecycleTests.Fixture.cs" =>
                 project is "Agentstration.Runtime.Tests" or "Agentstration.Runtime.Integration.Tests",
+            "tests/RuntimeTestFixtures/AwpAssignmentExecutorTests.Fixture.cs" or
             "tests/RuntimeTestFixtures/AwpWorkerClientTests.Fixture.cs" =>
                 project is "Agentstration.Awp.Tests" or "Agentstration.Runtime.Integration.Tests",
             "tests/ExtensionTestFixtures/GitSourceConfigurationFixture.cs" =>
@@ -1806,8 +1810,10 @@ public sealed class DependencyTests
             var enabled = variables.TryGetProperty("Agentstration__Lan__Enabled", out var lan)
                 && bool.Parse(lan.GetString()!);
             Assert.AreEqual(profile.Name is "https-LAN" or "https-LAN-NoBootstrap", enabled);
-            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama",
+            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama" or "https-Hindsight" or "https-Nantes",
                 bool.Parse(variables.GetProperty("Agentstration__Bootstrap__InitialBootstrapEnabled").GetString()!));
+            Assert.AreEqual(profile.Name is "https-Hindsight" or "https-Nantes",
+                variables.TryGetProperty("Hindsight__Enabled", out var hindsight) && bool.Parse(hindsight.GetString()!));
 
             foreach (var key in new[] { "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL", "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL" })
             {
@@ -1817,6 +1823,14 @@ public sealed class DependencyTests
 
         Assert.IsTrue(profiles.TryGetProperty("https-LAN", out _));
         Assert.IsTrue(profiles.TryGetProperty("https-LAN-NoBootstrap", out _));
+        var nantes = profiles.GetProperty("https-Nantes").GetProperty("environmentVariables");
+        Assert.AreEqual("development", nantes.GetProperty("Agentstration__Bootstrap__InitialProfiles__0").GetString());
+        Assert.IsFalse(nantes.TryGetProperty("Agentstration__Bootstrap__InitialProfiles__1", out _));
+        Assert.AreEqual("SharedKeyFile", nantes.GetProperty("Agentstration__Aep__EnrollmentMode").GetString());
+        Assert.AreEqual("true", nantes.GetProperty("OpenApi__Enabled").GetString());
+        Assert.AreEqual("data.nantesmetropole.fr", nantes.GetProperty("OpenApi__AllowedDomains__0").GetString());
+        Assert.AreEqual("true", nantes.GetProperty("PostgreSqlDocuments__Enabled").GetString());
+
         using var webSettings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
             Path.Combine(repositoryRoot, "src", "Agentstration.Web", "Properties", "launchSettings.json")));
         foreach (var profile in webSettings.RootElement.GetProperty("profiles").EnumerateObject())

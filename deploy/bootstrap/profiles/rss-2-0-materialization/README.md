@@ -3,7 +3,7 @@
 For a single application that also declares the RSS schemas, PostgreSQL Storage
 and Data Source, use the [complete Nantes profile](../rss-2-0-complete/README.md).
 
-Apply `rss-2-0-schemas`, the PostgreSQL profile `preview-postgresql-documents` with its configured connection, then this opt-in profile. The plan declares the effective model and mapping and the proposed DataSpace adoption. A second apply skips the published definition and adopted model. Applying these profiles does not acquire a feed or run an LLM.
+Apply `rss-2-0-schemas`, the PostgreSQL profile `preview-postgresql-documents` with its configured connection, then this opt-in profile. The plan declares the effective model and mapping and the proposed Store adoption. A second apply skips the published definition and adopted model. Applying these profiles does not acquire a feed or run an LLM.
 
 ## Bind a Data Source
 
@@ -20,7 +20,7 @@ definition:
     materialization:
       name: rss-items-mapping
       version: 1.0.0
-    dataSpace:
+    store:
       name: rss-items
     modelVersion: 1.0.0
     technicalAdaptation:
@@ -36,7 +36,7 @@ definition:
           output: rss
 ```
 
-The `BootstrapMaterializationAndDataSpaceCanBePlannedAndReappliedBeforeRssAcquisition` integration test exercises the three declarations using a synthetic local RSS response and a disposable PostgreSQL provider. Set `AGENTSTRATION_TEST_ASC_POSTGRES` to a disposable database connection when running the test. The acquisition itself runs only once the repeat application has been verified.
+The `BootstrapMaterializationAndStoreCanBePlannedAndReappliedBeforeRssAcquisition` integration test exercises the three declarations using a synthetic local RSS response and a disposable PostgreSQL provider. Set `AGENTSTRATION_TEST_ASC_POSTGRES` to a disposable database connection when running the test. The acquisition itself runs only once the repeat application has been verified.
 
 ## Console
 

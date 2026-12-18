@@ -398,6 +398,7 @@ else
         return new() { Name = value.Name.Trim(), DataSource = dataSource,
             AcquisitionTarget = value.Original is { } originalBinding && value.DataSourceKey == value.OriginalKey && value.AcquisitionTargetName == originalBinding.AcquisitionTarget?.Name ? originalBinding.AcquisitionTarget : string.IsNullOrWhiteSpace(value.AcquisitionTargetName) ? null
                 : new(value.AcquisitionTargetName, TargetOptions(value).Single(target => target.Target.Name == value.AcquisitionTargetName).Target.ScopeRef, dataSource.Namespace),
+            AcquisitionParameters = value.DataSourceKey == value.OriginalKey ? value.Original?.AcquisitionParameters : null,
             Transformations = value.Transformations,
             Description = value.Description, TransformationFlow = OriginalFlow(value.TransformationFlowKey, value.Original?.TransformationFlow), Configuration = value.Configuration.Clone(), Required = value.Required,
             MaximumAge = KnowledgeSourceEditorModel.ParseMaximumAge(value.MaximumAgeText), RefreshIfNecessary = value.RefreshIfNecessary,

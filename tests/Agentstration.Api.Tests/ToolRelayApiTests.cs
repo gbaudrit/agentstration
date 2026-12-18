@@ -287,9 +287,11 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         { Arguments = JsonSerializer.SerializeToElement(new { query = "a", opaque = SecretInputs.Marker("ordinary-literal") }) }, default);
         // A later attempt loads the reference from persisted run state and resolves its current value.
         var reloaded = JsonSerializer.Deserialize<FlowRun>(JsonSerializer.Serialize(run))!;
+        var pendingId = $"secret-recovery-{Guid.NewGuid():N}";
         var pending = reloaded with
         {
-            Id = $"secret-recovery-{Guid.NewGuid():N}",
+            Id = pendingId,
+            VerifiedOrigin = ExecutionOriginEvidence.User(reloaded.Scope.PrincipalId, pendingId, LogicalContextKind.FlowRun),
             Status = FlowRunStatus.Pending,
             IdempotencyKey = null,
             WorkItemResourceId = null,

@@ -48,7 +48,11 @@ model {
           }
 
           knowledgeApi = component 'Knowledge.Api' {
-            description 'Knowledge Source projections, immutable Snapshots, native content reading, regex search, status, optional custom retrieval, and source-specific relay Tool exposure transport'
+            description 'Knowledge definitions and publications, local unit bindings, shared instance resolution, reviewed operations, Context Providers and independent Projections'
+          }
+
+          storesApi = component 'Stores.Api' {
+            description 'Store profile definitions and immutable publications, Store allocation, adopted models, producer bindings and freshness'
           }
 
           modelsApi = component 'Models.Api' {
@@ -146,7 +150,7 @@ model {
       }
 
       runtime = component 'Runtime execution' {
-        description 'Durable technical Runs, agent materialization, model resolution, attempts, and normalized events'
+        description 'Durable Runs, verified origin, Agent admission, AWP 1.1, required context preparation, model resolution, attempts and normalized events'
       }
 
       tools = component 'Tool execution pipeline' {
@@ -154,7 +158,11 @@ model {
       }
 
       storageExecution = component 'Storage execution adapters' {
-        description 'Infrastructure-owned exact Storage and collection resolution, local content and canonical document Artifact adapters, protected AEP bindings, versioned ASC document/query profiles and lease-aware publication retirement'
+        description 'Exact StorageType and StoreType resolution, local content and document Artifacts, ASC Store lifecycle, protected AEP operations and usage leases'
+      }
+
+      information = component 'Stores and Knowledge' {
+        description 'Immutable Store profiles and Knowledge publications, logical allocations, local unit and private Store bindings, and independent Projection provenance'
       }
 
       scheduling = component 'Scheduling and background processing' {
@@ -196,11 +204,11 @@ model {
   }
 
   aepExtensions = softwareSystem 'AEP extensions' {
-    description 'Independently deployable provider and utility adapters enrolled with Agentstration, including optional PostgreSQL JSONB ASC document/query storage'
+    description 'Independently deployable adapters including optional PostgreSQL document/query storage and the Hindsight bank StoreType'
   }
 
   providerServices = softwareSystem 'Optional provider services' {
-    description 'External inference, source, and tool services used by configured extensions; deterministic local operation does not require them'
+    description 'External inference, source, tool and storage services used by configured extensions. The deterministic local path runs without them.'
   }
 
   identityProvider = softwareSystem 'Optional identity provider' {
@@ -244,6 +252,7 @@ model {
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.dataSourcesApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.storageApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.knowledgeApi 'Composes'
+  agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.storesApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.platformApis.bootstrapApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.platformApis.extensionsApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.executionApis.flowsApi 'Composes'
@@ -268,11 +277,16 @@ model {
   agentstration.server.flow -> agentstration.server.runtime 'Invokes Agent steps'
   agentstration.server.flow -> agentstration.server.tools 'Resolves ToolSets and invokes governed Tool steps'
   agentstration.server.runtime -> agentstration.server.resources 'Resolves immutable Agents and profiles'
+  agentstration.server.transport -> agentstration.server.information 'Delegates Store, Knowledge and Projection requests'
+  agentstration.server.distribution -> agentstration.server.information 'Publishes and binds information resources through family services'
+  agentstration.server.runtime -> agentstration.server.information 'Resolves shared Knowledge and private Stores at admission'
+  agentstration.server.information -> agentstration.server.storageExecution 'Resolves compatible implementations and governs allocation'
+  agentstration.server.information -> agentstration.controlPlaneData 'Records publications, allocation state and provenance'
   agentstration.server.runtime -> agentstration.server.tools 'Invokes assigned agent Tools'
   agentstration.server.tools -> agentstration.server.resources 'Resolves Tool definitions, providers, and policies'
   agentstration.server.storageExecution -> agentstration.server.resources 'Resolves exact Storage, type, service and manual export pins'
   agentstration.server.storageExecution -> agentstration.server.identity 'Checks current scoped use and execution rights'
-  agentstration.server.tools -> agentstration.server.storageExecution 'Uses governed content, document and query relays with exact fixed targets'
+  agentstration.server.tools -> agentstration.server.storageExecution 'Dispatches qualified run-bound operations with exact targets'
   agentstration.server.storageExecution -> agentstration.storageContent 'Reads and writes isolated local content'
   agentstration.server.storageExecution -> aepExtensions 'Configures protected bindings and invokes generic ASC operations'
   agentstration.server.identity -> agentstration.identityData 'Reads and writes'

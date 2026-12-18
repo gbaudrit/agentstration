@@ -1,4 +1,5 @@
 using Agentstration.Aep.Abstractions;
+using Agentstration.Asc.Abstractions;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
@@ -15,7 +16,9 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
         CancellationToken cancellationToken)
     {
         if (authenticatedManifest?.Contributions.StorageTypes is not { Count: > 0 } contributions) return;
-        if (AepStorageDescriptorValidator.Validate(authenticatedManifest).Count != 0)
+        if (AepStorageDescriptorValidator.Validate(authenticatedManifest).Count != 0
+            || AepStoreTypeDescriptorValidator.Validate(authenticatedManifest).Count != 0
+            || !UsesExactAscSchemas(authenticatedManifest))
             throw new StorageException("storage_contribution_invalid", "The authenticated Storage contribution is invalid.");
         var scope = registration.ScopeRef ?? throw new StorageException("storage_scope_required", "An exact provider scope is required.");
         var provider = new ScopedResourceAddress(scope, registration.Namespace, registration.Kind, registration.Name);
@@ -46,6 +49,12 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
         }
     }
 
+    private static bool UsesExactAscSchemas(AepManifest manifest) =>
+        (manifest.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions)
+            .SelectMany(version => version.Profiles)
+            .All(profile => profile.Operations.All(operation =>
+                AscSchemas.MatchesOperation(profile.Profile, operation.Operation, operation.Input.Schema, operation.Output.Schema)));
+
     internal static StorageTypeVersionDescriptor Map(AepStorageTypeVersion version, ScopedResourceAddress provider,
         Guid providerUid, long generation, string contributionId) => new()
         {
@@ -75,9 +84,9 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
                 DurableRetention = version.Capabilities.DurableRetention
             },
             Limits = new(version.Limits.MaximumPageSize, version.Limits.MaximumReadBytes, version.Limits.MaximumWriteBytes),
-            Asc = new(version.Asc.Profile, version.Asc.McpServer, version.Asc.ToolPrefix, version.Asc.ProviderId,
-            version.Asc.ProviderVersion, version.Asc.BindingPath)
-            { Contract = version.Asc.Contract, Revision = version.Asc.Revision, McpProtocolVersion = version.Asc.McpProtocolVersion },
+            Asc = version.Asc is { } mapping ? new(mapping.Profile, mapping.McpServer, mapping.ToolPrefix, mapping.ProviderId,
+                mapping.ProviderVersion, mapping.BindingPath)
+            { Contract = mapping.Contract, Revision = mapping.Revision, McpProtocolVersion = mapping.McpProtocolVersion } : null,
             Contribution = new(provider, providerUid, generation, contributionId, version.Version, AepStorageProtocol.Digest(version)),
             Deprecated = version.Deprecated,
             Documents = version.Documents is { } documents ? new(documents.Get, documents.Put, documents.Delete, documents.Query,

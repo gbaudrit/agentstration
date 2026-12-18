@@ -162,8 +162,26 @@ public sealed partial class DeclarativeBootstrapTests
         {
             var storageService = scope.ServiceProvider.GetRequiredService<Agentstration.Storage.StorageManagementService>();
             var stored = (await storageService.GetExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "fixture-content", default))!;
-            _ = await storageService.PutExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "fixture-content",
+            var renamed = await storageService.PutExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "fixture-content",
                 stored.Value.Definition with { DisplayName = "Operator changed this storage" }, stored.ETag, default);
+            Assert.AreNotEqual(stored.ETag, renamed.ETag);
+            Assert.AreEqual(stored.Value.Generation, renamed.Value.Generation);
+        }
+        var renamedPreview = await management.PreviewAsync(selection, context.PrincipalId, default);
+        Assert.IsTrue(renamedPreview.CanApply, string.Join('\n', renamedPreview.Resources.Select(item => item.Message)));
+        Assert.IsTrue(renamedPreview.Resources.All(item => item.Disposition == BootstrapResourceDisposition.Skip));
+        Assert.AreEqual(1, gateway.Starts);
+
+        // Simulate restoring a different technical generation. Management rejects an in-use binding change.
+        using (scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IResourceStore>();
+            var current = (await store.GetExactAsync<StorageResource>(
+                new(ResourceScopeRef.Instance, ResourceNamespace.Default, "Storage", "fixture-content"), default))!;
+            _ = await store.PutExactAsync(ResourceScopeRef.Instance, current.Value with
+            {
+                Generation = checked(current.Value.Generation + 1)
+            }, current.ETag, false, default);
         }
         var changedDependencies = await management.PreviewAsync(selection, context.PrincipalId, default);
         Assert.IsFalse(changedDependencies.CanApply);

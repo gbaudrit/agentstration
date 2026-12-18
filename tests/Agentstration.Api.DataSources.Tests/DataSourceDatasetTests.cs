@@ -355,7 +355,14 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var renamed = await factory.Services.GetRequiredService<StorageManagementService>().PutExactAsync(Owner, output.Value.Namespace,
             output.Value.Name, output.Value.Definition with { DisplayName = "Edited Storage" }, output.ETag, default);
         Assert.AreEqual(output.Value.Uid, renamed.Value.Uid);
-        var stale = await Assert.ThrowsAsync<StorageException>(() => publications.ReadAsync(published.Artifacts[0].Content!, 0, 100, default));
+        Assert.AreEqual(output.Value.Generation, renamed.Value.Generation);
+        var retained = published.Artifacts[0].Content!;
+        Assert.AreEqual(retainedJson, Encoding.UTF8.GetString((await publications.ReadAsync(retained, 0, 65536, default)).Span));
+        var wrongRevision = retained with
+        {
+            Target = retained.Target with { Storage = retained.Target.Storage with { Generation = renamed.Value.Generation + 1 } }
+        };
+        var stale = await Assert.ThrowsAsync<StorageException>(() => publications.ReadAsync(wrongRevision, 0, 100, default));
         Assert.AreEqual("storage_revision_stale", stale.Code);
         var restricted = await factory.Services.GetRequiredService<StorageManagementService>().CreateAsync(new()
         {
@@ -714,6 +721,8 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         Fixture fixture;
         DataSourceResource source;
         DataSourceAcquisitionResource accepted;
+        var origin = new ExecutionOriginEvidence(new(InitiatorKind.Trigger, Guid.NewGuid()),
+            new(InitiatorKind.Trigger, Guid.NewGuid()), [new(LogicalContextKind.Work, Guid.NewGuid())]);
         KnowledgeProjectionResource retainedProjection = null!;
         KnowledgeSnapshotResource retainedSnapshot = null!;
         KnowledgeSourceResource retainedKnowledge = null!;
@@ -727,7 +736,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 .UseSetting("Data:RuntimePath", Path.Combine(directory, "runtime-plane.db"))))
             {
                 await using (var worker = await AwpTestWorker.StartAsync(first)) fixture = await PrepareAsync(first.Services);
-                using var scope = first.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+                using var scope = first.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context with { VerifiedOrigin = origin });
                 source = (await first.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
                     Source("restart", fixture, JsonSerializer.SerializeToElement(new { dataset = "retained" })), default)).Value;
                 accepted = (await first.Services.GetRequiredService<DataSourceAcquisitionService>().StartAsync(
@@ -748,7 +757,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 await using var worker = await AwpTestWorker.StartAsync(second);
                 var scopes = second.Services.GetRequiredService<IRequestContextScopeFactory>();
                 using (scopes.PushSystem()) await second.Services.GetRequiredService<DataSourceAcquisitionService>().RecoverPendingAsync(default);
-                using var caller = scopes.PushInstance(fixture.Context);
+                using var caller = scopes.PushInstance(fixture.Context with { VerifiedOrigin = origin });
                 DataSourceAcquisitionResource completed = accepted;
                 for (var count = 0; count < 300; count++)
                 {
@@ -760,6 +769,12 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 Assert.AreEqual(DataSourceAcquisitionState.Succeeded, completed.State);
                 Assert.AreEqual(accepted.Uid, completed.Uid);
                 Assert.AreEqual(accepted.FlowRunId, completed.FlowRunId);
+                Assert.IsTrue(ExecutionOriginEvidence.SameInvocation(origin, completed.VerifiedOrigin));
+                Assert.IsFalse(JsonSerializer.SerializeToElement(completed, JsonSerializerOptions.Web).TryGetProperty("verifiedOrigin", out _));
+                var acquisitionFlow = (await second.Services.GetRequiredService<IFlowRepository>()
+                    .GetRunExactAsync(completed.ScopeRef!.Value, completed.FlowRunId, default))!.Value;
+                Assert.AreEqual(origin.Identity, acquisitionFlow.VerifiedOrigin?.Identity);
+                Assert.AreEqual(origin.Occurrence, acquisitionFlow.VerifiedOrigin?.Occurrence);
                 Assert.AreEqual(source.Uid, completed.DataSourceUid);
                 Assert.AreEqual(fixture.Storage.StorageUid, completed.Dataset!.Definition.Storage!.StorageUid);
                 Assert.AreEqual(fixture.Operation.Uid, completed.Dataset.Operation.Uid);
@@ -833,6 +848,12 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 }
                 Assert.AreEqual(KnowledgeProjectionState.Succeeded, recovered.Value.State, recovered.Value.ErrorMessage);
                 Assert.AreEqual(retainedProjection.Uid, recovered.Value.Uid);
+                Assert.IsTrue(ExecutionOriginEvidence.SameInvocation(origin, recovered.Value.VerifiedOrigin));
+                Assert.IsFalse(JsonSerializer.SerializeToElement(recovered.Value, JsonSerializerOptions.Web).TryGetProperty("verifiedOrigin", out _));
+                var projectionFlow = (await third.Services.GetRequiredService<IFlowRepository>()
+                    .GetRunExactAsync(recovered.Value.ScopeRef!.Value, recovered.Value.ProjectionFlowRunId, default))!.Value;
+                Assert.AreEqual(origin.Identity, projectionFlow.VerifiedOrigin?.Identity);
+                Assert.AreEqual(origin.Occurrence, projectionFlow.VerifiedOrigin?.Occurrence);
                 var active = (await third.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(new(retainedKnowledge.Name, ScopeRef: Owner), default))!.Snapshot;
                 Assert.AreEqual(retainedSnapshot.Uid, active.Uid);
                 Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(retainedSnapshot.Artifacts[0].Content),

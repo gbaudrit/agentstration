@@ -252,6 +252,7 @@ public sealed class ToolDefinitionExecutor(
                 })
             {
                 SecretInputs = references,
+                VerifiedOrigin = invocation.ExecutionContext?.VerifiedOrigin,
                 WorkItemId = owner is not null ? new WorkItemId(owner.ToolCallId) : null,
                 ToolInvocationOwner = owner,
                 ToolExecutionDeadline = deadline

@@ -33,7 +33,7 @@ public sealed partial class PackCompositionService(
     {
         var issues = new List<PackCompositionIssue>();
         var included = new Dictionary<ResourceAddress, (PackCompositionResourceSnapshot Snapshot, bool Explicit)>();
-        var bindingUsages = new Dictionary<ResourceAddress, BindingUsage>();
+        var bindingUsages = new Dictionary<PackCompositionResourceKey, BindingUsage>();
         var visiting = new HashSet<ResourceAddress>();
         var selected = command.Resources
             .DistinctBy(resource => resource.Address)
@@ -84,10 +84,14 @@ public sealed partial class PackCompositionService(
             && string.Equals(value.Value.Definition.PackName, command.Name, StringComparison.Ordinal));
         if (duplicate) throw new PackValidationException("pack_project_identity_conflict", $"Pack Project '{command.Publisher}/{command.Name}' already exists.");
 
-        var bindingMap = preview.Bindings.ToDictionary(binding => binding.WorkspaceResource.Address, binding => binding.Name);
         var manifests = new List<(string Path, JsonElement Manifest)>();
         foreach (var resource in preview.Resources)
+        {
+            // One consumer may use identically named resources in several scopes.
+            var bindingMap = preview.Bindings.Where(binding => binding.UsedBy.Contains(resource.Resource))
+                .ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name);
             manifests.Add((resource.Path, await catalog.ExportAsync(resource.Resource, bindingMap, cancellationToken)));
+        }
 
         var manifest = new PackManifest
         {
@@ -163,7 +167,7 @@ public sealed partial class PackCompositionService(
         bool explicitlySelected,
         IReadOnlySet<ResourceAddress> explicitlySelectedResources,
         IDictionary<ResourceAddress, (PackCompositionResourceSnapshot Snapshot, bool Explicit)> included,
-        IDictionary<ResourceAddress, BindingUsage> bindings,
+        IDictionary<PackCompositionResourceKey, BindingUsage> bindings,
         ISet<ResourceAddress> visiting,
         ICollection<PackCompositionIssue> issues,
         CancellationToken cancellationToken)
@@ -203,7 +207,8 @@ public sealed partial class PackCompositionService(
             }
             if (dependency.Mode == PackCompositionDependencyMode.Binding && dependency.BindingTargetKind is { } targetKind)
             {
-                if (targetKind != PackBindingTargetKind.Parameter
+                if (targetKind is not (PackBindingTargetKind.Parameter or PackBindingTargetKind.Storage or PackBindingTargetKind.StoreProfile
+                    or PackBindingTargetKind.DataSource or PackBindingTargetKind.KnowledgeBinding)
                     && explicitlySelectedResources.Contains(dependency.Target.Address))
                 {
                     await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues, cancellationToken);
@@ -215,12 +220,14 @@ public sealed partial class PackCompositionService(
                     issues.Add(new("pack_composition_binding_target_missing", $"Required {BindingLabel(targetKind)} '{dependency.Target.Name}' was not found.", PackCompositionIssueSeverity.Error, resource));
                     continue;
                 }
-                if (!bindings.TryGetValue(dependency.Target.Address, out var usage))
+                if (!bindings.TryGetValue(dependency.Target, out var usage))
                 {
                     usage = new(dependency.Target, targetKind, target.Resource.DisplayName, dependency.Required);
-                    bindings[dependency.Target.Address] = usage;
+                    bindings[dependency.Target] = usage;
                 }
-                usage.UsedBy.Add(resource);
+                // A scoped dependency can also be explicitly included. Export indexes the consumer
+                // by its catalog identity, while the binding retains the target's exact scope.
+                usage.UsedBy.Add(snapshot.Resource.Resource);
                 usage.Required |= dependency.Required;
                 continue;
             }
@@ -229,11 +236,14 @@ public sealed partial class PackCompositionService(
         visiting.Remove(resource.Address);
     }
 
-    private static IReadOnlyDictionary<ResourceAddress, string> CreateBindingNames(IReadOnlyDictionary<ResourceAddress, BindingUsage> bindings)
+    private static IReadOnlyDictionary<PackCompositionResourceKey, string> CreateBindingNames(IReadOnlyDictionary<PackCompositionResourceKey, BindingUsage> bindings)
     {
-        var result = new Dictionary<ResourceAddress, string>();
+        var result = new Dictionary<PackCompositionResourceKey, string>();
         var used = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var pair in bindings.OrderBy(value => value.Key.Kind, StringComparer.Ordinal).ThenBy(value => value.Key.Name, StringComparer.Ordinal))
+        foreach (var pair in bindings.OrderBy(value => value.Key.Kind, StringComparer.Ordinal)
+                     .ThenBy(value => value.Key.Name, StringComparer.Ordinal)
+                     .ThenBy(value => value.Key.Namespace, StringComparer.Ordinal)
+                     .ThenBy(value => value.Key.BindingScope?.Value, StringComparer.Ordinal))
         {
             var prefix = pair.Value.TargetKind switch
             {
@@ -242,6 +252,10 @@ public sealed partial class PackCompositionService(
                 PackBindingTargetKind.ModelProvider => "provider",
                 PackBindingTargetKind.RuntimeProfile => "runtime",
                 PackBindingTargetKind.ExtensionRegistration => "extension",
+                PackBindingTargetKind.Storage => "storage",
+                PackBindingTargetKind.StoreProfile => "store-profile",
+                PackBindingTargetKind.DataSource => "data-source",
+                PackBindingTargetKind.KnowledgeBinding => "knowledge-binding",
                 _ => "model"
             };
             var baseName = Slug($"{prefix}-{pair.Value.Resource.Name}");
@@ -297,6 +311,10 @@ public sealed partial class PackCompositionService(
         PackBindingTargetKind.ModelProvider => "Model Provider",
         PackBindingTargetKind.RuntimeProfile => "Runtime Profile",
         PackBindingTargetKind.ExtensionRegistration => "Extension registration",
+        PackBindingTargetKind.Storage => "Storage",
+        PackBindingTargetKind.StoreProfile => "Store profile",
+        PackBindingTargetKind.KnowledgeBinding => "Knowledge binding",
+        PackBindingTargetKind.DataSource => "Data Source",
         _ => "Model Profile"
     };
     private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

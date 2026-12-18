@@ -250,7 +250,7 @@
         ? $"{value.TotalSeconds.ToString("0.##", CultureInfo.CurrentCulture)} s"
         : $"{value.TotalMilliseconds.ToString("0", CultureInfo.CurrentCulture)} ms";
 
-    private static IReadOnlyList<TimelineItem> BuildActivity(IReadOnlyList<FlowRunEvent> events, bool inferParticipantHandoffs)
+    private IReadOnlyList<TimelineItem> BuildActivity(IReadOnlyList<FlowRunEvent> events, bool inferParticipantHandoffs)
     {
         var activity = new List<TimelineItem>();
         var activeTurns = new Dictionary<string, TimelineItem>(StringComparer.Ordinal);
@@ -376,8 +376,20 @@
             ? property.GetString()
             : null;
 
-    private static string ActivityDetail(FlowRunEvent entry) => entry.Type switch
+    private string ActivityDetail(FlowRunEvent entry) => entry.Type switch
     {
+        FlowRunEventType.FlowRunFailed when Owner == ToolExecutionOwnerKind.RuntimeRun
+            && PayloadString(entry.Payload, "errorCode") is { } code => T("AgentActivity.FailureDetail", code switch
+            {
+                "data_source_context_required" => T("Error.DataSourceExecutionContext"),
+                "runtime_run_authorization_denied" => T("Error.RuntimeAuthorizationDenied"),
+                "agent_knowledge_invalid" => T("Error.AgentKnowledgeInvalid"),
+                "agent_private_store_invalid" => T("Error.AgentPrivateStoreInvalid"),
+                "agent_tool_name_collision" => T("Error.AgentToolNameCollision"),
+                "knowledge_tool_changed" => T("Error.KnowledgeToolChanged"),
+                "http_error" or "worker_execution_failed" => T("Error.AgentExecutionFailed"),
+                _ => PayloadString(entry.Payload, "message") ?? T("Error.AgentExecutionFailed")
+            }, code),
         FlowRunEventType.ParticipantHandoff or FlowRunEventType.ModelCallCompleted => string.Empty,
         FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed
             or FlowRunEventType.ToolCallGovernanceEvaluated => string.Join(" · ",

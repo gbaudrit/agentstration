@@ -1,7 +1,7 @@
 using System.Text;
 using Agentstration.Asc.Abstractions;
-using Agentstration.DataSpaces;
 using Agentstration.Infrastructure.Storage;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Tests;
 
@@ -17,7 +17,7 @@ public sealed class StructuredIngestionInputTests
         CollectionAssert.AreEqual(original, await StructuredIngestionInput.ReadAsync(exact, 4096, maximumBytes, default));
 
         using var over = new MemoryStream([.. original, (byte)'x']);
-        var error = await Assert.ThrowsExactlyAsync<DataSpaceException>(
+        var error = await Assert.ThrowsExactlyAsync<StoreException>(
             () => StructuredIngestionInput.ReadAsync(over, 4096, maximumBytes, default));
         Assert.AreEqual("structured_ingestion_input_limit", error.Code);
         Assert.Contains("100000", error.Message);
@@ -40,7 +40,7 @@ public sealed class StructuredIngestionInputTests
     [DataRow("text/plain", "feed", "structured_ingestion_media_type_unsupported")]
     public async Task InvalidOriginalInputReturnsStableDiagnostic(string mediaType, string input, string code)
     {
-        var error = await Assert.ThrowsExactlyAsync<DataSpaceException>(() =>
+        var error = await Assert.ThrowsExactlyAsync<StoreException>(() =>
             StructuredIngestionInput.ToLogicalAsync(mediaType, Encoding.UTF8.GetBytes(input), new(), null, default));
 
         Assert.AreEqual(code, error.Code);

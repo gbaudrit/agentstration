@@ -1,0 +1,9 @@
+apiVersion: agentstration.io/v1
+kind: Secret
+metadata: { name: hindsight-api-token }
+definition:
+  displayName: Hindsight API token
+  vault: { name: hindsight-development, scopeRef: /instance }
+  key: api-token
+  valueFrom:
+    configuration: Agentstration:Bootstrap:Secrets:HindsightApiToken

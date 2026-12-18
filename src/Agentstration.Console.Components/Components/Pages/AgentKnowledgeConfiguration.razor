@@ -1,0 +1,208 @@
+@using Agentstration.Knowledge.Contracts
+@using Agentstration.Runtime.Abstractions
+@implements IDisposable
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
+
+<FormSection Title="@T("Title")" TestId="agent-knowledge-configuration">
+    @if (error) { <p role="alert">@T("Error")</p> }
+    @if (busy && !loaded) { <p role="status">@T("Loading")</p> }
+    @if (error && !loaded)
+    {
+        <button type="button" class="button-secondary" disabled="@busy" @onclick="LoadAsync">@T("Load")</button>
+    }
+    @for (var index = 0; index < Model.Knowledge.Count; index++)
+    {
+        var position = index;
+        var requirement = Model.Knowledge[position];
+        var binding = available.SingleOrDefault(item => item.Uid == requirement.Binding?.Uid);
+        var offer = binding?.ToolOfferPublications.SingleOrDefault(item => item.Digest == requirement.ToolOfferDigest);
+        <FormSection Title="@(requirement.Key.Length == 0 ? T("Requirement") : requirement.Key)">
+            <FormGrid>
+                <FormField Label="@T("Prefix")">
+                    <ClearableText Value="@requirement.Key" ValueChanged="value => ChangeAsync(position, requirement with { Key = value })" Disabled="@(ReadOnly || busy)" />
+                </FormField>
+                <FormField Label="@T("Binding")">
+                    <ClearableSelect TValue="Guid?" Value="@(requirement.Binding?.Uid)" ValueChanged="value => ChooseAsync(position, requirement, value)"
+                        Disabled="@(ReadOnly || busy || !loaded)">
+                        <option value="">@T("Unbound")</option>
+                        @foreach (var value in available) { <option value="@value.Uid">@value.Namespace/@value.Name</option> }
+                    </ClearableSelect>
+                </FormField>
+                <ResourceActivationToggle Label="@T("Required")" Enabled="requirement.Required" Disabled="@(ReadOnly || busy)"
+                    EnabledChanged="value => ChangeAsync(position, requirement with { Required = value })" />
+            </FormGrid>
+            @if (offer is not null)
+            {
+                @foreach (var group in offer.Operations.GroupBy(operation => operation.UnitKey, StringComparer.Ordinal))
+                {
+                    var operations = group.ToArray();
+                    var selected = operations.Where(operation => IsSelected(requirement, operation)).ToArray();
+                    <FormSection @key="group.Key" Title="@group.Key">
+                        @if (!ReadOnly)
+                        {
+                            <FormField Label="@T("Operations")">
+                                <ClearableSelect TValue="string" Value="@string.Empty" Disabled="@busy"
+                                    ValueChanged="value => SelectOfferAsync(position, requirement, operations, value)">
+                                    <option value="">@T("ChooseOperation")</option>
+                                    @foreach (var operation in operations.Where(operation => !IsSelected(requirement, operation)))
+                                    {
+                                        <option value="@operation.Name">@operation.Name</option>
+                                    }
+                                </ClearableSelect>
+                            </FormField>
+                        }
+                        @if (selected.Length > 0)
+                        {
+                            <CollectionView TItem="KnowledgeUnitToolOffer" Items="selected" Compact ShowViewSwitch="false" IdentityLabel="@T("Operations")" InformationLabels="@(Array.Empty<string>())">
+                                <Identity Context="operation"><code>@operation.Name</code></Identity>
+                                <Information Context="operation">@string.Empty</Information>
+                                <Actions Context="operation">
+                                    @if (!ReadOnly)
+                                    {
+                                        <button type="button" class="button-secondary" disabled="@busy"
+                                            @onclick="() => SelectToolAsync(position, requirement, Selection(operation), false)">@T("RemoveOperation")</button>
+                                    }
+                                </Actions>
+                            </CollectionView>
+                        }
+                    </FormSection>
+                }
+            }
+            @if (binding is not null)
+            {
+                @foreach (var provider in binding.ContextProviderPublications.Where(item => item.BindingGeneration == binding.Generation)
+                    .GroupBy(item => item.Definition.Name, StringComparer.Ordinal)
+                    .SelectMany(group => group.Where(item => requirement.ContextProviders?.Contains(item.Digest) == true)
+                        .Append(group.MaxBy(item => item.PublishedAt)!).DistinctBy(item => item.Digest)))
+                {
+                    <ResourceActivationToggle Label="@($"{provider.Definition.Name} · {T("MandatoryContext")}{(provider.Source.RequiresApproval ? $" · {T("Approval")}" : "")}")"
+                        Enabled="@(requirement.ContextProviders?.Contains(provider.Digest) == true)" Disabled="@(ReadOnly || busy)"
+                        EnabledChanged="value => SelectProviderAsync(position, requirement, provider, value)" />
+                }
+            }
+            @if (!ReadOnly)
+            {
+                <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="() => RemoveAsync(position)">@T("Remove")</button></FormActions>
+            }
+        </FormSection>
+    }
+    @if (loaded)
+    {
+        <FormActions>
+            @if (!ReadOnly) { <button type="button" class="button-secondary" disabled="@busy" @onclick="AddAsync">@T("Add")</button> }
+            <button type="button" class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("Preview")</button>
+        </FormActions>
+    }
+    @if (preview is not null)
+    {
+        <ul>
+            @foreach (var name in preview.ExistingTools) { <li><code>@name</code></li> }
+            @foreach (var tool in preview.KnowledgeTools)
+            {
+                <li><details><summary><code>@tool.Name</code> @tool.Description</summary><pre>@tool.InputSchema.GetRawText()</pre></details></li>
+            }
+        </ul>
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public AgentEditorModel Model { get; set; } = null!;
+    [Parameter] public ResourceScopeRef Scope { get; set; }
+    [Parameter] public EventCallback Changed { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<KnowledgeBindingResource> available = [];
+    private AgentKnowledgePreview? preview;
+    private bool loaded, busy, error;
+    private KnowledgeDefinitionsApiClient? Client => Services.GetService(typeof(KnowledgeDefinitionsApiClient)) as KnowledgeDefinitionsApiClient;
+    private string T(string key) => Localizer["Knowledge." + key].Value;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private Task LoadAsync() => ExecuteAsync(async (client, ct) =>
+    {
+        var result = new List<KnowledgeBindingResource>();
+        for (var skip = 0; ; skip += 100)
+        {
+            var page = await client.ListBindingsAsync(skip, 100, ct);
+            result.AddRange(page.Value);
+            if (page.NextLink is null || page.Value.Count == 0) break;
+        }
+        available = result;
+        loaded = true;
+    });
+
+    private Task ChooseAsync(int index, RuntimeKnowledgeRequirement requirement, Guid? uid)
+    {
+        var chosen = available.SingleOrDefault(item => item.Uid == uid);
+        return ChangeAsync(index, requirement with
+        {
+            Binding = chosen is null ? null : new(new(chosen.ScopeRef!.Value, chosen.Namespace, chosen.Kind, chosen.Name), chosen.Uid),
+            Version = chosen is null ? null : new(chosen.Definition.Version.Address, chosen.Definition.Version.Uid, chosen.Definition.Version.Digest),
+            ToolOfferDigest = chosen?.ActiveToolOffer, Operations = [], ContextProviders = []
+        });
+    }
+
+    private static RuntimeKnowledgeOperationSelection Selection(KnowledgeUnitToolOffer operation) =>
+        new(operation.UnitUid, operation.Name);
+
+    private static bool IsSelected(RuntimeKnowledgeRequirement requirement, KnowledgeUnitToolOffer operation) =>
+        requirement.Operations?.Contains(Selection(operation)) == true;
+
+    private Task SelectOfferAsync(int index, RuntimeKnowledgeRequirement requirement,
+        IReadOnlyList<KnowledgeUnitToolOffer> operations, string value) =>
+        operations.SingleOrDefault(operation => operation.Name == value) is { } selected
+            ? SelectToolAsync(index, requirement, Selection(selected), true) : Task.CompletedTask;
+
+    private Task SelectToolAsync(int index, RuntimeKnowledgeRequirement requirement, RuntimeKnowledgeOperationSelection selected, bool include)
+    {
+        var operations = (requirement.Operations ?? []).Where(operation => operation != selected).ToList();
+        if (include) operations.Add(selected);
+        return ChangeAsync(index, requirement with { Operations = operations });
+    }
+
+    private Task SelectProviderAsync(int index, RuntimeKnowledgeRequirement requirement, KnowledgeContextProviderPublication provider, bool include)
+    {
+        var selected = (requirement.ContextProviders ?? []).Where(digest => digest != provider.Digest).ToList();
+        if (include)
+        {
+            var binding = available.SingleOrDefault(item => item.Uid == requirement.Binding?.Uid);
+            var alternatives = binding?.ContextProviderPublications.Where(item => item.Definition.Name == provider.Definition.Name)
+                .Select(item => item.Digest).ToHashSet(StringComparer.Ordinal);
+            if (alternatives is not null) selected.RemoveAll(alternatives.Contains);
+            selected.Add(provider.Digest);
+        }
+        return ChangeAsync(index, requirement with { ContextProviders = selected });
+    }
+
+    private Task ChangeAsync(int index, RuntimeKnowledgeRequirement requirement) =>
+        SetAsync(Model.Knowledge.Select((value, position) => position == index ? requirement : value).ToArray());
+
+    private Task AddAsync() => SetAsync([.. Model.Knowledge, new("", false, null)]);
+    private Task RemoveAsync(int index) => SetAsync(Model.Knowledge.Where((_, position) => position != index).ToArray());
+    private async Task SetAsync(IReadOnlyList<RuntimeKnowledgeRequirement> requirements)
+    {
+        if (ReadOnly) return;
+        Model.Knowledge = requirements;
+        preview = null;
+        await Changed.InvokeAsync();
+    }
+
+    private Task PreviewAsync() => ExecuteAsync(async (client, ct) =>
+        preview = await client.PreviewAgentKnowledgeAsync(Model.ToRequest(), Scope, ct));
+
+    private async Task ExecuteAsync(Func<KnowledgeDefinitionsApiClient, CancellationToken, Task> action)
+    {
+        if (Client is not { } client) return;
+        busy = true;
+        error = false;
+        try { await action(client, cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException)
+        { error = true; }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

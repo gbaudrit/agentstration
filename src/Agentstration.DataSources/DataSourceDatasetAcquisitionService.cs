@@ -2,12 +2,12 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.DataSources;
 
@@ -22,7 +22,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
     TimeProvider clock,
     IStoredArtifactRegistrar artifacts, IDataSourceHistoryMaintenance? history = null,
     IStoragePublicationGateway? recordPublications = null,
-    IStructuredIngestion? structuredIngestion = null, IDataSpacePublicationQuery? dataSpaceQueries = null)
+    IStructuredIngestion? structuredIngestion = null, IStorePublicationQuery? storeQueries = null)
 {
     private readonly DataSourceExecutionContext execution = new(current, scopes);
     private readonly SemaphoreSlim admission = new(1, 1);
@@ -94,6 +94,8 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             if (prior is not null)
             {
                 if (prior.Value.DataSourceGeneration != source.Generation || prior.Value.Dataset is null || prior.Value.ParentFlow != parent
+                    || prior.Value.CreatedBy != context.PrincipalId || !ExecutionOriginEvidence.SameInvocation(
+                        prior.Value.VerifiedOrigin, DataSourceExecutionContext.AdmissionOrigin(context, prior.Value.FlowRunId))
                     || !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(prior.Value.Dataset.Definition), JsonSerializer.SerializeToElement(source.Definition.Dataset))) throw Invalid("data_source_acquisition_idempotency_conflict", "The idempotency key identifies another configuration.");
                 if (prior.Value.ParentFlow is not null && !Terminal(prior.Value.State))
                     await EnsureStartedAsync(prior.Value, cancellationToken);
@@ -110,6 +112,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
                 throw Invalid("data_source_acquisition_already_running", "An acquisition is already active for this dataset.");
         var id = string.IsNullOrWhiteSpace(idempotencyKey) ? $"acquisition-{Guid.NewGuid():N}"
             : $"acquisition-{Digest(System.Text.Encoding.UTF8.GetBytes($"{context.WorkspaceId}:{source.Uid}:{idempotencyKey}"))[..32]}";
+        var runId = $"flowrun-dataset-{id[12..]}";
         var resource = new DataSourceAcquisitionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -123,7 +126,8 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             DataSourceNamespace = source.Namespace,
             DataSourceGeneration = source.Generation,
             Dataset = dataset,
-            FlowRunId = $"flowrun-dataset-{id[12..]}",
+            VerifiedOrigin = DataSourceExecutionContext.AdmissionOrigin(context, runId),
+            FlowRunId = runId,
             State = DataSourceAcquisitionState.Pending,
             CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? id : correlationId,
             IdempotencyKey = idempotencyKey,
@@ -152,6 +156,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             acquisition.CreatedBy.ToString("D"), acquisition.CorrelationId, acquisition.Name,
             acquisition.TenantId, acquisition.WorkspaceId, acquisition.CreatedBy)
         {
+            VerifiedOrigin = acquisition.VerifiedOrigin,
             LogicalScopeRef = acquisition.LogicalScopeRef,
             Parent = acquisition.ParentFlow,
             CompositionDefinitionUseScopes = acquisition.Dataset!.Composition is not null
@@ -191,6 +196,8 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             var observedValue = observed.Value with
             {
                 Generation = checked(stored.Value.Generation + 1),
+                ProducerPublicationPending = observed.Value.State == DataSourceAcquisitionState.Succeeded
+                    && stored.Value.Dataset.StructuredIngestion?.ProducerRevision is not null,
                 CompletedAt = Terminal(observed.Value.State)
                     ? stored.Value.CompletedAt ?? DataSourceFlowOutcomeService.ResolveCompletedAt(stored.Value, observed.Value.CompletedAt) : null,
                 Progress = observed.Value.Progress is { } progress
@@ -370,8 +377,11 @@ public sealed partial class DataSourceDatasetAcquisitionService(
         try
         {
             var resultStored = await execution.InWorkspaceAsync(() => store.PutExactAsync(updated.ScopeRef!.Value, updated, stored.ETag, false, cancellationToken));
-            if (state == DataSourceAcquisitionState.Succeeded && history is not null)
+            if (state == DataSourceAcquisitionState.Succeeded && history is not null && resultStored.Value.VerifiedOrigin is { IsValid: true })
+            {
+                using var callerScope = DataSourceExecutionContext.Resume(scopes, resultStored.Value, out _);
                 await history.MaintainAsync(resultStored.Value, cancellationToken);
+            }
             return resultStored;
         }
         catch (ResourceConcurrencyException)
@@ -458,10 +468,10 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             || publication.Key != item.Key || publication.Version != item.Version
             || publication.Length != item.Length || publication.Sha256 != item.Sha256)
             throw ContentVersionUnavailable();
-        if (publication.DataSpace is null)
+        if (publication.Store is null)
         {
             var target = DataSourceDatasetCompositionService.Target(acquisition, execution.ConsumerScope);
-            if (publication.Records is null || publication.Target.Storage != target.Storage || publication.Target.DocumentCollectionUid is not null)
+            if (publication.Records is null || publication.Target.Storage != target.Storage || publication.Target.DocumentCollection is not null)
                 throw ContentVersionUnavailable();
         }
         if (offset < 0 || offset > publication.Length || maximumBytes < 1 || publication.Target.Policy.MaximumReadBytes < 1)

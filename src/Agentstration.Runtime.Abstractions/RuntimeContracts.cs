@@ -145,6 +145,8 @@ public sealed record ExecutableAgentDefinition
     public IReadOnlyCollection<RuntimeToolReference> ToolReferences { get; init; } = [];
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }
     public required IReadOnlyCollection<string> ContextProviderIds { get; init; }
+    public IReadOnlyList<RuntimeKnowledgeRequirement> KnowledgeRequirements { get; init; } = [];
+    public bool HasPrivateStores { get; init; }
     public required IReadOnlyCollection<string> Capabilities { get; init; }
     public required string Handler { get; init; }
     public required string DefinitionHash { get; init; }
@@ -337,6 +339,13 @@ public sealed record ToolExecutionScope
 
 public sealed record ToolExecutionContext
 {
+    [JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
+    [JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
+    [JsonIgnore] public string? BoundParticipantId { get; init; }
+    [JsonIgnore] public string? BoundInvocationId { get; init; }
+    [JsonIgnore] public Guid? ContextPreparationId { get; init; }
+    [JsonIgnore] public ResourceScopeRef? BoundConsumerScope { get; init; }
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public bool UsesAuthorityAttemptBudget { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
@@ -456,6 +465,9 @@ public sealed record ToolExecutionGovernanceEvaluated(
     ToolExecutionContext Context,
     DateTimeOffset Timestamp,
     IReadOnlyList<ToolExecutionHookEvaluation> Evaluations) : ToolExecutionLifecycleEvent(Context, Timestamp);
+
+public sealed record ToolExecutionAcquisitionStarted(ToolExecutionContext Context, DateTimeOffset Timestamp,
+    string AcquisitionId, string FlowRunId) : ToolExecutionLifecycleEvent(Context, Timestamp);
 
 public sealed record ToolExecutionCompleted(
     ToolExecutionContext Context,

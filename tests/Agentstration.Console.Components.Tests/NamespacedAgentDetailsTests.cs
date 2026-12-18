@@ -61,7 +61,7 @@ public sealed partial class NamespacedAgentDetailsTests
             .Add(component => component.Name, "concierge"));
 
         Assert.AreEqual(FakeManagementClient.PackNamespace, agents.RequestedNamespace);
-        CollectionAssert.AreEqual(new[] { "Overview", "Identity", "Configuration", "Original definition", "Model", "Runtime", "Access", "YAML" }, rendered.FindAll(".resource-navigation-rail a[data-resource-section]").Select(tab => tab.TextContent.Trim()).ToArray());
+        CollectionAssert.AreEqual(new[] { "Overview", "Identity", "Configuration", "Original definition", "Model", "Runtime", "Knowledge", "Access", "YAML" }, rendered.FindAll(".resource-navigation-rail a[data-resource-section]").Select(tab => tab.TextContent.Trim()).ToArray());
         Assert.AreEqual("page", rendered.Find("a[data-resource-section='overview']").GetAttribute("aria-current"));
         Assert.AreEqual(4, rendered.FindAll(".resource-overview-metrics .metric-card").Count);
         Assert.IsTrue(rendered.Find(".resource-overview-metrics").TextContent.Contains("Model profile", StringComparison.Ordinal));

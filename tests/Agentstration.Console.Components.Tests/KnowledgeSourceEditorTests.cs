@@ -760,6 +760,7 @@ public sealed partial class KnowledgeSourceEditorTests
         using var context = CreateContext(client);
         context.Services.AddSingleton<IConsoleNavigationContext>(documents);
         context.Services.AddSingleton<IStoragesClient>(new StoragesApiClient(http));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
         var page = context.Render<KnowledgeSourceEditor>();
         page.Find("[data-wizard-step=configuration]").Click();
         page.WaitForElement("[data-testid=knowledge-output-mode]");

@@ -1,0 +1,13 @@
+apiVersion: agentstration.io/v1
+kind: Store
+metadata:
+  name: nantes-metropole-alertes
+definition:
+  displayName: Alertes Nantes Métropole
+  storeType: {id: postgresql-jsonb-store, version: 1.0.0}
+  storage:
+    name: rss-2-0-postgresql
+  materialization:
+    name: nantes-metropole-alertes-mapping
+    version: 1.0.0
+  modelVersion: 1.0.0

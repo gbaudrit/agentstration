@@ -123,6 +123,10 @@ public sealed record PackCompositionResourceKey
     public string Name { get; }
     public string Namespace { get; }
 
+    // Catalog evidence only. A Pack carries the logical binding, never this source scope.
+    [JsonIgnore]
+    public ResourceScopeRef? BindingScope { get; init; }
+
     [JsonIgnore]
     public ResourceNamespace NamespaceValue => new(Namespace);
 
@@ -167,7 +171,7 @@ public interface IPackWorkspaceResourceCatalog
     Task<PackCompositionResourceSnapshot?> GetAsync(PackCompositionResourceKey resource, CancellationToken cancellationToken);
     Task<JsonElement> ExportAsync(
         PackCompositionResourceKey resource,
-        IReadOnlyDictionary<ResourceAddress, string> bindings,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken cancellationToken);
 }
 

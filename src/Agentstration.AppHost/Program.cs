@@ -244,19 +244,16 @@ if (openApiEnabled)
     developmentExtensions.Add(new DevelopmentAepExtension(
         "Agentstration.Extensions.OpenApi", "openapi-extension", openApiExtension));
 }
+var extensionHostingStartupExclusions = DevelopmentHostingStartup.ExcludeApiEndpointDiscovery(
+    builder.Configuration[DevelopmentHostingStartup.ExclusionsKey]);
 if (openDalEnabled)
 {
-    const string hostingStartupExclusionsKey = "ASPNETCORE_HOSTINGSTARTUPEXCLUDEASSEMBLIES";
-    var hostingStartupExclusions = (builder.Configuration[hostingStartupExclusionsKey] ?? string.Empty)
-        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Append("Microsoft.WebTools.ApiEndpointDiscovery")
-        .Distinct(StringComparer.OrdinalIgnoreCase);
     var openDalExtension = builder.AddProject<Projects.Agentstration_Extensions_OpenDal>(
             "opendal-extension", options => options.ExcludeLaunchProfile = true)
         .WithHttpEndpoint(port: 5189, name: "http")
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts)
-        .WithEnvironment(hostingStartupExclusionsKey, string.Join(';', hostingStartupExclusions))
+        .WithEnvironment(DevelopmentHostingStartup.ExclusionsKey, extensionHostingStartupExclusions)
         .WithEnvironment("OpenDal__RootDirectory", Path.Combine(slotDataPath, "opendal-data"))
         .WithEnvironment("OpenDal__AllowPairedClient", usePairingCode ? "true" : "false");
     if (!usePairingCode)
@@ -357,12 +354,81 @@ if (crawl4AiEnabled)
     developmentExtensions.Add(new DevelopmentAepExtension(
         "Agentstration.Extensions.Crawl4AI", "crawl4ai-extension", crawl4AiExtension));
 }
+var hindsight = HindsightDevelopmentOptions.Read(builder.Configuration);
+EndpointReference? managedHindsightEndpoint = null;
+IResourceBuilder<ParameterResource>? hindsightApiToken = null;
+if (hindsight is not null)
+{
+    const string extensionName = "hindsight-extension";
+    const string clientId = "agentstration-development";
+    var hindsightSettings = builder.Configuration.GetSection("Hindsight");
+    var keyFile = DevelopmentBase64SecretFile.Provision(Path.Combine(slotDataPath, "hindsight-bank-identity"));
+    var bankIdentityKey = builder.AddParameter("hindsight-bank-identity-key", () => File.ReadAllText(keyFile).Trim(), secret: true);
+    var extension = builder.AddProject<Projects.Agentstration_Extensions_Hindsight>(
+            extensionName, options => options.ExcludeLaunchProfile = true)
+        .WithHttpEndpoint(port: hindsight.ExtensionPort, name: "http")
+        .WithHttpHealthCheck("/health")
+        .WithDynamicHostPorts(dynamicApplicationPorts)
+        .WithEnvironment(DevelopmentHostingStartup.ExclusionsKey, extensionHostingStartupExclusions)
+        .WithEnvironment("Hindsight__BankIdentityKey", bankIdentityKey)
+        .WithEnvironment("Hindsight__ReflectEnabled", hindsight.ReflectEnabled ? "true" : "false")
+        .WithEnvironment("Hindsight__RetainEnabled", hindsight.Managed ? "true" : "false")
+        .WithEnvironment("Hindsight__AllowPairedClient", usePairingCode ? "true" : "false")
+        .WithEnvironment("Hindsight__AllowLoopbackWithoutTls", hindsight.ExternalEndpoint?.Scheme == "https" ? "false" : "true")
+        .WithEnvironment("Hindsight__AllowedHosts__0", hindsight.ExternalEndpoint?.IdnHost ?? "localhost");
+    if (!usePairingCode)
+        extension.WithEnvironment("Hindsight__AllowedClients__0", clientId);
+
+    if (hindsight.Managed)
+    {
+        extension.WithEnvironment("Hindsight__AllowedHosts__1", "127.0.0.1")
+            .WithEnvironment("Hindsight__AllowedHosts__2", "::1");
+        var databaseUrl = hindsightSettings["DatabaseUrl"];
+        var apiTokenFile = DevelopmentBase64SecretFile.Provision(Path.Combine(slotDataPath, "hindsight-api-auth"));
+        hindsightApiToken = builder.AddParameter("hindsight-api-token", () => File.ReadAllText(apiTokenFile).Trim(), secret: true);
+        var server = builder.AddContainer("hindsight", "ghcr.io/vectorize-io/hindsight-api", "1.3.2")
+            .WithHttpEndpoint(port: hindsight.Port, targetPort: 8888, name: "http")
+            .WithHttpHealthCheck("/health")
+            .WithDeveloperCertificateTrust(false)
+            .WithEnvironment("HINDSIGHT_API_TENANT_EXTENSION", "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension")
+            .WithEnvironment("HINDSIGHT_API_TENANT_API_KEY", hindsightApiToken)
+            .WithEnvironment("HINDSIGHT_API_LLM_PROVIDER", hindsight.LlmProvider)
+            .WithBindMount(Path.Combine(builder.AppHostDirectory, "Hindsight", "bank_guard.py"), "/agentstration/bank_guard.py", isReadOnly: true)
+            .WithEnvironment("PYTHONPATH", "/agentstration")
+            .WithEnvironment("HINDSIGHT_API_OPERATION_VALIDATOR_EXTENSION", "bank_guard:AgentstrationBankGuard")
+            .WithEnvironment("HINDSIGHT_API_EXTENSION_PASSTHROUGH_HEADERS", "x-agentstration-bank-create")
+            .WithEnvironment("AGENTSTRATION_HINDSIGHT_BANK_KEY", bankIdentityKey);
+        if (string.IsNullOrWhiteSpace(databaseUrl))
+            server.WithVolume($"agentstration-hindsight-{instanceId}-{slot}", "/home/hindsight/.pg0");
+        else
+            server.WithEnvironment("HINDSIGHT_API_DATABASE_URL",
+                builder.AddParameter("hindsight-database-url", () => databaseUrl, secret: true));
+
+        if (hindsight.ReflectEnabled)
+        {
+            if (hindsightSettings["Llm:Model"] is { } model)
+                server.WithEnvironment("HINDSIGHT_API_LLM_MODEL", model);
+            if (hindsightSettings["Llm:BaseUrl"] is { } baseUrl)
+                server.WithEnvironment("HINDSIGHT_API_LLM_BASE_URL", baseUrl);
+            if (hindsightSettings["Llm:ApiKey"] is { } apiKey)
+                server.WithEnvironment("HINDSIGHT_API_LLM_API_KEY",
+                    builder.AddParameter("hindsight-llm-api-key", () => apiKey, secret: true));
+        }
+        managedHindsightEndpoint = server.GetEndpoint("http");
+        extension.WaitFor(server);
+    }
+    else if (hindsight.Bootstrap)
+    {
+        hindsightApiToken = builder.AddParameter("hindsight-api-token", () => hindsightSettings["ApiToken"]!, secret: true);
+    }
+    developmentExtensions.Add(new DevelopmentAepExtension("agentstration.extensions.hindsight", extensionName, extension));
+}
 var sharedKeys = usePairingCode
     ? new Dictionary<string, string>(StringComparer.Ordinal)
     : AepDevelopmentSharedKeys.Provision(
         Path.Combine(slotDataPath, "aep-shared-keys"),
         developmentExtensions.Select(extension => extension.ResourceName).ToArray());
-var bffWorkloadCredential = BffDevelopmentWorkloadCredential.Provision(
+var bffWorkloadCredential = DevelopmentBase64SecretFile.Provision(
     Path.Combine(slotDataPath, "bff-workload", "console-bff"));
 var runtimeWorkerCredentials = AwpDevelopmentWorkerCredentials.Provision(
     Path.Combine(slotDataPath, "awp-workers"), instanceId, runtimeWorkerCount);
@@ -443,6 +509,19 @@ if (string.Equals(storageProvider, "PostgreSql", StringComparison.OrdinalIgnoreC
     console.WithPostgreSqlStorage(builder, slot, instanceId);
 else
     console.WithSqliteStorage(slotDataPath);
+if (hindsight is { Bootstrap: true })
+{
+    if (managedHindsightEndpoint is not null)
+        console.WithEnvironment("Agentstration__Bootstrap__Parameters__HindsightEndpoint", managedHindsightEndpoint);
+    else
+        console.WithEnvironment("Agentstration__Bootstrap__Parameters__HindsightEndpoint", hindsight.ExternalEndpoint!.AbsoluteUri);
+    console.WithEnvironment("Agentstration__Bootstrap__Secrets__HindsightApiToken", hindsightApiToken!);
+    if (initialBootstrapEnabled && !initialBootstrapProfiles.Contains(HindsightDevelopmentOptions.BootstrapProfile, StringComparer.Ordinal))
+        initialBootstrapProfiles = [.. initialBootstrapProfiles, HindsightDevelopmentOptions.BootstrapProfile];
+    if (initialBootstrapEnabled && hindsight.Managed
+        && !initialBootstrapProfiles.Contains(HindsightDevelopmentOptions.MemoryBootstrapProfile, StringComparer.Ordinal))
+        initialBootstrapProfiles = [.. initialBootstrapProfiles, HindsightDevelopmentOptions.MemoryBootstrapProfile];
+}
 for (var index = 0; index < initialBootstrapProfiles.Length; index++)
     console.WithEnvironment($"Agentstration__Bootstrap__InitialProfiles__{index}", initialBootstrapProfiles[index]);
 for (var index = 0; index < runtimeWorkerCredentials.Count; index++)

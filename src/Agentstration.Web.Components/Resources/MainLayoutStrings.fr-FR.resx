@@ -19,8 +19,8 @@
   <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Sources de connaissances</value></data>
   <data name="Nav.Artifacts" xml:space="preserve"><value>Artefacts</value></data>
   <data name="Nav.DataSources" xml:space="preserve"><value>Sources de données</value></data>
-  <data name="Nav.DataSpaces" xml:space="preserve"><value>Espaces de données</value></data>
-  <data name="Command.CreateDataSpace" xml:space="preserve"><value>Créer un espace de données</value></data>
+  <data name="Nav.Stores" xml:space="preserve"><value>Espaces de stockage</value></data>
+  <data name="Command.CreateStore" xml:space="preserve"><value>Créer un espace de stockage</value></data>
   <data name="Nav.DataSourceProfiles" xml:space="preserve"><value>Profils de source de données</value></data>
   <data name="Nav.Schemas" xml:space="preserve"><value>Schémas</value></data>
   <data name="Command.CreateSchema" xml:space="preserve"><value>Créer un schéma</value></data>
@@ -57,4 +57,5 @@
   <data name="ReturnToPreviousContext" xml:space="preserve"><value>Revenir au périmètre précédent</value></data>
   <data name="ContextResourceUnavailableTitle" xml:space="preserve"><value>Ressource indisponible dans ce périmètre</value></data>
   <data name="ContextResourceUnavailableMessage" xml:space="preserve"><value>Cette ressource n’est pas accessible dans le périmètre sélectionné. Vous pouvez consulter les ressources disponibles ou revenir au périmètre précédent.</value></data>
+  <data name="Nav.Knowledge" xml:space="preserve"><value>Connaissances</value></data>
 </root>

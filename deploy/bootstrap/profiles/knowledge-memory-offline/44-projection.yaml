@@ -1,0 +1,9 @@
+apiVersion: agentstration.io/v1
+kind: Projection
+metadata: { name: investigation-reference-projection }
+definition:
+  displayName: Investigation reference projection
+  dataSources:
+    - name: reference
+      dataSource: { name: investigation-reference }
+  projectionFlow: { name: investigation-reference-projection-flow, version: 1.0.0, useActiveVersion: false }

@@ -19,8 +19,8 @@
   <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Knowledge Sources</value></data>
   <data name="Nav.Artifacts" xml:space="preserve"><value>Artifacts</value></data>
   <data name="Nav.DataSources" xml:space="preserve"><value>Data Sources</value></data>
-  <data name="Nav.DataSpaces" xml:space="preserve"><value>Data Spaces</value></data>
-  <data name="Command.CreateDataSpace" xml:space="preserve"><value>Create Data Space</value></data>
+  <data name="Nav.Stores" xml:space="preserve"><value>Stores</value></data>
+  <data name="Command.CreateStore" xml:space="preserve"><value>Create Store</value></data>
   <data name="Nav.DataSourceProfiles" xml:space="preserve"><value>Data Source Profiles</value></data>
   <data name="Nav.Schemas" xml:space="preserve"><value>Schemas</value></data>
   <data name="Command.CreateSchema" xml:space="preserve"><value>Create Schema</value></data>
@@ -57,4 +57,5 @@
   <data name="ReturnToPreviousContext" xml:space="preserve"><value>Return to the previous context</value></data>
   <data name="ContextResourceUnavailableTitle" xml:space="preserve"><value>Resource unavailable in this context</value></data>
   <data name="ContextResourceUnavailableMessage" xml:space="preserve"><value>This resource is not accessible in the selected context. You can browse the available resources or return to the previous context.</value></data>
+  <data name="Nav.Knowledge" xml:space="preserve"><value>Knowledge</value></data>
 </root>

@@ -258,51 +258,112 @@
   <data name="Availability.Unknown" xml:space="preserve"><value>Not observed</value></data>
   <data name="Type.Browse" xml:space="preserve"><value>Storage types</value></data>
   <data name="ValueType.Array" xml:space="preserve"><value>JSON array</value></data>
-  <data name="DataSpaces" xml:space="preserve"><value>Data spaces</value></data>
-  <data name="DataSpace" xml:space="preserve"><value>Data space</value></data>
-  <data name="DataSpace.Empty" xml:space="preserve"><value>No data spaces</value></data>
-  <data name="DataSpace.Create" xml:space="preserve"><value>Create data space</value></data>
-  <data name="DataSpace.ModelVersion" xml:space="preserve"><value>Model version</value></data>
-  <data name="DataSpace.Schema" xml:space="preserve"><value>CSDL Schema</value></data>
-  <data name="DataSpace.Select" xml:space="preserve"><value>Select…</value></data>
-  <data name="DataSpace.Adopt" xml:space="preserve"><value>Adopt model</value></data>
-  <data name="DataSpace.Name" xml:space="preserve"><value>Technical name</value></data>
-  <data name="DataSpace.DisplayName" xml:space="preserve"><value>Display name</value></data>
-  <data name="DataSpace.Namespace" xml:space="preserve"><value>Namespace</value></data>
-  <data name="DataSpace.Error" xml:space="preserve"><value>The data space operation failed. Review the selected scope, Storage, and model, then retry.</value></data>
-  <data name="DataSpace.Model" xml:space="preserve"><value>Model</value></data>
-  <data name="DataSpace.CurrentModel" xml:space="preserve"><value>Current model</value></data>
-  <data name="DataSpace.AdoptedModels" xml:space="preserve"><value>Adopted models</value></data>
-  <data name="DataSpace.CurrentVersion" xml:space="preserve"><value>{0} · Current</value></data>
-  <data name="DataSpace.NoAdoptedModel" xml:space="preserve"><value>No model has been adopted for this data space.</value></data>
-  <data name="DataSpace.OpenModel" xml:space="preserve"><value>Open the model section</value></data>
-  <data name="DataSpace.ViewSchema" xml:space="preserve"><value>View schema</value></data>
-  <data name="DataSpace.InlineSchema" xml:space="preserve"><value>Inline schema</value></data>
-  <data name="DataSpace.EntitySets" xml:space="preserve"><value>Entity sets</value></data>
-  <data name="DataSpace.ModelFormat" xml:space="preserve"><value>Format and dialect</value></data>
-  <data name="DataSpace.Property" xml:space="preserve"><value>Property</value></data>
-  <data name="DataSpace.PropertyType" xml:space="preserve"><value>Type</value></data>
-  <data name="DataSpace.PropertyConstraints" xml:space="preserve"><value>Constraints</value></data>
-  <data name="DataSpace.PropertyKey" xml:space="preserve"><value>Key</value></data>
-  <data name="DataSpace.PropertyNullable" xml:space="preserve"><value>Nullable</value></data>
-  <data name="DataSpace.PropertyNonNullable" xml:space="preserve"><value>Non-nullable</value></data>
-  <data name="DataSpace.PropertyDefault" xml:space="preserve"><value>Default value</value></data>
-  <data name="DataSpace.RawSchema" xml:space="preserve"><value>CSDL JSON definition</value></data>
-  <data name="DataSpace.SchemaStructureUnavailable" xml:space="preserve"><value>The structure could not be displayed. The saved definition is available below.</value></data>
-  <data name="DataSpace.AdoptNew" xml:space="preserve"><value>Adopt a new model</value></data>
-  <data name="DataSpace.StartAdoption" xml:space="preserve"><value>Choose a schema</value></data>
-  <data name="DataSpace.AdoptionHelp" xml:space="preserve"><value>Choose a published CSDL schema version, review its definition and assign a version to the model in this data space.</value></data>
-  <data name="DataSpace.PublishedSchemaVersion" xml:space="preserve"><value>Published schema version</value></data>
-  <data name="DataSpace.CandidateSchema" xml:space="preserve"><value>Schema preview</value></data>
-  <data name="DataSpace.LoadingSchemas" xml:space="preserve"><value>Loading CSDL schemas…</value></data>
-  <data name="DataSpace.LoadingVersions" xml:space="preserve"><value>Loading versions…</value></data>
-  <data name="DataSpace.NoSchemas" xml:space="preserve"><value>No CSDL schema is available. Publish a CSDL schema in the Schemas catalog to adopt it here.</value></data>
-  <data name="DataSpace.NoPublishedVersions" xml:space="preserve"><value>This schema has no published version.</value></data>
-  <data name="DataSpace.CatalogUnavailable" xml:space="preserve"><value>The CSDL schema catalog could not be loaded.</value></data>
-  <data name="DataSpace.VersionsUnavailable" xml:space="preserve"><value>The published versions could not be loaded. Select the schema again.</value></data>
-  <data name="DataSpace.RetrySchemas" xml:space="preserve"><value>Retry loading schemas</value></data>
-  <data name="DataSpace.ModelVersionExists" xml:space="preserve"><value>Choose a model version that has not been adopted yet.</value></data>
-  <data name="DataSpace.Adopted" xml:space="preserve"><value>Model version {0} adopted.</value></data>
-  <data name="DataSpace.AdoptionConflict" xml:space="preserve"><value>This data space changed. Refresh it before adopting a model.</value></data>
-  <data name="DataSpace.AdoptionFailed" xml:space="preserve"><value>The schema was refused. Check its published version and its compatibility with the current model.</value></data>
+  <data name="Stores" xml:space="preserve"><value>Stores</value></data>
+  <data name="Store" xml:space="preserve"><value>Store</value></data>
+  <data name="Store.Empty" xml:space="preserve"><value>No stores</value></data>
+  <data name="Store.Create" xml:space="preserve"><value>Create store</value></data>
+  <data name="Store.ModelVersion" xml:space="preserve"><value>Model version</value></data>
+  <data name="Store.Schema" xml:space="preserve"><value>CSDL Schema</value></data>
+  <data name="Store.Select" xml:space="preserve"><value>Select…</value></data>
+  <data name="Store.Adopt" xml:space="preserve"><value>Adopt model</value></data>
+  <data name="Store.Name" xml:space="preserve"><value>Technical name</value></data>
+  <data name="Store.DisplayName" xml:space="preserve"><value>Display name</value></data>
+  <data name="Store.Namespace" xml:space="preserve"><value>Namespace</value></data>
+  <data name="Store.Error" xml:space="preserve"><value>The store operation failed. Review the selected scope, Storage, and model, then retry.</value></data>
+  <data name="Store.Model" xml:space="preserve"><value>Model</value></data>
+  <data name="Store.CurrentModel" xml:space="preserve"><value>Current model</value></data>
+  <data name="Store.AdoptedModels" xml:space="preserve"><value>Adopted models</value></data>
+  <data name="Store.CurrentVersion" xml:space="preserve"><value>{0} · Current</value></data>
+  <data name="Store.NoAdoptedModel" xml:space="preserve"><value>No model has been adopted for this store.</value></data>
+  <data name="Store.OpenModel" xml:space="preserve"><value>Open the model section</value></data>
+  <data name="Store.ViewSchema" xml:space="preserve"><value>View schema</value></data>
+  <data name="Store.InlineSchema" xml:space="preserve"><value>Inline schema</value></data>
+  <data name="Store.EntitySets" xml:space="preserve"><value>Entity sets</value></data>
+  <data name="Store.ModelFormat" xml:space="preserve"><value>Format and dialect</value></data>
+  <data name="Store.Property" xml:space="preserve"><value>Property</value></data>
+  <data name="Store.PropertyType" xml:space="preserve"><value>Type</value></data>
+  <data name="Store.PropertyConstraints" xml:space="preserve"><value>Constraints</value></data>
+  <data name="Store.PropertyKey" xml:space="preserve"><value>Key</value></data>
+  <data name="Store.PropertyNullable" xml:space="preserve"><value>Nullable</value></data>
+  <data name="Store.PropertyNonNullable" xml:space="preserve"><value>Non-nullable</value></data>
+  <data name="Store.PropertyDefault" xml:space="preserve"><value>Default value</value></data>
+  <data name="Store.RawSchema" xml:space="preserve"><value>CSDL JSON definition</value></data>
+  <data name="Store.SchemaStructureUnavailable" xml:space="preserve"><value>The structure could not be displayed. The saved definition is available below.</value></data>
+  <data name="Store.AdoptNew" xml:space="preserve"><value>Adopt a new model</value></data>
+  <data name="Store.StartAdoption" xml:space="preserve"><value>Choose a schema</value></data>
+  <data name="Store.AdoptionHelp" xml:space="preserve"><value>Choose a published CSDL schema version, review its definition and assign a version to the model in this store.</value></data>
+  <data name="Store.PublishedSchemaVersion" xml:space="preserve"><value>Published schema version</value></data>
+  <data name="Store.CandidateSchema" xml:space="preserve"><value>Schema preview</value></data>
+  <data name="Store.LoadingSchemas" xml:space="preserve"><value>Loading CSDL schemas…</value></data>
+  <data name="Store.LoadingVersions" xml:space="preserve"><value>Loading versions…</value></data>
+  <data name="Store.NoSchemas" xml:space="preserve"><value>No CSDL schema is available. Publish a CSDL schema in the Schemas catalog to adopt it here.</value></data>
+  <data name="Store.NoPublishedVersions" xml:space="preserve"><value>This schema has no published version.</value></data>
+  <data name="Store.CatalogUnavailable" xml:space="preserve"><value>The CSDL schema catalog could not be loaded.</value></data>
+  <data name="Store.VersionsUnavailable" xml:space="preserve"><value>The published versions could not be loaded. Select the schema again.</value></data>
+  <data name="Store.RetrySchemas" xml:space="preserve"><value>Retry loading schemas</value></data>
+  <data name="Store.ModelVersionExists" xml:space="preserve"><value>Choose a model version that has not been adopted yet.</value></data>
+  <data name="Store.Adopted" xml:space="preserve"><value>Model version {0} adopted.</value></data>
+  <data name="Store.AdoptionConflict" xml:space="preserve"><value>This store changed. Refresh it before adopting a model.</value></data>
+  <data name="Store.AdoptionFailed" xml:space="preserve"><value>The schema was refused. Check its published version and its compatibility with the current model.</value></data>
+  <data name="Store.Binding.Title" xml:space="preserve"><value>Provision from a profile</value></data>
+  <data name="Store.Binding.Loading" xml:space="preserve"><value>Loading Store profiles…</value></data>
+  <data name="Store.Binding.Published" xml:space="preserve"><value>Published Store profile</value></data>
+  <data name="Store.Binding.Version" xml:space="preserve"><value>Profile version</value></data>
+  <data name="Store.Binding.ProvisionPreview" xml:space="preserve"><value>A Store will be provisioned from the selected version.</value></data>
+  <data name="Store.Binding.Apply" xml:space="preserve"><value>Provision Store</value></data>
+  <data name="Store.Binding.Pending" xml:space="preserve"><value>The Store is reserved. Retry provisioning to check its state.</value></data>
+  <data name="Store.Binding.Forbidden" xml:space="preserve"><value>You do not have permission to provision this Store.</value></data>
+  <data name="Store.Binding.Conflict" xml:space="preserve"><value>Provisioning conflicts with an existing reservation or storage space.</value></data>
+  <data name="Store.Retirement.Title" xml:space="preserve"><value>Store lifecycle</value></data>
+  <data name="Store.Retirement.Status" xml:space="preserve"><value>Status</value></data>
+  <data name="Store.Retirement.Ownership" xml:space="preserve"><value>Ownership</value></data>
+  <data name="Store.Retirement.References" xml:space="preserve"><value>Active references</value></data>
+  <data name="Store.Retirement.Removal" xml:space="preserve"><value>Removal guarantee</value></data>
+  <data name="Store.Retirement.RetainUntil" xml:space="preserve"><value>Retain until</value></data>
+  <data name="Store.Retirement.Inspect" xml:space="preserve"><value>Check retirement eligibility</value></data>
+  <data name="Store.Retirement.Retire" xml:space="preserve"><value>Retire Store</value></data>
+  <data name="Store.Retirement.Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Store.Retirement.Confirm" xml:space="preserve"><value>Retirement revokes access and removes the managed space according to the provider guarantee.</value></data>
+  <data name="Store.Retirement.ConfirmAction" xml:space="preserve"><value>Confirm retirement</value></data>
+  <data name="Store.Retirement.Error" xml:space="preserve"><value>The Store lifecycle action could not complete.</value></data>
+  <data name="Store.Retirement.Owner.Manual" xml:space="preserve"><value>Managed from this scope</value></data>
+  <data name="Store.Retirement.Owner.Shared" xml:space="preserve"><value>Shared binding</value></data>
+  <data name="Store.Retirement.Owner.Private" xml:space="preserve"><value>Private binding</value></data>
+  <data name="Store.Retirement.Guarantee.None" xml:space="preserve"><value>Provider removal unavailable</value></data>
+  <data name="Store.Retirement.Guarantee.Logical" xml:space="preserve"><value>Logical removal</value></data>
+  <data name="Store.Retirement.Guarantee.ActiveData" xml:space="preserve"><value>Active data removal</value></data>
+  <data name="Store.Retirement.Block.confirmed" xml:space="preserve"><value>Removal is confirmed.</value></data>
+  <data name="Store.Retirement.Block.unsupported" xml:space="preserve"><value>This Store has no compatible removal capability.</value></data>
+  <data name="Store.Retirement.Block.referenced" xml:space="preserve"><value>An authorized reference still uses this Store.</value></data>
+  <data name="Store.Retirement.Block.retained" xml:space="preserve"><value>The retention policy or retained history still protects this Store.</value></data>
+  <data name="Store.Retirement.Block.pending" xml:space="preserve"><value>Retirement is in progress.</value></data>
+  <data name="Store.Retirement.State.Accepted" xml:space="preserve"><value>Reserved</value></data>
+  <data name="Store.Retirement.State.Validating" xml:space="preserve"><value>Validating</value></data>
+  <data name="Store.Retirement.State.Creating" xml:space="preserve"><value>Provisioning</value></data>
+  <data name="Store.Retirement.State.Updating" xml:space="preserve"><value>Updating</value></data>
+  <data name="Store.Retirement.State.Succeeded" xml:space="preserve"><value>Ready</value></data>
+  <data name="Store.Retirement.State.Failed" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Store.Retirement.State.Deleting" xml:space="preserve"><value>Retiring</value></data>
+  <data name="Store.Retirement.State.Canceled" xml:space="preserve"><value>Retired</value></data>
+  <data name="Store.Producer.Title" xml:space="preserve"><value>Store producers</value></data>
+  <data name="Store.Producer.Fallback" xml:space="preserve"><value>A prior publication is still within the configured fallback age.</value></data>
+  <data name="Store.Producer.Refresh" xml:space="preserve"><value>Refresh producer</value></data>
+  <data name="Store.Producer.Edit" xml:space="preserve"><value>Edit producer policy</value></data>
+  <data name="Store.Producer.Observe" xml:space="preserve"><value>Check producer freshness</value></data>
+  <data name="Store.Producer.Add" xml:space="preserve"><value>Add a producer binding</value></data>
+  <data name="Store.Producer.Selection" xml:space="preserve"><value>Producer</value></data>
+  <data name="Store.Producer.MaxAge" xml:space="preserve"><value>Maximum age in minutes</value></data>
+  <data name="Store.Producer.FallbackAge" xml:space="preserve"><value>Fallback age in minutes</value></data>
+  <data name="Store.Producer.OnDemand" xml:space="preserve"><value>Allow on-demand refresh</value></data>
+  <data name="Store.Producer.Save" xml:space="preserve"><value>Save producer binding</value></data>
+  <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Entire Store</value></data>
+  <data name="Store.Producer.Conflict" xml:space="preserve"><value>The write scope is already reserved or the binding changed.</value></data>
+  <data name="Store.Producer.Error" xml:space="preserve"><value>The Store producer action could not complete.</value></data>
+  <data name="Store.Producer.Timeout" xml:space="preserve"><value>The request timed out. Check producer freshness before retrying.</value></data>
+  <data name="Store.UnavailableStorage" xml:space="preserve"><value>Some Storage resources are unavailable and have been omitted from the list.</value></data>
+  <data name="Store.Producer.State.Unknown" xml:space="preserve"><value>No publication</value></data>
+  <data name="Store.Producer.State.Fresh" xml:space="preserve"><value>Up to date</value></data>
+  <data name="Store.Producer.State.Stale" xml:space="preserve"><value>Stale</value></data>
+  <data name="Store.Producer.State.Refreshing" xml:space="preserve"><value>Refreshing</value></data>
+  <data name="Store.Producer.State.Failed" xml:space="preserve"><value>Refresh failed</value></data>
 </root>
