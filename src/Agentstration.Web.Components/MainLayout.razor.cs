@@ -119,6 +119,7 @@ public partial class MainLayout
     private bool focusCommandInput;
     private bool searchingResources;
     private bool themeReady;
+    private bool platformStatusEnabled;
     private bool contextSelectorOpen;
     private bool switchingContext;
     private (string Source, string Target, string Fallback, ConsoleResourceLocation? Resource, bool ResourceUnavailable)? pendingContextSwitch;
@@ -236,6 +237,8 @@ public partial class MainLayout
                 commandRegistration = await commandModule.InvokeAsync<IJSObjectReference>("registerCommandPalette", selfReference);
             navigationTooltipRegistration = await navigationTooltipModule.InvokeAsync<IJSObjectReference>("registerCollapsedNavigationTooltips", shellElement);
             if (CultureNavigation.NavigateToPreferredCulture(NavigationManager, Preferences.Language)) return;
+            platformStatusEnabled = true;
+            RefreshPlatformStatus();
         }
 
         if (focusCommandInput && commandRegistration is not null)
@@ -459,10 +462,17 @@ public partial class MainLayout
     private void OnContextChanged()
     {
         NavigationContext.SetSelectedScopeRef(ContextState.Current?.SelectedScopeRef);
-        if (StatusContent is null && ContextState.Current is not null && ContextState.Error is null)
-            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
+        RefreshPlatformStatus();
         _ = InvokeAsync(StateHasChanged);
     }
+
+    private void RefreshPlatformStatus()
+    {
+        if (platformStatusEnabled && StatusContent is null && ContextState.Current is not null &&
+            !ContextState.IsLoading && ContextState.Error is null)
+            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
+    }
+
     private void OnResourceNavigationChanged() => _ = InvokeAsync(StateHasChanged);
     private void OnPlatformStatusChanged() => _ = InvokeAsync(StateHasChanged);
 
