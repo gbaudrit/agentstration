@@ -2,7 +2,7 @@
 
 SystemGraph is the read-only cross-family metadata projection introduced by
 [#1196](https://github.com/gbaudrit/agentstration/issues/1196).
-[ADR-0309](../../decisions/0309-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+[ADR-0318](../../decisions/0318-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
 records authority, identities, contributors, authorization and consistency.
 Families retain ownership of definitions, publications, grants and lifecycle.
 
@@ -83,7 +83,7 @@ version matching their reviewed contract, using the same metadata selector as in
 and the managed contract policy in [ADR-0298](../../decisions/0298-governed-query-tools-bind-a-reviewed-result-contract.md).
 Their graph relation reports `latest-compatible-at`; newer incompatible publications
 do not replace that dependency. Query bodies and literal
-values are omitted. [ADR-0310](../../decisions/0310-system-graph-impact-uses-authorized-family-evidence.md)
+values are omitted. [ADR-0319](../../decisions/0319-system-graph-impact-uses-authorized-family-evidence.md)
 records these rules.
 
 ## Multiple versions
@@ -187,8 +187,8 @@ Unchanged windows and heartbeat frames do not relayout. Disposal prevents a late
 old-context layout from committing. The adapter remains capped at 100 nodes and
 20 seconds. Local assets/shadow-root styles isolate the renderer; no graphical
 field or persisted layout enters the semantic model. Node is a build dependency.
-[ADR-0311](../../decisions/0311-authored-systems-and-replaceable-explorer-rendering.md)
-and [ADR-0314](../../decisions/0314-system-explorer-streams-provisional-authorized-observations.md)
+[ADR-0320](../../decisions/0320-authored-systems-and-replaceable-explorer-rendering.md)
+and [ADR-0323](../../decisions/0323-system-explorer-streams-provisional-authorized-observations.md)
 record authority, progressive delivery and limits. New reusable UX scenario #1201
 remains deferred until explicit UX validation and merged owning UX PRs; existing
 regressions and implementation smoke remain required now.
@@ -209,7 +209,7 @@ ordered review and revalidation. Its fingerprint covers relevant identity, pin,
 current authoring ETag, relation and choice evidence; unrelated changes do not by
 themselves stale the review. During construction, a final impact observation and
 context check detect concurrent changes. Neighbor-slice hashes are not compared to
-whole-observation hashes. See [ADR-0312](../../decisions/0312-reconciliation-preview-reviews-selected-authorized-evidence.md).
+whole-observation hashes. See [ADR-0321](../../decisions/0321-reconciliation-preview-reviews-selected-authorized-evidence.md).
 Durable selective execution and receipts remain an explicit remaining part of #1199;
 no generic ChangeSet or renderer command substitutes for them. Deferred scenario
 #1202 retains its maintainer-validation and merge gates.
@@ -244,7 +244,7 @@ dimensions are bounded family/coverage, never resource/run/worker IDs.
 Runtime/Flow can retain physical Workspace and explicit logical Instance/Tenant
 coordinates separately. Both are displayed; definition owner remains distinct.
 The accepted ADR-0180 exact-scope drift is recorded without inferring new scope
-or rewriting history. See [ADR-0313](../../decisions/0313-system-operations-is-a-separate-authorized-volatile-overlay.md).
+or rewriting history. See [ADR-0322](../../decisions/0322-system-operations-is-a-separate-authorized-volatile-overlay.md).
 Scenario #1203 retains its explicit UX validation and merge gates.
 
 
@@ -268,7 +268,7 @@ resolver. Consumer Flow state, observed turns and direct-run metrics are separat
 At most 100 binding associations and eight groups per binding are shown; flags
 report truncation. The panel offers scoped Flow/step drill-down in both locales.
 Neither these associations nor their live updates enter semantic graph JSON or
-publication/impact closure. See ADR-0312.
+publication/impact closure. See ADR-0321.
 
 ### Definition photos and Agent deployment views
 
@@ -289,7 +289,7 @@ existing Worker-details permission. Runs without deployment/configuration UIDs
 remain unattributed. Observation time, bounded sample coverage and unknown physical
 infrastructure/pool membership are visible. Saving an assignment does not route
 work, change adoption policy or establish placement. See
-[ADR-0315](../../decisions/0315-agent-deployments-record-exact-durable-assignments.md).
+[ADR-0324](../../decisions/0324-agent-deployments-record-exact-durable-assignments.md).
 
 An Agent's published `AgentRevision` records are listed in the **Definition**
 perspective. Publishing/preparing a revision does not create an environment/target
@@ -324,7 +324,7 @@ Agent revisions. Unknown legacy origins remain unknown.
 The summary contracts typed ToolDefinition paths with their original steps retained
 for inspection. It changes no executable closure or resource. A ToolSet is an access
 grouping; C4 container boundaries require actual execution units. See
-[ADR-0316](../../decisions/0316-tool-access-summaries-preserve-authorized-provenance.md).
+[ADR-0325](../../decisions/0325-tool-access-summaries-preserve-authorized-provenance.md).
 
 ### Resource-centered component
 

@@ -1,4 +1,4 @@
-# ADR-0312: Reconciliation preview reviews selected authorized evidence
+# ADR-0321: Reconciliation preview reviews selected authorized evidence
 
 ## Status
 

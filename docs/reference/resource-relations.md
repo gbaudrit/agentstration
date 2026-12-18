@@ -363,4 +363,4 @@ userinfo is rejected before any graph, list or export output. The edge describes
 a **current declaration**, not a historical pin, run, reachable endpoint or
 provisioned deployment. External nodes have metadata inspection and a link back
 to the declaring service; they have no managed-resource commands. See
-[ADR-0317](../decisions/0317-system-explorer-projects-declared-external-service-origins.md).
+[ADR-0326](../decisions/0326-system-explorer-projects-declared-external-service-origins.md).

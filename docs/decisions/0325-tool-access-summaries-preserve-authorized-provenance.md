@@ -1,4 +1,4 @@
-# ADR-0316: Tool access summaries preserve authorized provenance
+# ADR-0325: Tool access summaries preserve authorized provenance
 
 ## Status
 

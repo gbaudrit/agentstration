@@ -148,6 +148,7 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 117 |
 | `Agentstration.Knowledge.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 4 |
 | `Agentstration.Stores.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 9 |
+| `Agentstration.SystemGraph.Api.Tests` | Pending CI baseline after Explorer split | 1920 | 2560 | 33 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 39 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 31 |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Pending | 500 | 700 | 22 |
@@ -198,6 +199,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Api.DataSources.Tests` | Integration | Data Source acquisition, Knowledge Snapshots and structured Storage |
 | `Agentstration.Api.Artifacts.Tests` | Integration | Artifact APIs, processing and storage-backed content |
 | `Agentstration.Management.Api.Tests` | Integration | Hosted Management API tests using the API-only test profile |
+| `Agentstration.SystemGraph.Api.Tests` | Integration | Authorized Explorer, System, deployment, reconciliation and operations API tests using the API-only profile |
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog, enrollment and startup contracts using the API-only test profile |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Durable profile application/progress and versioned Assistant/documentation profile scenarios |
