@@ -36,6 +36,9 @@ public sealed partial class ResourceRelationsTests
         Assert.AreEqual("/agents/nantes#relations", page.Find("a").GetAttribute("href"));
         Assert.IsEmpty(page.FindAll(".graph-path-endpoint"));
         Assert.IsTrue(client.Calls.Single().Query.IncludeRootPublications);
+        await page.InvokeAsync(() => page.Find("button[aria-label='Agrandir']").ClickAsync());
+        var viewport = context.JSInterop.Invocations.Last(call => call.Identifier == "viewport");
+        Assert.AreEqual("in", viewport.Arguments[1]);
 
         await page.InvokeAsync(() => diagram.SelectLink(link.Kind));
         Assert.HasCount(2, page.FindAll(".graph-path-endpoint"));
