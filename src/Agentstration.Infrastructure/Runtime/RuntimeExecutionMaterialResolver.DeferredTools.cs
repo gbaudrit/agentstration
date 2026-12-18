@@ -1,3 +1,5 @@
+using Agentstration.Agents;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Tools;
@@ -24,6 +26,12 @@ public sealed partial class RuntimeExecutionMaterialResolver
                     "A deferred Tool must be a published ToolDefinition.");
             selected.Add(reference);
         }
+        if (knowledge is not null)
+        {
+            try { selected.AddRange(await knowledge.DeferredDataSourceToolsAsync(agent, cancellationToken)); }
+            catch (AgentDefinitionValidationException exception)
+            { throw new RuntimeExecutionMaterialException(exception.Code, exception.Message); }
+        }
         return selected;
     }
 
@@ -36,9 +44,12 @@ public sealed partial class RuntimeExecutionMaterialResolver
         var deferredIds = new List<string>(pins.Count);
         foreach (var pin in pins)
         {
+            var knowledgeTool = pin.Id.StartsWith(RuntimeKnowledgeAdmission.DeferredReferencePrefix, StringComparison.Ordinal);
             var tool = material.Agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
                 && value.Generation == pin.Generation && value.ScopeRef == pin.ScopeRef
-                && value.Namespace == pin.Namespace && value.Execution?.Deferred == true);
+                && value.Namespace == pin.Namespace && value.Execution?.Deferred == true
+                && (knowledgeTool ? value.KnowledgeDataSource is not null
+                    && RuntimeKnowledgeAdmission.DeferredReferencePrefix + value.Name == pin.Id : value.Id == pin.Id));
             if (tool is null) throw InvalidSelection();
             deferredIds.Add(tool.Id);
         }
@@ -66,16 +77,19 @@ public sealed partial class RuntimeExecutionMaterialResolver
         foreach (var tool in agents.SelectMany(agent => agent.Tools).Where(tool => tool.Execution?.Deferred == true))
         {
             if (tool is not { ScopeRef: { } scope, Uid: { } uid, Generation: { } generation }) throw InvalidSelection();
-            var name = ToolResourceIdentity.ParseCatalogId(tool.Id).Name;
+            var name = tool.CanonicalToolId ?? ToolResourceIdentity.ParseCatalogId(tool.Id).Name;
             var stored = await resources.GetExactAsync<ToolResource>(
                 ScopedResourceAddress.Create(scope, tool.Namespace, ToolResourceKinds.Tool, name), cancellationToken);
-            if (stored?.Value is not { } exact || exact.Uid != uid || exact.Generation != generation || !IsPublishedDeferredTool(exact))
+            if (stored?.Value is not { } exact || exact.Uid != uid || exact.Generation != generation
+                || !(tool.KnowledgeDataSource is null ? IsPublishedDeferredTool(exact) : IsPublishedInternalTool(exact)))
                 throw InvalidSelection();
         }
     }
 
-    private static bool IsPublishedDeferredTool(ToolResource tool) => tool.Definition.Enabled
-        && tool.Definition.Execution.Mode == ToolExecutionMode.Deferred
+    private static bool IsPublishedDeferredTool(ToolResource tool) => tool.Definition.Execution.Mode == ToolExecutionMode.Deferred
+        && IsPublishedInternalTool(tool);
+
+    private static bool IsPublishedInternalTool(ToolResource tool) => tool.Definition.Enabled
         && tool.Definition.Provider?.Name == AgentstrationToolProvider.Name
         && tool.Definition.Metadata.ContainsKey("agentstration.toolPublicationUid");
 

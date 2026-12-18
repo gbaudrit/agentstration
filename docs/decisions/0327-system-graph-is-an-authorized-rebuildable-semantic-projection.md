@@ -1,4 +1,4 @@
-# ADR-0318: SystemGraph is an authorized rebuildable semantic projection
+# ADR-0327: SystemGraph is an authorized rebuildable semantic projection
 
 ## Status
 

@@ -40,8 +40,9 @@ public sealed class RuntimeWorkerOperationGateway(
     IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null,
     StoreProducerRegistry? storeProducers = null,
     StoreProducerRefreshService? producerRefresh = null,
-    IFlowRunExecutionScope? flowScopes = null) : IRuntimeWorkerOperationGateway
+    IFlowRunExecutionScope? flowScopes = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
+    private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
     {
@@ -336,6 +337,7 @@ public sealed class RuntimeWorkerOperationGateway(
                 InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
                 ToolId = request.Tool.CanonicalToolId ?? request.Tool.Id,
                 BoundExposure = request.Tool.BoundExposure,
+                KnowledgeDataSource = request.ContextPreparation is null ? request.Tool.KnowledgeDataSource : null,
                 ContextPreparationId = request.ContextPreparation is null ? null : request.DeferredInvocationId ?? request.ToolCallId,
                 BoundParticipantId = request.Agent.ParticipantId,
                 BoundInvocationId = request.Tool.BoundExposure?.InvocationId,
@@ -377,7 +379,14 @@ public sealed class RuntimeWorkerOperationGateway(
                 Arguments = request.Arguments?.Clone()
             };
             if (request.ContextPreparation is not { } preparation)
-                return await toolExecution.ExecuteAsync(execution, cancellationToken);
+            {
+                if (!request.Tool.UsesDataSourceQueryCursor)
+                    return await toolExecution.ExecuteAsync(execution, cancellationToken);
+
+                var arguments = await queryContinuations.ResolveAsync(request, cancellationToken);
+                var queryResult = await toolExecution.ExecuteAsync(execution with { Arguments = arguments }, cancellationToken);
+                return await queryContinuations.ShortenAsync(request, queryResult, cancellationToken);
+            }
 
             await toolExecution.ValidateAsync(execution, cancellationToken);
             var exposure = execution.BoundExposure;
@@ -415,6 +424,8 @@ public sealed class RuntimeWorkerOperationGateway(
             { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
         }
     }
+
+    public void Dispose() => queryContinuations.Dispose();
 
     private async Task<StoreProducerInventory> RequireContextProducersAsync(ScopedResourceAddress address,
         ResourceScopeRef consumer, string? expected, CancellationToken ct)

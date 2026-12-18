@@ -19,7 +19,7 @@ public enum RuntimeRunOrigin { Console, Api, WorkItem, Flow }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeMessageRole>))]
 public enum RuntimeMessageRole { System, Developer, User, Assistant, Tool }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunEventKind>))]
-public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted, ModelCallCompleted }
+public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted, ModelCallCompleted, ToolCallAcquisitionStarted }
 
 public sealed record RuntimeAgentReference(string ResourceId, long Version)
 {
@@ -120,6 +120,8 @@ public sealed record RuntimeToolCall
     public string? Error { get; init; }
     public ToolExecutionFailureKind? FailureKind { get; init; }
     public string? ErrorCode { get; init; }
+    public string? AcquisitionId { get; init; }
+    public string? AcquisitionFlowRunId { get; init; }
     public string? CorrelationId { get; init; }
     public IReadOnlyList<ToolExecutionHookEvaluation> Governance { get; init; } = [];
 }

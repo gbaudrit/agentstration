@@ -108,6 +108,7 @@ public sealed class RuntimeDeferredToolExecutor(
     private async Task<(JsonElement Result, string? Code)> InvokeAsync(RuntimeWorkerAssignment assignment, RuntimeDeferredToolWork claim, string protectedArguments,
         DateTimeOffset attemptDeadline, CancellationToken executionToken, CancellationToken stoppingToken)
     {
+        var exposeQueryDiagnostic = false;
         try
         {
             var material = claim.PreparationRunId is { } preparationRun && assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
@@ -143,8 +144,10 @@ public sealed class RuntimeDeferredToolExecutor(
             if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
                 return (Error("deferred_tool_outcome_uncertain"), "deferred_tool_outcome_uncertain");
             var capture = RuntimeToolCapturePolicy.Resolve(material, assignment.TransientPayloads);
+            var toolCallId = tool.KnowledgeDataSource is null ? claim.Id : RuntimeToolCallIdentity.FromModelCallId(claim.CallId);
+            exposeQueryDiagnostic = provider is null && (tool.UsesDataSourceQueryCursor || tool.KnowledgeDataSource is not null);
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
-                agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
+                agent, tool, toolCallId, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, capture.PersistArguments)
             {
                 ExecutionScopeRef = material.ScopeRef,
@@ -163,6 +166,9 @@ public sealed class RuntimeDeferredToolExecutor(
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
         {
+            if (exposeQueryDiagnostic && exception is RuntimeGovernedOperationException { IsPublicDiagnostic: true } diagnostic)
+                return (JsonSerializer.SerializeToElement(new { state = "error", code = diagnostic.Code, message = diagnostic.Message }),
+                    diagnostic.Code);
             var code = exception switch
             {
                 OperationCanceledException => claim.ReplaySafe ? "deferred_tool_timed_out" : "deferred_tool_outcome_uncertain",

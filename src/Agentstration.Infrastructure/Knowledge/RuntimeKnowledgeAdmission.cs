@@ -1,9 +1,12 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Stores;
@@ -15,6 +18,8 @@ public interface IRuntimeKnowledgeAdmission
 {
     Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
         RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct);
 }
 
 internal sealed class RuntimeKnowledgeAdmission(
@@ -22,10 +27,43 @@ internal sealed class RuntimeKnowledgeAdmission(
     IKnowledgeUnitOperationTools sources, StoreBindingService stores, IInstallationIdentity installation,
     IRuntimeExecutionStateStore executionStates, IRuntimeDeferredPayloadProtector protection, TimeProvider clock,
     AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools, StoreRetirementService retirement,
-    StoreProducerRegistry producers) : IRuntimeKnowledgeAdmission
+    StoreProducerRegistry producers, IResourceStore resources, ICurrentRequestContext current) : IRuntimeKnowledgeAdmission
 {
     private const string StateType = "knowledge-admission";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    internal const string DeferredReferencePrefix = "knowledge:";
+
+    public async Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct)
+    {
+        if (!agent.Definition.KnowledgeRequirements.Any(requirement => requirement.Operations is { Count: > 0 })) return [];
+        var consumer = current.AccessMode switch
+        {
+            ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+            ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.Current.TenantId),
+            _ => ResourceScopeRef.Workspace(current.Current.WorkspaceId)
+        };
+        var plan = await bindings.PlanAsync(agent.Definition.KnowledgeRequirements, consumer, agent.Definition.EffectiveToolNames, ct);
+        var result = new List<RuntimeToolReference>();
+        foreach (var use in plan)
+            foreach (var tool in use.Tools)
+            {
+                var unit = use.Binding.Definition.Units.Single(item => item.UnitUid == tool.Offer.UnitUid);
+                if (await AcquisitionTargetAsync(unit.DataSource, consumer, ct) is null) continue;
+                var source = tool.Offer.Contract.Source;
+                result.Add(new(DeferredReferencePrefix + tool.Alias, source.Address.Namespace, source.Address.ScopeRef,
+                    source.Uid, source.Generation));
+            }
+        return result;
+    }
+
+    private async Task<RuntimeKnowledgeDataSource?> AcquisitionTargetAsync(KnowledgeDataSourceReference? reference,
+        ResourceScopeRef consumer, CancellationToken ct)
+    {
+        if (reference is null || reference.Address.ScopeRef != consumer) return null;
+        var source = (await resources.GetExactAsync<DataSourceResource>(reference.Address, ct))?.Value;
+        return source?.Uid == reference.Uid && source.Generation == reference.Generation && source.Definition.Dataset is { Retained: true }
+            ? new(reference.Address, reference.Uid, reference.Generation) : null;
+    }
 
     public async Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
         RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken ct)
@@ -119,7 +157,8 @@ internal sealed class RuntimeKnowledgeAdmission(
                 var unit = resolved.Units.Single(item => item.UnitUid == selected.Offer.UnitUid);
                 admittedTools.Add(Admit(selected.Alias, selected.Offer.Operation,
                     selected.Offer.Contract with { Description = selected.Offer.Description },
-                    Target(unit), consumer, runId, invocationId, agent.ParticipantId, use.Binding.Uid));
+                    Target(unit), consumer, runId, invocationId, agent.ParticipantId, use.Binding.Uid,
+                    await AcquisitionTargetAsync(unit.DataSource, consumer, ct)));
             }
             foreach (var provider in admittedProviders[use.Key])
             {
@@ -211,11 +250,14 @@ internal sealed class RuntimeKnowledgeAdmission(
     internal static RuntimeExecutionToolMaterial Material(AdmittedTool admitted, Guid assignmentId) => admitted.Material with
     {
         BoundExposure = admitted.Exposure is { } exposure ? exposure with { AssignmentId = assignmentId } : null,
+        KnowledgeDataSource = admitted.KnowledgeDataSource,
+        UsesDataSourceQueryCursor = admitted.UsesDataSourceQueryCursor || admitted.KnowledgeDataSource?.Operation == "query",
         CanonicalToolId = admitted.CanonicalId
     };
 
     internal static AdmittedTool Admit(string alias, StoreOperationRequirement operation, KnowledgeUnitToolContract contract,
-        RuntimeBoundResourceReference target, ResourceScopeRef scope, string runId, string invocationId, string participant, Guid binding)
+        RuntimeBoundResourceReference target, ResourceScopeRef scope, string runId, string invocationId, string participant, Guid binding,
+        RuntimeKnowledgeDataSource? knowledgeDataSource = null)
     {
         var source = contract.Source;
         var proof = contract.StoreProfile is { } profile
@@ -233,9 +275,11 @@ internal sealed class RuntimeKnowledgeAdmission(
             ProviderScopeRef = source.Provider.ScopeRef,
             ProviderUid = source.ProviderUid,
             ProviderGeneration = source.ProviderGeneration,
-            Execution = new(contract.Execution.Deferred, contract.Execution.AttemptTimeout, contract.Execution.TotalTimeout)
+            Execution = new(contract.Execution.Deferred || knowledgeDataSource is not null,
+                contract.Execution.AttemptTimeout, contract.Execution.TotalTimeout)
         };
-        return new(tool, source.Address.Name, proof);
+        return new(tool, source.Address.Name, proof, knowledgeDataSource is null ? null : knowledgeDataSource with { Operation = operation.Operation },
+            target.Address.Kind == DataSourceResourceKinds.DataSource && operation is { Operation: "query", Profile: null });
     }
 
     private static RuntimeBoundResourceReference Target(KnowledgeInstanceUnit unit) =>
@@ -250,7 +294,8 @@ internal sealed class RuntimeKnowledgeAdmission(
 
     private static RuntimeExecutionMaterialException Invalid(string code, string message) => new(code, message);
 
-    internal sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure);
+    internal sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure,
+        RuntimeKnowledgeDataSource? KnowledgeDataSource = null, bool UsesDataSourceQueryCursor = false);
     private sealed record PreparedSource(string Name, string Digest, AdmittedTool Tool, JsonElement Arguments, string OutputPointer, int MaximumBytes, string? ProducerDigest);
     private sealed record AdmissionReceipt(string Plan, IReadOnlyList<AdmittedTool> Tools, IReadOnlyList<PreparedSource> Contexts);
 }

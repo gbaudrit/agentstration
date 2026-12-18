@@ -414,7 +414,8 @@ public sealed class McpToolInvoker(
     Lazy<ISecretInputResolver>? secretInputs = null,
     AepMcpTransport? aepTransport = null,
     TimeProvider? timeProvider = null,
-    IRuntimeBoundToolInvoker? boundTools = null) : IToolInvoker
+    IRuntimeBoundToolInvoker? boundTools = null,
+    Lazy<IRuntimeKnowledgeToolAcquisition>? knowledgeAcquisition = null) : IToolInvoker
 {
     public async ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
         (await InvokeDetailedAsync(context, cancellationToken)).Output;
@@ -429,7 +430,13 @@ public sealed class McpToolInvoker(
             return;
         }
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
-        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
+        await ValidateInputsAsync(tool, provider, context, resolved.Value, cancellationToken);
+    }
+
+    private async ValueTask ValidateInputsAsync(ToolResource tool, ToolProviderResource provider, ToolExecutionContext context,
+        JsonElement arguments, CancellationToken cancellationToken)
+    {
+        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, arguments);
         var externalId = tool.Definition.ExternalId ?? tool.Name;
         if (provider.Definition.Mcp?.Internal == true && internalTools is not null
             && builtInTools?.Value.Any(value => value.Definition.Name == externalId) != true)
@@ -484,7 +491,14 @@ public sealed class McpToolInvoker(
         if (context.BoundExposure is not null)
             return new ToolInvocationResult(await BoundTools().InvokeAsync(context, deadline, cancellationToken), null);
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
-        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
+        if (context.KnowledgeDataSource is not null)
+        {
+            if (!context.UsesAuthorityAttemptBudget || knowledgeAcquisition is null)
+                throw new ToolDefinitionInvocationException("knowledge_acquisition_unavailable", "The Knowledge Tool requires governed acquisition dispatch.");
+            await ValidateInputsAsync(tool, provider, context, resolved.Value, cancellationToken);
+            await knowledgeAcquisition.Value.PrepareAsync(context, cancellationToken);
+        }
+        else ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
         if (provider.Definition.Mcp?.Internal == true)
         {
             if (context.TenantId is not { } tenantId || context.WorkspaceId is not { } workspaceId || context.PrincipalId is not { } principalId)

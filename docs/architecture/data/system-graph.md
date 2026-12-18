@@ -2,7 +2,7 @@
 
 SystemGraph is the read-only cross-family metadata projection introduced by
 [#1196](https://github.com/gbaudrit/agentstration/issues/1196).
-[ADR-0318](../../decisions/0318-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+[ADR-0327](../../decisions/0327-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
 records authority, identities, contributors, authorization and consistency.
 Families retain ownership of definitions, publications, grants and lifecycle.
 
@@ -83,7 +83,7 @@ version matching their reviewed contract, using the same metadata selector as in
 and the managed contract policy in [ADR-0298](../../decisions/0298-governed-query-tools-bind-a-reviewed-result-contract.md).
 Their graph relation reports `latest-compatible-at`; newer incompatible publications
 do not replace that dependency. Query bodies and literal
-values are omitted. [ADR-0319](../../decisions/0319-system-graph-impact-uses-authorized-family-evidence.md)
+values are omitted. [ADR-0328](../../decisions/0328-system-graph-impact-uses-authorized-family-evidence.md)
 records these rules.
 
 ## Multiple versions

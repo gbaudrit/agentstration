@@ -10,6 +10,7 @@ using Agentstration.Schemas.Contracts;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.Tools;
 using Microsoft.AspNetCore.DataProtection;
 using Moq;
 
@@ -18,6 +19,25 @@ namespace Agentstration.Infrastructure.Tests;
 [TestClass]
 public sealed class DataSourceNamedQueryTests
 {
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task PublishedQueryToolExplainsWhenNoRetainedAcquisitionIsAvailable()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var acquisition = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        var draft = await fixture.CreateQueryAsync();
+        await fixture.PublishAsync(draft, "1.0.0");
+        fixture.Retire(acquisition);
+
+        var error = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() => fixture.InvokeToolAsync(draft.Value));
+
+        Assert.AreEqual("data_source_document_acquisition_unavailable", error.Code);
+        StringAssert.Contains(error.Message, "No retained acquisition is available for this Query.");
+        fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(),
+            It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Never());
+    }
+
     [TestMethod]
     [TestCategory("Component")]
     public async Task DynamicReferenceFollowsPublicationOrderAndExactReferenceIgnoresDraftEdits()
@@ -271,6 +291,14 @@ public sealed class DataSourceNamedQueryTests
 
         public DataSourceQueryReference Reference(DataSourceQueryResource draft) =>
             new() { Query = new(draft.Name, owner, draft.Namespace), QueryUid = draft.Uid };
+
+        public void Retire(DataSourceAcquisitionResource acquisition) =>
+            store.Add(acquisition with { ContentRetiredAt = DateTimeOffset.UnixEpoch.AddDays(1) });
+
+        public Task<JsonElement?> InvokeToolAsync(DataSourceQueryResource draft) => new DataSourceQueryMcpTool(Queries, context)
+            .ExecuteAsync(new(caller.TenantId, new(caller.WorkspaceId), caller.PrincipalId, "query-call", null,
+                JsonSerializer.SerializeToElement(new { query = Reference(draft) }, JsonSerializerOptions.Web),
+                ToolDefinitionCallerKind.Agent), default);
     }
 
     private static JsonElement Json(string value) => JsonSerializer.Deserialize<JsonElement>(value);

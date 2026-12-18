@@ -432,9 +432,9 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)
 
-318. [ADR-0318 — SystemGraph is an authorized rebuildable semantic projection](0318-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+318. [ADR-0318 — Knowledge Tool calls prepare bound Data Sources](0318-knowledge-tool-calls-prepare-bound-data-sources.md)
 
-319. [ADR-0319 — SystemGraph impact uses authorized family evidence](0319-system-graph-impact-uses-authorized-family-evidence.md)
+319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)
 
 320. [ADR-0320 — Authored systems and replaceable Explorer rendering](0320-authored-systems-and-replaceable-explorer-rendering.md)
 
@@ -449,3 +449,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 325. [ADR-0325 — Tool access summaries preserve authorized provenance](0325-tool-access-summaries-preserve-authorized-provenance.md)
 
 326. [ADR-0326 — System Explorer projects declared external service origins](0326-system-explorer-projects-declared-external-service-origins.md)
+
+327. [ADR-0327 — SystemGraph is an authorized rebuildable semantic projection](0327-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+328. [ADR-0328 — SystemGraph impact uses authorized family evidence](0328-system-graph-impact-uses-authorized-family-evidence.md)

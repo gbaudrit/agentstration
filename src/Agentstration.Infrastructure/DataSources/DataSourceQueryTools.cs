@@ -94,6 +94,11 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
             var followCompatible = input.TryGetProperty("followCompatible", out var follow) && follow.GetBoolean();
             return JsonSerializer.SerializeToElement(await queries.ExecuteAsync(query, request, contract, acquisition, followCompatible, invocation.ContextPreparationId, ct), Json);
         }
+        catch (DataSourceValidationException e) when (e.Code == "data_source_document_acquisition_unavailable")
+        {
+            throw new ToolDefinitionInvocationException(e.Code,
+                "No retained acquisition is available for this Query. Verify that a successful Data Source acquisition is retained in the Query's scope.");
+        }
         catch (DataSourceValidationException e) { throw new ToolDefinitionInvocationException(e.Code, "The published Data Source Query failed."); }
         catch (DataSourceAcquisitionException e) { throw new ToolDefinitionInvocationException(e.Code, "The acquisition is unavailable."); }
         catch (StorageException e) { throw new ToolDefinitionInvocationException(e.Code, "The Query storage operation failed."); }

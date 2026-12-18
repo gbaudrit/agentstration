@@ -327,6 +327,42 @@ public sealed class ExecutionInspectionTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Acquisition Flow")]
+    [DataRow("fr-FR", "Flow d’acquisition")]
+    public void FailedToolAttemptLinksToItsAcquisitionFlow(string culture, string expectedLabel)
+    {
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            using var context = new BunitContext();
+            context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+            var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+            var call = new InspectionToolCall("call-1", "attempt-1", "news_feed_query", "collector", null,
+                "failed", DateTimeOffset.UnixEpoch, null, null, false, null, "knowledge_acquisition_failed")
+            {
+                AcquisitionId = "acquisition-1",
+                AcquisitionFlowRunId = "acquisition-flow-1"
+            };
+            var rendered = context.Render<ExecutionToolDetail>(parameters => parameters
+                .Add(value => value.Call, call)
+                .Add(value => value.Scope, scope)
+                .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+                .Add(value => value.RunId, "run-1"));
+
+            var link = rendered.Find(".tool-attempt-body a");
+            StringAssert.Contains(link.TextContent, expectedLabel);
+            StringAssert.Contains(link.TextContent, "acquisition-1");
+            Assert.AreEqual($"/flow-runs/acquisition-flow-1?scopeRef={Uri.EscapeDataString(scope.Value)}", link.GetAttribute("href"));
+            Assert.AreEqual("knowledge_acquisition_failed", rendered.Find(".tool-attempt-error span").TextContent);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previousCulture;
+        }
+    }
+
+    [TestMethod]
     public void ToolResponsesLoadOnDemandAndTheModalShowsTheFullRetainedCapture()
     {
         using var context = new BunitContext();

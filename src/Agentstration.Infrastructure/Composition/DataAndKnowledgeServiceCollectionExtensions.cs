@@ -57,6 +57,9 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<AgentKnowledgeBindings>();
         services.AddSingleton<AgentPrivateStoreBindings>();
         services.AddSingleton<IRuntimeKnowledgeAdmission, RuntimeKnowledgeAdmission>();
+        services.AddSingleton<Agentstration.Runtime.Abstractions.IRuntimeKnowledgeToolAcquisition, KnowledgeToolAcquisition>();
+        services.AddSingleton(provider => new Lazy<Agentstration.Runtime.Abstractions.IRuntimeKnowledgeToolAcquisition>(
+            provider.GetRequiredService<Agentstration.Runtime.Abstractions.IRuntimeKnowledgeToolAcquisition>));
         services.AddSingleton<Agentstration.Agents.IAgentKnowledgeBindingValidator>(provider => provider.GetRequiredService<AgentKnowledgeBindings>());
         if (enableHostedServices) services.AddHostedService<KnowledgeProjectionWorker>();
         services.AddSingleton<IKnowledgeOutputPublisher, KnowledgeOutputPublisher>();
