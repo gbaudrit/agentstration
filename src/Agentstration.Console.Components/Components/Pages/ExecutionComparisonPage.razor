@@ -146,8 +146,9 @@
                                         @if (editingLabel == option.Reference)
                                         {
                                             <form class="comparison-label-editor" @onsubmit="() => SaveLabel(option.Reference)" @onsubmit:preventDefault>
-                                                <input type="text" autofocus maxlength="@ExecutionComparisonSelection.MaxLabelLength"
-                                                       aria-label="@T("RunLabel")" placeholder="@T("RunLabel")" @bind="labelDraft" @bind:event="oninput" />
+                                                <FormField Label="@T("RunLabel")">
+                                                    <ClearableText @bind-Value="labelDraft" maxlength="@ExecutionComparisonSelection.MaxLabelLength" autofocus="autofocus" />
+                                                </FormField>
                                                 <button type="submit" class="button-primary">@T("SaveLabel")</button>
                                                 <button type="button" class="button-secondary" @onclick="() => editingLabel = null">@T("CancelLabel")</button>
                                             </form>

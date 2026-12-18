@@ -39,10 +39,10 @@ public sealed class ExecutionComparisonSelection
         if (Baseline == reference) Baseline = runs.FirstOrDefault()?.Reference;
     }
 
-    public void SetLabel(ExecutionComparisonReference reference, string value)
+    public void SetLabel(ExecutionComparisonReference reference, string? value)
     {
         var index = runs.FindIndex(run => run.Reference == reference);
-        var label = value.Trim();
+        var label = value?.Trim() ?? "";
         if (index >= 0 && label.Length <= MaxLabelLength)
             runs[index] = runs[index] with { Label = label.Length > 0 ? label : null };
     }

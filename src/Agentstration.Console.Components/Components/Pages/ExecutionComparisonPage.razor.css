@@ -149,7 +149,8 @@
     text-align: start;
 }
 .comparison-label-action:hover { color: var(--text); text-decoration: underline; }
-.comparison-label-editor input { flex: 1 1 8rem; min-width: 0; }
+.comparison-label-editor { align-items: end; }
+.comparison-label-editor ::deep .form-field { flex: 1 1 11rem; min-width: 0; }
 .comparison-label-editor button { min-height: 2rem; padding: .2rem .5rem; }
 .comparison-tool-toggle {
     display: inline-flex;

@@ -35,7 +35,7 @@ public partial class ExecutionComparisonPage
     private string pickerKind = "AgentRun";
     private string pickId = "";
     private ExecutionComparisonReference? editingLabel;
-    private string labelDraft = "";
+    private string? labelDraft;
     private UsageView view = UsageView.Inclusive;
     private IReadOnlyList<ComparisonRunOption> candidates = [];
 
