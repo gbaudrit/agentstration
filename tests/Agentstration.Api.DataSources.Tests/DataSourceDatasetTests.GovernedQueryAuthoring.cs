@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Asc.Abstractions;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
@@ -26,7 +27,10 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp()
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails)
     {
         var catalog = Directory.CreateTempSubdirectory("agentstration-knowledge-query-bootstrap-");
         try
@@ -86,25 +90,35 @@ public sealed partial class DataSourceDatasetTests
                       version: 1.0.0
                       operations: [{ unit: feed, name: query }]
                 """);
+            var model = new QueryOfferProbeModel(retained);
             await using var factory = Factory().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName);
-                builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver, QueryOfferProbeModel>()));
+                builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
+                if (retained) builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+                builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model)));
             });
             await using var worker = await AwpTestWorker.StartAsync(factory);
             var services = factory.Services;
             var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: false,
+                operationResult: retained ? StructuredStorageFixture.Json("""{"title":"Fresh news"}""") : null,
                 operationOutputSchema: StructuredStorageFixture.Json("""
-                    {"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}
+                    {"type":"object","properties":{"title":{"type":"string"}}}
                     """));
             var desired = Source("bootstrap-query-source", fixture, Empty);
-            DataSourceResource source;
-            using (services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context))
-                source = (await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
-                {
-                    Definition = desired.Definition with
-                    { Dataset = desired.Definition.Dataset! with { Storage = null, Lifecycle = new() { AllowDirect = true } } }
-                }, default)).Value;
+            using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+            using var storageClient = factory.CreateClient();
+            SelectConsoleContext(storageClient, Owner);
+            await using var storage = retained ? await StructuredStorageFixture.StartAsync(services, storageClient, Owner, false,
+                legacyCollections: false) : null;
+            var design = storage is null ? null : await storage.AdoptAsync(services, Owner, "knowledge-query-store",
+                StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"title":{"type":"string"}}}""")),
+                ["title"]);
+            var source = (await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
+            {
+                Definition = desired.Definition with
+                { Dataset = desired.Definition.Dataset! with { Storage = null, Structured = design, Lifecycle = new() { AllowDirect = !retained } } }
+            }, default)).Value;
 
             var bootstrap = services.GetRequiredService<IBootstrapProfileApiService>();
             var selection = new BootstrapProfileSelection(["query-knowledge"]);
@@ -122,12 +136,42 @@ public sealed partial class DataSourceDatasetTests
             var reapplied = await bootstrap.ApplyAsync(selection, replay.Digest, actor, default);
             Assert.AreEqual(BootstrapApplicationStatus.Succeeded, reapplied.Definition.Status, reapplied.Definition.Error);
 
-            using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
             var agent = await services.GetRequiredService<IResourceStore>().GetExactAsync<AgentResource>(
                 new(Owner, ResourceNamespace.Default, AgentResourceKinds.Agent, "query-knowledge-agent"), default);
             Assert.IsNotNull(agent);
+            var acquisitionService = services.GetRequiredService<DataSourceAcquisitionService>();
+            Assert.HasCount(0, await acquisitionService.ListAsync(source.Namespace, source.Name, Owner, default));
+            if (acquisitionFails)
+                storage!.Bindings.Failure = new("sample.rejected", "The fixture rejected the acquisition.")
+                { ProviderFailure = AscProviderFailureKind.Rejected };
             var run = await RunKnowledgeAgentAsync(factory, agent.Value, "Read the feed", Owner);
             Assert.AreEqual(ResourceScopeRef.Workspace(fixture.Context.WorkspaceId), run.ExecutionScopeRef);
+            if (retained)
+            {
+                var acquired = (await acquisitionService.ListAsync(source.Namespace, source.Name, Owner, default)).Single();
+                var call = run.Status.ToolCalls.Single(item => item.Name == "news_feed_query");
+                var callId = RuntimeToolCallIdentity.FromModelCallId("read-feed");
+                Assert.AreEqual(callId.ToString(), call.Id);
+                Assert.AreEqual(acquired.Name, call.AcquisitionId);
+                Assert.AreEqual(acquired.FlowRunId, call.AcquisitionFlowRunId);
+                Assert.AreEqual(acquisitionFails ? DataSourceAcquisitionState.Failed : DataSourceAcquisitionState.Succeeded,
+                    acquired.State, $"{acquired.ErrorCode}: {acquired.ErrorMessage}");
+                Assert.AreEqual(acquisitionFails ? RuntimeRunState.Failed : RuntimeRunState.Succeeded, call.State);
+                Assert.IsNotNull(model.Result);
+                StringAssert.Contains(model.Result, acquisitionFails ? "knowledge_acquisition_failed" : "Fresh news");
+                var events = await services.GetRequiredService<IRuntimeRunStore>().ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, default);
+                var requested = events.Single(entry => entry.ModelCall?.RequestedToolCallIds.Contains(callId) == true);
+                var acquisition = events.Single(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted);
+                var received = events.Single(entry => entry.ModelCall?.ReceivedToolCallIds.Contains(callId) == true);
+                Assert.IsTrue(requested.Sequence < acquisition.Sequence && acquisition.Sequence < received.Sequence);
+                Assert.AreEqual(acquired.FlowRunId, acquisition.ToolCall?.AcquisitionFlowRunId);
+                if (!acquisitionFails)
+                {
+                    _ = await RunKnowledgeAgentAsync(factory, agent.Value, "Read the feed again", Owner);
+                    Assert.HasCount(1, await acquisitionService.ListAsync(source.Namespace, source.Name, Owner, default));
+                }
+                return;
+            }
             Assert.AreEqual("news_feed_query", run.Status.Response);
 
             var query = await services.GetRequiredService<DataSourceQueryService>()
@@ -142,16 +186,30 @@ public sealed partial class DataSourceDatasetTests
         finally { catalog.Delete(recursive: true); }
     }
 
-    private sealed class QueryOfferProbeModel : IChatClientResolver, IChatClient
+    private sealed class QueryOfferProbeModel(bool invokeTool) : IChatClientResolver, IChatClient
     {
+        public string? Result { get; private set; }
+
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<IChatClient>(this);
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                string.Join(", ", (options?.Tools ?? []).OfType<AIFunctionDeclaration>().Select(tool => tool.Name))))
-            { FinishReason = ChatFinishReason.Stop });
+            CancellationToken cancellationToken = default)
+        {
+            var tools = (options?.Tools ?? []).OfType<AIFunctionDeclaration>().ToArray();
+            if (!invokeTool)
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, string.Join(", ", tools.Select(tool => tool.Name))))
+                { FinishReason = ChatFinishReason.Stop });
+            if (messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().LastOrDefault() is { } result)
+            {
+                Result = JsonSerializer.Serialize(result.Result);
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received the Knowledge Tool result"))
+                { FinishReason = ChatFinishReason.Stop });
+            }
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [new FunctionCallContent("read-feed", tools.Single(tool => tool.Name == "news_feed_query").Name, new Dictionary<string, object?>())]))
+            { FinishReason = ChatFinishReason.ToolCalls });
+        }
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)

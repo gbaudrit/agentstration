@@ -431,3 +431,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 316. [ADR-0316 — Namespace and Storage revision in Store resolution](0316-namespace-and-storage-revision-in-store-resolution.md)
 
 317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)
+
+318. [ADR-0318 — Knowledge Tool calls prepare bound Data Sources](0318-knowledge-tool-calls-prepare-bound-data-sources.md)

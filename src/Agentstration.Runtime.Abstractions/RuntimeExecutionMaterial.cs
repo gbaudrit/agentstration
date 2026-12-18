@@ -34,6 +34,7 @@ public sealed record RuntimeExecutionToolMaterial(
     public long? ProviderGeneration { get; init; }
     public RuntimeToolExecutionPolicy? Execution { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public string? CanonicalToolId { get; init; }
 }
 

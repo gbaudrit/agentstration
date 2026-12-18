@@ -157,6 +157,11 @@ public sealed class DataSourceAcquisitionService(
             key, key, null, null, null, source, ct);
     }
 
+    public Task<StoredResource<DataSourceAcquisitionResource>> StartKnowledgeToolAcquisitionAsync(
+        DataSourceResource source, string idempotencyKey, string correlationId, CancellationToken ct) =>
+        StartCoreAsync(source.Namespace, source.Name, source.ScopeRef, JsonSerializer.SerializeToElement(new { }),
+            correlationId, idempotencyKey, null, null, null, source, ct);
+
     public async Task<StoredResource<DataSourceAcquisitionResource>> StartFromSuccessfulAcquisitionAsync(
         ResourceNamespace templateNamespace,
         string templateId,
@@ -197,7 +202,7 @@ public sealed class DataSourceAcquisitionService(
             ?? throw Error("data_source_scope_required", "The Data Source has no ownership scope.");
         execution.EnsureVisible(sourceOwnerScope);
         if (expectedSource is not null && (source.Value.Uid != expectedSource.Uid || source.Value.Generation != expectedSource.Generation))
-            throw Error("data_source_acquisition_source_changed", "The source selected for context preparation changed.");
+            throw Error("data_source_acquisition_source_changed", "The selected source revision changed before acquisition.");
         if (template is not null && source.Value.Uid != template.DataSourceUid)
             throw Error("data_source_acquisition_template_source_changed", "The original Data Source was replaced.");
         var gate = startGates.GetOrAdd((context.WorkspaceId, source.Value.Uid), _ => new SemaphoreSlim(1, 1));

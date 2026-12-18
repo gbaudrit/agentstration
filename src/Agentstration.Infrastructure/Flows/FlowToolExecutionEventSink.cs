@@ -56,6 +56,7 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
     {
         ToolExecutionStarted => FlowRunEventType.ToolCallStarted,
         ToolExecutionGovernanceEvaluated => FlowRunEventType.ToolCallGovernanceEvaluated,
+        ToolExecutionAcquisitionStarted => FlowRunEventType.ToolCallAcquisitionStarted,
         ToolExecutionCompleted => FlowRunEventType.ToolCallCompleted,
         ToolExecutionFailed => FlowRunEventType.ToolCallFailed,
         _ => throw new ArgumentOutOfRangeException(nameof(executionEvent))
@@ -85,10 +86,13 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
             Governance = executionEvent is ToolExecutionGovernanceEvaluated governance
                 ? governance.Evaluations
                 : null,
+            AcquisitionId = (executionEvent as ToolExecutionAcquisitionStarted)?.AcquisitionId,
+            AcquisitionFlowRunId = (executionEvent as ToolExecutionAcquisitionStarted)?.FlowRunId,
             Outcome = executionEvent switch
             {
                 ToolExecutionStarted => "running",
                 ToolExecutionGovernanceEvaluated => "governed",
+                ToolExecutionAcquisitionStarted => "running",
                 ToolExecutionCompleted => "succeeded",
                 ToolExecutionFailed failed when failed.Cancelled => "cancelled",
                 ToolExecutionFailed failed when failed.FailureKind == ToolExecutionFailureKind.Denied => "denied",
