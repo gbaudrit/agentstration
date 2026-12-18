@@ -53,6 +53,8 @@ public partial class ExtensionDetails
     private bool CanEditRegistration => RegistrationName is not null && CanAdminister && registration is { Value.ScopeRef: not null }
         && registration.Value.Definition.Source == ExtensionRegistrationSource.Manual && !registration.Value.Governance.IsManaged
         && ResourceOwnershipContext.CanManage(registration.Value.ScopeRef, Services);
+    private bool CanChangeToolActivation(ToolResource tool) => CanAdminister && tool.SupportsActivation
+        && tool.ScopeRef is { } owner && ResourceOwnershipContext.CanManage(owner, Services);
     private bool CanDeleteRegistration => CanEditRegistration && contextState?.HasPermission(AuthorizationPermissions.ResourcesDelete) == true;
     private string ContextKey => $"{ResourceOwnershipContext.TryGetCurrent(Services)}|{contextState?.Current?.UserId}|{contextState?.Current?.SelectedScopeRef}";
     private string? ToolPreviewContextKey => contextState?.Current is { } current ? $"{RegistrationName}|{ResourceNamespaceValue}|{ScopeRefValue}|{current.UserId}|{current.SelectedScopeRef}|{current.WorkspaceId}" : null;
@@ -313,6 +315,29 @@ public partial class ExtensionDetails
             form.Enabled = saved.Value.Definition.Enabled;
             baseline = JsonSerializer.Serialize(ExtensionRegistrationEditorModel.From(saved.Value, item)); newerBundle = null;
             saving = false; await LoadAsync(true);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) { if (Current(revision, key)) commandError = exception.Message; }
+        finally { if (Current(revision, key)) saving = false; }
+    }
+    private async Task SetToolEnabledAsync(ToolResource tool, bool enabled)
+    {
+        if (Busy || !CanChangeToolActivation(tool) || tool.ScopeRef is not { } owner
+            || Services.GetService<IToolsClient>() is not { } client) return;
+
+        var revision = loadVersion;
+        var key = RouteKey;
+        saving = true;
+        commandError = null;
+        try
+        {
+            var saved = await client.SetEnabledAsync(owner, tool.Namespace, tool.Name, enabled, tool.ETag, cancellation.Token);
+            if (!Current(revision, key)) return;
+            if (!SameIdentity(tool, saved.Value)) throw new IdentityMismatchException(T("IdentityMismatch"));
+
+            extensionTools = extensionTools.Select(row => row == tool ? saved.Value : row).ToArray();
+            if (newerBundle is { } newer)
+                newerBundle = newer with { Tools = newer.Tools.Select(row => SameIdentity(tool, row) ? saved.Value : row).ToArray() };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (Current(revision, key)) commandError = exception.Message; }
