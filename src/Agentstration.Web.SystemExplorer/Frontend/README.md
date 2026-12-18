@@ -39,6 +39,12 @@ left-to-right layout. Host theme updates need no relayout; localized viewport
 controls use native XYFlow. These decorations never change semantic identities or
 invent container/deployment boundaries.
 
+The resource overview uses smaller cards, local icons and orthogonal, solid
+connectors. It emphasizes relationships incident on the focused resource and
+shows other captions on the diagram during interaction. The Console link list
+continues to expose every caption. Layout and selection still use Graphviz and
+LikeC4, and the detailed dependency renderer keeps its original presentation.
+
 Explicit `externalService` evidence uses a neutral native browser shape with a
 local cloud icon and dashed border. The declaring managed resource remains a
 separate rectangle. The renderer consumes the already-sanitized origin; it never

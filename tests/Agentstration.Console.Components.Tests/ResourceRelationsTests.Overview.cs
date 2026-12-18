@@ -28,9 +28,11 @@ public sealed partial class ResourceRelationsTests
             .Add(component => component.Context, ResourceScopeRef.Instance)
             .Add(component => component.Namespace, ResourceNamespace.Default)
             .Add(component => component.Root, agent.Id)
+            .Add(component => component.RootDisplayName, "Veille Nantes")
             .Add(component => component.RelationsHref, "/agents/nantes#relations"));
         page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("[data-testid=resource-relationship-map]").GetAttribute("aria-busy")));
         var diagram = page.FindComponent<SystemGraphDiagram>().Instance;
+        Assert.AreEqual("Veille Nantes", diagram.Page.Nodes.Single(node => node.Id == agent.Id).DisplayName);
         var link = diagram.Page.Relations.Single();
         Assert.AreEqual("Exploite via 1 outil", diagram.RelationshipLabels[link.Kind]);
         Assert.AreEqual("/agents/nantes#relations", page.Find("a").GetAttribute("href"));

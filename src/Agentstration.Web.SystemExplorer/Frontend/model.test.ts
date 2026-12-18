@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildModel,rendererId,GraphPage} from './model';
+import {buildModel,rendererId,GraphPage,OverviewGraphvizAdapter} from './model';
 import {layoutLikeC4Model,GraphvizWasmAdapter} from '@likec4/layouts';
 import {resourceIcon} from './resource-icons';
 import {resourceIcons} from './resource-icons.generated';
@@ -70,4 +70,35 @@ test('external declarations use distinct native browser shapes and dashed border
  assert.equal(JSON.stringify(input),before);
  const graphviz=new GraphvizWasmAdapter();
  try{const layout=await layoutLikeC4Model(result.model,{graphviz});assert.equal(layout.view('topology').$view.edges.length,1);}finally{graphviz.dispose();}
+});
+
+
+test('overview routes solid right-angle connectors and retains their selection IDs', async () => {
+  const edges = [
+    ['agent', 'knowledge'], ['knowledge', 'source-a'], ['knowledge', 'source-b'],
+    ['source-a', 'storage'], ['source-b', 'storage'], ['knowledge', 'storage']
+  ];
+  const input: GraphPage = {
+    nodes: ['agent', 'knowledge', 'source-a', 'source-b', 'storage'].map(id => node(id, id)),
+    relations: edges.map(([source, target], index) => ({ source, target, kind: `summary:${index}` }))
+  };
+  const labels = Object.fromEntries(input.relations.map(edge => [edge.kind, 'Données partagées']));
+  const { model, links } = buildModel(input, labels, {}, { mode: 'overview', root: 'agent' });
+  const graphviz = new OverviewGraphvizAdapter();
+  try {
+    const view = (await layoutLikeC4Model(model, { graphviz })).view('topology').$view;
+    assert.equal(view.edges.length, input.relations.length);
+    assert.ok(view.edges.some(edge => new Set(edge.points.map(point => point[0])).size > 1
+      && new Set(edge.points.map(point => point[1])).size > 1));
+    for (const edge of view.edges) {
+      assert.equal(edge.line, 'solid');
+      assert.ok(edge.points.slice(1).every(([x, y], i) => edge.points[i]![0] === x || edge.points[i]![1] === y));
+      assert.ok(edge.relations.some(id => links.has(id)));
+      assert.ok(edge.labelBBox);
+    }
+    const detail = buildModel(input, labels, {}, { mode: 'resource', root: 'agent' });
+    assert.ok(detail.model.view('topology').$view.edges.every(edge => edge.line !== 'solid'));
+  } finally {
+    graphviz.dispose();
+  }
 });

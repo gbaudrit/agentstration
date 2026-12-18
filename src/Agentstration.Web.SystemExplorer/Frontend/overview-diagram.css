@@ -1,0 +1,106 @@
+.likec4-shadow-root {
+  --overview-card: var(--color-surface, #fff);
+  --overview-surface: var(--color-surface-muted, #f8fafd);
+  --overview-border: var(--color-border, #dce4ef);
+  --overview-text: var(--color-text-primary, #111827);
+  --overview-muted: var(--color-text-secondary, #536580);
+  --overview-primary: var(--color-action-primary, #2563eb);
+  --overview-feed: #3d746b;
+  --overview-flow: #5a60ab;
+  --overview-knowledge: #7956a3;
+  --overview-store: #496785;
+  --overview-link: #8092aa;
+}
+
+[data-mantine-color-scheme="dark"] {
+  --overview-feed: #79b9ad;
+  --overview-flow: #a4a8f2;
+  --overview-knowledge: #c6adef;
+  --overview-store: #92beeb;
+  --overview-link: #748aa9;
+}
+
+.react-flow {
+  background: radial-gradient(ellipse at 42% 42%, var(--overview-card), var(--overview-surface)) !important;
+}
+
+.overview-node {
+  --overview-accent: var(--overview-muted);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 2px solid var(--overview-border);
+  border-radius: 17px;
+  background: var(--overview-card);
+  color: var(--overview-text);
+  box-shadow: 0 4px 12px rgb(23 39 61 / 9%);
+  font-family: var(--font-family-sans, system-ui, sans-serif);
+}
+
+.overview-node[data-likec4-color="sky"] {
+  --overview-accent: var(--overview-primary);
+  border-color: color-mix(in srgb, var(--overview-primary) 52%, var(--overview-border));
+  background: color-mix(in srgb, var(--overview-primary) 6%, var(--overview-card));
+}
+
+.overview-node[data-likec4-color="green"] { --overview-accent: var(--overview-feed); }
+.overview-node[data-likec4-color="indigo"] { --overview-accent: var(--overview-flow); }
+.overview-node[data-likec4-color="secondary"] { --overview-accent: var(--overview-knowledge); }
+.overview-node[data-likec4-color="blue"] { --overview-accent: var(--overview-store); }
+.overview-node[data-likec4-hovered="true"], .react-flow__node.selected .overview-node { border-color: var(--overview-accent); }
+
+.overview-node-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--overview-accent) 11%, var(--overview-card));
+}
+
+.overview-node-icon > span {
+  width: 23px;
+  height: 23px;
+  background-color: var(--overview-accent);
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+}
+
+.overview-node-copy { min-width: 0; }
+
+.overview-node-title, .overview-node-type {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.overview-node-title { -webkit-line-clamp: 2; font-size: 21px; font-weight: 700; line-height: 1.14; }
+.overview-node-type { -webkit-line-clamp: 1; margin-block-end: 4px; color: var(--overview-muted); font-size: 14px; font-weight: 600; }
+
+.react-flow__edge .react-flow__edge-path[marker-end] { stroke: var(--overview-link); stroke-width: 3px; }
+.react-flow__edge [data-likec4-color="blue"] .react-flow__edge-path[marker-end],
+.react-flow__edge:hover .react-flow__edge-path[marker-end],
+.react-flow__edge.selected .react-flow__edge-path[marker-end] { stroke: var(--overview-primary); }
+
+.likec4-edge-label-container .likec4-edge-label {
+  border: 1px solid var(--overview-border);
+  border-radius: 20px;
+  background: var(--overview-card);
+  color: var(--overview-text);
+  box-shadow: 0 1px 5px rgb(23 39 61 / 10%);
+  font: 600 15px var(--font-family-sans, system-ui, sans-serif);
+}
+
+.likec4-edge-label-container:not([data-likec4-color="blue"]):not([data-likec4-hovered="true"]):not([data-likec4-selected="true"]):not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.likec4-edge-label-container:not([data-likec4-color="blue"]):not([data-likec4-hovered="true"]):not([data-likec4-selected="true"]):not(:focus-within) .likec4-edge-label {
+  pointer-events: none;
+}

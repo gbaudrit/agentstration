@@ -147,7 +147,7 @@
 .is-fullscreen .relationship-map-graph { height: clamp(14rem, 34dvh, 22rem); }
 
 @container (min-width: 49rem) {
-    .relationship-map-body.has-links { grid-template-columns: minmax(12rem, 22%) minmax(0, 1fr); }
+    .relationship-map-body.has-links { grid-template-columns: clamp(12rem, 20%, 17rem) minmax(0, 1fr); }
     .relationship-map-body.has-detail:not(.has-links) { grid-template-columns: minmax(0, 1fr) minmax(16rem, 29%); }
     .relationship-map-graph { grid-row: auto; }
     .relationship-map-detail { border-block-start: 0; border-inline-start: 1px solid var(--map-border); }

@@ -131,6 +131,7 @@
     [Parameter, EditorRequired] public ResourceScopeRef Context { get; set; }
     [Parameter, EditorRequired] public ResourceNamespace Namespace { get; set; }
     [Parameter, EditorRequired] public string Root { get; set; } = string.Empty;
+    [Parameter] public string? RootDisplayName { get; set; }
     [Parameter, EditorRequired] public string RelationsHref { get; set; } = string.Empty;
 
     private readonly string headingId = $"relationship-map-{Guid.NewGuid():N}";
@@ -306,12 +307,13 @@
     }
     private string GraphName(SystemGraphNode node) => node.Evidence?.Publication is { } version && node.DisplayName?.EndsWith(" · " + version, StringComparison.Ordinal) != true
         ? $"{Name(node)} · {version}" : Name(node);
-    private string Name(SystemGraphNode node) => node.DisplayName ?? displayNames.GetValueOrDefault(node.Identity) ?? node.Identity.Name;
+    private string Name(SystemGraphNode node) => node.Id == Root && !string.IsNullOrWhiteSpace(RootDisplayName)
+        ? RootDisplayName : node.DisplayName ?? displayNames.GetValueOrDefault(node.Identity) ?? node.Identity.Name;
     private string Name(string id) => observedNodes.TryGetValue(id, out var node) ? GraphName(node) : id;
     private string Type(string id) => observedNodes.TryGetValue(id, out var node) ? Kind(node.DisplayKind) : string.Empty;
     private string Kind(string kind)
     {
-        var value = Localizer["RelationsKind." + kind];
+        var value = Localizer["RelationsKind." + (kind == "KnowledgeVersion" ? "Knowledge" : kind)];
         return value.ResourceNotFound ? kind : value.Value;
     }
     private string T(string key) => Localizer[key];
