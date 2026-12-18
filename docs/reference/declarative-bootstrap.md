@@ -496,7 +496,7 @@ variables use double underscores in place of colons):
     "Aep": {
       "EnrollmentMode": "SharedKeyFile",
       "Enrollment": { "AutoEnrollmentLevel": "/instance" },
-      "Discovery": { "Timeout": "00:00:15", "RetryCount": 1 },
+      "Discovery": { "Timeout": "00:05:00", "RetryCount": 2 },
       "Transport": {
         "AllowedHttpHosts": ["localhost"],
         "AllowedPrivateNetworkHosts": ["localhost"]

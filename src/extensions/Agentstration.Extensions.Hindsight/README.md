@@ -16,8 +16,8 @@ Initial bootstrap enrolls the extension and creates the `hindsight-development` 
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `Agentstration:Aep:Discovery:Timeout` | `00:00:15` | Timeout for each AEP descriptor request. |
-| `Agentstration:Aep:Discovery:RetryCount` | `1` | Additional attempts after an HTTP timeout. Set `0` for a single attempt. |
+| `Agentstration:Aep:Discovery:Timeout` | `00:05:00` | Timeout for each AEP descriptor request. |
+| `Agentstration:Aep:Discovery:RetryCount` | `2` | Additional attempts after an HTTP timeout. Set `0` for a single attempt. |
 
 If `aep_discovery_timeout` persists, check the Hindsight extension and restart AppHost on the same slot to reuse completed Bootstrap resources.
 
