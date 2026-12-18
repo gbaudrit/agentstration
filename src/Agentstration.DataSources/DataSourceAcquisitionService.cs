@@ -152,10 +152,12 @@ public sealed class DataSourceAcquisitionService(
     internal Task<StoredResource<DataSourceAcquisitionResource>> StartContextAcquisitionAsync(
         DataSourceResource source, Guid preparationId, CancellationToken ct)
     {
-        var key = $"context-{preparationId:N}";
+        var key = ContextAcquisitionKey(preparationId);
         return StartCoreAsync(source.Namespace, source.Name, source.ScopeRef, JsonSerializer.SerializeToElement(new { }),
             key, key, null, null, null, source, ct);
     }
+
+    internal static string ContextAcquisitionKey(Guid preparationId) => $"context-{preparationId:N}";
 
     public Task<StoredResource<DataSourceAcquisitionResource>> StartKnowledgeToolAcquisitionAsync(
         DataSourceResource source, string idempotencyKey, string correlationId, CancellationToken ct) =>

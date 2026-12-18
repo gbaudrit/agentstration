@@ -1,0 +1,253 @@
+using Agentstration.Flows;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Resources;
+
+namespace Agentstration.Infrastructure.Runtime;
+
+public enum ExecutionDependencyKind { ChildFlow, ToolFlow, KnowledgePreparation }
+
+public sealed record ExecutionUsageDependency(ExecutionRunReference Parent, ExecutionRunReference Child, ExecutionDependencyKind Kind);
+
+public sealed record ExecutionPriorPreparation(ExecutionRunReference Run, ExecutionCausalEvidenceKind Kind, ExecutionTokenMetrics ObservedDirectTokens);
+
+public sealed record ExecutionPreparationMetrics(ExecutionTokenMetrics AttributedTokens, ExecutionMetricCoverage EvidenceCoverage,
+    bool ObservedReusedPublication, bool ObservedSharedPreparation, bool HasUnknownAttribution,
+    IReadOnlyList<ExecutionPriorPreparation> PriorObservations);
+
+public sealed record ExecutionInclusiveMetrics(ExecutionDirectMetrics Direct, ExecutionTokenMetrics Inclusive,
+    ExecutionMetricsState State, ExecutionPreparationMetrics Preparation, IReadOnlyList<ExecutionUsageDependency> Dependencies,
+    bool HasIncompleteEvidence, bool HasUnknownToolConsumption);
+
+internal sealed record ExecutionUsageNode(ExecutionDirectMetrics Direct, ExactExecutionScope? Scope, FlowRun? Flow,
+    IReadOnlyList<ExecutionCausalEvidence> Facts, bool HasLegacyPreparation, bool HasUnclassifiedTools)
+{
+    public IReadOnlyList<DeferredToolRunCandidate> DeferredToolRuns { get; init; } = [];
+}
+
+internal sealed record DeferredToolRunCandidate(string RunId, Guid AssignmentId, Guid CallId);
+
+internal static class ExecutionUsageRollup
+{
+    private const int MaxDepth = 8;
+    private const int MaxDependencyReads = 64;
+    private const int MaxEdges = 256;
+
+    public static async Task<ExecutionInclusiveMetrics> ReadAsync(ExecutionUsageNode root,
+        Func<ExecutionRunReference, CancellationToken, Task<ExecutionUsageNode?>> load, CancellationToken token)
+    {
+        var rootRef = root.Direct.Reference;
+        var loaded = new Dictionary<ExecutionRunReference, ExecutionUsageNode?> { [rootRef] = root };
+        var included = new Dictionary<ExecutionRunReference, ExecutionUsageNode> { [rootRef] = root };
+        var pending = new Queue<(ExecutionUsageNode Node, int Depth)>();
+        var edges = new HashSet<ExecutionUsageDependency>();
+        pending.Enqueue((root, 0));
+        var incomplete = false;
+        var remainingEdges = MaxEdges;
+        while (pending.TryDequeue(out var current))
+        {
+            token.ThrowIfCancellationRequested();
+            incomplete |= !current.Node.Direct.JournalFullyRead;
+            foreach (var candidate in Candidates(current.Node).Distinct())
+            {
+                if (remainingEdges-- <= 0)
+                {
+                    incomplete = true;
+                    break;
+                }
+                var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, rootRef.Scope, candidate.RunId);
+                if (current.Depth >= MaxDepth && !included.ContainsKey(reference))
+                {
+                    incomplete = true;
+                    continue;
+                }
+                if (!loaded.TryGetValue(reference, out var child))
+                {
+                    if (loaded.Count > MaxDependencyReads)
+                    {
+                        incomplete = true;
+                        continue;
+                    }
+                    child = await LoadAsync(reference, load, token);
+                    loaded.Add(reference, child);
+                }
+                if (child?.Flow is not { } flow || child.Scope is null || child.Scope != current.Node.Scope
+                    || child.Direct.LogicalScope != current.Node.Direct.LogicalScope || !Matches(current.Node, candidate, flow))
+                {
+                    incomplete |= candidate.DeferredTool is null || child is not null;
+                    continue;
+                }
+
+                edges.Add(new(current.Node.Direct.Reference, reference, candidate.Kind));
+                if (included.TryAdd(reference, child)) pending.Enqueue((child, current.Depth + 1));
+            }
+        }
+
+        var outgoing = edges.ToLookup(edge => edge.Parent);
+        incomplete |= HasCycle(rootRef, outgoing, [], []);
+        var preparationRefs = PreparationDescendants(edges, outgoing, rootRef);
+        var nodes = included.Values.ToArray();
+        var facts = nodes.SelectMany(node => node.Facts).ToArray();
+        var unknownPreparation = nodes.Any(node => node.HasLegacyPreparation)
+            || facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.UnknownPreparation
+                || fact.Kind == ExecutionCausalEvidenceKind.AttributedPreparation && string.IsNullOrWhiteSpace(fact.FlowRunId));
+        var collecting = nodes.Any(node => node.Direct.State == ExecutionMetricsState.Collecting);
+        var partial = incomplete || unknownPreparation || collecting;
+        var prep = Sum(preparationRefs.Select(key => included[key].Direct).ToArray(), partial, zeroWhenEmpty: true);
+        var (prior, missingPrior) = await PriorPreparationAsync(nodes, loaded, load, token);
+        return new(root.Direct, Sum(nodes.Select(node => node.Direct).ToArray(), partial, zeroWhenEmpty: false),
+            collecting ? ExecutionMetricsState.Collecting : ExecutionMetricsState.Final,
+            new(prep, partial || missingPrior ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Complete,
+                facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.ReusedPreparation),
+                facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.SharedPreparation), unknownPreparation || incomplete, prior),
+            edges.ToArray(), partial, nodes.Any(node => node.HasUnclassifiedTools));
+    }
+
+    private static async Task<(IReadOnlyList<ExecutionPriorPreparation> Observations, bool Incomplete)> PriorPreparationAsync(
+        IReadOnlyList<ExecutionUsageNode> nodes, Dictionary<ExecutionRunReference, ExecutionUsageNode?> loaded,
+        Func<ExecutionRunReference, CancellationToken, Task<ExecutionUsageNode?>> load, CancellationToken token)
+    {
+        var result = new Dictionary<(ExecutionRunReference, ExecutionCausalEvidenceKind), ExecutionPriorPreparation>();
+        var incomplete = false;
+        foreach (var node in nodes)
+            foreach (var fact in node.Facts.Where(fact => fact.Kind is ExecutionCausalEvidenceKind.SharedPreparation or ExecutionCausalEvidenceKind.ReusedPreparation))
+            {
+                token.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(fact.FlowRunId)) continue;
+                var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, node.Direct.Reference.Scope, fact.FlowRunId);
+                if (!loaded.TryGetValue(reference, out var publication))
+                {
+                    if (loaded.Count > MaxDependencyReads) return (result.Values.ToArray(), true);
+                    publication = await LoadAsync(reference, load, token);
+                    loaded.Add(reference, publication);
+                }
+                if (publication?.Scope is null || publication.Scope != node.Scope || publication.Direct.LogicalScope != node.Direct.LogicalScope)
+                {
+                    incomplete = true;
+                    continue;
+                }
+                result.TryAdd((reference, fact.Kind), new(reference, fact.Kind, publication.Direct.Tokens));
+            }
+        return (result.Values.ToArray(), incomplete);
+    }
+
+    private static async Task<ExecutionUsageNode?> LoadAsync(ExecutionRunReference reference,
+        Func<ExecutionRunReference, CancellationToken, Task<ExecutionUsageNode?>> load, CancellationToken token)
+    {
+        try { return await load(reference, token); }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or FlowValidationException or FlowRunNotFoundException)
+        { return null; }
+    }
+
+    private sealed record Candidate(string RunId, ExecutionDependencyKind Kind, string? Step = null, ToolInvocationOwner? Owner = null,
+        DeferredToolRunCandidate? DeferredTool = null);
+
+    private static IEnumerable<Candidate> Candidates(ExecutionUsageNode node)
+    {
+        if (node.Flow is { } flow)
+            foreach (var step in flow.Steps)
+                foreach (var child in FlowRunRelationships.AttachedChildren(step))
+                    yield return new(child, ExecutionDependencyKind.ChildFlow, step.StepName);
+
+        foreach (var fact in node.Facts)
+        {
+            if (string.IsNullOrWhiteSpace(fact.FlowRunId)) continue;
+            if (fact.Kind == ExecutionCausalEvidenceKind.ToolFlow)
+                yield return new(fact.FlowRunId, ExecutionDependencyKind.ToolFlow, Owner: fact.InvocationOwner);
+            if (fact.Kind == ExecutionCausalEvidenceKind.AttributedPreparation)
+                yield return new(fact.FlowRunId, ExecutionDependencyKind.KnowledgePreparation);
+        }
+        foreach (var work in node.DeferredToolRuns)
+            yield return new(work.RunId, ExecutionDependencyKind.ToolFlow, DeferredTool: work);
+    }
+
+    private static bool Matches(ExecutionUsageNode parent, Candidate relation, FlowRun child) => relation.Kind switch
+    {
+        ExecutionDependencyKind.ChildFlow => FlowRunRelationships.IsAttachedChild(parent.Flow!, relation.Step!, child),
+        ExecutionDependencyKind.ToolFlow when relation.DeferredTool is { } work => child.ToolInvocationOwner is { } owner
+            && owner.AssignmentScope == parent.Direct.Reference.Scope && owner.AssignmentId == work.AssignmentId && owner.ToolCallId == work.CallId,
+        ExecutionDependencyKind.ToolFlow => child.ToolInvocationOwner == relation.Owner
+            && (relation.Owner is null || relation.Owner.AssignmentScope == parent.Direct.Reference.Scope),
+        _ => true
+    };
+
+    private static bool HasCycle(ExecutionRunReference node, ILookup<ExecutionRunReference, ExecutionUsageDependency> outgoing,
+        HashSet<ExecutionRunReference> finished, HashSet<ExecutionRunReference> path)
+    {
+        if (finished.Contains(node)) return false;
+        if (!path.Add(node)) return true;
+        if (outgoing[node].Any(edge => HasCycle(edge.Child, outgoing, finished, path))) return true;
+        path.Remove(node);
+        finished.Add(node);
+        return false;
+    }
+
+    private static HashSet<ExecutionRunReference> PreparationDescendants(IEnumerable<ExecutionUsageDependency> edges,
+        ILookup<ExecutionRunReference, ExecutionUsageDependency> outgoing, ExecutionRunReference root)
+    {
+        var seen = new HashSet<ExecutionRunReference> { root };
+        var queue = new Queue<ExecutionRunReference>(edges.Where(edge => edge.Kind == ExecutionDependencyKind.KnowledgePreparation).Select(edge => edge.Child));
+        while (queue.TryDequeue(out var child))
+        {
+            if (!seen.Add(child)) continue;
+            foreach (var nested in outgoing[child]) queue.Enqueue(nested.Child);
+        }
+        seen.Remove(root);
+        return seen;
+    }
+
+    private static ExecutionTokenMetrics Sum(IReadOnlyList<ExecutionDirectMetrics> nodes, bool partial, bool zeroWhenEmpty)
+    {
+        if (nodes.Count == 0)
+            return ExecutionTokenMetrics.FromUnits(zeroWhenEmpty ? [new([], null, !partial)] : []);
+
+        // A shared physical call joins any runs whose aggregates could overlap it.
+        var components = new List<List<ExecutionDirectMetrics>>();
+        foreach (var node in nodes)
+        {
+            var ids = node.ModelCalls.Select(call => call.Id).ToHashSet();
+            var joined = components.Where(part => part.Any(run => run.ModelCalls.Any(call => ids.Contains(call.Id)))).ToArray();
+            var component = new List<ExecutionDirectMetrics> { node };
+            foreach (var part in joined)
+            {
+                components.Remove(part);
+                component.AddRange(part);
+            }
+            components.Add(component);
+        }
+
+        var calls = nodes.SelectMany(node => node.ModelCalls).DistinctBy(call => call.Id).Count();
+        var callCoverage = Coverage(calls > 0, !partial && nodes.All(node => node.Tokens.ModelCallCoverage == ExecutionMetricCoverage.Complete));
+        return new(Field(metrics => metrics.Input, counts => counts.Input), Field(metrics => metrics.Output, counts => counts.Output),
+            Field(metrics => metrics.Total, counts => counts.Total), calls, callCoverage);
+
+        ExecutionTokenMetric Field(Func<ExecutionTokenMetrics, ExecutionTokenMetric> field, Func<ExecutionTokenCounts, long?> count)
+        {
+            var fields = components.Select(part => ComponentField(part, field, count)).ToArray();
+            var values = fields.Select(value => value.Value).OfType<long>().ToArray();
+            return new(values.Length > 0 ? values.Sum() : null,
+                Coverage(values.Length > 0, !partial && fields.All(value => value.Coverage == ExecutionMetricCoverage.Complete)),
+                fields.Aggregate(ExecutionTokenEvidence.None, (evidence, value) => evidence | value.Evidence), fields.Sum(value => value.ReportingModelCalls));
+        }
+    }
+
+    private static ExecutionTokenMetric ComponentField(IReadOnlyList<ExecutionDirectMetrics> component,
+        Func<ExecutionTokenMetrics, ExecutionTokenMetric> field, Func<ExecutionTokenCounts, long?> count)
+    {
+        if (component.Count == 1) return field(component[0].Tokens);
+        var fields = component.Select(run => field(run.Tokens)).ToArray();
+        var measured = component.SelectMany(node => node.ModelCalls).GroupBy(call => call.Id)
+            .Select(group => group.Select(call => count(call.Tokens)).OfType<long>().Where(value => value >= 0).Distinct().ToArray())
+            .Where(values => values.Length > 0).ToArray();
+        var observed = measured.Length > 0 ? measured.Sum(values => values.Min()) : (long?)null;
+        var aggregate = fields.Any(metric => metric.Evidence.HasFlag(ExecutionTokenEvidence.RecordedAggregate));
+        var bestSingle = fields.Select(value => value.Value).Max();
+        var value = aggregate && bestSingle is { } known && (observed is null || known > observed) ? known : observed;
+        var complete = !aggregate && measured.All(values => values.Length == 1)
+            && fields.All(metric => metric.Coverage == ExecutionMetricCoverage.Complete);
+        return new(value, Coverage(value is not null, complete),
+            fields.Aggregate(ExecutionTokenEvidence.None, (evidence, metric) => evidence | metric.Evidence), measured.Length);
+    }
+
+    private static ExecutionMetricCoverage Coverage(bool known, bool complete) => complete ? ExecutionMetricCoverage.Complete
+        : known ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Unavailable;
+}

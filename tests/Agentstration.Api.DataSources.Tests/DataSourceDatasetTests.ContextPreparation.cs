@@ -28,7 +28,7 @@ public sealed partial class DataSourceDatasetTests
         {
             // Control only the document reader's clock. AWP, leases and PostgreSQL use real time.
             services.AddSingleton(p => ActivatorUtilities.CreateInstance<DataSourceDocumentAccessService>(p, clock));
-            // The test drives the governed gateway directly, without a parent Run to journal.
+            // This scenario asserts the metrics journal independently of the Tool inspection events.
             services.RemoveAll<IToolExecutionEventSink>().AddSingleton(Moq.Mock.Of<IToolExecutionEventSink>());
         }).ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
@@ -100,6 +100,17 @@ public sealed partial class DataSourceDatasetTests
         var context = fixture.Context;
         var origin = ExecutionOriginEvidence.User(context.PrincipalId, "run", LogicalContextKind.RuntimeRun);
         var gateway = factory.Services.GetRequiredService<IRuntimeWorkerOperationGateway>();
+        var workspace = new WorkspaceId(context.WorkspaceId);
+        var runtime = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        await runtime.CreateAsync(new()
+        {
+            Id = "run",
+            Name = "run",
+            WorkspaceId = workspace,
+            Scope = RuntimeRunScope.Workspace(context.TenantId, workspace, context.PrincipalId) with { LogicalScopeRef = Owner },
+            Properties = new() { Agent = new("agent", 1), Input = new() { Messages = [] }, Execution = new() },
+            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = TimeProvider.System.GetUtcNow() }
+        }, default);
 
         async Task<Guid> PrepareContributionAsync(Guid invocationId)
         {
@@ -131,5 +142,10 @@ public sealed partial class DataSourceDatasetTests
         var refreshed = all.Single(item => item.Uid == replacement);
         Assert.AreEqual(origin.Identity, refreshed.VerifiedOrigin?.Identity);
         Assert.AreEqual(origin.Occurrence, refreshed.VerifiedOrigin?.Occurrence);
+        var journal = await runtime.ListEventsExactAsync(ResourceScopeRef.Workspace(workspace.Value), "run", 0, default);
+        var observations = journal.Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>().ToArray();
+        Assert.IsTrue(observations.Any(entry => entry.Kind == ExecutionCausalEvidenceKind.ReusedPreparation));
+        CollectionAssert.AreEqual(new[] { refreshed.FlowRunId }, observations
+            .Where(entry => entry.Kind == ExecutionCausalEvidenceKind.AttributedPreparation).Select(entry => entry.FlowRunId).Distinct().ToArray());
     }
 }

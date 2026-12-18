@@ -74,7 +74,8 @@ public sealed class GovernedDataSourceQueryMcpTool(DataSourceQueryMcpTool execut
         executor.ExecuteAsync(invocation, ct);
 }
 
-public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurrentRequestContext current) : IInternalMcpToolHandler
+public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurrentRequestContext current,
+    Agentstration.Infrastructure.Runtime.ExecutionCausalEvidenceRecorder? usageEvidence = null) : IInternalMcpToolHandler
 {
     public InternalMcpToolDefinition Definition => DataSourceQueryToolDefinitionProvider.Value;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
@@ -92,7 +93,18 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
             var acquisition = input.TryGetProperty("acquisition", out var fixedAcquisition) ? fixedAcquisition.Deserialize<DataSourceQueryAcquisitionPin>(Json) : null;
             var contract = input.TryGetProperty("contract", out var expected) ? expected.GetString() : null;
             var followCompatible = input.TryGetProperty("followCompatible", out var follow) && follow.GetBoolean();
-            return JsonSerializer.SerializeToElement(await queries.ExecuteAsync(query, request, contract, acquisition, followCompatible, invocation.ContextPreparationId, ct), Json);
+            var observed = false;
+            var result = await queries.ExecuteAsync(query, request, contract, acquisition, followCompatible,
+                invocation.ContextPreparationId, ct, usageEvidence is null ? null : ReportPreparationAsync);
+            if (!observed && usageEvidence is not null && result.Result.AcquisitionUid != Guid.Empty)
+                await usageEvidence.RecordPreparationAsync(invocation, ExecutionCausalEvidenceKind.ReusedPreparation, null, ct);
+            return JsonSerializer.SerializeToElement(result, Json);
+
+            async Task ReportPreparationAsync(ExecutionCausalEvidenceKind kind, string runId, CancellationToken token)
+            {
+                await usageEvidence!.RecordPreparationAsync(invocation, kind, runId, token);
+                observed = true;
+            }
         }
         catch (DataSourceValidationException e) when (e.Code == "data_source_document_acquisition_unavailable")
         {

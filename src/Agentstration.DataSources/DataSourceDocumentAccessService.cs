@@ -86,7 +86,8 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         DataSourceDocumentQueryRequest request, CancellationToken ct) => QueryAsync(selection, request, null, ct);
 
     internal async Task<DataSourceDocumentQueryResult> QueryAsync(DataSourceDocumentSelection selection,
-        DataSourceDocumentQueryRequest request, Guid? contextPreparationId, CancellationToken ct)
+        DataSourceDocumentQueryRequest request, Guid? contextPreparationId, CancellationToken ct,
+        Func<ExecutionCausalEvidenceKind, string, CancellationToken, Task>? observePreparation = null)
     {
         var caller = await RequireReadAsync(ct);
         await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
@@ -126,7 +127,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                 || JsonSerializer.SerializeToUtf8Bytes(query).Length > documentOptions.DocumentQueryMaximumBytes || request.PageSize is < 1)
                 throw Error("data_source_document_query_invalid");
             acquisition = contextPreparationId is { } preparation && source.Definition.Dataset?.Lifecycle is { } policy
-                ? await ResolveContextInputAsync(source, policy, selection, request.AcquisitionId, workspace, preparation, ct)
+                ? await ResolveContextInputAsync(source, policy, selection, request.AcquisitionId, workspace, preparation, observePreparation, ct)
                 : await ResolveAcquisitionAsync(selection, request.AcquisitionId, workspace, ct);
             var capabilities = await DescribeSelectedAsync(acquisition, selection, ct);
             var size = request.PageSize ?? Math.Min(documentOptions.DocumentQueryDefaultPageSize, capabilities.Policy.MaximumPageSize);
@@ -148,6 +149,9 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             { Query = session.Query with { Cursor = page.Cursor } }, Json));
             if (next?.Length > documentOptions.DocumentQueryMaximumCursorCharacters) throw Error("data_source_document_cursor_limit");
             if (next is null) await ChangeLeaseAsync(acquisition, session.LeaseId, session.Expires, true, ct);
+            if (observePreparation is not null && (contextPreparationId is not { } preparation
+                || acquisition.IdempotencyKey != DataSourceAcquisitionService.ContextAcquisitionKey(preparation)))
+                await observePreparation(ExecutionCausalEvidenceKind.ReusedPreparation, acquisition.FlowRunId, ct);
             return new(acquisition.Name, acquisition.Uid, publicationId, selection.Contract,
                 page with { Cursor = null }, next, next is null ? null : session.Expires)
             {
@@ -204,7 +208,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
 
     private async Task<DataSourceAcquisitionResource> ResolveContextInputAsync(DataSourceResource source,
         DataSourceAcquisitionPolicy policy, DataSourceDocumentSelection selection, string? requested, Stream workspace,
-        Guid preparationId, CancellationToken ct)
+        Guid preparationId, Func<ExecutionCausalEvidenceKind, string, CancellationToken, Task>? observePreparation, CancellationToken ct)
     {
         // A historical selection cannot authorize a replacement. A descendant may read a shared
         // publication, but cannot initiate work in the owning scope with its local credentials.
@@ -213,7 +217,12 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         try
         {
             var previous = await ResolveAcquisitionAsync(selection, requested, workspace, ct);
-            if (IsCurrentInput(previous, source, policy)) return previous;
+            if (IsCurrentInput(previous, source, policy))
+            {
+                if (observePreparation is not null && previous.IdempotencyKey == DataSourceAcquisitionService.ContextAcquisitionKey(preparationId))
+                    await observePreparation(ExecutionCausalEvidenceKind.AttributedPreparation, previous.FlowRunId, ct);
+                return previous;
+            }
         }
         catch (DataSourceValidationException exception) when (mayAcquire && exception.Code == "data_source_document_acquisition_unavailable")
         {
@@ -223,6 +232,8 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             throw Error("data_source_document_acquisition_unavailable");
 
         var started = await acquisitions.StartContextAcquisitionAsync(source, preparationId, ct);
+        if (observePreparation is not null)
+            await observePreparation(ExecutionCausalEvidenceKind.AttributedPreparation, started.Value.FlowRunId, ct);
         var value = await WaitForAcquisitionAsync(started.Value, ct);
         if (value.State != DataSourceAcquisitionState.Succeeded || !Matches(value, selection, workspace)
             || !IsCurrentInput(value, source, policy))

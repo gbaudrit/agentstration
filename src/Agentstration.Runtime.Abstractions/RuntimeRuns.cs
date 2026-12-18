@@ -19,7 +19,7 @@ public enum RuntimeRunOrigin { Console, Api, WorkItem, Flow }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeMessageRole>))]
 public enum RuntimeMessageRole { System, Developer, User, Assistant, Tool }
 [JsonConverter(typeof(JsonStringEnumConverter<RuntimeRunEventKind>))]
-public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted, ModelCallCompleted, ToolCallAcquisitionStarted }
+public enum RuntimeRunEventKind { RunCreated, StatusChanged, StepStarted, StepCompleted, ResponseDelta, ToolCallStarted, ToolCallGovernanceEvaluated, ToolCallCompleted, ToolCallFailed, Metrics, Error, RunCompleted, ModelCallCompleted, ToolCallAcquisitionStarted, ExecutionDependencyObserved }
 
 public sealed record RuntimeAgentReference(string ResourceId, long Version)
 {
@@ -173,8 +173,9 @@ public sealed record RuntimeRun
 public sealed record RuntimeDeferredToolObservation(Guid BatchId, int AssignmentAttempt, int CallCount,
     int? CallNumber = null, string? ToolId = null, string? ErrorCode = null);
 
-public sealed record RuntimeRunEvent
+public sealed record RuntimeRunEvent : IExecutionCausalEvidenceRecord
 {
+    [JsonIgnore] public ExecutionCausalEvidence? CausalEvidence { get; set; }
     public required ResourceScopeRef ScopeRef { get; init; }
     [JsonIgnore]
     public WorkspaceId WorkspaceId => ScopeRef.Kind == ResourceScopeKind.Workspace

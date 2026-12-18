@@ -71,7 +71,7 @@ public static class FlowRunUsageMetrics
         return ExecutionTokenMetrics.FromUnits(units);
     }
 
-    public static bool IsDeterministic(FlowRun run) => run.Status.IsTerminal() && run.Steps.Count > 0
-        && run.Steps.All(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
-            || step.StepType is "input" or "output" or "condition");
+    public static bool IsDeterministic(FlowRun run) => run.Status.IsTerminal() && (run.AuthorityCoordinated
+        || run.Steps.Count > 0 && run.Steps.All(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
+            || step.StepType is "input" or "output" or "condition"));
 }

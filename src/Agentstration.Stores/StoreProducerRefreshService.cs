@@ -8,14 +8,19 @@ public interface IStoreProducerExecution
 {
     Task<IReadOnlyList<StoreProducerCandidate>> ListCandidatesAsync(StoreResource store, CancellationToken ct);
     Task ValidateDestinationAsync(StoreResource store, StoreProducerBindingInput input, CancellationToken ct);
-    Task<StoreProducerPublication> RefreshAsync(StoreResource store, StoreProducerBinding binding, Guid refreshUid, CancellationToken ct);
+    Task<StoreProducerPublication> RefreshAsync(StoreResource store, StoreProducerBinding binding, Guid refreshUid,
+        Func<string, CancellationToken, Task>? onExecutionStarted, CancellationToken ct);
 }
 
 public sealed class StoreProducerRefreshService(StoreService stores, StoreProducerRegistry registry,
     IResourceScopeOperations scopes, IResourceStore resources, StoreRetirementService retirement,
     IStoreProducerExecution execution, TimeProvider clock)
 {
-    public async Task<StoreProducerStatus> RefreshAsync(ScopedResourceAddress address, Guid bindingUid, CancellationToken ct)
+    public Task<StoreProducerStatus> RefreshAsync(ScopedResourceAddress address, Guid bindingUid, CancellationToken ct) =>
+        RefreshAsync(address, bindingUid, null, ct);
+
+    public async Task<StoreProducerStatus> RefreshAsync(ScopedResourceAddress address, Guid bindingUid,
+        Func<string, CancellationToken, Task>? onExecutionStarted, CancellationToken ct)
     {
         var stored = await stores.GetAsync(address.ScopeRef, address.Namespace, address.Name, ct);
         StoreProducerRegistry.RequireReady(stored.Value);
@@ -48,7 +53,8 @@ public sealed class StoreProducerRefreshService(StoreService stores, StoreProduc
                 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2), clock);
                 using var call = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, token);
                 await retirement.AcquireUseAsync(exact, address.ScopeRef, lease, call.Token);
-                publication = await execution.RefreshAsync(stored.Value, reserving, id, call.Token);
+                var report = binding.RefreshUid is null ? onExecutionStarted : null;
+                publication = await execution.RefreshAsync(stored.Value, reserving, id, report, call.Token);
             }
             catch (StoreProducerException exception) { error = exception.Code; }
             catch (StoreException exception) { error = exception.Code; }

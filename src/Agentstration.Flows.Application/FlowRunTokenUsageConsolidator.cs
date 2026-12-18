@@ -23,22 +23,33 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
                 TotalTokens = normalized.Total.Value
             };
         var childTotals = new List<FlowRunTokenUsageTotal>();
-        foreach (var childRunId in ChildRunIds(run))
-        {
-            var child = await repository.GetRunAsync(run.Scope, childRunId, cancellationToken);
-            if (child is null
-                || child.Value.ParentFlowRunId != run.Id
-                || child.Value.RootFlowRunId != (run.RootFlowRunId ?? run.Id)
-                || child.Value.NestingDepth != run.NestingDepth + 1)
-                throw new FlowValidationException("flow_token_usage_child_invalid",
-                    $"Child Flow Run '{childRunId}' does not match the execution hierarchy.");
-            if (!child.Value.Status.IsTerminal() || child.Value.TokenUsage.State != FlowRunTokenUsageState.Final)
-                throw new FlowValidationException("flow_token_usage_child_not_final",
-                    $"Child Flow Run '{childRunId}' must have final token usage before its parent can become terminal.");
-            childTotals.Add(child.Value.TokenUsage.Inclusive);
-        }
+        var state = FlowRunTokenUsageState.Final;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var step in run.Steps)
+            foreach (var childRunId in FlowRunRelationships.AttachedChildren(step))
+            {
+                if (visited.Contains(childRunId)) continue;
+                var child = await repository.GetRunAsync(run.Scope, childRunId, cancellationToken);
+                if (run.AuthorityCoordinated && (child is null || child.Value.TokenUsage.State != FlowRunTokenUsageState.Final
+                    || !child.Value.Status.IsTerminal() || !FlowRunRelationships.IsAttachedChild(run, step.StepName, child.Value)))
+                {
+                    state = FlowRunTokenUsageState.Collecting;
+                    continue;
+                }
+                if (child is null || !FlowRunRelationships.IsAttachedChild(run, step.StepName, child.Value))
+                    throw new FlowValidationException("flow_token_usage_child_invalid",
+                        $"Child Flow Run '{childRunId}' does not match the execution hierarchy.");
+                if (!child.Value.Status.IsTerminal() || child.Value.TokenUsage.State != FlowRunTokenUsageState.Final)
+                    throw new FlowValidationException("flow_token_usage_child_not_final",
+                        $"Child Flow Run '{childRunId}' must have final token usage before its parent can become terminal.");
+                visited.Add(childRunId);
+                childTotals.Add(child.Value.TokenUsage.Inclusive);
+            }
 
-        return new(FlowRunTokenUsageState.Final, direct, Combine([direct, .. childTotals]));
+        var inclusive = Combine([direct, .. childTotals]);
+        if (state == FlowRunTokenUsageState.Collecting && inclusive.Coverage == FlowRunTokenUsageCoverage.Complete)
+            inclusive = inclusive with { Coverage = FlowRunTokenUsageCoverage.Partial };
+        return new(state, direct, inclusive);
     }
 
     private static FlowRunTokenUsageTotal AggregateCalls(IReadOnlyList<FlowStepRunUsage> calls)
@@ -50,11 +61,6 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
         var complete = calls.All(call => call is { InputTokens: not null, OutputTokens: not null, TotalTokens: not null });
         return new(input, output, total, Coverage(1, reported, complete), reported, 1);
     }
-
-    private static IEnumerable<string> ChildRunIds(FlowRun run) => run.Steps
-        .SelectMany(step => step.ChildFlowRunIds.Concat(
-            string.IsNullOrWhiteSpace(step.ChildFlowRunId) ? [] : [step.ChildFlowRunId]))
-        .Distinct(StringComparer.Ordinal)!;
 
     private static FlowRunTokenUsageTotal AggregateSteps(IReadOnlyList<FlowStepRun> steps)
     {

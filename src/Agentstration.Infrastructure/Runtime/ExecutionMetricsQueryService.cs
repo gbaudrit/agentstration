@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Agentstration.Application.Work;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
@@ -17,7 +18,17 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
     private const int JournalPageSize = 1000;
     private const int MaxJournalPages = 4;
 
-    public async Task<ExecutionDirectMetrics?> GetAsync(ExecutionRunReference reference, CancellationToken cancellationToken)
+    public async Task<ExecutionDirectMetrics?> GetAsync(ExecutionRunReference reference, CancellationToken cancellationToken) =>
+        (await ReadAsync(reference, includeCausality: false, cancellationToken))?.Direct;
+
+    public async Task<ExecutionInclusiveMetrics?> GetInclusiveAsync(ExecutionRunReference reference, CancellationToken cancellationToken)
+    {
+        var root = await ReadAsync(reference, includeCausality: true, cancellationToken);
+        return root is null ? null : await ExecutionUsageRollup.ReadAsync(root,
+            (child, token) => ReadAsync(child, includeCausality: true, token), cancellationToken);
+    }
+
+    private async Task<ExecutionUsageNode?> ReadAsync(ExecutionRunReference reference, bool includeCausality, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reference.RunId);
         if (!requestContext.IsInitialized) throw ScopeDenied();
@@ -43,13 +54,13 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             case ExecutionRunKind.FlowRun:
                 await flowScopes.ValidateReadAsync(new(caller.TenantId, workspace, caller.PrincipalId)
                 { LogicalScopeRef = logicalScope, Delegation = delegated }, cancellationToken);
-                return await ReadFlowAsync(exact, logicalScope, cancellationToken);
+                return await ReadFlowAsync(exact, logicalScope, includeCausality, cancellationToken);
             default:
                 throw new ArgumentOutOfRangeException(nameof(reference), "The execution kind is not supported.");
         }
     }
 
-    private async Task<ExecutionDirectMetrics?> ReadAgentAsync(ExecutionRunReference reference, ResourceScopeRef scope,
+    private async Task<ExecutionUsageNode?> ReadAgentAsync(ExecutionRunReference reference, ResourceScopeRef scope,
         CancellationToken token)
     {
         var stored = await runtime.GetExactAsync(reference.Scope, reference.RunId, token);
@@ -76,12 +87,19 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var agent = run.Properties.Agent;
         var definition = new ExecutedDefinition(agent.ResourceId, agent.Version.ToString(CultureInfo.InvariantCulture), agent.Namespace.Value,
             agent.RevisionUid, agent.DefinitionHash);
-        return Build(reference, scope, definition, run.Status.State.ToString(), stable && run.Status.State.IsTerminal(), run.Status.CreatedAt,
+        var metrics = Build(reference, scope, definition, run.Status.State.ToString(), stable && run.Status.State.IsTerminal(), run.Status.CreatedAt,
             run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations, ReadTools(tools, noTools: false));
+        var facts = events.Where(entry => entry.Kind == RuntimeRunEventKind.ExecutionDependencyObserved)
+            .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>();
+        var legacyAcquisitions = events.Where(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted)
+            .Select(entry => entry.ToolCall?.InvocationId).OfType<string>();
+        return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
+            null, facts, legacyAcquisitions, tools.Select(tool => tool.Invocation)) with
+        { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
     }
 
-    private async Task<ExecutionDirectMetrics?> ReadFlowAsync(ExecutionRunReference reference, ResourceScopeRef scope,
-        CancellationToken token)
+    private async Task<ExecutionUsageNode?> ReadFlowAsync(ExecutionRunReference reference, ResourceScopeRef scope,
+        bool includeCausality, CancellationToken token)
     {
         var stored = await flows.GetRunExactAsync(reference.Scope, reference.RunId, token);
         if (stored is null || stored.Value.Scope.AccessScopeRef != scope) return null;
@@ -105,9 +123,39 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             .Select(entry => ReadFlowTool(entry.Payload)).OfType<ToolAttempt>();
         var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
             run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
-        return Build(reference, scope, definition, run.Status.ToString(), stable && run.Status.IsTerminal(), run.CreatedAt,
+        var metrics = Build(reference, scope, definition, run.Status.ToString(), stable && run.Status.IsTerminal(), run.CreatedAt,
             run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations,
             ReadTools(tools, fullyRead && stable && FlowRunUsageMetrics.IsDeterministic(run)));
+        var facts = events.Where(entry => entry.Type == FlowRunEventType.ExecutionDependencyObserved)
+            .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>();
+        var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
+            .Select(entry => ReadFlowTool(entry.Payload)?.Invocation).OfType<string>();
+        var assignment = includeCausality ? await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
+            run.RootFlowRunId ?? run.Id, token) : null;
+        return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
+            run, facts, legacyAcquisitions, tools.Select(tool => tool.Invocation)) with
+        { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
+    }
+
+    private static DeferredToolRunCandidate[] DeferredToolRuns(RuntimeWorkerAssignment? assignment, string runId)
+    {
+        if (assignment?.DeferredBatch is not { } batch) return [];
+        var turns = assignment.Turns.Where(turn => turn.RunId == runId).Select(turn => turn.Id).ToHashSet();
+        return batch.Calls.Where(call => call.ExecutionId is not null && turns.Contains(call.TurnId))
+            .Select(call => new DeferredToolRunCandidate(RootFlowSubmissionService.RunIdFor(new(call.Id)), assignment.Id.Value, call.Id)).ToArray();
+    }
+
+    private static ExactExecutionScope? RecordedScope(ResourceScopeRef scope, Guid principal, Guid tenant, WorkspaceId workspace) =>
+        principal == Guid.Empty || scope.Kind != ResourceScopeKind.Instance && tenant == Guid.Empty ? null
+        : ExactExecutionScope.Create(scope, principal, tenant == Guid.Empty ? null : tenant, workspace.Value == Guid.Empty ? null : workspace.Value);
+
+    private static ExecutionUsageNode UsageNode(ExecutionDirectMetrics direct, ExactExecutionScope? scope, FlowRun? flow,
+        IEnumerable<ExecutionCausalEvidence> facts, IEnumerable<string> legacyAcquisitions, IEnumerable<string> toolInvocations)
+    {
+        var stored = facts.Distinct().ToArray();
+        var known = stored.Select(fact => fact.OperationId).ToHashSet(StringComparer.Ordinal);
+        return new(direct, scope, flow, stored, legacyAcquisitions.Any(id => !known.Contains(id)),
+            toolInvocations.Any(id => !known.Contains(id)));
     }
 
     private static ExecutionDirectMetrics Build(ExecutionRunReference reference, ResourceScopeRef scope, ExecutedDefinition definition,

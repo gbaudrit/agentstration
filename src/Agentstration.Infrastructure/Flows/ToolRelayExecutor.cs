@@ -114,6 +114,7 @@ public sealed class ToolRelayExecutor(
                 WorkspaceId = invocation.WorkspaceId,
                 PrincipalId = invocation.PrincipalId,
                 RunId = execution?.RuntimeRunId ?? execution?.FlowRunId,
+                ScopeRef = execution?.ExecutionScopeRef,
                 RunDeadline = execution?.ExecutionDeadline,
                 InvocationOwner = execution?.InvocationOwner,
                 FlowStepId = execution?.FlowStepId,

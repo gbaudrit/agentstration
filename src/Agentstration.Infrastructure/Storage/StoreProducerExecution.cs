@@ -62,7 +62,8 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
         { throw new StoreProducerException("producer-destination-unavailable"); }
     }
 
-    public async Task<StoreProducerPublication> RefreshAsync(StoreResource store, StoreProducerBinding binding, Guid refreshUid, CancellationToken ct)
+    public async Task<StoreProducerPublication> RefreshAsync(StoreResource store, StoreProducerBinding binding, Guid refreshUid,
+        Func<string, CancellationToken, Task>? onExecutionStarted, CancellationToken ct)
     {
         var key = "store-refresh-" + refreshUid.ToString("N");
         var producer = binding.Configuration.Producer;
@@ -77,6 +78,8 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
                 var started = await acquisitions.StartAsync(address.Namespace, address.Name, address.ScopeRef,
                     JsonSerializer.SerializeToElement(new { }), key, key, null, ct);
                 var value = started.Value;
+                if (onExecutionStarted is not null && value.IdempotencyKey == key)
+                    await onExecutionStarted(value.FlowRunId, ct);
                 while (value.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running || value.ProducerPublicationPending)
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(250), clock, ct);
@@ -97,6 +100,8 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
             var started = await projections.AdmitProjectionAsync(ProjectionManagementService.Reference(definition),
                 new() { IdempotencyKey = key }, ct);
             var value = started.Value;
+            if (onExecutionStarted is not null && value.IdempotencyKey == key)
+                await onExecutionStarted(value.OrchestrationFlowRunId ?? value.ProjectionFlowRunId, ct);
             while (value.State == KnowledgeProjectionState.Running || value.ProducerPublicationPending)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(250), clock, ct);

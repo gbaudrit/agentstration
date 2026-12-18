@@ -341,6 +341,8 @@ Management never constructs an `AIAgent`, resolves credentials, injects a model 
 
 The scoped `ExecutionMetricsQueryService` projects direct metrics from the Runtime and Flow journals. It uses the model-call observations and disjoint Turn or Flow step aggregates with explicit per-field coverage. The Runtime assignment state transition uses the same accounting on terminal outcomes and preserves reported tokens when a later call fails before the Turn diagnostic. Tool result-size estimates are a separate quantity. [ADR-0320](../../decisions/0320-project-direct-execution-metrics-from-durable-evidence.md)
 
+The inclusive view combines these direct contributions over authorized, verified Flow child, Tool dispatch, and Knowledge preparation relationships. Its traversal is bounded and counts each reachable execution and physical model call once. Preparation attributed to the selected execution is visible separately, and reused or shared publications carry no attributed usage. [ADR-0321](../../decisions/0321-attribute-inclusive-execution-usage-through-durable-links.md)
+
 ```text
 Console / API / Work / Flow adapter
   -> POST Runtime Run returns 202 Accepted

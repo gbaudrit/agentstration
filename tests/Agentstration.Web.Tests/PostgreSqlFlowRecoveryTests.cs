@@ -34,7 +34,11 @@ public sealed class PostgreSqlFlowRecoveryTests
         var start = new FlowRunEvent(scope, id, 0, FlowRunEventType.FlowRunStarted, null, null, DateTimeOffset.UnixEpoch);
         var first = await repository.AppendRunEventAsync(start, default);
         await repository.AppendRunEventAsync(start with { ScopeRef = other }, default);
-        var second = await repository.AppendRunEventAsync(start with { Type = FlowRunEventType.FlowRunCompleted }, default);
+        var second = await repository.AppendRunEventAsync(start with
+        {
+            Type = FlowRunEventType.ExecutionDependencyObserved,
+            CausalEvidence = new(ExecutionCausalEvidenceKind.AttributedPreparation, "preparation", "attributed-flow")
+        }, default);
         var oldKey = $"workspace:{scope.TargetId:D}:run:{id}:event:{first.Sequence:D12}";
         await context.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE flow."FlowResources" SET "Key" = {oldKey}
@@ -42,7 +46,9 @@ public sealed class PostgreSqlFlowRecoveryTests
             """);
 
         Assert.AreEqual(first, (await repository.ReadRunEventPageAsync(scope, id, 0, 1, default)).Single());
-        Assert.AreEqual(second, (await repository.ReadRunEventPageAsync(scope, id, first.Sequence, 1, default)).Single());
+        var observed = (await repository.ReadRunEventPageAsync(scope, id, first.Sequence, 1, default)).Single();
+        Assert.AreEqual(second, observed);
+        Assert.DoesNotContain("attributed-flow", JsonSerializer.Serialize(observed), StringComparison.Ordinal);
         Assert.IsEmpty(await repository.ReadRunEventPageAsync(other, id, first.Sequence, 1, default));
     });
 

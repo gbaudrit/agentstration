@@ -62,20 +62,11 @@ public sealed partial class FlowRunService
 
             foreach (var step in current.Run.Steps)
             {
-                var childRunIds = step.ChildFlowRunIds
-                    .Concat(string.IsNullOrWhiteSpace(step.ChildFlowRunId) ? [] : [step.ChildFlowRunId])
-                    .Distinct(StringComparer.Ordinal);
-                foreach (var childRunId in childRunIds)
+                foreach (var childRunId in FlowRunRelationships.AttachedChildren(step))
                 {
-                    var child = await GetAsync(childRunId!, scope, cancellationToken);
-                    if (child is null || child.Value.ParentFlowRunId != current.Run.Id)
+                    var child = await GetAsync(childRunId, scope, cancellationToken);
+                    if (child is null || !FlowRunRelationships.IsAttachedChild(current.Run, step.StepName, child.Value))
                         continue;
-                    var authorityChild = current.Run.AuthorityCoordinated && child.Value.CausalParentStepName == step.StepName
-                        && child.Value.RootFlowRunId is null && child.Value.NestingDepth == 0
-                        && SameCoordinationScope(child.Value.Scope, current.Run.Scope);
-                    var engineChild = child.Value.RootFlowRunId == (current.Run.RootFlowRunId ?? current.Run.Id)
-                        && child.Value.NestingDepth == current.Run.NestingDepth + 1;
-                    if (!authorityChild && !engineChild) continue;
                     queue.Enqueue((child.Value, step.StepName, current.Depth + 1));
                 }
             }

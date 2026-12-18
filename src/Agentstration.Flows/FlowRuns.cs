@@ -53,8 +53,10 @@ public readonly record struct FlowRunKey(ResourceScopeRef ScopeRef, string RunId
         : default;
 }
 [method: JsonConstructor]
-public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long Sequence, FlowRunEventType Type, string? StepId, JsonElement? Payload, DateTimeOffset Timestamp)
+public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long Sequence, FlowRunEventType Type, string? StepId, JsonElement? Payload,
+    DateTimeOffset Timestamp) : IExecutionCausalEvidenceRecord
 {
+    [JsonIgnore] public ExecutionCausalEvidence? CausalEvidence { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? StepExecutionId { get; init; }
     public bool TransientPayloads { get; init; }

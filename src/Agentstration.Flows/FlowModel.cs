@@ -65,7 +65,8 @@ public enum FlowRunEventType
     ProcessUnitChanged,
     StepProgressChanged,
     ModelCallCompleted,
-    ToolCallAcquisitionStarted
+    ToolCallAcquisitionStarted,
+    ExecutionDependencyObserved
 }
 
 public enum InputRequestType { Text, Choice, Confirmation }

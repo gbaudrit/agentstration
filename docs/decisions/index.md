@@ -437,3 +437,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)
 
 320. [ADR-0320 — Project direct execution metrics from durable evidence](0320-project-direct-execution-metrics-from-durable-evidence.md)
+
+321. [ADR-0321 — Attribute inclusive execution usage through durable links](0321-attribute-inclusive-execution-usage-through-durable-links.md)
