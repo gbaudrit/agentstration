@@ -37,7 +37,10 @@ public sealed record ComparedTools(int ObservedCalls, int ObservedAttempts, stri
 }
 
 public sealed record ComparedTool(string Id, string? Namespace, string Name, int ObservedCalls,
-    long? FollowingModelTotalTokens, ExecutionEvidencePage<ComparedToolAttempt> Attempts);
+    long? FollowingModelTotalTokens, ExecutionEvidencePage<ComparedToolAttempt> Attempts)
+{
+    public string? TechnicalId { get; init; }
+}
 
 public sealed record ComparedToolAttempt(string? Outcome, int? EstimatedResultTokens, ComparedCallTokens? FollowingModelTokens,
     bool SharedModelCall);

@@ -90,4 +90,10 @@
   <data name="SetBaseline"><value>Prendre comme référence</value></data>
   <data name="SetBaselineFor"><value>Prendre {0} comme référence</value></data>
   <data name="CurrentBaselineFor"><value>Référence : {0}</value></data>
+  <data name="AddLabel"><value>Ajouter un libellé</value></data>
+  <data name="EditLabel"><value>Modifier le libellé</value></data>
+  <data name="RunLabel"><value>Libellé de comparaison</value></data>
+  <data name="SaveLabel"><value>Enregistrer</value></data>
+  <data name="CancelLabel"><value>Annuler</value></data>
+  <data name="LabeledRun"><value>{0} · {1}</value></data>
 </root>

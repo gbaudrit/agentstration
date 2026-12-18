@@ -34,6 +34,8 @@ public partial class ExecutionComparisonPage
     private int page;
     private string pickerKind = "AgentRun";
     private string pickId = "";
+    private ExecutionComparisonReference? editingLabel;
+    private string labelDraft = "";
     private UsageView view = UsageView.Inclusive;
     private IReadOnlyList<ComparisonRunOption> candidates = [];
 
@@ -85,6 +87,7 @@ public partial class ExecutionComparisonPage
             activeContext = next;
             lastEntry = null;
             Selection.SetContext(snapshot);
+            editingLabel = null;
             comparisonRequest?.Cancel();
             pickerRequest?.Cancel();
             result = null;
@@ -237,6 +240,7 @@ public partial class ExecutionComparisonPage
     {
         if (!CanRead) return;
         Selection.Remove(reference);
+        if (editingLabel == reference) editingLabel = null;
         entryError = null;
         await CompareAsync();
     }
@@ -244,8 +248,22 @@ public partial class ExecutionComparisonPage
     private async Task ClearAsync()
     {
         Selection.Clear();
+        editingLabel = null;
         entryError = null;
         await CompareAsync();
+    }
+
+    private void EditLabel(ComparisonRunOption option)
+    {
+        editingLabel = option.Reference;
+        labelDraft = option.Label ?? "";
+    }
+
+    private void SaveLabel(ExecutionComparisonReference reference)
+    {
+        if (!CanRead || editingLabel != reference) return;
+        Selection.SetLabel(reference, labelDraft);
+        editingLabel = null;
     }
 
     private async Task SetBaselineAsync(ExecutionComparisonReference reference)
@@ -281,7 +299,9 @@ public partial class ExecutionComparisonPage
     private static (string? Namespace, string Id) ToolKey(ComparedTool tool) => (tool.Namespace, tool.Id);
 
     private static IEnumerable<ComparedTool> ToolRows(ExecutionComparison comparison) => comparison.Runs
-        .SelectMany(run => run.DirectTools.Tools.Items).DistinctBy(ToolKey)
+        .SelectMany(run => run.DirectTools.Tools.Items).GroupBy(ToolKey)
+        .Select(group => (group.FirstOrDefault(tool => tool.Name != tool.Id) ?? group.First()) with
+        { TechnicalId = group.Select(tool => tool.TechnicalId).FirstOrDefault(id => id is not null) })
         .OrderBy(tool => tool.Name, StringComparer.CurrentCulture).ThenBy(tool => tool.Id, StringComparer.Ordinal);
 
     private string TokenValue(long? value) => value?.ToString("N0", CultureInfo.CurrentCulture) ?? T("Unavailable");
@@ -308,6 +328,9 @@ public partial class ExecutionComparisonPage
 
     private string OptionLabel(ComparisonRunOption option) =>
         T("OptionLabel", option.Name, option.Version ?? T("Unknown"), OptionDate(option), ShortId(option.Reference.RunId));
+
+    private string ColumnLabel(ComparisonRunOption option) => option.Label is { } label
+        ? T("LabeledRun", label, OptionLabel(option)) : OptionLabel(option);
 
     private static string OptionDate(ComparisonRunOption option) => option.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
 

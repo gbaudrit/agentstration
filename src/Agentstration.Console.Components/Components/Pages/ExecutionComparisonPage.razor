@@ -119,18 +119,39 @@
                                 <th scope="col" @key="option.Reference" data-series="@(index % 4)">
                                     <div class="comparison-heading">
                                         <span class="comparison-marker" aria-hidden="true">@((char)('A' + index))</span>
-                                        <div>
-                                            <a href="@DetailsHref(option.Reference)" title="@option.Reference.RunId">@option.Name</a>
-                                            <small>@T(option.Reference.Kind) · @T("Version", option.Version ?? T("Unknown"))</small>
-                                            <small>@OptionDate(option) · @ShortId(option.Reference.RunId)</small>
+                                        <a class="comparison-heading-title" href="@DetailsHref(option.Reference)" title="@option.Reference.RunId">@(option.Label ?? option.Name)</a>
+                                        <button type="button" class="comparison-remove" aria-label="@T("Remove", ColumnLabel(option))"
+                                                @onclick="() => RemoveAsync(option.Reference)"><UiIcon Name="close" /></button>
+                                        @if (option.Label is not null)
+                                        {
+                                            <small class="comparison-heading-definition">@option.Name</small>
+                                        }
+                                        <small class="comparison-heading-meta">
+                                            <span>@T(option.Reference.Kind) · @T("Version", option.Version ?? T("Unknown"))</span>
+                                            <span>@OptionDate(option) · @ShortId(option.Reference.RunId)</span>
+                                        </small>
+                                        <div class="comparison-heading-actions">
                                             @{ var isBaseline = option.Reference == Selection.Baseline; }
                                             <button type="button" class="@(isBaseline ? "comparison-baseline" : "comparison-set-baseline")"
                                                     data-testid="execution-comparison-set-baseline" aria-pressed="@(isBaseline ? "true" : "false")"
-                                                    aria-label="@T(isBaseline ? "CurrentBaselineFor" : "SetBaselineFor", OptionLabel(option))"
+                                                    aria-label="@T(isBaseline ? "CurrentBaselineFor" : "SetBaselineFor", ColumnLabel(option))"
                                                     @onclick="() => SetBaselineAsync(option.Reference)">@T(isBaseline ? "Baseline" : "SetBaseline")</button>
+                                            @if (editingLabel != option.Reference)
+                                            {
+                                                <button type="button" class="comparison-label-action" @onclick="() => EditLabel(option)">
+                                                    <UiIcon Name="pencil" /> @T(option.Label is null ? "AddLabel" : "EditLabel")
+                                                </button>
+                                            }
                                         </div>
-                                        <button type="button" class="comparison-remove" aria-label="@T("Remove", OptionLabel(option))"
-                                                @onclick="() => RemoveAsync(option.Reference)"><UiIcon Name="close" /></button>
+                                        @if (editingLabel == option.Reference)
+                                        {
+                                            <form class="comparison-label-editor" @onsubmit="() => SaveLabel(option.Reference)" @onsubmit:preventDefault>
+                                                <input type="text" autofocus maxlength="@ExecutionComparisonSelection.MaxLabelLength"
+                                                       aria-label="@T("RunLabel")" placeholder="@T("RunLabel")" @bind="labelDraft" @bind:event="oninput" />
+                                                <button type="submit" class="button-primary">@T("SaveLabel")</button>
+                                                <button type="button" class="button-secondary" @onclick="() => editingLabel = null">@T("CancelLabel")</button>
+                                            </form>
+                                        }
                                     </div>
                                 </th>
                             }
@@ -175,8 +196,15 @@
                                 @foreach (var tool in toolRows)
                                 {
                                     <tr class="comparison-tool-row" @key="ToolKey(tool)">
-                                        <th scope="row" title="@tool.Id">
-                                            @tool.Name
+                                        <th scope="row">
+                                            @if (tool.Name != tool.TechnicalId)
+                                            {
+                                                <span>@tool.Name</span>
+                                            }
+                                            @if (tool.TechnicalId is { } technicalId)
+                                            {
+                                                <code class="comparison-tool-id">@technicalId</code>
+                                            }
                                             @if (tool.Namespace is not null)
                                             {
                                                 <small class="comparison-quality">@tool.Namespace</small>

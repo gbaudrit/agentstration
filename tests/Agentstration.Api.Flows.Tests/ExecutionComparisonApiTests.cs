@@ -204,6 +204,13 @@ public sealed partial class FlowTests
                     Result = privateContent
                 }), Now.AddMilliseconds(10)), default);
         }
+        await flows.AppendRunEventAsync(new(scope, flow.Id, 0, FlowRunEventType.ToolCallCompleted, "collect",
+            JsonSerializer.SerializeToElement(new
+            {
+                ToolCallId = Guid.NewGuid().ToString("D"),
+                InvocationId = "legacy-tool-attempt",
+                ToolName = "Legacy Tool"
+            }), Now.AddMilliseconds(10)), default);
         var model = new FlowModelCall(Guid.NewGuid(), "comparison-agent", null, Now.AddMilliseconds(20), true,
             false, true, new(13, 2, 15))
         { StepExecutionId = flowStep, ReceivedToolCallIds = [flowCall] };
@@ -221,6 +228,7 @@ public sealed partial class FlowTests
         Assert.HasCount(2, agentTools.Tools.Items);
         foreach (var tool in agentTools.Tools.Items)
         {
+            Assert.AreEqual(tool.Id, tool.TechnicalId);
             Assert.AreEqual(30L, tool.FollowingModelTotalTokens);
             var attempt = tool.Attempts.Items.Single();
             Assert.AreEqual(9, attempt.EstimatedResultTokens);
@@ -228,7 +236,10 @@ public sealed partial class FlowTests
             Assert.IsTrue(attempt.SharedModelCall);
         }
 
-        var flowTool = comparison.Runs[1].DirectTools.Tools.Items.Single();
+        var flowTools = comparison.Runs[1].DirectTools.Tools.Items;
+        var flowTool = flowTools.Single(tool => tool.Name == "Flow Search");
+        Assert.AreEqual("flow-search", flowTool.TechnicalId);
+        Assert.IsNull(flowTools.Single(tool => tool.Name == "Legacy Tool").TechnicalId);
         Assert.AreEqual(15L, flowTool.FollowingModelTotalTokens);
         Assert.HasCount(2, flowTool.Attempts.Items);
         Assert.HasCount(1, flowTool.Attempts.Items.Where(attempt => attempt.FollowingModelTokens is null).ToArray());

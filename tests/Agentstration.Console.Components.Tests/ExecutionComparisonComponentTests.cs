@@ -76,7 +76,8 @@ public sealed class ExecutionComparisonComponentTests
         Assert.HasCount(0, cut.FindAll(".comparison-tool-row"));
         cut.Find(".comparison-tool-toggle").Click();
         var row = cut.Find(".comparison-tool-row");
-        StringAssert.Contains(row.TextContent, "Search");
+        StringAssert.Contains(row.QuerySelector("th span")!.TextContent, "Search");
+        Assert.AreEqual("search", row.QuerySelector("th code")!.TextContent);
         StringAssert.Contains(row.TextContent, "8 tokens");
         StringAssert.Contains(row.TextContent, "47.1%");
         StringAssert.Contains(row.QuerySelector(".comparison-tool-absent")!.TextContent, "Not observed");
@@ -84,6 +85,39 @@ public sealed class ExecutionComparisonComponentTests
         StringAssert.Contains(row.QuerySelector("details ol")!.TextContent, "includes responses from multiple Tools");
         cut.Find(".comparison-tool-toggle").Click();
         Assert.HasCount(0, cut.FindAll(".comparison-tool-row"));
+    }
+
+    [TestMethod]
+    public void EditsAndClearsALabelInTheColumnWithoutChangingTheRun()
+    {
+        using var culture = new CultureScope("fr-FR");
+        using var context = new BunitContext();
+        var provider = new ComparisonContext();
+        var client = new ComparisonClient();
+        var selection = Configure(context, provider, client);
+        var scope = provider.Snapshot.SelectedScopeRef;
+        selection.Add(Option("AgentRun", scope, "agent-one"));
+        selection.Add(Option("FlowRun", scope, "flow-one"));
+        var cut = context.Render<ExecutionComparisonPage>();
+        cut.WaitForAssertion(() => Assert.IsNotNull(client.Last));
+        var query = client.Last;
+
+        cut.Find(".comparison-label-action").Click();
+        cut.Find(".comparison-label-editor input").Input("  RSS direct  ");
+        cut.Find(".comparison-label-editor").Submit();
+        var header = cut.Find("thead [data-series='0']");
+        Assert.AreEqual("RSS direct", header.QuerySelector("a")!.TextContent);
+        Assert.AreEqual("agent-one", header.QuerySelector(".comparison-heading-definition")!.TextContent);
+        Assert.AreEqual("/runs/agent-one?scopeRef=" + Uri.EscapeDataString(scope), header.QuerySelector("a")!.GetAttribute("href"));
+        Assert.AreEqual("Modifier le libellé", header.QuerySelector(".comparison-label-action")!.TextContent.Trim());
+
+        cut.Find(".comparison-label-action").Click();
+        cut.Find(".comparison-label-editor input").Input("");
+        cut.Find(".comparison-label-editor").Submit();
+        Assert.AreEqual("agent-one", cut.Find(".comparison-heading-title").TextContent);
+        Assert.HasCount(0, cut.FindAll(".comparison-heading-definition"));
+        Assert.AreSame(query, client.Last);
+        Assert.AreEqual(selection.Runs[0].Reference, selection.Baseline);
     }
 
     [TestMethod]
@@ -213,7 +247,7 @@ public sealed class ExecutionComparisonComponentTests
                 ? new ComparedTools(1, 1, "Partial", 5, 1)
                 {
                     Tools = new(1, [new("search", null, "Search", 1, 8,
-                        new(1, [new("succeeded", 5, new(7, 1, 8), true)]))])
+                        new(1, [new("succeeded", 5, new(7, 1, 8), true)])) { TechnicalId = "search" }])
                 }
                 : new ComparedTools(0, 0, "Unavailable", null, 0);
             ExecutionComparisonDeltas? deltas = null;
