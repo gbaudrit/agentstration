@@ -5,7 +5,7 @@
 {
     <section class="step-contract-section">
         <ContractHeading Direction="Input" Source="@T("ContractSource.IncomingTransition")" />
-        @if (EffectiveIncomingSchema is { } incomingSchema)
+        @if ((Agentstration.Functions.Contracts.FunctionContentContractView.Schema(ContentContract) ?? EffectiveIncomingSchema) is { } incomingSchema)
         {
             <SchemaDocumentEditor Value="incomingSchema" ReadOnly="true" />
         }
@@ -29,6 +29,8 @@
 {
     <section class="step-contract-section" data-testid="terminal-output-contract">
         <ContractHeading Direction="Output" Source="@(!Passthrough ? T("ExplicitOutputMapping") : EffectiveIncomingSchema is null && LegacyOutputSchema is not null ? T("ContractSource.LegacyOutput") : T("ContractSource.SameAsInput"))" />
+        @if (!ContentTransformation || !Passthrough)
+        {
         <div class="output-passthrough" data-testid="output-mapping">
             <span class="output-passthrough-icon" aria-hidden="true"><UiIcon Name="arrow-right" /></span>
             <span class="output-passthrough-copy"><strong>@T(Passthrough ? "IncomingTransitionOutput" : "ExplicitOutputMapping")</strong><small>@T(Passthrough ? "OutputMappingHelp" : "ExplicitOutputMappingHelp")</small></span>
@@ -40,7 +42,8 @@
             @if (!Passthrough) { <button type="button" class="button-secondary" data-testid="output-use-transition" @onclick="UseTransitionAsync">@T("UseIncomingTransition")</button> }
         }
         else { <p class="muted output-mapping-readonly">@T("PublishedMappingReadOnly")</p> }
-        @if ((Passthrough ? EffectiveIncomingSchema : Step.Schema ?? LegacyOutputSchema) is { } incomingSchema)
+        }
+        @if ((Passthrough ? Agentstration.Functions.Contracts.FunctionContentContractView.Schema(ContentContract) ?? EffectiveIncomingSchema : Step.Schema ?? LegacyOutputSchema) is { } incomingSchema)
         {
             <SchemaDocumentEditor Value="incomingSchema" ReadOnly="true" />
         }
@@ -56,6 +59,8 @@
 }
 
 @code {
+    [Parameter] public bool ContentTransformation { get; set; }
+    [Parameter] public SchemaBindingSnapshot? ContentContract { get; set; }
     [Parameter, EditorRequired] public OutputFlowStepDefinition Step { get; set; } = default!;
     [Parameter] public FlowStepSettingsTab ActiveTab { get; set; }
     [Parameter] public bool ReadOnly { get; set; }

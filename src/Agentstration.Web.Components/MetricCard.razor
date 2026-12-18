@@ -1,7 +1,7 @@
 @if (OnClick.HasDelegate)
 {
     <button type="button" class="metric-card metric-card-link metric-card-button @(!string.IsNullOrWhiteSpace(HelpText) ? "metric-card-help" : null)" @onclick="OnClick">
-        <div><span class="metric-label">@Label @if (!string.IsNullOrWhiteSpace(HelpText)) { <HelpTooltip Text="@HelpText" /> }</span><strong>@Value</strong></div>
+        <div><span class="metric-label">@Label @if (!string.IsNullOrWhiteSpace(HelpText)) { <HelpTooltip Text="@HelpText" /> }</span>@ValueContent</div>
         @if (!string.IsNullOrWhiteSpace(Detail)) { <small>@Detail</small> }
         <span class="metric-card-arrow" aria-hidden="true">→</span>
         @ChildContent
@@ -11,7 +11,7 @@
 else if (!string.IsNullOrWhiteSpace(Url))
 {
     <a class="metric-card metric-card-link @(!string.IsNullOrWhiteSpace(HelpText) ? "metric-card-help" : null)" href="@Url">
-        <div><span class="metric-label">@Label @if (!string.IsNullOrWhiteSpace(HelpText)) { <HelpTooltip Text="@HelpText" /> }</span><strong>@Value</strong></div>
+        <div><span class="metric-label">@Label @if (!string.IsNullOrWhiteSpace(HelpText)) { <HelpTooltip Text="@HelpText" /> }</span>@ValueContent</div>
         @if (!string.IsNullOrWhiteSpace(Detail)) { <small>@Detail</small> }
         <span class="metric-card-arrow" aria-hidden="true">→</span>
         @ChildContent
@@ -21,7 +21,7 @@ else if (!string.IsNullOrWhiteSpace(Url))
 else
 {
     <article class="metric-card @(!string.IsNullOrWhiteSpace(HelpText) ? "metric-card-help" : null)">
-        <div><span class="metric-label">@Label @if (!string.IsNullOrWhiteSpace(HelpText)) { <HelpTooltip Text="@HelpText" /> }</span><strong>@Value</strong></div>
+        <div><span class="metric-label">@Label @if (!string.IsNullOrWhiteSpace(HelpText)) { <HelpTooltip Text="@HelpText" /> }</span>@ValueContent</div>
         @if (!string.IsNullOrWhiteSpace(Detail)) { <small>@Detail</small> }
         @ChildContent
         <span class="metric-accent metric-@Status.ToString().ToLowerInvariant()" aria-hidden="true"></span>
@@ -37,5 +37,9 @@ else
     [Parameter] public UiStatus Status { get; set; }
     [Parameter] public string? Url { get; set; }
     [Parameter] public EventCallback OnClick { get; set; }
+    [Parameter] public bool TruncateValue { get; set; }
+
+    private RenderFragment ValueContent => @<strong class="@(TruncateValue ? "metric-card-value-truncated" : null)"
+        title="@(TruncateValue ? Value : null)">@Value</strong>;
 }
 

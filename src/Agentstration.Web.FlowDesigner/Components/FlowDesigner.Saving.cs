@@ -45,6 +45,9 @@ public partial class FlowDesigner
             {
                 if (!token.IsCancellationRequested) saving = false;
                 saveGate.Release();
+                // Background autosave has no EventCallback to render the released busy state.
+                if (!disposed && !token.IsCancellationRequested)
+                    await InvokeAsync(() => { if (!disposed && !token.IsCancellationRequested) StateHasChanged(); });
             }
         }
     }

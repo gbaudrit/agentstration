@@ -11,11 +11,12 @@
 <PageTitle>@(resource?.Definition.DisplayName ?? Name) · Agentstration</PageTitle>
 <ConsoleResourceDetailsTemplate Resource="resource" Name="@(resource?.Definition.DisplayName ?? Name)" ResourceType="@Localizer["Discovery.Operation"]" Domain="function" IconName="layers"
     CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/connected-services", Services)" CollectionLabel="@Localizer["ConnectedServices"]"
-    ResourceIdentity="@SelectionKey" SectionState="sections" SectionPresentations="Presentations"
+    ResourceIdentity="@SelectionKey" SectionState="sections" SectionPresentations="Presentations" AdditionalSections="ContractSections"
     LoadState="loadState" OnRetry="LoadAsync" OnRefresh="LoadAsync" Yaml="@(resource is null ? "" : ResourceManifestSerializer.ToYaml(resource))" YamlReadOnly
     TestId="resource-connected-service-operation-details" SectionTestIdPrefix="connected-service-operation">
     <OverviewSummary Context="identity">@if (resource is not null) { <ConnectedServiceOperationResourceSummary Resource="resource" Identity="identity" /> }</OverviewSummary>
     <DefinitionContent Context="path">@if (resource is not null) { <ConnectedServiceOperationResourceSummary Resource="resource" ShowIdentity="@(path == "definition/identity")" ShowConfiguration="@(path != "definition/identity")" ConfigurationInitiallyCollapsed="false" /> }</DefinitionContent>
+    <AdditionalContent Context="path">@if (path == "content-contract" && resource is not null) { <OperationContentContractEditor @key="resource.Uid" InitiallyExpanded Operation="resource" CanManage="@(Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && ResourceOwnershipContext.CanManage(resource.ScopeRef, Services))" Changed="updated => resource = updated" /> }</AdditionalContent>
 </ConsoleResourceDetailsTemplate>
 
 @code {
@@ -25,6 +26,7 @@
     private ScopedResourceAddress Address => ResourceScopeRef.TryParse(ScopeRefValue, out var owner) && !string.IsNullOrWhiteSpace(Name)
         ? ScopedResourceAddress.Create(owner, ResourceNamespace.Parse(NamespaceValue), ConnectedServiceResourceKinds.ConnectedServiceOperation, Name) : default;
     private readonly ResourceSectionState sections = new();
+    private IReadOnlyList<ResourceNavigationItem> ContractSections => [new("content-contract", Localizer["ContentContract.Title"], "file-code")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
     {
         ["definition/identity"] = new() { ReadOnly = true, ReadOnlyMessage = Localizer["OperationInspectionOnly"] },

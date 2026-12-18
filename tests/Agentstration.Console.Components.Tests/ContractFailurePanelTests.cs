@@ -27,6 +27,37 @@ public sealed class ContractFailurePanelTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "does not match the declared source schema", "Ingestion input")]
+    [DataRow("fr-FR", "ne respectent pas le schéma source déclaré", "Entrée de l’ingestion")]
+    public void IngestionSchemaFailureShowsItsPathAndRuleBeforeExpandingDetails(string language, string summary, string boundary)
+    {
+        using var culture = new TestCultureScope(language);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        const string code = "data_space_provider_schema_validation";
+        const string previousMessage = "The accepted publication is unavailable or no longer authorized.";
+        var failure = new DataContractFailure("ingestion-input", "schema:rss/1.0.0", "/items/1/publishedAt", "format",
+            "value matching the source schema", "invalid value", Code: code);
+        var rendered = context.Render<ContractFailurePanel>(parameters => parameters
+            .Add(component => component.ErrorCode, code)
+            .Add(component => component.Message, previousMessage)
+            .Add(component => component.Details, JsonSerializer.Serialize(failure))
+            .Add(component => component.Collapsible, true));
+
+        Assert.Contains(summary, rendered.Find(".contract-failure-summary").TextContent);
+        Assert.Contains("/items/1/publishedAt", rendered.Find(".contract-failure-summary").TextContent);
+        Assert.Contains("format", rendered.Find(".contract-failure-summary").TextContent);
+        Assert.Contains(boundary, rendered.Find(".contract-boundary").TextContent);
+        rendered.Find(".contract-failure-toggle").Click();
+        Assert.Contains("schema:rss/1.0.0", rendered.Find(".contract-failure-technical").TextContent);
+
+        rendered.Render(parameters => parameters.Add(component => component.Details, null));
+        Assert.Contains(summary, rendered.Find(".contract-failure-summary").TextContent);
+        Assert.DoesNotContain(previousMessage, rendered.Markup);
+        Assert.Contains(code, rendered.Find(".contract-failure-technical").TextContent);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "valid JSON")]
     [DataRow("fr-FR", "JSON valide")]
     public void ContractFailureShowsTheCausalBoundaryAndLinksTheExactStep(string language, string explanation)

@@ -21,6 +21,7 @@ public sealed partial class FlowRunService
             {
                 var run = await repository.GetRunExactAsync(key.ScopeRef, key.RunId, cancellationToken)
                     ?? throw new FlowRunNotFoundException(key.RunId);
+                if (run.Value.AuthorityCoordinated) continue;
                 if (run.Value.Status == FlowRunStatus.WaitingForInput)
                 {
                     var pending = await repository.ListInputRequestsExactAsync(key.ScopeRef, key.RunId, InputRequestStatus.Pending, cancellationToken);
@@ -60,7 +61,10 @@ public sealed partial class FlowRunService
                     continue;
                 }
                 if (run.Value.Status == FlowRunStatus.Pending
-                    || run.Value.Status == FlowRunStatus.Running && run.Value.ExecutionLeaseExpiresAt <= now)
+                    || run.Value.Status == FlowRunStatus.Running
+                    && (run.Value.ToolExecutionDeadline is not null
+                        || run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+                        || run.Value.ExecutionLeaseExpiresAt <= now))
                     await queue.EnqueueAsync(new(run.Value.Id, run.Value.Scope), cancellationToken);
             }
             if (keys.Count < pageSize) break;
@@ -96,6 +100,8 @@ public sealed partial class FlowRunService
         CancellationToken cancellationToken)
     {
         var resolved = await ResolveVersionAsync(scope.AccessScopeRef, flowId, version, null, cancellationToken);
+        if (resolved.Metadata.GetValueOrDefault(FlowMetadataKeys.AuthorityCoordinated) == "true")
+            throw new FlowValidationException("flow_authority_coordinator_required", "This Flow requires its owning operation to start it.");
         var composed = flowDefinitions is null ? new CompiledFlowComposition(resolved, null)
             : await new FlowCompositionService(flowDefinitions, contentOptions).ResolveAsync(resolved,
                 new Dictionary<string, IReadOnlyList<FlowCompositionCall>>(), scope.AccessScopeRef, cancellationToken);
@@ -134,15 +140,24 @@ public sealed partial class FlowRunService
         return stored;
     }
 
-    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken)
+    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null, bool? persistToolArguments = null, bool persistModelPrompt = false)
     {
         var draftScopeRef = draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
         if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
             throw new FlowValidationException("flow_run_scope_mismatch", "The Flow Draft and execution scope must belong to the same context.");
-        ValidateInput(draft.Definition.InputSchema, input);
         var validationVersion = $"0.0.0-draft.{draft.Revision}";
-        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToRoutingDefinition(draft.Definition), draft.Tags,
+        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition), draft.Tags,
             timeProvider.GetUtcNow(), draft.Definition, draft.DefinitionHash);
+        FlowCompositionReceipt? composition = null;
+        if (flowDefinitions is not null)
+        {
+            snapshot = await flowDefinitions.PrepareDraftExecutionAsync(snapshot, cancellationToken);
+            var compiled = await new FlowCompositionService(flowDefinitions, contentOptions).ResolveAsync(snapshot,
+                new Dictionary<string, IReadOnlyList<FlowCompositionCall>>(), scope.AccessScopeRef, cancellationToken);
+            snapshot = compiled.Definition;
+            composition = compiled.Receipt;
+        }
+        ValidateInput(snapshot.Graph?.ResolveInputSchema(), input);
         var now = timeProvider.GetUtcNow();
         var run = new FlowRun
         {
@@ -152,7 +167,11 @@ public sealed partial class FlowRunService
             FlowVersion = validationVersion,
             DefinitionState = FlowDefinitionState.Draft,
             DraftRevision = draft.Revision,
-            DefinitionHash = draft.DefinitionHash,
+            DefinitionHash = snapshot.DefinitionHash,
+            Composition = composition,
+            PersistToolArguments = persistToolArguments,
+            PersistToolResponses = persistToolResponses,
+            PersistModelPrompt = persistModelPrompt,
             DefinitionScopeRef = snapshot.ScopeRef,
             DefinitionSnapshotId = $"snapshot-{Guid.NewGuid():N}",
             DeploymentResourceId = "designer",
@@ -274,6 +293,8 @@ public sealed partial class FlowRunService
     {
         var stored = await RequiredAsync(runId, scope, cancellationToken);
         if (stored.Value.Status.IsTerminal()) return stored;
+        if (stored.Value.AuthorityCoordinated)
+            throw new FlowValidationException("flow_authority_coordinator_required", "This Flow is controlled by its owning operation.");
         await queue.RequestCancellationAsync(new(stored.Value.Id, stored.Value.Scope), cancellationToken);
         cancellations.Cancel(new FlowRunKey(stored.Value.WorkspaceId, stored.Value.Id));
         foreach (var descendant in (await ListActiveDescendantsAsync(stored.Value, cancellationToken))

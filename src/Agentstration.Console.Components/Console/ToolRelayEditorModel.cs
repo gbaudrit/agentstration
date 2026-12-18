@@ -14,7 +14,9 @@ public sealed class ToolRelayEditorModel
     public string Version { get; set; } = "1.0.0";
     public bool Enabled { get; set; } = true;
     public bool RequiresApproval { get; set; }
+    public ToolExecutionMode ExecutionMode { get; set; }
     [Range(1, 900)] public int Timeout { get; set; } = 90;
+    [Range(1, 3600)] public int TotalTimeoutSeconds { get; set; } = 900;
     public string SourceKey { get; set; } = string.Empty;
     public string? InputEnvelope { get; set; }
     public IReadOnlyList<ToolArgumentBinding> Bindings { get; set; } = [];

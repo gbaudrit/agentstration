@@ -63,9 +63,12 @@
                 <FormField Label="@Localizer["SubschemaPath"]" Help="@Localizer["SubschemaPathHelp"]"><ClearableText UpdateOnInput="false" Value="@schemaPath" Disabled="@ReadOnly" ValueChanged="changed => ChangeSchemaPathAsync(new ChangeEventArgs { Value = changed })" data-testid="@($"{TestId}-path")" /></FormField>
                 @if (selectionError) { <p role="alert">@Localizer["SubschemaUnavailable"]</p> }
                 <p class="flow-schema-reference-summary"><span>@selectedVersion.Format</span><code>@(selectedVersion.Dialect ?? "—")</code></p>
-                <SchemaDocumentEditor Format="@selectedVersion.Format" Dialect="@selectedVersion.Dialect" Descriptor="JsonSchemaDescriptor"
-                    Value="@SelectedContent" ReadOnly="true" DefinitionValidator="ValidateDefinitionAsync"
-                    InstanceValidator="ValidateInstanceAsync" />
+                @if (ShowSharedSchemaDocument)
+                {
+                    <SchemaDocumentEditor Format="@selectedVersion.Format" Dialect="@selectedVersion.Dialect" Descriptor="JsonSchemaDescriptor"
+                        Value="@SelectedContent" ReadOnly="true" DefinitionValidator="ValidateDefinitionAsync"
+                        InstanceValidator="ValidateInstanceAsync" />
+                }
             }
             else if (Binding?.Reference is { } missing)
             {
@@ -99,6 +102,7 @@
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public string? HelpText { get; set; }
     [Parameter] public bool ShowSourceControls { get; set; } = true;
+    [Parameter] public bool ShowSharedSchemaDocument { get; set; } = true;
 
     private string schemaPath = "";
     private bool selectionError;

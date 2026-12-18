@@ -1,0 +1,10 @@
+.projection-properties { min-width:0; border:0; margin:0; padding:0; }
+.projection-tools { display:flex; flex-wrap:wrap; gap:.75rem; margin:.5rem 0; }
+.projection-property-list { max-height:20rem; overflow:auto; border:1px solid var(--border); border-radius:.45rem; padding:.5rem; }
+.projection-property { display:flex; gap:.65rem; align-items:start; padding:.5rem 0; border-bottom:1px solid var(--border); cursor:pointer; min-width:0; }
+.projection-property:last-child { border-bottom:0; }
+.projection-property-name { flex:1; min-width:0; overflow-wrap:anywhere; }
+.projection-property-type { font-size:.75rem; color:var(--muted); overflow-wrap:anywhere; }
+.projection-checkbox { position:relative; display:inline-flex; flex:none; }
+.projection-partial { position:absolute; inset:0; display:grid; place-items:center; color:var(--primary); font-weight:700; pointer-events:none; }
+@media(max-width:600px) { .projection-property { min-height:2.75rem; } }

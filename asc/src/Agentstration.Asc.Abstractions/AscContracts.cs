@@ -53,11 +53,17 @@ public sealed record AscReply<T>(string AscVersion, string RequestId, T? Data = 
 
 public sealed class AscException(string code, string message, string? sessionRef = null) : Exception(message)
 {
+    /// <summary>Opt in only for bounded, operator-facing diagnostics authored by the provider.</summary>
+    public AscProviderFailureKind? ProviderFailure { get; init; }
     public string? SchemaPath { get; init; }
     public string? SchemaKeyword { get; init; }
+    public AscSchemaViolation? SchemaViolation { get; init; }
     public string Code { get; } = code;
     public string? SessionRef { get; } = sessionRef;
 }
+
+[JsonConverter(typeof(JsonStringEnumConverter<AscProviderFailureKind>))]
+public enum AscProviderFailureKind { Rejected, Unavailable, Timeout }
 
 // Provider contracts carry logical identity and effective restrictions on every call.
 // Implementations MUST enforce this context even when several stores share physical placement.

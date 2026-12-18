@@ -53,6 +53,7 @@ export class SourceCompositionPage {
     await api.source(fixture, source, {});
     const editor = new SourcePoliciesPage(this.page);
     await editor.openDataset(base, source, 'definition/treatments');
+    await this.page.getByTestId(TestIds.sourcePolicies.rootSettings).locator('summary').click();
     await this.page.getByTestId(TestIds.sourcePolicies.root).selectOption(`/instance|default|${custom}|2.0.0`);
     await editor.saveDataset(base, source, api);
     const empty = await this.acquire(base, source, api);
@@ -89,6 +90,7 @@ export class SourceCompositionPage {
     expect((await refused.json()).type).toContain('data_source_composition_invalid');
     await editor.openDataset(base, source, 'definition/treatments');
     await expect(sequence.getByTestId(TestIds.sourcePolicies.call).nth(0).getByTestId(TestIds.sourcePolicies.flow)).not.toContainText(forbidden);
+    await sequence.getByTestId(TestIds.sourcePolicies.call).nth(0).getByTestId(TestIds.sourceAuthoring.select).click();
     await sequence.getByTestId(TestIds.sourcePolicies.call).nth(0).getByTestId(TestIds.sourcePolicies.flow).selectOption(`/instance|default|${incompatible}`);
     await sequence.getByTestId(TestIds.sourcePolicies.call).nth(0).getByTestId(TestIds.sourcePolicies.target).selectOption(`/instance|default|${incompatible}|1.0.0`);
     await sequence.getByTestId(TestIds.sourcePolicies.call).nth(0).locator('[data-schema-path="$.tag"] input').fill('invalid');
@@ -127,6 +129,7 @@ export class SourceCompositionPage {
     await expect(this.evidence).toContainText('input-1');
     await expect(this.evidence).toContainText('input-2');
     await editor.openKnowledge(base, knowledge);
+    await global.getByTestId(TestIds.sourceAuthoring.select).click();
     await global.getByTestId(TestIds.sourcePolicies.flow).selectOption(`/instance|default|${failChild}`);
     await global.getByTestId(TestIds.sourcePolicies.target).selectOption(`/instance|default|${failChild}|1.0.0`);
     await global.locator('[data-schema-path="$.tag"] input').fill('reject-publication');
@@ -164,9 +167,10 @@ export class SourceCompositionPage {
       await expect(this.creation).toContainText(SourcePolicyTextByLocale[locale].createdTransformation);
       const draft = (await api.api('GET', `/api/flows/${name}/draft?scopeRef=%2Finstance`)).value.value;
       expect(draft.scopeRef).toBe('/instance');
-      expect(draft.definition.inputSchema.properties.value.properties.artifacts.type).toBe('array');
-      expect(draft.definition.outputSchema).toEqual(draft.definition.inputSchema.properties.value);
-      expect(draft.definition.inputSchema.required).toEqual(['value', 'parameters']);
+      expect(draft.definition.inputSchema.properties.artifacts.type).toBe('array');
+      expect(draft.definition.outputSchema).toEqual(draft.definition.inputSchema);
+      expect(draft.definition.contentTransformation).toBe(true);
+      expect(draft.definition.inputSchema.properties).not.toHaveProperty('parameters');
       expect(draft.definition.steps.some((step: any) => step.type === 'transform')).toBe(true);
       await expect(displayName).toHaveValue(pendingName);
       expect((await api.api('GET', `/api/knowledgesources/${source}?scopeRef=%2Finstance`)).value.generation).toBe(before.generation);
@@ -192,6 +196,7 @@ export class SourceCompositionPage {
     await sequence.getByTestId(TestIds.sourcePolicies.add).click();
     await expect(rows).toHaveCount(count + 1);
     const row = rows.nth(count);
+    await row.getByTestId(TestIds.sourceAuthoring.select).click();
     await row.getByTestId(TestIds.sourcePolicies.search).fill(name);
     await row.getByTestId(TestIds.sourcePolicies.flow).selectOption(`/instance|default|${name}`);
     await row.getByTestId(TestIds.sourcePolicies.search).fill('');
@@ -227,6 +232,7 @@ export class SourceCompositionPage {
     await sequence.getByTestId(TestIds.sourcePolicies.add).click();
     await expect(rows).toHaveCount(count + 1);
     const row = rows.nth(count);
+    await row.getByTestId(TestIds.sourceAuthoring.select).click();
     const target = row.getByTestId(TestIds.sourcePolicies.target);
     await row.getByTestId(TestIds.sourcePolicies.search).fill(name);
     await row.getByTestId(TestIds.sourcePolicies.flow).selectOption(`/instance|default|${name}`);

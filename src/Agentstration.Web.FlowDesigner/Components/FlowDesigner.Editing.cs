@@ -58,8 +58,7 @@ public partial class FlowDesigner
             ? null
             : ErrorOutputTransition(Editor.State.Resource.Definition, name, errorEvent);
         await DispatchAsync(new AddStepCommand(step, new(40 + index * 180, 250), errorTransition));
-        Editor.SelectStep(name);
-        if (step is FlowCallStepDefinition addedCall) await SyncFlowCallOutputsAsync(addedCall, callVersions ?? []);
+        await SelectStepAsync(name);
     }
 
     private static FlowTransitionDefinition? ErrorOutputTransition(FlowGraphDefinition definition, string sourceStep, string errorEvent)
@@ -139,6 +138,17 @@ public partial class FlowDesigner
         var updated = call with { Flow = call.Flow with { Version = Text(e) } };
         await UpdateSelectedAsync(updated);
         await SyncFlowCallOutputsAsync(updated, flowVersions);
+    }
+    private Task UpdateFlowRawMappingAsync(string value)
+    {
+        if (SelectedStep is not FlowCallStepDefinition call) return Task.CompletedTask;
+        try
+        {
+            var mapping = JsonSerializer.Deserialize<JsonElement>(value);
+            error = null;
+            return UpdateSelectedAsync(call with { InputMapping = mapping });
+        }
+        catch (JsonException) { error = T("TransformMappingInvalid"); return Task.CompletedTask; }
     }
     private Task UpdateFlowMappingAsync(string propertyName, ChangeEventArgs e)
     {
@@ -313,6 +323,9 @@ public partial class FlowDesigner
         error = null;
         return UpdateSelectedAsync(transform with { Mapping = value });
     }
+    private Task UpdateInputTypeAsync(string kind) => SelectedStep is InputFlowStepDefinition input
+        ? DispatchAsync(new UpdateFlowInputContractCommand(input with { Schema = kind == "string" ? FlowInputValues.StringSchema : null, SchemaBinding = null }))
+        : Task.CompletedTask;
     private Task UpdateInputSchemaAsync(SchemaBindingEditorValue value) =>
         SelectedStep is InputFlowStepDefinition input
             ? DispatchAsync(new UpdateFlowInputContractCommand(input with { Schema = null, SchemaBinding = value.Binding }))

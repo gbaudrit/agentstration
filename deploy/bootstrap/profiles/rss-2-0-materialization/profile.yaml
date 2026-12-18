@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: rss-2-0-materialization
+definition:
+  displayName: RSS 2.0 materialization
+  description: Creates the reviewed RSS item mapping and adopts its model on an existing PostgreSQL Storage.
+  targetScope: instance

@@ -3,6 +3,6 @@
   <ItemGroup>
     <ProjectReference Include="../../../aep/src/Agentstration.Aep.Abstractions/Agentstration.Aep.Abstractions.csproj" />
     <ProjectReference Include="../../samples/LocalStorage/LocalStorage.csproj" />
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <ProjectReference Include="../../samples/StructuredDocuments/StructuredDocuments.csproj" />
   </ItemGroup>
 </Project>

@@ -3,3 +3,18 @@
 .resource-refresh-error { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .resource-refresh-error > div { display: grid; gap: var(--space-2); }
 @media (max-width: 620px) { .resource-refresh-error { align-items: flex-start; flex-direction: column; } }
+
+.resource-load-failure ::deep .error-panel {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-3);
+    padding: clamp(2rem, 5vw, 4rem) 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+}
+.resource-load-failure ::deep h2,
+.resource-load-failure ::deep p { margin: 0; }
+.resource-load-failure ::deep p { max-width: 38rem; line-height: 1.6; text-wrap: pretty; }
+.resource-load-failure ::deep small { max-width: 100%; color: var(--muted); overflow-wrap: anywhere; }
+.resource-load-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-2); }

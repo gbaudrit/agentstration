@@ -29,7 +29,7 @@ public sealed partial class KnowledgeSourceEditorTests
         };
         using var context = CreateContext(new KnowledgeClientStub(source));
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
-        rendered.WaitForAssertion(() => Assert.Contains("default/redact:2.0.0 → default/verify:1.0.0", rendered.Find(".knowledge-flow-composition tbody").TextContent));
+        rendered.WaitForAssertion(() => Assert.Contains("default/redact:2.0.0 → default/verify:1.0.0", rendered.Find("[data-testid=knowledge-input-bindings] tbody").TextContent));
     }
 
     [TestMethod]
@@ -169,6 +169,33 @@ public sealed partial class KnowledgeSourceEditorTests
         Assert.IsTrue(JsonElement.DeepEquals(array, client.CreatedTransformation!.Transformation!.InputSchema));
         Assert.IsTrue(JsonElement.DeepEquals(array, client.CreatedTransformation.Transformation.OutputSchema));
         Assert.HasCount(1, rendered.FindAll("[data-testid='flow-sequence-call']"));
+        Assert.HasCount(1, rendered.FindAll("[data-testid='flow-transformation-designer']"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", false, "A missing contract leaves that boundary unconstrained.")]
+    [DataRow("fr-FR", true, "Sans contrat déclaré, la frontière reste sans contrainte.")]
+    public void UnconstrainedCompositionStillAllowsCreatingATransformationDraft(string locale, bool unavailableTarget, string help)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var context = CreateContext(new KnowledgeClientStub());
+        var client = new FlowClientStub();
+        context.Services.AddSingleton<IFlowApiClient>(client);
+        context.Services.AddSingleton(new ConsoleContextState(new TransformationContextProvider()));
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var rendered = context.Render<SourceFlowCompositionEditor>(parameters => parameters.Add(value => value.Value,
+            unavailableTarget ? new Dictionary<string, IReadOnlyList<FlowCompositionCall>>
+            { ["transformations"] = [new() { Flow = new("unavailable", FlowCallVersionStrategy.Exact, "1.0.0", ResourceNamespace.Default, ResourceScopeRef.Instance) }] }
+            : new Dictionary<string, IReadOnlyList<FlowCompositionCall>>()));
+        var button = rendered.Find("[data-testid='flow-sequence-create']");
+        Assert.IsFalse(button.HasAttribute("disabled"));
+        button.Click();
+        Assert.Contains(help, rendered.Find("[data-testid='flow-transformation-creator']").TextContent);
+        rendered.Find("[data-testid='flow-transformation-display-name']").Input("Unconstrained transformation");
+        rendered.Find("[data-testid='flow-transformation-create']").Click();
+        rendered.WaitForAssertion(() => Assert.IsNotNull(client.CreatedTransformation));
+        Assert.AreEqual(0, client.CreatedTransformation!.Transformation!.InputSchema.EnumerateObject().Count());
+        Assert.AreEqual(0, client.CreatedTransformation.Transformation.OutputSchema.EnumerateObject().Count());
         Assert.HasCount(1, rendered.FindAll("[data-testid='flow-transformation-designer']"));
     }
 

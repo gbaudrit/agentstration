@@ -281,6 +281,46 @@ public sealed class ResourceDetailsTemplateTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Go to the resource list")]
+    [DataRow("fr-FR", "Allez à la liste des ressources")]
+    public void BlockingFailuresOfferTheContextualResourceListWithoutExposingMissingContent(string culture, string label)
+    {
+        var previous = System.Globalization.CultureInfo.CurrentUICulture;
+        System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            using var context = Context();
+            const string collection = "/flows?context=%2Fworkspaces%2Ftarget";
+            var cut = context.Render<ResourceDetailsTemplate>(p => p
+                .Add(c => c.Name, "missing").Add(c => c.ResourceType, "Flow")
+                .Add(c => c.CollectionHref, collection).Add(c => c.SectionTestIdPrefix, "flow")
+                .Add(c => c.Content, "<input value='private draft' />")
+                .Add(c => c.OnRetry, () => { })
+                .Add(c => c.LoadState, new ResourceLoadState(ResourceLoadStatus.NotFound) { ErrorId = "internal-trace" }));
+            foreach (var status in new[] { ResourceLoadStatus.NotFound, ResourceLoadStatus.Forbidden, ResourceLoadStatus.Failed })
+            {
+                cut.Render(p => p.Add(c => c.LoadState, new ResourceLoadState(status) { ErrorId = "internal-trace" }));
+                var link = cut.Find("[data-testid=flow-resource-list]");
+                Assert.AreEqual(label, link.TextContent);
+                Assert.AreEqual(collection, link.GetAttribute("href"));
+                Assert.IsEmpty(cut.FindAll("input, .resource-details-navigation"));
+                if (status != ResourceLoadStatus.NotFound)
+                {
+                    Assert.HasCount(status == ResourceLoadStatus.Failed ? 1 : 0, cut.FindAll(".resource-load-actions button"));
+                    Assert.Contains("internal-trace", cut.Find(".error-panel").TextContent);
+                }
+                else
+                {
+                    Assert.HasCount(1, cut.FindAll(".empty-state[role=status]"));
+                    Assert.IsEmpty(cut.FindAll(".error-panel, button"));
+                    Assert.DoesNotContain("internal-trace", cut.Markup);
+                }
+            }
+        }
+        finally { System.Globalization.CultureInfo.CurrentUICulture = previous; }
+    }
+
+    [TestMethod]
     public async Task RefreshingAndFailedRefreshRetainTheEditorAndDraftActions()
     {
         using var context = Context();

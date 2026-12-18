@@ -2,21 +2,6 @@ using System.Text.Json;
 
 namespace Agentstration.Functions.Abstractions;
 
-/// <summary>One compiled implementation. The host owns validation, authorization and invocation lifetime.</summary>
-public interface INativeTransformationFunction
-{
-    NativeFunctionDescriptor Descriptor { get; }
-    ValueTask<JsonElement> ExecuteAsync(JsonElement input, CancellationToken cancellationToken);
-}
-
-public sealed record NativeFunctionDescriptor(string Id, string Version, JsonElement InputSchema, JsonElement OutputSchema);
-
-/// <summary>Host-supplied technical identity; it is never a caller-authored business argument.</summary>
-public interface INativeFunctionExecutionContext
-{
-    string? InvocationId { get; }
-}
-
 public sealed class TransformationFunctionException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;

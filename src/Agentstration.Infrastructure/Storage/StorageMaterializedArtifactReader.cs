@@ -33,7 +33,6 @@ public sealed class StorageMaterializedArtifactReader(IStorageContentGateway con
             WorkspaceKind.TenantOperations => scopes.PushTenantAdministration(current.Current),
             _ => scopes.Push(current.Current)
         };
-        using var bytes = new MemoryStream();
         var target = value.Target with { Policy = value.Target.Policy with { Write = false } };
         StorageObject? item = null;
         if (value.Publication is { } publication)
@@ -41,6 +40,14 @@ public sealed class StorageMaterializedArtifactReader(IStorageContentGateway con
             if (publication.Target != value.Target || publication.Key != value.Key || publication.Version != value.Version
                 || publication.Length != value.Length || publication.Sha256 != value.Sha256)
                 throw Error("artifact_storage_reference_invalid");
+            // A DataSpace read already verifies the full publication. Avoid collecting it again for every chunk.
+            if (publication.DataSpace is not null && value.Length <= Math.Min((options ?? new()).MaximumReadBytes, value.Target.Policy.MaximumReadBytes))
+            {
+                var verified = await publications.ReadAsync(publication, 0, Math.Max(1, (int)value.Length), cancellationToken);
+                if (verified.Length != value.Length || !string.Equals(Convert.ToHexStringLower(SHA256.HashData(verified.Span)), value.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw Error("artifact_storage_integrity_failed");
+                return verified.Slice((int)offset, (int)Math.Min(length, value.Length - offset));
+            }
         }
         else
         {
@@ -50,6 +57,7 @@ public sealed class StorageMaterializedArtifactReader(IStorageContentGateway con
                 || item.Sha256 is not null && !string.Equals(item.Sha256, value.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw Error("artifact_storage_content_changed");
         }
+        using var bytes = new MemoryStream();
         var chunkSize = Math.Max(1, Math.Min((options ?? new()).TransferChunkBytes, value.Target.Policy.MaximumReadBytes));
         do
         {

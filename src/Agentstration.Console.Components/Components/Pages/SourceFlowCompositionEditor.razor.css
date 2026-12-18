@@ -2,3 +2,5 @@
 label { min-width: 0; }
 select { width: 100%; min-width: 0; max-width: 100%; }
 h2, p, small { overflow-wrap: anywhere; }
+.source-orchestration-settings { margin-top:1rem; padding-top:.75rem; border-top:1px solid var(--border); }
+.source-orchestration-settings > summary { color:var(--muted); cursor:pointer; font-size:.85rem; }

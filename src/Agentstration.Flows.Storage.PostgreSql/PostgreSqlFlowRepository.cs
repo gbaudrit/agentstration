@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Flows;
@@ -60,6 +61,7 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     private const string DraftKind = "draft";
     private const string RunEventKind = "runEvent";
     private const string InputRequestKind = "inputRequest";
+    private const string ToolResponseKind = "toolResponse";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
@@ -306,7 +308,7 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         var documents = await context.Documents.Where(value =>
             value.ScopeRef == executionScopeRef.Value
             && (value.Key == RunKey(executionScopeRef, runId)
-                || (value.FlowId == runId && (value.Kind == RunEventKind || value.Kind == InputRequestKind))))
+                || (value.FlowId == runId && (value.Kind == RunEventKind || value.Kind == InputRequestKind || value.Kind == ToolResponseKind))))
             .ToArrayAsync(cancellationToken);
         var run = documents.SingleOrDefault(value => value.Kind == RunKind)
             ?? throw new FlowRunNotFoundException(runId);
@@ -361,6 +363,40 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         document.UpdatedAt = now;
         await SaveUpdateAsync(context, cancellationToken);
         return new StoredFlowDraft(draft, document.ETag, now);
+    }
+
+    public async Task StoreToolResponseAsync(ResourceScopeRef scopeRef, string runId, string captureId,
+        JsonElement capture, DateTimeOffset capturedAt, CancellationToken cancellationToken)
+    {
+        await using var strategyContext = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var strategy = strategyContext.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+            await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            if (!await context.Documents.AnyAsync(value => value.Key == RunKey(scopeRef, runId), cancellationToken))
+                throw new FlowRunNotFoundException(runId);
+            var key = ToolResponseKey(scopeRef, runId, captureId);
+            var existing = await context.Documents.SingleOrDefaultAsync(value => value.Key == key, cancellationToken);
+            if (existing is null)
+                context.Documents.Add(Document(scopeRef, key, ToolResponseKind, new FlowId(runId), null, capture, capturedAt));
+            else
+            {
+                existing.Payload = Serialize(capture);
+                existing.UpdatedAt = capturedAt;
+            }
+            await SaveUpdateAsync(context, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        });
+    }
+
+    public async Task<JsonElement?> GetToolResponseAsync(ResourceScopeRef scopeRef, string runId, string captureId,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var key = ToolResponseKey(scopeRef, runId, captureId);
+        var document = await context.Documents.AsNoTracking().SingleOrDefaultAsync(value => value.Key == key, cancellationToken);
+        return document is null ? null : Deserialize<JsonElement>(document);
     }
 
     public async Task<FlowRunEvent> AppendRunEventAsync(FlowRunEvent runEvent, CancellationToken cancellationToken)
@@ -531,6 +567,8 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     private static string DraftKey(WorkspaceId workspaceId, ResourceScopeRef ownerScopeRef, FlowId id) =>
         $"workspace:{workspaceId}:owner:{ownerScopeRef.Value}:flow:{id.Namespace.Value}:{id.Value}:draft";
     private static ResourceScopeRef DraftOwnerScope(FlowDraft draft) => draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
+    private static string ToolResponseKey(ResourceScopeRef scopeRef, string runId, string captureId) =>
+        $"scope:{scopeRef.Value}:run:{runId}:tool-response:{captureId}";
     private static string RunEventKey(ResourceScopeRef scopeRef, string runId, long sequence) => $"scope:{scopeRef.Value}:run:{runId}:event:{sequence:D12}";
     private static string InputRequestKey(ResourceScopeRef scopeRef, string runId, string requestId) => $"scope:{scopeRef.Value}:run:{runId}:input:{requestId}";
     private static string NewETag() => $"\"{Guid.NewGuid():N}\"";

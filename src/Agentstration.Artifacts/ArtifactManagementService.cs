@@ -14,7 +14,7 @@ public sealed class ArtifactManagementService(
     IArtifactStagingToolExecutor staging,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
-    IArtifactDurableStore? durable = null) : IStoredArtifactRegistrar
+    IArtifactDurableStore? durable = null, ArtifactStorageReferenceLimits? referenceLimits = null) : IStoredArtifactRegistrar
 {
     public const int MaximumChunkBytes = 256 * 1024;
 
@@ -455,7 +455,7 @@ public sealed class ArtifactManagementService(
                 || request.DataContract?.SchemaEvidence is not null)
                 throw Error("artifact_record_contract_invalid", "Record publications require separate record and whole-array contracts.");
         }
-        var reference = ArtifactStorageReferences.Encode(materialization);
+        var reference = ArtifactStorageReferences.Encode(materialization, referenceLimits);
         var stat = await (durable ?? throw Error("artifact_materialization_unavailable", "Artifact storage is unavailable."))
             .StatAsync(materialization.WorkspaceId, reference, cancellationToken);
         if (stat.Length != materialization.Length || !string.Equals(stat.Sha256, materialization.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -728,6 +728,7 @@ public sealed class ArtifactManagementService(
     {
         var contract = DataContracts.Declared(declaration.Schema, declaration.Origin, declaration.MediaType)
             ?? throw DataContracts.Failure("data_contract_unresolved", "artifact-publication", "artifact", "$", "contract_missing", "concrete contract", "absent");
+        contract = contract with { DeclaredMode = declaration.DeclaredMode, SchemaEvidence = declaration.SchemaEvidence, Derivation = declaration.Derivation };
         if (contract.MediaType is { } expected && !string.Equals(expected, mediaType, StringComparison.OrdinalIgnoreCase))
             throw DataContracts.Failure("data_contract_media_mismatch", "artifact-publication", contract.Origin, "$", "media_type", expected, mediaType);
         if (contract.Schema is null && !DataContracts.IsJsonMediaType(mediaType)) return contract with { Validated = true };
@@ -745,7 +746,7 @@ public sealed class ArtifactManagementService(
             await content.WriteAsync(chunk, token);
         }
         _ = DataContracts.ReadUtf8(contract, content.GetBuffer().AsSpan(0, (int)content.Length), "artifact-publication");
-        return contract with { DeclaredMode = declaration.DeclaredMode, Validated = true, SchemaEvidence = declaration.SchemaEvidence };
+        return contract with { Validated = true };
     }
 
     private static bool SameReceipt(ArtifactStorageReceipt left, ArtifactStorageReceipt right) =>
@@ -756,6 +757,8 @@ public sealed class ArtifactManagementService(
         && left.DataContract?.Origin == right.DataContract?.Origin
         && left.DataContract?.Validated == right.DataContract?.Validated
         && left.DataContract?.SchemaEvidence == right.DataContract?.SchemaEvidence
+        && System.Text.Json.JsonElement.DeepEquals(System.Text.Json.JsonSerializer.SerializeToElement(left.DataContract?.Derivation),
+            System.Text.Json.JsonSerializer.SerializeToElement(right.DataContract?.Derivation))
         && left.Length == right.Length
         && string.Equals(left.Sha256, right.Sha256, StringComparison.OrdinalIgnoreCase)
         && left.Provenance.Count == right.Provenance.Count

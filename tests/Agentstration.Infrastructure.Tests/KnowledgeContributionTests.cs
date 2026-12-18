@@ -60,7 +60,7 @@ public sealed partial class KnowledgeMetadataTests
     }
 
     [TestMethod]
-    public async Task StructuredContributionPushesExactDocumentSelectionToGatewayAndRetainsItAcrossPages()
+    public async Task StructuredContributionQueriesOnlyItsExactPublicationAcrossPages()
     {
         var f = new Fixture(artifacts: 3, structured: true);
         using var scope = f.Push();
@@ -78,11 +78,11 @@ public sealed partial class KnowledgeMetadataTests
             Query = JsonSerializer.SerializeToElement(new { })
         }, default);
         Assert.AreEqual(a, first.Contribution);
-        CollectionAssert.AreEqual(new[] { "document-1" }, f.Documents.Queries.Single().DocumentIds!.ToArray());
+        CollectionAssert.AreEqual(new[] { "document-1" }, f.Documents.Queries.Single().Members.Select(member => member.Id).ToArray());
         Assert.IsNotNull(first.NextCursor);
         await Assert.ThrowsAsync<KnowledgeAccessException>(() => f.Access.QueryDocumentsAsync(f.Id, new() { Cursor = first.NextCursor }, default));
         _ = await f.Access.QueryDocumentsAsync(f.Id, new() { Cursor = first.NextCursor, Contribution = a }, default);
-        Assert.IsTrue(f.Documents.Queries.All(q => q.DocumentIds!.SequenceEqual(["document-1"])));
+        Assert.IsTrue(f.Documents.Queries.All(q => q.PublicationId == "publication-1" && q.Members.Select(member => member.Id).SequenceEqual(["document-1"])));
         Assert.AreEqual(0, f.Publications.Reads.Count);
     }
 
@@ -124,7 +124,12 @@ public sealed partial class KnowledgeMetadataTests
                 Digest = "proposal-a",
                 ToolSetName = "supplier-access",
                 Tools = [candidate]
-            }
+            },
+            Operations = [new()
+            {
+                Operation = KnowledgeSourceOperation.Describe, Route = "describe", Capability = "knowledge.describe",
+                CallableName = "supplier-describe", Tool = new("supplier-describe", f.Source.ScopeRef)
+            }]
         });
         f.Authorization.Denied.UnionWith([Agentstration.Identity.Contracts.AuthorizationPermissions.RunsExecute, Agentstration.Identity.Contracts.AuthorizationPermissions.ArtifactsReadContent]);
         var result = await f.Access.DescribeAsync(f.Id, new("published-a"), default);
@@ -139,12 +144,16 @@ public sealed partial class KnowledgeMetadataTests
         Assert.IsEmpty(result.Contributions.Single().Schemas);
         Assert.AreEqual("Contracts", result.ToolSummaries.Single().DisplayName);
         Assert.AreEqual("contracts-b70461ec", result.Contributions.Single().Input);
-        Assert.AreEqual("contracts-b70461ec", result.Contributions.Single().DescribeArguments.GetProperty("request").GetProperty("input").GetString());
+        Assert.AreEqual("supplier-describe", result.Contributions.Single().DescribeTool);
+        Assert.AreEqual("contracts-b70461ec", result.Contributions.Single().DescribeArguments!.Value.GetProperty("request").GetProperty("input").GetString());
         var aliased = await f.Access.DescribeAsync(f.Id, new("published-a", Input: "contracts-b70461ec"), default);
         Assert.AreEqual(selection, aliased.Contributions.Single().Selection);
         var detailed = await f.Access.DescribeAsync(f.Id, new("published-a", Input: "contracts"), default);
         Assert.AreEqual("input", detailed.DetailLevel);
         Assert.AreEqual("Contracts", detailed.Tools.Single().DisplayName);
+        Assert.IsNull(detailed.Contributions.Single().DescribeTool);
+        Assert.IsNull(detailed.Contributions.Single().DescribeArguments);
+        Assert.IsEmpty(detailed.Access);
         Assert.HasCount(1, detailed.Contributions.Single().DocumentIds);
         await Assert.ThrowsAsync<KnowledgeAccessException>(() => f.Access.DescribeAsync(f.Id, new("published-a", Input: "unknown"), default));
         Assert.AreEqual(KnowledgeContentAvailability.Unknown, result.ContentAvailability);
@@ -209,11 +218,6 @@ public sealed partial class KnowledgeMetadataTests
                     scopeRef = f.Source.ScopeRef!.Value.Value, uid = f.Source.Uid
                 })
             } };
-            if (operation != "describe") bindings.Add(new LiteralToolArgumentBinding
-            {
-                Path = "/request/profile",
-                Value = JsonSerializer.SerializeToElement(profile, JsonSerializerOptions.Web)
-            });
             f.Store.Add(new ToolDefinitionVersionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -224,7 +228,8 @@ public sealed partial class KnowledgeMetadataTests
                     Annotations = new Dictionary<string, string>
                     {
                         ["agentstration.io/knowledge-source-uid"] = f.Source.Uid.ToString("D"),
-                        ["agentstration.io/knowledge-operation"] = operation
+                        ["agentstration.io/knowledge-operation"] = operation,
+                        [KnowledgeToolMetadataService.ProfileAnnotation] = JsonSerializer.Serialize(operation == "describe" ? null : profile, JsonSerializerOptions.Web)
                     }
                 },
                 ScopeRef = f.Source.ScopeRef,

@@ -3,7 +3,7 @@
 @inject IFlowApiClient Client
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FlowRunDetailsStrings> Localizer
 <div class="causal-output" data-run-id="@RunId">
-    <button type="button" class="causal-output-toggle" data-testid="flow-causality-output-toggle" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@bodyId" @onclick="ToggleAsync"><UiIcon Name="chevron-right" />@Localizer["CausalOutput"]</button>
+    <button type="button" class="causal-output-toggle" data-testid="flow-causality-output-toggle" aria-expanded="@(expanded ? "true" : "false")" aria-controls="@bodyId" @onclick="ToggleAsync"><TablerIcon Name="chevron-right" Class="causal-output-chevron" /><TablerIcon Name="files" />@Localizer["CausalOutput"]</button>
     @if (expanded)
     {
         <div id="@bodyId" class="causal-output-body">
@@ -14,7 +14,7 @@
                 @if (Agentstration.Schemas.DataContracts.ParseFailure(loaded.Error?.Details) is { } failure)
                 {
                     <p class="causal-failure-origin">@Localizer[failure.FlowRunId == loaded.Id ? "CausalFailureOrigin" : "CausalFailurePropagated"]
-                        <a href="@FlowRunInspection.RunUrl(failure.FlowRunId ?? loaded.Id, Scope, LogicalScope, failure.StepName)">@(failure.StepName ?? failure.FlowRunId ?? loaded.Id)</a> <code>@loaded.Error!.Code</code></p>
+                        <a class="resource-name-link" href="@FlowRunInspection.RunUrl(failure.FlowRunId ?? loaded.Id, Scope, LogicalScope, failure.StepName)">@(failure.StepName ?? failure.FlowRunId ?? loaded.Id)</a> <code>@loaded.Error!.Code</code></p>
                 }
                 <FlowRunOutput Run="loaded" MaximumPreviewCharacters="16384" />
             }

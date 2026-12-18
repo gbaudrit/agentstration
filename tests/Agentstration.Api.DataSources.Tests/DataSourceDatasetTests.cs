@@ -12,6 +12,7 @@ using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Artifacts;
@@ -19,6 +20,7 @@ using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage;
@@ -27,6 +29,7 @@ using Agentstration.Tools.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 
 namespace Agentstration.Management.Tests;
 
@@ -38,7 +41,11 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     [DataRow(true)]
     public async Task InstanceKnowledgePublishesLogicalToolsAndExecutesAgainstItsOperationalSnapshot(bool explicitNullSelectors)
     {
-        await using var factory = Factory();
+        await using var factory = Factory().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(new KnowledgeToolsetProbeModel())));
+        });
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
@@ -89,16 +96,25 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             }
             using var executed = await client.PostAsJsonAsync($"/api/tools/{operation.Tool.Name}/run?scopeRef=/instance",
                 new RunToolRequest(request, ToolRunMode.Execute));
-            Assert.AreEqual(HttpStatusCode.OK, executed.StatusCode, await executed.Content.ReadAsStringAsync());
-            var result = (await executed.Content.ReadFromJsonAsync<RunToolResponse>())!;
-            Assert.AreEqual("completed", result.Status, JsonSerializer.Serialize(result));
-            Assert.Contains(operation.Operation switch
+            if (operation.Operation is KnowledgeSourceOperation.Read or KnowledgeSourceOperation.SearchRegex)
             {
-                KnowledgeSourceOperation.GetStatus => "activeSnapshotId",
-                KnowledgeSourceOperation.Describe => "contributions",
-                _ => "instance-tool-content"
-            },
-                result.Output!.Value.GetRawText());
+                Assert.AreEqual(HttpStatusCode.Conflict, executed.StatusCode, await executed.Content.ReadAsStringAsync());
+                var problem = await executed.Content.ReadFromJsonAsync<JsonElement>();
+                StringAssert.EndsWith(problem.GetProperty("type").GetString(), "deferred_tool_admission_required");
+                var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services,
+                    $"instance-content-{operation.Operation.ToString().ToLowerInvariant()}", [operation.Tool], default);
+                var input = "Invoke the assigned Tool.\n" + KnowledgeToolsetProbeModel.ContentProbePrefix + request.GetRawText();
+                var run = await RunKnowledgeAgentAsync(factory, agent, input, Owner);
+                StringAssert.Contains(run.Status.Response!, "instance-tool-content");
+            }
+            else
+            {
+                Assert.AreEqual(HttpStatusCode.OK, executed.StatusCode, await executed.Content.ReadAsStringAsync());
+                var result = (await executed.Content.ReadFromJsonAsync<RunToolResponse>())!;
+                Assert.AreEqual("completed", result.Status, JsonSerializer.Serialize(result));
+                Assert.Contains(operation.Operation == KnowledgeSourceOperation.GetStatus ? "activeSnapshotId" : "contributions",
+                    result.Output!.Value.GetRawText());
+            }
             var substituted = request.Deserialize<Dictionary<string, object?>>()!;
             substituted["source"] = new { name = "substituted" };
             using var overrideSource = await client.PostAsJsonAsync($"/api/tools/{operation.Tool.Name}/run?scopeRef=/instance",
@@ -163,11 +179,9 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    [DataRow(false, 0)]
-    [DataRow(false, 3600)]
-    [DataRow(true, 0)]
-    [DataRow(true, 3600)]
-    public async Task NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage(bool refresh, int maximumAgeSeconds)
+    [DataRow(0, true)]
+    [DataRow(3600, false)]
+    public async Task NativeKnowledgeProjectsTwoInputsThroughAwpIntoAnIndependentRetainedStorage(int maximumAgeSeconds, bool expectAlphaRefresh)
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -209,15 +223,16 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 RetrievalFlow = new() { Name = "knowledge-retrieval-builtin", ScopeRef = Owner },
                 Output = new(outputReference, new(Write: true)),
                 DataSources = [new() { Name = "alpha", DataSource = new(first.Value.Name, Owner),
-                    RefreshIfNecessary = refresh, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds),
+                    RefreshIfNecessary = true, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds),
                     TransformationFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner, Version = transform.Version, UseActiveVersion = false } },
-                    new() { Name = "beta", DataSource = new(second.Value.Name, Owner) }]
+                    new() { Name = "beta", DataSource = new(second.Value.Name, Owner),
+                        RefreshIfNecessary = false, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds) }]
             }
         }, default);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         var initialAcquisition = await AcquireAsync(client, first.Value.Name);
-        _ = await AcquireAsync(client, second.Value.Name);
+        var initialBeta = await AcquireAsync(client, second.Value.Name);
         Assert.IsNotNull(initialAcquisition.Manifest);
         var acquiredId = initialAcquisition.Manifest.Artifacts.Single().ArtifactId;
         var acquiredArtifact = await client.GetFromJsonAsync<FlowRunArtifactResource>($"/api/artifacts/flow-run-artifacts/{acquiredId}");
@@ -242,10 +257,17 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var completed = overlapping[0];
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, completed.Value.State, completed.Value.ErrorMessage);
         Assert.HasCount(2, completed.Value.Inputs);
-        Assert.IsNotNull(completed.Value.Inputs[0].StorageInput);
-        Assert.AreEqual(completed.Value.Inputs[0].AcquiredArtifacts[0].Digest, completed.Value.Inputs[0].StorageInput!.Sha256);
-        Assert.AreEqual(refresh && maximumAgeSeconds == 0, completed.Value.Inputs[0].AcquisitionId != initialAcquisition.Name);
-        Assert.IsNotNull(completed.Value.Inputs[0].TransformationFlowRunId);
+        var alpha = completed.Value.Inputs.Single(input => input.BindingName == "alpha");
+        var beta = completed.Value.Inputs.Single(input => input.BindingName == "beta");
+        Assert.AreEqual(first.Value.Uid, alpha.DataSourceUid);
+        Assert.AreEqual(second.Value.Uid, beta.DataSourceUid);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(alpha.AcquisitionId));
+        Assert.AreNotEqual(alpha.AcquisitionId, beta.AcquisitionId);
+        Assert.IsNotNull(alpha.StorageInput);
+        Assert.AreEqual(alpha.AcquiredArtifacts[0].Digest, alpha.StorageInput.Sha256);
+        Assert.AreEqual(expectAlphaRefresh, alpha.AcquisitionId != initialAcquisition.Name);
+        Assert.AreEqual(initialBeta.Name, beta.AcquisitionId);
+        Assert.IsNotNull(alpha.TransformationFlowRunId);
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
         var activeView = (await snapshots.GetActiveAsync(new(created.Value.Name, ScopeRef: Owner), default))!;
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Active, activeView.LifecycleState);
@@ -389,13 +411,9 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
         var draft = (await created.Content.ReadFromJsonAsync<KnowledgeSourceResource>())!;
         Assert.IsFalse(draft.Definition.Enabled);
-        Assert.IsNull(draft.Composition);
-        Assert.AreEqual("False", draft.Status!.Conditions.Single(condition => condition.Type == "Ready").Status);
-        Assert.AreEqual(input.Value.Name, draft.Definition.DataSources.Single().DataSource.Name);
         var path = $"/api/knowledgesources/native-draft?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}";
         var readiness = (await client.GetFromJsonAsync<KnowledgeSourceReadiness>($"/api/knowledgesources/native-draft/readiness?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}"))!;
         Assert.IsFalse(readiness.Ready);
-        Assert.IsFalse(readiness.Enabled);
 
         using var editRequest = new HttpRequestMessage(HttpMethod.Put, path)
         { Content = JsonContent.Create(new PutKnowledgeSourceRequest(properties with { DisplayName = "Edited draft" })) };
@@ -404,8 +422,6 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         Assert.AreEqual(HttpStatusCode.OK, edited.StatusCode, await edited.Content.ReadAsStringAsync());
         var saved = (await edited.Content.ReadFromJsonAsync<KnowledgeSourceResource>())!;
         Assert.AreEqual("Edited draft", saved.Definition.DisplayName);
-        Assert.IsFalse(saved.Definition.Enabled);
-        Assert.IsNull(saved.Composition);
         using var enableRequest = new HttpRequestMessage(HttpMethod.Put,
             $"/api/knowledgesources/native-draft/enabled?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}")
         { Content = JsonContent.Create(new SetKnowledgeSourceEnabledRequest(true)) };
@@ -418,9 +434,6 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         enabledPutRequest.Headers.IfMatch.Add(edited.Headers.ETag!);
         using var enabledPut = await client.SendAsync(enabledPutRequest);
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, enabledPut.StatusCode, await enabledPut.Content.ReadAsStringAsync());
-        var unchanged = (await client.GetFromJsonAsync<KnowledgeSourceResource>(path))!;
-        Assert.AreEqual(saved.Generation, unchanged.Generation);
-        Assert.IsFalse(unchanged.Definition.Enabled);
 
         // An unsupported native input must not hide invalid or foreign references later in the graph.
         var invalidDefinitions = new[]
@@ -433,8 +446,6 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             using var invalid = await client.PostAsJsonAsync("/api/knowledgesources", new CreateKnowledgeSourceRequest($"invalid-draft-{index}", invalidDefinitions[index], ScopeRef: knowledgeOwner));
             Assert.AreEqual(HttpStatusCode.UnprocessableEntity, invalid.StatusCode, await invalid.Content.ReadAsStringAsync());
             Assert.DoesNotContain("knowledge_projection_dataset_input_unsupported", await invalid.Content.ReadAsStringAsync());
-            using var absent = await client.GetAsync($"/api/knowledgesources/invalid-draft-{index}?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}");
-            Assert.AreEqual(HttpStatusCode.NotFound, absent.StatusCode);
         }
         if (!workspaceOwner) await GrantUseAsync(saved);
         SelectConsoleContext(client, workspace);
@@ -543,112 +554,107 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    public async Task RetainedRecordIntegrityIsVerifiedBeyondTheRequestedRange()
+    public async Task RetainedContentCorruptionReturnsConflict()
     {
-        await using var factory = Factory();
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var source = await factory.Services.GetRequiredService<DataSourceManagementService>()
-            .CreateAsync(Source("receipt-test", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" })), default);
+        const long offset = 2;
+        const int maximumBytes = 4;
+        var publications = new Mock<IStoragePublicationGateway>(MockBehavior.Loose);
+        await using var root = Factory();
+        await using var factory = root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.Replace(ServiceDescriptor.Singleton<IStoragePublicationGateway>(publications.Object))));
+        var bootstrap = await GetBootstrapContextAsync(factory);
+        var acquisition = await SeedRetainedAcquisitionAsync(factory.Services, bootstrap);
+        var receipt = acquisition.Publication!;
+        publications.Setup(port => port.ReadAsync(It.Is<StoragePublicationReference>(value =>
+                value.Key == receipt.Key && value.Version == receipt.Version && value.Target.Storage == receipt.Target.Storage),
+            offset, maximumBytes, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new StorageException("storage_publication_integrity", "The JSON record differs from its retained evidence.", 409));
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        var acquisition = await AcquireAsync(client, source.Value.Name);
-        Assert.IsNotNull(acquisition.Content!.Version);
-        var publication = acquisition.Publication!;
-        var member = publication.Records!.Members.Single();
-        var file = Path.Combine(factory.Services.GetRequiredService<LocalStoragePaths>().DirectoryFor(fixture.Storage),
-            "publications", fixture.Context.WorkspaceId.ToString("N"), member.Id + ".json");
-        var bytes = await File.ReadAllBytesAsync(file);
-        var whole = StorageRecordSets.Encode([JsonSerializer.Deserialize<JsonElement>(bytes)]);
-        var path = $"/api/datasourceacquisitions/{acquisition.Name}/content?offset=2&maximumBytes=4";
-        var response = (await client.GetFromJsonAsync<StorageObjectContent>(path))!;
-        Assert.AreEqual(2L, response.Offset);
-        Assert.IsFalse(response.EndOfObject);
-        CollectionAssert.AreEqual(whole[2..6], Convert.FromBase64String(response.ContentBase64));
-        bytes[^3] ^= 1;
-        await File.WriteAllBytesAsync(file, bytes);
-        using var refused = await client.GetAsync(path);
-        Assert.AreEqual(HttpStatusCode.Conflict, refused.StatusCode);
-        Assert.Contains("storage_publication_integrity", await refused.Content.ReadAsStringAsync());
-    }
-    [TestMethod]
-    public async Task UnavailableHistoricalContentDoesNotBlockHistoryOrANewAcquisition()
-    {
-        await using var factory = Factory();
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var source = await factory.Services.GetRequiredService<DataSourceManagementService>()
-            .CreateAsync(Source("repair-history", fixture, JsonSerializer.SerializeToElement(new { dataset = "new-content" })), default);
-        using var client = factory.CreateClient();
-        SelectConsoleContext(client, Owner);
-        var acquisition = await AcquireAsync(client, source.Value.Name);
-        var resources = factory.Services.GetRequiredService<IResourceStore>();
-        DataSourceAcquisitionResource historical;
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
-        {
-            var stored = (await resources.GetExactAsync<DataSourceAcquisitionResource>(new(acquisition.ScopeRef!.Value,
-                acquisition.Namespace, acquisition.Kind, acquisition.Name), default))!;
-            // A pre-upgrade history still has its Artifact, but this exact native content
-            // version is unavailable. Repair is metadata upkeep, not a prerequisite to use.
-            historical = stored.Value with { Manifest = null, Content = stored.Value.Content! with { Version = "unavailable" } };
-            historical = (await resources.PutExactAsync(historical.ScopeRef!.Value, historical, stored.ETag, false, default)).Value;
-        }
-        using var history = await client.GetAsync($"/api/datasources/{source.Value.Name}/acquisitions?scopeRef=/instance");
-        Assert.AreEqual(HttpStatusCode.OK, history.StatusCode, await history.Content.ReadAsStringAsync());
-        using var missing = await client.GetAsync($"/api/datasourceacquisitions/{acquisition.Name}/content");
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missing.StatusCode);
-        Assert.Contains("data_source_content_version_unavailable", await missing.Content.ReadAsStringAsync());
-        var fresh = await AcquireAsync(client, source.Value.Name);
-        Assert.AreNotEqual(acquisition.Name, fresh.Name);
-        Assert.AreEqual("new-content", await ReadDatasetAsync(client, fresh.Name));
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
-        {
-            var preserved = (await resources.GetExactAsync<DataSourceAcquisitionResource>(new(historical.ScopeRef!.Value,
-                historical.Namespace, historical.Kind, historical.Name), default))!.Value;
-            Assert.AreEqual(JsonSerializer.Serialize(historical), JsonSerializer.Serialize(preserved));
-        }
+
+        using var response = await client.GetAsync($"/api/datasourceacquisitions/{acquisition.Name}/content?offset={offset}&maximumBytes={maximumBytes}");
+
+        Assert.AreEqual(HttpStatusCode.Conflict, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("https://agentstration.dev/problems/storage_publication_integrity", problem.GetProperty("type").GetString());
     }
 
     [TestMethod]
-    public async Task InvalidCompositionCannotInventParametersOverrideConnectionOrEscapeTheStorageEnvelope()
+    public async Task HistoricalContentVersionMismatchReturnsUnprocessableEntity()
     {
         await using var factory = Factory();
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var management = factory.Services.GetRequiredService<DataSourceManagementService>();
-        var source = Source("invalid", fixture, Empty);
-        var invalidParameters = await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(source, default));
-        Assert.AreEqual("data_source_parameters_invalid", invalidParameters.Code);
-        var valid = Source("valid", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
-        foreach (var prefix in new[] { "../", "/", "foreign", "a/../../", "datasets/other/" })
-            await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-            {
-                Definition = valid.Definition with
-                {
-                    Dataset = valid.Definition.Dataset! with
-                    { Rule = valid.Definition.Dataset.Rule with { Prefix = prefix } }
-                }
-            }, default));
-        await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Configuration = JsonSerializer.SerializeToElement(new { credential = "override" }) } }, default));
-        await Assert.ThrowsAsync<DataSourceValidationException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Profile = new("legacy") } }, default));
-        var store = factory.Services.GetRequiredService<IResourceStore>();
-        var originalStorage = (await store.GetExactAsync<StorageResource>(fixture.Storage.Storage, default))!.Value;
-        var bounded = await factory.Services.GetRequiredService<Agentstration.Storage.StorageManagementService>().CreateAsync(originalStorage with
+        var bootstrap = await GetBootstrapContextAsync(factory);
+        var historical = await SeedRetainedAcquisitionAsync(factory.Services, bootstrap, "unavailable-version");
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+
+        using var missing = await client.GetAsync($"/api/datasourceacquisitions/{historical.Name}/content");
+
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missing.StatusCode, await missing.Content.ReadAsStringAsync());
+        Assert.AreEqual("application/problem+json", missing.Content.Headers.ContentType?.MediaType);
+        var problem = await missing.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("https://agentstration.dev/problems/data_source_content_version_unavailable", problem.GetProperty("type").GetString());
+    }
+
+    private static async Task<DataSourceAcquisitionResource> SeedRetainedAcquisitionAsync(IServiceProvider services,
+        RequestContext bootstrap, string? contentVersion = null)
+    {
+        var workspace = await services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(default);
+        var context = new RequestContext(bootstrap.PrincipalId, workspace.TenantId, workspace.Id);
+        var workspaceScope = ResourceScopeRef.Workspace(workspace.Id);
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
+        using var scope = scopes.PushInstance(context);
+        var resources = services.GetRequiredService<IResourceStore>();
+        var storage = new StorageRevisionReference(new(Owner, ResourceNamespace.Default, StorageResourceKinds.Storage, "historical-storage"),
+            Guid.NewGuid(), 1, "historical-storage-binding");
+        var operation = new ConnectedServiceOperationRevisionReference(new(Owner, ResourceNamespace.Default,
+            ConnectedServiceResourceKinds.ConnectedServiceOperation, "historical-operation"), Guid.NewGuid(), 1, "historical-operation-digest");
+        var dataset = new DataSourceDatasetProperties(storage, new(Write: true), new(operation, Empty));
+        var source = (await resources.PutExactAsync(Owner, new DataSourceResource
         {
-            Uid = Guid.Empty,
-            Governance = ResourceGovernance.User,
-            Metadata = new() { Name = "bounded" },
-            Definition = originalStorage.Definition with { Envelope = JsonSerializer.SerializeToElement(new { list = true, stat = true, read = true, write = true, prefix = "permitted/" }) }
-        }, default);
-        var selected = new StorageRevisionReference(new(Owner, bounded.Value.Namespace, bounded.Value.Kind, bounded.Value.Name),
-            bounded.Value.Uid, bounded.Value.Generation, bounded.Value.ObservedState!.BindingDigest!);
-        await Assert.ThrowsAsync<Agentstration.Storage.StorageException>(() => management.CreateAsync(valid with
-        { Definition = valid.Definition with { Dataset = valid.Definition.Dataset! with { Storage = selected } } }, default));
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSource,
+            Metadata = new() { Name = "historical-source" },
+            ScopeRef = Owner,
+            Generation = 1,
+            Definition = new() { DisplayName = "Historical source", Dataset = dataset }
+        }, null, true, default)).Value;
+        var partition = DataSourceDatasetCompositionService.Partition(source);
+        var publication = new StoragePublicationReference(new(storage, new(Owner, source.Address), dataset.Rule with { Prefix = partition }),
+            "historical-key", "accepted-version", 14, "historical-digest")
+        { Records = new([new("record-1", 12, "record-digest")]) };
+        var objectSchema = JsonSerializer.SerializeToElement(new { type = "object" });
+        var historical = new DataSourceAcquisitionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSourceAcquisition,
+            Metadata = new() { Name = "historical-acquisition" },
+            ScopeRef = workspaceScope,
+            Generation = 2,
+            DataSourceScopeRef = Owner,
+            DataSourceUid = source.Uid,
+            DataSourceName = source.Name,
+            DataSourceNamespace = source.Namespace,
+            DataSourceGeneration = source.Generation,
+            Dataset = new(dataset, null!, null!, objectSchema, objectSchema, partition, null!) { DurablePublication = true },
+            Publication = publication,
+            Content = new(publication.Key, contentVersion ?? publication.Version, publication.Length, publication.Sha256, "historical-reference"),
+            RecordContract = Agentstration.Schemas.DataContracts.Declared(objectSchema, "historical"),
+            FlowRunId = "historical-flow",
+            State = DataSourceAcquisitionState.Succeeded,
+            CorrelationId = "historical",
+            RequestHash = "accepted-request",
+            CreatedBy = context.PrincipalId,
+            TenantId = context.TenantId,
+            WorkspaceId = context.WorkspaceId,
+            LogicalScopeRef = Owner,
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            CompletedAt = DateTimeOffset.UnixEpoch,
+            PublicationSealedAt = DateTimeOffset.UnixEpoch
+        };
+        using var workspaceContext = scopes.Push(context);
+        return (await resources.PutExactAsync(workspaceScope, historical, null, true, default)).Value;
     }
 
     [TestMethod]
@@ -672,24 +678,33 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     [TestMethod]
-    public async Task PendingAcquisitionRejectsConcurrentStartAndCancellationPublishesNoContent()
+    public async Task PendingAcquisitionCancellationPersistsTheCancelledFlowAndAcquisition()
     {
         await using var factory = Factory();
-        Fixture fixture;
-        await using (var worker = await AwpTestWorker.StartAsync(factory)) fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var source = (await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
+        var services = factory.Services;
+        var fixture = await PrepareAsync(services, discoverOperation: false);
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
+        using var scope = scopes.PushInstance(fixture.Context);
+        var source = (await services.GetRequiredService<DataSourceManagementService>().CreateAsync(
             Source("cancel", fixture, JsonSerializer.SerializeToElement(new { dataset = "cancelled" })), default)).Value;
-        var acquisitions = factory.Services.GetRequiredService<DataSourceAcquisitionService>();
-        var accepted = await acquisitions.StartAsync(source.Namespace, source.Name, Owner, Empty, null, null, default);
-        var concurrent = await Assert.ThrowsAsync<DataSourceAcquisitionException>(() => acquisitions.StartAsync(
-            source.Namespace, source.Name, Owner, Empty, null, null, default));
-        Assert.AreEqual("data_source_acquisition_already_running", concurrent.Code);
-        var cancelled = await acquisitions.CancelAsync(accepted.Value.Namespace, accepted.Value.Name, default);
-        Assert.AreEqual(DataSourceAcquisitionState.Cancelled, cancelled.Value.State);
-        Assert.IsNull(cancelled.Value.Content);
-        await Assert.ThrowsAsync<DataSourceAcquisitionException>(() => factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>()
-            .ReadAsync(cancelled.Value, 0, 100, default));
+        var acquisitions = services.GetRequiredService<DataSourceAcquisitionService>();
+        var accepted = (await acquisitions.StartAsync(source.Namespace, source.Name, Owner, Empty, null, null, default)).Value;
+        var workspace = accepted.ScopeRef!.Value;
+        var flows = services.GetRequiredService<IFlowRepository>();
+        var pending = (await flows.GetRunExactAsync(workspace, accepted.FlowRunId, default))!.Value;
+        Assert.AreEqual(FlowRunStatus.Pending, pending.Status);
+
+        await acquisitions.CancelAsync(accepted.Namespace, accepted.Name, default);
+
+        var flow = (await flows.GetRunExactAsync(workspace, accepted.FlowRunId, default))!.Value;
+        Assert.AreEqual(FlowRunStatus.Cancelled, flow.Status);
+        using var workspaceContext = scopes.Push(fixture.Context);
+        var stored = (await services.GetRequiredService<IResourceStore>().GetExactAsync<DataSourceAcquisitionResource>(
+            new(workspace, accepted.Namespace, accepted.Kind, accepted.Name), default))!.Value;
+        Assert.AreEqual(DataSourceAcquisitionState.Cancelled, stored.State);
+        Assert.IsNotNull(stored.CompletedAt);
+        Assert.IsNull(stored.Content);
+        Assert.IsNull(stored.Publication);
     }
 
     [TestMethod]

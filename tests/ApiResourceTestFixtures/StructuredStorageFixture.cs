@@ -8,16 +8,21 @@ using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.AspNetCore;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.Aep;
+using Agentstration.Asc.OData;
 using Agentstration.Asc.Server;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Extensions.PostgreSql;
 using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Infrastructure.Storage;
+using Agentstration.JsonSchemaToEdm;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Storage;
@@ -48,14 +53,43 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     public Guid Collection => Storage.Definition.Collections.Single(c => c.Name == "shared").Uid;
     public StorageDocumentTarget Target(ResourceScopeRef consumer) => new(Reference, new(consumer, Storage.Address), Collection,
         Storage.Definition.Collections.Single(c => c.Uid == Collection).Policy);
+    internal async Task<StructuredIngestionDesign> AdoptAsync(IServiceProvider services, ResourceScopeRef owner, string name,
+        SchemaBinding schema, IReadOnlyList<string> properties, string materializationPath = "", SchemaBinding? sharedModel = null, IReadOnlyList<PropertySelection>? selectedFields = null)
+    {
+        var models = services.GetRequiredService<IStructuredModelAuthoring>();
+        var draft = new StructuredModelPreviewRequest(schema,
+            new(materializationPath, selectedFields ?? properties.Select(property => new PropertySelection(property)).ToArray()), "Record", "Records");
+        var preview = await models.PreviewAsync(draft, default);
+        Assert.IsNotNull(preview.Model, JsonSerializer.Serialize(preview.Diagnostics));
+        Assert.IsNotNull(preview.Mapping, JsonSerializer.Serialize(preview.Diagnostics));
+        var spaces = services.GetRequiredService<DataSpaceService>();
+        var space = await spaces.CreateAsync(new(name, new(name, Reference), owner), default);
+        var adopted = await spaces.AdoptAsync(owner, space.Value.Namespace, space.Value.Name,
+            new("1.0.0", preview.Format, sharedModel ?? InlineSchema(preview.Model.Value, preview.Format, preview.Dialect)),
+            space.ETag, default);
+        var revision = adopted.Value.ModelRevisions.Single();
+        return new(new(new(owner, space.Value.Namespace, space.Value.Kind, space.Value.Name), space.Value.Uid, revision.Uid),
+            revision.EntitySets.Single().Uid, schema, JsonSerializer.SerializeToElement(preview.Mapping, JsonSerializerOptions.Web));
+    }
+
+    internal static SchemaBinding InlineSchema(JsonElement schema, string format = SchemaFormatIds.JsonSchema, string? dialect = null) =>
+        new() { Inline = new() { Format = format, Dialect = dialect, Content = schema } };
+
     public async ValueTask DisposeAsync() { await extension.StopAsync(); await extension.DisposeAsync(); }
+
+    internal static string RequirePostgreSql()
+    {
+        var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
+        if (string.IsNullOrWhiteSpace(connection)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable local provider.");
+        return connection;
+    }
 
     internal static async Task<StructuredStorageFixture> StartAsync(IServiceProvider services, HttpClient secretClient,
         ResourceScopeRef owner, bool postgres, JsonElement? documentSchema = null,
-        Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null)
+        Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null, bool legacyCollections = true,
+        IReadOnlyDictionary<string, string?>? extensionSettings = null)
     {
-        var connectionText = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
-        if (postgres && string.IsNullOrWhiteSpace(connectionText)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the disposable local provider.");
+        var connectionText = postgres ? RequirePostgreSql() : Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
         var connection = new NpgsqlConnectionStringBuilder(connectionText ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;SslMode=Disable");
         if (postgres) await new PostgreSqlDocumentProvider(connection.ConnectionString, Schema).InitializeAsync(default);
         var builder = WebApplication.CreateBuilder(); builder.WebHost.UseUrls("http://127.0.0.1:0"); builder.Logging.ClearProviders();
@@ -65,9 +99,12 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             ["PostgreSqlDocuments:AllowedClients:0"] = "product",
             ["PostgreSqlDocuments:AllowLoopbackWithoutTls"] = "true"
         });
+        if (extensionSettings is not null)
+            builder.Configuration.AddInMemoryCollection(extensionSettings);
         builder.Services.AddPostgreSqlDocuments(builder.Configuration);
         builder.Services.AddAepStaticBearerAuthentication(o => o.AddToken("fixture", "product", Credential));
-        var factory = new BindingFactory(postgres, secretClient);
+        var factory = new BindingFactory(postgres, secretClient,
+            builder.Configuration.GetSection(AscStructuredIngestionLimits.SectionName).Get<AscStructuredIngestionLimits>());
         builder.Services.Replace(ServiceDescriptor.Singleton<IAscDocumentAepBindingFactory>(factory));
         var app = builder.Build(); app.MapPostgreSqlDocuments(); await app.StartAsync();
         try
@@ -101,7 +138,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                 using var bytes = new SecretValue(Encoding.UTF8.GetBytes(value)); await secrets.SetValueExactAsync(owner, name, bytes, default); return name;
             }
             var transportSecret = await Secret("transport", Credential);
-            var passwordSecret = await Secret("password", "public-disposable-database-fixture");
+            var passwordSecret = await Secret("password", (postgres ? connection.Password : null) ?? "public-disposable-database-fixture");
             var resources = services.GetRequiredService<IResourceStore>();
             var registration = await resources.PutExactAsync(owner, new ExtensionRegistrationResource
             {
@@ -148,7 +185,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                             Secret = new(new(ResourceNamespace.Default, SecretResourceKinds.Secret, passwordSecret), owner) }]
                 }
             }, default)).Value;
-            var version = type.Definition.Versions.Single();
+            var version = type.Definition.Versions.Single(v => v.Version == (legacyCollections ? PostgreSqlStorageTypes.LegacyVersion : PostgreSqlStorageTypes.Version));
             var storage = (await services.GetRequiredService<StorageManagementService>().CreateAsync(new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -171,10 +208,10 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
                     Bindings = version.Requirements.Select(r => new StorageExportBinding(r.Id, serviceVersion.Exports.Single(e => e.Id == r.Id))).ToArray(),
                     Configuration = Json("{}"),
                     Envelope = Json("""{"get":true,"put":true,"delete":true,"query":true,"publish":true,"queryProfiles":["odata/4.01"]}"""),
-                    Collections = [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
+                    Collections = legacyCollections ? [new() { Name = "shared", DisplayName = "Shared", Schema = documentSchema ?? Schema, SchemaBinding = schemaBinding,
                         Policy = new(Put: true, Delete: true, Publish: true, QueryProfiles: ["odata/4.01"]) },
                         new() { Name = "private", DisplayName = "Private", Schema = Schema,
-                            Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }]
+                            Policy = new(Put: true, QueryProfiles: ["odata/4.01"]) }] : []
                 }
             }, default)).Value;
             var reference = new StorageRevisionReference(new(owner, storage.Namespace, storage.Kind, storage.Name), storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
@@ -183,25 +220,36 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         catch { await app.StopAsync(); await app.DisposeAsync(); throw; }
     }
 
-    internal sealed class BindingFactory(bool postgres, HttpClient secrets) : IAscDocumentAepBindingFactory
+    internal sealed class BindingFactory(bool postgres, HttpClient secrets, AscStructuredIngestionLimits? limits = null) : IAscDocumentAepBindingFactory
     {
         private readonly ConcurrentDictionary<string, MemoryDocumentProvider> providers = new(StringComparer.Ordinal);
         public int Configurations { get; private set; }
         public bool UseWrongDocumentSchema { get; set; }
-        public string? FailureCode { get; set; }
+        public AscDocumentError? Failure { get; set; }
         public AepStorageBindingRequest? Last { get; private set; }
         public IReadOnlyList<AepStorageTypeContribution> Contributions => PostgreSqlStorageTypes.Contributions;
+        public Func<AepStorageBindingRequest, CancellationToken, Task>? BeforeBindAsync { get; set; }
+
         public async ValueTask<AscDocumentBinding> CreateAsync(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)
         {
             Configurations++; Last = request;
-            if (FailureCode is { } failure) throw new AscException(failure, "PRIVATE PROVIDER DETAILS");
-            var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets));
+            if (BeforeBindAsync is { } beforeBind) await beforeBind(request, ct);
+            if (Failure is { } failure)
+                throw new AscException(failure.Code, failure.Message) { ProviderFailure = failure.ProviderFailure };
+            var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets), limits: limits);
             var binding = await production.CreateAsync(request, caller, ct);
             if (postgres) return binding;
+            if (binding.ModelBinding is { } model)
+            {
+                var csdl = new CsdlDocumentModel(model, limits);
+                var recordSchema = JsonSerializer.SerializeToElement(ODataRecordSchema.ObjectSchema(csdl.Query.RootType));
+                var memory = providers.GetOrAdd(model.Target.EntitySetId + ":" + model.Model.Digest, _ => new(recordSchema, TimeProvider.System, csdl.Query));
+                return binding with { Provider = new MemoryIdentity(memory, (PostgreSqlDocumentProvider)binding.Provider) };
+            }
             var declared = request.DocumentCollections!.Value.Deserialize<AscDocumentCollectionDeclaration[]>(AscContract.JsonOptions)!.Single();
             var schema = UseWrongDocumentSchema ? Schema : declared.Schema;
-            var memory = providers.GetOrAdd(declared.Id + ":" + AscDocumentValidation.Digest(schema), _ => new(schema, TimeProvider.System));
-            return binding with { Provider = new MemoryIdentity(memory) };
+            var legacy = providers.GetOrAdd(declared.Id + ":" + AscDocumentValidation.Digest(schema), _ => new(schema, TimeProvider.System));
+            return binding with { Provider = new MemoryIdentity(legacy) };
         }
     }
     private sealed class Options : IOptionsMonitor<PostgreSqlOptions>
@@ -225,13 +273,22 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             return await client.SendAsync(forwarded, ct);
         }
     }
-    private sealed class MemoryIdentity(MemoryDocumentProvider inner) : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider
+    private sealed class MemoryIdentity(MemoryDocumentProvider inner, PostgreSqlDocumentProvider? modelProvider = null)
+        : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer
     {
         public string ProviderId => "postgresql-jsonb";
         public string ProviderVersion => "1.0.0";
         public JsonElement ConfigurationSchema => PostgreSqlStorageTypes.ConfigurationSchema;
-        public JsonElement DocumentSchema => inner.DocumentSchema;
-        public IReadOnlyList<AscQueryProfileDescriptor> QueryProfiles => inner.QueryProfiles;
+        public JsonElement DocumentSchema => modelProvider?.DocumentSchema ?? inner.DocumentSchema;
+        public IReadOnlyList<AscQueryProfileDescriptor> QueryProfiles => modelProvider?.QueryProfiles ?? inner.QueryProfiles;
+        public IReadOnlyList<AscStructuredCapability> StructuredCapabilities => modelProvider?.StructuredCapabilities ?? [];
+        public ValueTask<AscStructuredCheck> CheckModelAsync(AscDocumentContext context, CancellationToken ct) =>
+            ModelProvider().CheckModelAsync(context, ct);
+        public ValueTask<IReadOnlyList<AscDocumentInput>> MaterializeAsync(AscDocumentContext context, AscStructuredIngest input, CancellationToken ct) =>
+            ModelProvider().MaterializeAsync(context, input, ct);
+
+        private PostgreSqlDocumentProvider ModelProvider() => modelProvider
+            ?? throw new AscException("unsupported_capability", "This fixture has no adopted DataSpace model.");
         public ValueTask<AscDocument> GetAsync(AscDocumentContext c, AscDocumentGet r, CancellationToken ct) => inner.GetAsync(c, r, ct);
         public ValueTask<AscDocument> PutAsync(AscDocumentContext c, AscDocumentPut r, CancellationToken ct) => inner.PutAsync(c, r, ct);
         public ValueTask<AscDocumentDeleted> DeleteAsync(AscDocumentContext c, AscDocumentDelete r, CancellationToken ct) => inner.DeleteAsync(c, r, ct);

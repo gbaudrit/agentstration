@@ -1,0 +1,46 @@
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<ul class="mapping-tree source-tree">
+    <li>
+        <details open>
+            <summary><span class="tree-node @(SelectedPointer == Root.Path ? "tree-selected" : null)" aria-current="@(SelectedPointer == Root.Path ? "true" : null)">
+                <UiIcon Name="@(Root.Collection ? "layers" : "folder")" />
+                <strong>@Localizer[Root.Collection ? "Materialization.RootCollection" : "StructuredModel.Root"]</strong>
+                <small class="tree-type">@(Root.Collection ? "array" : "object")</small>
+            </span></summary>
+            @Branches(Root.Fields)
+        </details>
+    </li>
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public StructuredSchemaNode Root { get; set; } = null!;
+    [Parameter] public string? SelectedPointer { get; set; }
+
+    private RenderFragment Branches(IReadOnlyList<StructuredSchemaField> fields) => @<ul>
+        @foreach (var field in fields)
+        {
+            <li @key="field.Path">
+                @if (field.Children.Count > 0)
+                {
+                    <details open="@(SelectedPointer is not null && (SelectedPointer == field.Path || SelectedPointer.StartsWith(field.Path + "/", StringComparison.Ordinal)))">
+                        <summary>@Node(field)</summary>
+                        @Branches(field.Children)
+                    </details>
+                }
+                else
+                {
+                    @Node(field)
+                }
+            </li>
+        }
+    </ul>;
+
+    private RenderFragment Node(StructuredSchemaField field) => @<span class="tree-node @(SelectedPointer == field.Path ? "tree-selected" : null)"
+        aria-current="@(SelectedPointer == field.Path ? "true" : null)" data-source-pointer="@field.Path">
+        <UiIcon Name="@(field.Children.Count > 0 ? "folder" : "document")" />
+        <code>@field.Name</code>
+        @if (field.Type.Length > 0) { <small class="tree-type">@field.Type</small> }
+    </span>;
+}

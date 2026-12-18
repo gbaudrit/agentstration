@@ -25,6 +25,8 @@ public static partial class FlowEndpoints
         group.MapGet("/{id}/runs", ListFlowRunsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapGet("/{id}/runs/{runId}", GetFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapPost("/{id}/runs/{runId}/cancel", CancelFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        group.MapPost("/content-contracts", AnalyzeContentContractsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources)
+            .Produces<FlowContentAnalysis>().WithSummary("Resolve declared content contracts across authored transformation functions");
         group.MapPost("/drafts", CreateDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/{id}/draft", GetDraftAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPut("/{id}/draft", SaveDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);

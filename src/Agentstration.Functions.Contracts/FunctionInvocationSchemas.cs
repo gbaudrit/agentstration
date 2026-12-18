@@ -5,7 +5,7 @@ namespace Agentstration.Functions.Contracts;
 
 public static class FunctionInvocationSchemas
 {
-    public static JsonElement XmlContent { get; } = JsonSerializer.Deserialize<JsonElement>("""
+    public static JsonElement TextContent { get; } = JsonSerializer.Deserialize<JsonElement>("""
         {"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}
         """);
     // Declaration metadata belongs to the implementation contract, never to invocation values.

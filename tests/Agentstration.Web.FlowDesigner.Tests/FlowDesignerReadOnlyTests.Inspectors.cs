@@ -157,7 +157,7 @@ public sealed partial class FlowDesignerReadOnlyTests
 
         var updated = context.Services.GetRequiredService<FlowEditorStore>().State.Resource!.Definition;
         var input = updated.Steps.OfType<InputFlowStepDefinition>().Single();
-        Assert.IsNull(updated.InputSchema);
+        Assert.IsTrue(FlowInputValues.IsObject(updated.InputSchema));
         Assert.IsNull(updated.InputSchemaBinding);
         Assert.IsNull(input.Schema);
         Assert.IsNull(input.SchemaBinding);
@@ -167,7 +167,7 @@ public sealed partial class FlowDesignerReadOnlyTests
 
         updated = context.Services.GetRequiredService<FlowEditorStore>().State.Resource!.Definition;
         input = updated.Steps.OfType<InputFlowStepDefinition>().Single();
-        Assert.IsNull(updated.InputSchema);
+        Assert.IsTrue(FlowInputValues.IsObject(updated.InputSchema));
         Assert.IsNotNull(input.SchemaBinding?.Inline);
         Assert.AreEqual("object", input.SchemaBinding.Inline.Content.GetProperty("type").GetString());
     }

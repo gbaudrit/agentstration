@@ -12,23 +12,12 @@ public sealed class NativeFunctionPlatformResourceProvisioner(
     TransformationFunctionService functions,
     NativeFunctionRegistry registry,
     IResourceAccessPolicyService access,
-    IResourceGovernanceContext governance)
+    IResourceGovernanceContext governance,
+    IEnumerable<NativeFunctionCatalogEntry> catalog)
 {
     public const string Component = "functions.native";
     public const string KindName = "native";
     public const string KindVersion = "1.0.0";
-    private static readonly string[] StandardImplementations =
-        ["json.select", "json.project", "collection.filter", "collection.distinct", "artifact.explode", "json.explode", "xml.to_json"];
-    private static readonly IReadOnlyDictionary<string, string> Descriptions = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["xml.to_json"] = "Convert bounded XML using explicit child/attribute paths and namespace mappings. Expose a published transformation Schema to validate exact XSD input and JSON output contracts.",
-        ["json.select"] = "Select a JSON value at a JSON Pointer path. Returns the selected object, array or scalar as one value. An empty path selects the root; a missing path fails.",
-        ["json.explode"] = "Select a non-empty array of JSON objects as records of one logical Artifact. path selects the data; itemSchema selects an exact record contract, including a published sub-schema. Document Storage stores separate rows; builtin local Storage stores separate JSON files. At most 100 records and 64 KiB of JSON per Artifact. Existing artifact.explode creates independent Artifacts instead.",
-        ["json.project"] = "Build an object by selecting and renaming properties from a JSON value. Each name/path pair creates one output property. Selected arrays remain arrays inside that object.",
-        ["collection.filter"] = "Keep array elements whose value at the JSON Pointer path equals the supplied JSON value. Preserves input order. An empty path compares whole elements; a missing path fails.",
-        ["collection.distinct"] = "Remove duplicate array elements using the value at the JSON Pointer path as their key. Keeps the first occurrence and preserves input order. An empty path compares whole elements.",
-        ["artifact.explode"] = "Read JSON Artifact contents and prepare one publishable Artifact per array element or object value at a JSON Pointer path. Expects an Artifact manifest or an object with a content property. arrayItems preserves array order; objectValues sorts property names. Storage happens later in the publication pipeline. itemSchema validates each child; maximumOutputs defaults to 100."
-    };
     private readonly SemaphoreSlim gate = new(1, 1);
 
     public async Task<IReadOnlyList<Resource>> EnsureAsync(CancellationToken ct)
@@ -71,8 +60,10 @@ public sealed class NativeFunctionPlatformResourceProvisioner(
         var result = new List<Resource> { kind.Value };
         var kindReference = new FunctionReference(KindName, KindVersion, scope, ResourceNamespace.Default,
             kind.Value.Uid, FunctionDigests.Compute(kindVersion));
-        foreach (var id in StandardImplementations)
+        foreach (var entry in catalog)
         {
+            var id = entry.ImplementationId;
+            var description = entry.Description;
             var descriptors = registry.List().Where(descriptor => descriptor.Id == id).ToArray();
             if (descriptors.Length == 0) throw new InvalidOperationException($"The standard native implementation '{id}' is unavailable.");
             var name = id.Replace('.', '-').Replace('_', '-') + "-builtin";
@@ -94,9 +85,9 @@ public sealed class NativeFunctionPlatformResourceProvisioner(
                     && FunctionDigests.Compute(existing) != FunctionDigests.Compute(version))
                     throw new InvalidOperationException($"The built-in function '{name}:{version.Version}' changed without a new version.");
             var additions = desired.Where(version => resource.Definition.Versions.All(existing => existing.Version != version.Version)).ToArray();
-            if (stored is null || additions.Length != 0 || resource.Definition.Description != Descriptions[id])
+            if (stored is null || additions.Length != 0 || resource.Definition.Description != description)
                 stored = await functions.PutAsync(resource with
-                { Definition = resource.Definition with { Versions = [.. resource.Definition.Versions, .. additions], Description = Descriptions[id] } }, stored?.ETag, stored is null, ct);
+                { Definition = resource.Definition with { Versions = [.. resource.Definition.Versions, .. additions], Description = description } }, stored?.ETag, stored is null, ct);
             result.Add(stored!.Value);
         }
         return result;

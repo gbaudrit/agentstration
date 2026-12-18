@@ -61,6 +61,8 @@ public sealed class AgentRunnerScreenTests
         using var handler = new Handler(); var navigationContext = new NavigationContext();
         using var context = Context(handler, navigationContext: navigationContext); var rendered = NewRunner(context);
         rendered.WaitForElement("[data-testid=agent-run-prompt]").Change("Deterministic fixture request");
+        rendered.Find("form .text-button").Click();
+        rendered.FindAll(".tool-capture-fields input[role=switch]")[2].Change(true);
         rendered.Find("form").Submit();
         rendered.WaitForAssertion(() => Assert.IsNotNull(handler.Created));
         Assert.AreEqual(Owner, handler.Created!.Agent.ScopeRef);
@@ -68,6 +70,7 @@ public sealed class AgentRunnerScreenTests
         Assert.AreEqual(handler.Agent.Uid, handler.Created.Agent.ResourceUid);
         Assert.AreEqual(7, handler.Created.Agent.Version);
         Assert.IsNull(handler.Created.ExecutionScopeRef);
+        Assert.IsTrue(handler.Created.Execution.PersistModelPrompt);
         Assert.IsFalse(rendered.FindComponent<UnsavedNavigationGuard>().Instance.IsDirty);
         rendered.WaitForAssertion(() => Assert.AreEqual("execution/response", rendered.FindComponent<ResourceNavigation>().Instance.CurrentPath));
         navigationContext.ScopeRef = Execution.Value;
@@ -92,6 +95,11 @@ public sealed class AgentRunnerScreenTests
         Assert.DoesNotContain("current-profile", rendered.Find(".resource-configuration-summary").TextContent);
         Assert.AreEqual(2, handler.Stored.Properties.Agent.Version);
         Assert.AreEqual(7, handler.Agent.Generation);
+        Select(context, "execution/details");
+        var details = rendered.Find(".runner-details");
+        StringAssert.Contains(details.TextContent, "35 input");
+        StringAssert.Contains(details.TextContent, "11 output");
+        StringAssert.Contains(details.TextContent, "46 total");
         Select(context, "history");
         StringAssert.Contains(rendered.Markup, "team/runner");
         Assert.AreEqual(1, handler.RunReads);
@@ -107,6 +115,87 @@ public sealed class AgentRunnerScreenTests
         rendered.Find("form").Submit();
         Assert.IsNull(handler.Created);
         Assert.AreEqual(0, handler.Prepares);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "query-documents · The parameter $.request is not declared in the published schema.")]
+    [DataRow("fr-FR", "query-documents · Le paramètre $.request n’est pas déclaré dans le schéma publié.")]
+    public void FailedRunDisplaysTheDeferredToolArgumentDiagnostic(string locale, string expected)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new Handler
+        {
+            RecordedState = RuntimeRunState.Failed,
+            ContractFailure = new("tool-input", "tool:query-documents", "$.request", "tool_argument_unknown",
+                "value matching the Tool input schema", "invalid", Code: "tool_argument_unknown")
+        };
+        using var context = Context(handler, canWrite: false);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/response");
+        var page = context.Render<AgentRunner>(parameters => parameters.Add(value => value.RunId, "recorded"));
+        Assert.AreEqual(expected, page.WaitForElement(".contract-failure-summary").TextContent.Trim());
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Waiting for Tools", true)]
+    [DataRow("fr-FR", "En attente des outils", false)]
+    public void WaitingRunExposesCancellationAccordingToTheScopedPermission(string locale, string waiting, bool canExecute)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new Handler { RecordedState = RuntimeRunState.WaitingForTool };
+        using var context = Context(handler, canWrite: canExecute);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#overview");
+        var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
+        rendered.WaitForElement("[data-run-state=WaitingForTool]");
+        Assert.AreEqual(waiting, rendered.FindComponent<ResourceDetailsTemplate>().Instance.StatusText);
+        Assert.AreEqual(!canExecute, rendered.Find(".resource-header .resource-action-bar button.button-danger").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Worker released while waiting for 1 Tool call(s)", "Model call completed", "Tool call 1 of 1 failed")]
+    [DataRow("fr-FR", "Worker libéré pendant l’attente de 1 appel(s) d’outil", "Appel au modèle terminé", "Échec de l’appel d’outil 1 sur 1")]
+    public void ActivityShowsDeferredToolsAndModelCallsInSequence(string locale, string waiting, string model, string failed)
+    {
+        using var culture = new TestCultureScope(locale);
+        var batchId = Guid.NewGuid();
+        RuntimeRunEvent Entry(long sequence, RuntimeRunEventKind kind) => new()
+        {
+            ScopeRef = Execution,
+            RunId = "recorded",
+            Sequence = sequence,
+            Kind = kind,
+            EventId = Guid.NewGuid(),
+            Timestamp = DateTimeOffset.UnixEpoch.AddSeconds(sequence)
+        };
+        using var handler = new Handler
+        {
+            Events =
+            [
+                Entry(1, RuntimeRunEventKind.StatusChanged) with
+                {
+                    State = RuntimeRunState.WaitingForTool, DeferredTool = new(batchId, 1, 1)
+                },
+                Entry(2, RuntimeRunEventKind.ModelCallCompleted) with
+                {
+                    ModelCall = new(Guid.NewGuid(), "runner", null, DateTimeOffset.UnixEpoch.AddSeconds(2), true, false, false, new())
+                },
+                Entry(3, RuntimeRunEventKind.StatusChanged) with
+                {
+                    DeferredTool = new(batchId, 1, 1, 1, "query_documents", "fixture_error")
+                }
+            ]
+        };
+        using var context = Context(handler);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/activity");
+        var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
+        rendered.WaitForAssertion(() =>
+        {
+            var rows = rendered.FindAll(".flow-timeline-item");
+            Assert.HasCount(3, rows);
+            Assert.AreEqual(waiting, rows[0].QuerySelector("strong")!.TextContent);
+            StringAssert.Contains(rows[1].QuerySelector("strong")!.TextContent, model);
+            Assert.AreEqual(failed, rows[2].QuerySelector("strong")!.TextContent);
+            Assert.AreEqual("query_documents · fixture_error", rows[2].QuerySelector("p")!.TextContent);
+        });
     }
 
     [TestMethod]
@@ -225,9 +314,19 @@ public sealed class AgentRunnerScreenTests
             Generation = 7,
             Definition = new() { DisplayName = "Fixture Agent", Description = "Current definition", Instructions = "Respond deterministically", ModelProfile = new("current-profile", Owner), RuntimeProfile = new("maf-builtin", Owner) }
         };
-        public RuntimeRun Stored => Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
+        public RuntimeRunState RecordedState { get; init; } = RuntimeRunState.Succeeded;
+        public Agentstration.Schemas.DataContractFailure? ContractFailure { get; init; }
+        public RuntimeRun Stored
+        {
+            get
+            {
+                var run = Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
+                return run with { Status = run.Status with { State = RecordedState, ContractFailure = ContractFailure } };
+            }
+        }
         public CreateRuntimeRunRequest? Created { get; private set; }
         public bool DenyObservation { get; init; }
+        public IReadOnlyList<RuntimeRunEvent> Events { get; init; } = [];
         public int AgentReads { get; private set; }
         public int RunReads { get; private set; }
         public int Prepares { get; private set; }
@@ -242,7 +341,11 @@ public sealed class AgentRunnerScreenTests
             if (path.EndsWith("/readiness", StringComparison.Ordinal)) { ReadinessOwner = query["scopeRef"].ToString(); return Reply(new AgentRuntimeReadinessResponse("runner", 7, true, "Ready", null, null, null)); }
             if (path.EndsWith("/prepare", StringComparison.Ordinal)) { Prepares++; return Reply(new PrepareAgentRuntimeResponse("runner", 7, "deployment", "revision", "Ready")); }
             if (path.EndsWith("/events", StringComparison.Ordinal) && DenyObservation) return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { title = "event_read_denied" }) };
-            if (path.EndsWith("/events", StringComparison.Ordinal)) return new(HttpStatusCode.OK) { Content = new StringContent(string.Empty, System.Text.Encoding.UTF8, "text/event-stream") };
+            if (path.EndsWith("/events", StringComparison.Ordinal)) return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(string.Concat(Events.Select(item => $"data: {JsonSerializer.Serialize(item, Json)}\n\n")),
+                    System.Text.Encoding.UTF8, "text/event-stream")
+            };
             if (path == "/api/runtime/runs" && request.Method == HttpMethod.Post) { Created = await request.Content!.ReadFromJsonAsync<CreateRuntimeRunRequest>(Json, cancellationToken); var created = Run("created", Created!.Agent); return Reply(DenyObservation ? created with { Status = created.Status with { State = RuntimeRunState.Running } } : created); }
             if (path == "/api/runtime/runs") return Reply(new RuntimeRunPageResponse([Stored]));
             if (path == "/api/runtime/runs/recorded") { RunReads++; return Reply(Stored); }
@@ -256,7 +359,7 @@ public sealed class AgentRunnerScreenTests
             WorkspaceId = new(Execution.TargetId!.Value),
             Scope = RuntimeRunScope.Workspace(Guid.NewGuid(), new(Execution.TargetId.Value), Guid.NewGuid()),
             Properties = new() { Agent = reference, Input = new() { Messages = [new(RuntimeMessageRole.User, "Recorded request")] }, Execution = new(), Origin = RuntimeRunOrigin.Console, Initiator = "Fixture actor" },
-            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = DateTimeOffset.UnixEpoch, Response = "Recorded response", ModelProfile = "recorded-profile", ModelProvider = "recorded-provider", ResolvedModel = "recorded-model" }
+            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = DateTimeOffset.UnixEpoch, Response = "Recorded response", ModelProfile = "recorded-profile", ModelProvider = "recorded-provider", ResolvedModel = "recorded-model", InputTokens = 35, OutputTokens = 11, TotalTokens = 46 }
         };
     }
 }

@@ -99,6 +99,14 @@
                         <FormField Label="@propertyName"><ChildContent><ClearableText UpdateOnInput="false" Disabled="@ReadOnly" Value="@MappingValue(Step.InputMapping, propertyName)" ValueChanged="changed => UpdateFlowMappingAsync(propertyName, new ChangeEventArgs { Value = changed })" /></ChildContent></FormField>
                     }
                 }
+                @if (FlowInputValues.IsString(SelectedFlowVersion.InputSchema))
+                {
+                    <small>@T("InputTextCallHelp")</small>
+                    @if (!PassesIncomingTransitionOutput(Step.InputMapping))
+                    {
+                        <FormField Label="@T("InputMapping")"><ChildContent><ClearableText Multiline="true" data-testid="flow-call-value-mapping" Disabled="@ReadOnly" Value="@(Step.InputMapping?.GetRawText() ?? "null")" ValueChanged="value => UpdateFlowRawMappingAsync.InvokeAsync(value)" /></ChildContent></FormField>
+                    }
+                }
             </fieldset>
             @if (SelectedFlowVersion.InputSchema is { } calledFlowInputSchema)
             {
@@ -167,6 +175,7 @@
     [Parameter] public EventCallback<ChangeEventArgs> UpdateFlowTransitionPassthroughAsync { get; set; }
     [Parameter] public EventCallback UseCalledFlowSharedInputAsync { get; set; }
     [Parameter] public EventCallback CopyCalledFlowInlineInputAsync { get; set; }
+    [Parameter] public EventCallback<string> UpdateFlowRawMappingAsync { get; set; }
     [Parameter, EditorRequired] public Func<string, ChangeEventArgs, Task> UpdateFlowMappingAsync { get; set; } = default!;
 
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;

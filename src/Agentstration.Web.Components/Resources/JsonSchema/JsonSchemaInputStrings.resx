@@ -37,6 +37,8 @@
   <data name="Rule.MaximumLength"><value>Enter at most {0} characters.</value></data>
   <data name="Rule.Pattern"><value>Expected format: {0}</value></data>
   <data name="Rule.Uri"><value>Enter an absolute URI.</value></data>
+  <data name="Rule.DateTime"><value>Enter an RFC 3339 date and time with a time zone, for example 2026-12-03T14:30:00+01:00.</value></data>
+  <data name="Rule.Uuid"><value>Enter a UUID, for example 123e4567-e89b-12d3-a456-426614174000.</value></data>
   <data name="Rule.Minimum"><value>The minimum value is {0}.</value></data>
   <data name="Rule.Maximum"><value>The maximum value is {0}.</value></data>
   <data name="Rule.MinimumItems"><value>Add at least {0} items.</value></data>
@@ -63,6 +65,8 @@
   <data name="Validation.MaximumLength"><value>Enter at most {0} characters.</value></data>
   <data name="Validation.Pattern"><value>The value does not match the required pattern.</value></data>
   <data name="Validation.FormatUri"><value>Enter an absolute URI.</value></data>
+  <data name="Validation.FormatDateTime"><value>Enter a valid RFC 3339 date and time with a time zone.</value></data>
+  <data name="Validation.FormatUuid"><value>Enter a valid UUID.</value></data>
   <data name="Validation.Minimum"><value>Enter a value greater than or equal to {0}.</value></data>
   <data name="Validation.Maximum"><value>Enter a value less than or equal to {0}.</value></data>
   <data name="Validation.ExclusiveMinimum"><value>Enter a value greater than {0}.</value></data>
@@ -77,4 +81,9 @@
   <data name="UseEmptyStringFor"><value>Use empty text for {0}</value></data>
   <data name="RequiredEmptyStringMarker" xml:space="preserve"><value>(required property; empty allowed)</value></data>
   <data name="Rule.RequiredEmptyString" xml:space="preserve"><value>This property must be present. An empty string is a valid value.</value></data>
+  <data name="ItemCount"><value>{0} / {1} items</value></data>
+  <data name="EmptyCollection"><value>No items yet. Add one when needed.</value></data>
+  <data name="ItemNumber"><value>Item {0}</value></data>
+  <data name="RemoveItemNumber"><value>Remove item {0}</value></data>
+  <data name="RemoveItemShort"><value>Remove</value></data>
 </root>

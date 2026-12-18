@@ -14,7 +14,7 @@ public sealed partial class KnowledgeToolInputPresentationTests
         var published = flatArguments ? Published.GetProperty("properties").GetProperty("request") : Published;
         var schema = KnowledgeToolMetadataService.InputSchemaForModel(published, Profile);
         var help = KnowledgeToolMetadataService.Format("records", null, "Query documents.", Profile, flatArguments);
-        StringAssert.Contains(help, "dataSchema");
+        StringAssert.Contains(help, "contribution's describe result");
         StringAssert.Contains(help, "array item fields are not root columns");
         StringAssert.Contains(help, "without filtering or sorting the returned array elements");
         StringAssert.Contains(help, "values from the user request or observed data");

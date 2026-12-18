@@ -24,11 +24,16 @@ public sealed class BootstrapStartupCoordinator(
     TimeProvider timeProvider,
     BootstrapStartupState startup,
     ILogger<BootstrapStartupCoordinator> logger,
-    AdditionalSettingsSnapshot? additionalSettings = null)
+    AdditionalSettingsSnapshot? additionalSettings = null,
+    BootstrapVersionHistory? versionHistory = null)
 {
     private sealed record InitialApplication(
         IReadOnlyList<string> Profiles, string TargetLevel, IReadOnlyList<LoadedBootstrapProfile> Snapshot,
-        IReadOnlyList<string> Paths, IReadOnlyList<BootstrapBindingSelection> Bindings);
+        IReadOnlyList<string> Paths, IReadOnlyList<BootstrapBindingSelection> Bindings)
+    {
+        public Guid ApplicationId { get; } = Guid.NewGuid();
+        public ResourceScopeRef? Scope { get; set; }
+    }
 
     public async Task ExecuteAsync(Func<CancellationToken, Task> discoverConfiguredExtensions, CancellationToken cancellationToken)
     {
@@ -73,53 +78,66 @@ public sealed class BootstrapStartupCoordinator(
                             : source.Resource.Kind == ExtensionKinds.ExtensionEnrollmentPolicy ? "extensions" : "resources",
                         source.Resource.Kind, source.Resource.Metadata.Name, source.Resource.Metadata.Namespace.Value);
 
-        foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
-            await ApplyPhaseAsync(new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Topology, application.Snapshot, application.TargetLevel, cancellationToken);
-        await operationalTopology.EnsureAllAsync(cancellationToken);
-        startup.MoveTo("workers");
-        startup.OpenWorkerCommunication();
-        startup.MoveTo("builtins");
-        await platformResources.EnsureAllAsync(cancellationToken);
-        startup.MoveTo("extensions");
-        if (configuration.GetValue("Agentstration:Extensions:DiscoverOnStartup", false))
-            await discoverConfiguredExtensions(cancellationToken);
-        foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
-            await ApplyPhaseAsync(new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Policies, application.Snapshot, application.TargetLevel, cancellationToken);
-        await automaticEnrollment.ActivateAsync(cancellationToken);
-        startup.EnableAdministration();
-
-        var selections = new List<BootstrapProfileSelection>();
-        foreach (var application in applications)
-            selections.Add(await SelectAsync(application, cancellationToken));
-        var requirements = new List<BootstrapExtensionRequirement>();
-        for (var index = 0; index < selections.Count; index++)
-            requirements.AddRange(await bootstrap.GetExtensionRequirementsAsync(selections[index], cancellationToken, applications[index].Paths));
-        await WaitForContributionsAsync(requirements, options.ExtensionDependencyTimeout, cancellationToken);
-        startup.MoveTo("resources");
-
-        // Re-read the bounded catalog before dependent resource mutation. Never apply
-        // a different file set merely because the extension took time to arrive.
-        foreach (var application in applications)
+        var correlation = Guid.NewGuid();
+        try
         {
-            var current = await catalog.LoadDirectoriesAsync(application.Paths, cancellationToken);
-            if (!current.Select(value => value.Summary.Digest)
-                .SequenceEqual(application.Snapshot.Select(value => value.Summary.Digest), StringComparer.Ordinal))
-                throw new DeclarativeBootstrapException("The Bootstrap catalog changed while waiting for extension contributions.");
+            foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
+                await ApplyPhaseAsync(new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Topology, application, correlation, cancellationToken);
+            await operationalTopology.EnsureAllAsync(cancellationToken);
+            startup.MoveTo("workers");
+            startup.OpenWorkerCommunication();
+            startup.MoveTo("builtins");
+            await platformResources.EnsureAllAsync(cancellationToken);
+            startup.MoveTo("extensions");
+            if (configuration.GetValue("Agentstration:Extensions:DiscoverOnStartup", false))
+                await discoverConfiguredExtensions(cancellationToken);
+            foreach (var application in applications.Where(value => value.Snapshot[0].Summary.Scope == BootstrapProfileScope.Instance))
+                await ApplyPhaseAsync(new(application.Profiles, Bindings: application.Bindings), BootstrapStartupPhase.Policies, application, correlation, cancellationToken);
+            await automaticEnrollment.ActivateAsync(cancellationToken);
+            startup.EnableAdministration();
+
+            var selections = new List<BootstrapProfileSelection>();
+            foreach (var application in applications)
+                selections.Add(await SelectAsync(application, cancellationToken));
+            var requirements = new List<BootstrapExtensionRequirement>();
+            for (var index = 0; index < selections.Count; index++)
+                requirements.AddRange(await bootstrap.GetExtensionRequirementsAsync(selections[index], cancellationToken, applications[index].Paths));
+            await WaitForContributionsAsync(requirements, options.ExtensionDependencyTimeout, cancellationToken);
+            startup.MoveTo("resources");
+
+            // Re-read the bounded catalog before dependent resource mutation. Never apply
+            // a different file set merely because the extension took time to arrive.
+            foreach (var application in applications)
+            {
+                var current = await catalog.LoadDirectoriesAsync(application.Paths, cancellationToken);
+                if (!current.Select(value => value.Summary.Digest)
+                    .SequenceEqual(application.Snapshot.Select(value => value.Summary.Digest), StringComparer.Ordinal))
+                    throw new DeclarativeBootstrapException("The Bootstrap catalog changed while waiting for extension contributions.");
+            }
+            for (var index = 0; index < selections.Count; index++)
+            {
+                var selection = selections[index];
+                var context = await ResolveApplicationContextAsync(selection, cancellationToken);
+                using var operation = context is null ? scopes.PushSystem()
+                    : selection.Target!.WorkspaceId is not null ? scopes.Push(context)
+                    : scopes.PushTenant(context.PrincipalId, context.TenantId);
+                var actor = context?.PrincipalId;
+                if (actor is null && applications[index].Snapshot.Any(profile => profile.Resources.Any(resource => resource.Resource.Kind == "ConnectedServiceOperationDiscovery")))
+                    actor = (await identities.ListPlatformAdministratorsAsync(cancellationToken)).OrderBy(value => value.PrincipalId).FirstOrDefault()?.PrincipalId
+                        ?? throw new DeclarativeBootstrapException("bootstrap_discovery_actor_required");
+                await ApplyPhaseAsync(selection, BootstrapStartupPhase.Resources, applications[index], correlation, cancellationToken, actor);
+            }
+            startup.MoveTo("finalization");
         }
-        for (var index = 0; index < selections.Count; index++)
+        catch (Exception exception)
         {
-            var selection = selections[index];
-            var context = await ResolveApplicationContextAsync(selection, cancellationToken);
-            using var operation = context is null ? scopes.PushSystem()
-                : selection.Target!.WorkspaceId is not null ? scopes.Push(context)
-                : scopes.PushTenant(context.PrincipalId, context.TenantId);
-            var actor = context?.PrincipalId;
-            if (actor is null && applications[index].Snapshot.Any(profile => profile.Resources.Any(resource => resource.Resource.Kind == "ConnectedServiceOperationDiscovery")))
-                actor = (await identities.ListPlatformAdministratorsAsync(cancellationToken)).OrderBy(value => value.PrincipalId).FirstOrDefault()?.PrincipalId
-                    ?? throw new DeclarativeBootstrapException("bootstrap_discovery_actor_required");
-            await ApplyPhaseAsync(selection, BootstrapStartupPhase.Resources, applications[index].Snapshot, applications[index].TargetLevel, cancellationToken, actor);
+            if (versionHistory is not null)
+                foreach (var application in applications.Where(value => value.Scope is not null))
+                    await versionHistory.RecordAsync(application.Scope!.Value, application.ApplicationId, [],
+                        exception is OperationCanceledException ? BootstrapApplicationStatus.Interrupted : BootstrapApplicationStatus.Failed,
+                        CancellationToken.None);
+            throw;
         }
-        startup.MoveTo("finalization");
     }
 
     private IReadOnlyList<string> Paths(DeclarativeBootstrapOptions options, IReadOnlyList<string> names)
@@ -137,6 +155,7 @@ public sealed class BootstrapStartupCoordinator(
             throw new DeclarativeBootstrapException("An initial application requires an explicit TargetLevel.");
         ExtensionEnrollmentPolicyService.ValidateLevel(level);
         var loaded = await catalog.LoadDirectoriesAsync(paths, cancellationToken);
+        await bootstrap.ValidateVersionsAsync(loaded, cancellationToken);
         bootstrap.ValidateStartupProfiles(loaded);
         if (configuredBindings.Count > 64 || configuredBindings.Any(binding => binding is null
             || string.IsNullOrWhiteSpace(binding.Target) || binding.Target.Length > 128
@@ -180,12 +199,16 @@ public sealed class BootstrapStartupCoordinator(
     }
 
     private async Task ApplyPhaseAsync(BootstrapProfileSelection selection, BootstrapStartupPhase phase,
-        IReadOnlyList<LoadedBootstrapProfile> expected, string targetLevel, CancellationToken cancellationToken, Guid? actorPrincipalId = null)
+        InitialApplication application, Guid correlationId, CancellationToken cancellationToken, Guid? actorPrincipalId = null)
     {
         if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation("Applying Bootstrap phase {Phase} for profiles {Profiles}.", phase, string.Join(",", selection.Profiles));
-        var result = await bootstrap.ExecutePhaseAsync(selection, phase, cancellationToken, expected.Select(profile => profile.Summary.Digest).ToArray(), startupTargetLevel: targetLevel, actorPrincipalId: actorPrincipalId,
-            startupPaths: expected.Select(profile => profile.DirectoryPath).ToArray());
+        application.Scope = selection.Target?.WorkspaceId is Guid workspace ? ResourceScopeRef.Workspace(workspace)
+            : selection.Target?.TenantId is Guid tenant ? ResourceScopeRef.Tenant(tenant) : ResourceScopeRef.Instance;
+        var result = await bootstrap.ExecutePhaseAsync(selection, phase, cancellationToken,
+            application.Snapshot.Select(profile => profile.Summary.Digest).ToArray(), startupTargetLevel: application.TargetLevel,
+            actorPrincipalId: actorPrincipalId, startupPaths: application.Paths,
+            applicationId: application.ApplicationId, correlationId: correlationId);
         if (result.Error is not null) throw new DeclarativeBootstrapException(result.Error);
     }
 

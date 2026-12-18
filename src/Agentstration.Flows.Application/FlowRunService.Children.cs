@@ -198,6 +198,7 @@ public sealed partial class FlowRunService
             throw new FlowValidationException("flow_composition_child_changed", "The accepted child Flow no longer matches its exact version.");
         var outputExpectation = DataContracts.Declared(resolved.Graph?.ResolveSingleSuccessOutputSchema(out _), $"flow:{resolved.FlowId}/output", resolved.Graph is { } outputGraph ? FlowDataContracts.OutputMediaType(outputGraph) : null)
             ?? contractContext?.ExpectedOutput ?? (inlineVersion is null ? parent.ContractContext?.ExpectedOutput : null);
+        input = FlowInputValues.AdaptChildInput(input, resolved.Graph?.ResolveInputSchema(), (contentOptions ?? new()).MaximumValueBytes);
         input = DataContracts.BindOutputParameter(input, resolved.Graph?.ResolveInputSchema(), outputExpectation, "flow-input", parent.Id, call.Name);
         if (call.CompositionPoint is not null && resolved.Graph?.InputSchema is { } contract)
             FlowCompositionSchema.ValidateValue(contract, input, isProtectedString: value => SecretInputs.IsReference(value, parent.SecretInputs),
@@ -219,6 +220,9 @@ public sealed partial class FlowRunService
             FlowVersion = resolved.Version,
             Composition = composed.Receipt,
             TransientPayloads = parent.TransientPayloads,
+            PersistToolArguments = parent.PersistToolArguments,
+            PersistToolResponses = parent.PersistToolResponses,
+            PersistModelPrompt = parent.PersistModelPrompt,
             ProcessOrigin = processOrigin,
             ArtifactProcessing = processingContext ?? parent.ArtifactProcessing,
             ContractContext = contractContext ?? (resolved.Graph?.ResolveInputSchema() is null ? FlowDataContracts.ChildContext(parent.DefinitionSnapshot.Graph, call.Name, parent.ContractContext) : null),
