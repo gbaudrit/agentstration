@@ -38,6 +38,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<IRuntimeWorkerOperationGateway, RuntimeWorkerOperationGateway>();
         services.AddSingleton<RuntimeWorkerDispatchService>();
         services.AddSingleton<IRuntimeObservabilityQueryService, Runtime.RuntimeObservabilityQueryService>();
+        services.AddSingleton<ExecutionMetricsQueryService>();
         return services;
     }
 }

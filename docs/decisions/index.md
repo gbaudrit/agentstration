@@ -433,3 +433,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 317. [ADR-0317 — ASC Store governs automatic StoreInstance provisioning](0317-asc-store-governs-automatic-store-instance-provisioning.md)
 
 318. [ADR-0318 — Knowledge Tool calls prepare bound Data Sources](0318-knowledge-tool-calls-prepare-bound-data-sources.md)
+
+319. [ADR-0319 — Project direct execution metrics from durable evidence](0319-project-direct-execution-metrics-from-durable-evidence.md)

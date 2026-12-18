@@ -7,13 +7,21 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
     public async Task<FlowRunTokenUsage> FinalizeAsync(FlowRun run, CancellationToken cancellationToken)
     {
         var events = await repository.ListRunEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, cancellationToken);
-        var callsByStep = events.Select(entry => (entry.StepId, Call: FlowModelCall.Read(entry)))
-            .Where(item => item.Call is not null).DistinctBy(item => item.Call!.Id)
-            .GroupBy(item => item.StepId ?? string.Empty, StringComparer.Ordinal).ToArray();
+        var observations = FlowRunUsageMetrics.ReadModelCalls(events);
+        var callsByStep = observations.GroupBy(item => item.StepName ?? string.Empty, StringComparer.Ordinal).ToArray();
         var recordedSteps = callsByStep.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
-        var direct = Combine([
+        // Keep the existing logical step counters for callers of the legacy summary.
+        var legacy = Combine([
             AggregateSteps(run.Steps.Where(step => !recordedSteps.Contains(step.StepName)).ToArray()),
-            .. callsByStep.Select(group => AggregateCalls(group.Select(item => item.Call!.Usage).ToArray()))]);
+            .. callsByStep.Select(group => AggregateCalls(group.Select(item => item.Call.Usage).ToArray()))]);
+        var normalized = FlowRunUsageMetrics.Project(run, events, observations);
+        var direct = normalized.ModelCallCoverage == Agentstration.Resources.ExecutionMetricCoverage.Complete
+            && normalized.ObservedModelCalls == 0 ? legacy : legacy with
+            {
+                InputTokens = normalized.Input.Value,
+                OutputTokens = normalized.Output.Value,
+                TotalTokens = normalized.Total.Value
+            };
         var childTotals = new List<FlowRunTokenUsageTotal>();
         foreach (var childRunId in ChildRunIds(run))
         {

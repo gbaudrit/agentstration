@@ -27,6 +27,8 @@ public sealed record RuntimeGovernedModelRequest(
     public string? RunId { get; init; }
     public string? StepName { get; init; }
     public Guid? TurnId { get; init; }
+    public Guid? TurnAttemptId { get; init; }
+    public Guid? StepExecutionId { get; init; }
     public bool AllowToolInputCapture { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
@@ -40,6 +42,11 @@ public sealed record RuntimeModelCall(
     bool RequestedTools, bool ReceivedToolResults, AgentExecutionUsage Usage,
     string? Provider = null, string? Model = null)
 {
+    public Guid? TurnAttemptId { get; init; }
+    public Guid? StepExecutionId { get; init; }
+    public string? ParticipantId { get; init; }
+    public Guid? AgentRevisionUid { get; init; }
+    public string? ModelProfile { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];

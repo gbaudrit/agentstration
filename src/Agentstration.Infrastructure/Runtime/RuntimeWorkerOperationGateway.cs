@@ -161,6 +161,11 @@ public sealed class RuntimeWorkerOperationGateway(
             request.Messages.LastOrDefault()?.Contents.Any(value => value is RuntimeGovernedModelToolResult) == true,
             new(), provider)
         {
+            TurnAttemptId = request.TurnAttemptId,
+            StepExecutionId = request.StepExecutionId,
+            ParticipantId = request.Agent.ParticipantId,
+            AgentRevisionUid = request.Agent.RevisionUid != Guid.Empty ? request.Agent.RevisionUid : null,
+            ModelProfile = request.Agent.ModelProfileName,
             ReceivedToolCallIds = request.Messages.SelectMany(message => message.Contents)
                 .OfType<RuntimeGovernedModelToolResult>().Select(result => RuntimeToolCallIdentity.FromModelCallId(result.CallId))
                 .Distinct().ToArray()

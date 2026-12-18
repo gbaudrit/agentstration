@@ -910,7 +910,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             ?? throw new InvalidOperationException($"Stored runtime run '{document.RunId}' is invalid.");
         if (run.Status.State.IsTerminal() && run.Status.State != RuntimeRunState.Cancelled) return;
         var usage = assignment.DeferredBatch is not null || state.IsTerminal() || state == RuntimeRunState.WaitingForTool
-            ? assignment.GetRuntimeRunUsage() : null;
+            ? assignment.GetRuntimeRunUsage(await ReadModelCallsAsync(context, assignment, cancellationToken)) : null;
         var status = run.Status with
         {
             State = state,
@@ -929,6 +929,18 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         document.ETag = etag;
         document.UpdatedAt = now.UtcTicks;
         document.Payload = JsonSerializer.Serialize(run with { Status = status, ETag = etag }, JsonOptions);
+    }
+
+    private static async Task<RuntimeModelCall[]> ReadModelCallsAsync(RuntimeRunDbContext context,
+        RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        var documents = await context.Events.FromSql($"""
+            SELECT * FROM runtime."RuntimeRunEvents"
+            WHERE "ScopeRef" = {assignment.ExecutionScopeRef.Value} AND "RunId" = {assignment.TargetRunId}
+                AND "Payload"::jsonb ->> 'kind' = 'ModelCallCompleted'
+            """).AsNoTracking().OrderBy(entry => entry.Sequence).Select(entry => entry.Payload).ToArrayAsync(cancellationToken);
+        return documents.Select(payload => JsonSerializer.Deserialize<RuntimeRunEvent>(payload, JsonOptions)?.ModelCall)
+            .OfType<RuntimeModelCall>().ToArray();
     }
 
     private static async Task AppendRunStateEventAsync(

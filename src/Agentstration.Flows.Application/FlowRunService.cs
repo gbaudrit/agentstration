@@ -123,6 +123,7 @@ public sealed record FlowRunQueueItem(string RunId, FlowRunScope Scope);
 public interface IFlowRunExecutionScope
 {
     ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken);
+    ValueTask ValidateReadAsync(FlowRunScope scope, CancellationToken cancellationToken) => ValidateAsync(scope, cancellationToken);
     IDisposable Enter(FlowRunScope scope);
 }
 

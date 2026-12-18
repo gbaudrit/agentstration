@@ -28,7 +28,13 @@ public sealed class WorkspaceFlowRunExecutionScope(
 
     public FlowRunScope? Current => current.Value;
 
-    public async ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken)
+    public ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
+        ValidateAsync(scope, AuthorizationPermissions.RunsExecute, cancellationToken);
+
+    public ValueTask ValidateReadAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
+        ValidateAsync(scope, AuthorizationPermissions.RunsRead, cancellationToken);
+
+    private async ValueTask ValidateAsync(FlowRunScope scope, string permission, CancellationToken cancellationToken)
     {
         var principal = await identities.GetPrincipalAsync(scope.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
@@ -46,7 +52,7 @@ public sealed class WorkspaceFlowRunExecutionScope(
         {
             if (await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) return;
             var membership = await identities.FindMembershipAsync(scope.TenantId, scope.PrincipalId, cancellationToken);
-            if (membership?.Status != MembershipStatus.Active || !await HasTenantPermissionAsync(scope, cancellationToken)) throw Denied();
+            if (membership?.Status != MembershipStatus.Active || !await HasTenantPermissionAsync(scope, permission, cancellationToken)) throw Denied();
             return;
         }
         var workspace = await identities.GetWorkspaceAsync(scope.TenantId, scope.WorkspaceId.Value, cancellationToken);
@@ -54,7 +60,7 @@ public sealed class WorkspaceFlowRunExecutionScope(
         try
         {
             await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
-            ExecutionDelegationPolicy.Restriction(scope.Delegation)), AuthorizationPermissions.RunsExecute, cancellationToken);
+            ExecutionDelegationPolicy.Restriction(scope.Delegation)), permission, cancellationToken);
         }
         catch (AuthorizationDeniedException) { throw Denied(); }
     }
@@ -75,13 +81,13 @@ public sealed class WorkspaceFlowRunExecutionScope(
         return new ExecutionScopeLease(requestScope, () => current.Value = previous);
     }
 
-    private async Task<bool> HasTenantPermissionAsync(FlowRunScope scope, CancellationToken cancellationToken)
+    private async Task<bool> HasTenantPermissionAsync(FlowRunScope scope, string permission, CancellationToken cancellationToken)
     {
         var assignments = await identities.ListRoleAssignmentsAsync(scope.TenantId, scope.PrincipalId, cancellationToken);
         foreach (var assignment in assignments.Where(value => string.Equals(value.Scope, AuthorizationScopes.Tenant(scope.TenantId), StringComparison.Ordinal)))
         {
             var role = await identities.GetRoleDefinitionAsync(assignment.RoleDefinitionId, cancellationToken);
-            if (role?.Permissions.Contains(AuthorizationPermissions.RunsExecute) == true) return true;
+            if (role?.Permissions.Contains(permission) == true) return true;
         }
         return false;
     }

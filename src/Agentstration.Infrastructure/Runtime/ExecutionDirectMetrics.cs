@@ -1,0 +1,25 @@
+using Agentstration.Resources;
+
+namespace Agentstration.Infrastructure.Runtime;
+
+public enum ExecutionRunKind { AgentRun, FlowRun }
+public enum ExecutionMetricsState { Collecting, Final }
+
+public readonly record struct ExecutionRunReference(ExecutionRunKind Kind, ResourceScopeRef Scope, string RunId);
+
+public sealed record ExecutedDefinition(string Id, string? Version, string? Namespace, Guid? RevisionUid, string? DefinitionHash,
+    string? SnapshotId = null, long? DraftRevision = null);
+
+public sealed record ExecutionModelUsage(string? Model, string? ProviderContribution, string? ModelProfile, ExecutionTokenMetrics Tokens);
+
+public sealed record ExecutionModelObservation(Guid Id, string? Model, string? ProviderContribution, string? ModelProfile,
+    string AgentName, Guid? AgentRevisionUid, string? ParticipantId, string? StepName, Guid? StepExecutionId, Guid? TurnId,
+    Guid? TurnAttemptId, DateTimeOffset StartedAt, DateTimeOffset CompletedAt, bool Succeeded, ExecutionTokenCounts Tokens);
+
+public sealed record ExecutionToolMetrics(int ObservedCalls, int ObservedAttempts, ExecutionMetricCoverage Coverage,
+    long? EstimatedResultTokens, int AttemptsWithResultEstimate);
+
+public sealed record ExecutionDirectMetrics(ExecutionRunReference Reference, ResourceScopeRef LogicalScope,
+    ExecutedDefinition Definition, string Status, ExecutionMetricsState State, DateTimeOffset CreatedAt, DateTimeOffset? StartedAt,
+    DateTimeOffset? CompletedAt, TimeSpan? Duration, bool JournalFullyRead, ExecutionTokenMetrics Tokens,
+    IReadOnlyList<ExecutionModelUsage> Models, IReadOnlyList<ExecutionModelObservation> ModelCalls, ExecutionToolMetrics Tools);
