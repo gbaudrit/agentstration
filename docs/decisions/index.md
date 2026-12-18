@@ -434,4 +434,6 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 318. [ADR-0318 — Knowledge Tool calls prepare bound Data Sources](0318-knowledge-tool-calls-prepare-bound-data-sources.md)
 
-319. [ADR-0319 — Project direct execution metrics from durable evidence](0319-project-direct-execution-metrics-from-durable-evidence.md)
+319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)
+
+320. [ADR-0320 — Project direct execution metrics from durable evidence](0320-project-direct-execution-metrics-from-durable-evidence.md)

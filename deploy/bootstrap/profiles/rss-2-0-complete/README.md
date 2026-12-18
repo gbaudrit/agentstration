@@ -57,6 +57,8 @@ for your environment.
    Ask for recent official alerts or news. The Agent's Tool acquires the bound
    Data Source when it has no usable, fresh publication. In **Causality**, expand
    the Tool attempt and follow the acquisition Flow link to inspect its outcome.
+   The model receives a short pagination identifier in `nextCursor` and passes
+   it in `request.cursor` to read another page from the same publication.
    The producer bindings allow on-demand refresh with a one-hour freshness window.
    Alerts are published in `NantesAlerts`. RSS records in `RssItems` contain
    `title`, `description`, `link` and `publishedAt`.
