@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {buildModel,rendererId,GraphPage} from './model';
 import {layoutLikeC4Model,GraphvizWasmAdapter} from '@likec4/layouts';
 import {resourceIcon} from './resource-icons';
+import {resourceIcons} from './resource-icons.generated';
 const node=(id:string,name='same-name')=>({id,identity:{kind:'Agent',name},state:'draft'});
 test('resource focus uses local product icons and native rectangles without changing identities or arrow direction',async()=>{
  const input:GraphPage={nodes:[node('agent'),{...node('data'),identity:{kind:'DataSource',name:'Data'}}],relations:[{source:'agent',target:'data',kind:'exact-dependency'}]};
@@ -13,6 +14,8 @@ test('resource focus uses local product icons and native rectangles without chan
  for(const item of view.nodes){assert.equal(item.shape,'rectangle');assert.match(item.icon??'',/^data:image\/svg\+xml,/);}
  assert.notEqual(view.nodes.find(n=>n.id===rendererId('data'))?.color,view.nodes.find(n=>n.id===rendererId('agent'))?.color);
  assert.notEqual(resourceIcon('Agent'),resourceIcon('Tool'));assert.notEqual(resourceIcon('KnowledgeSource'),resourceIcon('DataSource'));
+ assert.equal(resourceIcon('Knowledge'),resourceIcons.brain);
+ assert.equal(resourceIcon('KnowledgeVersion'),resourceIcons.brain);
  assert.equal(resourceIcon('__proto__'),resourceIcon('unknown-kind'));
  assert.equal(JSON.stringify(input),before);
  const graphviz=new GraphvizWasmAdapter();

@@ -122,6 +122,14 @@ relationships open at one level.
 
 ## Relationship workspace
 
+Use **Definition and versions** to select the definition and any combination of
+authorized publications of the focused resource. Use **Definition only** to select
+the definition in one action. With only the definition selected, the graph and list show definitions and their declared units. A
+recorded generation contributes a link only when it matches the visible saved
+definition. Each selected publication retains its own dependency and usage
+paths. Choices combine with depth and resource type filters and are preserved
+in fullscreen. Changes reuse the current observation.
+
 The product labels this workspace **Relations**; renderer/architecture terminology
 is not part of its heading. The compact toolbar switches dependencies/usages,
 visual depth and Graph/List presentation. Visible-resource counts describe the
@@ -287,9 +295,11 @@ adoption, publication and execution remain family-owned commands outside this UI
 The stream accepts `direction=dependencies` or `direction=usages`, requiring a
 root. These follow outgoing or incoming references while retaining the original
 consumer-to-dependency arrows. Focused traversal excludes lifecycle publication,
-logical membership and deployment-configuration edges; an exact publication does
-not expand into sibling versions. Default `context` preserves existing Explorer
-behavior. Authorization, binding/provenance checks, bounded working sets,
+logical membership and deployment-configuration edges by default. Relations opts
+in to the focused resource's own publication edges with
+`includeRootPublications=true`. These edges lead from the definition to its
+versions in both directions. An exact publication remains an independent root.
+Default `context` preserves existing Explorer behavior. Authorization, binding/provenance checks, bounded working sets,
 cancellation, heartbeats and fail-closed invalidation are shared by all modes.
 
 The component reads one finite directional observation within existing bounds:

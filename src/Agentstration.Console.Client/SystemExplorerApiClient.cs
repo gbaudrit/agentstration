@@ -63,6 +63,7 @@ public sealed class SystemExplorerApiClient(HttpClient http, TimeProvider? timeP
         var path = "api/system-graph/stream?maximumNodes=" + query.MaximumNodes.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + "&maximumDepth=" + query.MaximumDepth.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + "&direction=" + query.Direction.ToString().ToLowerInvariant()
+            + (query.IncludeRootPublications ? "&includeRootPublications=true" : "")
             + (query.Namespace is null ? "" : "&namespace=" + Escape(query.Namespace.Value.Value))
             + (query.Root is null ? "" : "&root=" + Escape(query.Root));
         using var request = Request(HttpMethod.Get, path, context, null, null);

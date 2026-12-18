@@ -1,4 +1,5 @@
 using Agentstration.Resources;
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.SystemExplorer;
 using Bunit;
@@ -7,6 +8,39 @@ namespace Agentstration.Web.Tests;
 
 public sealed partial class ResourceRelationsTests
 {
+    [TestMethod]
+    public async Task DefinitionAndPublicationsAreIndependentChoicesForTheGraphAndList()
+    {
+        using var locale = new TestCultureScope("fr-FR");
+        var root = Node("Ma connaissance");
+        var first = Node("Première publication") with { State = "publication", Evidence = new(Publication: "1.0") };
+        var second = Node("Deuxième publication") with { State = "publication", Evidence = new(Publication: "2.0") };
+        var client = new Client([root, first, second], [new(root.Id, first.Id, "publication"), new(root.Id, second.Id, "publication")]);
+        using var context = Context(client);
+        var page = Render(context, root, ResourceScopeRef.Instance);
+        page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("section.resource-relations").GetAttribute("aria-busy")));
+        Assert.HasCount(3, page.FindComponent<SystemGraphDiagram>().Instance.Page.Nodes);
+        await page.InvokeAsync(() => page.Find(".relations-representation-toggle").ClickAsync());
+
+        async Task Choose(string label, bool visible) => await page.FindAll(".relations-representation-filters label")
+            .Single(option => option.TextContent.Trim() == label).QuerySelector("input")!.ChangeAsync(visible);
+
+        await page.FindAll(".relations-representation-actions button")
+            .Single(button => button.TextContent.Trim() == "Définition uniquement").ClickAsync();
+        Assert.AreEqual(root.Id, page.FindComponent<SystemGraphDiagram>().Instance.Page.Nodes.Single().Id);
+
+        await Choose("Définition", false);
+        Assert.Contains("Aucune représentation sélectionnée", page.Markup);
+        await Choose("Version publiée 1.0", true);
+        Assert.AreEqual(first.Id, page.FindComponent<SystemGraphDiagram>().Instance.Options!.Root);
+        await Choose("Version publiée 2.0", true);
+        await page.Find(".relations-view-switch button:nth-child(2)").ClickAsync();
+        Assert.HasCount(2, page.FindAll(".relations-list li"));
+        await page.Find(".relations-maximize").ClickAsync();
+        Assert.HasCount(2, page.FindAll(".relations-list li"));
+        Assert.IsTrue(client.Calls.Single().Query.IncludeRootPublications);
+    }
+
     [TestMethod]
     [DataRow("en-US", "Types", "Tool")]
     [DataRow("fr-FR", "Types", "Outil")]

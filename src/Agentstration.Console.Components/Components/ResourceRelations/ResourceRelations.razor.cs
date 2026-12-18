@@ -27,6 +27,8 @@ public partial class ResourceRelations
     private bool reload, disposed, loading = true, failed, truncated, diagramFailed, showDiagram = true;
     private bool maximized, inspectorOpen, diagramLoading, filtersOpen, showTechnicalResources;
     private readonly HashSet<string> hiddenKinds = new(StringComparer.Ordinal);
+    private HashSet<string>? visibleRepresentations;
+    private bool representationsOpen;
     private readonly string titleId = "relations-" + Guid.NewGuid().ToString("N");
     private string? fullscreenLocation;
     private ElementReference maximizeButton, inspectorButton;
@@ -62,7 +64,8 @@ public partial class ResourceRelations
         "Agent" or "AgentRevision" => "robot",
         "Tool" or "ToolDefinition" or "PrivateMemoryTool" => "tool",
         "ToolSet" => "package",
-        "KnowledgeSource" or "Knowledge" or "KnowledgeVersion" or "KnowledgeUnit" => "book",
+        "KnowledgeSource" or "Knowledge" or "KnowledgeVersion" => "brain",
+        "KnowledgeUnit" => "book",
         "KnowledgeBoundUnit" or "KnowledgeBinding" => "link",
         "Store" or "StoreProfileVersion" or "StoreProfileDefinition" => "database",
         "DataSource" => "database",
@@ -108,6 +111,7 @@ public partial class ResourceRelations
         if (parameters == next) return;
         parameters = next;
         maximized = false; fullscreenLocation = null; hiddenKinds.Clear(); filtersOpen = false; showTechnicalResources = false;
+        visibleRepresentations = null; representationsOpen = false;
         cancellation?.Cancel(); ++requestVersion;
         focusRoot = Root; focusNamespace = Namespace;
         direction = InitialDirection; depth = Math.Clamp(InitialDepth, 1, ResourceRelationsPresentation.MaximumDepth);
@@ -138,7 +142,8 @@ public partial class ResourceRelations
         var buffer = new SystemGraphStreamBuffer();
         try
         {
-            await foreach (var frame in Client.StreamAsync(Context, new(focusNamespace, focusRoot, MaximumDepth: 32, Direction: direction), pending.Token))
+            var query = new SystemGraphStreamQuery(focusNamespace, focusRoot, MaximumDepth: 32, Direction: direction) { IncludeRootPublications = true };
+            await foreach (var frame in Client.StreamAsync(Context, query, pending.Token))
             {
                 if (disposed || current != requestVersion || pending.IsCancellationRequested) return;
                 if (!buffer.Apply(frame)) throw new InvalidOperationException("The graph observation was invalidated.");
@@ -165,24 +170,25 @@ public partial class ResourceRelations
     private void RefreshView()
     {
         if (observation is null) { view = null; return; }
-        var next = ResourceRelationsPresentation.Create(observation, focusRoot, direction, depth, hiddenKinds, showTechnicalResources);
+        var next = ResourceRelationsPresentation.Create(observation, focusRoot, direction, depth, hiddenKinds, showTechnicalResources, visibleRepresentations);
         var labels = next.Summary.Links.ToDictionary(link => link.Id, LinkTitle, StringComparer.Ordinal);
         foreach (var node in next.Summary.Graph.Nodes) labels["kind:" + node.DisplayKind] = KindLabel(node);
         // Heartbeats and arrivals outside the displayed neighborhood never restart layout.
         if (view is null || !view.Summary.Graph.Nodes.SequenceEqual(next.Summary.Graph.Nodes)
             || !view.Summary.Graph.Relations.SequenceEqual(next.Summary.Graph.Relations)
+            || !view.Roots.SequenceEqual(next.Roots)
             || !relationshipLabels.OrderBy(pair => pair.Key, StringComparer.Ordinal).SequenceEqual(labels.OrderBy(pair => pair.Key, StringComparer.Ordinal)))
         {
             view = next; relationshipLabels = labels;
-            diagramOptions = new("resource", focusRoot);
-            rootNote = new Dictionary<string, string> { [focusRoot] = T("RelationsRoot") };
+            diagramOptions = new("resource", next.Roots.FirstOrDefault());
+            rootNote = next.Roots.ToDictionary(id => id, _ => T("RelationsRoot"), StringComparer.Ordinal);
         }
         else view = next with { Summary = next.Summary with { Graph = view.Summary.Graph } };
         if ((selected is not null && !next.Summary.Graph.Nodes.Any(node => node.Id == selected.Id))
             || (selectedLink is not null && !next.Summary.Links.Any(link => link.Id == selectedLink.Id)))
             inspectorOpen = false;
         selected = next.Summary.Graph.Nodes.FirstOrDefault(node => node.Id == selected?.Id)
-            ?? next.Summary.Graph.Nodes.FirstOrDefault(node => node.Id == focusRoot);
+            ?? next.Summary.Graph.Nodes.FirstOrDefault(node => next.Roots.Contains(node.Id));
         selectedLink = next.Summary.Links.FirstOrDefault(link => link.Id == selectedLink?.Id);
     }
     private string LinkTitle(SystemExplorerLink link) => SystemExplorerLinkLabels.Title(link, Localizer, Name);
@@ -199,6 +205,15 @@ public partial class ResourceRelations
         if (visible) hiddenKinds.Remove(kind); else hiddenKinds.Add(kind);
         RefreshView();
     }
+    private void ChangeRepresentation(string id, bool visible)
+    {
+        if (view is null) return;
+        visibleRepresentations ??= view.Representations.Select(choice => choice.Id).ToHashSet(StringComparer.Ordinal);
+        if (visible) visibleRepresentations.Add(id); else visibleRepresentations.Remove(id);
+        RefreshView();
+    }
+    private void ShowDefinitionOnly() { visibleRepresentations = new(StringComparer.Ordinal) { focusRoot }; RefreshView(); }
+    private void ResetRepresentations() { visibleRepresentations = null; RefreshView(); }
     private void ChangeTechnicalResources(bool visible) { showTechnicalResources = visible; RefreshView(); }
     private void ResetKinds() { hiddenKinds.Clear(); RefreshView(); }
     private async Task SelectNodeAsync(string id)
@@ -216,13 +231,21 @@ public partial class ResourceRelations
     private Task RecenterAsync()
     {
         if (selected is null) return Task.CompletedTask;
+        visibleRepresentations = null; representationsOpen = false;
         focusRoot = selected.Id; focusNamespace = selected.Identity.Namespace; depth = 1;
         return LoadAsync();
     }
     private Task ResetFocusAsync()
     {
+        visibleRepresentations = null; representationsOpen = false;
         focusRoot = Root; focusNamespace = Namespace; depth = Math.Clamp(InitialDepth, 1, ResourceRelationsPresentation.MaximumDepth);
         return LoadAsync();
+    }
+    private Task OpenExplorerAsync()
+    {
+        var root = view?.Roots is [var focused] ? focused : focusRoot;
+        var ns = view?.Summary.Graph.Nodes.FirstOrDefault(node => node.Id == root)?.Identity.Namespace ?? focusNamespace;
+        return OpenExplorer.InvokeAsync(new(Context, ns, root, direction, depth));
     }
     public void Dispose()
     {

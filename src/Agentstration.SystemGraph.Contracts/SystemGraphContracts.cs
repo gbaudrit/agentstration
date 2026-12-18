@@ -137,7 +137,10 @@ public interface ISystemGraphReadScope
 // Finite, provisional observations for exploration. Never a reconciliation read set.
 public enum SystemGraphDirection { Context, Dependencies, Usages }
 public sealed record SystemGraphStreamQuery(ResourceNamespace? Namespace = null, string? Root = null, int MaximumNodes = 10000,
-    int MaximumDepth = 16, SystemGraphDirection Direction = SystemGraphDirection.Context);
+    int MaximumDepth = 16, SystemGraphDirection Direction = SystemGraphDirection.Context)
+{
+    public bool IncludeRootPublications { get; init; }
+}
 public sealed record SystemGraphStreamFrame(Guid Epoch, long Sequence, string Kind, DateTimeOffset ObservedAt,
     IReadOnlyList<SystemGraphNode> Nodes, IReadOnlyList<SystemGraphRelation> Relations,
     IReadOnlyList<SystemGraphScope> Scopes, string Coverage = "progressive-authorized-observation",

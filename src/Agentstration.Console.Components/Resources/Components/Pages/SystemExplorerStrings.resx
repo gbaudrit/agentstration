@@ -403,4 +403,10 @@
   <data name="Relation.store-producer-output" xml:space="preserve"><value>Writes to Store</value></data>
   <data name="Relation.store-producer" xml:space="preserve"><value>Fed by producer</value></data>
   <data name="Relation.knowledge-tool-offer" xml:space="preserve"><value>Approved Tool offer</value></data>
+  <data name="RelationsRepresentations" xml:space="preserve"><value>Definition and versions</value></data>
+  <data name="RelationsDefinitionChoice" xml:space="preserve"><value>Definition</value></data>
+  <data name="RelationsPublicationChoice" xml:space="preserve"><value>Published version {0}</value></data>
+  <data name="RelationsAllRepresentations" xml:space="preserve"><value>Show all representations</value></data>
+  <data name="RelationsNoRepresentations" xml:space="preserve"><value>No selected representation to display</value></data>
+  <data name="RelationsDefinitionOnly" xml:space="preserve"><value>Definition only</value></data>
 </root>

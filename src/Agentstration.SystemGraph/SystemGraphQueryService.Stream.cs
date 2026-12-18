@@ -118,10 +118,16 @@ public sealed partial class SystemGraphQueryService
         {
             if (!emitted.Contains(id)) pendingNodes.TryAdd(id, nodes[id]);
         }
+        bool IsRootPublication(SystemGraphRelation edge) =>
+            query.IncludeRootPublications && edge.Source == query.Root && edge.Kind == "publication";
+        bool Reverse(SystemGraphRelation edge) =>
+            query.Direction == SystemGraphDirection.Usages && !IsRootPublication(edge)
+                && edge.Kind is not ("knowledge-publication" or "knowledge-local-binding");
         bool ExcludedFromFocus(SystemGraphRelation edge)
         {
             if (query.Direction == SystemGraphDirection.Context) return false;
-            if (edge.Kind is "publication" or "system-membership" or "deployment-configuration") return true;
+            if (edge.Kind == "publication") return !IsRootPublication(edge);
+            if (edge.Kind is "system-membership" or "deployment-configuration") return true;
             if (query.Direction == SystemGraphDirection.Dependencies && query.Root is { } root
                 && nodes.TryGetValue(root, out var focus) && focus.Identity.Kind is ("Agent" or "AgentRevision" or "AgentDeployment")
                 && edge.Kind is ("knowledge-local-binding" or "knowledge-binding-instance" or "knowledge-tool-offer")) return true;
@@ -143,7 +149,7 @@ public sealed partial class SystemGraphQueryService
                 if (ExcludedFromFocus(edge)) return false;
                 var traversable = edge.Kind != SystemGraphRelationKinds.KnowledgeUnitCorrespondence;
                 if (traversable && query.Direction == SystemGraphDirection.Context && edge.Target == root) related.Add(edge.Source);
-                var reverse = query.Direction == SystemGraphDirection.Usages && edge.Kind is not ("knowledge-publication" or "knowledge-local-binding");
+                var reverse = Reverse(edge);
                 var from = reverse ? edge.Target : edge.Source;
                 var to = reverse ? edge.Source : edge.Target;
                 if (traversable && depths.TryGetValue(from, out var depth) && depth < query.MaximumDepth
@@ -262,9 +268,10 @@ public sealed partial class SystemGraphQueryService
         }
         if (query.Root is not null && edges.Keys.Any(edge =>
         {
-            if (ExcludedFromFocus(edge)) return false;
-            var from = query.Direction == SystemGraphDirection.Usages ? edge.Target : edge.Source;
-            var to = query.Direction == SystemGraphDirection.Usages ? edge.Source : edge.Target;
+            if (ExcludedFromFocus(edge) || edge.Kind == SystemGraphRelationKinds.KnowledgeUnitCorrespondence) return false;
+            var reverse = Reverse(edge);
+            var from = reverse ? edge.Target : edge.Source;
+            var to = reverse ? edge.Source : edge.Target;
             return depths.TryGetValue(from, out var depth) && depth >= query.MaximumDepth && !depths.ContainsKey(to);
         })) truncated = true;
         if (pendingNodes.Count > 0 || pendingEdges.Count > 0) yield return await Flush();

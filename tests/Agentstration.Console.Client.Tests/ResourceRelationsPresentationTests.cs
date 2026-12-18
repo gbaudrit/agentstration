@@ -101,6 +101,53 @@ public sealed class ResourceRelationsPresentationTests
     }
 
     [TestMethod]
+    public void SelectsExactRepresentationsAndShowsOnlyDefinitionMetadataInDefinitionMode()
+    {
+        var root = Node("Knowledge");
+        var first = Node("KnowledgeVersion") with { State = "publication", Evidence = new(Publication: "1.0") };
+        var second = Node("KnowledgeVersion") with { State = "publication", Evidence = new(Publication: "2.0") };
+        var draftUnit = root with { Id = "unit:draft", PartKind = "KnowledgeUnit", State = "recorded-knowledge-unit" };
+        var publishedUnit = first with { Id = "unit:published", PartKind = "KnowledgeUnit", State = "recorded-knowledge-unit" };
+        var source = Node("DataSource") with { Evidence = new(Generation: 2) };
+        var current = source with { Id = "generation:current", State = "recorded-generation" };
+        var historical = source with { Id = "generation:historical", State = "recorded-generation", Evidence = new(Generation: 1) };
+        var schema = Node("Schema") with { State = "publication", Evidence = new(Publication: "4.0") };
+        var input = Page([root, first, second, draftUnit, publishedUnit, source, current, historical, schema],
+        [
+            new(root.Id, first.Id, "knowledge-publication"),
+            new(root.Id, second.Id, "knowledge-publication"),
+            new(root.Id, draftUnit.Id, "knowledge-unit"),
+            new(first.Id, publishedUnit.Id, "knowledge-unit"),
+            new(root.Id, current.Id, "exact-dependency"),
+            new(root.Id, historical.Id, "exact-dependency"),
+            new(root.Id, schema.Id, "exact-dependency"),
+            new(first.Id, second.Id, "exact-dependency")
+        ]);
+
+        var definitions = ResourceRelationsPresentation.Create(input, root.Id, SystemGraphDirection.Dependencies, 3,
+            visibleRepresentations: new HashSet<string> { root.Id });
+        CollectionAssert.AreEquivalent(new[] { root.Id, draftUnit.Id, source.Id }, definitions.Summary.Graph.Nodes.Select(node => node.Id).ToArray());
+        var link = definitions.Summary.Links.Single(value => value.Target.Id == source.Id);
+        Assert.AreEqual(current.Id, link.Paths.Single().Steps.Single().Target);
+        CollectionAssert.AreEquivalent(new[] { root.Id, first.Id, second.Id }, definitions.Representations.Select(choice => choice.Id).ToArray());
+
+        var publications = ResourceRelationsPresentation.Create(input, root.Id, SystemGraphDirection.Dependencies, 3,
+            visibleRepresentations: new HashSet<string> { first.Id, second.Id });
+        CollectionAssert.AreEquivalent(new[] { first.Id, second.Id, publishedUnit.Id },
+            publications.Summary.Graph.Nodes.Select(node => node.Id).ToArray());
+
+        var one = ResourceRelationsPresentation.Create(input, root.Id, SystemGraphDirection.Dependencies, 3,
+            visibleRepresentations: new HashSet<string> { first.Id });
+        CollectionAssert.AreEquivalent(new[] { first.Id, publishedUnit.Id }, one.Summary.Graph.Nodes.Select(node => node.Id).ToArray());
+        Assert.AreEqual(first.Id, one.Roots.Single());
+
+        var empty = ResourceRelationsPresentation.Create(input, root.Id, SystemGraphDirection.Dependencies, 3,
+            visibleRepresentations: new HashSet<string>());
+        Assert.IsEmpty(empty.Summary.Graph.Nodes);
+        Assert.HasCount(3, empty.Representations);
+    }
+
+    [TestMethod]
     public void MergesMatchedUnitsAfterTraversalAndKeepsOtherVersionsAndTargetsIndependent()
     {
         var knowledge = Node("Knowledge");

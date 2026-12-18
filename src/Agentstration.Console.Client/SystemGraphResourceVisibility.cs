@@ -10,13 +10,16 @@ public static class SystemGraphResourceVisibility
     public static bool IsTechnicalKind(string kind) => kind is "StorageType" or "ConnectedServiceType"
         or "ConnectedServiceOperationType" or "FunctionKind" or "ModelProvider" or "ToolProvider" or "ExtensionRegistration";
 
-    public static bool IsVisible(SystemGraphNode node, bool showTechnicalResources, string? root) =>
-        showTechnicalResources || node.Id == root || node.ExternalService is not null || !IsTechnicalKind(node.Identity.Kind);
+    public static bool IsVisible(SystemGraphNode node, bool showTechnicalResources, string? root,
+        IReadOnlySet<string>? pinnedNodes = null) =>
+        showTechnicalResources || node.Id == root || pinnedNodes?.Contains(node.Id) == true
+            || node.ExternalService is not null || !IsTechnicalKind(node.Identity.Kind);
 
-    public static SystemExplorerSummary Apply(SystemExplorerSummary input, bool showTechnicalResources, string? root)
+    public static SystemExplorerSummary Apply(SystemExplorerSummary input, bool showTechnicalResources, string? root,
+        IReadOnlySet<string>? pinnedNodes = null)
     {
         if (showTechnicalResources) return input;
-        var visible = input.Graph.Nodes.Where(node => IsVisible(node, false, root)).ToDictionary(node => node.Id, StringComparer.Ordinal);
+        var visible = input.Graph.Nodes.Where(node => IsVisible(node, false, root, pinnedNodes)).ToDictionary(node => node.Id, StringComparer.Ordinal);
         if (visible.Count == input.Graph.Nodes.Count) return input;
         var hidden = input.Graph.Nodes.Where(node => !visible.ContainsKey(node.Id)).ToDictionary(node => node.Id, StringComparer.Ordinal);
         var outgoing = input.Links.ToLookup(link => link.Source.Id);

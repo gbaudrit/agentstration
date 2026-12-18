@@ -58,6 +58,39 @@ public sealed partial class SystemGraphStreamTests
     }
 
     [TestMethod]
+    public async Task OptInIncludesOnlyRootPublicationsAndWalksTheirDependenciesOrUsages()
+    {
+        var root = Node("considered");
+        var publication = Node("considered-v1") with { State = "publication" };
+        var privatePublication = Node("private-v2") with { State = "publication" };
+        var dependency = Node("dependency");
+        var dependencyVersion = Node("dependency-v1") with { State = "publication" };
+        var consumer = Node("consumer");
+        var access = new Access();
+        access.Hidden.Add(privatePublication.Identity.ResourceUid);
+        var lifecycle = new SystemGraphRelation(root.Id, publication.Id, "publication");
+        var service = new SystemGraphQueryService([new Source([new([root, publication, privatePublication, dependency, dependencyVersion, consumer],
+        [
+            lifecycle,
+            new(root.Id, privatePublication.Id, "publication"),
+            new(publication.Id, dependency.Id, "exact-dependency"),
+            new(dependency.Id, dependencyVersion.Id, "publication"),
+            new(consumer.Id, publication.Id, "exact-dependency")
+        ])])], access, TimeProvider.System);
+
+        var query = new SystemGraphStreamQuery(Root: root.Id, Direction: SystemGraphDirection.Dependencies);
+        Assert.AreEqual(root.Id, (await Collect(service, query)).SelectMany(frame => frame.Nodes).Single().Id);
+        query = query with { IncludeRootPublications = true };
+        var dependencies = await Collect(service, query);
+        CollectionAssert.AreEquivalent(new[] { root.Id, publication.Id, dependency.Id },
+            dependencies.SelectMany(frame => frame.Nodes).Select(node => node.Id).ToArray());
+        var usages = await Collect(service, query with { Direction = SystemGraphDirection.Usages });
+        CollectionAssert.AreEquivalent(new[] { root.Id, publication.Id, consumer.Id },
+            usages.SelectMany(frame => frame.Nodes).Select(node => node.Id).ToArray());
+        Assert.IsTrue(usages.SelectMany(frame => frame.Relations).Contains(lifecycle));
+    }
+
+    [TestMethod]
     public async Task DirectionalCyclesTerminateAndRevocationStillInvalidatesTheObservation()
     {
         var a = Node("a"); var b = Node("b");
