@@ -120,10 +120,8 @@ public sealed partial class KnowledgeSystemGraphContributor
     }
 
     private static SystemGraphNode Unit(SystemGraphNode owner, Guid uid, string key, string kind) =>
-        new(UnitId(owner.Identity.ResourceUid, uid), owner.Identity, "recorded-knowledge-unit")
+        new(SystemGraphIds.KnowledgeUnit(owner.Identity.ResourceUid, uid), owner.Identity, "recorded-knowledge-unit")
         { PartKind = kind, DisplayName = key };
-
-    private static string UnitId(Guid ownerUid, Guid unitUid) => $"knowledge-unit:{ownerUid:D}:{unitUid:D}";
 
     private static SystemGraphContribution ConfiguredUnit(SystemGraphContribution contribution, SystemGraphNode owner,
         SystemGraphNode unit, Guid publicationUid, Guid unitUid) => contribution with
@@ -131,7 +129,7 @@ public sealed partial class KnowledgeSystemGraphContributor
             Relations =
         [
             new(owner.Id, unit.Id, "knowledge-unit"),
-            new(unit.Id, UnitId(publicationUid, unitUid), SystemGraphRelationKinds.KnowledgeUnitCorrespondence),
+            new(unit.Id, SystemGraphIds.KnowledgeUnit(publicationUid, unitUid), SystemGraphRelationKinds.KnowledgeUnitCorrespondence),
             .. contribution.Relations
         ]
         };

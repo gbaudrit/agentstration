@@ -65,7 +65,7 @@
     private IReadOnlyList<SystemExplorerLink> FilteredLinks => Links.Where(link =>
         (!State.Relations.Filter("kind").IsActive || link.Paths.SelectMany(path => path.Steps).Any(step => step.Kind == State.Relations.Filter("kind").Value))
         && (string.IsNullOrWhiteSpace(State.Relations.Search) || new[] { Name(link.Source), Name(link.Target), LinkTitle(link) }
-            .Concat(link.Paths.SelectMany(path => path.Steps).SelectMany(step => new[] { step.SourceField, step.Resolution, step.Label }))
+            .Concat(link.Paths.SelectMany(path => path.Steps).SelectMany(step => new[] { step.SourceField, step.Resolution, step.Label, step.Path?.Label }))
             .Any(value => Contains(value, State.Relations.Search)))).ToArray();
     private static CollectionQuery Clamp(CollectionQuery query, int count) => query with { Page = Math.Clamp(query.Page, 1, Math.Max(1, (count + query.PageSize - 1) / query.PageSize)) };
     private CollectionQuery ResourceQuery => Clamp(State.Resources, FilteredNodes.Count);

@@ -37,6 +37,37 @@ public sealed partial class SystemGraphStreamTests
     }
 
     [TestMethod]
+    public async Task SupportingPathIsDisclosedOnlyWithBothInspectableNodes()
+    {
+        var agent = Node("agent");
+        var publication = Node("publication");
+        var tool = Node("tool");
+        var unit = Node("unit");
+        var edge = new SystemGraphRelation(agent.Id, publication.Id, "access")
+        { Path = new(tool.Id, unit.Id, "private-alias", "configured-reference") };
+        var fallback = edge with { Kind = "configured-reference", Path = null };
+        var access = new Access();
+        var source = new Source([new([agent, publication, tool, unit], [edge])]);
+        var service = new SystemGraphQueryService([source], access, TimeProvider.System);
+        Assert.AreEqual(edge, (await service.QueryAsync(new(Root: agent.Id), default)).Relations.Single());
+        var frames = await Collect(service, new(Root: agent.Id, MaximumDepth: 1, Direction: SystemGraphDirection.Dependencies));
+        var append = frames.Single(frame => frame.Relations.Contains(edge));
+        Assert.IsTrue(append.Nodes.Any(node => node.Id == tool.Id));
+        Assert.IsTrue(append.Nodes.Any(node => node.Id == unit.Id));
+
+        access.BindingDenied.Add(tool.Identity.ResourceUid);
+        Assert.AreEqual(fallback, (await service.QueryAsync(new(Root: agent.Id), default)).Relations.Single());
+        frames = await Collect(service, new(Root: agent.Id, Direction: SystemGraphDirection.Dependencies));
+        Assert.AreEqual(fallback, frames.SelectMany(frame => frame.Relations).Single());
+        Assert.DoesNotContain("private-alias", JsonSerializer.Serialize(frames), StringComparison.Ordinal);
+        access.BindingDenied.Clear();
+        access.Hidden.Add(unit.Identity.ResourceUid);
+        frames = await Collect(service, new(Root: agent.Id, Direction: SystemGraphDirection.Dependencies));
+        Assert.AreEqual(fallback, frames.SelectMany(frame => frame.Relations).Single());
+        Assert.IsFalse(frames.SelectMany(frame => frame.Nodes).Any(node => node.Id == unit.Id));
+    }
+
+    [TestMethod]
     public async Task FirstNodeAndHeartbeatArriveWhileTheTailIsBlockedAndCancellationDisposesIt()
     {
         var first = Node("first"); var second = Node("second");

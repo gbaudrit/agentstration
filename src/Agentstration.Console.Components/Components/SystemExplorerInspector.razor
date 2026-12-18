@@ -18,6 +18,7 @@
                     <TablerIcon Name="arrow-down" />
                     @Endpoint(link.Target, "WorkspaceTarget")
                 </div>
+                <SystemGraphLinkPaths Link="link" Observation="Observation" Name="Name" />
                 @foreach (var path in link.Paths)
                 {
                     @if (path.Via is { } via) { <p><strong>@Name(via)</strong> · @via.Evidence?.Publication</p> }

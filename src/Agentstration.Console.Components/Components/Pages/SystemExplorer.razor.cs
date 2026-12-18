@@ -282,7 +282,8 @@ public partial class SystemExplorer
     {
         get
         {
-            var labels = new[] { "system-membership", "exact-dependency", "dynamic-dependency", "generation-of", "publication", "relationship", "deployment-configuration", "deployed-revision", "toolset-access", "declared-external-service" }.Concat(SystemExplorerLinkLabels.InformationKinds).ToDictionary(kind => kind, RelationKind);
+            var labels = new[] { "system-membership", "exact-dependency", "dynamic-dependency", "generation-of", "publication", "relationship", "deployment-configuration", "deployed-revision", "toolset-access", "declared-external-service" }
+                .Concat(page?.Relations.Select(edge => edge.Kind) ?? []).Distinct(StringComparer.Ordinal).ToDictionary(kind => kind, RelationKind);
             labels["runtime-awp-worker"] = T("DeploymentRuntime_awp-worker");
             labels["runtime-agentstration-server"] = T("DeploymentRuntime_agentstration-server");
             labels["runtime-remote-runtime"] = T("DeploymentRuntime_remote-runtime");
@@ -299,7 +300,6 @@ public partial class SystemExplorer
         }
     }
     private string NodeState(string value) => T(value switch { "draft" => "Draft", "definition" => "Definition", "publication" => "Published", "published" => "Published", "recorded-generation" => "RecordedGeneration", "reference-identity" => "ReferenceIdentity", "recorded-deployment-configuration" => "DeploymentConfigurationState", "declared-external-service" => "WorkspaceExternalState", _ => "Metadata" });
-    private string RelationKind(string value) => SystemExplorerLinkLabels.InformationKinds.Contains(value)
-        ? T("Relation." + value) : T(value switch { "system-membership" => "Membership", "exact-dependency" => "Dependency", "dynamic-dependency" => "DynamicDependency", "generation-of" => "GenerationOf", "publication" => "Publication", "deployment-configuration" => "DeploymentConfigurationRelation", "deployed-revision" => "DeployedRevisionRelation", "toolset-access" => "SummaryToolSetAccess", "declared-external-service" => "ExternalDeclaredRelation", _ => "Relation" });
+    private string RelationKind(string value) => SystemExplorerLinkLabels.Kind(value, Localizer);
     public void Dispose() { ++revision; cancellation?.Cancel(); cancellation?.Dispose(); GC.SuppressFinalize(this); }
 }

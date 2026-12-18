@@ -44,7 +44,7 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
         var retain = new StoreOperationRequirement("retain");
         var reflect = new StoreOperationRequirement("reflect");
         var content = new KnowledgeUnit(Guid.NewGuid(), new("content", "Lookup content", true, new([query, acquire])));
-        var archive = new KnowledgeUnit(Guid.NewGuid(), new("archive", "Archived content", false, new([])));
+        var archive = new KnowledgeUnit(Guid.NewGuid(), new("archive", "Archived content", false, new([query])));
         var history = new KnowledgeUnit(Guid.NewGuid(), new("history", "Historical content", false, new([])));
         var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
         var json = JsonSerializer.SerializeToElement(new { });
@@ -141,11 +141,12 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                 Definition = new(publication, policy,
                 [
                     new(content.Uid, [query, acquire], new(Address(fixture.DataSource), fixture.DataSource.Uid, fixture.DataSource.Generation)),
-                    new(archive.Uid, [], ExistingStore: new(Address(store), store.Uid), StorePolicy: policy),
+                    new(archive.Uid, [query], ExistingStore: new(Address(store), store.Uid), StorePolicy: policy),
                     new(history.Uid, [], StoreProfile: profilePin, StorePolicy: policy)
                 ]),
                 ActiveToolOffer = "reviewed",
-                ToolOfferPublications = [new("reviewed", 1, publication, DateTimeOffset.UnixEpoch, [offered, offered with { Name = "unselected", Operation = acquire }])]
+                ToolOfferPublications = [new("reviewed", 1, publication, DateTimeOffset.UnixEpoch,
+                    [offered, offered with { UnitUid = archive.Uid, UnitKey = "archive" }, offered with { Name = "unselected", Operation = acquire }])]
             });
             otherBinding = await Save(binding with
             {
@@ -154,7 +155,7 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
             });
             var requirement = new RuntimeKnowledgeRequirement("city", true, new(Address(binding), binding.Uid),
                 Version: new(publication.Address, publication.Uid, publication.Digest),
-                ToolOfferDigest: "reviewed", Operations: [new(content.Uid, "lookup")]);
+                ToolOfferDigest: "reviewed", Operations: [new(content.Uid, "lookup"), new(archive.Uid, "lookup")]);
             agent = await Save(fixture.Agent with
             {
                 Uid = Guid.Empty,
@@ -237,11 +238,19 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
             Assert.IsTrue(focused.Nodes.Any(node => node.Identity.ResourceUid == storage.Uid));
             Assert.IsFalse(focused.Nodes.Any(node => node.Identity.ResourceUid == otherBinding.Uid));
             Assert.IsFalse(focused.Edges.Any(edge => edge.Kind == "knowledge-tool-offer"));
-            var selected = focused.Edges.Single(edge => edge.Kind == "knowledge-tool-selection");
-            Assert.AreEqual(Id(root), selected.Source);
-            Assert.AreEqual(Id(binding), selected.ViaNodeId);
-            Assert.AreEqual(SystemGraphIds.Generation(fixture.Tool.Uid, fixture.Tool.Generation), selected.Target);
-            Assert.AreEqual("city_content_lookup", selected.Label);
+            var toolId = SystemGraphIds.Generation(fixture.Tool.Uid, fixture.Tool.Generation);
+            var selected = focused.Edges.Where(edge => edge.Kind == "knowledge-tool-selection").ToArray();
+            CollectionAssert.AreEquivalent(new[] { "city_content_lookup", "city_archive_lookup" }, selected.Select(edge => edge.Label).ToArray());
+            Assert.IsTrue(selected.All(edge => edge.Source == Id(root) && edge.ViaNodeId == Id(binding) && edge.Target == toolId));
+            var exploitations = focused.Edges.Where(edge => edge.Kind == SystemGraphRelationKinds.AgentKnowledgeExploitation).ToArray();
+            Assert.IsTrue(exploitations.All(edge => edge.Source == Id(root) && edge.Target == Id(version)
+                && edge.ViaNodeId == Id(binding) && edge.SelectedPublication == version.Version && edge.ExpectedHash == version.Digest));
+            CollectionAssert.AreEquivalent(new[]
+            {
+                new SystemGraphRelationPath(toolId, declaredContent.Id, "city_content_lookup", "agent-knowledge-version"),
+                new SystemGraphRelationPath(toolId, SystemGraphIds.KnowledgeUnit(version.Uid, archive.Uid), "city_archive_lookup", "agent-knowledge-version")
+            }, exploitations.Select(edge => edge.Path).ToArray());
+            Assert.IsFalse(focused.Edges.Any(edge => edge.Kind == "agent-knowledge-version"));
             Assert.IsTrue(focused.Edges.Any(edge => edge.Source == Id(root) && edge.Target == Id(profile)
                 && edge.Kind == "agent-private-store-profile" && edge.Label == "memory"));
 
@@ -259,6 +268,8 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
 
         var usages = await Read(knowledge, 3, "usages");
         Assert.IsTrue(usages.Nodes.Any(node => node.Id == Id(agent)));
+        Assert.IsTrue(usages.Edges.Any(edge => edge.Source == Id(revision) && edge.Target == Id(version)
+            && edge.Kind == SystemGraphRelationKinds.AgentKnowledgeExploitation));
         Assert.IsFalse(usages.Nodes.Any(node => node.Id == Id(stale)));
     }
 }

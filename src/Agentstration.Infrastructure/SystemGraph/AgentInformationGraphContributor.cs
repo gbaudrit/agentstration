@@ -16,7 +16,7 @@ internal sealed class AgentInformationGraphContributor(IResourceStore resources,
 {
     public string Family => "agent-information";
     public SystemGraphContributorCoverage Coverage => new(Family,
-        ["configured-knowledge", "reviewed-tool-selections", "configured-private-stores", "configured-memory-tools"],
+        ["configured-knowledge", "reviewed-tool-selections", "configured-knowledge-tool-paths", "configured-private-stores", "configured-memory-tools"],
         ["admitted-invocation-targets", "admitted-memory-tool-sources"]);
 
     public async IAsyncEnumerable<SystemGraphContribution> ReadAsync(ResourceScopeRef scope, [EnumeratorCancellation] CancellationToken ct)
@@ -47,21 +47,29 @@ internal sealed class AgentInformationGraphContributor(IResourceStore resources,
             var published = (await resources.GetExactAsync<KnowledgeVersionResource>(version.Address, ct))?.Value;
             if (published is null || published.Address.Kind != KnowledgeKinds.Version || published.Uid != version.Uid || published.Digest != version.Digest) continue;
             builder.Link(bindingId, field, "agent-knowledge-binding", label: requirement.Key);
-            builder.Link(SystemGraphIds.Definition(version.Uid), field + ".version", "agent-knowledge-version",
-                selectedPublication: published.Version, expectedHash: version.Digest, viaNodeId: bindingId);
             var offer = binding.ToolOfferPublications.FirstOrDefault(value => value.Digest == requirement.ToolOfferDigest
                 && value.BindingGeneration == binding.Generation && value.Version == version);
-            if (offer is null) continue;
+            var linkedThroughTool = false;
             foreach (var operation in requirement.Operations ?? [])
             {
-                var selected = offer.Operations.FirstOrDefault(value => value.UnitUid == operation.UnitUid && value.Name == operation.Name);
+                var selected = offer?.Operations.FirstOrDefault(value => value.UnitUid == operation.UnitUid && value.Name == operation.Name);
                 if (selected is null || selected.Contract.Source.Address.Kind != ToolResourceKinds.Tool) continue;
+                if (!published.Units.Any(unit => unit.Uid == selected.UnitUid && unit.Definition.Key == selected.UnitKey)
+                    || !binding.Definition.Units.Any(unit => unit.UnitUid == selected.UnitUid)) continue;
                 var tool = selected.Contract.Source;
                 var alias = AgentKnowledgeBindings.ToolAlias(requirement.Key, selected.UnitKey, selected.Name);
-                await builder.PinAsync(tool.Uid, field + $".operations[{operation.UnitUid:D}:{operation.Name}]", ct, tool.Generation,
+                var toolId = await builder.PinAsync(tool.Uid, field + $".operations[{operation.UnitUid:D}:{operation.Name}]", ct, tool.Generation,
                     kind: "knowledge-tool-selection", address: tool.Address, viaNodeId: bindingId, label: alias,
-                    selectedPublication: published.Version, bindingHash: offer.Digest);
+                    selectedPublication: published.Version, bindingHash: offer!.Digest);
+                if (toolId is null) continue;
+                builder.Link(SystemGraphIds.Definition(version.Uid), field + ".version", SystemGraphRelationKinds.AgentKnowledgeExploitation,
+                    selectedPublication: published.Version, expectedHash: version.Digest, viaNodeId: bindingId,
+                    path: new(toolId, SystemGraphIds.KnowledgeUnit(published.Uid, selected.UnitUid), alias, "agent-knowledge-version"));
+                linkedThroughTool = true;
             }
+            if (!linkedThroughTool)
+                builder.Link(SystemGraphIds.Definition(version.Uid), field + ".version", "agent-knowledge-version",
+                    selectedPublication: published.Version, expectedHash: version.Digest, viaNodeId: bindingId);
         }
         foreach (var memory in privateStores)
         {

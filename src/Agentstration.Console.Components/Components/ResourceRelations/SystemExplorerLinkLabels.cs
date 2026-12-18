@@ -7,14 +7,7 @@ namespace Agentstration.Web.Components.ResourceRelations;
 
 internal static class SystemExplorerLinkLabels
 {
-    internal static readonly string[] InformationKinds =
-    ["knowledge-publication", "knowledge-local-binding", "knowledge-unit", SystemGraphRelationKinds.KnowledgeUnitCorrespondence,
-        "knowledge-instance-version", "knowledge-binding-instance",
-        "agent-knowledge-binding", "agent-knowledge-version", "knowledge-tool-selection", "knowledge-tool-offer", "agent-private-store",
-        "agent-private-store-profile", "agent-private-memory-tool", "private-memory-tool-target", "store-provisioning-profile",
-        "store-producer-output", "store-producer"];
-
-    internal static string Title(SystemExplorerLink link, IStringLocalizer<SystemExplorerStrings> localizer, Func<Agentstration.SystemGraph.Contracts.SystemGraphNode, string>? displayName = null)
+    internal static string Title(SystemExplorerLink link, IStringLocalizer<SystemExplorerStrings> localizer, Func<SystemGraphNode, string>? displayName = null)
     {
         if (link.Paths.Any(path => path.Kind == "technical-path"))
         {
@@ -34,7 +27,15 @@ internal static class SystemExplorerLinkLabels
             return string.Join(" · ", titles.Distinct(StringComparer.Ordinal));
         }
         if (link.Paths.Any(path => path.Kind == "definition-path")) return localizer["SummaryDefinitionPath"];
-        return string.Join(" · ", link.Paths.SelectMany(path => path.Steps).Select(edge => edge.Label ?? localizer[edge.Kind switch
+        var steps = link.Paths.SelectMany(path => path.Steps).ToArray();
+        var fallbackKinds = steps.Select(step => step.Path?.FallbackKind).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return string.Join(" · ", steps.Where(edge => edge.Path is not null || !fallbackKinds.Contains(edge.Kind))
+            .Select(edge => edge.Label ?? Kind(edge.Kind, localizer)).Distinct(StringComparer.Ordinal));
+    }
+
+    internal static string Kind(string kind, IStringLocalizer<SystemExplorerStrings> localizer)
+    {
+        var label = localizer[kind switch
         {
             "declared-external-service" => "ExternalDeclaredRelation",
             "system-membership" => "Membership",
@@ -43,7 +44,10 @@ internal static class SystemExplorerLinkLabels
             "generation-of" => "GenerationOf",
             "publication" => "Publication",
             "toolset-access" => "SummaryToolSetAccess",
-            _ => InformationKinds.Contains(edge.Kind) ? "Relation." + edge.Kind : "Relation"
-        }].Value).Distinct(StringComparer.Ordinal));
+            "deployment-configuration" => "DeploymentConfigurationRelation",
+            "deployed-revision" => "DeployedRevisionRelation",
+            _ => "Relation." + kind
+        }];
+        return label.ResourceNotFound ? localizer["Relation"].Value : label.Value;
     }
 }

@@ -34,7 +34,8 @@ internal static class ResourceRelationsRepresentations
         {
             Nodes = kept.Values.ToArray(),
             Relations = observation.Relations.Where(edge => kept.ContainsKey(edge.Source) && kept.ContainsKey(edge.Target)
-                && (edge.ViaNodeId is null || kept.ContainsKey(edge.ViaNodeId))).ToArray()
+                && (edge.ViaNodeId is null || kept.ContainsKey(edge.ViaNodeId)))
+                .Select(edge => edge.RestrictPath(kept.ContainsKey)).Distinct().ToArray()
         };
     }
 

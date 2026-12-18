@@ -20,6 +20,16 @@ Agent revisions, deployment configurations and homonymous UIDs remain distinct.
 The technical-details control restores the exact window. Native C4 deployment
 views retain their own execution boundaries.
 
+The Agent information contributor projects each confirmed operation from the
+recorded Knowledge offer as a supporting Tool-to-unit path on the Agent-to-
+publication relation. A path identifies the exact Tool generation, the unit in
+that publication and the callable alias. Supporting endpoints require current
+inspection permission. They add evidence for the relation and do not participate
+in neighborhood traversal or impact. If either endpoint is unavailable in the
+authorized slice, the graph returns the underlying publication reference with no
+path. Both inspectors render the same generic path metadata and localized relation
+kind without composing Knowledge or Tool bindings themselves.
+
 The Agents contributor emits `toolset-access` only for selected members of the
 exact retained ToolSet publication. Draft empty selection means all members;
 recorded revisions use their explicit stored selection and matching Tool pins.

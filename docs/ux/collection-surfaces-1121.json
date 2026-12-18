@@ -18716,6 +18716,24 @@
       }
     },
     {
+      "id": "system-graph-supporting-link-paths",
+      "source": "src/Agentstration.Console.Components/Components/SystemGraphLinkPaths.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}",
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Both link inspectors show the observed paths supplied as evidence for the selected relation. This native list preserves the alias and exact endpoint names.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Component coverage verifies the localized path list. The reusable browser scenario remains gated under #1201."
+      }
+    },
+    {
       "id": "system-reconciliation-review",
       "source": "src/Agentstration.Console.Components/Components/Pages/SystemReconciliation.razor",
       "host": "console",
@@ -19903,6 +19921,11 @@
       "source": "src/Agentstration.Console.Components/Components/SystemExplorerInspector.razor",
       "classification": "inventoried",
       "reason": "The native selected-link evidence list retains path and step provenance rather than presenting an independent resource catalog."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/SystemGraphLinkPaths.razor",
+      "classification": "inventoried",
+      "reason": "The shared inspector lists authorized supporting paths supplied by the graph."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/SystemReconciliation.razor",

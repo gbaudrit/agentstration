@@ -38,7 +38,8 @@ public sealed class SystemGraphStreamBuffer
             }
             foreach (var relation in frame.Relations)
             {
-                if (!nodes.ContainsKey(relation.Source) || !nodes.ContainsKey(relation.Target) || relation.ViaNodeId is { } via && !nodes.ContainsKey(via)) return Fail();
+                if (!nodes.ContainsKey(relation.Source) || !nodes.ContainsKey(relation.Target) || relation.ViaNodeId is { } via && !nodes.ContainsKey(via)
+                    || relation.Path is { } path && (!nodes.ContainsKey(path.Source) || !nodes.ContainsKey(path.Target))) return Fail();
                 relations.Add(relation);
             }
             foreach (var scope in frame.Scopes) scopes[scope.Scope] = scope;

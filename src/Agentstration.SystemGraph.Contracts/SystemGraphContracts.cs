@@ -53,7 +53,11 @@ public sealed record SystemGraphDeployment(Guid DeploymentUid, Guid Configuratio
 public static class SystemGraphRelationKinds
 {
     public const string KnowledgeUnitCorrespondence = "knowledge-unit-correspondence";
+    public const string AgentKnowledgeExploitation = "agent-knowledge-exploitation";
 }
+
+/// <summary>Supporting path between two additional, authorized nodes of a relation.</summary>
+public sealed record SystemGraphRelationPath(string Source, string Target, string Label, string FallbackKind);
 
 public sealed record SystemGraphRelation(
     string Source,
@@ -72,6 +76,13 @@ public sealed record SystemGraphRelation(
     public string? ParentHash { get; init; }
     public string? BindingHash { get; init; }
     public string? CapabilityHash { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SystemGraphRelationPath? Path { get; init; }
+
+    public SystemGraphRelation RestrictPath(Func<string, bool> available) =>
+        Path is { } path && (!available(path.Source) || !available(path.Target))
+            ? this with { Kind = path.FallbackKind, Path = null }
+            : this;
 }
 
 public sealed record SystemGraphPage(
@@ -127,6 +138,7 @@ public static class SystemGraphIds
     public static string Definition(Guid uid) => $"resource:{uid:D}";
     public static string Generation(Guid uid, long generation) => $"generation:{uid:D}:{generation}";
     public static string Publication(Guid uid, string version) => $"publication:{uid:D}:{Uri.EscapeDataString(version)}";
+    public static string KnowledgeUnit(Guid ownerUid, Guid unitUid) => $"knowledge-unit:{ownerUid:D}:{unitUid:D}";
 }
 
 public interface ISystemGraphReadScope

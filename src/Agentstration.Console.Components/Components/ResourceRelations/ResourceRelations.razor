@@ -131,7 +131,12 @@
                         <div class="relations-inspector-body">
                             @if (selectedLink is not null)
                             {
-                                <div class="relations-link"><h3>@relationshipLabels[selectedLink.Id]</h3><p class="muted">@T("SummaryToolDefinitions")</p><details><summary>@T("RelationsTechnicalDetails")</summary><pre tabindex="0">@Serialize(selectedLink)</pre></details></div>
+                                <div class="relations-link">
+                                    <h3>@relationshipLabels[selectedLink.Id]</h3>
+                                    <p>@Name(selectedLink.Source) → @Name(selectedLink.Target)</p>
+                                    <SystemGraphLinkPaths Link="selectedLink" Observation="@(observation?.Nodes ?? [])" Name="Name" />
+                                    <details><summary>@T("RelationsTechnicalDetails")</summary><pre tabindex="0">@Serialize(selectedLink)</pre></details>
+                                </div>
                             }
                             else
                             {

@@ -108,9 +108,15 @@ Knowledge instance shows the targets of its ready units. Select **Usages** on a
 Knowledge definition to trace its versions and bindings to the Agents that reference
 them.
 
-Agent definitions and revisions show the chosen binding, its exact Knowledge
-publication, and the Tool operations selected from the recorded reviewed offer.
-The Tool edge carries the callable alias. Each configured private memory operation
+Agent definitions and revisions show the chosen binding and exact Knowledge
+publication. **Uses through tools** identifies configured access through operations
+selected from the exact reviewed offer. Open the link to see each callable alias
+and its unit in that publication. The contributor derives these paths from the
+Agent's selection and binding. A shared Data Source alone cannot establish one.
+The relationship inspectors render the authorized paths supplied by the graph.
+When no tool path can be inspected, the recorded publication reference remains.
+
+Each configured private memory operation
 appears under its callable alias with a link to the chosen Store or provisioning
 profile. The graph derives these aliases from saved Agent requirements and the
 exact Store profile publication. The provider Tool and the concrete invocation

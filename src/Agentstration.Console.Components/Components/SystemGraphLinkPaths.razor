@@ -1,0 +1,37 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.SystemGraph.Contracts
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+
+@if (paths.Count > 0)
+{
+    <section class="graph-link-paths" aria-label="@Localizer["SummaryAccessPaths"]">
+        <h4>@Localizer["SummaryAccessPaths"]</h4>
+        <ul>
+            @foreach (var path in paths)
+            {
+                <li><strong title="@Name(path.Source)">@path.Label</strong> → @Name(path.Target)</li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public SystemExplorerLink Link { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<SystemGraphNode> Observation { get; set; } = [];
+    [Parameter, EditorRequired] public Func<SystemGraphNode, string> Name { get; set; } = null!;
+
+    private readonly List<(SystemGraphNode Source, SystemGraphNode Target, string Label)> paths = [];
+
+    protected override void OnParametersSet()
+    {
+        paths.Clear();
+        var evidence = Link.Paths.SelectMany(path => path.Steps).Select(step => step.Path).OfType<SystemGraphRelationPath>().Distinct().ToArray();
+        if (evidence.Length == 0) return;
+        var ids = evidence.SelectMany(path => new[] { path.Source, path.Target }).ToHashSet(StringComparer.Ordinal);
+        var nodes = Observation.Where(node => ids.Contains(node.Id)).ToDictionary(node => node.Id, StringComparer.Ordinal);
+        foreach (var path in evidence.OrderBy(path => path.Label, StringComparer.Ordinal))
+            if (nodes.TryGetValue(path.Source, out var source) && nodes.TryGetValue(path.Target, out var target))
+                paths.Add((source, target, path.Label));
+    }
+}

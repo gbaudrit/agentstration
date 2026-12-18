@@ -392,7 +392,9 @@
   <data name="Relation.knowledge-instance-version" xml:space="preserve"><value>Adopted version</value></data>
   <data name="Relation.knowledge-binding-instance" xml:space="preserve"><value>Resolved instance</value></data>
   <data name="Relation.agent-knowledge-binding" xml:space="preserve"><value>Binds Knowledge</value></data>
-  <data name="Relation.agent-knowledge-version" xml:space="preserve"><value>Selected Knowledge publication</value></data>
+  <data name="Relation.agent-knowledge-version" xml:space="preserve"><value>Configured Knowledge</value></data>
+  <data name="Relation.agent-knowledge-exploitation" xml:space="preserve"><value>Uses through tools</value></data>
+  <data name="SummaryAccessPaths" xml:space="preserve"><value>Access paths</value></data>
   <data name="RelationsKind.PrivateMemoryTool" xml:space="preserve"><value>Private memory tool</value></data>
   <data name="Relation.agent-private-memory-tool" xml:space="preserve"><value>Exposes memory tool</value></data>
   <data name="Relation.private-memory-tool-target" xml:space="preserve"><value>Uses memory</value></data>

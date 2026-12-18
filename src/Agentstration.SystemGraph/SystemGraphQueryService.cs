@@ -41,7 +41,8 @@ public sealed partial class SystemGraphQueryService(
         var pageNodes = candidates.Skip(offset).Take(query.Limit - (rootNode is null ? 0 : 1)).ToArray();
         var selected = rootNode is null ? pageNodes : new[] { rootNode }.Concat(pageNodes).ToArray();
         var ids = selected.Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
-        var relations = second.Relations.Where(edge => ids.Contains(edge.Source) && ids.Contains(edge.Target)).ToArray();
+        var relations = second.Relations.Where(edge => ids.Contains(edge.Source) && ids.Contains(edge.Target))
+            .Select(edge => edge.RestrictPath(ids.Contains)).Distinct().ToArray();
         var next = offset + pageNodes.Length;
         var hasMore = next < candidates.Length;
         var cursor = hasMore ? CreateCursor(new(snapshot, queryKey, next, timeProvider.GetUtcNow().AddMinutes(5))) : null;
@@ -131,6 +132,7 @@ public sealed partial class SystemGraphQueryService(
         var relations = new HashSet<SystemGraphRelation>();
         if (families.Length == 0 || families.Select(value => value.Family).Distinct(StringComparer.Ordinal).Count() != families.Length)
             throw new SystemGraphException("system_graph_unavailable");
+        bool CanInspect(string id) => access.TryGetValue(id, out var value) && value.InspectBindings;
         await foreach (var contribution in ReadSourcesAsync(context, ct))
         {
             var bindingsAllowed = true;
@@ -176,7 +178,7 @@ public sealed partial class SystemGraphQueryService(
                     && (edge.ViaNodeId is null || nodes.ContainsKey(edge.ViaNodeId) && access[edge.ViaNodeId].InspectBindings)
                     && (edge.Kind == "system-membership" || access[edge.Source].InspectBindings && access[edge.Target].InspectBindings))
                 {
-                    relations.Add(edge);
+                    relations.Add(edge.RestrictPath(CanInspect));
                     if (relations.Count > MaximumRelations) throw new SystemGraphException("system_graph_limit_exceeded");
                 }
         }
@@ -189,10 +191,15 @@ public sealed partial class SystemGraphQueryService(
             {
                 ids.Add(root);
                 foreach (var edge in visibleRelations.Where(edge => edge.Source == root || edge.Target == root))
-                { ids.Add(edge.Source); ids.Add(edge.Target); if (edge.ViaNodeId is { } via) ids.Add(via); }
+                {
+                    ids.Add(edge.Source); ids.Add(edge.Target);
+                    if (edge.ViaNodeId is { } via) ids.Add(via);
+                    if (edge.Path is { } path) { ids.Add(path.Source); ids.Add(path.Target); }
+                }
             }
             nodes = nodes.Where(pair => ids.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-            visibleRelations = [.. visibleRelations.Where(edge => ids.Contains(edge.Source) && ids.Contains(edge.Target))];
+            visibleRelations = [.. visibleRelations.Where(edge => ids.Contains(edge.Source) && ids.Contains(edge.Target))
+                .Select(edge => edge.RestrictPath(ids.Contains)).Distinct()];
         }
         var ordered = nodes.Values.OrderBy(node => node.Id, StringComparer.Ordinal).ToArray();
         var edges = visibleRelations.OrderBy(edge => edge.Source, StringComparer.Ordinal)
@@ -202,7 +209,9 @@ public sealed partial class SystemGraphQueryService(
             .ThenBy(edge => edge.TargetField, StringComparer.Ordinal).ThenBy(edge => edge.ExpectedHash, StringComparer.Ordinal)
             .ThenBy(edge => edge.ParentHash, StringComparer.Ordinal).ThenBy(edge => edge.BindingHash, StringComparer.Ordinal)
             .ThenBy(edge => edge.CapabilityHash, StringComparer.Ordinal).ThenBy(edge => edge.ViaNodeId, StringComparer.Ordinal)
-            .ThenBy(edge => edge.Label, StringComparer.Ordinal).ToArray();
+            .ThenBy(edge => edge.Label, StringComparer.Ordinal)
+            .ThenBy(edge => edge.Path?.Source, StringComparer.Ordinal).ThenBy(edge => edge.Path?.Target, StringComparer.Ordinal)
+            .ThenBy(edge => edge.Path?.Label, StringComparer.Ordinal).ThenBy(edge => edge.Path?.FallbackKind, StringComparer.Ordinal).ToArray();
         return new(ordered, edges, Digest(JsonSerializer.Serialize(new { Nodes = ordered, Relations = edges }, JsonOptions)));
     }
 

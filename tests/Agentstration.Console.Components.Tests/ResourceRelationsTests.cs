@@ -53,6 +53,37 @@ public sealed partial class ResourceRelationsTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Uses through tools", "Access paths")]
+    [DataRow("fr-FR", "Exploite via des outils", "Chemins d’accès")]
+    public async Task LinkInspectorDisplaysThePathsSuppliedByTheGraph(string culture, string label, string pathsTitle)
+    {
+        using var locale = new TestCultureScope(culture);
+        // The inspector renders the supplied path even for nodes from other families.
+        var root = Node("origin");
+        var publication = Node("publication");
+        var tool = Node("source");
+        var alerts = Node("alerts");
+        var news = Node("news");
+        var relation = new SystemGraphRelation(root.Id, publication.Id, SystemGraphRelationKinds.AgentKnowledgeExploitation);
+        var client = new Client([root, publication, tool, alerts, news],
+        [
+            relation with { Path = new(tool.Id, alerts.Id, "alerts_query", "agent-knowledge-version") },
+            relation with { Path = new(tool.Id, news.Id, "news_query", "agent-knowledge-version") },
+            relation with { Kind = "agent-knowledge-version" }
+        ]);
+        using var context = Context(client);
+        var page = Render(context, root, ResourceScopeRef.Instance);
+        page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("section.resource-relations").GetAttribute("aria-busy")));
+        var diagram = page.FindComponent<SystemGraphDiagram>().Instance;
+        var id = diagram.Page.Relations.Single().Kind;
+        Assert.AreEqual(label, diagram.RelationshipLabels[id]);
+        await page.InvokeAsync(() => diagram.SelectLink(id));
+        var paths = page.Find("section[aria-label='" + pathsTitle + "']");
+        CollectionAssert.AreEqual(new[] { "alerts_query → alerts", "news_query → news" },
+            paths.QuerySelectorAll("li").Select(item => item.TextContent.Trim()).ToArray());
+    }
+
+    [TestMethod]
     public async Task UsagesAndRecenteringPreserveActorContextAcrossNamespaces()
     {
         var actor = ResourceScopeRef.Workspace(Guid.NewGuid()); var root = Node("root"); var neighbor = Node("neighbor", ns: "shared");

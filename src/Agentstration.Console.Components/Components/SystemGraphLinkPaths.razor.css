@@ -1,0 +1,14 @@
+.graph-link-paths h4 {
+    margin: 0 0 .45rem;
+}
+
+.graph-link-paths li {
+    overflow-wrap: anywhere;
+}
+
+.graph-link-paths ul {
+    display: grid;
+    gap: .35rem;
+    margin: 0 0 .75rem;
+    padding-inline-start: 1.25rem;
+}
