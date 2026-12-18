@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Components;
@@ -21,6 +22,26 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class AgentResourceTemplateTests
 {
+    [TestMethod]
+    public async Task RelationshipMapFollowsQuickActionsAndLeavesWhenOverviewCloses()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new AgentHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http, ResourceScopeRef.Instance, graph: true);
+        await context.Services.GetRequiredService<ConsoleContextState>().EnsureLoadedAsync(CancellationToken.None);
+        var page = context.Render<AgentEditor>(p => p.Add(c => c.Name, "welcome"));
+
+        page.WaitForAssertion(() =>
+        {
+            var actions = page.Find("[data-testid=agent-quick-actions]");
+            Assert.IsNotNull(actions.NextElementSibling!.QuerySelector("[data-testid=resource-relationship-map]"));
+            Assert.HasCount(1, page.FindAll("[data-testid=resource-relationship-map]"));
+        });
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        Assert.IsEmpty(page.FindAll("[data-testid=resource-relationship-map]"));
+    }
+
     [TestMethod]
     public async Task ToolSectionShowsSavedKnowledgeAndMemoryAliasesFromThePreviewApi()
     {
@@ -635,9 +656,12 @@ public sealed class AgentResourceTemplateTests
         }
     }
 
-    private static BunitContext Context(HttpClient http, ResourceScopeRef? scope = null)
+    private static BunitContext Context(HttpClient http, ResourceScopeRef? scope = null, bool graph = false)
     {
-        var context = new BunitContext().WithCollectionPresentation().WithResourceListContext();
+        var provider = new ResourceListContextProvider();
+        if (graph) provider.Permissions = provider.Permissions.Append(AuthorizationPermissions.RunsExecute).ToHashSet(StringComparer.Ordinal);
+        var context = new BunitContext().WithCollectionPresentation().WithResourceListContext(provider);
+        if (graph) context.Services.AddSingleton<ISystemGraphStreamClient>(new SystemExplorerApiClient(http));
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         foreach (var section in new[] { "overview", "definition/identity", "definition/configuration", "definition/model-execution", "definition/tools", "definition/knowledge", "definition/contracts", "yaml", "access" })

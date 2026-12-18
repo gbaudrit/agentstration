@@ -43,10 +43,15 @@
                     {
                         <div class="resource-overview" hidden="@(SectionState.CurrentPath != "overview")" data-testid="@SectionTestId("overview")">
                             @if (OverviewMetrics is not null) { <div class="resource-overview-metrics">@OverviewMetrics</div> }
-                            @if (SectionState.CurrentPath == "overview") { @OverviewSupplement }
-                            @if (OverviewSummary is not null) { @OverviewSummary(SavedIdentity) }
+                            @if (OverviewSummary is not null)
+                            {
+                                <CascadingValue Name="ResourceOverviewAfterQuickActions" Value="@(SectionState.CurrentPath == "overview" ? OverviewSupplement : null)">
+                                    @OverviewSummary(SavedIdentity)
+                                </CascadingValue>
+                            }
                             else
                             {
+                                @if (SectionState.CurrentPath == "overview") { @OverviewSupplement }
                                 @OverviewContent
                                 @SavedIdentity
                                 <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" TestId="@SectionTestId("configuration-summary")" Collapsible InitiallyCollapsed>@OverviewConfiguration</FormSection>

@@ -1,67 +1,166 @@
-.relationship-map {
+.relationship-map-host {
+    container-type: inline-size;
     min-width: 0;
-    padding: 1rem;
-    border: 1px solid var(--border, #d6e0ef);
-    border-radius: .75rem;
-    background: var(--surface, #fff);
     margin-block-end: 1rem;
 }
 
-.relationship-map-header {
+.relationship-map {
+    --map-border: var(--border, #d6e0ef);
+    --map-muted: var(--muted, #586b86);
+    --map-tint: var(--surface-2, #f3f6fb);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--map-border);
+    border-radius: .75rem;
+    background: var(--surface, #fff);
+}
+
+.relationship-map-toolbar, .relationship-map-list > header, .relationship-map-detail > header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: .75rem;
+    padding: .8rem 1rem;
+    border-block-end: 1px solid var(--map-border);
 }
-
-.relationship-map-header h2, .relationship-map-header h3 {
+.relationship-map-toolbar { flex-wrap: wrap; }
+.relationship-map-toolbar h2, .relationship-map-list h3, .relationship-map-detail h3 {
     display: flex;
     align-items: center;
-    gap: .5rem;
+    gap: .55rem;
     margin: 0;
+    font-size: 1rem;
 }
+.relationship-map-toolbar h2 { font-size: 1.15rem; }
+.relationship-map-actions, .map-viewport { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+
+.relationship-map-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+}
+.relationship-map-list, .relationship-map-detail {
+    min-width: 0;
+    overflow: auto;
+    background: var(--map-tint);
+}
+.relationship-map-list { max-height: 15rem; }
+.relationship-map-list > header, .relationship-map-detail > header {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    background: var(--map-tint);
+}
+.relationship-map-list > header span {
+    border: 1px solid var(--map-border);
+    border-radius: 2rem;
+    min-width: 1.65rem;
+    text-align: center;
+    font-size: .75rem;
+    color: var(--map-muted);
+}
+.relationship-map-list ul {
+    display: grid;
+    gap: .25rem;
+    margin: 0;
+    padding: .5rem;
+    list-style: none;
+}
+.relationship-map-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: .5rem;
+    align-items: start;
+    box-sizing: border-box;
+    width: 100%;
+    padding: .6rem .5rem;
+    border: 1px solid transparent;
+    border-radius: .45rem;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.relationship-map-row:hover, .relationship-map-row[aria-pressed="true"] { background: var(--surface, #fff); border-color: var(--map-border); }
+.relationship-map-row[aria-pressed="true"] { border-inline-start: .2rem solid var(--primary, #2563eb); background: var(--primary-soft, #eaf1ff); }
+.map-row-copy { display: grid; gap: .2rem; min-width: 0; overflow-wrap: anywhere; }
+.map-row-copy > span { color: var(--map-muted); font-size: .78rem; }
+.map-row-icon, .map-arrow { color: var(--primary, #2563eb); }
 
 .relationship-map-graph {
-    height: clamp(18rem, 42vw, 29rem);
     position: relative;
-    margin-block: .75rem;
+    min-width: 0;
+    min-height: 0;
+    height: clamp(16rem, 38vw, 29rem);
     overflow: hidden;
-    border: 1px solid var(--border, #d6e0ef);
-    border-radius: .5rem;
+    grid-row: 1;
 }
-
-.relationship-map-graph ::deep [role=group] {
+.has-no-graph .relationship-map-graph { height: auto; }
+.map-viewport {
     position: absolute;
-    inset-inline-start: .65rem;
-    inset-block-end: 0;
     z-index: 1;
+    inset-inline-start: .65rem;
+    inset-block-end: .65rem;
+    padding: .2rem;
+    background: var(--surface, #fff);
+    border: 1px solid var(--map-border);
+    border-radius: .55rem;
 }
-
-.relationship-map-list, .relationship-map-detail, .relationship-map-status {
-    margin-block-start: .75rem;
+.map-canvas-status, .relationship-map-state { padding: .85rem 1rem; }
+.map-canvas-status { position: relative; margin: 0; }
+.relationship-map-graph:has(.map-viewport) .map-canvas-status {
+    position: absolute;
+    inset: .7rem auto auto .7rem;
+    background: var(--surface, #fff);
+    border-radius: .4rem;
 }
+.relationship-map-state p { margin: 0; }
+.relationship-map-state button { margin-block-start: .6rem; }
 
-.relationship-map-list ul, .relationship-map-detail ul {
-    overflow-wrap: anywhere;
+.relationship-map-detail { border-block-start: 1px solid var(--map-border); }
+.map-detail-content { padding: .75rem; overflow-wrap: anywhere; }
+.map-detail-content h4 { margin: 0 0 .75rem; }
+.map-link-route { display: grid; gap: .3rem; margin-block-end: 1rem; }
+.map-link-route div { padding: .6rem .75rem; border: 1px solid var(--map-border); border-radius: .45rem; background: var(--surface, #fff); }
+.map-link-route small, .map-link-route strong { display: block; }
+.map-link-route small { color: var(--map-muted); }
+.map-link-route > span { display: flex; align-items: center; gap: .35rem; padding-inline: .75rem; font-size: .82rem; color: var(--map-muted); }
+.relationship-map-status { padding: .45rem .85rem; border-block-start: 1px solid var(--map-border); color: var(--map-muted); font-size: .82rem; }
+
+.relationship-map-host ::deep .relationship-map-fullscreen:modal {
+    box-sizing: border-box;
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    overflow: hidden;
+    container-type: inline-size;
 }
+.is-fullscreen { height: 100%; border: 0; border-radius: 0; }
+.is-fullscreen .relationship-map-body { flex: 1; overflow: auto; }
+.is-fullscreen .relationship-map-graph { height: 52dvh; }
 
-.relationship-map-list li + li {
-    margin-block-start: .35rem;
+@container (min-width: 49rem) {
+    .relationship-map-body.has-links { grid-template-columns: minmax(12rem, 22%) minmax(0, 1fr); }
+    .relationship-map-body.has-detail:not(.has-links) { grid-template-columns: minmax(0, 1fr) minmax(16rem, 29%); }
+    .relationship-map-graph { grid-row: auto; }
+    .relationship-map-detail { border-block-start: 0; border-inline-start: 1px solid var(--map-border); }
+    .has-links .relationship-map-detail { grid-column: 1 / -1; border-block-start: 1px solid var(--map-border); border-inline-start: 0; }
+    .relationship-map-list { border-inline-end: 1px solid var(--map-border); }
+    .relationship-map-list, .relationship-map-detail { max-height: clamp(16rem, 38vw, 29rem); }
+    .is-fullscreen .relationship-map-body { align-content: stretch; grid-template-rows: minmax(0, 1fr); }
+    .is-fullscreen .relationship-map-graph { height: 100%; min-height: 16rem; }
+    .is-fullscreen .relationship-map-list, .is-fullscreen .relationship-map-detail { max-height: none; }
+    .is-fullscreen .has-links .relationship-map-detail { max-height: 40dvh; }
 }
-
-.relationship-map-list button {
-    flex-wrap: wrap;
-    white-space: normal;
-    text-align: start;
-}
-
-.relationship-map-detail {
-    border: 1px solid var(--border, #d6e0ef);
-    border-radius: .5rem;
-    padding: 1rem;
-}
-
-.relationship-map-status {
-    display: block;
+@container (min-width: 63rem) {
+    .relationship-map-body.has-links.has-detail { grid-template-columns: minmax(12rem, 20%) minmax(0, 1fr) minmax(16rem, 25%); }
+    .has-links .relationship-map-detail { grid-column: auto; border-block-start: 0; border-inline-start: 1px solid var(--map-border); }
+    .is-fullscreen .has-links .relationship-map-detail { max-height: none; }
 }

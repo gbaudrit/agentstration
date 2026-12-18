@@ -422,4 +422,11 @@
   <data name="OverviewMap.Tools" xml:space="preserve"><value>Exploite via {0} outils</value></data>
   <data name="OverviewMap.GrantsAccess" xml:space="preserve"><value>Donne accès à</value></data>
   <data name="OverviewMap.Partial" xml:space="preserve"><value>Certaines relations sont hors de cette vue.</value></data>
+  <data name="OverviewMap.Loading" xml:space="preserve"><value>Recherche des relations…</value></data>
+  <data name="OverviewMap.LoadingMore" xml:space="preserve"><value>Recherche d’autres relations…</value></data>
+  <data name="OverviewMap.DiagramUnavailable" xml:space="preserve"><value>Le diagramme n’a pas pu s’ouvrir. Vous pouvez sélectionner une liaison dans la liste.</value></data>
+  <data name="OverviewMap.Unavailable" xml:space="preserve"><value>Impossible de charger la carte des relations.</value></data>
+  <data name="OverviewMap.Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="OverviewMap.Empty" xml:space="preserve"><value>Aucune relation à afficher ici.</value></data>
+  <data name="OverviewMap.UsesKnowledge" xml:space="preserve"><value>Exploite cette connaissance</value></data>
 </root>
