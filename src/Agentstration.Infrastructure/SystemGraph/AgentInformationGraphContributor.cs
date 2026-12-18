@@ -1,10 +1,12 @@
 using System.Runtime.CompilerServices;
 using Agentstration.Agents;
+using Agentstration.Asc.Abstractions;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Stores;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 
@@ -13,21 +15,24 @@ namespace Agentstration.Infrastructure.SystemGraph;
 internal sealed class AgentInformationGraphContributor(IResourceStore resources, IResourceIdentityCatalog identities) : ISystemGraphContributor
 {
     public string Family => "agent-information";
-    public SystemGraphContributorCoverage Coverage => new(Family, ["configured-knowledge", "reviewed-tool-selections", "configured-private-stores"],
-        ["admitted-invocation-targets", "private-store-operation-mappings"]);
+    public SystemGraphContributorCoverage Coverage => new(Family,
+        ["configured-knowledge", "reviewed-tool-selections", "configured-private-stores", "configured-memory-tools"],
+        ["admitted-invocation-targets", "admitted-memory-tool-sources"]);
 
     public async IAsyncEnumerable<SystemGraphContribution> ReadAsync(ResourceScopeRef scope, [EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var stored in ResourceSystemGraph.ReadAsync<AgentResource>(resources, scope, AgentResourceKinds.Agent, ct))
             if (stored.Value.Definition.Knowledge.Count > 0 || stored.Value.Definition.PrivateStores.Count > 0)
-                yield return await ReadBindingsAsync(ResourceSystemGraph.Node(stored.Value), stored.Value.Definition.Knowledge, stored.Value.Definition.PrivateStores, ct);
+                await foreach (var contribution in ReadBindingsAsync(ResourceSystemGraph.Node(stored.Value), stored.Value.Definition.Knowledge, stored.Value.Definition.PrivateStores, ct))
+                    yield return contribution;
         await foreach (var stored in ResourceSystemGraph.ReadAsync<AgentRevision>(resources, scope, AgentResourceKinds.AgentRevision, ct))
             if (stored.Value.Definition.Knowledge.Count > 0 || stored.Value.Definition.PrivateStores.Count > 0)
-                yield return await ReadBindingsAsync(ResourceSystemGraph.Node(stored.Value), stored.Value.Definition.Knowledge, stored.Value.Definition.PrivateStores, ct);
+                await foreach (var contribution in ReadBindingsAsync(ResourceSystemGraph.Node(stored.Value), stored.Value.Definition.Knowledge, stored.Value.Definition.PrivateStores, ct))
+                    yield return contribution;
     }
 
-    private async Task<SystemGraphContribution> ReadBindingsAsync(SystemGraphNode agent, IReadOnlyList<RuntimeKnowledgeRequirement> requirements,
-        IReadOnlyList<AgentPrivateStoreRequirement> privateStores, CancellationToken ct)
+    private async IAsyncEnumerable<SystemGraphContribution> ReadBindingsAsync(SystemGraphNode agent, IReadOnlyList<RuntimeKnowledgeRequirement> requirements,
+        IReadOnlyList<AgentPrivateStoreRequirement> privateStores, [EnumeratorCancellation] CancellationToken ct)
     {
         var builder = new SystemGraphContributionBuilder(agent, identities);
         foreach (var requirement in requirements)
@@ -69,6 +74,49 @@ internal sealed class AgentInformationGraphContributor(IResourceStore resources,
         }
         // The Agent contributor owns the root and its exact (possibly immutable) node shape.
         var contribution = builder.Build();
-        return contribution with { Nodes = contribution.Nodes.Skip(1).ToArray() };
+        yield return contribution with { Nodes = contribution.Nodes.Skip(1).ToArray() };
+        foreach (var memory in privateStores)
+            if (memory.Operations.Count > 0)
+                await foreach (var tool in ReadMemoryToolsAsync(agent, memory, ct))
+                    yield return tool;
+    }
+
+    private async IAsyncEnumerable<SystemGraphContribution> ReadMemoryToolsAsync(SystemGraphNode agent,
+        AgentPrivateStoreRequirement memory, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var reference = memory.Target.Profile;
+        Guid? borrowedStoreUid = null;
+        if (memory.Target.Existing is { Address.Kind: StoreResourceKinds.Store } borrowed)
+        {
+            var store = (await resources.GetExactAsync<StoreResource>(borrowed.Address, ct))?.Value;
+            if (store is null || store.Uid != borrowed.Uid) yield break;
+            reference = store.Definition.ProfileVersion;
+            borrowedStoreUid = store.Uid;
+        }
+        if (reference is not { Address.Kind: StoreProfileKinds.Version }) yield break;
+        var profile = (await resources.GetExactAsync<StoreProfileVersionResource>(reference.Address, ct))?.Value;
+        if (profile is null || profile.Uid != reference.Uid || profile.Digest != reference.Digest) yield break;
+
+        // Admission resolves the provider Tool. The saved operation already identifies the callable alias.
+        var profileIdentity = ResourceSystemGraph.Node(profile).Identity;
+        var target = SystemGraphIds.Definition(borrowedStoreUid ?? profile.Uid);
+        var field = $"definition.privateStores[{memory.Key}].operations";
+        foreach (var operation in memory.Operations.Intersect(profile.Snapshot.Implementation.Operations))
+        {
+            if (AscStoreLifecycle.IsOperation(operation.Operation) || operation.Profile == AscStoreLifecycle.Profile) continue;
+            var alias = AgentPrivateStoreBindings.ToolAlias(memory.Key, memory.KnowledgeKey, operation.Operation);
+            var tool = new SystemGraphNode($"memory-tool:{agent.Identity.ResourceUid:D}:{memory.BindingUid:D}:{alias}",
+                profileIdentity, "recorded-memory-tool")
+            { PartKind = "PrivateMemoryTool", DisplayName = alias };
+            yield return new([tool],
+            [
+                new(agent.Id, tool.Id, "agent-private-memory-tool", field, "recorded-operation") { ViaNodeId = target },
+                new(tool.Id, target, "private-memory-tool-target", field, "recorded-pin")
+                {
+                    SelectedPublication = profile.Version, ExpectedHash = profile.Digest
+                }
+            ])
+            { BindingOwner = agent.Identity, BindingOwnerNodeId = agent.Id };
+        }
     }
 }

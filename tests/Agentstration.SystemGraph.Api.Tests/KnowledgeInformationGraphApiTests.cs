@@ -40,6 +40,9 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
         ScopedResourceAddress Address(Resource resource) => new(owner, resource.Namespace, resource.Kind, resource.Name);
         var query = new StoreOperationRequirement("query");
         var acquire = new StoreOperationRequirement("acquire");
+        var recall = new StoreOperationRequirement("recall");
+        var retain = new StoreOperationRequirement("retain");
+        var reflect = new StoreOperationRequirement("reflect");
         var content = new KnowledgeUnit(Guid.NewGuid(), new("content", "Lookup content", true, new([query, acquire])));
         var archive = new KnowledgeUnit(Guid.NewGuid(), new("archive", "Archived content", false, new([])));
         var history = new KnowledgeUnit(Guid.NewGuid(), new("history", "Historical content", false, new([])));
@@ -87,8 +90,11 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = StoreProfileKinds.Version,
                 Metadata = new() { Name = "memory-profile-v1", Namespace = ns },
-                Definition = Address(profileDefinition), DefinitionUid = profileDefinition.Uid, Version = "1.0.0", Digest = "profile-v1",
-                Snapshot = new(storagePin, storeType, json, new(storage.Definition.Type, null, "options", [ensure]), null, StoreDeletionGuarantee.None),
+                Definition = Address(profileDefinition),
+                DefinitionUid = profileDefinition.Uid,
+                Version = "1.0.0",
+                Digest = "profile-v1",
+                Snapshot = new(storagePin, storeType, json, new(storage.Definition.Type, null, "options", [ensure, recall, retain, reflect]), null, StoreDeletionGuarantee.None),
                 PublishedAt = DateTimeOffset.UnixEpoch
             });
             var profilePin = new StoreProfileVersionReference(Address(profile), profile.Uid, profile.Digest);
@@ -113,9 +119,13 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = KnowledgeKinds.Version,
                 Metadata = new() { Name = "city-knowledge-v1", Namespace = ns },
-                Knowledge = Address(knowledge), KnowledgeUid = knowledge.Uid,
-                Version = "1.0.0", Digest = "knowledge-v1", DisplayName = knowledge.Definition.DisplayName,
-                Units = [content, archive, history], PublishedAt = DateTimeOffset.UnixEpoch
+                Knowledge = Address(knowledge),
+                KnowledgeUid = knowledge.Uid,
+                Version = "1.0.0",
+                Digest = "knowledge-v1",
+                DisplayName = knowledge.Definition.DisplayName,
+                Units = [content, archive, history],
+                PublishedAt = DateTimeOffset.UnixEpoch
             });
             var publication = new KnowledgeVersionReference(Address(version), version.Uid, version.Digest);
             var tool = new KnowledgeOperationToolReference(Address(fixture.Tool), fixture.Tool.Uid, fixture.Tool.Generation,
@@ -147,26 +157,40 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                 ToolOfferDigest: "reviewed", Operations: [new(content.Uid, "lookup")]);
             agent = await Save(fixture.Agent with
             {
-                Uid = Guid.Empty, Metadata = new() { Name = "knowledge-agent", Namespace = ns },
+                Uid = Guid.Empty,
+                Metadata = new() { Name = "knowledge-agent", Namespace = ns },
                 Definition = fixture.Agent.Definition with
                 {
-                    Tools = [], ToolSets = [], Knowledge = [requirement],
-                    PrivateStores = [new(Guid.NewGuid(), "memory", new(null, profilePin, policy with { Visibility = StoreVisibility.Private }), [])]
+                    Tools = [],
+                    ToolSets = [],
+                    Knowledge = [requirement],
+                    PrivateStores =
+                    [
+                        new(Guid.NewGuid(), "memory", new(null, profilePin, policy with { Visibility = StoreVisibility.Private }),
+                            [recall, retain], KnowledgeKey: "city")
+                    ]
                 }
             });
             revision = await Save(fixture.Revision with
             {
-                Uid = Guid.Empty, Metadata = new() { Name = "knowledge-agent-v1", Namespace = ns },
-                AgentUid = agent.Uid, AgentName = agent.Name,
+                Uid = Guid.Empty,
+                Metadata = new() { Name = "knowledge-agent-v1", Namespace = ns },
+                AgentUid = agent.Uid,
+                AgentName = agent.Name,
                 Definition = fixture.Revision.Definition with
                 {
-                    AgentId = agent.Uid, AgentKey = agent.Name, ToolPins = [], ToolSetAssignments = [],
-                    Knowledge = [requirement], PrivateStores = agent.Definition.PrivateStores
+                    AgentId = agent.Uid,
+                    AgentKey = agent.Name,
+                    ToolPins = [],
+                    ToolSetAssignments = [],
+                    Knowledge = [requirement],
+                    PrivateStores = agent.Definition.PrivateStores
                 }
             });
             stale = await Save(agent with
             {
-                Uid = Guid.Empty, Metadata = new() { Name = "stale-knowledge-agent", Namespace = ns },
+                Uid = Guid.Empty,
+                Metadata = new() { Name = "stale-knowledge-agent", Namespace = ns },
                 Definition = agent.Definition with { Knowledge = [requirement with { Version = requirement.Version! with { Digest = "stale" } }] }
             });
         }
@@ -196,6 +220,10 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
         var boundContent = units.Single(node => node.DisplayName == "content");
         Assert.IsTrue(full.Edges.Any(edge => edge.Source == Id(knowledge) && edge.Target == Id(version)));
         Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundContent.Id && edge.Target == SystemGraphIds.Generation(fixture.DataSource.Uid, fixture.DataSource.Generation)));
+        var declaredContent = full.Nodes.Single(node => node.PartKind == "KnowledgeUnit" && node.Identity.ResourceUid == version.Uid
+            && node.DisplayName == "content");
+        Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundContent.Id && edge.Target == declaredContent.Id
+            && edge.Kind == SystemGraphRelationKinds.KnowledgeUnitCorrespondence));
         var boundArchive = units.Single(unit => unit.DisplayName == "archive");
         var boundHistory = units.Single(unit => unit.DisplayName == "history");
         Assert.IsTrue(full.Edges.Any(edge => edge.Source == boundArchive.Id && edge.Target == Id(store)));
@@ -216,6 +244,17 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
             Assert.AreEqual("city_content_lookup", selected.Label);
             Assert.IsTrue(focused.Edges.Any(edge => edge.Source == Id(root) && edge.Target == Id(profile)
                 && edge.Kind == "agent-private-store-profile" && edge.Label == "memory"));
+
+            var memoryTools = focused.Nodes.Where(node => node.PartKind == "PrivateMemoryTool").ToArray();
+            CollectionAssert.AreEquivalent(new[] { "city_memory_recall", "city_memory_retain" }, memoryTools.Select(node => node.DisplayName).ToArray());
+            foreach (var memoryTool in memoryTools)
+            {
+                Assert.AreEqual(profile.Uid, memoryTool.Identity.ResourceUid);
+                Assert.IsTrue(focused.Edges.Any(edge => edge.Source == Id(root) && edge.Target == memoryTool.Id
+                    && edge.Kind == "agent-private-memory-tool" && edge.ViaNodeId == Id(profile)));
+                Assert.IsTrue(focused.Edges.Any(edge => edge.Source == memoryTool.Id && edge.Target == Id(profile)
+                    && edge.Kind == "private-memory-tool-target" && edge.ExpectedHash == profile.Digest));
+            }
         }
 
         var usages = await Read(knowledge, 3, "usages");

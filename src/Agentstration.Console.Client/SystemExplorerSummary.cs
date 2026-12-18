@@ -27,7 +27,8 @@ public static class SystemExplorerSummaries
             links, page.Nodes.ToDictionary(node => node.Id, node => (IReadOnlyList<SystemGraphNode>)new[] { node }, StringComparer.Ordinal));
     }
 
-    public static SystemExplorerSummary Create(SystemGraphPage observation, SystemGraphPage window, string? root, bool restrictAgentAccess = true)
+    public static SystemExplorerSummary Create(SystemGraphPage observation, SystemGraphPage window, string? root,
+        bool restrictAgentAccess = true, bool mergeKnowledgeUnits = true)
     {
         var all = observation.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         var visible = new Dictionary<string, SystemGraphNode>(StringComparer.Ordinal);
@@ -73,7 +74,8 @@ public static class SystemExplorerSummaries
                     && all.TryGetValue(edge.Target, out var target) && target.Identity.Kind == "Tool"
                     && edge.Kind == "declared-reference" && edge.SourceField?.StartsWith("definition.tools[", StringComparison.Ordinal) == true;
                 var origin = edge.Kind == "knowledge-tool-selection" && edge.ViaNodeId is { } bindingId
-                    ? all.GetValueOrDefault(bindingId) : null;
+                    ? all.GetValueOrDefault(bindingId)
+                    : source?.PartKind == "KnowledgeBoundUnit" ? all.GetValueOrDefault(SystemGraphIds.Definition(source.Identity.ResourceUid)) : null;
                 Add(edge.Source, edge.Target, new(direct ? "direct" : edge.Kind, origin, [edge]));
             }
         }
@@ -104,7 +106,8 @@ public static class SystemExplorerSummaries
             && representatives.TryGetValue(root, out var rootId) && visible.ContainsKey(rootId))
         {
             var reachable = new HashSet<string>(StringComparer.Ordinal) { rootId }; var queue = new Queue<string>(); queue.Enqueue(rootId);
-            var successors = paths.Keys.ToLookup(pair => pair.Source, pair => pair.Target);
+            var successors = paths.Where(pair => pair.Value.Any(path => path.Kind != SystemGraphRelationKinds.KnowledgeUnitCorrespondence))
+                .ToLookup(pair => pair.Key.Source, pair => pair.Key.Target);
             while (queue.TryDequeue(out var id)) foreach (var target in successors[id]) if (reachable.Add(target)) queue.Enqueue(target);
             foreach (var pair in paths.Keys.Where(pair => pair.Target == rootId)) reachable.Add(pair.Source);
             foreach (var id in visible.Keys.Where(id => !reachable.Contains(id)).ToArray()) visible.Remove(id);
@@ -128,14 +131,55 @@ public static class SystemExplorerSummaries
             var found = (definitions.Values.ToArray(), edges.ToArray()); provenance[tool.Identity.ResourceUid] = found; return found;
         }
         var links = paths.OrderBy(pair => pair.Key.Source, StringComparer.Ordinal).ThenBy(pair => pair.Key.Target, StringComparer.Ordinal)
-            .Select(pair => new SystemExplorerLink("summary:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-                pair.Key.Source + "\n" + pair.Key.Target))), visible[pair.Key.Source], visible[pair.Key.Target], pair.Value)
+            .Select(pair => new SystemExplorerLink(LinkId(pair.Key.Source, pair.Key.Target), visible[pair.Key.Source], visible[pair.Key.Target], pair.Value)
             { ToolDefinitions = ToolDefinitions(visible[pair.Key.Target]).Nodes, Provenance = ToolDefinitions(visible[pair.Key.Target]).Edges }).ToArray();
         var graph = window with
         {
             Nodes = visible.Values.ToArray(),
             Relations = links.Select(link => new SystemGraphRelation(link.Source.Id, link.Target.Id, link.Id)).ToArray()
         };
-        return new(graph, links, represented);
+        var summary = new SystemExplorerSummary(graph, links, represented);
+        return mergeKnowledgeUnits ? MergeKnowledgeUnits(summary, root) : summary;
     }
+
+    // Coalesce only after selecting the directed neighborhood. A shared card must not
+    // make an unrelated local binding reachable from a Data Source or an Agent.
+    internal static SystemExplorerSummary MergeKnowledgeUnits(SystemExplorerSummary summary, string? root)
+    {
+        if (!summary.Graph.Nodes.Any(node => node.PartKind == "KnowledgeBoundUnit")) return summary;
+
+        var declaredIds = summary.Links.Where(link => link.Source.PartKind == "KnowledgeBoundUnit"
+            && link.Target.PartKind == "KnowledgeUnit" && link.Paths.Any(path => path.Kind == SystemGraphRelationKinds.KnowledgeUnitCorrespondence))
+            .ToDictionary(link => link.Source.Id, link => link.Target.Id, StringComparer.Ordinal);
+        string UnitId(string id) => declaredIds.GetValueOrDefault(id, id);
+        var rootUnit = root is null ? null : UnitId(root);
+        string RepresentativeId(string id) => UnitId(id) == rootUnit ? root! : UnitId(id);
+
+        var representatives = new Dictionary<string, SystemGraphNode>(StringComparer.Ordinal);
+        var represented = new Dictionary<string, IReadOnlyList<SystemGraphNode>>(StringComparer.Ordinal);
+        foreach (var group in summary.Graph.Nodes.GroupBy(node => RepresentativeId(node.Id)))
+        {
+            var primary = group.Single(node => node.Id == group.Key);
+            representatives[group.Key] = primary.PartKind == "KnowledgeBoundUnit" ? primary with { PartKind = "KnowledgeUnit" } : primary;
+            represented[group.Key] = group.SelectMany(node => summary.RepresentedNodes[node.Id]).ToArray();
+        }
+
+        var links = summary.Links.GroupBy(link => (Source: RepresentativeId(link.Source.Id), Target: RepresentativeId(link.Target.Id)))
+            .Where(group => group.Key.Source != group.Key.Target)
+            .Select(group => new SystemExplorerLink(LinkId(group.Key.Source, group.Key.Target),
+                representatives[group.Key.Source], representatives[group.Key.Target], group.SelectMany(link => link.Paths).ToArray())
+            {
+                ToolDefinitions = group.SelectMany(link => link.ToolDefinitions).DistinctBy(node => node.Id).ToArray(),
+                Provenance = group.SelectMany(link => link.Provenance).Distinct().ToArray()
+            }).ToArray();
+
+        return new(summary.Graph with
+        {
+            Nodes = representatives.Values.ToArray(),
+            Relations = links.Select(link => new SystemGraphRelation(link.Source.Id, link.Target.Id, link.Id)).ToArray()
+        }, links, represented);
+    }
+
+    private static string LinkId(string source, string target) =>
+        "summary:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(source + "\n" + target)));
 }

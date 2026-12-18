@@ -99,19 +99,22 @@ coordinates. Display-only scope badges do not affect graph authorization.
 
 ## Knowledge and memory
 
-A Knowledge definition shows its units and exact published versions. Each version
-shows its authorized local bindings. The binding shows each configured unit with
-its recorded Data Source, borrowed Store or provisioning profile, and any active
-reviewed Tool offer. A Store leads to its configured Storage generation. A saved
+A Knowledge definition shows its units and exact published versions. For a given
+publication, the diagram uses one card for a unit and its visible local bindings.
+The card links to the publication and the bindings and shows their recorded Data
+Sources, borrowed Stores or provisioning profiles, and any active reviewed Tool
+offer. The link inspector retains the binding that provides each target. A Store leads to its configured Storage generation. A saved
 Knowledge instance shows the targets of its ready units. Select **Usages** on a
 Knowledge definition to trace its versions and bindings to the Agents that reference
 them.
 
 Agent definitions and revisions show the chosen binding, its exact Knowledge
 publication, and the Tool operations selected from the recorded reviewed offer.
-The Tool edge carries the callable alias. Private memory requirements show their
-chosen Store or provisioning profile. These edges describe saved configuration and
-recorded resource identities. Invocation-specific targets are outside this view.
+The Tool edge carries the callable alias. Each configured private memory operation
+appears under its callable alias with a link to the chosen Store or provisioning
+profile. The graph derives these aliases from saved Agent requirements and the
+exact Store profile publication. The provider Tool and the concrete invocation
+target are resolved at admission.
 
 On initial load, Knowledge displays five levels and Agents display four so that
 the Storage behind a bound unit is visible when authorized. Other resource

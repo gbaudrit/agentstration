@@ -48,7 +48,8 @@ public sealed class StoreSystemGraphContributor(IResourceStore resources, IResou
         {
             var value = stored.Value;
             var node = ResourceSystemGraph.Node(value, state: "publication", publication: value.Version, hash: value.Digest)
-                with { DisplayName = $"{value.Definition.Name} · {value.Version}" };
+                with
+            { DisplayName = $"{value.Definition.Name} · {value.Version}" };
             var builder = new SystemGraphContributionBuilder(node, identities);
             builder.PublicationOf(value.DefinitionUid);
             var storage = value.Snapshot.Storage;

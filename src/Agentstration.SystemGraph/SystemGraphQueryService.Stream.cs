@@ -141,11 +141,12 @@ public sealed partial class SystemGraphQueryService
                 // Focused views follow one direction. Lifecycle publications and logical
                 // membership are not usage/dependency grants; exact publication roots stay exact.
                 if (ExcludedFromFocus(edge)) return false;
-                if (query.Direction == SystemGraphDirection.Context && edge.Target == root) related.Add(edge.Source);
+                var traversable = edge.Kind != SystemGraphRelationKinds.KnowledgeUnitCorrespondence;
+                if (traversable && query.Direction == SystemGraphDirection.Context && edge.Target == root) related.Add(edge.Source);
                 var reverse = query.Direction == SystemGraphDirection.Usages && edge.Kind is not ("knowledge-publication" or "knowledge-local-binding");
                 var from = reverse ? edge.Target : edge.Source;
                 var to = reverse ? edge.Source : edge.Target;
-                if (depths.TryGetValue(from, out var depth) && depth < query.MaximumDepth
+                if (traversable && depths.TryGetValue(from, out var depth) && depth < query.MaximumDepth
                     && (!depths.TryGetValue(to, out var previous) || previous > depth + 1))
                 {
                     depths[to] = depth + 1;

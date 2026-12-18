@@ -76,7 +76,7 @@ public sealed class ResourceRelationsPresentationTests
     }
 
     [TestMethod]
-    public void KnowledgeUsagesFollowPublicationsAndBindingsToAgentsAndKeepUnitsDistinct()
+    public void KnowledgeUsagesFollowPublicationsAndBindingsToAgents()
     {
         var knowledge = Node("Knowledge");
         var version = Node("KnowledgeVersion") with { State = "publication" };
@@ -97,7 +97,57 @@ public sealed class ResourceRelationsPresentationTests
         var dependencies = ResourceRelationsPresentation.Create(input, agent.Id, SystemGraphDirection.Dependencies, 3);
         CollectionAssert.AreEquivalent(new[] { agent.Id, binding.Id, part.Id, data.Id },
             dependencies.Summary.Graph.Nodes.Select(node => node.Id).ToArray());
-        Assert.IsTrue(dependencies.Kinds.Contains("KnowledgeBoundUnit"));
+        Assert.IsTrue(dependencies.Kinds.Contains("KnowledgeUnit"));
     }
 
+    [TestMethod]
+    public void MergesMatchedUnitsAfterTraversalAndKeepsOtherVersionsAndTargetsIndependent()
+    {
+        var knowledge = Node("Knowledge");
+        var publication = Node("KnowledgeVersion");
+        var otherPublication = Node("KnowledgeVersion");
+        var binding = Node("KnowledgeBinding");
+        var otherBinding = Node("KnowledgeBinding");
+        var agent = Node("Agent");
+        var source = Node("DataSource");
+        var otherSource = Node("DataSource");
+        var declared = publication with { Id = "unit:v1", PartKind = "KnowledgeUnit", DisplayName = "alerts" };
+        var other = otherPublication with { Id = "unit:v2", PartKind = "KnowledgeUnit", DisplayName = "alerts" };
+        var configured = binding with { Id = "unit:configured", PartKind = "KnowledgeBoundUnit", DisplayName = "alerts" };
+        var sibling = otherBinding with { Id = "unit:sibling", PartKind = "KnowledgeBoundUnit", DisplayName = "alerts" };
+
+        var input = Page([knowledge, publication, otherPublication, binding, otherBinding, agent, source, otherSource, declared, other, configured, sibling],
+        [
+            new(knowledge.Id, publication.Id, "knowledge-publication"),
+            new(knowledge.Id, otherPublication.Id, "knowledge-publication"),
+            new(publication.Id, binding.Id, "knowledge-local-binding"),
+            new(publication.Id, otherBinding.Id, "knowledge-local-binding"),
+            new(publication.Id, declared.Id, "knowledge-unit"),
+            new(otherPublication.Id, other.Id, "knowledge-unit"),
+            new(binding.Id, configured.Id, "knowledge-unit"),
+            new(otherBinding.Id, sibling.Id, "knowledge-unit"),
+            new(configured.Id, declared.Id, SystemGraphRelationKinds.KnowledgeUnitCorrespondence),
+            new(sibling.Id, declared.Id, SystemGraphRelationKinds.KnowledgeUnitCorrespondence),
+            new(configured.Id, source.Id, "exact-dependency"),
+            new(sibling.Id, otherSource.Id, "exact-dependency"),
+            new(agent.Id, binding.Id, "agent-knowledge-binding"),
+            new(agent.Id, publication.Id, "agent-knowledge-version")
+        ]);
+
+        var view = ResourceRelationsPresentation.Create(input, knowledge.Id, SystemGraphDirection.Dependencies, 4).Summary;
+        CollectionAssert.AreEquivalent(new[] { declared.Id, other.Id },
+            view.Graph.Nodes.Where(node => node.PartKind == "KnowledgeUnit").Select(node => node.Id).ToArray());
+        CollectionAssert.AreEquivalent(new[] { declared.Id, configured.Id, sibling.Id },
+            view.RepresentedNodes[declared.Id].Select(node => node.Id).ToArray());
+        var targetLink = view.Links.Single(link => link.Source.Id == declared.Id && link.Target.Id == source.Id);
+        Assert.AreEqual(binding.Id, targetLink.Paths.Single().Via!.Id);
+        Assert.AreEqual(configured.Id, targetLink.Paths.Single().Steps.Single().Source);
+
+        var agentView = ResourceRelationsPresentation.Create(input, agent.Id, SystemGraphDirection.Dependencies, 4).Summary;
+        Assert.AreEqual(declared.Id, agentView.Graph.Nodes.Single(node => node.PartKind == "KnowledgeUnit").Id);
+        Assert.IsFalse(agentView.Graph.Nodes.Any(node => node.Id == otherSource.Id || node.Id == otherBinding.Id));
+        var usages = ResourceRelationsPresentation.Create(input, source.Id, SystemGraphDirection.Usages, 4).Summary;
+        Assert.IsTrue(usages.Graph.Nodes.Any(node => node.Id == agent.Id));
+        Assert.IsFalse(usages.Graph.Nodes.Any(node => node.Id == otherBinding.Id));
+    }
 }

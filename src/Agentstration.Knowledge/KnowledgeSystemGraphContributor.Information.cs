@@ -24,9 +24,10 @@ public sealed partial class KnowledgeSystemGraphContributor
         {
             var value = stored.Value;
             var node = ResourceSystemGraph.Node(value, state: "publication", publication: value.Version, hash: value.Digest)
-                with { DisplayName = $"{value.DisplayName} · {value.Version}" };
+                with
+            { DisplayName = $"{value.DisplayName} · {value.Version}" };
             yield return new([node], [new(SystemGraphIds.Definition(value.KnowledgeUid), node.Id, "knowledge-publication")])
-                { BindingOwner = node.Identity, BindingOwnerNodeId = node.Id };
+            { BindingOwner = node.Identity, BindingOwnerNodeId = node.Id };
             foreach (var unit in value.Units) yield return ContainedUnit(node, unit.Uid, unit.Definition.Key, "KnowledgeUnit");
         }
         await foreach (var stored in ResourceSystemGraph.ReadAsync<KnowledgeBindingResource>(resources, scope, KnowledgeKinds.Binding, ct))
@@ -37,7 +38,7 @@ public sealed partial class KnowledgeSystemGraphContributor
             var version = await ExactVersionAsync(value.Definition.Version, ct);
             if (version is null) continue;
             yield return new([], [new(SystemGraphIds.Definition(version.Uid), node.Id, "knowledge-local-binding", "definition.version", "recorded-pin")])
-                { BindingOwner = node.Identity, BindingOwnerNodeId = node.Id };
+            { BindingOwner = node.Identity, BindingOwnerNodeId = node.Id };
             var units = version.Units.ToDictionary(unit => unit.Uid);
             var activeOffer = value.ToolOfferPublications.FirstOrDefault(offer => offer.Digest == value.ActiveToolOffer
                 && offer.BindingGeneration == value.Generation && offer.Version == value.Definition.Version);
@@ -56,7 +57,7 @@ public sealed partial class KnowledgeSystemGraphContributor
                         kind: "knowledge-tool-offer", address: tool.Address, label: offer.Name, bindingHash: activeOffer!.Digest);
                 }
                 var contribution = builder.Build();
-                yield return contribution with { Relations = [new(node.Id, part.Id, "knowledge-unit"), .. contribution.Relations] };
+                yield return ConfiguredUnit(contribution, node, part, version.Uid, unit.Uid);
             }
         }
         await foreach (var stored in ResourceSystemGraph.ReadAsync<KnowledgeInstanceResource>(resources, scope, KnowledgeKinds.Instance, ct))
@@ -81,7 +82,7 @@ public sealed partial class KnowledgeSystemGraphContributor
                 var builder = new SystemGraphContributionBuilder(part, identities);
                 await AddUnitTargetsAsync(builder, resolved.DataSource, resolved.Store, null, ct);
                 var contribution = builder.Build();
-                yield return contribution with { Relations = [new(node.Id, part.Id, "knowledge-unit"), .. contribution.Relations] };
+                yield return ConfiguredUnit(contribution, node, part, version.Uid, unit.Uid);
             }
         }
         await foreach (var stored in ResourceSystemGraph.ReadAsync<ProjectionResource>(resources, scope, ProjectionKinds.Projection, ct))
@@ -119,8 +120,21 @@ public sealed partial class KnowledgeSystemGraphContributor
     }
 
     private static SystemGraphNode Unit(SystemGraphNode owner, Guid uid, string key, string kind) =>
-        new($"knowledge-unit:{owner.Identity.ResourceUid:D}:{uid:D}", owner.Identity, "recorded-knowledge-unit")
+        new(UnitId(owner.Identity.ResourceUid, uid), owner.Identity, "recorded-knowledge-unit")
         { PartKind = kind, DisplayName = key };
+
+    private static string UnitId(Guid ownerUid, Guid unitUid) => $"knowledge-unit:{ownerUid:D}:{unitUid:D}";
+
+    private static SystemGraphContribution ConfiguredUnit(SystemGraphContribution contribution, SystemGraphNode owner,
+        SystemGraphNode unit, Guid publicationUid, Guid unitUid) => contribution with
+        {
+            Relations =
+        [
+            new(owner.Id, unit.Id, "knowledge-unit"),
+            new(unit.Id, UnitId(publicationUid, unitUid), SystemGraphRelationKinds.KnowledgeUnitCorrespondence),
+            .. contribution.Relations
+        ]
+        };
 
     private static SystemGraphContribution ContainedUnit(SystemGraphNode owner, Guid uid, string key, string kind)
     {

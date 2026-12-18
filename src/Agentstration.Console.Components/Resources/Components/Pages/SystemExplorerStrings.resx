@@ -378,7 +378,7 @@
   <data name="RelationsKind.Knowledge" xml:space="preserve"><value>Knowledge</value></data>
   <data name="RelationsKind.KnowledgeVersion" xml:space="preserve"><value>Knowledge publication</value></data>
   <data name="RelationsKind.KnowledgeUnit" xml:space="preserve"><value>Knowledge unit</value></data>
-  <data name="RelationsKind.KnowledgeBoundUnit" xml:space="preserve"><value>Bound unit</value></data>
+  <data name="RelationsKind.KnowledgeBoundUnit" xml:space="preserve"><value>Configured unit</value></data>
   <data name="RelationsKind.KnowledgeBinding" xml:space="preserve"><value>Knowledge binding</value></data>
   <data name="RelationsKind.KnowledgeInstance" xml:space="preserve"><value>Knowledge instance</value></data>
   <data name="RelationsKind.Store" xml:space="preserve"><value>Store</value></data>
@@ -387,11 +387,15 @@
   <data name="RelationsKind.Projection" xml:space="preserve"><value>Projection</value></data>
   <data name="Relation.knowledge-publication" xml:space="preserve"><value>Published version</value></data>
   <data name="Relation.knowledge-local-binding" xml:space="preserve"><value>Local binding</value></data>
+  <data name="Relation.knowledge-unit-correspondence" xml:space="preserve"><value>Configures published unit</value></data>
   <data name="Relation.knowledge-unit" xml:space="preserve"><value>Contains unit</value></data>
   <data name="Relation.knowledge-instance-version" xml:space="preserve"><value>Adopted version</value></data>
   <data name="Relation.knowledge-binding-instance" xml:space="preserve"><value>Resolved instance</value></data>
   <data name="Relation.agent-knowledge-binding" xml:space="preserve"><value>Binds Knowledge</value></data>
   <data name="Relation.agent-knowledge-version" xml:space="preserve"><value>Selected Knowledge publication</value></data>
+  <data name="RelationsKind.PrivateMemoryTool" xml:space="preserve"><value>Private memory tool</value></data>
+  <data name="Relation.agent-private-memory-tool" xml:space="preserve"><value>Exposes memory tool</value></data>
+  <data name="Relation.private-memory-tool-target" xml:space="preserve"><value>Uses memory</value></data>
   <data name="Relation.knowledge-tool-selection" xml:space="preserve"><value>Selected Knowledge Tool</value></data>
   <data name="Relation.agent-private-store" xml:space="preserve"><value>Private memory</value></data>
   <data name="Relation.agent-private-store-profile" xml:space="preserve"><value>Private memory profile</value></data>

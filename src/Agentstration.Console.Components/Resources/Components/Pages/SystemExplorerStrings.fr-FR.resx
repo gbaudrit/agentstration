@@ -378,7 +378,7 @@
   <data name="RelationsKind.Knowledge" xml:space="preserve"><value>Connaissance</value></data>
   <data name="RelationsKind.KnowledgeVersion" xml:space="preserve"><value>Publication de connaissance</value></data>
   <data name="RelationsKind.KnowledgeUnit" xml:space="preserve"><value>Unité de connaissance</value></data>
-  <data name="RelationsKind.KnowledgeBoundUnit" xml:space="preserve"><value>Unité liée</value></data>
+  <data name="RelationsKind.KnowledgeBoundUnit" xml:space="preserve"><value>Unité configurée</value></data>
   <data name="RelationsKind.KnowledgeBinding" xml:space="preserve"><value>Liaison de connaissance</value></data>
   <data name="RelationsKind.KnowledgeInstance" xml:space="preserve"><value>Instance de connaissance</value></data>
   <data name="RelationsKind.Store" xml:space="preserve"><value>Store</value></data>
@@ -387,11 +387,15 @@
   <data name="RelationsKind.Projection" xml:space="preserve"><value>Projection</value></data>
   <data name="Relation.knowledge-publication" xml:space="preserve"><value>Version publiée</value></data>
   <data name="Relation.knowledge-local-binding" xml:space="preserve"><value>Liaison locale</value></data>
+  <data name="Relation.knowledge-unit-correspondence" xml:space="preserve"><value>Configure l’unité publiée</value></data>
   <data name="Relation.knowledge-unit" xml:space="preserve"><value>Contient l’unité</value></data>
   <data name="Relation.knowledge-instance-version" xml:space="preserve"><value>Version adoptée</value></data>
   <data name="Relation.knowledge-binding-instance" xml:space="preserve"><value>Instance résolue</value></data>
   <data name="Relation.agent-knowledge-binding" xml:space="preserve"><value>Lie la connaissance</value></data>
   <data name="Relation.agent-knowledge-version" xml:space="preserve"><value>Publication de connaissance sélectionnée</value></data>
+  <data name="RelationsKind.PrivateMemoryTool" xml:space="preserve"><value>Outil de mémoire privée</value></data>
+  <data name="Relation.agent-private-memory-tool" xml:space="preserve"><value>Expose l’outil mémoire</value></data>
+  <data name="Relation.private-memory-tool-target" xml:space="preserve"><value>Utilise la mémoire</value></data>
   <data name="Relation.knowledge-tool-selection" xml:space="preserve"><value>Outil de connaissance sélectionné</value></data>
   <data name="Relation.agent-private-store" xml:space="preserve"><value>Mémoire privée</value></data>
   <data name="Relation.agent-private-store-profile" xml:space="preserve"><value>Profil de mémoire privée</value></data>

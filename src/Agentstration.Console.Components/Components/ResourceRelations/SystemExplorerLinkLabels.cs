@@ -1,3 +1,4 @@
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
 using Microsoft.Extensions.Localization;
@@ -7,9 +8,11 @@ namespace Agentstration.Web.Components.ResourceRelations;
 internal static class SystemExplorerLinkLabels
 {
     internal static readonly string[] InformationKinds =
-    ["knowledge-publication", "knowledge-local-binding", "knowledge-unit", "knowledge-instance-version", "knowledge-binding-instance",
+    ["knowledge-publication", "knowledge-local-binding", "knowledge-unit", SystemGraphRelationKinds.KnowledgeUnitCorrespondence,
+        "knowledge-instance-version", "knowledge-binding-instance",
         "agent-knowledge-binding", "agent-knowledge-version", "knowledge-tool-selection", "knowledge-tool-offer", "agent-private-store",
-        "agent-private-store-profile", "store-provisioning-profile", "store-producer-output", "store-producer"];
+        "agent-private-store-profile", "agent-private-memory-tool", "private-memory-tool-target", "store-provisioning-profile",
+        "store-producer-output", "store-producer"];
 
     internal static string Title(SystemExplorerLink link, IStringLocalizer<SystemExplorerStrings> localizer, Func<Agentstration.SystemGraph.Contracts.SystemGraphNode, string>? displayName = null)
     {

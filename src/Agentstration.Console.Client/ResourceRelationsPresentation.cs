@@ -23,13 +23,16 @@ public static class ResourceRelationsPresentation
         if (direction is not (SystemGraphDirection.Dependencies or SystemGraphDirection.Usages)) throw new ArgumentOutOfRangeException(nameof(direction));
         if (depth is < 1 or > MaximumDepth) throw new ArgumentOutOfRangeException(nameof(depth));
         var summary = SystemExplorerSummaries.Create(observation, observation, root,
-            restrictAgentAccess: direction == SystemGraphDirection.Dependencies);
+            restrictAgentAccess: direction == SystemGraphDirection.Dependencies, mergeKnowledgeUnits: false);
         var forwardLinks = summary.Links
             .Where(link => link.Paths.Any(path => path.Steps.Any(step => step.Kind is "knowledge-publication" or "knowledge-local-binding")))
             .Select(link => link.Id)
             .ToHashSet(StringComparer.Ordinal);
         bool Reverse(SystemGraphRelation edge) => direction == SystemGraphDirection.Usages && !forwardLinks.Contains(edge.Kind);
-        var outgoing = summary.Graph.Relations.ToLookup(edge => Reverse(edge) ? edge.Target : edge.Source);
+        var correspondenceLinks = summary.Links.Where(link => link.Paths.All(path => path.Kind == SystemGraphRelationKinds.KnowledgeUnitCorrespondence))
+            .Select(link => link.Id).ToHashSet(StringComparer.Ordinal);
+        var outgoing = summary.Graph.Relations.Where(edge => !correspondenceLinks.Contains(edge.Kind))
+            .ToLookup(edge => Reverse(edge) ? edge.Target : edge.Source);
         string Next(SystemGraphRelation edge) => Reverse(edge) ? edge.Source : edge.Target;
         var selected = new HashSet<string>(StringComparer.Ordinal);
         var order = new List<string>();
@@ -45,10 +48,8 @@ public static class ResourceRelationsPresentation
                 selected.Add(next); order.Add(next); queue.Enqueue((next, current.Depth + 1));
             }
         var nodes = summary.Graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
-        var totalCount = order.Count;
         var neighborhood = selected;
-        var technicalHiddenCount = order.Count(id => !SystemGraphResourceVisibility.IsVisible(nodes[id], showTechnicalResources, root));
-        summary = SystemGraphResourceVisibility.Apply(summary with
+        summary = SystemExplorerSummaries.MergeKnowledgeUnits(summary with
         {
             Graph = summary.Graph with
             {
@@ -56,15 +57,17 @@ public static class ResourceRelationsPresentation
                 Relations = summary.Graph.Relations.Where(edge => neighborhood.Contains(edge.Source) && neighborhood.Contains(edge.Target)).ToArray()
             },
             Links = summary.Links.Where(link => neighborhood.Contains(link.Source.Id) && neighborhood.Contains(link.Target.Id)).ToArray()
-        }, showTechnicalResources, root);
-        order = summary.Graph.Nodes.Select(node => node.Id).ToList();
-        var filtered = order.Where(id => id == root || hiddenKinds?.Contains(nodes[id].DisplayKind) != true).ToArray();
+        }, root);
+        var totalCount = summary.Graph.Nodes.Count;
+        var technicalHiddenCount = summary.Graph.Nodes.Count(node => !SystemGraphResourceVisibility.IsVisible(node, showTechnicalResources, root));
+        summary = SystemGraphResourceVisibility.Apply(summary, showTechnicalResources, root);
+        var filtered = summary.Graph.Nodes.Where(node => node.Id == root || hiddenKinds?.Contains(node.DisplayKind) != true).ToArray();
         var limited = filtered.Length > NodeLimit;
-        order = filtered.Take(NodeLimit).ToList();
-        selected = order.ToHashSet(StringComparer.Ordinal);
+        var displayed = filtered.Take(NodeLimit).ToArray();
+        selected = displayed.Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
         var graph = summary.Graph with
         {
-            Nodes = order.Select(id => nodes[id]).ToArray(),
+            Nodes = displayed,
             Relations = summary.Graph.Relations.Where(edge => selected.Contains(edge.Source) && selected.Contains(edge.Target)).ToArray(),
             GloballyComplete = false
         };

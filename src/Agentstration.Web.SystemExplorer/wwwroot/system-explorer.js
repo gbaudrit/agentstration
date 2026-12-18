@@ -92445,6 +92445,7 @@ const Nde = { forSpecification(e) {
   AgentDeployment: "server",
   Tool: "tool",
   ToolDefinition: "tool",
+  PrivateMemoryTool: "tool",
   ToolSet: "package",
   ToolProvider: "plug-connected",
   KnowledgeSource: "book",

@@ -60,7 +60,7 @@ public partial class ResourceRelations
     {
         "ExternalService" => "cloud",
         "Agent" or "AgentRevision" => "robot",
-        "Tool" or "ToolDefinition" => "tool",
+        "Tool" or "ToolDefinition" or "PrivateMemoryTool" => "tool",
         "ToolSet" => "package",
         "KnowledgeSource" or "Knowledge" or "KnowledgeVersion" or "KnowledgeUnit" => "book",
         "KnowledgeBoundUnit" or "KnowledgeBinding" => "link",

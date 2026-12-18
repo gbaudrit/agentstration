@@ -50,6 +50,11 @@ public sealed record SystemGraphDeployment(Guid DeploymentUid, Guid Configuratio
     string DefinitionHash, string Environment, string TargetId, string TargetName, string TargetKind, string Runtime,
     DateTimeOffset RecordedAt);
 
+public static class SystemGraphRelationKinds
+{
+    public const string KnowledgeUnitCorrespondence = "knowledge-unit-correspondence";
+}
+
 public sealed record SystemGraphRelation(
     string Source,
     string Target,
