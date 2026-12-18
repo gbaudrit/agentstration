@@ -148,6 +148,22 @@ public sealed class ResourceRelationsPresentationTests
     }
 
     [TestMethod]
+    public void SelectedToolSetPublicationAndItsMemberAreVisible()
+    {
+        var root = Node("ToolSet");
+        var publication = root with { Id = "publication:toolset:1.0", State = "publication", Evidence = new(Publication: "1.0") };
+        var member = Node("Tool");
+        var input = Page([root, publication, member],
+            [new(root.Id, publication.Id, "publication"), new(publication.Id, member.Id, "exact-dependency")]);
+        var view = ResourceRelationsPresentation.Create(input, root.Id, SystemGraphDirection.Dependencies, 1,
+            visibleRepresentations: new HashSet<string> { publication.Id });
+        CollectionAssert.AreEquivalent(new[] { publication.Id, member.Id }, view.Summary.Graph.Nodes.Select(node => node.Id).ToArray());
+        var link = view.Summary.Links.Single();
+        Assert.AreEqual(publication.Id, link.Source.Id);
+        Assert.AreEqual(member.Id, link.Target.Id);
+    }
+
+    [TestMethod]
     public void MergesMatchedUnitsAfterTraversalAndKeepsOtherVersionsAndTargetsIndependent()
     {
         var knowledge = Node("Knowledge");

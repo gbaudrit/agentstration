@@ -36,7 +36,8 @@ public static class ResourceRelationsPresentation
             .Select(choice => choice.Id).ToHashSet(StringComparer.Ordinal);
         var received = ResourceRelationsRepresentations.Restrict(observation, excluded, definitionsOnly);
         var summary = SystemExplorerSummaries.Create(received, received, root,
-            restrictAgentAccess: direction == SystemGraphDirection.Dependencies, mergeKnowledgeUnits: false, preferDefinitions: definitionsOnly);
+            restrictAgentAccess: direction == SystemGraphDirection.Dependencies, mergeKnowledgeUnits: false,
+            preferDefinitions: definitionsOnly, publicationRoots: included);
         var forwardLinks = summary.Links
             .Where(link => link.Paths.Any(path => path.Steps.Any(step => ResourceRelationsRepresentations.IsPublicationOf(step, root)
                 || step.Kind is "knowledge-publication" or "knowledge-local-binding")))

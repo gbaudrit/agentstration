@@ -118,6 +118,7 @@ public sealed partial class SystemGraphQueryService
         {
             if (!emitted.Contains(id)) pendingNodes.TryAdd(id, nodes[id]);
         }
+        var rootPublications = new HashSet<string>(StringComparer.Ordinal);
         bool IsRootPublication(SystemGraphRelation edge) =>
             query.IncludeRootPublications && edge.Source == query.Root && edge.Kind == "publication";
         bool Reverse(SystemGraphRelation edge) =>
@@ -134,7 +135,7 @@ public sealed partial class SystemGraphQueryService
             var from = query.Direction == SystemGraphDirection.Usages ? edge.Target : edge.Source;
             // A selected-member access edge is the evidence connecting an Agent to a Tool.
             // Traversing through arbitrary ToolSet membership would invent unselected access.
-            return from != query.Root && nodes[from].Identity.Kind == "ToolSet";
+            return from != query.Root && !rootPublications.Contains(from) && nodes[from].Identity.Kind == "ToolSet";
         }
         bool QueueEdge(SystemGraphRelation edge)
         {
@@ -147,6 +148,7 @@ public sealed partial class SystemGraphQueryService
                 // Focused views follow one direction. Lifecycle publications and logical
                 // membership are not usage/dependency grants; exact publication roots stay exact.
                 if (ExcludedFromFocus(edge)) return false;
+                if (IsRootPublication(edge)) rootPublications.Add(edge.Target);
                 var traversable = edge.Kind != SystemGraphRelationKinds.KnowledgeUnitCorrespondence;
                 if (traversable && query.Direction == SystemGraphDirection.Context && edge.Target == root) related.Add(edge.Source);
                 var reverse = Reverse(edge);

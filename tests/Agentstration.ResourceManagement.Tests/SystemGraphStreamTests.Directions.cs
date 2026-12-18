@@ -61,7 +61,9 @@ public sealed partial class SystemGraphStreamTests
     public async Task OptInIncludesOnlyRootPublicationsAndWalksTheirDependenciesOrUsages()
     {
         var root = Node("considered");
-        var publication = Node("considered-v1") with { State = "publication" };
+        root = root with { Identity = root.Identity with { Kind = "ToolSet" } };
+        var version = Node("considered-v1");
+        var publication = version with { Identity = version.Identity with { Kind = "ToolSet" }, State = "publication" };
         var privatePublication = Node("private-v2") with { State = "publication" };
         var dependency = Node("dependency");
         var dependencyVersion = Node("dependency-v1") with { State = "publication" };

@@ -28,7 +28,8 @@ public static class SystemExplorerSummaries
     }
 
     public static SystemExplorerSummary Create(SystemGraphPage observation, SystemGraphPage window, string? root,
-        bool restrictAgentAccess = true, bool mergeKnowledgeUnits = true, bool preferDefinitions = false)
+        bool restrictAgentAccess = true, bool mergeKnowledgeUnits = true, bool preferDefinitions = false,
+        IReadOnlySet<string>? publicationRoots = null)
     {
         var all = observation.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         var visible = new Dictionary<string, SystemGraphNode>(StringComparer.Ordinal);
@@ -47,7 +48,7 @@ public static class SystemExplorerSummaries
                 ?? definition ?? members[0];
             var completeMembers = completeGroups[group.Key].ToArray();
             foreach (var member in completeMembers) representatives[member.Id] = primary.Id;
-            if (Intermediate(primary) && primary.Id != root) continue;
+            if (Intermediate(primary) && primary.Id != root && publicationRoots?.Contains(primary.Id) != true) continue;
             var label = members.FirstOrDefault(node => !string.IsNullOrWhiteSpace(node.DisplayName))?.DisplayName;
             visible[primary.Id] = label is null ? primary : primary with { DisplayName = label };
             represented[primary.Id] = completeMembers;
