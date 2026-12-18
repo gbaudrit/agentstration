@@ -1,13 +1,15 @@
 @page "/flow-runs"
 @implements IDisposable
 @inject IFlowApiClient Client
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionComparisonStrings> ComparisonStrings
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FlowRunsStrings> Localizer
 <PageTitle>@T("Title") · Agentstration</PageTitle>
 <div data-testid="flow-observability-runs">
-<PageHeader Title="@T("Title")" Description="@T("Description")"><Actions><a class="button-secondary" href="/flows">@T("Definitions")</a></Actions></PageHeader>
+<PageHeader Title="@T("Title")" Description="@T("Description")"><Actions><a class="button-secondary" href="/flows">@T("Definitions")</a><a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/execution-comparison", Services)">@ComparisonStrings["OpenComparison"]</a></Actions></PageHeader>
 <nav class="section-tabs"><a href="/flows">@T("Definitions")</a><a class="active" href="/flow-runs">@T("Runs")</a><a href="/flows#deployments">@T("Deployments")</a></nav>
 <div class="filter-bar"><select aria-label="@T("ExecutionKind")" @bind="kind"><option value="flow">@T("NamedRuns")</option><option value="process">@T("ProcessRuns")</option><option value="all">@T("AllRunKinds")</option></select><SearchBox @bind-Value="search" Placeholder="@T("SearchPlaceholder")" /><select @bind="status"><option value="">@T("AllStatuses")</option>@foreach(var value in Enum.GetValues<FlowRunStatus>()){<option value="@value">@StatusLabel(value)</option>}</select><select @bind="trigger"><option value="">@T("AllTriggers")</option>@foreach(var value in Enum.GetValues<FlowRunTrigger>()){<option value="@value">@TriggerLabel(value)</option>}</select><input @bind="version" placeholder="@T("Version")" /><input @bind="deployment" placeholder="@T("Deployment")" /></div>
-@if (loadError is not null) { <ErrorState Message="@loadError" /> } else if(runs is null){<LoadingState Message="@T("Loading")"/>}else if(Filtered.Count==0){<EmptyState Title="@T("EmptyTitle")" Message="@T("EmptyMessage")"/>}else{<RunGrid Runs="Filtered" />}
+@if (loadError is not null) { <ErrorState Message="@loadError" /> } else if(runs is null){<LoadingState Message="@T("Loading")"/>}else if(Filtered.Count==0){<EmptyState Title="@T("EmptyTitle")" Message="@T("EmptyMessage")"/>}else{<RunGrid Runs="Filtered" AllowComparison="true" />}
 </div>
 @code {
     private readonly CancellationTokenSource cancellation=new(); private IReadOnlyList<FlowRun>? runs; private string kind="flow",search="",status="",trigger="",version="",deployment="";

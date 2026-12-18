@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Agentstration.Api.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
@@ -114,7 +115,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(7L, measured.Direct.ProviderTotal.Value);
         Assert.HasCount(1, measured.DirectEvidence.Agents.Items);
         Assert.AreEqual("collect", measured.DirectEvidence.Steps.Items.Single().StepName);
-        Assert.AreEqual(new ExecutionTokenCounts(5, 1, 7), measured.DirectEvidence.ModelCalls.Items.Single().Tokens);
+        Assert.AreEqual(new ComparedCallTokens(5, 1, 7), measured.DirectEvidence.ModelCalls.Items.Single().Tokens);
         Assert.AreEqual(new ExecutionMetricDelta(-5, -50, null), measured.Deltas!.Direct.Input);
         Assert.AreEqual(-8m, measured.Deltas.Direct.ProviderTotal.Absolute);
         Assert.AreEqual(-100m, measured.Deltas.DurationMilliseconds.Absolute);

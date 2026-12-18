@@ -56,6 +56,7 @@ public static class WebConsoleServiceCollectionExtensions
         AgentstrationWebOptions configured)
     {
         AddClient<RuntimeApiClient, IRuntimeApiClient>(services, configured.RuntimeApi);
+        AddClient<ExecutionComparisonApiClient, IExecutionComparisonApiClient>(services, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.RuntimeClient, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.FlowClient, configured.FlowApi);
         AddClient(services, CleanupApiClient.ManagementClient, configured.ManagementApi);
@@ -97,6 +98,7 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<ConnectedServicesApiClient, IConnectedServicesClient>(services, configured.ManagementApi);
         AddClient<ConnectedServiceOperationsApiClient, IConnectedServiceOperationsClient>(services, configured.ManagementApi);
         services.AddScoped<SourceSampleSelectionState>();
+        services.AddScoped<ExecutionComparisonSelection>();
         AddClient<SourceAuthoringApiClient, ISourceAuthoringClient>(services, configured.ManagementApi);
         AddClient<StoragesApiClient, IStoragesClient>(services, configured.ManagementApi);
         AddClient<TransformationFunctionsApiClient, ITransformationFunctionsClient>(services, configured.ManagementApi);

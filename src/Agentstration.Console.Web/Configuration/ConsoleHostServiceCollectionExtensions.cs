@@ -61,6 +61,7 @@ public static class ConsoleHostServiceCollectionExtensions
     internal static IServiceCollection AddAgentstrationConsoleApiClients(this IServiceCollection services, AgentstrationWebOptions configured)
     {
         AddClient<RuntimeApiClient, IRuntimeApiClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
+        AddClient<ExecutionComparisonApiClient, IExecutionComparisonApiClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
         AddClient(services, CleanupApiClient.RuntimeClient, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
         AddClient(services, CleanupApiClient.FlowClient, configured.FlowApi, InternalDelegationAudiences.Flow);
         AddClient(services, CleanupApiClient.ManagementClient, configured.ManagementApi, InternalDelegationAudiences.Management);
@@ -101,6 +102,7 @@ public static class ConsoleHostServiceCollectionExtensions
         AddClient<ConnectedServicesApiClient, IConnectedServicesClient>(services, configured.ManagementApi);
         AddClient<ConnectedServiceOperationsApiClient, IConnectedServiceOperationsClient>(services, configured.ManagementApi);
         services.AddScoped<SourceSampleSelectionState>();
+        services.AddScoped<ExecutionComparisonSelection>();
         AddClient<SourceAuthoringApiClient, ISourceAuthoringClient>(services, configured.ManagementApi);
         AddClient<StoragesApiClient, IStoragesClient>(services, configured.ManagementApi);
         AddClient<TransformationFunctionsApiClient, ITransformationFunctionsClient>(services, configured.ManagementApi);

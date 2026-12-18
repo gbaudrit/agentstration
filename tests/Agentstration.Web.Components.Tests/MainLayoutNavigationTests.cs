@@ -23,7 +23,7 @@ public sealed partial class MainLayoutNavigationTests
             ("Design", [("Agents", "/agents"), ("Knowledge", "/knowledge"), ("Flows", "/flows"), ("Schemas", "/schemas"), ("Transformation functions", "/transformation-functions"), ("Entries", "/entries"), ("Resource plans", "/resource-plans"), ("Model profiles", "/modelprofiles"), ("Data Source Profiles", "/data-source-profiles")]),
             ("Automate", [("Triggers", "/triggers")]),
             ("Operate", [("Conversations", "/conversations"), ("Tasks", "/tasks")]),
-            ("Observe", [("Agent instances", "/agent-instances"), ("Agent runs", "/agent-runs"), ("Flow runs", "/flow-runs"), ("Run events", "/run-events")]),
+            ("Observe", [("Agent instances", "/agent-instances"), ("Agent runs", "/agent-runs"), ("Flow runs", "/flow-runs"), ("Comparison", "/execution-comparison"), ("Run events", "/run-events")]),
             ("Workplace", [("Configuration", "/workspaces")]),
             ("Resources", [("Packs", "/packs"), ("Data Sources", "/data-sources"), ("Stores", "/stores"), ("Knowledge Sources", "/knowledge-sources"), ("Artifacts", "/artifacts"), ("Sources", "/settings/sources"), ("Source registries", "/settings/source-registries")]),
             ("Integrations", [("MCP & Tools", "/tools"), ("Extensions", "/extensions"), ("Connected Services", "/connected-services"), ("Storages", "/storages"), ("Storage types", "/storage-types"), ("Model providers", "/modelproviders"), ("Source providers", "/sourceproviders")]),
@@ -50,6 +50,7 @@ public sealed partial class MainLayoutNavigationTests
         CollectionAssert.AreEqual(
             new[] { "", "Concevoir", "Automatiser", "Exploiter", "Observer", "Workplace", "Ressources", "Intégrations", "Configuration", "Système" },
             groups.Select(GroupLabel).ToArray());
+        Assert.AreEqual("Comparaison", groups[4].QuerySelector("a[href='/execution-comparison']")?.TextContent.Trim());
         Assert.AreEqual("Configuration", groups[5].QuerySelector("a")?.TextContent.Trim());
         Assert.AreEqual("MCP & Outils", groups[7].QuerySelector("a")?.TextContent.Trim());
         Assert.AreEqual("Services connectés", groups[7].QuerySelector("a[href='/connected-services']")?.TextContent.Trim());

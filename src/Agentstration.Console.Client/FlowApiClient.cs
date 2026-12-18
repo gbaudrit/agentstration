@@ -135,6 +135,10 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
     public Task<FlowVersionResponse> GetFlowVersionAsync(ResourceNamespace @namespace, string flowId, string version, ResourceScopeRef? scopeRef, CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<FlowVersionResponse>(httpClient, $"{FlowPath(@namespace, flowId)}/versions/{Uri.EscapeDataString(version)}{ScopeQuery(scopeRef)}", cancellationToken);
 
+    public Task<FlowRunPageResponse> GetFlowRunsPageAsync(ResourceScopeRef scope, int skip, int take, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<FlowRunPageResponse>(httpClient,
+            $"api/flowRuns?scopeRef={Uri.EscapeDataString(scope.Value)}&skip={skip}&top={take}", cancellationToken);
+
     public async Task<IReadOnlyList<FlowRun>> GetFlowRunsAsync(string? flowId, CancellationToken cancellationToken)
     {
         var path = flowId is null ? "api/flowRuns?top=200" : $"api/flows/{Uri.EscapeDataString(flowId)}/runs?top=200";

@@ -1,3 +1,4 @@
+using Agentstration.Api.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Resources;
@@ -7,12 +8,11 @@ namespace Agentstration.Infrastructure.Runtime;
 
 public sealed class ExecutionComparisonService(ExecutionMetricsQueryService reader)
 {
-    public const int MaxRuns = 8;
     private const int MaxEvidenceItems = 50;
 
     public async Task<ExecutionComparisonResult> CompareAsync(ExecutionComparisonRequest request, CancellationToken token)
     {
-        if (request.Runs is not { Count: >= 2 and <= MaxRuns } selection
+        if (request.Runs is not { Count: >= 2 and <= ExecutionComparisonRequest.MaxRuns } selection
             || request.BaselineIndex is not { } baseline || baseline < 0 || baseline >= selection.Count)
             return new(null, ExecutionComparisonError.InvalidSelection);
 
@@ -99,7 +99,9 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
         var href = $"{path}/{Uri.EscapeDataString(reference.RunId)}?scopeRef={Uri.EscapeDataString(reference.ScopeRef)}";
         var prep = metrics.Preparation;
         var tools = direct.Tools;
-        return new(reference, href, direct.Definition, direct.Status, direct.CreatedAt, direct.StartedAt, direct.CompletedAt,
+        var definition = direct.Definition;
+        return new(reference, href, new(definition.Id, definition.Version, definition.Namespace, definition.RevisionUid,
+                definition.DefinitionHash, definition.SnapshotId, definition.DraftRevision, definition.ResourceUid), direct.Status, direct.CreatedAt, direct.StartedAt, direct.CompletedAt,
             Milliseconds(direct.Duration), Tokens(direct.Tokens), Tokens(metrics.Inclusive, row.LimitReached), metrics.State.ToString(),
             new(Tokens(prep.AttributedTokens, row.LimitReached), Coverage(prep.EvidenceCoverage, row.LimitReached).ToString(),
                 prep.ObservedReusedPublication, prep.ObservedSharedPreparation, prep.HasUnknownAttribution || row.LimitReached,
@@ -124,11 +126,16 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
             .GroupBy(call => (call.StepName, call.StepExecutionId))
             .OrderBy(group => group.Key.StepName, StringComparer.Ordinal).ThenBy(group => group.Key.StepExecutionId)
             .Select(group => new ComparedStep(group.Key.StepName, group.Key.StepExecutionId, GroupTokens(group)));
-        return new(direct.JournalFullyRead, Bounded(models), Bounded(agents), Bounded(steps), new(calls.Length, calls[..Math.Min(calls.Length, MaxEvidenceItems)]));
+        return new(direct.JournalFullyRead, Bounded(models), Bounded(agents), Bounded(steps), new(calls.Length, calls.Take(MaxEvidenceItems).Select(ProjectCall).ToArray()));
 
         ExecutionComparisonTokens GroupTokens(IEnumerable<ExecutionModelObservation> group) => Tokens(ExecutionTokenMetrics.FromUnits(
             [new(group.Select(call => call.Tokens).ToArray(), null, direct.Tokens.ModelCallCoverage == ExecutionMetricCoverage.Complete)]));
     }
+
+    private static ComparedModelCall ProjectCall(ExecutionModelObservation call) => new(call.Id, call.Model,
+        call.ProviderContribution, call.ModelProfile, call.AgentName, call.AgentRevisionUid, call.ParticipantId, call.StepName,
+        call.StepExecutionId, call.TurnId, call.TurnAttemptId, call.StartedAt, call.CompletedAt, call.Succeeded,
+        new(call.Tokens.Input, call.Tokens.Output, call.Tokens.Total));
 
     private static ExecutionEvidencePage<T> Bounded<T>(IEnumerable<T> values)
     {

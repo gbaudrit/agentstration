@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IServiceProvider Services
 @inject IRuntimeApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionComparisonStrings> ComparisonStrings
 @inject ConsoleContextState Context
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentRunsStrings> Localizer
 
@@ -9,7 +10,17 @@
 <ResourceCollectionTemplate TItem="ExecutionSummary" Title="@T("Title")" Description="@T("Description")" TestId="flow-observability-agent-runs"
                             IdentityColumn="IdentityColumn" Columns="Columns" Items="@(items ?? [])" ContextKey="@contextKey"
                             Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
-                            EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" OnRefresh="ReloadAsync" OnRetry="RetryAsync" />
+                            EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" OnRefresh="ReloadAsync" OnRetry="RetryAsync">
+    <Actions><a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/execution-comparison", Services)">@ComparisonStrings["OpenComparison"]</a></Actions>
+    <ItemActions Context="item">
+        @if (Enum.TryParse<RuntimeRunState>(item.Status, out var status) && status.IsTerminal())
+        {
+            <CollectionActions ResourceName="@item.Id">
+                <a href="@ResourceOwnershipContext.PreserveNavigation($"/execution-comparison?addAgentRun={Uri.EscapeDataString(item.Id)}", Services)">@ComparisonStrings["CompareRun"]</a>
+            </CollectionActions>
+        }
+    </ItemActions>
+</ResourceCollectionTemplate>
 
 @code {
     private string T(string key) => Localizer[key].Value;

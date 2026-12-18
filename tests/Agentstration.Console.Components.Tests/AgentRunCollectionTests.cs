@@ -111,7 +111,9 @@ public sealed class AgentRunCollectionTests
         using var reader = Context(handler, provider);
         var list = reader.Render<AgentRuns>();
         Assert.HasCount(1, list.FindAll(".resource-name-link"));
-        Assert.IsEmpty(list.FindAll(".collection-actions"));
+        var comparison = list.Find(".collection-actions a");
+        StringAssert.StartsWith(comparison.GetAttribute("href"), "/execution-comparison?addAgentRun=readable");
+        Assert.IsEmpty(list.FindAll(".collection-destructive-actions"));
     }
 
     private static HttpResponseMessage Response(string name, bool more) => new(HttpStatusCode.OK)
