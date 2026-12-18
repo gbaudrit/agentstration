@@ -7874,6 +7874,31 @@
         "routeEvidence": [],
         "interpretation": "Lists local bindings of the selected exact Knowledge publication. Browser coverage remains tracked in #1611."
       }
+    },
+    {
+      "id": "agent-bound-knowledge-tools",
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentBoundTools.razor",
+      "line": 26,
+      "host": "console",
+      "routes": [
+        "/agents/{Name}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "AgentKnowledgeToolPreview",
+      "identityLabel": "Knowledge.BoundToolName",
+      "scope": false,
+      "state": false,
+      "actions": false,
+      "informationKeys": [
+        "Description"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1609,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Shows the preview of bound Knowledge Tools and their descriptions on the saved Agent. Browser coverage remains tracked in #1609."
+      }
     }
   ],
   "specialized": [
