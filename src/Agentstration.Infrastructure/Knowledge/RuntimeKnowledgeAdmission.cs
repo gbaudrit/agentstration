@@ -251,6 +251,7 @@ internal sealed class RuntimeKnowledgeAdmission(
     {
         BoundExposure = admitted.Exposure is { } exposure ? exposure with { AssignmentId = assignmentId } : null,
         KnowledgeDataSource = admitted.KnowledgeDataSource,
+        UsesDataSourceQueryCursor = admitted.UsesDataSourceQueryCursor || admitted.KnowledgeDataSource?.Operation == "query",
         CanonicalToolId = admitted.CanonicalId
     };
 
@@ -277,7 +278,8 @@ internal sealed class RuntimeKnowledgeAdmission(
             Execution = new(contract.Execution.Deferred || knowledgeDataSource is not null,
                 contract.Execution.AttemptTimeout, contract.Execution.TotalTimeout)
         };
-        return new(tool, source.Address.Name, proof, knowledgeDataSource is null ? null : knowledgeDataSource with { Operation = operation.Operation });
+        return new(tool, source.Address.Name, proof, knowledgeDataSource is null ? null : knowledgeDataSource with { Operation = operation.Operation },
+            target.Address.Kind == DataSourceResourceKinds.DataSource && operation is { Operation: "query", Profile: null });
     }
 
     private static RuntimeBoundResourceReference Target(KnowledgeInstanceUnit unit) =>
@@ -293,7 +295,7 @@ internal sealed class RuntimeKnowledgeAdmission(
     private static RuntimeExecutionMaterialException Invalid(string code, string message) => new(code, message);
 
     internal sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure,
-        RuntimeKnowledgeDataSource? KnowledgeDataSource = null);
+        RuntimeKnowledgeDataSource? KnowledgeDataSource = null, bool UsesDataSourceQueryCursor = false);
     private sealed record PreparedSource(string Name, string Digest, AdmittedTool Tool, JsonElement Arguments, string OutputPointer, int MaximumBytes, string? ProducerDigest);
     private sealed record AdmissionReceipt(string Plan, IReadOnlyList<AdmittedTool> Tools, IReadOnlyList<PreparedSource> Contexts);
 }

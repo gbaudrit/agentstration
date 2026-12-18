@@ -100,11 +100,12 @@ public sealed partial class DataSourceDatasetTests
             });
             await using var worker = await AwpTestWorker.StartAsync(factory);
             var services = factory.Services;
+            var schema = StructuredStorageFixture.Json("""
+                {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}}}
+                """);
             var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: false,
-                operationResult: retained ? StructuredStorageFixture.Json("""{"title":"Fresh news"}""") : null,
-                operationOutputSchema: StructuredStorageFixture.Json("""
-                    {"type":"object","properties":{"title":{"type":"string"}}}
-                    """));
+                operationResult: retained ? StructuredStorageFixture.Json("""{"items":[{"title":"Fresh news"},{"title":"Next news"}]}""") : null,
+                operationOutputSchema: schema);
             var desired = Source("bootstrap-query-source", fixture, Empty);
             using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
             using var storageClient = factory.CreateClient();
@@ -112,8 +113,7 @@ public sealed partial class DataSourceDatasetTests
             await using var storage = retained ? await StructuredStorageFixture.StartAsync(services, storageClient, Owner, false,
                 legacyCollections: false) : null;
             var design = storage is null ? null : await storage.AdoptAsync(services, Owner, "knowledge-query-store",
-                StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"title":{"type":"string"}}}""")),
-                ["title"]);
+                StructuredStorageFixture.InlineSchema(schema), ["title"], "/items");
             var source = (await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
             {
                 Definition = desired.Definition with
@@ -149,20 +149,35 @@ public sealed partial class DataSourceDatasetTests
             if (retained)
             {
                 var acquired = (await acquisitionService.ListAsync(source.Namespace, source.Name, Owner, default)).Single();
-                var call = run.Status.ToolCalls.Single(item => item.Name == "news_feed_query");
                 var callId = RuntimeToolCallIdentity.FromModelCallId("read-feed");
+                var call = run.Status.ToolCalls.Single(item => item.Id == callId.ToString());
+                Assert.AreEqual("news_feed_query", call.Name);
                 Assert.AreEqual(callId.ToString(), call.Id);
                 Assert.AreEqual(acquired.Name, call.AcquisitionId);
                 Assert.AreEqual(acquired.FlowRunId, call.AcquisitionFlowRunId);
                 Assert.AreEqual(acquisitionFails ? DataSourceAcquisitionState.Failed : DataSourceAcquisitionState.Succeeded,
                     acquired.State, $"{acquired.ErrorCode}: {acquired.ErrorMessage}");
                 Assert.AreEqual(acquisitionFails ? RuntimeRunState.Failed : RuntimeRunState.Succeeded, call.State);
-                Assert.IsNotNull(model.Result);
-                StringAssert.Contains(model.Result, acquisitionFails ? "knowledge_acquisition_failed" : "Fresh news");
+                var pages = model.Pages;
+                Assert.HasCount(acquisitionFails ? 1 : 2, pages);
+                if (acquisitionFails)
+                    StringAssert.Contains(pages[0].GetRawText(), "knowledge_acquisition_failed");
+                else
+                {
+                    var handle = pages[0].GetProperty("nextCursor").GetString();
+                    Assert.IsNotNull(handle);
+                    StringAssert.StartsWith(handle, "p_");
+                    Assert.AreEqual(24, handle.Length);
+                    Assert.AreEqual(JsonValueKind.Null, pages[1].GetProperty("nextCursor").ValueKind);
+                    Assert.IsTrue(pages.All(page => !page.GetRawText().Contains("CfDJ8", StringComparison.Ordinal)));
+                    CollectionAssert.AreEquivalent(new[] { "Fresh news", "Next news" },
+                        pages.Select(page => page.GetProperty("result").GetProperty("page").GetProperty("documents")[0]
+                            .GetProperty("value").GetProperty("title").GetString()).ToArray());
+                }
                 var events = await services.GetRequiredService<IRuntimeRunStore>().ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, default);
                 var requested = events.Single(entry => entry.ModelCall?.RequestedToolCallIds.Contains(callId) == true);
                 var acquisition = events.Single(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted);
-                var received = events.Single(entry => entry.ModelCall?.ReceivedToolCallIds.Contains(callId) == true);
+                var received = events.First(entry => entry.ModelCall?.ReceivedToolCallIds.Contains(callId) == true);
                 Assert.IsTrue(requested.Sequence < acquisition.Sequence && acquisition.Sequence < received.Sequence);
                 Assert.AreEqual(acquired.FlowRunId, acquisition.ToolCall?.AcquisitionFlowRunId);
                 if (!acquisitionFails)
@@ -188,7 +203,7 @@ public sealed partial class DataSourceDatasetTests
 
     private sealed class QueryOfferProbeModel(bool invokeTool) : IChatClientResolver, IChatClient
     {
-        public string? Result { get; private set; }
+        public IReadOnlyList<JsonElement> Pages { get; private set; } = [];
 
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult<IChatClient>(this);
@@ -200,15 +215,25 @@ public sealed partial class DataSourceDatasetTests
             if (!invokeTool)
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, string.Join(", ", tools.Select(tool => tool.Name))))
                 { FinishReason = ChatFinishReason.Stop });
-            if (messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().LastOrDefault() is { } result)
+            var toolName = tools.Single(tool => tool.Name == "news_feed_query").Name;
+            var results = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+                .Select(result => JsonSerializer.SerializeToElement(result.Result)).ToArray();
+            if (results.Length > 0)
             {
-                Result = JsonSerializer.Serialize(result.Result);
+                if (results.Length == 1 && results[0].TryGetProperty("nextCursor", out var next)
+                    && next.ValueKind == JsonValueKind.String)
+                    return Call("read-next", new { cursor = next.GetString() });
+
+                Pages = results;
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received the Knowledge Tool result"))
                 { FinishReason = ChatFinishReason.Stop });
             }
-            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent("read-feed", tools.Single(tool => tool.Name == "news_feed_query").Name, new Dictionary<string, object?>())]))
-            { FinishReason = ChatFinishReason.ToolCalls });
+            return Call("read-feed", new { pageSize = 1 });
+
+            Task<ChatResponse> Call(string id, object request) =>
+                Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new FunctionCallContent(id, toolName, new Dictionary<string, object?> { ["request"] = request })]))
+                { FinishReason = ChatFinishReason.ToolCalls });
         }
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
