@@ -144,7 +144,7 @@
 }
 .is-fullscreen { height: 100%; border: 0; border-radius: 0; }
 .is-fullscreen .relationship-map-body { flex: 1; overflow: auto; }
-.is-fullscreen .relationship-map-graph { height: 52dvh; }
+.is-fullscreen .relationship-map-graph { height: clamp(14rem, 34dvh, 22rem); }
 
 @container (min-width: 49rem) {
     .relationship-map-body.has-links { grid-template-columns: minmax(12rem, 22%) minmax(0, 1fr); }
@@ -160,7 +160,7 @@
     .is-fullscreen .has-links .relationship-map-detail { max-height: 40dvh; }
 }
 @container (min-width: 63rem) {
-    .relationship-map-body.has-links.has-detail { grid-template-columns: minmax(12rem, 20%) minmax(0, 1fr) minmax(16rem, 25%); }
+    .relationship-map-body.has-links.has-detail { grid-template-columns: clamp(12rem, 20%, 17rem) minmax(0, 1fr) clamp(16rem, 25%, 22rem); }
     .has-links .relationship-map-detail { grid-column: auto; border-block-start: 0; border-inline-start: 1px solid var(--map-border); }
     .is-fullscreen .has-links .relationship-map-detail { max-height: none; }
 }

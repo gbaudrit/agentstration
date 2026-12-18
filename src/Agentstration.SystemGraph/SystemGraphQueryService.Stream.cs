@@ -15,6 +15,11 @@ public sealed partial class SystemGraphQueryService
             throw new SystemGraphException("system_graph_query_invalid");
         if (families.Length == 0 || families.Select(family => family.Family).Distinct(StringComparer.Ordinal).Count() != families.Length)
             throw new SystemGraphException("system_graph_unavailable");
+        var requestedFamilies = query.ContributorFamilies.ToHashSet(StringComparer.Ordinal);
+        var sources = requestedFamilies.Count == 0 ? families
+            : families.Where(family => requestedFamilies.Contains(family.Family)).ToArray();
+        if (requestedFamilies.Count > 0 && sources.Length != requestedFamilies.Count)
+            throw new SystemGraphException("system_graph_query_invalid");
         var context = await authorization.GetContextAsync(ct);
         var epoch = Guid.NewGuid();
         long sequence = 0;
@@ -22,7 +27,7 @@ public sealed partial class SystemGraphQueryService
             batch.Nodes, batch.Relations, batch.Scopes, Truncated: batch.Truncated, ErrorCode: batch.ErrorCode);
         yield return Frame(new("start"));
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var reader = ReadProgressiveAsync(query, context, lifetime.Token).GetAsyncEnumerator(lifetime.Token);
+        var reader = ReadProgressiveAsync(query, context, sources, lifetime.Token).GetAsyncEnumerator(lifetime.Token);
         Task<bool>? next = null;
         try
         {
@@ -86,7 +91,7 @@ public sealed partial class SystemGraphQueryService
     }
 
     private async IAsyncEnumerable<StreamBatch> ReadProgressiveAsync(SystemGraphStreamQuery query,
-        SystemGraphReadContext context, [EnumeratorCancellation] CancellationToken ct)
+        SystemGraphReadContext context, IReadOnlyList<ISystemGraphContributor> sources, [EnumeratorCancellation] CancellationToken ct)
     {
         var nodes = new Dictionary<string, SystemGraphNode>(StringComparer.Ordinal);
         var access = new Dictionary<string, SystemGraphAccess>(StringComparer.Ordinal);
@@ -199,7 +204,7 @@ public sealed partial class SystemGraphQueryService
         }
 
         // Send the first authorized contribution immediately, then bounded node batches.
-        await foreach (var contribution in ReadSourcesAsync(context, ct))
+        await foreach (var contribution in ReadSourcesAsync(context, ct, sources))
         {
             var bindings = contribution.BindingOwner is not { } owner || await Evaluate(owner) is { Discover: true, InspectBindings: true };
             foreach (var node in contribution.Nodes)
@@ -237,7 +242,7 @@ public sealed partial class SystemGraphQueryService
         // identities and unresolved edges never consume the returned relation budget.
         if (!truncated)
         {
-            await foreach (var contribution in ReadSourcesAsync(context, ct))
+            await foreach (var contribution in ReadSourcesAsync(context, ct, sources))
             {
                 var bindings = contribution.BindingOwner is not { } owner || await Evaluate(owner) is { Discover: true, InspectBindings: true };
                 foreach (var node in contribution.Nodes)

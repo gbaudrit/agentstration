@@ -259,6 +259,27 @@ public sealed partial class SystemGraphStreamTests
         Assert.AreEqual("complete", frames[^1].Kind);
     }
 
+    [TestMethod]
+    public async Task RequestedFamiliesSkipUnrelatedContributorsInBothPassesAndKeepAuthorization()
+    {
+        var visible = Node("visible");
+        var hidden = Node("hidden");
+        var selected = new Source([new([visible, hidden], [new(visible.Id, hidden.Id, "access")])], "selected");
+        var unrelated = new Source([new([Node("unrelated")], [])], "unrelated");
+        var access = new Access();
+        access.Hidden.Add(hidden.Identity.ResourceUid);
+        var service = new SystemGraphQueryService([selected, unrelated], access, TimeProvider.System);
+
+        await Assert.ThrowsExactlyAsync<SystemGraphException>(() => Collect(service, new() { ContributorFamilies = ["unknown"] }));
+        Assert.AreEqual(0, selected.Reads);
+        var frames = await Collect(service, new() { ContributorFamilies = ["selected"] });
+        Assert.AreEqual("complete", frames[^1].Kind);
+        Assert.AreEqual(visible.Id, frames.SelectMany(frame => frame.Nodes).Single().Id);
+        Assert.IsEmpty(frames.SelectMany(frame => frame.Relations).ToArray());
+        Assert.AreEqual(2, selected.Reads);
+        Assert.AreEqual(0, unrelated.Reads);
+    }
+
     private static async Task<List<SystemGraphStreamFrame>> Collect(ISystemGraphStreamService service, SystemGraphStreamQuery query)
     {
         var frames = new List<SystemGraphStreamFrame>();
@@ -274,9 +295,9 @@ public sealed partial class SystemGraphStreamTests
         public Task<SystemGraphAccess> EvaluateAsync(SystemGraphIdentity identity, SystemGraphReadContext context, CancellationToken ct) =>
             Task.FromResult(Hidden.Contains(identity.ResourceUid) ? new(false, false) : BindingDenied.Contains(identity.ResourceUid) ? new(true, false) : Allowed);
     }
-    private sealed class Source(List<SystemGraphContribution> items) : ISystemGraphContributor
+    private sealed class Source(List<SystemGraphContribution> items, string family = "test") : ISystemGraphContributor
     {
-        public string Family => "test";
+        public string Family => family;
         public List<SystemGraphContribution> Items { get; } = items;
         public int Reads { get; private set; }
         public bool PauseAfterFirst { get; init; }

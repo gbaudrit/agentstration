@@ -71,6 +71,7 @@
                             <button class="icon-button" type="button" aria-label="@T("RelationsZoomIn")" title="@T("RelationsZoomIn")" @onclick="() => diagram?.ZoomInAsync() ?? Task.CompletedTask"><TablerIcon Name="plus" /></button>
                             <button class="icon-button" type="button" aria-label="@T("RelationsZoomOut")" title="@T("RelationsZoomOut")" @onclick="() => diagram?.ZoomOutAsync() ?? Task.CompletedTask"><TablerIcon Name="minus" /></button>
                             <button class="icon-button" type="button" aria-label="@T("RelationsFit")" title="@T("RelationsFit")" @onclick="() => diagram?.FitAsync() ?? Task.CompletedTask"><TablerIcon Name="focus-2" /></button>
+                            <button class="icon-button" type="button" aria-label="@T("RelationsFocusViewport")" title="@T("RelationsFocusViewport")" @onclick="() => diagram?.FocusRootAsync() ?? Task.CompletedTask"><TablerIcon Name="target" /></button>
                         </div>
                     }
                 </div>
@@ -188,12 +189,16 @@
         var buffer = new SystemGraphStreamBuffer();
         try
         {
-            var query = new SystemGraphStreamQuery(Namespace, Root, MaximumDepth: 8) { IncludeRootPublications = true };
+            var query = new SystemGraphStreamQuery(Namespace, Root, MaximumDepth: 8)
+            {
+                IncludeRootPublications = true,
+                ContributorFamilies = ResourceRelationshipMaps.ContributorFamilies
+            };
             await foreach (var frame in Client.StreamAsync(Context, query, ct))
             {
                 if (disposed || ct.IsCancellationRequested) return;
                 if (!buffer.Apply(frame)) throw new InvalidOperationException("The graph observation was invalidated.");
-                if (frame.Kind == "append" && buffer.Page is { } partial &&
+                if (frame.Kind == "append" && buffer.Page is { Relations.Count: > 0 } partial &&
                     (map is null || System.Diagnostics.Stopwatch.GetElapsedTime(lastUpdate) >= TimeSpan.FromMilliseconds(350)) &&
                     UpdateMap(partial, requireLinks: true))
                 {

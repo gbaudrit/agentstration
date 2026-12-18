@@ -11,6 +11,10 @@ public static class ResourceRelationshipMaps
 {
     private const int NodeLimit = 28;
     private const int CallerLimit = 6;
+    public static IReadOnlyList<string> ContributorFamilies { get; } = Array.AsReadOnly(new[]
+    {
+        "agent-information", "agents", "data-sources-and-queries", "flows", "knowledge", "storage", "stores", "tools"
+    });
     private static readonly HashSet<string> CardKinds = new(StringComparer.Ordinal)
     { "Flow", "Agent", "AgentRevision", "Knowledge", "KnowledgeVersion", "DataSource", "Store", "Storage" };
     private static readonly HashSet<string> IntermediateKinds = new(StringComparer.Ordinal)

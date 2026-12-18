@@ -64,6 +64,7 @@ public sealed class SystemExplorerApiClient(HttpClient http, TimeProvider? timeP
             + "&maximumDepth=" + query.MaximumDepth.ToString(System.Globalization.CultureInfo.InvariantCulture)
             + "&direction=" + query.Direction.ToString().ToLowerInvariant()
             + (query.IncludeRootPublications ? "&includeRootPublications=true" : "")
+            + string.Concat(query.ContributorFamilies.Select(family => "&family=" + Escape(family)))
             + (query.Namespace is null ? "" : "&namespace=" + Escape(query.Namespace.Value.Value))
             + (query.Root is null ? "" : "&root=" + Escape(query.Root));
         using var request = Request(HttpMethod.Get, path, context, null, null);

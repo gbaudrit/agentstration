@@ -40,7 +40,7 @@ public static class SystemGraphApiModule
     }
 
     private static async Task<IResult> StreamAsync(string? @namespace, string? root, int? maximumNodes, int? maximumDepth, string? direction,
-        bool? includeRootPublications, ISystemGraphStreamService service, HttpResponse response, CancellationToken ct)
+        bool? includeRootPublications, string[]? family, ISystemGraphStreamService service, HttpResponse response, CancellationToken ct)
     {
         response.Headers.CacheControl = "no-store";
         try
@@ -55,7 +55,8 @@ public static class SystemGraphApiModule
             };
             var query = new SystemGraphStreamQuery(ns, root, maximumNodes ?? 10000, maximumDepth ?? 16, traversal)
             {
-                IncludeRootPublications = includeRootPublications == true
+                IncludeRootPublications = includeRootPublications == true,
+                ContributorFamilies = family ?? []
             };
             await using var frames = service.ReadStreamAsync(query, ct).GetAsyncEnumerator(ct);
             // Initial authorization and validation precede the first response byte.

@@ -41,7 +41,9 @@ Optional `direction=dependencies` or `direction=usages` focuses a rooted stream 
 outgoing or incoming references, retaining stored arrow directions. Focused modes
 exclude lifecycle publication, logical membership and deployment-configuration
 edges rather than expanding an exact publication through its parent into sibling
-publications. Default `context` retains the behavior above. All directions share
+publications. Default `context` retains the behavior above. A compact consumer can request a subset
+of contributor families with repeated `family` parameters. Both passes use the
+same subset and retain the complete authorization and invalidation checks. All directions share
 the existing authorization and invalidation rules. The reusable Console
 `ResourceRelations` component consumes this port separately from inventory and
 authoring, and applies visual depth after summary contraction. Adoption in

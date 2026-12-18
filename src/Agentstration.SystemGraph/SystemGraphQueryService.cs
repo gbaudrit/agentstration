@@ -216,9 +216,9 @@ public sealed partial class SystemGraphQueryService(
     }
 
     private async IAsyncEnumerable<SystemGraphContribution> ReadSourcesAsync(SystemGraphReadContext context,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, IReadOnlyList<ISystemGraphContributor>? sources = null)
     {
-        foreach (var family in families)
+        foreach (var family in sources ?? families)
             foreach (var scope in context.Scopes.Distinct().OrderBy(value => value.Value, StringComparer.Ordinal))
             {
                 await using var reader = family.ReadAsync(scope, ct).GetAsyncEnumerator(ct);
