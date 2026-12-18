@@ -17,6 +17,7 @@ Current API families include:
 
 - Management resources under `/api/agents`, `/api/deployments`, and related short routes;
 - Runtime Runs under `/api/runtime/runs`;
+- execution comparisons under `/api/execution-comparisons/query`;
 - Work Items under `/api/work/workitems`;
 - Workplace routes under `/api/workspaces/{workspaceName}`;
 - Flow definitions and Runs under `/api/flows` and `/api/flowRuns`;
@@ -25,6 +26,28 @@ Current API families include:
 Problem Details, ETags/conditional writes, pagination, and `202 Accepted` are used where their implemented boundary requires them. API versioning is explained in [Versioning strategy](../versioning.md).
 
 Individual cleanup operations are exposed through `DELETE /api/flowRuns/{runId}`, `DELETE /api/runtime/runs/{runId}`, and the default or namespaced Entry routes. Run deletion is limited to terminal Runs, requires the current ETag through `If-Match`, and atomically removes the history owned by the corresponding Flow or Runtime module. Entry deletion retains its existing draft and dependency safeguards; callers must explicitly opt in when Dashboard references need to be removed or eligible durable Interactions need to be closed.
+
+## Compare executions
+
+`POST /api/execution-comparisons/query?api-version=agentstration.io/v1` compares two to eight distinct terminal Runs in the order supplied. Use `AgentRun` or `FlowRun` for `kind`, an exact canonical execution scope for `scopeRef`, and a zero-based `baselineIndex`.
+
+```json
+{
+  "runs": [
+    { "kind": "AgentRun", "scopeRef": "/workspaces/5e79709b-794d-4c44-82bd-07fe9e8e8098", "runId": "agent-run-id" },
+    { "kind": "FlowRun", "scopeRef": "/workspaces/5e79709b-794d-4c44-82bd-07fe9e8e8098", "runId": "flow-run-id" }
+  ],
+  "baselineIndex": 1
+}
+```
+
+The query requires Runs Read and applies the same exact execution scope checks as the underlying Run APIs. Use the authorized Workspace, Tenant or Instance context for the request. Within a Tenant or Instance administrative context its operational Workspace can identify the same stored Run. The response uses the canonical logical scope for each reference. Unknown or inaccessible Runs return `404 execution_not_found`. An active Run returns `409 execution_not_terminal` after the selection has passed access checks. Invalid selections and duplicates return `400`. Bodies over 8 KiB return `413`.
+
+Each row contains the recorded definition identity and timestamps, direct and inclusive consumption, attributable preparation and separately identified historical preparation observations. Token metrics preserve provider input, output and total as independent values with coverage and provenance. Direct Tool counts report observed calls and attempts. Tool result estimates remain separate from provider token totals. `detailHref` opens the existing permission-aware Run API for additional evidence.
+
+`directEvidence` contains up to 50 entries for each grouping and up to 50 model calls in chronological order. Compare `observedCount` with the number of items to detect truncation. `journalFullyRead` describes coverage of the underlying journal. Inclusive queries share a budget of 64 dependency reads beyond the selected Runs, with the normal per-Run traversal limits also in effect. `dependencyReadLimitReached` and the metric coverage show when the shared budget restricted the result. `overlaps` identifies pairs that share verified Runs or physical model calls. Each row is measured independently.
+
+Deltas are the row value minus its baseline, with the percent relative to the baseline when supported. Partial or unavailable measurements carry a reason in place of exact deltas. A zero baseline yields an absolute delta. Token percentages also require the same recorded model and provider basis. Profiles are compared when recorded. Historical tokenizer identity is unverified for model-backed usage. Treat provider counts as consumption evidence and consult `modelBasis` and `tokenizerBasis` before using them to compare executions.
 
 ## Exact Flow reads
 

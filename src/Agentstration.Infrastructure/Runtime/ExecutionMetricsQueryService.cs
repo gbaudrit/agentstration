@@ -28,18 +28,17 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             (child, token) => ReadAsync(child, includeCausality: true, token), cancellationToken);
     }
 
-    private async Task<ExecutionUsageNode?> ReadAsync(ExecutionRunReference reference, bool includeCausality, CancellationToken cancellationToken)
+    internal async Task<ExecutionUsageNode?> ReadAsync(ExecutionRunReference reference, bool includeCausality, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reference.RunId);
-        if (!requestContext.IsInitialized) throw ScopeDenied();
-        var caller = requestContext.Current;
         var logicalScope = requestContext.AccessMode switch
         {
             ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
-            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(caller.TenantId),
-            ControlPlaneAccessMode.Workspace => ResourceScopeRef.Workspace(caller.WorkspaceId),
+            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(requestContext.Current.TenantId),
+            ControlPlaneAccessMode.Workspace => ResourceScopeRef.Workspace(requestContext.Current.WorkspaceId),
             _ => throw ScopeDenied()
         };
+        var caller = requestContext.Current;
         var physicalScope = caller.WorkspaceId == Guid.Empty ? logicalScope : ResourceScopeRef.Workspace(caller.WorkspaceId);
         if (reference.Scope != logicalScope && reference.Scope != physicalScope) throw ScopeDenied();
         var exact = reference with { Scope = physicalScope };
@@ -86,7 +85,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             .Select(call => new ToolAttempt(call.Id, call.InvocationId, call.EstimatedResultTokens));
         var agent = run.Properties.Agent;
         var definition = new ExecutedDefinition(agent.ResourceId, agent.Version.ToString(CultureInfo.InvariantCulture), agent.Namespace.Value,
-            agent.RevisionUid, agent.DefinitionHash);
+            agent.RevisionUid, agent.DefinitionHash, ResourceUid: agent.ResourceUid);
         var metrics = Build(reference, scope, definition, run.Status.State.ToString(), stable && run.Status.State.IsTerminal(), run.Status.CreatedAt,
             run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations, ReadTools(tools, noTools: false));
         var facts = events.Where(entry => entry.Kind == RuntimeRunEventKind.ExecutionDependencyObserved)

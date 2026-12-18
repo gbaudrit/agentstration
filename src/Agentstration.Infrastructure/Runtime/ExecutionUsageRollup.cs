@@ -29,7 +29,7 @@ internal sealed record DeferredToolRunCandidate(string RunId, Guid AssignmentId,
 internal static class ExecutionUsageRollup
 {
     private const int MaxDepth = 8;
-    private const int MaxDependencyReads = 64;
+    internal const int MaxDependencyReads = 64;
     private const int MaxEdges = 256;
 
     public static async Task<ExecutionInclusiveMetrics> ReadAsync(ExecutionUsageNode root,
@@ -181,7 +181,7 @@ internal static class ExecutionUsageRollup
         return false;
     }
 
-    private static HashSet<ExecutionRunReference> PreparationDescendants(IEnumerable<ExecutionUsageDependency> edges,
+    internal static HashSet<ExecutionRunReference> PreparationDescendants(IEnumerable<ExecutionUsageDependency> edges,
         ILookup<ExecutionRunReference, ExecutionUsageDependency> outgoing, ExecutionRunReference root)
     {
         var seen = new HashSet<ExecutionRunReference> { root };

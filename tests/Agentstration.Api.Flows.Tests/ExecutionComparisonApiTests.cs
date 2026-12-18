@@ -1,0 +1,359 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Agentstration.Flows;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Runtime;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Tools;
+using Agentstration.Web.Hosting;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Agentstration.Application.Tests;
+
+public sealed partial class FlowTests
+{
+    private const string ComparisonPath = "/api/execution-comparisons/query";
+
+    [TestMethod]
+    public async Task ExecutionComparisonPreservesOrderAndReusesCanonicalMetricsAcrossFamilies()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var evidence = factory.Services.GetRequiredService<ExecutionCausalEvidenceRecorder>();
+        var canonical = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
+        const string sharedId = "cross-family";
+        const string privateContent = "sensitive-comparison-fixture";
+        var agent = ComparisonAgent(caller, sharedId, RuntimeRunState.Failed);
+        await runs.CreateAsync(agent with
+        {
+            Properties = agent.Properties with { Input = new() { Messages = [new(RuntimeMessageRole.User, privateContent)] } },
+            Status = agent.Status with { InputTokens = 0, OutputTokens = 3, TotalTokens = 4 }
+        }, default);
+
+        var owner = new ToolInvocationOwner(scope, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Now);
+        var child = await CreateMeasuredFlowAsync(flows, caller, sharedId, new(5, 1, 7), owner: owner);
+        var baseline = await CreateMeasuredFlowAsync(flows, caller, "baseline", new(10, 2, 15));
+        var zero = ComparisonFlow(caller, "stopped",
+            [new() { StepName = "output", StepType = "output", Status = FlowStepRunStatus.Cancelled }]) with
+        { Status = FlowRunStatus.Cancelled, CompletedAt = Now.AddMilliseconds(200) };
+        await flows.CreateRunAsync(zero, default);
+        await runs.CreateAsync(ComparisonAgent(caller, "timeout", RuntimeRunState.TimedOut), default);
+        var context = new ToolDefinitionInvocationContext(RuntimeRunId: sharedId, InvocationId: "original")
+        { ExecutionScopeRef = scope, InvocationOwner = owner };
+        await evidence.RecordToolFlowAsync(context, child, default);
+        await evidence.RecordToolFlowAsync(context with { InvocationId = "replayed" }, child, default);
+        var preparation = new InternalMcpToolInvocation(caller.TenantId, new(caller.WorkspaceId), caller.PrincipalId,
+            "prepare", null, JsonSerializer.SerializeToElement(new { }), ToolDefinitionCallerKind.Agent, RunId: sharedId)
+        {
+            ExecutionScopeRef = scope,
+            ExecutionInvocationId = "prepare"
+        };
+        await evidence.RecordPreparationAsync(preparation, ExecutionCausalEvidenceKind.AttributedPreparation, child.Id, default);
+        await evidence.RecordPreparationAsync(preparation with { ExecutionInvocationId = "reuse" },
+            ExecutionCausalEvidenceKind.ReusedPreparation, baseline.Id, default);
+        await flows.AppendRunEventAsync(new(scope, child.Id, 0, FlowRunEventType.ToolCallCompleted, "collect",
+            JsonSerializer.SerializeToElement(new
+            {
+                ToolCallId = "tool-call",
+                InvocationId = "tool-attempt",
+                EstimatedResultTokens = 900,
+                Result = privateContent
+            }), Now), default);
+
+        ExecutionComparisonReference[] references =
+        [
+            new("AgentRun", scope.Value, sharedId),
+            new("FlowRun", scope.Value, child.Id),
+            new("FlowRun", scope.Value, baseline.Id),
+            new("FlowRun", scope.Value, zero.Id),
+            new("AgentRun", scope.Value, "timeout")
+        ];
+        using var pushed = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(caller);
+        var expected = await canonical.GetInclusiveAsync(new(ExecutionRunKind.AgentRun, scope, sharedId), default);
+        Assert.IsNotNull(expected);
+        var before = await runs.GetExactAsync(scope, sharedId, default);
+        var historyBefore = await runs.ListEventsExactAsync(scope, sharedId, 0, default);
+
+        using var response = await client.PostAsJsonAsync(ComparisonPath + "?api-version=agentstration.io/v1",
+            new ExecutionComparisonRequest(references, 2));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, body);
+        Assert.IsTrue(response.Headers.CacheControl?.NoStore);
+        Assert.DoesNotContain(privateContent, body);
+        var result = JsonSerializer.Deserialize<ExecutionComparison>(body, JsonOptions)!;
+        Assert.AreEqual("agentstration.io/v1", result.ApiVersion);
+        Assert.AreEqual(2, result.BaselineIndex);
+        CollectionAssert.AreEqual(references, result.Runs.Select(row => row.Reference).ToArray());
+        var parent = result.Runs[0];
+        Assert.AreEqual("Failed", parent.Status);
+        Assert.AreEqual("17", parent.Definition.Version);
+        Assert.AreEqual(expected.Direct.Tokens.Total.Value, parent.Direct.ProviderTotal.Value);
+        Assert.AreEqual(expected.Inclusive.Total.Value, parent.Inclusive.ProviderTotal.Value);
+        Assert.AreEqual(11L, parent.Inclusive.ProviderTotal.Value);
+        Assert.AreEqual(7L, parent.Preparation.Attributed.ProviderTotal.Value);
+        Assert.IsTrue(parent.Preparation.ObservedReusedPublication);
+        Assert.AreEqual(15L, parent.Preparation.PriorObservations.Single().ObservedDirect.ProviderTotal.Value);
+        Assert.AreEqual("Partial", parent.Direct.ProviderTotal.Coverage);
+        Assert.AreEqual(new ExecutionMetricDelta(null, null, "partial_coverage"), parent.Deltas!.Direct.ProviderTotal);
+        Assert.AreEqual(new ExecutionOverlap(0, 1, 1, 1), result.Overlaps.Single());
+
+        var measured = result.Runs[1];
+        Assert.AreEqual("1.0.0", measured.Definition.Version);
+        Assert.AreEqual(1, measured.DirectTools.ObservedAttempts);
+        Assert.AreEqual(900L, measured.DirectTools.EstimatedResultTokens);
+        Assert.AreEqual(7L, measured.Direct.ProviderTotal.Value);
+        Assert.HasCount(1, measured.DirectEvidence.Agents.Items);
+        Assert.AreEqual("collect", measured.DirectEvidence.Steps.Items.Single().StepName);
+        Assert.AreEqual(new ExecutionTokenCounts(5, 1, 7), measured.DirectEvidence.ModelCalls.Items.Single().Tokens);
+        Assert.AreEqual(new ExecutionMetricDelta(-5, -50, null), measured.Deltas!.Direct.Input);
+        Assert.AreEqual(-8m, measured.Deltas.Direct.ProviderTotal.Absolute);
+        Assert.AreEqual(-100m, measured.Deltas.DurationMilliseconds.Absolute);
+        Assert.AreEqual("same_observed", measured.Deltas.Direct.ModelBasis);
+        Assert.AreEqual("unverified", measured.Deltas.Direct.TokenizerBasis);
+        Assert.IsNull(result.Runs[2].Deltas);
+        Assert.AreEqual("Cancelled", result.Runs[3].Status);
+        Assert.AreEqual("TimedOut", result.Runs[4].Status);
+        Assert.IsNull(result.Runs[4].Direct.ProviderTotal.Value);
+
+        using var detail = await client.GetAsync(measured.DetailHref);
+        Assert.AreEqual(HttpStatusCode.OK, detail.StatusCode);
+        Assert.AreEqual(before!.ETag, (await runs.GetExactAsync(scope, sharedId, default))!.ETag);
+        CollectionAssert.AreEqual(historyBefore.Select(entry => entry.EventId).ToArray(),
+            (await runs.ListEventsExactAsync(scope, sharedId, 0, default)).Select(entry => entry.EventId).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ExecutionComparisonBoundsCallEvidenceAndDistinguishesZeroUnknownAndDifferentModelBases()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var zero = await CreateMeasuredFlowAsync(flows, caller, "zero", new(0, 0, 0));
+        var large = await CreateMeasuredFlowAsync(flows, caller, "many", new(1, 2, 4), model: "different-model", calls: 53);
+        var historical = ComparisonFlow(caller, "historical", [AgentStep("collect", FlowStepRunStatus.Succeeded, new(6, null, 9))]);
+        await flows.CreateRunAsync(historical, default);
+        ExecutionComparisonReference[] references =
+        [
+            new("FlowRun", scope.Value, large.Id), new("FlowRun", scope.Value, zero.Id), new("FlowRun", scope.Value, historical.Id)
+        ];
+        using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(references, 1));
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var result = (await response.Content.ReadFromJsonAsync<ExecutionComparison>())!;
+        CollectionAssert.AreEqual(references, result.Runs.Select(row => row.Reference).ToArray());
+        var measured = result.Runs[0];
+        Assert.AreEqual(212L, measured.Direct.ProviderTotal.Value);
+        Assert.AreEqual(53, measured.DirectEvidence.ModelCalls.ObservedCount);
+        Assert.HasCount(50, measured.DirectEvidence.ModelCalls.Items);
+        Assert.AreEqual(Now, measured.DirectEvidence.ModelCalls.Items[0].StartedAt);
+        Assert.AreEqual(Now.AddMilliseconds(49), measured.DirectEvidence.ModelCalls.Items[^1].StartedAt);
+        Assert.AreEqual("different", measured.Deltas!.Direct.ModelBasis);
+        Assert.AreEqual(new ExecutionMetricDelta(212, null, "zero_baseline"), measured.Deltas.Direct.ProviderTotal);
+        Assert.AreEqual("RecordedAggregate", result.Runs[2].Direct.ProviderTotal.Provenance.Single());
+        Assert.AreEqual("unverified", result.Runs[2].Deltas!.Direct.ModelBasis);
+        Assert.AreEqual(new ExecutionMetricDelta(null, null, "unavailable"), result.Runs[2].Deltas!.Direct.Output);
+
+        using var pairResponse = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(references[..2], 0));
+        Assert.AreEqual(HttpStatusCode.OK, pairResponse.StatusCode, await pairResponse.Content.ReadAsStringAsync());
+        var pair = (await pairResponse.Content.ReadFromJsonAsync<ExecutionComparison>())!;
+        Assert.AreEqual(new ExecutionMetricDelta(-212, null, "model_basis_differs_or_unverified"), pair.Runs[1].Deltas!.Direct.ProviderTotal);
+    }
+
+    [TestMethod]
+    public async Task ExecutionComparisonValidatesTheSelectionAndHidesForeignRunExistence()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var foreignCaller = caller with { WorkspaceId = Guid.NewGuid() };
+        var foreignScope = ResourceScopeRef.Workspace(foreignCaller.WorkspaceId);
+        var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        await runs.CreateAsync(ComparisonAgent(caller, "visible", RuntimeRunState.Succeeded), default);
+        await runs.CreateAsync(ComparisonAgent(caller, "active", RuntimeRunState.Running), default);
+        await runs.CreateAsync(ComparisonAgent(foreignCaller, "secret-run", RuntimeRunState.Failed), default);
+        var visible = new ExecutionComparisonReference("AgentRun", scope.Value, "visible");
+        var active = visible with { RunId = "active" };
+        var missing = visible with { RunId = "missing" };
+        var inaccessible = new ExecutionComparisonReference("AgentRun", foreignScope.Value, "secret-run");
+        await Expect([visible, missing], 0, HttpStatusCode.NotFound, "execution_not_found");
+        await Expect([visible, inaccessible], 0, HttpStatusCode.NotFound, "execution_not_found");
+        await Expect([active, inaccessible], 0, HttpStatusCode.NotFound, "execution_not_found");
+        await Expect([active, visible], 0, HttpStatusCode.Conflict, "execution_not_terminal");
+        await Expect([visible, visible], 0, HttpStatusCode.BadRequest, "duplicate_execution_reference");
+        await Expect([visible, visible with { Kind = "ToolRun" }], 0, HttpStatusCode.BadRequest, "invalid_comparison_selection");
+        await Expect([visible, visible with { ScopeRef = "current" }], 0, HttpStatusCode.BadRequest, "invalid_comparison_selection");
+        await Expect([visible, active], 2, HttpStatusCode.BadRequest, "invalid_comparison_selection");
+        await Expect([visible], 0, HttpStatusCode.BadRequest, "invalid_comparison_selection");
+        await Expect(Enumerable.Range(0, 9).Select(index => visible with { RunId = $"run-{index}" }).ToArray(),
+            0, HttpStatusCode.BadRequest, "invalid_comparison_selection");
+        using var malformed = await client.PostAsync(ComparisonPath, new StringContent("{\"runs\":[", Encoding.UTF8, "application/json"));
+        await AssertProblem(malformed, HttpStatusCode.BadRequest, "invalid_comparison_body");
+        using var oversized = await client.PostAsync(ComparisonPath, new StringContent(new string(' ', 8193), Encoding.UTF8, "application/json"));
+        await AssertProblem(oversized, HttpStatusCode.RequestEntityTooLarge, "comparison_body_too_large");
+        using var plain = await client.PostAsync(ComparisonPath, new StringContent("{}"));
+        await AssertProblem(plain, HttpStatusCode.UnsupportedMediaType, "Unsupported Media Type");
+        using var unsupportedVersion = await client.PostAsJsonAsync(ComparisonPath + "?api-version=other",
+            new ExecutionComparisonRequest([visible, active], 0));
+        await AssertProblem(unsupportedVersion, HttpStatusCode.BadRequest, "api_version_not_supported");
+
+        async Task Expect(ExecutionComparisonReference[] references, int baseline, HttpStatusCode status, string warning)
+        {
+            using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(references, baseline));
+            await AssertProblem(response, status, warning);
+        }
+
+        static async Task AssertProblem(HttpResponseMessage response, HttpStatusCode status, string code)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.AreEqual(status, response.StatusCode, body);
+            Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            using var problem = JsonDocument.Parse(body);
+            Assert.AreEqual(code, problem.RootElement.GetProperty("title").GetString());
+            Assert.DoesNotContain("secret-run", body);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ExecutionComparisonChecksLogicalAdministrativeScopeAndRejectsDuplicateAliases(bool instance)
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        await factory.Services.GetRequiredService<IIdentityStore>().AddPlatformAdministratorAsync(new(caller.PrincipalId, Now), default);
+        var topology = factory.Services.GetRequiredService<IOperationalTopologyProvisioner>();
+        var workspace = instance ? await topology.GetInstanceOperationsWorkspaceAsync(default)
+            : await topology.GetTenantOperationsWorkspaceAsync(caller.TenantId, default);
+        var scope = instance ? ResourceScopeRef.Instance : ResourceScopeRef.Tenant(caller.TenantId);
+        var operational = caller with { TenantId = workspace.TenantId, WorkspaceId = workspace.Id };
+        var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        await runs.CreateAsync(ComparisonAgent(caller, "local", RuntimeRunState.Cancelled), default);
+        await runs.CreateAsync(ComparisonAgent(operational, "other-logical-scope", RuntimeRunState.Failed), default);
+        foreach (var id in new[] { "administrative-a", "administrative-b" })
+        {
+            var run = ComparisonAgent(operational, id, RuntimeRunState.Succeeded);
+            await runs.CreateAsync(run with { Scope = run.Scope with { LogicalScopeRef = scope } }, default);
+        }
+
+        var logical = new ExecutionComparisonReference("AgentRun", scope.Value, "administrative-a");
+        var physical = logical with { ScopeRef = ResourceScopeRef.Workspace(workspace.Id).Value };
+        var local = new ExecutionComparisonReference("AgentRun", ResourceScopeRef.Workspace(caller.WorkspaceId).Value, "local");
+        client.DefaultRequestHeaders.Add(RequestContextMiddleware.ConsoleContextHeader, scope.Value);
+
+        using var aliases = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest([logical, physical], 0));
+        Assert.AreEqual(HttpStatusCode.BadRequest, aliases.StatusCode, await aliases.Content.ReadAsStringAsync());
+        using var wrongLogicalScope = await client.PostAsJsonAsync(ComparisonPath,
+            new ExecutionComparisonRequest([logical, physical with { RunId = "other-logical-scope" }], 0));
+        Assert.AreEqual(HttpStatusCode.NotFound, wrongLogicalScope.StatusCode, await wrongLogicalScope.Content.ReadAsStringAsync());
+        using var denial = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest([logical, local], 0));
+        Assert.AreEqual(HttpStatusCode.NotFound, denial.StatusCode, await denial.Content.ReadAsStringAsync());
+        using var comparison = await client.PostAsJsonAsync(ComparisonPath,
+            new ExecutionComparisonRequest([logical, physical with { RunId = "administrative-b" }], 1));
+        Assert.AreEqual(HttpStatusCode.OK, comparison.StatusCode, await comparison.Content.ReadAsStringAsync());
+        var result = (await comparison.Content.ReadFromJsonAsync<ExecutionComparison>())!;
+        Assert.IsTrue(result.Runs.All(row => row.Reference.ScopeRef == scope.Value));
+    }
+
+    [TestMethod]
+    public async Task ExecutionComparisonSharesTheDependencyBudgetAcrossTheSelection()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var selection = new List<ExecutionComparisonReference>();
+        foreach (var name in new[] { "first", "second" })
+        {
+            var children = Enumerable.Range(0, 33).Select(index => $"{name}-{index}").ToArray();
+            var root = ComparisonFlow(caller, name,
+                [new() { StepName = "attached", StepType = "flowCall", Status = FlowStepRunStatus.Succeeded, ChildFlowRunIds = children }]);
+            await flows.CreateRunAsync(root with { AuthorityCoordinated = true }, default);
+            foreach (var id in children)
+                await flows.CreateRunAsync(ComparisonFlow(caller, id,
+                    [new() { StepName = "output", StepType = "output", Status = FlowStepRunStatus.Succeeded }]) with
+                { ParentFlowRunId = name, RootFlowRunId = name, NestingDepth = 1 }, default);
+            selection.Add(new("FlowRun", scope.Value, name));
+        }
+
+        using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(selection, 0));
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var result = (await response.Content.ReadFromJsonAsync<ExecutionComparison>())!;
+        Assert.IsFalse(result.Runs[0].DependencyReadLimitReached);
+        Assert.AreEqual("Complete", result.Runs[0].Inclusive.ProviderTotal.Coverage);
+        var bounded = result.Runs[1];
+        Assert.IsTrue(bounded.DependencyReadLimitReached);
+        Assert.IsTrue(bounded.HasIncompleteCausalEvidence);
+        Assert.AreEqual("Complete", bounded.Direct.ProviderTotal.Coverage);
+        Assert.AreEqual("Partial", bounded.Inclusive.ProviderTotal.Coverage);
+        Assert.AreEqual("Partial", bounded.Preparation.EvidenceCoverage);
+        Assert.AreEqual(new ExecutionMetricDelta(null, null, "partial_coverage"), bounded.Deltas!.Inclusive.ProviderTotal);
+    }
+
+    [TestMethod]
+    public async Task ExecutionComparisonIsDocumentedInVersionedOpenApi()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json"));
+        var operation = document.RootElement.GetProperty("paths").GetProperty(ComparisonPath).GetProperty("post");
+        Assert.AreEqual("QueryExecutionComparison", operation.GetProperty("operationId").GetString());
+        Assert.AreEqual("api-version", operation.GetProperty("parameters")[0].GetProperty("name").GetString());
+        Assert.IsTrue(operation.GetProperty("requestBody").GetProperty("content").TryGetProperty("application/json", out _));
+        var codes = operation.GetProperty("responses");
+        foreach (var status in new[] { "200", "400", "401", "403", "404", "409", "413", "415" })
+            Assert.IsTrue(codes.TryGetProperty(status, out _), status);
+    }
+
+    private static RuntimeRun ComparisonAgent(RequestContext caller, string id, RuntimeRunState state) => new()
+    {
+        Id = id,
+        Name = id,
+        WorkspaceId = new(caller.WorkspaceId),
+        Scope = RuntimeRunScope.Workspace(caller.TenantId, new(caller.WorkspaceId), caller.PrincipalId),
+        Properties = new() { Agent = new("qualified-agent", 17), Input = new() { Messages = [] }, Execution = new() },
+        Status = new() { State = state, CreatedAt = Now, StartedAt = Now, CompletedAt = state.IsTerminal() ? Now.AddSeconds(1) : null }
+    };
+
+    private static FlowRun ComparisonFlow(RequestContext caller, string id, IReadOnlyList<FlowStepRun> steps) => UsageRun(id, steps) with
+    {
+        WorkspaceId = new(caller.WorkspaceId),
+        Scope = FlowRunScope.Workspace(caller.TenantId, new(caller.WorkspaceId), caller.PrincipalId),
+        StartedAt = Now,
+        CompletedAt = Now.AddMilliseconds(200)
+    };
+
+    private static async Task<FlowRun> CreateMeasuredFlowAsync(IFlowRepository flows, RequestContext caller, string id,
+        FlowStepRunUsage usage, string model = "comparison-model", int calls = 1, ToolInvocationOwner? owner = null)
+    {
+        var step = Guid.NewGuid();
+        var flow = ComparisonFlow(caller, id, [AgentStep("collect", FlowStepRunStatus.Succeeded, null) with { UsageStepExecutionId = step }]) with
+        {
+            CompletedAt = Now.AddMilliseconds(owner is not null ? 100 : 200),
+            ToolInvocationOwner = owner
+        };
+        await flows.CreateRunAsync(flow, default);
+        for (var index = calls - 1; index >= 0; index--)
+        {
+            var call = new FlowModelCall(Guid.NewGuid(), "comparison-agent", null, Now.AddMilliseconds(index), true,
+                false, false, usage, "local-provider", model)
+            { StepExecutionId = step };
+            await flows.AppendRunEventAsync(new(flow.ExecutionScopeRef, id, 0, FlowRunEventType.ModelCallCompleted, "collect",
+                JsonSerializer.SerializeToElement(call, JsonOptions), call.StartedAt.AddMilliseconds(1)), default);
+        }
+        return flow;
+    }
+}

@@ -8,7 +8,7 @@ public enum ExecutionMetricsState { Collecting, Final }
 public readonly record struct ExecutionRunReference(ExecutionRunKind Kind, ResourceScopeRef Scope, string RunId);
 
 public sealed record ExecutedDefinition(string Id, string? Version, string? Namespace, Guid? RevisionUid, string? DefinitionHash,
-    string? SnapshotId = null, long? DraftRevision = null);
+    string? SnapshotId = null, long? DraftRevision = null, Guid? ResourceUid = null);
 
 public sealed record ExecutionModelUsage(string? Model, string? ProviderContribution, string? ModelProfile, ExecutionTokenMetrics Tokens);
 
