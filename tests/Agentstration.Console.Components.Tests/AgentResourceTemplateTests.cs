@@ -34,8 +34,8 @@ public sealed class AgentResourceTemplateTests
 
         page.WaitForAssertion(() =>
         {
-            var actions = page.Find("[data-testid=agent-quick-actions]");
-            Assert.IsNotNull(actions.NextElementSibling!.QuerySelector("[data-testid=resource-relationship-map]"));
+            var actions = page.Find(".agent-resource-summary > .resource-quick-actions-host");
+            Assert.IsNotNull(actions.NextElementSibling?.QuerySelector("[data-testid=resource-relationship-map]"));
             Assert.HasCount(1, page.FindAll("[data-testid=resource-relationship-map]"));
         });
         await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
