@@ -228,6 +228,30 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
+    [DataRow(false, "{\"request\":{\"request\":{}}}", "$.request.request")]
+    [DataRow(true, "{\"request\":{\"request\":{},\"pageSize\":1}}", "$.request.request")]
+    [DataRow(true, "{\"request\":{\"request\":{\"unknown\":1}}}", "$.request.unknown")]
+    [DataRow(true, "{\"request\":{\"request\":{\"request\":{}}}}", "$.request.request")]
+    public void QueryEnvelopeCompatibilityStillRejectsInvalidToolArguments(bool knowledgeQuery, string json, string expectedPath)
+    {
+        using var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, null!, null!, null!, null!, null!, null!,
+            TimeProvider.System, new RecordingRequestContextScopes(), NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"request":{"type":"object","properties":{"pageSize":{"type":"integer"}},
+            "additionalProperties":false}},"additionalProperties":false}
+            """);
+        var tool = new RuntimeExecutionToolMaterial("query", ResourceNamespace.Default, "query", null, schema, null, false,
+            "provider", ResourceNamespace.Default, "external")
+        { UsesDataSourceQueryCursor = knowledgeQuery };
+
+        var error = Assert.ThrowsExactly<RuntimeGovernedOperationException>(() =>
+            gateway.ValidateDeferredToolArguments(tool, JsonSerializer.Deserialize<JsonElement>(json)));
+
+        Assert.AreEqual("tool_argument_unknown", error.Code);
+        Assert.AreEqual(expectedPath, error.ContractFailure?.Path);
+    }
+
+    [TestMethod]
     [DataRow("/text", true)]
     [DataRow("/missing", false)]
     public async Task RequiredContextProjectsTheGovernedResultAndDisablesOrdinaryCapture(string outputPath, bool present)

@@ -27,10 +27,11 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails)
+    [DataRow(false, false, false)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
+    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails, bool doubleWrapped)
     {
         var catalog = Directory.CreateTempSubdirectory("agentstration-knowledge-query-bootstrap-");
         try
@@ -90,7 +91,7 @@ public sealed partial class DataSourceDatasetTests
                       version: 1.0.0
                       operations: [{ unit: feed, name: query }]
                 """);
-            var model = new QueryOfferProbeModel(retained);
+            var model = new QueryOfferProbeModel(retained, doubleWrapped);
             await using var factory = Factory().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName);
@@ -201,7 +202,7 @@ public sealed partial class DataSourceDatasetTests
         finally { catalog.Delete(recursive: true); }
     }
 
-    private sealed class QueryOfferProbeModel(bool invokeTool) : IChatClientResolver, IChatClient
+    private sealed class QueryOfferProbeModel(bool invokeTool, bool doubleWrapped) : IChatClientResolver, IChatClient
     {
         public IReadOnlyList<JsonElement> Pages { get; private set; } = [];
 
@@ -232,7 +233,8 @@ public sealed partial class DataSourceDatasetTests
 
             Task<ChatResponse> Call(string id, object request) =>
                 Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                    [new FunctionCallContent(id, toolName, new Dictionary<string, object?> { ["request"] = request })]))
+                    [new FunctionCallContent(id, toolName, new Dictionary<string, object?>
+                    { ["request"] = doubleWrapped ? new { request } : request })]))
                 { FinishReason = ChatFinishReason.ToolCalls });
         }
 
