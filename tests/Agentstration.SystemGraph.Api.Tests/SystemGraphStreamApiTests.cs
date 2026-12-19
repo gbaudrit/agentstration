@@ -70,7 +70,7 @@ public sealed class SystemGraphStreamApiTests : ModelManagementApiTestBase
         finally { source.Release.TrySetResult(); await lifetime.CancelAsync(); }
     }
     [TestMethod]
-    public async Task StreamValidatesLimitsAndDirectionsWithinAnIsolatedNamespace()
+    public async Task StreamBindsAndValidatesQueryParametersWithinAnIsolatedNamespace()
     {
         await using var factory = Factory();
         var current = await GetBootstrapContextAsync(factory);
@@ -80,14 +80,15 @@ public sealed class SystemGraphStreamApiTests : ModelManagementApiTestBase
         const string queryNamespace = "stream-validation";
         using var invalid = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&maximumNodes=0");
         Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
-        foreach (var query in new[] { "direction=usages", "direction=invalid&root=root", "direction=99&root=root" })
+        foreach (var query in new[] { "direction=usages", "direction=invalid&root=root", "direction=99&root=root", "family=agents&family=unknown-family" })
         {
-            using var invalidDirection = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&" + query);
-            Assert.AreEqual(HttpStatusCode.BadRequest, invalidDirection.StatusCode);
+            using var invalidQuery = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&" + query);
+            Assert.AreEqual(HttpStatusCode.BadRequest, invalidQuery.StatusCode);
         }
         foreach (var direction in new[] { "context", "dependencies", "usages", "Usages" })
         {
-            using var focused = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&direction=" + direction + "&root=missing");
+            using var focused = await client.GetAsync("/api/system-graph/stream?namespace=" + queryNamespace + "&direction=" + direction
+                + "&root=missing&family=agents&family=flows");
             Assert.AreEqual(HttpStatusCode.OK, focused.StatusCode);
             var emptyFrames = (await focused.Content.ReadAsStringAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .Select(line => JsonSerializer.Deserialize<SystemGraphStreamFrame>(line, JsonSerializerOptions.Web)!).ToArray();

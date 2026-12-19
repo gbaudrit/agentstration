@@ -3,6 +3,7 @@ using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Security;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Agentstration.SystemGraph.Api;
 
@@ -40,7 +41,7 @@ public static class SystemGraphApiModule
     }
 
     private static async Task<IResult> StreamAsync(string? @namespace, string? root, int? maximumNodes, int? maximumDepth, string? direction,
-        bool? includeRootPublications, string[]? family, ISystemGraphStreamService service, HttpResponse response, CancellationToken ct)
+        bool? includeRootPublications, [FromQuery] string[]? family, ISystemGraphStreamService service, HttpResponse response, CancellationToken ct)
     {
         response.Headers.CacheControl = "no-store";
         try
