@@ -28,7 +28,7 @@ public partial class MainLayout
     private static readonly NavigationGroup[] NavigationGroups =
     [
         new("", "overview", [new("Nav.Overview", "/", "home")]),
-        new("Group.Design", "design", [new("Nav.Agents", "/agents", "agent", "agent"), new("Nav.Knowledge", "/knowledge", "brain", "tool", ["resources/read"]), new("Nav.Flows", "/flows", "workflow", "flow"), new("Nav.Schemas", "/schemas", "document", "flow", ["resources/read"]), new("Nav.TransformationFunctions", "/transformation-functions", "wrench", "function", ["resources/read"]), new("Nav.Entries", "/entries", "entry", "work"), new("Nav.ResourcePlans", "/resource-plans", "layers", "work", ["resources/read"]), new("Nav.ModelProfiles", "/modelprofiles", "adjustments", "model"), new("Nav.DataSourceProfiles", "/data-source-profiles", "database-cog", "tool", ["resources/read"])]),
+        new("Group.Design", "design", [new("Nav.Agents", "/agents", "agent", "agent"), new("Nav.Knowledge", "/knowledge", "brain", "tool", ["resources/read"]), new("Nav.Flows", "/flows", "workflow", "flow"), new("Nav.Schemas", "/schemas", "document", "flow", ["resources/read"]), new("Nav.TransformationFunctions", "/transformation-functions", "wrench", "function", ["resources/read"]), new("Nav.Entries", "/entries", "entry", "work"), new("Nav.SystemExplorer", "/system-explorer", "layers", "work", ["resources/read"]), new("Nav.ResourcePlans", "/resource-plans", "layers", "work", ["resources/read"]), new("Nav.ModelProfiles", "/modelprofiles", "adjustments", "model"), new("Nav.DataSourceProfiles", "/data-source-profiles", "database-cog", "tool", ["resources/read"])]),
         new("Group.Automate", "automate", [new("Nav.Triggers", "/triggers", "clock", "work")]),
         new("Group.Operate", "operate", [new("Nav.Conversations", "/conversations", "message-circle", "work", ["runs/read"]), new("Nav.Tasks", "/tasks", "tasks", "work")]),
         new("Group.Observe", "observe", [new("Nav.AgentInstances", "/agent-instances", "server", "runtime"), new("Nav.AgentRuns", "/agent-runs", "play-circle", "execution"), new("Nav.FlowRuns", "/flow-runs", "flow-run", "flow"), new("Nav.RunEvents", "/run-events", "activity")]),
@@ -119,6 +119,7 @@ public partial class MainLayout
     private bool focusCommandInput;
     private bool searchingResources;
     private bool themeReady;
+    private bool platformStatusEnabled;
     private bool contextSelectorOpen;
     private bool switchingContext;
     private (string Source, string Target, string Fallback, ConsoleResourceLocation? Resource, bool ResourceUnavailable)? pendingContextSwitch;
@@ -236,6 +237,8 @@ public partial class MainLayout
                 commandRegistration = await commandModule.InvokeAsync<IJSObjectReference>("registerCommandPalette", selfReference);
             navigationTooltipRegistration = await navigationTooltipModule.InvokeAsync<IJSObjectReference>("registerCollapsedNavigationTooltips", shellElement);
             if (CultureNavigation.NavigateToPreferredCulture(NavigationManager, Preferences.Language)) return;
+            platformStatusEnabled = true;
+            RefreshPlatformStatus();
         }
 
         if (focusCommandInput && commandRegistration is not null)
@@ -459,10 +462,17 @@ public partial class MainLayout
     private void OnContextChanged()
     {
         NavigationContext.SetSelectedScopeRef(ContextState.Current?.SelectedScopeRef);
-        if (StatusContent is null && ContextState.Current is not null && ContextState.Error is null)
-            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
+        RefreshPlatformStatus();
         _ = InvokeAsync(StateHasChanged);
     }
+
+    private void RefreshPlatformStatus()
+    {
+        if (platformStatusEnabled && StatusContent is null && ContextState.Current is not null &&
+            !ContextState.IsLoading && ContextState.Error is null)
+            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
+    }
+
     private void OnResourceNavigationChanged() => _ = InvokeAsync(StateHasChanged);
     private void OnPlatformStatusChanged() => _ = InvokeAsync(StateHasChanged);
 

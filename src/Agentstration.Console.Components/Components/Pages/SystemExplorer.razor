@@ -1,0 +1,229 @@
+@page "/system-explorer"
+@using Agentstration.SystemGraph.Contracts
+@using Agentstration.Systems.Contracts
+@using Agentstration.Web.SystemExplorer
+@implements IDisposable
+@inject ISystemExplorerClient Client
+@inject IConsoleContextProvider ContextProvider
+@inject IConsoleNavigationContext NavigationContext
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+
+<PageTitle>@T("Title") · Agentstration</PageTitle>
+<PageHeader Title="@T("Title")" Description="@T("Description")" TestId="system-explorer">
+    <Actions><button type="button" class="button-secondary" @onclick="RefreshAsync" disabled="@busy"><TablerIcon Name="refresh" />@T("Refresh")</button><button type="button" class="button-secondary" disabled="@(page is null)" @onclick="ExportAsync"><TablerIcon Name="download" />@T("WorkspaceExport")</button></Actions>
+</PageHeader>
+<nav class="explorer-actions" aria-label="@T("Perspective")">
+    <a class="button-secondary" aria-current="@(Perspective == "resources" ? "page" : null)" href="@PerspectiveUrl("resources")">@T("PerspectiveResources")</a>
+    <a class="button-secondary" aria-current="@(Perspective == "definition" ? "page" : null)" href="@PerspectiveUrl("definition")">@T("PerspectiveDefinition")</a>
+    <a class="button-secondary" aria-current="@(Perspective == "deployment" ? "page" : null)" href="@PerspectiveUrl("deployment")">@T("PerspectiveDeployment")</a>
+</nav>
+@if (Perspective != "resources")
+{
+    <section class="panel" aria-label="@T("Perspective")">
+        @if (catalog is null)
+        {
+            <FormField Label="@T("ChooseAgent")"><ClearableSelect TValue="string" Value="@string.Empty" aria-label="@T("ChooseAgent")" ValueChanged="value => ChooseAgent(new ChangeEventArgs { Value = value })"><option value="">@T("ChooseAgent")</option>
+                @foreach (var agent in received?.Nodes.Where(node => node.Identity.Kind == "Agent" && node.State == "definition") ?? [])
+                { <option value="@agent.Id">@(agent.DisplayName ?? agent.Identity.Name) · @agent.Identity.OwnerScope.Value</option> }
+            </ClearableSelect></FormField>
+        }
+        else { <h2>@(catalog.Agent.DisplayName ?? catalog.Agent.Identity.Name)</h2> }
+        @if (Perspective == "definition" && catalog is not null)
+        {
+            <div class="explorer-actions">
+                <FormField Label="@T("DefinitionVersion")" Required="true"><ClearableSelect AllowClear="false" TValue="string" aria-label="@T("DefinitionVersion")" Value="@(VersionQuery ?? catalog.Revisions.FirstOrDefault()?.Id ?? "draft")" ValueChanged="value => ChangeDefinition(new ChangeEventArgs { Value = value })">
+                    <option value="draft">@T("DefinitionDraft")</option>
+                    @foreach (var value in catalog.Revisions) { <option value="@value.Id">@Localizer["DefinitionRevision", value.Evidence?.Publication ?? ""]</option> }
+                </ClearableSelect></FormField>
+                <FormField Label="@T("DefinitionCompare")"><ClearableSelect TValue="string" aria-label="@T("DefinitionCompare")" Value="@(CompareQuery ?? "")" ValueChanged="value => ChangeComparison(new ChangeEventArgs { Value = value })"><option value="">@T("DefinitionSingle")</option>
+                    @foreach (var value in catalog.Revisions.Where(value => value.Id != graphRoot)) { <option value="@value.Id">@Localizer["DefinitionRevision", value.Evidence?.Publication ?? ""]</option> }
+                </ClearableSelect></FormField>
+            </div>
+            <p>@T("DefinitionDynamicNote")</p>
+        }
+        @if (Perspective == "deployment")
+        {
+            <div class="explorer-actions">
+                <FormField Label="@T("DeploymentAssignment")"><ClearableSelect TValue="string" aria-label="@T("DeploymentAssignment")" disabled="@(loading || assignments.Count == 0)" Value="@(assignment?.Uid.ToString("D") ?? "")" ValueChanged="value => ChangeDeployment(new ChangeEventArgs { Value = value })"><option value="">@T("ChooseDeployment")</option>
+                    @foreach (var value in assignments) { <option value="@value.Uid">@value.Name · @value.Namespace.Value · @value.ScopeRef.Value</option> }
+                </ClearableSelect></FormField>
+                <FormField Label="@T("DeploymentConfiguration")"><ClearableSelect TValue="string" aria-label="@T("DeploymentConfiguration")" disabled="@(loading || assignment?.Configurations.Count is not > 0)" Value="@(configuration?.Id.ToString("D") ?? "")" ValueChanged="value => ChangeConfiguration(new ChangeEventArgs { Value = value })"><option value="">@T("ChooseConfiguration")</option>
+                    @foreach (var value in assignment?.Configurations.Reverse() ?? [])
+                    { <option value="@value.Id">@value.Environment · @Localizer["DefinitionRevision", value.AgentVersion] · @value.RecordedAt.ToLocalTime().ToString("g")</option> }
+                </ClearableSelect></FormField>
+            </div>
+            <p>@T("DeploymentHistoryHelp")</p>
+            @if (configuration is not null)
+            {
+                <dl class="resource-details"><dt>@T("DeploymentEnvironment")</dt><dd>@configuration.Environment</dd><dt>@T("DeploymentTargetName")</dt><dd>@configuration.Target.Name <code>@configuration.Target.Id</code></dd>
+                    <dt>@T("DeploymentRevision")</dt><dd>@configuration.RevisionName · <code>@configuration.RevisionUid</code></dd><dt>@T("DeploymentSnapshotAt")</dt><dd>@configuration.RecordedAt.ToLocalTime().ToString("G")</dd></dl>
+                <div class="explorer-actions"><button type="button" class="button-secondary" @onclick="ShowDesiredDeployment">@T("DeploymentDesired")</button>
+                    <button type="button" class="button-secondary" disabled="@(loading || observing)" @onclick="ObserveDeploymentAsync">@T("DeploymentObservedRead")</button></div>
+                @if (diagramOptions?.Mode == "observed")
+                {
+                    <p role="status">@T("DeploymentObservedUnknown") @if (deploymentObservation is not null) { <time>@deploymentObservation.SampledAt.ToLocalTime().ToString("G")</time> }</p>
+                    @if (!HasPlacement) { <p role="status">@T("DeploymentObservedNone")</p> }
+                    else { <p>@T("DeploymentObservedPartial")</p> }
+                }
+            }
+            else if (!loading)
+            {
+                <p role="status">@T(assignments.Count == 0 ? "DeploymentNoAssignment" : "DeploymentNoConfiguration")</p>
+                @if (catalog?.Revisions.Count > 0)
+                {
+                    <p>@T("DeploymentRevisionHelp") <a class="text-button" href="@PerspectiveUrl("definition")">@T("DeploymentOpenDefinition")</a></p>
+                }
+            }
+            @if (catalog?.Revisions.Count > 0 && contextScope.Kind == ResourceScopeKind.Workspace && canWrite)
+            {
+                <form @onsubmit="() => SaveAssignmentAsync(true)" @onsubmit:preventDefault>
+                    <FormField Label="@T("DeploymentName")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentName" maxlength="63" required /></FormField>
+                    <FormField Label="@T("DeploymentRevision")" Required="true"><ClearableSelect AllowClear="false" TValue="string" aria-label="@T("DeploymentRevision")" @bind-Value="deploymentRevision">@foreach (var value in catalog.Revisions) { <option value="@value.Identity.ResourceUid.ToString("D")">@Localizer["DefinitionRevision", value.Evidence?.Publication ?? ""]</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("DeploymentEnvironment")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentEnvironment" maxlength="100" required /></FormField>
+                    <FormField Label="@T("DeploymentTargetId")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentTargetId" maxlength="200" required /></FormField>
+                    <FormField Label="@T("DeploymentTargetName")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="deploymentTargetName" maxlength="200" required /></FormField>
+                    <FormField Label="@T("DeploymentTargetKind")" Required="true"><ClearableSelect AllowClear="false" TValue="string" aria-label="@T("DeploymentTargetKind")" @bind-Value="deploymentTargetKind">@foreach (var kind in new[] { "worker-pool", "host", "cluster", "remote-endpoint" }) { <option value="@kind">@T("DeploymentTarget_" + kind)</option> }</ClearableSelect></FormField>
+                    <FormField Label="@T("DeploymentRuntime")" Required="true"><ClearableSelect AllowClear="false" TValue="string" aria-label="@T("DeploymentRuntime")" @bind-Value="deploymentRuntime">@foreach (var kind in new[] { "awp-worker", "agentstration-server", "remote-runtime" }) { <option value="@kind">@T("DeploymentRuntime_" + kind)</option> }</ClearableSelect></FormField>
+                    <button type="submit" class="button-primary" disabled="@(!CanAssign)">@T("DeploymentNew")</button>
+                    @if (assignment is not null) { <button type="button" class="button-secondary" disabled="@(!CanReassign)" @onclick="() => SaveAssignmentAsync(false)">@T("DeploymentReassign")</button> }
+                </form>
+                <p>@T("DeploymentAssignHint")</p>
+            }
+            else if (catalog is not null)
+            {
+                <p>@T(contextScope.Kind == ResourceScopeKind.Workspace ? "DeploymentWriteRequired" : "DeploymentReadOnlyContext")</p>
+                @if (contextScope.Kind != ResourceScopeKind.Workspace && deploymentWorkspaces.Count > 0)
+                {
+                    <nav aria-label="@T("DeploymentWorkspaces")" class="explorer-actions">
+                        @foreach (var workspace in deploymentWorkspaces)
+                        { <a class="button-secondary" href="@DeploymentWorkspaceUrl(workspace)">@workspace.TenantDisplayName · @workspace.DisplayName</a> }
+                    </nav>
+                }
+            }
+        }
+        @if (perspectiveError is not null) { <ErrorState Message="@perspectiveError" /> }
+    </section>
+}
+<form class="explorer-scope-form" @onsubmit="ApplyNamespace" @onsubmit:preventDefault>
+    <FormField Label="@T("Namespace")"><ClearableText UpdateOnInput="false" @bind-Value="namespaceInput" maxlength="63" disabled="@(!contextReady)" /></FormField>
+    <button class="button-secondary" type="submit" disabled="@(!contextReady)">@T("Apply")</button>
+</form>
+@if (loading && page is null) { <LoadingState Message="@T("Loading")" /> }
+@if (error is not null) { <ErrorState Message="@error" /> }
+@if (page is not null)
+{
+    @if (actionError is not null) { <ErrorState Message="@actionError" /> }
+    <div class="explorer-observation" role="status"><span class="explorer-status"><TablerIcon Name="info-circle" />@T("WorkspacePartial")</span><span>@Localizer["WorkspaceReceived", page.Nodes.Count, page.Relations.Count]</span>@if (loading) { <span class="explorer-loading">@T("WorkspaceReceiving")</span> }@if (truncated) { <span>@T("LimitReached")</span> }<time datetime="@(page.ObservedAt.ToString("O"))">@(page.ObservedAt.ToLocalTime().ToString("g"))</time></div>
+
+    @if (!maximized) { @Workspace }
+    <div class="explorer-modal-host"><ModalFrame IsOpen="maximized" TitleId="@workspaceTitleId" Class="explorer-fullscreen-dialog" OnClose="CloseMaximized" OnClosed="RestoreMaximizeFocusAsync">@Workspace</ModalFrame></div>
+    <details class="explorer-systems"><summary>@T("Systems")</summary>
+    <section class="panel" aria-label="@T("Systems")">
+        <h2>@T("Systems")</h2><p>@T("SystemsHelp")</p>
+        <FormField Label="@T("Owner")" Required="true"><ClearableSelect AllowClear="false" TValue="string" aria-label="@T("Owner")" Value="@ownerScope.Value" ValueChanged="value => ChangeOwner(new ChangeEventArgs { Value = value })">
+            @foreach (var scope in page.Scopes) { <option value="@scope.Scope.Value">@scope.Scope.Value</option> }
+        </ClearableSelect></FormField>
+        @if (canWrite && ownerScope == contextScope)
+        {
+            <form @onsubmit="CreateAsync" @onsubmit:preventDefault><FormField Label="@T("NewSystem")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="newLabel" maxlength="200" required /></FormField><button class="button-primary" type="submit" disabled="@MutationBlocked">@T("Create")</button></form>
+        }
+        <FormField Label="@T("System")"><ClearableSelect TValue="string" aria-label="@T("System")" Value="@(system?.Uid.ToString() ?? "")" ValueChanged="value => ChangeSystem(new ChangeEventArgs { Value = value })"><option value="">@T("ChooseSystem")</option>@foreach (var value in systems) { <option value="@value.Uid">@value.DisplayName</option> }</ClearableSelect></FormField>
+        @if (system is not null)
+        {
+            <p><code>@system.Namespace/@system.Name</code> · <code>@system.Uid</code></p>
+            @if (canWrite && ownerScope == contextScope)
+            {
+                <form @onsubmit="RenameAsync" @onsubmit:preventDefault><FormField Label="@T("Name")" Required="true"><ClearableText UpdateOnInput="false" @bind-Value="renameLabel" maxlength="200" required /></FormField><button class="button-secondary" type="submit" disabled="@MutationBlocked">@T("Rename")</button></form>
+                @if (selected is not null && selected.Id == SystemGraphIds.Definition(selected.Identity.ResourceUid) && selected.Identity.ResourceUid != system.Uid)
+                { <button class="button-secondary" type="button" disabled="@MutationBlocked" @onclick="AddMemberAsync">@T("AddSelected")</button> }
+            }
+            <ul>@foreach (var member in system.Members)
+            { <li @key="member.Uid"><a href="@ExplorerUrl(SystemGraphIds.Definition(member.Uid), member.Namespace)">@member.Kind · @member.Namespace/@member.Name</a> <code>@member.ScopeRef.Value</code>
+                @if (canWrite && ownerScope == contextScope) { <button type="button" class="text-button" disabled="@MutationBlocked" @onclick="() => RemoveMemberAsync(member.Uid)">@T("Remove")</button> }</li> }</ul>
+            @if (canDelete && ownerScope == contextScope)
+            {
+                @if (!confirmDelete) { <button type="button" class="button-secondary" @onclick="() => confirmDelete = true">@T("Delete")</button> }
+                else { <p>@T("DeleteHelp")</p><button type="button" class="button-danger" disabled="@MutationBlocked" @onclick="DeleteAsync">@T("ConfirmDelete")</button><button type="button" class="button-secondary" @onclick="() => confirmDelete = false">@T("Cancel")</button> }
+            }
+        }
+    </section>
+    </details>
+}
+
+@code {
+    private RenderFragment Workspace => @<section id="@(workspaceTitleId + "-surface")" class="explorer-workspace @(maximized ? "is-maximized" : null)" style="@paneSizes.Style" aria-labelledby="@workspaceTitleId" aria-busy="@loading.ToString().ToLowerInvariant()">
+        <h2 class="explorer-sr" id="@workspaceTitleId">@T("WorkspaceTitle")</h2>
+        <SystemExplorerWorkspaceBehavior @key="maximized" RootId="@(workspaceTitleId + "-surface")" Sizes="paneSizes" SizesChanged="value => paneSizes = value" />
+        <div class="explorer-commandbar">
+            <div class="explorer-scope-controls">
+                <button type="button" class="explorer-all" @onclick="ExploreAllAsync" disabled="@loading"><TablerIcon Name="world" />@T("AllResources")</button>
+                <div class="explorer-window-controls">
+                    @if (windowOffset > 0) { <button class="icon-button" type="button" title="@T("Previous")" aria-label="@T("Previous")" @onclick="PreviousAsync"><TablerIcon Name="chevron-left" /><span class="explorer-sr">@T("Previous")</span></button> }
+                    @if (HasNextWindow) { <button class="icon-button" type="button" title="@T("Next")" aria-label="@T("Next")" @onclick="NextAsync"><TablerIcon Name="chevron-right" /><span class="explorer-sr">@T("Next")</span></button> }
+                </div>
+            </div>
+            <div class="explorer-workspace-toolbar" role="toolbar" aria-label="@T("WorkspaceControls")">
+                <div class="explorer-pane-controls" role="group" aria-label="@T("WorkspacePanels")">
+                    <button type="button" class="explorer-library-toggle" disabled="@(!HasCanvas)" aria-label="@T(libraryOpen ? "WorkspaceHideLibrary" : "WorkspaceShowLibrary")" aria-expanded="@libraryOpen.ToString().ToLowerInvariant()" title="@T(libraryOpen ? "WorkspaceHideLibrary" : "WorkspaceShowLibrary")" @onclick="() => libraryOpen = !libraryOpen"><TablerIcon Name="@(inventoryBelow ? "layout-bottombar" : "layout-sidebar-right")" Class="@(inventoryBelow ? null : "explorer-left-icon")" /></button>
+                    <button type="button" aria-label="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" aria-expanded="@inspectorOpen.ToString().ToLowerInvariant()" title="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" disabled="@(selected is null && selectedLink is null)" @onclick="() => inspectorOpen = !inspectorOpen"><TablerIcon Name="layout-sidebar-right" /></button>
+                    <button @ref="maximizeButton" type="button" class="explorer-maximize" aria-label="@T(maximized ? "RelationsRestore" : "RelationsMaximize")" title="@T(maximized ? "RelationsRestore" : "RelationsMaximize")" @onclick="ToggleMaximized"><TablerIcon Name="@(maximized ? "arrows-minimize" : "arrows-maximize")" /></button>
+                </div>
+                <div class="explorer-display-controls" role="group" aria-label="@T("WorkspaceDisplay")">
+                    <button type="button" aria-pressed="@showDiagram.ToString().ToLowerInvariant()" @onclick="() => showDiagram = true"><TablerIcon Name="hierarchy" /><span>@T("RelationsGraph")</span></button>
+                    <button type="button" aria-pressed="@((!showDiagram).ToString().ToLowerInvariant())" @onclick="() => showDiagram = false"><TablerIcon Name="list" /><span>@T("WorkspaceList")</span></button>
+                </div>
+                <SystemGraphTechnicalFilter Value="showTechnicalResources" ValueChanged="ChangeTechnicalResources" HiddenCount="TechnicalHiddenCount" />
+                @if (Perspective != "deployment") { <button type="button" class="explorer-technical-toggle" aria-pressed="@technicalDiagram.ToString().ToLowerInvariant()" title="@T("SummaryTechnical")" aria-label="@T("SummaryTechnical")" @onclick="() => ChangeTechnical(new ChangeEventArgs { Value = !technicalDiagram })"><TablerIcon Name="code" /></button> }
+            </div>
+            <span class="explorer-window-count" role="status">@Localizer["WindowCount", visualPage?.Nodes.Count ?? 0, page!.Nodes.Count]</span>
+        </div>
+        @if (error is not null && maximized) { <ErrorState Message="@error" /> }
+        <div class="explorer-stage @(inspectorOpen && (selected is not null || selectedLink is not null) ? "has-selection" : null) @(HasCanvas && libraryOpen && !inventoryBelow ? "has-library" : null)">
+            @if (HasCanvas && !inventoryBelow)
+            {
+                <aside class="explorer-library" hidden="@(!libraryOpen)" aria-label="@T("WorkspaceLists")">
+                    @InventoryHeader()
+                    <div class="explorer-library-content">@Inventory(true)</div>
+                </aside>
+                @if (libraryOpen) { @ResizeHandle("library", "WorkspaceResizeLibrary", "vertical", paneSizes.Library, 200, 520) }
+            }
+            <div class="explorer-stage-main">
+                @if (HasCanvas)
+                {
+                    <div class="explorer-canvas">
+                        <SystemGraphDiagram @ref="diagram" @key="(revision, windowOffset, Perspective, technicalDiagram, maximized)" Page="visualPage!" FillContainer Options="EffectiveDiagramOptions" LoadingChanged="DiagramLoadingChanged" RelationshipLabels="RelationshipLabels" OverlayNotes="overlayNotes" Label="@T("DiagramLabel")" Selected="Select" LinkSelected="SelectLink" Failed="DiagramFailed" />
+                        <div class="explorer-viewport" role="group" aria-label="@T("RelationsViewport")"><button class="icon-button" type="button" title="@T("RelationsZoomIn")" aria-label="@T("RelationsZoomIn")" @onclick="() => diagram?.ZoomInAsync() ?? Task.CompletedTask">+</button><button class="icon-button" type="button" title="@T("RelationsZoomOut")" aria-label="@T("RelationsZoomOut")" @onclick="() => diagram?.ZoomOutAsync() ?? Task.CompletedTask">−</button><button class="icon-button" type="button" title="@T("RelationsFit")" aria-label="@T("RelationsFit")" @onclick="() => diagram?.FitAsync() ?? Task.CompletedTask"><TablerIcon Name="focus-2" /></button></div>
+                        <div class="explorer-legend"><span><i></i>@T("WorkspaceManaged")</span><span><TablerIcon Name="cloud" />@T("RelationsKind.ExternalService")</span></div>
+                    </div>
+                }
+                @if (diagramFailed) { <p role="status">@T("DiagramUnavailable")</p> }
+                @if (!HasCanvas) { <div class="explorer-list-main">@Inventory(false)</div> }
+            </div>
+            @if (inspectorOpen && (selected is not null || selectedLink is not null))
+            {
+                @ResizeHandle("inspector", "WorkspaceResizeInspector", "vertical", paneSizes.Inspector, 280, 640)
+                <SystemExplorerInspector Node="selected" Link="selectedLink" Context="contextScope" Observation="page!.Nodes" RepresentedNodes="SelectedRepresentedNodes" Name="NodeDisplayName" LinkTitle="LinkTitle" RelationKind="RelationKind" DetailsHref="@(selected is null ? null : DetailsUrl(selected))" OnRecenter="RecenterSelectedAsync" NodeSelected="Select" OnClose="CloseInspector">
+                    @if (selected is { ExternalService: null })
+                    {
+                        @if (selected.Identity.Kind is "Agent" or "AgentRevision") { <nav class="explorer-actions"><a class="button-secondary" href="@PerspectiveUrl("definition", selected.Id)">@T("PerspectiveDefinition")</a><a class="button-secondary" href="@PerspectiveUrl("deployment", selected.Id)">@T("PerspectiveDeployment")</a></nav> }
+                        <details class="explorer-operations"><summary><TablerIcon Name="activity" /><span>@T("WorkspaceOperations")</span></summary><div class="explorer-operations-content"><a class="button-secondary explorer-reconciliation" href="@ReconciliationUrl(selected.Id)"><TablerIcon Name="git-compare" />@T("ReconTitle")</a><SystemOperationsPanel @key="selected.Id" Root="@selected.Id" Context="contextScope" Namespace="selected.Identity.Namespace" Changed="OperationalChanged" /></div></details>
+                    }
+                </SystemExplorerInspector>
+            }
+        </div>
+        @if (HasCanvas && libraryOpen && inventoryBelow)
+        {
+            <section class="explorer-bottom-inventory" aria-label="@T("WorkspaceLists")">
+                @ResizeHandle("bottom", "WorkspaceResizeBottom", "horizontal", paneSizes.Bottom, 120, 600)
+                @InventoryHeader()
+                <div class="explorer-bottom-content">@Inventory(false)</div>
+            </section>
+        }
+        <p class="explorer-footnote">@T("WorkspaceSelectionHelp")</p>
+    </section>;
+    private RenderFragment InventoryHeader() => @<header class="explorer-inventory-header"><strong><TablerIcon Name="stack" />@T("WorkspaceLibraryTitle")</strong><div><button type="button" class="icon-button" data-inventory-dock aria-label="@T(inventoryBelow ? "WorkspaceDockLeft" : "WorkspaceDockBelow")" title="@T(inventoryBelow ? "WorkspaceDockLeft" : "WorkspaceDockBelow")" @onclick="ToggleInventoryDock"><TablerIcon Name="@(inventoryBelow ? "layout-sidebar-right" : "layout-bottombar")" Class="@(inventoryBelow ? "explorer-left-icon" : null)" /></button><button type="button" class="icon-button" aria-label="@T("WorkspaceHideLibrary")" title="@T("WorkspaceHideLibrary")" @onclick="() => libraryOpen = false"><TablerIcon Name="x" /></button></div></header>;
+    private RenderFragment ResizeHandle(string pane, string label, string orientation, int value, int minimum, int maximum) => @<div class="explorer-pane-resizer resize-@pane" data-resize-pane="@pane" role="separator" tabindex="0" aria-label="@T(label)" aria-orientation="@orientation" aria-valuemin="@minimum" aria-valuemax="@maximum" aria-valuenow="@value"><span></span></div>;
+    private RenderFragment Inventory(bool navigator) => @<SystemExplorerInventory Nodes="VisibleInventoryNodes" Links="InventoryLinks" Loading="loading" Navigator="navigator" Name="NodeDisplayName" NodeState="NodeState" RelationKind="RelationKind" LinkTitle="LinkTitle" SelectedNode="@selected?.Id" SelectedLink="@selectedLink?.Id" NodeSelected="Select" LinkSelected="SelectLink" ExploreRequested="ExploreNodeAsync" State="inventoryState" StateChanged="value => inventoryState = value" />;
+}

@@ -13,6 +13,12 @@
                 @if (CanApply) { <button type="button" class="button-secondary" disabled="@(Busy || HasDraft)" title="@(HasDraft ? T("SaveBeforeApply") : null)" @onclick="OnReconcile" data-testid="agent-summary-reconcile"><UiIcon Name="refresh" />@T("ReconcileDeployment")</button> }
         </ResourceQuickActions>
     }
+    @if (AfterQuickActions is not null)
+    {
+        <CascadingValue TValue="RenderFragment" Name="ResourceOverviewAfterQuickActions" Value="default">
+            @AfterQuickActions
+        </CascadingValue>
+    }
     @if (ShowModelResolution || ActiveRevision?.Definition.ToolSetAssignments.Count > 0)
     {
     <div class="resource-overview-additional">
@@ -57,6 +63,7 @@
     [Parameter] public bool CanReconcile { get; set; }
     [Parameter] public bool Busy { get; set; }
     [Parameter] public bool HasDraft { get; set; }
+    [CascadingParameter(Name = "ResourceOverviewAfterQuickActions")] public RenderFragment? AfterQuickActions { get; set; }
     [Parameter] public RenderFragment? QuickActions { get; set; }
     [Parameter] public bool ShowModelResolution { get; set; } = true;
     [Parameter] public bool ConfigurationInitiallyCollapsed { get; set; } = true;

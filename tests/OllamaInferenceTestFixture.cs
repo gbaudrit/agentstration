@@ -48,7 +48,12 @@ internal sealed class OllamaFactory(string timeout, TimeSpan delay = default, bo
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) disposed.Cancel();
+            if (disposing)
+            {
+                disposed.Cancel();
+                // Disposal may stop the native body before its first delayed read starts.
+                cancelled.TrySetResult();
+            }
             base.Dispose(disposing);
         }
 

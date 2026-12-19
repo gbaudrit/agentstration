@@ -221,8 +221,12 @@ public sealed class RuntimeAssignmentAvailabilitySignal
             if (version != observedVersion) return;
             wait = signal.Task;
         }
-        try { await wait.WaitAsync(timeout, cancellationToken); }
-        catch (TimeoutException) { }
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var elapsed = Task.Delay(timeout, timer.Token);
+        if (await Task.WhenAny(wait, elapsed) == elapsed)
+            await elapsed;
+        else
+            await timer.CancelAsync();
     }
 
     private static TaskCompletionSource NewSignal() =>

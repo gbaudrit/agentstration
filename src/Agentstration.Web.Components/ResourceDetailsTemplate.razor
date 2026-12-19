@@ -43,9 +43,15 @@
                     {
                         <div class="resource-overview" hidden="@(SectionState.CurrentPath != "overview")" data-testid="@SectionTestId("overview")">
                             @if (OverviewMetrics is not null) { <div class="resource-overview-metrics">@OverviewMetrics</div> }
-                            @if (OverviewSummary is not null) { @OverviewSummary(SavedIdentity) }
+                            @if (OverviewSummary is not null)
+                            {
+                                <CascadingValue Name="ResourceOverviewAfterQuickActions" Value="@(SectionState.CurrentPath == "overview" ? OverviewSupplement : null)">
+                                    @OverviewSummary(SavedIdentity)
+                                </CascadingValue>
+                            }
                             else
                             {
+                                @if (SectionState.CurrentPath == "overview") { @OverviewSupplement }
                                 @OverviewContent
                                 @SavedIdentity
                                 <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary" TestId="@SectionTestId("configuration-summary")" Collapsible InitiallyCollapsed>@OverviewConfiguration</FormSection>
@@ -149,6 +155,7 @@
     [Parameter] public RenderFragment? OverviewConfiguration { get; set; }
     [Parameter] public RenderFragment<RenderFragment>? OverviewSummary { get; set; }
     [Parameter] public RenderFragment? OverviewContent { get; set; }
+    [Parameter] public RenderFragment? OverviewSupplement { get; set; }
     [Parameter] public RenderFragment<string>? DefinitionContent { get; set; }
     [Parameter] public IReadOnlyList<ResourceNavigationItem> DefinitionSections { get; set; } = [];
     [Parameter] public IReadOnlyList<ResourceNavigationItem> AdditionalSections { get; set; } = [];
@@ -231,7 +238,7 @@
                 throw new ArgumentException("Section presentation must name a declared navigable destination.", nameof(SectionPresentations));
             if (!string.IsNullOrWhiteSpace(ResourceIdentity)) SectionState.Reset(ResourceIdentity);
         }
-        else if (DefinitionContent is not null || OverviewSummary is not null || OverviewConfiguration is not null || YamlContent is not null || SectionPresentations.Count > 0)
+        else if (DefinitionContent is not null || OverviewSummary is not null || OverviewConfiguration is not null || OverviewSupplement is not null || YamlContent is not null || SectionPresentations.Count > 0)
             throw new ArgumentException("Use either standard resource regions or legacy content, not both.");
         if (NavigationSections.Count > 0 && string.IsNullOrWhiteSpace(ResourceIdentity))
             throw new ArgumentException("Resource navigation requires an exact resource/context identity.", nameof(ResourceIdentity));
