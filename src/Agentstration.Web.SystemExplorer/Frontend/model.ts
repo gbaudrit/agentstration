@@ -13,8 +13,10 @@ const overviewColors: Readonly<Record<string, ThemeColor>> = {
   KnowledgeVersion: 'secondary',
   DataSource: 'green',
   Store: 'blue',
+  StoreProfileVersion: 'blue',
   Storage: 'slate'
 };
+const overviewCardStyle = { size: 'sm', padding: 'sm', iconPosition: 'left', iconSize: 'sm' } as const;
 // User names never enter LikeC4 expressions; the identity mapping is collision-free.
 export function rendererId(id:string):string { return 'n'+Array.from(new TextEncoder().encode(id),n=>n.toString(16).padStart(2,'0')).join(''); }
 function graphText(value: string, limit: number): string {
@@ -36,7 +38,7 @@ export function buildModel(page:GraphPage, labels:Record<string,string> = {}, ov
     const title = graphText(node.displayName ?? node.identity.name, 200);
     const description = [
       labels['kind:' + kind] ?? (node.externalService ? 'External service' : kind),
-      node.externalService && graphText(node.externalService.origin, 300),
+      node.externalService && !overview && graphText(node.externalService.origin, 300),
       Object.hasOwn(overlayNotes, node.id) && typeof overlayNotes[node.id] === 'string'
         && graphText(overlayNotes[node.id], 300)
     ].filter(Boolean).join('\n');
@@ -47,16 +49,17 @@ export function buildModel(page:GraphPage, labels:Record<string,string> = {}, ov
         icon: resourceIcon(kind),
         shape: 'browser',
         color: 'gray',
-        style: { border: 'dashed', iconPosition: 'top', iconSize: 'sm' }
+        style: overview ? { ...overviewCardStyle, border: 'dashed' } : { border: 'dashed', iconPosition: 'top', iconSize: 'sm' }
       };
     } else if (resourceView) {
       const overviewColor = Object.hasOwn(overviewColors, kind) ? overviewColors[kind] : 'slate';
       const color = overview ? overviewColor : 'blue';
+      const remote = overview && kind === 'ConnectedService';
       appearance = {
         icon: resourceIcon(kind),
-        shape: 'rectangle',
+        shape: remote ? 'browser' : 'rectangle',
         color: node.id === options?.root ? 'sky' : color,
-        style: overview ? { size: 'sm', padding: 'sm', iconPosition: 'left', iconSize: 'sm' }
+        style: overview ? { ...overviewCardStyle, ...(remote && { border: 'dashed' }) }
           : { iconPosition: 'top', iconSize: 'sm' }
       };
     }

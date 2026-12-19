@@ -37,6 +37,8 @@ public sealed partial class ResourceRelationsTests
         Assert.AreEqual("Exploite via 1 outil", diagram.RelationshipLabels[link.Kind]);
         Assert.AreEqual("/agents/nantes#relations", page.Find("a").GetAttribute("href"));
         Assert.IsEmpty(page.FindAll(".graph-path-endpoint"));
+        Assert.AreEqual("false", page.Find(".map-links-toggle").GetAttribute("aria-expanded"));
+        Assert.IsTrue(page.Find(".relationship-map-list").HasAttribute("hidden"));
         Assert.IsTrue(client.Calls.Single().Query.IncludeRootPublications);
         await page.InvokeAsync(() => page.Find("button[aria-label='Agrandir']").ClickAsync());
         var viewport = context.JSInterop.Invocations.Last(call => call.Identifier == "viewport");
@@ -46,6 +48,8 @@ public sealed partial class ResourceRelationsTests
         Assert.HasCount(2, page.FindAll(".graph-path-endpoint"));
         Assert.Contains("nantes_alertes_query", page.Find(".graph-path-endpoint code").TextContent);
         Assert.Contains("alertes", page.FindAll(".graph-path-endpoint")[1].TextContent);
+        await page.Find(".map-links-toggle").ClickAsync();
+        Assert.IsFalse(page.Find(".relationship-map-list").HasAttribute("hidden"));
         await page.Find(".relationship-map-list button").ClickAsync();
         Assert.IsEmpty(page.FindAll(".graph-path-endpoint"));
         await page.Find(".relationship-map-list button").ClickAsync();
@@ -90,6 +94,7 @@ public sealed partial class ResourceRelationsTests
                 Assert.AreEqual("true", page.Find(".relationship-map").GetAttribute("aria-busy"));
                 Assert.Contains("Finding more relationships", page.Find(".relationship-map-status").TextContent);
             });
+            await page.Find(".map-links-toggle").ClickAsync();
             await page.Find(".relationship-map-list button").ClickAsync();
             Assert.HasCount(1, page.FindAll(".relationship-map-detail"));
         }

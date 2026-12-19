@@ -50,6 +50,11 @@
 .overview-node[data-likec4-color="indigo"] { --overview-accent: var(--overview-flow); }
 .overview-node[data-likec4-color="secondary"] { --overview-accent: var(--overview-knowledge); }
 .overview-node[data-likec4-color="blue"] { --overview-accent: var(--overview-store); }
+.overview-node[data-likec4-shape="browser"] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--overview-muted) 50%, var(--overview-border));
+  background: var(--overview-surface);
+}
 .overview-node[data-likec4-hovered="true"], .react-flow__node.selected .overview-node { border-color: var(--overview-accent); }
 
 .overview-node-icon {

@@ -96,7 +96,14 @@
                         <div class="map-detail-content">
                             <h4>@Name(node)</h4>
                             <ConsoleGraphResourcePreview Node="node" Context="Context" RepresentedNodes="current.RepresentedNodes[node.Id]">
-                                <p>@Kind(node.DisplayKind) @node.Evidence?.Publication</p>
+                                @if (node.ExternalService is { } external)
+                                {
+                                    <p>@external.Origin</p>
+                                }
+                                else
+                                {
+                                    <p>@Kind(node.DisplayKind) @node.Evidence?.Publication</p>
+                                }
                             </ConsoleGraphResourcePreview>
                         </div>
                     </aside>
@@ -147,7 +154,7 @@
     private SystemGraphNode? selectedNode;
     private ElementReference linkDetail, fullscreenButton, linksButton;
     private SystemGraphDiagram? diagram;
-    private bool maximized, linksOpen = true, diagramLoading;
+    private bool maximized, linksOpen, diagramLoading;
     private bool loading = true, failed, truncated, reload, diagramFailed, disposed, focusDetail;
 
     protected override void OnParametersSet()
@@ -157,7 +164,7 @@
         parameters = next;
         cancellation?.Cancel();
         maximized = false;
-        linksOpen = true;
+        linksOpen = false;
         Reset();
         reload = true;
     }
@@ -313,6 +320,7 @@
     private string Type(string id) => observedNodes.TryGetValue(id, out var node) ? Kind(node.DisplayKind) : string.Empty;
     private string Kind(string kind)
     {
+        if (kind == "StoreProfileVersion") return T("OverviewMap.PrivateMemory");
         var value = Localizer["RelationsKind." + (kind == "KnowledgeVersion" ? "Knowledge" : kind)];
         return value.ResourceNotFound ? kind : value.Value;
     }

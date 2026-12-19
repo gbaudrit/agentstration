@@ -13,12 +13,15 @@ public static class ResourceRelationshipMaps
     private const int CallerLimit = 6;
     public static IReadOnlyList<string> ContributorFamilies { get; } = Array.AsReadOnly(new[]
     {
-        "agent-information", "agents", "data-sources-and-queries", "flows", "knowledge", "storage", "stores", "tools"
+        "agent-information", "agents", "connected-services", "data-sources-and-queries", "flows", "knowledge", "storage", "stores", "tools"
     });
     private static readonly HashSet<string> CardKinds = new(StringComparer.Ordinal)
-    { "Flow", "Agent", "AgentRevision", "Knowledge", "KnowledgeVersion", "DataSource", "Store", "Storage" };
+    {
+        "Flow", "Agent", "AgentRevision", "Knowledge", "KnowledgeVersion", "DataSource", "Store", "StoreProfileVersion",
+        "Storage", "ConnectedService", "ExternalService", "ExtensionRegistration"
+    };
     private static readonly HashSet<string> IntermediateKinds = new(StringComparer.Ordinal)
-    { "KnowledgeBinding", "KnowledgeBoundUnit" };
+    { "KnowledgeBinding", "KnowledgeBoundUnit", "ConnectedServiceOperation", "StorageType" };
 
     public static ResourceRelationshipMap Create(SystemGraphPage observation, string root)
     {
@@ -30,6 +33,11 @@ public static class ResourceRelationshipMaps
             restrictAgentAccess: false, mergeKnowledgeUnits: false, preferDefinitions: true);
         var nodes = summary.Graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         if (!nodes.TryGetValue(root, out var focus)) return new(window with { Nodes = [], Relations = [] }, [], summary.RepresentedNodes, false);
+        var observed = window.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+
+        bool SameGeneration(string first, string second) => first == second ||
+            observed.TryGetValue(first, out var left) && observed.TryGetValue(second, out var right) &&
+            left.Identity == right.Identity && left.Evidence?.Generation is { } generation && generation == right.Evidence?.Generation;
 
         var rootLinks = summary.Links.Where(link => link.Source.Id == root).SelectMany(link => link.Paths).SelectMany(path => path.Steps).ToArray();
         var revisions = rootLinks.Where(edge => edge.Kind == "publication" && nodes.GetValueOrDefault(edge.Target)?.DisplayKind == "AgentRevision")
@@ -72,7 +80,11 @@ public static class ResourceRelationshipMaps
                 }
                 if (path.Steps.Length >= 4) continue;
                 foreach (var next in outgoing[path.Node.Id].Where(item => item.To.Id != card.Id))
+                {
+                    if (path.Node.DisplayKind == "ConnectedServiceOperation" &&
+                        !SameGeneration(path.Steps[^1].Target, next.Path.Steps[0].Source)) continue;
                     pending.Enqueue((next.To, path.Via, [.. path.Steps, .. next.Path.Steps], next.Caption));
+                }
             }
         }
 
@@ -85,7 +97,8 @@ public static class ResourceRelationshipMaps
         bool limited = false;
         // Incoming callers are shown alongside the outgoing neighborhood. They cannot introduce
         // unrelated dependencies of their own into this resource's overview.
-        var forward = grouped.ToLookup(item => item.Evidence.Source.Id, item => item.Evidence.Target.Id, StringComparer.Ordinal);
+        var forward = grouped.Where(item => item.Evidence.Target.DisplayKind != "ExternalService")
+            .ToLookup(item => item.Evidence.Source.Id, item => item.Evidence.Target.Id, StringComparer.Ordinal);
         var incoming = grouped.Where(item => item.Evidence.Target.Id == root).Select(item => item.Evidence.Source.Id)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(CallerLimit + 1).ToArray();
         limited = incoming.Length > CallerLimit;
@@ -97,7 +110,20 @@ public static class ResourceRelationshipMaps
             foreach (var next in forward[current].Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
                 if (Add(next) && expanded.Add(next)) queue.Enqueue(next);
 
-        var links = grouped.Where(item => ids.Contains(item.Evidence.Source.Id) && ids.Contains(item.Evidence.Target.Id)).ToArray();
+        var links = grouped.Where(item => item.Evidence.Target.DisplayKind != "ExternalService" &&
+            ids.Contains(item.Evidence.Source.Id) && ids.Contains(item.Evidence.Target.Id)).ToList();
+        var servicePins = links.Where(item => item.Evidence.Target.DisplayKind == "ConnectedService" && expanded.Contains(item.Evidence.Source.Id))
+            .ToLookup(item => item.Evidence.Target.Id, item => item.Evidence.Paths, StringComparer.Ordinal);
+        foreach (var endpoint in grouped.Where(item => item.Evidence.Target.DisplayKind == "ExternalService" && expanded.Contains(item.Evidence.Source.Id)))
+        {
+            // The currently declared origin only completes a path that reaches this service generation.
+            var service = endpoint.Evidence.Source;
+            var declaringNode = endpoint.Evidence.Paths[0].Steps[0].Source;
+            if ((service.Id == root && SameGeneration(root, declaringNode) ||
+                 servicePins[service.Id].SelectMany(paths => paths).Any(path => SameGeneration(path.Steps[^1].Target, declaringNode))) &&
+                Add(endpoint.Evidence.Target.Id))
+                links.Add(endpoint);
+        }
         var graph = window with
         {
             Nodes = ids.Select(id => nodes[id]).ToArray(),
@@ -120,12 +146,20 @@ public static class ResourceRelationshipMaps
             ("Flow", "Agent" or "AgentRevision" or "Flow", "exact-dependency") when source.State == "publication" => "Calls",
             ("Flow", "Flow", "publication") => "Publishes",
             ("Agent" or "AgentRevision", "KnowledgeVersion", SystemGraphRelationKinds.AgentKnowledgeExploitation or "agent-knowledge-version") => "Knowledge",
+            ("Agent" or "AgentRevision", "Store", "agent-private-store") => "PrivateMemory",
+            ("Agent" or "AgentRevision", "StoreProfileVersion", "agent-private-store-profile") => "PrivateMemory",
             ("Knowledge", "KnowledgeVersion", "knowledge-publication") => "Publishes",
             ("KnowledgeVersion", "KnowledgeBinding", "knowledge-local-binding") => "UsesData",
             ("KnowledgeBinding", "KnowledgeBoundUnit", "knowledge-unit") => "UsesData",
             ("KnowledgeBoundUnit", "DataSource" or "Store", "exact-dependency") => "UsesData",
             ("DataSource", "Store", "store-producer-output") => "Feeds",
-            ("Store" or "DataSource", "Storage", "exact-dependency") => "UsesStorage",
+            ("Store" or "StoreProfileVersion" or "DataSource", "Storage", "exact-dependency") => "UsesStorage",
+            ("DataSource", "ConnectedServiceOperation", "exact-dependency") when relation.SourceField == "definition.dataset.acquisition.operation" => "AcquiresFrom",
+            ("ConnectedServiceOperation", "ConnectedService", "exact-dependency") when relation.SourceField == "definition.service" => "AcquiresFrom",
+            ("Storage", "ConnectedService", "exact-dependency") when relation.SourceField == "definition.connectedService" => "UsesService",
+            ("ConnectedService", "ExternalService", "declared-external-service") => "DeclaredEndpoint",
+            ("Storage", "StorageType", "exact-dependency") when relation.SourceField == "definition.type" => "Provider",
+            ("StorageType", "ExtensionRegistration", "exact-dependency") when relation.SourceField == "versions.contribution.provider" => "Provider",
             _ => null
         };
 }

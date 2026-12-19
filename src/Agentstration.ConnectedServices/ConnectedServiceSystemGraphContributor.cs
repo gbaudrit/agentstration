@@ -41,7 +41,7 @@ public sealed class ConnectedServiceSystemGraphContributor(IResourceStore resour
         await foreach (var stored in ResourceSystemGraph.ReadAsync<ConnectedServiceResource>(resources, scope, ConnectedServiceResourceKinds.ConnectedService, ct))
         {
             var value = stored.Value;
-            var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(value), identities);
+            var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(value) with { DisplayName = value.Definition.DisplayName }, identities);
             await builder.PinAsync(value.Definition.Type.TypeUid, "definition.type", ct, version: value.Definition.Type.Version);
             foreach (var binding in value.Definition.Bindings)
             {

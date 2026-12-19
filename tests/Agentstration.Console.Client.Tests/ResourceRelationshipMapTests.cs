@@ -58,6 +58,80 @@ public sealed class ResourceRelationshipMapTests
         Assert.AreEqual(2, map.Graph.Relations.Count(edge => edge.Target == storage.Id));
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void OverviewFollowsPrivateMemoryAndUsesOnlyMatchingServiceGenerations(bool current)
+    {
+        var agent = Node("Agent", "Nantes");
+        var profile = Node("StoreProfileVersion", "hindsight-memory", version: "1.0.0");
+        var storage = Node("Storage", "Hindsight");
+        var storageType = Node("StorageType", "Hindsight memory", version: "1.0.0");
+        var extension = Node("ExtensionRegistration", "Hindsight extension");
+        var service = Node("ConnectedService", "Hindsight API") with { Evidence = new(3) };
+        var pinned = Pin(service, current ? 3 : 2);
+        var endpoint = service with
+        {
+            Id = "external-service:hindsight:endpoint",
+            State = "declared-external-service",
+            ExternalService = new("https://hindsight.invalid", "endpoint")
+        };
+        var otherStore = Node("Store", "Unrelated");
+        var observation = new SystemGraphPage(
+            [agent, profile, storage, storageType, extension, service, pinned, endpoint, otherStore],
+            [
+                new(agent.Id, profile.Id, "agent-private-store-profile") { Label = "memoire" },
+                new(profile.Id, storage.Id, "exact-dependency", "snapshot.storage"),
+                new(storage.Id, storageType.Id, "exact-dependency", "definition.type"),
+                new(storageType.Id, extension.Id, "exact-dependency", "versions.contribution.provider"),
+                new(storage.Id, pinned.Id, "exact-dependency", "definition.connectedService"),
+                new(service.Id, endpoint.Id, "declared-external-service")
+            ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+
+        var map = ResourceRelationshipMaps.Create(observation, agent.Id);
+        var expected = new List<string> { agent.Id, profile.Id, storage.Id, extension.Id, service.Id };
+        if (current) expected.Add(endpoint.Id);
+        CollectionAssert.AreEquivalent(expected, map.Graph.Nodes.Select(node => node.Id).ToArray());
+        Assert.AreEqual("memoire", map.Links.Single(link => link.Caption == "PrivateMemory").Evidence.Paths.Single().Steps.Single().Label);
+        var provider = map.Links.Single(link => link.Caption == "Provider").Evidence;
+        Assert.AreEqual(extension.Id, provider.Target.Id);
+        Assert.AreEqual(2, provider.Paths.Single().Steps.Count);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void DataSourceOverviewFollowsItsPinnedOperationWithoutDisplayingAnOperationCard(bool current)
+    {
+        var dataSource = Node("DataSource", "Alertes Nantes");
+        var operation = Node("ConnectedServiceOperation", "Query dataset") with { Evidence = new(2) };
+        var pinned = Pin(operation, current ? 2 : 1);
+        var service = Node("ConnectedService", "Nantes API");
+        var observation = new SystemGraphPage([dataSource, operation, pinned, service],
+            [
+                new(dataSource.Id, pinned.Id, "exact-dependency", "definition.dataset.acquisition.operation"),
+                new(operation.Id, service.Id, "exact-dependency", "definition.service")
+            ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+
+        var map = ResourceRelationshipMaps.Create(observation, dataSource.Id);
+        Assert.AreEqual(current ? 2 : 1, map.Graph.Nodes.Count);
+        Assert.IsFalse(map.Graph.Nodes.Any(node => node.DisplayKind == "ConnectedServiceOperation"));
+        if (current)
+        {
+            var link = map.Links.Single(value => value.Caption == "AcquiresFrom").Evidence;
+            Assert.AreEqual(service.Id, link.Target.Id);
+            Assert.AreEqual(2, link.Paths.Single().Steps.Count);
+        }
+        else Assert.IsEmpty(map.Links);
+    }
+
+    private static SystemGraphNode Pin(SystemGraphNode definition, long generation) => definition with
+    {
+        Id = SystemGraphIds.Generation(definition.Identity.ResourceUid, generation),
+        State = "recorded-generation",
+        Evidence = new(generation)
+    };
+
     private static SystemGraphNode Node(string kind, string name, string? version = null, string? part = null)
     {
         var uid = Guid.NewGuid();

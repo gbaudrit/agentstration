@@ -65,8 +65,9 @@ export function scoreOverviewRoutes(json: string): RouteScore {
 
 export class OverviewGraphvizAdapter extends GraphvizWasmAdapter {
   override async layoutJson(source: DotSource) {
-    // Change the graph attribute written by LikeC4. Resource titles are in separate node labels.
-    const orthogonal = source.replace(/^(\s*splines\s*=\s*)spline\b/m, '$1ortho') as DotSource;
+    // Keep LikeC4's card dimensions even when Graphviz measures a longer label.
+    const orthogonal = source.replace(/^(\s*splines\s*=\s*)spline\b/m, '$1ortho')
+      .replace(/^(\s*node\s*\[)/m, '$1fixedsize=true, ') as DotSource;
     let best = await super.layoutJson(orthogonal);
     let score = scoreOverviewRoutes(best);
     for (const order of ['in', 'out']) {

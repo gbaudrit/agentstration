@@ -418,6 +418,11 @@
   <data name="OverviewMap.UsesData" xml:space="preserve"><value>S’appuie sur</value></data>
   <data name="OverviewMap.Feeds" xml:space="preserve"><value>Alimente</value></data>
   <data name="OverviewMap.UsesStorage" xml:space="preserve"><value>S’appuie sur</value></data>
+  <data name="OverviewMap.PrivateMemory" xml:space="preserve"><value>Mémoire privée</value></data>
+  <data name="OverviewMap.AcquiresFrom" xml:space="preserve"><value>Collecte auprès de</value></data>
+  <data name="OverviewMap.UsesService" xml:space="preserve"><value>Utilise le service</value></data>
+  <data name="OverviewMap.DeclaredEndpoint" xml:space="preserve"><value>Adresse distante déclarée</value></data>
+  <data name="OverviewMap.Provider" xml:space="preserve"><value>Fourni par</value></data>
   <data name="OverviewMap.OneTool" xml:space="preserve"><value>Exploite via 1 outil</value></data>
   <data name="OverviewMap.Tools" xml:space="preserve"><value>Exploite via {0} outils</value></data>
   <data name="OverviewMap.GrantsAccess" xml:space="preserve"><value>Donne accès à</value></data>

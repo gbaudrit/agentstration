@@ -74,6 +74,29 @@ test('external declarations use distinct native browser shapes and dashed border
 });
 
 
+test('overview fits short names, long names and remote services in cards of equal width', async () => {
+  const service = { ...node('service'), identity: { kind: 'ConnectedService', name: 'API' } };
+  const input: GraphPage = {
+    nodes: [
+      node('agent', 'Nantes – Assistant de veille et de mémoire privée'.repeat(4)),
+      service,
+      { ...service, id: 'endpoint', externalService: { origin: 'https://public.invalid', inputId: 'url' } }
+    ],
+    relations: [{ source: 'agent', target: 'service', kind: 'summary:1' }, { source: 'service', target: 'endpoint', kind: 'summary:2' }]
+  };
+  const { model } = buildModel(input, {}, {}, { mode: 'overview', root: 'agent' });
+  const graphviz = new OverviewGraphvizAdapter();
+  try {
+    const view = (await layoutLikeC4Model(model, { graphviz })).view('topology').$view;
+    assert.equal(new Set(view.nodes.map(item => item.width)).size, 1);
+    const remote = view.nodes.filter(item => item.id !== rendererId('agent'));
+    assert.equal(remote.length, 2);
+    assert.ok(remote.every(item => item.shape === 'browser' && item.style.border === 'dashed'));
+  } finally {
+    graphviz.dispose();
+  }
+});
+
 test('overview routes solid right-angle connectors and retains their selection IDs', async () => {
   const edges = [
     ['agent', 'knowledge'], ['knowledge', 'source-a'], ['knowledge', 'source-b'],
