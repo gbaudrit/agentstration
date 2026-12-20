@@ -197,11 +197,7 @@
         var buffer = new SystemGraphStreamBuffer();
         try
         {
-            var query = new SystemGraphStreamQuery(Namespace, Root, MaximumDepth: 8)
-            {
-                IncludeRootPublications = true,
-                ContributorFamilies = ResourceRelationshipMaps.ContributorFamilies
-            };
+            var query = ResourceRelationshipMaps.CreateQuery(Namespace, Root);
             await foreach (var frame in Client.StreamAsync(Context, query, ct))
             {
                 if (disposed || ct.IsCancellationRequested) return;
@@ -252,7 +248,13 @@
         var nextLabels = next.Links.ToDictionary(link => link.Evidence.Id, Caption, StringComparer.Ordinal);
         foreach (var kind in nodes.Select(node => node.DisplayKind).Distinct(StringComparer.Ordinal)) nextLabels["kind:" + kind] = Kind(kind);
         foreach (var (id, providers) in next.ExtensionProviders)
-            nextLabels["provider:" + id] = Localizer["OverviewMap.Provider", string.Join(", ", providers)];
+            nextLabels["provider:" + id] = string.Join(" · ", providers.GroupBy(provider => provider.Target).Select(group =>
+                Localizer[group.Key switch
+                {
+                    ExtensionProviderTarget.Type => "OverviewMap.TypeProvider",
+                    ExtensionProviderTarget.Implementation => "OverviewMap.ImplementationProvider",
+                    _ => "OverviewMap.Provider"
+                }, string.Join(", ", group.Select(provider => provider.Name))].Value));
         var graph = map is { } previous && nodes.SequenceEqual(previous.Graph.Nodes) &&
             next.Graph.Relations.SequenceEqual(previous.Graph.Relations) && nextLabels.Count == labels.Count &&
             nextLabels.All(pair => labels.GetValueOrDefault(pair.Key) == pair.Value)

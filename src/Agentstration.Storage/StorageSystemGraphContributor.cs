@@ -31,7 +31,7 @@ public sealed class StorageSystemGraphContributor(IResourceStore resources, IRes
         {
             var value = stored.Value;
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(value), identities);
-            await builder.PinAsync(value.Definition.Type.TypeUid, "definition.type", ct, version: value.Definition.Type.Version, role: SystemGraphRelationRoles.Implementation);
+            await builder.PinAsync(value.Definition.Type.TypeUid, "definition.type", ct, version: value.Definition.Type.Version, role: SystemGraphRelationRoles.ImplementationType);
             if (value.Definition.ConnectedService is { } service) await builder.PinAsync(service.ServiceUid, "definition.connectedService", ct, service.Generation);
             if (value.Definition.ConnectedServiceType is { } type) await builder.PinAsync(type.TypeUid, "definition.connectedServiceType", ct, version: type.Version);
             yield return builder.Build();

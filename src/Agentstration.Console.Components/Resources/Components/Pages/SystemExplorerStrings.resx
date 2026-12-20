@@ -423,6 +423,8 @@
   <data name="OverviewMap.UsesService" xml:space="preserve"><value>Uses service</value></data>
   <data name="OverviewMap.DeclaredEndpoint" xml:space="preserve"><value>Declared endpoint</value></data>
   <data name="OverviewMap.Provider" xml:space="preserve"><value>Provided by {0}</value></data>
+  <data name="OverviewMap.TypeProvider" xml:space="preserve"><value>Type provided by {0}</value></data>
+  <data name="OverviewMap.ImplementationProvider" xml:space="preserve"><value>Implementation provided by {0}</value></data>
   <data name="OverviewMap.OneTool" xml:space="preserve"><value>Uses through 1 tool</value></data>
   <data name="OverviewMap.Tools" xml:space="preserve"><value>Uses through {0} tools</value></data>
   <data name="OverviewMap.GrantsAccess" xml:space="preserve"><value>Gives access to</value></data>

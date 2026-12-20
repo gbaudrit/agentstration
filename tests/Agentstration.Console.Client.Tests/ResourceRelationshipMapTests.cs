@@ -83,7 +83,7 @@ public sealed class ResourceRelationshipMapTests
             [
                 new(agent.Id, profile.Id, "agent-private-store-profile") { Label = "memoire" },
                 new(profile.Id, storage.Id, "exact-dependency", "snapshot.storage"),
-                new(storage.Id, storageType.Id, "exact-dependency", "definition.type") { Role = SystemGraphRelationRoles.Implementation },
+                new(storage.Id, storageType.Id, "exact-dependency", "definition.type") { Role = SystemGraphRelationRoles.ImplementationType },
                 new(storageType.Id, extensionPin.Id, "exact-dependency", "versions.contribution.provider") { Role = SystemGraphRelationRoles.ExtensionProvider },
                 new(storage.Id, pinned.Id, "exact-dependency", "definition.connectedService"),
                 new(service.Id, endpoint.Id, "declared-external-service")
@@ -94,7 +94,7 @@ public sealed class ResourceRelationshipMapTests
         if (current) expected.Add(endpoint.Id);
         CollectionAssert.AreEquivalent(expected, map.Graph.Nodes.Select(node => node.Id).ToArray());
         Assert.AreEqual("memoire", map.Links.Single(link => link.Caption == "PrivateMemory").Evidence.Paths.Single().Steps.Single().Label);
-        CollectionAssert.AreEqual(new[] { "Hindsight" }, map.ExtensionProviders[storage.Id].ToArray());
+        Assert.AreEqual(new ResourceExtensionProvider("Hindsight", ExtensionProviderTarget.Type), map.ExtensionProviders[storage.Id].Single());
         Assert.HasCount(1, map.ExtensionProviders);
     }
 
@@ -120,13 +120,17 @@ public sealed class ResourceRelationshipMapTests
         Assert.IsTrue(historical.HasContent);
         Assert.AreEqual(flow.Id, historical.Graph.Nodes.Single().Id);
         Assert.IsEmpty(historical.Links);
-        CollectionAssert.AreEqual(new[] { "Formatting" }, historical.ExtensionProviders[flow.Id].ToArray());
+        Assert.AreEqual(new ResourceExtensionProvider("Formatting", ExtensionProviderTarget.Resource), historical.ExtensionProviders[flow.Id].Single());
 
         var current = ResourceRelationshipMaps.Create(observation with
         {
             Relations = [.. observation.Relations.Skip(1), new(flow.Id, implementation.Id, "exact-dependency") { Role = SystemGraphRelationRoles.Implementation }]
         }, flow.Id);
-        CollectionAssert.AreEqual(new[] { "Formatting", "Reports" }, current.ExtensionProviders[flow.Id].ToArray());
+        CollectionAssert.AreEqual(new[]
+        {
+            new ResourceExtensionProvider("Formatting", ExtensionProviderTarget.Resource),
+            new ResourceExtensionProvider("Reports", ExtensionProviderTarget.Implementation)
+        }, current.ExtensionProviders[flow.Id].ToArray());
     }
 
     [TestMethod]

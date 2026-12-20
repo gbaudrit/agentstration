@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -9,6 +10,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Agentstration.SystemGraph.Contracts;
+using Agentstration.Web.Console;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
@@ -107,10 +109,38 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                 Definition = new("Content store", storagePin) { ProfileVersion = profilePin },
                 Status = new() { ProvisioningState = ProvisioningState.Succeeded }
             });
+            var extension = await Save(new ExtensionRegistrationResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ExtensionKinds.ExtensionRegistration,
+                Metadata = new() { Name = "paired-postgresql", Namespace = ns },
+                Definition = new() { DisplayName = "PostgreSQL structured storage", Endpoint = new("https://storage-extension.invalid"), Enabled = false }
+            });
+            var storageVersion = new StorageTypeVersionDescriptor
+            {
+                Version = "1.1.0", ConfigurationSchema = json, EnvelopeSchema = json,
+                SchemaDigest = StorageDigests.Schema(json), EnvelopeSchemaDigest = StorageDigests.Schema(json),
+                Contribution = new(Address(extension), extension.Uid, extension.Generation, "postgresql.jsonb", "1.1.0", "provider-contract")
+            };
+            var storageType = await Save(new StorageTypeResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = StorageResourceKinds.StorageType,
+                Metadata = new() { Name = "postgresql.jsonb", Namespace = ns },
+                Definition = new() { DisplayName = "PostgreSQL JSONB", PreferredVersion = storageVersion.Version, Versions = [storageVersion] }
+            });
             acquisitionStorage = await Save(storage with
             {
                 Uid = Guid.Empty,
-                Metadata = new() { Name = "acquisition-storage", Namespace = ns }
+                Metadata = new() { Name = "rss-2-0-postgresql", Namespace = ns },
+                Definition = storage.Definition with
+                {
+                    Type = new()
+                    {
+                        Type = new(storageType.Name, owner, ns), TypeUid = storageType.Uid,
+                        Version = storageVersion.Version, SchemaDigest = storageVersion.SchemaDigest, ContractDigest = storageVersion.ContractDigest
+                    }
+                }
             });
             var acquisitionStoragePin = new StorageRevisionReference(Address(acquisitionStorage), acquisitionStorage.Uid, acquisitionStorage.Generation, "acquisition-binding");
             acquisitionStore = await Save(new StoreResource
@@ -256,6 +286,25 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
         AssertAcquisitionStoragePath(full.Edges);
         AssertAcquisitionStoragePath((await Read(fixture.DataSource, 2)).Edges);
         Assert.IsTrue(full.Edges.Any(edge => edge.Kind == "knowledge-tool-offer" && edge.Label == "unselected"));
+
+        async Task<ResourceRelationshipMap> ReadMap(SystemGraphStreamQuery query)
+        {
+            var stream = new SystemExplorerApiClient(client);
+            var buffer = new SystemGraphStreamBuffer();
+            await foreach (var frame in stream.StreamAsync(owner, query, ct))
+                Assert.IsTrue(buffer.Apply(frame), frame.ErrorCode);
+            Assert.IsTrue(buffer.Complete);
+            return ResourceRelationshipMaps.Create(buffer.Page!, Id(agent));
+        }
+
+        var overviewQuery = ResourceRelationshipMaps.CreateQuery(ns, Id(agent));
+        var shallow = await ReadMap(overviewQuery with { MaximumDepth = 8 });
+        Assert.IsTrue(shallow.Graph.Nodes.Any(node => node.Id == Id(acquisitionStorage)));
+        Assert.IsFalse(shallow.ExtensionProviders.ContainsKey(Id(acquisitionStorage)));
+        var overview = await ReadMap(overviewQuery);
+        Assert.AreEqual(new ResourceExtensionProvider("PostgreSQL structured storage", ExtensionProviderTarget.Type),
+            overview.ExtensionProviders[Id(acquisitionStorage)].Single());
+        Assert.IsFalse(overview.Graph.Nodes.Any(node => node.DisplayKind == "ExtensionRegistration"));
 
         foreach (var root in new Resource[] { agent, revision })
         {

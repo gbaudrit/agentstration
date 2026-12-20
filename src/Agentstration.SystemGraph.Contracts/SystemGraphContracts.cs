@@ -59,6 +59,7 @@ public static class SystemGraphRelationKinds
 public static class SystemGraphRelationRoles
 {
     public const string Implementation = "implementation";
+    public const string ImplementationType = "implementation-type";
     public const string ExtensionProvider = "extension-provider";
 }
 
