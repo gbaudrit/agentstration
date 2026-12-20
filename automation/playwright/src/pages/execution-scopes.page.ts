@@ -127,7 +127,9 @@ export class ExecutionScopesPage {
       TestIds.flowObservability.agentRunner,
     );
     await expect(this.agentDefinitionScope).toContainText('Instance');
+    await expect(this.page.getByTestId(TestIds.flowObservability.agentDefinitionScope)).toHaveCount(0);
     const prompt = this.page.getByTestId(TestIds.flowObservability.agentRunPrompt);
+    await expect(prompt).toHaveAttribute('rows', '12');
     const submit = this.page.getByTestId(TestIds.flowObservability.agentRunSubmit);
     const promptValue = 'Run the Instance Agent from the selected Workspace.';
     await expect(async () => {
@@ -324,7 +326,7 @@ export class ExecutionScopesPage {
     await expect(this.flowRunExecutionScope.getByText('Execution scope', { exact: true })).toBeVisible();
   }
 
-  public get agentDefinitionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.agentDefinitionScope); }
+  private get agentDefinitionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.agentRunner).locator('.resource-header-badges [data-scope-ref]'); }
   public get agentRunDefinitionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.agentRunDefinitionScope); }
   public get flowRunDefinitionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.flowRunDefinitionScope); }
   public get flowRunExecutionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.flowRunExecutionScope); }

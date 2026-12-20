@@ -21,6 +21,19 @@ namespace Agentstration.Web.Tests;
 public sealed class AgentRunnerScreenTests
 {
     [TestMethod]
+    public void NewRunShowsTheDefinitionScopeInTheHeaderAndAFullSizePrompt()
+    {
+        using var handler = new Handler();
+        using var context = Context(handler);
+        var rendered = NewRunner(context);
+
+        var prompt = rendered.WaitForElement("textarea[data-testid=agent-run-prompt]");
+        Assert.AreEqual("12", prompt.GetAttribute("rows"));
+        Assert.HasCount(1, rendered.FindAll(".resource-header-badges [data-scope-ref='/instance']"));
+        Assert.IsEmpty(rendered.FindAll("#agent-runner-form [data-scope-ref]"));
+    }
+
+    [TestMethod]
     public void RequestInputsAndInvalidNumberRemainMountedAcrossSections()
     {
         using var handler = new Handler(); using var context = Context(handler); var rendered = NewRunner(context);
@@ -90,6 +103,7 @@ public sealed class AgentRunnerScreenTests
         Assert.IsNull(template.ScopeRef);
         Assert.IsNull(template.Namespace);
         Assert.IsNull(template.Enabled);
+        Assert.HasCount(1, rendered.FindAll("#agent-runner-form [data-testid=agent-definition-scope] [data-scope-ref='/instance']"));
         StringAssert.Contains(rendered.Find(".resource-configuration-summary").TextContent, "recorded-profile");
         StringAssert.Contains(rendered.Find(".resource-configuration-summary").TextContent, "recorded-model");
         Assert.DoesNotContain("current-profile", rendered.Find(".resource-configuration-summary").TextContent);
