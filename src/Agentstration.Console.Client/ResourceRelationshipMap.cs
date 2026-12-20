@@ -28,7 +28,7 @@ public static class ResourceRelationshipMaps
 
     private static readonly HashSet<string> CardKinds = new(StringComparer.Ordinal)
     {
-        "Flow", "Agent", "AgentRevision", "Knowledge", "KnowledgeVersion", "DataSource", "Store", "StoreProfileVersion",
+        "Flow", "Agent", "AgentRevision", "KnowledgeVersion", "DataSource", "Store", "StoreProfileVersion",
         "DataSourceProfile", "Storage", "ConnectedService", "ExternalService"
     };
     private static readonly HashSet<string> IntermediateKinds = new(StringComparer.Ordinal)
@@ -160,7 +160,6 @@ public static class ResourceRelationshipMaps
             ("Agent" or "AgentRevision", "KnowledgeVersion", SystemGraphRelationKinds.AgentKnowledgeExploitation or "agent-knowledge-version") => "Knowledge",
             ("Agent" or "AgentRevision", "Store", "agent-private-store") => "PrivateMemory",
             ("Agent" or "AgentRevision", "StoreProfileVersion", "agent-private-store-profile") => "PrivateMemory",
-            ("Knowledge", "KnowledgeVersion", "knowledge-publication") => "Publishes",
             ("KnowledgeVersion", "KnowledgeBinding", "knowledge-local-binding") => "UsesData",
             ("KnowledgeBinding", "KnowledgeBoundUnit", "knowledge-unit") => "UsesData",
             ("KnowledgeBoundUnit", "DataSource" or "Store", "exact-dependency") => "UsesData",

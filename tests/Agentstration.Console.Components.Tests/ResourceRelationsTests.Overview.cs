@@ -1,12 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using Agentstration.Agents;
+using Agentstration.Api.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Components;
+using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Agentstration.Web.SystemExplorer;
@@ -19,12 +21,9 @@ namespace Agentstration.Web.Tests;
 public sealed partial class ResourceRelationsTests
 {
     [TestMethod]
-    [DataRow("DataSource")]
-    [DataRow("Knowledge")]
-    public async Task ResourceOverviewMountsTheSharedMapForTheSavedIdentity(string kind)
+    public async Task DataSourceOverviewMountsTheSharedMapForTheSavedIdentity()
     {
         var root = Node("saved", ns: "related");
-        root = root with { Identity = root.Identity with { Kind = kind } };
         var client = new Client([root], []);
         using var context = Context(client);
         var actor = ResourceScopeRef.Workspace(Guid.NewGuid());
@@ -34,29 +33,24 @@ public sealed partial class ResourceRelationsTests
         var route = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         route.Setup<string>("navigate", call => Equals(call.Arguments[0], url + "#definition/configuration"))
             .SetResult(url + "#definition/configuration");
-        Resource resource = kind == "DataSource"
-            ? new DataSourceResource { ApiVersion = ResourceApiVersions.CoreV1, Definition = new() { DisplayName = "Saved" } }
-            : new KnowledgeResource { ApiVersion = ResourceApiVersions.CoreV1, Definition = new("Saved", []) };
-        resource = resource with
+        var resource = new DataSourceResource
         {
-            Kind = kind, Uid = root.Identity.ResourceUid, ScopeRef = root.Identity.OwnerScope,
+            ApiVersion = ResourceApiVersions.CoreV1, Definition = new() { DisplayName = "Saved" },
+            Kind = root.Identity.Kind, Uid = root.Identity.ResourceUid, ScopeRef = root.Identity.OwnerScope,
             Metadata = new() { Name = root.Identity.Name, Namespace = root.Identity.Namespace }
         };
         var page = context.Render<ConsoleResourceDetailsTemplate>(p =>
         {
-            p.Add(c => c.Name, "Saved").Add(c => c.ResourceType, kind).Add(c => c.Resource, resource)
+            p.Add(c => c.Name, "Saved").Add(c => c.ResourceType, root.Identity.Kind).Add(c => c.Resource, resource)
                 .Add(c => c.DefinitionContent, _ => builder => builder.AddContent(0, "Definition"))
-                .Add(c => c.Yaml, "kind: " + kind);
-            if (resource is DataSourceResource source)
-                p.Add(c => c.OverviewSummary, identity => builder =>
+                .Add(c => c.Yaml, "kind: DataSource")
+                .Add(c => c.OverviewSummary, identity => builder =>
                 {
                     builder.OpenComponent<DataSourceResourceSummary>(0);
-                    builder.AddAttribute(1, nameof(DataSourceResourceSummary.Resource), source);
+                    builder.AddAttribute(1, nameof(DataSourceResourceSummary.Resource), resource);
                     builder.AddAttribute(2, nameof(DataSourceResourceSummary.Identity), identity);
                     builder.CloseComponent();
                 });
-            else
-                p.Add(c => c.OverviewConfiguration, "<p>Saved settings</p>");
         });
 
         page.WaitForAssertion(() => Assert.HasCount(1, client.Calls));
@@ -66,6 +60,79 @@ public sealed partial class ResourceRelationsTests
         Assert.AreEqual(root.Identity.Namespace, client.Calls.Single().Query.Namespace);
         await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/configuration"));
         Assert.IsEmpty(page.FindComponents<ResourceRelationshipMapCard>());
+    }
+
+    [TestMethod]
+    [DataRow(null, "2.0.0")]
+    [DataRow("1.0.0", "1.0.0")]
+    [DataRow("missing", null)]
+    public async Task KnowledgeUsesTheSelectedPublicationAsTheRootAcrossSections(string? requested, string? initial)
+    {
+        var owner = ResourceScopeRef.Instance;
+        var knowledge = new KnowledgeResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Knowledge, Uid = Guid.NewGuid(), ScopeRef = owner,
+            Metadata = new() { Name = "saved" }, Definition = new("Saved", [])
+        };
+        var address = new ScopedResourceAddress(owner, knowledge.Namespace, knowledge.Kind, knowledge.Name);
+        var versions = new[] { "2.0.0", "1.0.0" }.Select(version => new KnowledgeVersionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Version, Uid = Guid.NewGuid(), ScopeRef = owner,
+            Metadata = new() { Name = "saved-" + version }, Knowledge = address, KnowledgeUid = knowledge.Uid,
+            Version = version, DisplayName = "Saved", Digest = "fixture-" + version, Units = [], PublishedAt = DateTimeOffset.UnixEpoch
+        }).ToArray();
+        string Root(string version) => SystemGraphIds.Definition(versions.Single(item => item.Version == version).Uid);
+        var client = new Client([], []);
+        using var context = Context(client).WithResourceListContext();
+        context.Services.AddSingleton<IConsoleNavigationContext>(new OverviewNavigation(owner));
+        using var handler = new KnowledgeVersionsHandler(knowledge, versions);
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        context.Services.AddSingleton(new KnowledgeDefinitionsApiClient(http));
+        var url = "http://localhost/knowledge/definitions/saved" + (requested is null ? "" : "?version=" + Uri.EscapeDataString(requested));
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(url + "#overview");
+        var navigation = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
+        navigation.Setup<string>("navigate", call => Equals(call.Arguments[0], url + "#relations")).SetResult(url + "#relations");
+        var page = context.Render<KnowledgeDefinitionDetails>(p => p.Add(c => c.Name, knowledge.Name));
+        var picker = page.Find("select[data-testid=knowledge-relationship-version]");
+        Assert.AreEqual(initial ?? "", picker.GetAttribute("value") ?? "");
+        if (initial is not null)
+            page.WaitForAssertion(() => Assert.AreEqual(Root(initial), client.Calls.Single().Query.Root));
+        else
+        {
+            Assert.IsEmpty(client.Calls);
+            Assert.IsEmpty(page.FindComponents<ResourceRelationshipMapCard>());
+        }
+        var next = initial == "1.0.0" ? "2.0.0" : "1.0.0";
+        await picker.ChangeAsync(new() { Value = next });
+        page.WaitForAssertion(() => Assert.AreEqual(Root(next), client.Calls.Last().Query.Root));
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("relations"));
+        var detail = page.FindComponent<ConsoleResourceRelations>().Instance;
+        Assert.AreEqual(Root(next), detail.Root);
+        Assert.IsEmpty(page.FindComponents<ResourceRelationshipMapCard>());
+        Assert.HasCount(1, page.FindAll("select[data-testid=knowledge-relationship-version]"));
+        Assert.AreEqual(1, handler.VersionReads, "The views reuse the same version list.");
+    }
+
+    private sealed class KnowledgeVersionsHandler(KnowledgeResource knowledge, IReadOnlyList<KnowledgeVersionResource> versions) : HttpMessageHandler
+    {
+        public int VersionReads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/knowledge/saved/versions") VersionReads++;
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = path switch
+                {
+                    "/api/knowledge/saved" => JsonContent.Create(knowledge),
+                    "/api/knowledge/saved/versions" => JsonContent.Create(new PagedResponse<KnowledgeVersionResource>(versions, null)),
+                    _ => throw new InvalidOperationException($"Unexpected request: {path}")
+                }
+            };
+            response.Headers.ETag = new("\"saved\"");
+            return Task.FromResult(response);
+        }
     }
 
     private sealed class OverviewNavigation(ResourceScopeRef actor) : IConsoleNavigationContext

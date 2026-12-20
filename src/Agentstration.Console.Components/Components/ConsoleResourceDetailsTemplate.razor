@@ -73,6 +73,9 @@
     [Parameter] public IReadOnlyList<ResourceNavigationItem> DefinitionSections { get; set; } = [];
     [Parameter] public IReadOnlyList<ResourceNavigationItem> AdditionalSections { get; set; } = [];
     [Parameter] public RenderFragment<string>? AdditionalContent { get; set; }
+    // A selector supplies an explicit relationship root, including an empty selection.
+    [Parameter] public RenderFragment? RelationshipSelector { get; set; }
+    [Parameter] public string? SelectedRelationshipRoot { get; set; }
     [Parameter] public RenderFragment? OverviewMetrics { get; set; }
     [Parameter] public RenderFragment? IdentityDetails { get; set; }
     [Parameter] public RenderFragment? OverviewConfiguration { get; set; }
@@ -131,16 +134,33 @@
         ? [.. AdditionalSections, new("relations", Ui["ResourceSection.Relations"], "hierarchy")]
         : AdditionalSections;
     private RenderFragment<string>? ComposedContent => HasRelations ? RenderAdditionalSection : AdditionalContent;
+    private string? RelationshipRoot => RelationshipSelector is not null ? SelectedRelationshipRoot
+        : Resource is { } saved ? SystemGraphIds.Definition(saved.Uid) : null;
     private RenderFragment? OverviewRelationshipMap => Resource is { Kind: "Agent" or "DataSource" or "Knowledge" } saved && HasRelations
         && Services.GetService(typeof(ISystemGraphStreamClient)) is ISystemGraphStreamClient client
-        ? @<ResourceRelationshipMapCard @key="@((EffectiveIdentity, RelationsContext, saved.Generation, saved.ETag))"
-            Client="client" Context="RelationsContext!.Value" Namespace="saved.Namespace" Root="@SystemGraphIds.Definition(saved.Uid)" RootDisplayName="@Name"
-            RelationsHref="@(Navigation.Uri.Split('#')[0] + "#relations")" />
+        ? @<text>
+            @RelationshipSelector
+            @if (RelationshipRoot is { } root)
+            {
+                <ResourceRelationshipMapCard @key="@((EffectiveIdentity, RelationsContext, saved.Generation, saved.ETag, root))"
+                    Client="client" Context="RelationsContext!.Value" Namespace="saved.Namespace" Root="@root" RootDisplayName="@(RelationshipSelector is null ? Name : null)"
+                    RelationsHref="@(Navigation.Uri.Split('#')[0] + "#relations")" />
+            }
+        </text>
         : null;
     private RenderFragment RenderAdditionalSection(string path) => path == "relations"
-        ? @<ConsoleResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag))"
-            Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@SystemGraphIds.Definition(Resource!.Uid)"
-            InitialDepth="@(Resource!.Kind switch { "Knowledge" => 6, "Agent" or "AgentRevision" => 5, "DataSource" => 2, _ => 1 })" />
+        ? @<text>
+            @if (RelationshipSelector is null || SectionState.Is("relations"))
+            {
+                @RelationshipSelector
+                @if (RelationshipRoot is { } root)
+                {
+                    <ConsoleResourceRelations @key="@((EffectiveIdentity, RelationsContext, Resource!.Generation, Resource.ETag, root))"
+                        Context="RelationsContext!.Value" Namespace="Resource!.Namespace" Root="@root"
+                        InitialDepth="@(Resource!.Kind switch { "Knowledge" => 6, "Agent" or "AgentRevision" => 5, "DataSource" => 2, _ => 1 })" />
+                }
+            }
+        </text>
         : AdditionalContent!(path);
     private string EffectiveIdentity => Resource is null ? $"{ResourceIdentity}|pending" : $"{ResourceIdentity}|{Resource.Uid}|{Resource.ScopeRef}|{Resource.Namespace}|{Resource.Kind}|{Resource.Name}";
     private ResourceLoadState? EffectiveLoadState => LoadState is null ? null : LoadState with { HasContent = Resource is not null && LoadState.HasContent };

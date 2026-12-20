@@ -125,18 +125,26 @@ public sealed class ResourceRelationshipMapTests
     }
 
     [TestMethod]
-    public void KnowledgeOverviewFollowsPublishedKnowledgeToItsSourcesAndStorage()
+    public void KnowledgeOverviewFollowsOnlyTheSelectedPublicationToItsSourcesAndStorage()
     {
         var knowledge = Node("Knowledge", "Nantes");
         var publication = Node("KnowledgeVersion", "Nantes", version: "1.0.0");
+        var sibling = Node("KnowledgeVersion", "Nantes", version: "2.0.0");
+        var siblingBinding = Node("KnowledgeBinding", "Sibling binding");
+        var siblingUnit = Node("KnowledgeBinding", "Other", part: "KnowledgeBoundUnit");
+        var siblingSource = Node("DataSource", "Sibling source");
         var binding = Node("KnowledgeBinding", "Nantes local");
         var unit = Node("KnowledgeBinding", "Alerts", part: "KnowledgeBoundUnit");
         var source = Node("DataSource", "Alert source");
         var store = Node("Store", "Alert store");
         var storage = Node("Storage", "Shared storage");
-        var observation = new SystemGraphPage([knowledge, publication, binding, unit, source, store, storage],
+        var observation = new SystemGraphPage([knowledge, publication, sibling, siblingBinding, siblingUnit, siblingSource, binding, unit, source, store, storage],
             [
                 new(knowledge.Id, publication.Id, "knowledge-publication"),
+                new(knowledge.Id, sibling.Id, "knowledge-publication"),
+                new(sibling.Id, siblingBinding.Id, "knowledge-local-binding"),
+                new(siblingBinding.Id, siblingUnit.Id, "knowledge-unit"),
+                new(siblingUnit.Id, siblingSource.Id, "exact-dependency"),
                 new(publication.Id, binding.Id, "knowledge-local-binding"),
                 new(binding.Id, unit.Id, "knowledge-unit"),
                 new(unit.Id, source.Id, "exact-dependency"),
@@ -144,10 +152,10 @@ public sealed class ResourceRelationshipMapTests
                 new(store.Id, storage.Id, "exact-dependency")
             ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
 
-        var map = ResourceRelationshipMaps.Create(observation, knowledge.Id);
-        CollectionAssert.AreEquivalent(new[] { knowledge.Id, publication.Id, source.Id, store.Id, storage.Id },
+        var map = ResourceRelationshipMaps.Create(observation, publication.Id);
+        CollectionAssert.AreEquivalent(new[] { publication.Id, source.Id, store.Id, storage.Id },
             map.Graph.Nodes.Select(node => node.Id).ToArray());
-        CollectionAssert.AreEquivalent(new[] { "Publishes", "UsesData", "Feeds", "UsesStorage" },
+        CollectionAssert.AreEquivalent(new[] { "UsesData", "Feeds", "UsesStorage" },
             map.Links.Select(link => link.Caption).ToArray());
         Assert.HasCount(3, map.Links.Single(link => link.Caption == "UsesData").Evidence.Paths.Single().Steps);
     }
