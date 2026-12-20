@@ -158,7 +158,15 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         {
             if (!transitionIds.Add(transition.Id)) issues.Add(Error("transition_id_duplicate", $"Transition '{transition.Id}' is duplicated.", transitionId: transition.Id));
             if (!steps.ContainsKey(transition.FromStep)) issues.Add(Error("transition_source_unknown", $"Transition source '{transition.FromStep}' does not exist.", transitionId: transition.Id));
-            if (!steps.ContainsKey(transition.ToStep)) issues.Add(Error("transition_target_unknown", $"Transition target '{transition.ToStep}' does not exist.", transitionId: transition.Id));
+            if (!steps.TryGetValue(transition.ToStep, out var target))
+                issues.Add(Error("transition_target_unknown", $"Transition target '{transition.ToStep}' does not exist.", transitionId: transition.Id));
+            else if (transition.TargetInput is { } targetInput)
+            {
+                if (!FlowProcessGraph.SupportsTargetInput(target, targetInput))
+                    issues.Add(Error("transition_target_input_unknown", $"Step '{target.Name}' does not expose input '{targetInput}'.", target.Name, transition.Id, "targetInput"));
+                else if (FlowProcessGraph.IsInRegion(definition, target, transition.FromStep) != (targetInput == FlowProcessGraph.ProcessResultInput))
+                    issues.Add(Error("transition_target_input_region_invalid", "Use the result input for returns from the owning process region and the input port for activation from outside that region.", target.Name, transition.Id, "targetInput"));
+            }
             if (steps.GetValueOrDefault(transition.FromStep) is { } source
                 && source is not FlowCallStepDefinition
                 && source is not RepeatFlowStepDefinition
@@ -172,7 +180,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             var reachable = Reachable(definition.EntryStep, definition.Transitions);
             foreach (var step in steps.Keys.Where(name => !reachable.Contains(name)))
                 issues.Add(new FlowValidationIssue("step_unreachable", FlowValidationSeverity.Warning, $"Step '{step}' is unreachable.", step));
-            IReadOnlyList<FlowTransitionDefinition> executionTransitions = definition.Transitions;
+            var executionTransitions = FlowProcessGraph.ExecutionTransitions(definition);
             foreach (var processing in definition.Steps.Where(step => step.Region() is not null))
             {
                 try
@@ -180,7 +188,6 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                     var region = FlowProcessGraph.Extract(definition, processing);
                     if (HasCycle(region.EntryStep, FlowProcessGraph.ExecutionTransitions(region)))
                         issues.Add(Error("artifact_processing_cycle", "Artifact processing must be acyclic.", processing.Name));
-                    executionTransitions = FlowProcessGraph.ExecutionTransitions(definition);
                 }
                 catch (InvalidOperationException exception)
                 { issues.Add(Error("artifact_processing_connections_invalid", exception.Message, processing.Name)); }

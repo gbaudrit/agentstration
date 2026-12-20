@@ -2,6 +2,23 @@
 
 This legacy page is superseded by [Runtime — Flow execution](architecture/runtime/flow-execution.md), the [dynamic architecture views](architecture/runtime/dynamic-views.md), and [Flow modes](concepts/flow-modes.md).
 
+## Transition target inputs
+
+A transition names the source `event` and can declare a `targetInput`. Use
+`input` to activate a step and `result` to return a process unit to its owning
+`foreach` or `foreachArtifacts` step.
+
+```yaml
+transitions:
+  - { id: start, fromStep: input, event: completed, toStep: iterate, targetInput: input }
+  - { id: process, fromStep: iterate, event: process, toStep: map-item, targetInput: input }
+  - { id: return, fromStep: map-item, event: completed, toStep: iterate, targetInput: result }
+```
+
+Without `targetInput`, a connection from inside the step's own process region
+resolves to `result`. Other connections resolve to `input`. On either port,
+`${transition.output}` is the output of the source step.
+
 ## Transform process regions
 
 A Transform may optionally declare `processing`; the default remains an ordinary mapping:

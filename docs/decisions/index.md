@@ -437,3 +437,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)
 
 320. [ADR-0320 — Initiators isolate Knowledge and Store instances](0320-initiators-isolate-knowledge-and-store-instances.md)
+
+321. [ADR-0321 — Flow transitions name the target input](0321-flow-transitions-name-the-target-input.md)

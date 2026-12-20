@@ -323,6 +323,7 @@ internal sealed partial class AwpAssignmentExecutor(
     {
         // Keep declared, unselected branches nullable; only references outside this graph are invalid.
         var outputs = graph.Steps.ToDictionary(step => step.Name, _ => (JsonElement?)null, StringComparer.Ordinal);
+        var transitions = FlowProcessGraph.ExecutionTransitions(graph);
         var completedSteps = material.CompletedGraphSteps?.Deserialize<FlowStepRun[]>(JsonOptions) ?? [];
         var completed = completedSteps.ToDictionary(step => step.StepName, StringComparer.Ordinal);
         var current = graph.EntryStep;
@@ -343,7 +344,7 @@ internal sealed partial class AwpAssignmentExecutor(
                     transitionOutput = checkpoint.Output?.Clone();
                     transitionFailure = checkpoint.Error
                         ?? (stepDefinition is TransformFlowStepDefinition or ConditionFlowStepDefinition ? transitionFailure : null);
-                    var selected = graph.Transitions.SingleOrDefault(value => value.Id == checkpoint.SelectedTransition && value.FromStep == current)
+                    var selected = transitions.SingleOrDefault(value => value.Id == checkpoint.SelectedTransition && value.FromStep == current)
                         ?? throw new AwpExecutionNotSupportedException("flow_checkpoint_invalid", "The persisted transition does not belong to this graph.");
                     current = selected.ToStep;
                     continue;
@@ -653,7 +654,7 @@ internal sealed partial class AwpAssignmentExecutor(
                     }
                     stepArtifacts.Add(projected);
                 }
-                var candidates = graph.Transitions
+                var candidates = transitions
                     .Where(value => value.FromStep == current && string.Equals(value.Event, eventName, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(value => value.Priority ?? int.MaxValue)
                     .ToArray();
