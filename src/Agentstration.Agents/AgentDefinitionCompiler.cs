@@ -26,10 +26,8 @@ public sealed class AgentDefinitionValidationException(string code, string messa
 
 public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
 {
-    private static readonly HashSet<string> SupportedHandlers = new(StringComparer.Ordinal)
-    {
-        "prompt-agent", "router-agent", "remote-agent", "custom-agent"
-    };
+    public static IReadOnlyList<string> SupportedHandlers { get; } = Array.AsReadOnly(
+        new[] { "prompt-agent", "router-agent", "remote-agent", "custom-agent" });
 
     public ResolvedAgentDefinition Compile(
         AgentResource resource,
@@ -43,7 +41,7 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(deployment);
         var agent = resource.Definition;
-        if (!SupportedHandlers.Contains(agent.Handler))
+        if (!SupportedHandlers.Contains(agent.Handler, StringComparer.Ordinal))
             throw new AgentDefinitionValidationException("handler_not_supported", $"Handler '{agent.Handler}' is not supported.");
 
         var instructions = NormalizeInstructions(agent.Instructions);
