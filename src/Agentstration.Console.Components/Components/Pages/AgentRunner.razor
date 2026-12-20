@@ -18,7 +18,7 @@
 <PageTitle>@T("PageTitle")</PageTitle>
 <div data-testid="flow-observability-agent-runner" data-interactive="@(interactive ? "true" : "false")">
     <ResourceDetailsTemplate Name="@(state.Run?.Name ?? agent?.Definition.DisplayName ?? T("PageTitle"))" TechnicalName="@(state.Run?.Id ?? agent?.Name)" Namespace="@(state.Run is null ? agent?.Namespace.Value : null)"
-                             ScopeRef="@(state.Run is null ? agent?.ScopeRef : null)" ResourceType="@(state.Run is null ? T("Agent") : I("Run"))" Domain="agent" IconName="robot" CollectionHref="@(agent is null ? BackUrl : null)" CollectionLabel="@AgentLabels["Agents"]"
+                             ScopeRef="@(state.Run?.Scope.AccessScopeRef ?? agent?.ScopeRef)" ResourceType="@(state.Run is null ? T("Agent") : I("Run"))" Domain="agent" IconName="robot" CollectionHref="@(agent is null ? BackUrl : null)" CollectionLabel="@AgentLabels["Agents"]"
                              Description="@(state.Run is null ? agent?.Definition.Description : state.Run.Id)"
                              StatusText="@(state.Run is null ? null : I($"RunState.{state.State}"))" Status="@(state.Run is null ? UiStatus.Neutral : PlatformDashboardService.ToStatus(state.State.ToString()))"
                              LoadState="loadState" OnRetry="RetryLoadAsync" OnRefresh="RefreshAsync" Busy="@(loading || creating || preparing)" SectionTestIdPrefix="agent-runner"
@@ -65,10 +65,9 @@
             <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary"><CollectionView TItem="SavedSetting" Items="SavedConfiguration" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })"><Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity><Information Context="setting"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@setting.Value</span></CollectionValue></Information></CollectionView></FormSection>
         </div>
         <div hidden="@(section != "run")">    <ResourceDefinitionForm @key="formContext" EditContext="formContext" Id="agent-runner-form" FieldLabels="RunFieldLabels" OnValidSubmit="RunAsync" FormName="agent-runner" Busy="@(loading || creating)" InvalidInputChanged="value => invalidInput = value">
-        <div data-testid="agent-definition-scope"><ResourceScopeBadge ScopeRef="agent.ScopeRef" /></div>
         <FormSection Title="@T("UserInput")" Description="@T("NewRunGeneration", agent.Generation)"><Actions><button class="text-button" type="button" @onclick="() => advanced = !advanced">@(advanced ? T("HideAdvanced") : T("AdvancedRun"))</button></Actions><ChildContent>
             <FormGrid>
-                <FormField Label="@T("Prompt")" Class="form-span-2"><Validation><ValidationMessage For="() => model.Prompt" /></Validation><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.Prompt" rows="7" placeholder="@T("PromptPlaceholder")" data-testid="agent-run-prompt" /></ChildContent></FormField>
+                <FormField Label="@T("Prompt")" Class="form-span-2"><Validation><ValidationMessage For="() => model.Prompt" /></Validation><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.Prompt" rows="12" placeholder="@T("PromptPlaceholder")" data-testid="agent-run-prompt" /></ChildContent></FormField>
                 <div hidden="@(!advanced)" class="form-span-2"><FormGrid>
                     <FormField Label="@T("Context")"><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.Context" rows="7" /></ChildContent></FormField>
                     <FormField Label="@T("RuntimeParameterOverrides")"><HelpContent>@T("RuntimeParameterOverridesHelp")</HelpContent><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.RuntimeParameters" rows="7" placeholder="{ &quot;temperature&quot;: 0.2 }" /></ChildContent></FormField>

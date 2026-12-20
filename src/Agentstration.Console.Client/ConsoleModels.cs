@@ -143,7 +143,10 @@ public static class ConsoleResourceUrls
         return $"{path}?namespace={Uri.EscapeDataString(address.Namespace.Value)}";
     }
 }
-public sealed record ExecutionSummary(string Id, string Agent, string? Flow, Guid? WorkItemId, string Status, DateTimeOffset StartedAt, TimeSpan? Duration, string? Result, string? Error);
+public sealed record ExecutionSummary(string Id, string Agent, string? Flow, Guid? WorkItemId, string Status, DateTimeOffset StartedAt, TimeSpan? Duration, string? Result, string? Error)
+{
+    public ResourceScopeRef? ExecutionScopeRef { get; init; }
+}
 public sealed record ManagementSummary(int Agents, int Configurations, int Revisions, int Policies, string DesiredState);
 public sealed record PlatformSnapshot
 {
