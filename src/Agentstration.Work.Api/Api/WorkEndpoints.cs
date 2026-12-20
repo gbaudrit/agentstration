@@ -31,6 +31,8 @@ public static class WorkEndpoints
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         notifications.MapPost("/read-all", MarkNotificationsReadAsync)
             .WithSummary("Mark notifications in the current context as read")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         return endpoints;
     }
