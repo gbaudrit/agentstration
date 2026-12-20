@@ -206,6 +206,7 @@ public partial class MainLayout
         Navigation.Changed += StateHasChanged;
         Preferences.Changed += StateHasChanged;
         Notifications.Changed += StateHasChanged;
+        Notifications.RefreshRequested += OnNotificationRefreshRequested;
         PlatformStatus.Changed += OnPlatformStatusChanged;
         ContextState.Changed += OnContextChanged;
         ResourceNavigationState.Changed += OnResourceNavigationChanged;
@@ -242,6 +243,9 @@ public partial class MainLayout
             focusCommandInput = false;
             await commandRegistration.InvokeVoidAsync("focus", commandInput);
         }
+
+        if (NotificationScope != loadedNotificationScope)
+            await RefreshNotificationsAsync();
     }
 
     [JSInvokable]
@@ -470,6 +474,7 @@ public partial class MainLayout
         Navigation.Changed -= StateHasChanged;
         Preferences.Changed -= StateHasChanged;
         Notifications.Changed -= StateHasChanged;
+        Notifications.RefreshRequested -= OnNotificationRefreshRequested;
         PlatformStatus.Changed -= OnPlatformStatusChanged;
         ContextState.Changed -= OnContextChanged;
         ResourceNavigationState.Changed -= OnResourceNavigationChanged;

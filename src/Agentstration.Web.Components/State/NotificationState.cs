@@ -9,6 +9,9 @@ public sealed class NotificationState
     public int UnreadCount => _items.Count(item => !item.IsRead);
     public bool IsPanelOpen { get; private set; }
     public event Action? Changed;
+    public event Action? RefreshRequested;
+
+    public void RequestRefresh() => RefreshRequested?.Invoke();
 
     public void Add(NotificationItem item)
     {

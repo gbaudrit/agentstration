@@ -155,6 +155,7 @@ export const TestIds = {
     conversationRow: 'conversation-row',
     notificationsTrigger: 'console-notifications-trigger',
     notificationsPanel: 'console-notifications-panel',
+    notificationsClose: 'console-notifications-close',
   },
   consoleAdministration: {
     storages: 'storages-page',

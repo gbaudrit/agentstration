@@ -357,6 +357,7 @@ public sealed class ToolDetailsComponentTests
     private static BunitContext CreateContext(ToolSchema schema, string? description = "Create one durable notification.")
     {
         var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddSingleton<NotificationState>();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
