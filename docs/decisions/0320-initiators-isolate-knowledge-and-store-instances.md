@@ -1,4 +1,4 @@
-# ADR-0310 — Initiators isolate Knowledge and Store instances
+# ADR-0320 — Initiators isolate Knowledge and Store instances
 
 ## Status
 

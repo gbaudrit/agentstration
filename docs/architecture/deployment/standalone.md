@@ -19,6 +19,13 @@ profiles use their normal durable Flow/AWP path and wait for a compatible Worker
 at the instruction that needs it. Purely declarative profiles need no Worker.
 See [ADR-0253](../../decisions/0253-initial-bootstrap-admits-its-own-worker-assignments.md).
 
+Under the instance initialization lease, startup checks the profile files and
+resolved target of each configured composition against its recorded success.
+Previously successful compositions skip the Bootstrap phases. The host still
+initializes its stores, reconciles platform resources, and activates enrollment
+before declaring readiness.
+[ADR-0310](../../decisions/0310-startup-bootstrap-remembers-completed-compositions.md)
+
 The direct host embeds the Console and uses a separately started Runtime Worker.
 Aspire starts its Workers after the authority process starts, without waiting for
 Bootstrap readiness; Compose uses its explicit Worker resource with the same

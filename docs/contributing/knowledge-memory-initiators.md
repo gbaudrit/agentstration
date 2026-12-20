@@ -2,7 +2,7 @@
 
 [Analysis #1570](https://github.com/gbaudrit/agentstration/issues/1570) ·
 [Implementation plan](knowledge-memory-architecture.md) ·
-[ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md) ·
+[ADR-0320](../decisions/0320-initiators-isolate-knowledge-and-store-instances.md) ·
 [Store profiles](../decisions/0311-store-profiles-select-storage-and-store-type.md) ·
 [Tool exposures](../decisions/0312-agents-bind-tool-exposures-at-admission.md) ·
 [Context preparation](../decisions/0313-store-producers-govern-context-freshness.md) ·
@@ -16,7 +16,7 @@ information to establish the pair. Current Run records do not preserve it across
 all paths. A retry can change the recorded initiator. An independent follow-up
 can have a parent. A real child can acquire its own root assignment.
 
-ADR-0310 assigns Core responsibility for a stable `InitiatorIdentity` and one
+ADR-0320 assigns Core responsibility for a stable `InitiatorIdentity` and one
 `InitiatorRun` per independent launch. The instantiating binding owns the policy.
 A Work case keeps the verified Task anchor across independent submissions.
 Run Now keeps the Trigger as the initiator. ADR-0314 requires both values

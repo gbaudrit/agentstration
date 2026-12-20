@@ -26,7 +26,7 @@
     <Feedback>@if (!string.IsNullOrWhiteSpace(deploymentError)) { <div class="form-alert form-alert-danger" role="alert"><strong>@T("DeploymentFailed")</strong><span>@deploymentError</span></div> }@if (!string.IsNullOrWhiteSpace(deploymentMessage)) { <div class="form-alert form-alert-success" role="status"><strong>@T("DeploymentReady")</strong><span>@deploymentMessage</span></div> }</Feedback>
     <OverviewMetrics>@if (agent is not null) { @Metrics }</OverviewMetrics>
     <OverviewSummary Context="identity">@if (agent is not null) {
-        <AgentResourceSummary Resource="agent" Identity="identity" RunHref="" ShowModelResolution="false" KnownModelProfileHref="@ModelProfileUrl" KnownRuntimeProfileHref="@RuntimeProfileUrl">
+        <AgentResourceSummary Resource="agent" Identity="identity" ShowModelResolution="false" KnownModelProfileHref="@ModelProfileUrl" KnownRuntimeProfileHref="@RuntimeProfileUrl">
             <AdditionalContent><p class="muted">@T("NamespacedProvenance")</p></AdditionalContent>
         </AgentResourceSummary>
     }</OverviewSummary>
