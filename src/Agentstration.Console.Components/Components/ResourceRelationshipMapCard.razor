@@ -3,6 +3,8 @@
 @using Agentstration.Web.Components.Pages
 @using Agentstration.Web.Components.ResourceRelations
 @using Agentstration.Web.SystemExplorer
+@using Agentstration.Web.Components.State
+@inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
 @implements IDisposable
@@ -66,7 +68,7 @@
                     else
                     {
                         <SystemGraphDiagram @ref="diagram" FillContainer Page="current.Graph" Label="@T("OverviewMap.Title")"
-                            RelationshipLabels="labels" Options="options" Selected="SelectNode" LinkSelected="SelectLink"
+                            RelationshipLabels="labels" Options="options" Selected="SelectNode" LinkSelected="SelectLink" OverviewActions="LoadOverviewActionsAsync"
                             LoadingChanged="value => diagramLoading = value" Failed="() => diagramFailed = true" />
                         @if (linksOpen) { @ResizeHandle("map-links", "OverviewMap.ResizeLinks", LinksId) }
                         @if (selectedLink is not null || selectedNode is not null) { @ResizeHandle("map-inspector", "WorkspaceResizeInspector", InspectorId) }
@@ -99,16 +101,19 @@
                         <header><h3>@T("WorkspacePreview")</h3><button class="icon-button" type="button" aria-label="@T("RelationsCloseDetails")" @onclick="CloseInspectorAsync"><TablerIcon Name="x" /></button></header>
                         <div class="map-detail-content">
                             <h4>@Name(node)</h4>
-                            <ConsoleGraphResourcePreview Node="node" Context="Context" RepresentedNodes="current.RepresentedNodes[node.Id]">
-                                @if (node.ExternalService is { } external)
-                                {
-                                    <p>@external.Origin</p>
-                                }
-                                else
-                                {
-                                    <p>@Kind(node.DisplayKind) @node.Evidence?.Publication</p>
-                                }
-                            </ConsoleGraphResourcePreview>
+                            <CascadingValue Value="quickActionPreview" IsFixed="true">
+                                <ConsoleGraphResourcePreview Node="node" Context="Context" RepresentedNodes="current.RepresentedNodes[node.Id]"
+                                    OverviewHref="@(ConsoleResourceQuickActions.Supports(node.Identity.Kind) ? options?.OverviewCards?.GetValueOrDefault(node.Id)?.DetailsHref : null)">
+                                    @if (node.ExternalService is { } external)
+                                    {
+                                        <p>@external.Origin</p>
+                                    }
+                                    else
+                                    {
+                                        <p>@Kind(node.DisplayKind) @node.Evidence?.Publication</p>
+                                    }
+                                </ConsoleGraphResourcePreview>
+                            </CascadingValue>
                         </div>
                     </aside>
                 }
@@ -161,12 +166,29 @@
     private Dictionary<string, SystemGraphNode> observedNodes = new(StringComparer.Ordinal);
     private Dictionary<SystemGraphIdentity, string> displayNames = [];
     private CancellationTokenSource? cancellation;
+    private CancellationTokenSource actionRequests = new();
+    private readonly ResourceQuickActionPreview quickActionPreview = new();
+    private ConsoleContextState? consoleContext;
     private ResourceRelationshipMapLink? selectedLink;
     private SystemGraphNode? selectedNode;
     private ElementReference linkDetail, fullscreenButton, linksButton;
     private SystemGraphDiagram? diagram;
     private bool maximized, linksOpen, diagramLoading;
     private bool loading = true, failed, truncated, reload, diagramFailed, disposed, focusDetail;
+
+    protected override void OnInitialized()
+    {
+        consoleContext = Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState;
+        if (consoleContext is not null) consoleContext.Changed += OnConsoleContextChanged;
+    }
+
+    private void OnConsoleContextChanged() => _ = InvokeAsync(() =>
+    {
+        if (disposed) return;
+        ResetActionRequests();
+        if (options is not null) options = options with { };
+        StateHasChanged();
+    });
 
     protected override void OnParametersSet()
     {
@@ -263,7 +285,9 @@
         {
             var scope = node.Identity.OwnerScope.Kind;
             return new SystemGraphOverviewCard(ResourceScopeBadge.Marker(scope), Forms[$"ResourceScope.{scope}"].Value,
-                SystemGraphResourceUrls.Details(node, Context, photo));
+                SystemGraphResourceUrls.Details(node, Context, photo),
+                ConsoleResourceQuickActions.Supports(node.Identity.Kind) &&
+                    ConsoleGraphResourcePreview.ResolveDefinition(node, next.RepresentedNodes[node.Id]) is not null);
         }, StringComparer.Ordinal);
         var graph = map is { } previous && nodes.SequenceEqual(previous.Graph.Nodes) &&
             next.Graph.Relations.SequenceEqual(previous.Graph.Relations) && nextLabels.Count == labels.Count &&
@@ -278,6 +302,31 @@
         if (selectedLink is { } link) selectedLink = next.Links.FirstOrDefault(value => value.Evidence.Id == link.Evidence.Id);
         if (selectedNode is { } node) selectedNode = SelectionNode(node.Id);
         return true;
+    }
+
+    private async Task<IReadOnlyList<SystemGraphOverviewAction>> LoadOverviewActionsAsync(string id)
+    {
+        if (disposed || consoleContext is null || options?.OverviewCards?.GetValueOrDefault(id) is not { HasQuickActions: true, DetailsHref: { } href }
+            || ActionDefinition(id) is not { } target) return [];
+
+        var token = actionRequests.Token;
+        var identity = target.Identity;
+        var address = ScopedResourceAddress.Create(identity.OwnerScope, identity.Namespace, identity.Kind, identity.Name);
+        var expectation = new ResourcePreviewExpectation(Context, identity.ResourceUid, target.Evidence?.Generation, target.Evidence?.ETag);
+        var actions = await ConsoleResourceQuickActions.ResolveAsync(address, expectation, consoleContext, Services, href, quickActionPreview, token);
+        if (disposed || token.IsCancellationRequested || target != ActionDefinition(id)) return [];
+        return actions.Select(action => new SystemGraphOverviewAction(action.Id, action.Icon, action.Label, action.Href)).ToArray();
+    }
+
+    private SystemGraphNode? ActionDefinition(string id) => SelectionNode(id) is { } node &&
+        map?.RepresentedNodes.TryGetValue(id, out var represented) == true ? ConsoleGraphResourcePreview.ResolveDefinition(node, represented) : null;
+
+    private void ResetActionRequests()
+    {
+        actionRequests.Cancel();
+        actionRequests.Dispose();
+        actionRequests = new();
+        quickActionPreview.Clear();
     }
 
     private void ToggleMaximized() => maximized = !maximized;
@@ -298,6 +347,7 @@
 
     private void Reset()
     {
+        ResetActionRequests();
         observation = null;
         map = null;
         options = null;
@@ -306,7 +356,7 @@
         truncated = failed = diagramFailed = false;
         CloseSelection();
     }
-    private void CloseSelection() { selectedLink = null; selectedNode = null; }
+    private void CloseSelection() { selectedLink = null; selectedNode = null; quickActionPreview.Clear(); }
     private SystemGraphNode? SelectionNode(string id)
     {
         var node = map?.Graph.Nodes.FirstOrDefault(node => node.Id == id);
@@ -315,11 +365,13 @@
     }
     private void SelectNode(string id)
     {
+        quickActionPreview.Clear();
         selectedNode = selectedNode?.Id == id ? null : SelectionNode(id);
         selectedLink = null;
     }
     private void SelectLink(string id)
     {
+        quickActionPreview.Clear();
         selectedLink = selectedLink?.Evidence.Id == id ? null : map?.Links.FirstOrDefault(link => link.Evidence.Id == id);
         selectedNode = null;
     }
@@ -353,6 +405,10 @@
     public void Dispose()
     {
         disposed = true;
+        if (consoleContext is not null) consoleContext.Changed -= OnConsoleContextChanged;
+        actionRequests.Cancel();
+        actionRequests.Dispose();
+        quickActionPreview.Clear();
         cancellation?.Cancel();
         GC.SuppressFinalize(this);
     }

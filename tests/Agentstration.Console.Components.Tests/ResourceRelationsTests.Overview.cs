@@ -1,9 +1,14 @@
+using System.Net;
+using System.Net.Http.Json;
+using Agentstration.Agents;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.State;
+using Agentstration.Web.Console;
 using Agentstration.Web.SystemExplorer;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -67,6 +72,80 @@ public sealed partial class ResourceRelationsTests
     {
         public string ScopeRef => actor.Value;
         public string AddToUri(string uri) => uri;
+    }
+
+    [TestMethod]
+    [DataRow("Agent", "agent-private-store", 3)]
+    [DataRow("DataSource", "store-producer-output", 2)]
+    public async Task OverviewAndPreviewShareExactAuthorizedActions(string kind, string link, int actionCount)
+    {
+        var root = Node("saved") with { Evidence = new(1, ETag: "\"saved\"") };
+        root = root with { Identity = root.Identity with { Kind = kind } };
+        var store = Node("store");
+        store = store with { Identity = store.Identity with { Kind = "Store" } };
+        var client = new Client([root, store], [new(root.Id, store.Id, link)]);
+        var owner = root.Identity.OwnerScope;
+        Resource saved = kind == "Agent"
+            ? new AgentResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Definition = new() { DisplayName = "Saved", Instructions = "Fixture", ModelProfile = new("default", owner) }
+            }
+            : new DataSourceResource { ApiVersion = ResourceApiVersions.CoreV1, Definition = new() { DisplayName = "Saved" } };
+        saved = saved with { Kind = kind, Uid = root.Identity.ResourceUid, Generation = 1, ScopeRef = owner, Metadata = new() { Name = "saved" } };
+        using var handler = new OverviewSavedResourceHandler(saved);
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        var actor = new ResourceListContextProvider
+        {
+            Scope = owner.Value,
+            Permissions = new HashSet<string> { AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.ResourcesWrite, AuthorizationPermissions.RunsExecute }
+        };
+        using var context = Context(client).WithResourceListContext(actor);
+        context.Services.AddSingleton<IManagementApiClient>(new ManagementApiClient(http));
+        context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
+        var state = context.Services.GetRequiredService<ConsoleContextState>();
+        await state.EnsureLoadedAsync(CancellationToken.None);
+        var page = context.Render<ResourceRelationshipMapCard>(p => p.Add(c => c.Client, client)
+            .Add(c => c.Root, root.Id).Add(c => c.Context, owner).Add(c => c.Namespace, ResourceNamespace.Default));
+        page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("[data-testid=resource-relationship-map]").GetAttribute("aria-busy")));
+        var diagram = page.FindComponent<SystemGraphDiagram>().Instance;
+        Assert.AreEqual(0, handler.Reads, "Loading the map does not read resource snapshots.");
+        Assert.IsEmpty(await page.InvokeAsync(() => diagram.GetOverviewActions(store.Id)));
+        var onDemand = await page.InvokeAsync(() => diagram.GetOverviewActions(root.Id));
+        Assert.HasCount(actionCount, onDemand);
+        Assert.AreEqual(1, handler.Reads);
+
+        await page.InvokeAsync(() => diagram.SelectNode(root.Id));
+        page.WaitForAssertion(() => Assert.HasCount(actionCount, page.FindAll(".resource-quick-actions-buttons a")));
+        var rendered = page.FindAll(".resource-quick-actions-buttons a");
+        Assert.AreEqual(2, handler.Reads);
+        var actions = await page.InvokeAsync(() => diagram.GetOverviewActions(root.Id));
+        CollectionAssert.AreEqual(onDemand.ToArray(), actions.ToArray());
+        CollectionAssert.AreEqual(rendered.Select(anchor => anchor.GetAttribute("href")).ToArray(), actions.Select(action => action.Href).ToArray());
+        CollectionAssert.AreEqual(rendered.Select(anchor => anchor.TextContent.Trim()).ToArray(), actions.Select(action => action.Label).ToArray());
+        Assert.AreEqual(2, handler.Reads, "The card reuses the saved resource already loaded by the inspector.");
+
+        actor.Permissions = new HashSet<string> { AuthorizationPermissions.ResourcesRead };
+        await page.InvokeAsync(() => state.LoadAsync(CancellationToken.None));
+        Assert.AreEqual("open", (await page.InvokeAsync(() => diagram.GetOverviewActions(root.Id))).Single().Id);
+        actor.Scope = ResourceScopeRef.Workspace(Guid.NewGuid()).Value;
+        await page.InvokeAsync(() => state.LoadAsync(CancellationToken.None));
+        Assert.IsEmpty(await page.InvokeAsync(() => diagram.GetOverviewActions(root.Id)));
+    }
+
+    private sealed class OverviewSavedResourceHandler(Resource resource) : HttpMessageHandler
+    {
+        public int Reads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Reads++;
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual(resource.Kind == "Agent" ? "/api/agents/saved" : "/api/datasources/saved", request.RequestUri!.AbsolutePath);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(resource, resource.GetType()) };
+            response.Headers.ETag = new("\"saved\"");
+            return Task.FromResult(response);
+        }
     }
 
     [TestMethod]

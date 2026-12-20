@@ -92,8 +92,8 @@
 
     private ResourceScopeRef? Actor => Expectation?.Context ?? ActorContext;
     private string EffectiveOverviewHref => OverviewHref ?? DefaultOverviewHref;
-    private string EffectiveDefinitionHref => DefinitionHref ?? (EffectiveOverviewHref.Length == 0 ? "" : EffectiveOverviewHref.Split('#')[0] + "#definition/configuration");
-    private string EffectiveRunHref => RunHref ?? ConsoleResourceUrls.Resource("/agents", Address.Name, Address.Namespace, Address.ScopeRef, Actor).Replace("?", "/run?", StringComparison.Ordinal);
+    private string EffectiveDefinitionHref => DefinitionHref ?? ConsoleResourceQuickActions.DefinitionHref(EffectiveOverviewHref);
+    private string EffectiveRunHref => RunHref ?? AgentResourceActions.RunHref(Address, Actor);
     private string EffectiveDesignerHref => DesignerHref ?? (Address.Namespace.IsDefault ? "/flows" : $"/namespaces/{Uri.EscapeDataString(Address.Namespace.Value)}/flows")
         + $"/{Uri.EscapeDataString(Address.Name)}/designer?scopeRef={Uri.EscapeDataString(Address.ScopeRef.Value)}&context={Uri.EscapeDataString(Actor!.Value.Value)}";
     private string DefaultOverviewHref => Address.Kind switch

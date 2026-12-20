@@ -21,6 +21,7 @@
     [Parameter] public IReadOnlyDictionary<string, string>? OverlayNotes { get; set; }
     [Parameter] public IReadOnlyDictionary<string, string>? ViewportLabels { get; set; }
     [Parameter] public SystemGraphDiagramOptions? Options { get; set; }
+    [Parameter] public Func<string, Task<IReadOnlyList<SystemGraphOverviewAction>>>? OverviewActions { get; set; }
     [Parameter] public EventCallback<string> LinkSelected { get; set; }
     [Parameter] public EventCallback<string> Selected { get; set; }
     [Parameter] public EventCallback Failed { get; set; }
@@ -78,6 +79,11 @@
     public Task FocusRootAsync() => ChangeViewportAsync("focus");
     [JSInvokable] public Task SelectNode(string id) => !disposed && Page.Nodes.Any(node => node.Id == id) ? Selected.InvokeAsync(id) : Task.CompletedTask;
     [JSInvokable] public Task SelectLink(string id) => !disposed && Page.Relations.Any(edge => edge.Kind == id && id.StartsWith("summary:", StringComparison.Ordinal)) ? LinkSelected.InvokeAsync(id) : Task.CompletedTask;
+    [JSInvokable]
+    public Task<IReadOnlyList<SystemGraphOverviewAction>> GetOverviewActions(string id) =>
+        !disposed && Options?.OverviewCards?.GetValueOrDefault(id)?.HasQuickActions == true && OverviewActions is { } load
+            ? load(id) : Task.FromResult<IReadOnlyList<SystemGraphOverviewAction>>([]);
+
     public async ValueTask DisposeAsync()
     {
         disposed = true;

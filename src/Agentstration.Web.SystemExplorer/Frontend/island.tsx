@@ -7,8 +7,8 @@ import {OverviewGraphvizAdapter} from './overview-layout';
 import {focusedResourceViewport,resourceViewportAnchor} from './resource-viewport';
 import {DiagramRenderQueue,DiagramRenderInput,DiagramOptions} from './render-queue';
 import {buildDeploymentModel} from './deployment-model';
-import {overviewNodes, overviewStyles, OverviewCardContext, type OverviewCard} from './overview-diagram';
-type Callback={invokeMethodAsync(method:string,id:string):Promise<void>};
+import {overviewNodes, overviewStyles, OverviewCardContext, type OverviewAction, type OverviewCard} from './overview-diagram';
+type Callback={invokeMethodAsync<T>(method:string,id:string):Promise<T>};
 type Mount={root:Root; graphviz?:GraphvizWasmAdapter; overviewGraphviz?:OverviewGraphvizAdapter; queue:DiagramRenderQueue; revision:number; focusRoot?:string; focusAnchor?:number; pendingFocus?:string; viewport?:{zoomIn:()=>unknown;zoomOut:()=>unknown;fit:()=>unknown;focus:(id?:string)=>unknown;initial:()=>unknown}};
 function ThemedDiagram({element,children,revision,fit}:{element:HTMLElement;children:(scheme:'light'|'dark')=>React.ReactNode;revision:object;fit?:()=>void}){
  const shell=element.closest('.app-shell')??document.documentElement;
@@ -51,7 +51,12 @@ async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,cu
  if(!current()||mounts.get(element)!==mount)return true;
  mount.focusRoot=input.options?.root?rendererId(input.options.root):undefined;
  mount.focusAnchor=input.options?.root?resourceViewportAnchor(input.options.root,input.page.relations):.5;
- mount.root.render(<OverviewCardContext.Provider value={{cards, openLabel: input.labels['overview:open']}}><LikeC4ModelProvider likec4model={layouted}><ThemedDiagram element={element} revision={layouted} fit={fit}>{scheme=><ReactLikeC4 colorScheme={scheme}
+ const loadActions = input.overviewActions;
+ const loadCardActions = loadActions ? (renderer: string) => {
+  const id = ids.get(renderer);
+  return id && current() && mounts.get(element) === mount && mount.revision === revision ? loadActions(id) : Promise.resolve([]);
+ } : undefined;
+ mount.root.render(<OverviewCardContext.Provider value={{cards, openLabel: input.labels['overview:open'], loadActions: loadCardActions}}><LikeC4ModelProvider likec4model={layouted}><ThemedDiagram element={element} revision={layouted} fit={fit}>{scheme=><ReactLikeC4 colorScheme={scheme}
   {...overview && {renderNodes: overviewNodes, background: 'solid'}}
   onInitialized={({xyflow})=>{
   if(!current()||mounts.get(element)!==mount)return;
@@ -84,7 +89,8 @@ export function render(element:HTMLElement,page:GraphPage,labels:Record<string,s
   const created:Mount={root:createRoot(element),revision:0,queue:new DiagramRenderQueue((input,current)=>apply(element,created,input,current))};
   mounts.set(element,created);mount=created;
  }
- return mount.queue.enqueue({page,labels,notes:overlayNotes??{},options,select:id=>{void callback.invokeMethodAsync('SelectNode',id);},selectLink:id=>{void callback.invokeMethodAsync('SelectLink',id);}});
+ return mount.queue.enqueue({page,labels,notes:overlayNotes??{},options,select:id=>{void callback.invokeMethodAsync('SelectNode',id);},selectLink:id=>{void callback.invokeMethodAsync('SelectLink',id);},
+  overviewActions:id=>callback.invokeMethodAsync<readonly OverviewAction[]>('GetOverviewActions',id)});
 }
 export function dispose(element:HTMLElement) {
  const previous=mounts.get(element);

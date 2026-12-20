@@ -6,7 +6,7 @@
 @if (Definition is { } node)
 {
     <ConsoleResourcePreview @key="@((Context, node))"
-        Address="@ScopedResourceAddress.Create(node.Identity.OwnerScope, node.Identity.Namespace, node.Identity.Kind, node.Identity.Name)"
+        OverviewHref="@OverviewHref" Address="@ScopedResourceAddress.Create(node.Identity.OwnerScope, node.Identity.Namespace, node.Identity.Kind, node.Identity.Name)"
         Expectation="@(new ResourcePreviewExpectation(Context, node.Identity.ResourceUid, node.Evidence?.Generation, node.Evidence?.ETag))" />
 }
 else
@@ -23,13 +23,17 @@ else
     [Parameter, EditorRequired] public ResourceScopeRef Context { get; set; }
     [Parameter] public IReadOnlyList<SystemGraphNode> RepresentedNodes { get; set; } = [];
     [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string? OverviewHref { get; set; }
 
     private SystemGraphNode? Definition => ConsoleResourcePreview.SupportsKind(Node.Identity.Kind) ? CurrentDefinition : null;
 
-    private SystemGraphNode? CurrentDefinition => IsDefinition(Node) ? Node
-        : Node.State == "recorded-generation" && Node.Evidence?.Generation is { } generation
-            ? RepresentedNodes.FirstOrDefault(node => IsDefinition(node) && node.Identity == Node.Identity && node.Evidence?.Generation == generation)
+    private SystemGraphNode? CurrentDefinition => ResolveDefinition(Node, RepresentedNodes);
+
+    internal static SystemGraphNode? ResolveDefinition(SystemGraphNode node, IReadOnlyList<SystemGraphNode> represented) => IsDefinition(node) ? node
+        : node.State == "recorded-generation" && node.Evidence?.Generation is { } generation
+            ? represented.FirstOrDefault(value => IsDefinition(value) && value.Identity == node.Identity && value.Evidence?.Generation == generation)
             : null;
+
     private string? FallbackHref
     {
         get
