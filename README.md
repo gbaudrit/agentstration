@@ -111,6 +111,8 @@ The authoritative server generates its RS256 delegation key in `Data:Directory` 
 
 Use `--launch-profile http-NoBootstrap` or `--launch-profile https-NoBootstrap` to start Development without applying initial profiles. These launch profiles retain the catalog path and selected profiles but set `InitialBootstrapEnabled` to `false`. Published applications, Production, and runs using `--no-launch-profile` do not activate the Development profile. Without declarative bootstrap, `/bootstrap` remains available to create the first global local administrator plus the initial Tenant and Workspace interactively.
 
+An enabled startup skips a composition that already succeeded for the same target with the same ordered profiles, files, and configured bindings. See the [declarative bootstrap reference](docs/reference/declarative-bootstrap.md).
+
 When `Agentstration.AppHost` is the Visual Studio startup project, select its `https` profile for the default bootstrap or `https-NoBootstrap` to disable it for the orchestrated Console resource.
 
 For occasional access from another machine on your private network, select the AppHost's `https-LAN` profile (`https-LAN-NoBootstrap` without initial bootstrap). It adds HTTPS access to the Console on port `7101` and Workplace on port `7181`. See the [LAN profile setup](docs/getting-started/local-installation.md#optional-aspire-lan-profile) for certificate and firewall configuration.
