@@ -1,0 +1,34 @@
+[
+  {
+    "family": "agents",
+    "retained": true,
+    "savedOwnerPinned": true,
+    "inheritedReadOnly": true,
+    "noReload": true
+  },
+  {
+    "family": "flows",
+    "retained": true,
+    "savedOwnerPinned": true,
+    "inheritedReadOnly": true,
+    "noReload": true
+  },
+  {
+    "family": "modelprofiles",
+    "retained": true,
+    "savedOwnerPinned": true,
+    "inheritedReadOnly": true,
+    "noReload": true
+  },
+  {
+    "flowUnavailableRecovery": true,
+    "homonymNotOpened": true,
+    "explicitReturn": true,
+    "explicitList": true
+  },
+  {
+    "mobileFlowRetained": true,
+    "noHorizontalOverflow": true,
+    "noBrowserErrors": true
+  }
+]

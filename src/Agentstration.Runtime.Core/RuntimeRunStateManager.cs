@@ -178,6 +178,7 @@ public sealed class RuntimeRunStateManager
                 StartedAt = started.Timestamp,
                 ProviderId = context.ToolProviderId,
                 ExternalToolId = context.ExternalToolId,
+                AgentName = context.AgentName ?? context.AgentId,
                 Arguments = captureOptions.CaptureArguments(context.Arguments, context.PersistArguments),
                 CorrelationId = context.CorrelationId
             },
@@ -188,7 +189,11 @@ public sealed class RuntimeRunStateManager
                 completed.Timestamp,
                 completed.Duration,
                 RuntimeRunState.Succeeded,
-                null),
+                null) with
+            {
+                EstimatedResultTokens = completed.EstimatedResultTokens,
+                HasResponse = completed.Response is not null
+            },
             ToolExecutionFailed failed => Terminal(
                 current,
                 failed.Context,
@@ -215,6 +220,7 @@ public sealed class RuntimeRunStateManager
             StartedAt = current?.StartedAt ?? evaluated.Timestamp,
             ProviderId = evaluated.Context.ToolProviderId,
             ExternalToolId = evaluated.Context.ExternalToolId,
+            AgentName = evaluated.Context.AgentName ?? evaluated.Context.AgentId,
             Arguments = captureOptions.CaptureArguments(evaluated.Context.Arguments, evaluated.Context.PersistArguments),
             CorrelationId = evaluated.Context.CorrelationId,
             Governance = evaluated.Evaluations.ToArray()
@@ -241,6 +247,7 @@ public sealed class RuntimeRunStateManager
             DurationMilliseconds = duration.TotalMilliseconds,
             ProviderId = context.ToolProviderId,
             ExternalToolId = context.ExternalToolId,
+            AgentName = context.AgentName ?? context.AgentId,
             Arguments = captureOptions.CaptureArguments(context.Arguments, context.PersistArguments),
             Error = error,
             FailureKind = failureKind,

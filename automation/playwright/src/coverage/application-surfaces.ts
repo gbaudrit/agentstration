@@ -227,7 +227,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
   {
     id: 'agent-runner', host: 'console', source: `${consolePages}/AgentRunner.razor`, routes: ['/agents/{Name}/run', '/runs/{RunId}'], fixtureKeys: ['name', 'runId'],
     pageObject: 'src/pages/execution-scopes.page.ts', journey: 'exercise-execution-scopes',
-    specification: 'tests/execution-scopes.spec.ts', coverage: 'covered',
+    specification: 'tests/execution-scopes.spec.ts', relatedSpecifications: ['tests/flow-observability.spec.ts'], coverage: 'covered',
   },
   coveredFlow('agent-runs', `${consolePages}/AgentRuns.razor`, ['/agent-runs'], [], 'inspect-flow-observability'),
   {
@@ -259,7 +259,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
   {
     id: 'flow-run-details', host: 'console', source: `${consolePages}/FlowRunDetails.razor`, routes: ['/flow-runs/{RunId}'], fixtureKeys: ['runId'],
     pageObject: 'src/pages/execution-scopes.page.ts', journey: 'exercise-execution-scopes',
-    specification: 'tests/execution-scopes.spec.ts', coverage: 'covered',
+    specification: 'tests/execution-scopes.spec.ts', relatedSpecifications: ['tests/flow-observability.spec.ts'], coverage: 'covered',
   },
   coveredFlow('run-events', `${consolePages}/RunEvents.razor`, ['/run-events'], [], 'inspect-flow-observability'),
   coveredFlow('tasks', `${consolePages}/Tasks.razor`, ['/tasks', '/work'], [], 'inspect-flow-observability'),
@@ -376,6 +376,11 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
   lifecycleSurface('data-source-profile-editor', 'DataSourceProfileEditor', ['/data-source-profiles/new', '/data-source-profiles/{Name}'], 731, ['name']),
   lifecycleSurface('data-sources', 'DataSources', ['/data-sources'], 731),
   lifecycleSurface('data-source-editor', 'DataSourceEditor', ['/data-sources/new', '/data-sources/{Name}'], 731, ['name']),
+  planned('data-source-query-details', `${consolePages}/DataSourceQueryDetails.razor`, ['/data-source-queries/new', '/data-source-queries/{Name}'], 1180, ['name']),
+  planned('data-spaces', `${consolePages}/DataSpaces.razor`, ['/data-spaces'], 1457),
+  planned('data-space-details', `${consolePages}/DataSpaceDetails.razor`, ['/data-spaces/new', '/data-spaces/{Name}'], 1457, ['name']),
+  planned('data-materializations', `${consolePages}/DataMaterializations.razor`, ['/data-materializations'], 1471),
+  planned('data-materialization-details', `${consolePages}/DataMaterializationDetails.razor`, ['/data-materializations/new', '/data-materializations/{Name}'], 1471, ['name']),
   {
     id: 'artifacts', host: 'console', source: `${consolePages}/Artifacts.razor`, routes: ['/artifacts'], fixtureKeys: [],
     pageObject: 'src/pages/artifact-administration.page.ts', journey: 'inspect-artifact-content',
@@ -392,6 +397,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
     journey: 'inspect-artifact-content', specification: 'tests/artifact-content.spec.ts', coverage: 'covered',
   },
   coveredDistribution('bootstrap-profiles', `${consolePages}/BootstrapProfiles.razor`, ['/settings/bootstrap']),
+  planned('applied-bootstrap-profiles', `${consolePages}/AppliedBootstrapProfiles.razor`, ['/settings/bootstrap/applied', '/settings/bootstrap/applied/{ProfileId}'], 1277, ['profileId']),
   planned('bootstrap-startup-progress', `${consolePages}/BootstrapStartupProgress.razor`, ['/startup/progress'], 1251),
   coveredDistribution('packs', `${consolePages}/Packs.razor`, ['/packs']),
   planned('installed-pack-details', `${consolePages}/InstalledPackDetails.razor`, ['/packs/resources/{Name}'], 1258, ['name']),

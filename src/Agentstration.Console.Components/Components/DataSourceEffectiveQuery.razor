@@ -1,0 +1,22 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+<pre class="runner-json" data-testid="@TestId">@Text</pre>
+
+@code {
+    [Parameter, EditorRequired] public JsonElement Query { get; set; }
+    [Parameter] public string? TestId { get; set; }
+
+    private string Text => Query.ValueKind == JsonValueKind.Object && Query.EnumerateObject().Any()
+        ? "?" + string.Join('&', Query.EnumerateObject().Select(option =>
+            $"{option.Name}={EncodeValue(option.Value.GetString()!)}"))
+        : Localizer["Queries.NoODataOptions"].Value;
+
+    private static string EncodeValue(string value) => Uri.EscapeDataString(value)
+        .Replace("%27", "'", StringComparison.Ordinal)
+        .Replace("%28", "(", StringComparison.Ordinal)
+        .Replace("%29", ")", StringComparison.Ordinal)
+        .Replace("%2C", ",", StringComparison.Ordinal)
+        .Replace("%3A", ":", StringComparison.Ordinal);
+}

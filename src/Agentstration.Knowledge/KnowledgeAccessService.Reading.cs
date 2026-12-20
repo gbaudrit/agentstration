@@ -14,7 +14,7 @@ public sealed partial class KnowledgeAccessService
     {
         var artifact = snapshot.Artifacts[document];
         if (!IsText(artifact.MediaType)) throw Error("knowledge_access_media_type_unsupported");
-        if (artifact.Length is < 0 or > MaximumDocumentBytes) throw Error("knowledge_access_document_limit");
+        if (artifact.Length < 0 || artifact.Length > limits.MaximumDocumentBytes) throw Error("knowledge_access_document_limit");
         var bytes = await content.ReadAsync(snapshot, artifact, ct);
         if (bytes.Length != artifact.Length) throw Error("knowledge_access_content_incomplete");
         try { return Utf8.GetString(bytes.Span); }
@@ -35,9 +35,9 @@ public sealed partial class KnowledgeAccessService
 
     public async Task<KnowledgeAccessResult> ReadAsync(KnowledgeSourceId id, KnowledgeReadRequest request, CancellationToken ct)
     {
-        if (request.Range is { } range && (range.Start < 0 || range.End < range.Start || range.End > MaximumDocumentBytes))
+        if (request.Range is { } range && (range.Start < 0 || range.End < range.Start || range.End > limits.MaximumDocumentBytes))
             throw Error("knowledge_access_range_invalid");
-        if (request.MaxCharacters is < 1 or > MaximumCharacters) throw Error("knowledge_access_read_limit");
+        if (request.MaxCharacters < 1 || request.MaxCharacters > limits.MaximumCharacters) throw Error("knowledge_access_read_limit");
         var source = await SourceAsync(id, true, ct);
         AccessToken token;
         KnowledgeSnapshotResource snapshot;
@@ -105,7 +105,8 @@ public sealed partial class KnowledgeAccessService
 
     public async Task<KnowledgeAccessResult> SearchRegexAsync(KnowledgeSourceId id, KnowledgeRegexRequest request, CancellationToken ct)
     {
-        if (request.Limit is < 1 or > 100 || request.ContextCharacters is < 0 or > 1_000)
+        if (request.Limit < 1 || request.Limit > limits.MaximumRegexMatches
+            || request.ContextCharacters < 0 || request.ContextCharacters > limits.MaximumRegexContextCharacters)
             throw Error("knowledge_access_search_limit");
         var source = await SourceAsync(id, true, ct);
         AccessToken token;
@@ -120,7 +121,7 @@ public sealed partial class KnowledgeAccessService
         }
         else
         {
-            if (string.IsNullOrEmpty(request.Pattern) || request.Pattern.Length > 512) throw Error("knowledge_access_pattern_invalid");
+            if (string.IsNullOrEmpty(request.Pattern) || request.Pattern.Length > limits.MaximumRegexPatternCharacters) throw Error("knowledge_access_pattern_invalid");
             _ = Regex(request.Pattern, request.IgnoreCase);
             var selected = await SelectAsync(source, request.SnapshotId, request.PreparationId, ct);
             if (selected.Pending is not null) return selected.Pending;
@@ -151,8 +152,8 @@ public sealed partial class KnowledgeAccessService
                 var readStart = Math.Max(0, start - token.ContextCharacters);
                 var readEnd = Math.Min(boundaries.Count - 1, end + token.ContextCharacters);
                 var excerpt = text[boundaries[readStart]..boundaries[readEnd]];
-                if (outputCharacters + excerpt.Length > MaximumCharacters && matches.Count > 0) break;
-                if (excerpt.Length > MaximumCharacters) throw Error("knowledge_access_match_limit");
+                if (outputCharacters + excerpt.Length > limits.MaximumCharacters && matches.Count > 0) break;
+                if (excerpt.Length > limits.MaximumCharacters) throw Error("knowledge_access_match_limit");
                 matches.Add(new(snapshot.Artifacts[token.Document].ArtifactId, new(start, end), new(readStart, readEnd), excerpt));
                 outputCharacters += excerpt.Length;
                 // Advance by a complete scalar after an empty match, including at end-of-document.
@@ -178,12 +179,12 @@ public sealed partial class KnowledgeAccessService
             EndOfSelection = ended
         };
     }
-    private static Regex Regex(string pattern, bool ignoreCase)
+    private Regex Regex(string pattern, bool ignoreCase)
     {
         try
         {
             return new(pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant
-            | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None), TimeSpan.FromMilliseconds(100));
+            | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None), limits.RegexTimeout);
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
         { throw Error("knowledge_access_pattern_invalid"); }

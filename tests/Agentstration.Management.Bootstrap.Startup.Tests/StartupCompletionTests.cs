@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using Agentstration.Bootstrap.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Packs.Contracts;
@@ -68,7 +69,8 @@ public sealed partial class DeclarativeBootstrapTests
             PlatformAdministrator(), Tenant("pack-tenant", "Pack Tenant"),
             Workspace("first", "First", "pack-tenant"), Workspace("second", "Second", "pack-tenant")));
         var profile = Directory.CreateDirectory(Path.Combine(directory.Path, "workspace-pack")).FullName;
-        await File.WriteAllTextAsync(Path.Combine(profile, "profile.yaml"), Profile("workspace-pack", "workspace"));
+        var descriptor = Path.Combine(profile, "profile.yaml");
+        await File.WriteAllTextAsync(descriptor, Profile("workspace-pack", "workspace") + "\n  version: 1.0.0");
         await File.WriteAllTextAsync(Path.Combine(profile, "10-pack.yaml"), """
             apiVersion: agentstration.io/v1
             kind: PackInstallation
@@ -96,7 +98,7 @@ public sealed partial class DeclarativeBootstrapTests
             var snapshot = first.Services.GetRequiredService<BootstrapStartupState>().Read();
             Assert.IsTrue(snapshot.Ready, snapshot.Failure?.Code);
             Assert.AreEqual(1, snapshot.Created);
-            await AssertPackInstalledAsync(first, "first");
+            await AssertPackApplicationAsync(first, "first", "1.0.0", BootstrapResourceDisposition.Create);
         }
         await using (var restart = CreateFactory(addSecondWorkspace: true))
         {
@@ -107,7 +109,7 @@ public sealed partial class DeclarativeBootstrapTests
             var resource = startup.ReadResources(new(snapshot.AttemptId))!.Items.Single();
             Assert.AreEqual("/tenants/pack-tenant/workspaces/second", resource.TargetLevel);
             Assert.AreEqual("created", resource.State);
-            await AssertPackInstalledAsync(restart, "second");
+            await AssertPackApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
         }
         await using (var unchanged = CreateFactory(addSecondWorkspace: true))
         {
@@ -116,9 +118,12 @@ public sealed partial class DeclarativeBootstrapTests
             var snapshot = startup.Read();
             Assert.IsTrue(snapshot.Ready);
             Assert.AreEqual(0, startup.ReadResources(new(snapshot.AttemptId))!.Total);
+            await AssertPackApplicationAsync(unchanged, "first", "1.0.0", BootstrapResourceDisposition.Create);
+            await AssertPackApplicationAsync(unchanged, "second", "1.0.0", BootstrapResourceDisposition.Create);
         }
 
         await WriteStartupPackAsync(archivePath, 1);
+        await File.WriteAllTextAsync(descriptor, Profile("workspace-pack", "workspace") + "\n  version: 1.0.1");
         await using (var changed = CreateFactory(addSecondWorkspace: true))
         {
             using var client = changed.CreateClient();
@@ -127,6 +132,8 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.IsTrue(snapshot.Ready);
             Assert.AreEqual(2, snapshot.Skipped);
             Assert.AreEqual(2, startup.ReadResources(new(snapshot.AttemptId))!.Total);
+            await AssertPackApplicationAsync(changed, "first", "1.0.1", BootstrapResourceDisposition.Skip);
+            await AssertPackApplicationAsync(changed, "second", "1.0.1", BootstrapResourceDisposition.Skip);
         }
     }
 
@@ -144,7 +151,8 @@ public sealed partial class DeclarativeBootstrapTests
             configure(builder);
         });
 
-    private static async Task AssertPackInstalledAsync(WebApplicationFactory<Program> factory, string workspaceName)
+    private static async Task AssertPackApplicationAsync(WebApplicationFactory<Program> factory, string workspaceName,
+        string version, BootstrapResourceDisposition disposition)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         using var system = scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
@@ -152,9 +160,16 @@ public sealed partial class DeclarativeBootstrapTests
         var tenant = await identities.FindTenantByNameAsync("pack-tenant", default);
         var workspace = await identities.FindWorkspaceByNameAsync(tenant!.Id, workspaceName, default);
         var store = scope.ServiceProvider.GetRequiredService<IResourceStore>();
-        var pack = (await store.ListExactAsync<InstalledPackResource>(
-            ResourceScopeRef.Workspace(workspace!.Id), PackKinds.InstalledPack, 0, 10, default)).Single();
+        var target = ResourceScopeRef.Workspace(workspace!.Id);
+        var pack = (await store.ListExactAsync<InstalledPackResource>(target, PackKinds.InstalledPack, 0, 10, default)).Single();
         Assert.AreEqual(InstalledPackState.Installed, pack.Value.Definition.State);
+
+        var history = scope.ServiceProvider.GetRequiredService<IBootstrapVersionHistory>();
+        var profile = (await history.ListProfilesAsync(default)).Single(item => item.Name == "workspace-pack");
+        var application = (await history.ListHistoryAsync(target, profile.Id, version, default)).Single();
+        Assert.AreEqual(BootstrapApplicationSource.Startup, application.Source);
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Status);
+        Assert.AreEqual(disposition, application.Resources.Single(item => item.Kind == PackBootstrapKinds.PackInstallation).Disposition);
     }
 
     private static async Task WriteStartupPackAsync(string path, byte revision)

@@ -673,6 +673,7 @@ public sealed partial class FlowDetailsDesignerTests
         Assert.DoesNotContain("run.Id", ownerHref);
         SelectFlowSection(context, "causality");
 
+        rendered.WaitForElement(".execution-tool-calls .tool-call-name").Click();
         rendered.WaitForAssertion(() =>
         {
             StringAssert.Contains(rendered.Markup, "news-analysis · 2.0.0");
@@ -682,13 +683,13 @@ public sealed partial class FlowDetailsDesignerTests
             Assert.Contains(run.Id, causalOwner);
             Assert.Contains("step=notify", causalOwner);
             Assert.DoesNotContain("node.FlowRunId", causalOwner);
-            var link = rendered.Find(".tool-attempts a");
+            var link = rendered.Find(".tool-detail-heading a[href*='invocationId=']");
             StringAssert.Contains(link.GetAttribute("href"), "toolCallId=flow%3Aflowrun-news%3Astep%3Anotify");
             StringAssert.Contains(link.GetAttribute("href"), "invocationId=flow%3Aflowrun-news%3Astep%3Anotify%3Aattempt%3A1");
             Assert.AreEqual(run.Id, rendered.Find(".causality-node > .panel-header .collection-qualified-name code").TextContent);
-            Assert.AreEqual("agentstration/notification.send", rendered.Find(".causality-details .collection-qualified-name code").TextContent);
-            Assert.AreEqual(invocationId, rendered.Find(".tool-attempts .copyable-value code").TextContent);
-            Assert.Contains(strings["Status.Succeeded"].Value, rendered.Find(".tool-attempts .status-badge").TextContent);
+            Assert.AreEqual("agentstration/notification.send", rendered.Find(".execution-tool-detail .tool-resource").TextContent);
+            Assert.IsTrue(rendered.FindAll(".tool-detail-identifiers .copyable-value code").Any(value => value.TextContent == invocationId));
+            Assert.Contains(strings["Status.Succeeded"].Value, rendered.Find(".execution-tool-calls .status-badge").TextContent);
             Assert.HasCount(0, rendered.FindAll(".causality-node a button"));
         });
     }
@@ -880,6 +881,7 @@ public sealed partial class FlowDetailsDesignerTests
             this.managed = managed;
             this.extensionManaged = extensionManaged;
         }
+        public bool Unpublished { get; init; }
         public ResourceScopeRef ScopeRef => scopeRef;
         public IReadOnlyDictionary<string, string> Metadata { get; init; } = new Dictionary<string, string>();
         public ResourceNamespace RequestedNamespace { get; private set; }
@@ -904,7 +906,7 @@ public sealed partial class FlowDetailsDesignerTests
         public Task<FlowResponse> GetFlowAsync(ResourceNamespace @namespace, string flowId, CancellationToken cancellationToken)
         {
             RequestedNamespace = @namespace;
-            return Task.FromResult(new FlowResponse(flowId, "Sample", null, "1.0.0", true, "1.0.0", definition, Metadata, Now, Now, Graph)
+            return Task.FromResult(new FlowResponse(flowId, "Sample", null, "1.0.0", true, Unpublished ? null : "1.0.0", definition, Metadata, Now, Now, Graph)
             {
                 Uid = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
                 Namespace = @namespace,
@@ -917,7 +919,7 @@ public sealed partial class FlowDetailsDesignerTests
             });
         }
         public Task<IReadOnlyList<FlowVersionResponse>> GetFlowVersionsAsync(ResourceNamespace @namespace, string flowId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<FlowVersionResponse>>([new FlowVersionResponse(flowId, "1.0.0", null, definition, new Dictionary<string, string>(), Now, Graph) { Namespace = @namespace, ScopeRef = scopeRef }]);
+            Task.FromResult<IReadOnlyList<FlowVersionResponse>>(Unpublished ? [] : [new FlowVersionResponse(flowId, "1.0.0", null, definition, new Dictionary<string, string>(), Now, Graph) { Namespace = @namespace, ScopeRef = scopeRef }]);
         public Task<IReadOnlyList<FlowRun>> GetFlowRunsAsync(ResourceNamespace @namespace, string flowId, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<FlowRun>>([]);
         public Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken) => Task.FromResult(FlowSummaries);
         public Task<FlowResponse> GetFlowAsync(string flowId, CancellationToken cancellationToken) =>

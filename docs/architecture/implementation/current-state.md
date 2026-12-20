@@ -267,6 +267,13 @@ AEP extensions may expose declarative Data Source Profile bundles. Agentstration
 
 Knowledge Sources project the Artifacts of one to thirty-two visible Data Sources. Each named binding selects an exact or latest successful acquisition and may apply an optional `artifact.transform/v1` Flow; omission is an identity transformation. One `knowledge.projection/v1` Flow receives every prepared input and emits the durable publishable Artifact set for a new immutable Snapshot. The built-in projection performs identity aggregation and intentionally preserves heterogeneous formats. Projection history pins the exact Data Source scopes and generations, acquisition composition, input Artifacts, optional transformation runs, projection run, retrieval Flow, output receipts, storage lineage, and integrity evidence. Input Artifacts remain provenance unless the projection emits them. See ADR-0167.
 
+Structured Knowledge Snapshots retain exact, authorized DataSpace publications
+per contribution, including their adopted revision, entity set, mapping and
+members. A projection that writes new structured content pins a DataSpace
+ingestion design at admission. Native Query and Describe use the appropriate
+retained model. Correctable OData diagnostics cross the existing Tool and AWP
+boundary without losing the error code. See [ADR-0300](../../decisions/0300-knowledge-retains-dataspace-publications.md).
+
 Published Flow contracts use the Flow-owned `flow.contract` metadata key across resource families. Artifacts, Data Sources, and Knowledge retain ownership of their contract values and schema validation, while generic Flow tooling can discover the primary contract without family-specific metadata keys. Family qualifiers such as `knowledge.capabilities` remain separate. See ADR-0166.
 
 The optional Crawl4AI `web.crawl` Tool owns site traversal and produces one bounded normalized corpus reference in addition to diagnostic page references. Data Source acquisition therefore does not require the target site to publish an Agentstration-specific aggregate file: the reusable `crawl4ai-web` Data Source Profile transfers the opaque corpus through StagedArtifact and Storage Flow boundaries. See ADR-0161 and ADR-0167.
@@ -665,3 +672,17 @@ A successful startup restores ordinary admission and redirects to the validated
 local destination. A terminal failure retains correction/restart guidance. This
 increment does not add a durable startup journal or change readiness's worker
 barrier. See [ADR-0244](../../decisions/0244-authenticated-startup-progress-and-admission.md).
+
+
+### Native function analysis boundary
+
+The existing Functions.Builtins module owns compiled function algorithms, dynamic
+content-contract analysis, XML declaration semantics and standard catalog metadata.
+Its idempotent DI extension registers implementations against Functions.Contracts;
+the generic Functions registry and Flow composition do not reference concrete
+builtin identities or implementations. Artifact-aware functions retain their
+existing governed reader and consume the Artifact public use-case boundary.
+The host accepts exact SchemaBinding proposals and validates content independently
+of pure analysis. Preview eligibility is explicit and defaults to unsupported for
+new implementations. No runtime, publication or deployment boundary changes;
+see ADR-0284.

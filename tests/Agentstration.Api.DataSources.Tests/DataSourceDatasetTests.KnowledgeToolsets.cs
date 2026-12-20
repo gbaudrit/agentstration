@@ -4,16 +4,16 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.DataSources;
-using Agentstration.Flows;
-using Agentstration.Flows.Application;
-using Agentstration.Flows.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Contracts;
 using Agentstration.Tools.Contracts;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,13 +24,13 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task MixedContributionToolsetPreviewsWithoutPublicationDescribesAndEnforcesIndependentAccess(bool workspaceExecution)
+    public async Task MixedContributionToolsetPreviewsWithoutPublicationDescribesAndEnforcesIndependentAccess()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         var model = new KnowledgeToolsetProbeModel();
         await using var factory = Factory().WithWebHostBuilder(b =>
         {
+            b.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
             b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
             { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }));
             b.ConfigureServices(services => { services.RemoveAll<IChatClientResolver>(); services.AddSingleton<IChatClientResolver>(model); });
@@ -39,7 +39,7 @@ public sealed partial class DataSourceDatasetTests
         var fixture = await PrepareAsync(factory.Services);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, false);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
         var originDefinition = Source("mixed-origin", fixture, JsonSerializer.SerializeToElement(new { dataset = "mixed" }));
         var origin = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
             originDefinition with { Definition = originDefinition.Definition with { Description = "Original supplier records" } }, default);
@@ -74,6 +74,10 @@ public sealed partial class DataSourceDatasetTests
                 TransformationFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner, Version = transform.Version, UseActiveVersion = false }
             };
         }
+        var design = await storage.AdoptAsync(factory.Services, Owner, "supplier-space",
+            StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
+                {"type":"array","items":{"type":"object","properties":{"status":{"type":"string"},"value":{"type":"integer"}},"required":["status","value"]}}
+                """)), ["status", "value"]);
         var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
         var source = await sources.CreateAsync(new()
         {
@@ -86,7 +90,7 @@ public sealed partial class DataSourceDatasetTests
                 DisplayName = "Supplier knowledge",
                 Description = "Contracts, procedures and invoices",
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
-                Output = new(storage.Reference, new(Write: true)) { DocumentCollectionUid = storage.Collection },
+                StructuredOutput = design,
                 DataSources = [await Binding("contracts", 1), await Binding("procedures", 100), await Binding("invoices", 10, 20)]
             }
         }, default);
@@ -119,7 +123,8 @@ public sealed partial class DataSourceDatasetTests
         var editorialProposal = await exposures.ProposeAsync(id, default);
         Assert.AreEqual(firstProposal.Digest, editorialProposal.Digest);
         Assert.AreEqual(contractsProposal.ContractDigest, editorialProposal.Tools.First(t => t.Route == contractsProposal.Route).ContractDigest);
-        var changed = await sources.PutAsync(id, editorial.Value.Definition with { Output = editorial.Value.Definition.Output! with { Rule = editorial.Value.Definition.Output.Rule with { MaximumReadBytes = 256 } } }, editorial.ETag, default);
+        var changed = await sources.PutAsync(id, editorial.Value.Definition with
+        { DataSources = editorial.Value.Definition.DataSources.Select(binding => binding with { MaximumAge = TimeSpan.FromHours(2) }).ToArray() }, editorial.ETag, default);
         using var stale = await client.PostAsJsonAsync($"/api/knowledgesources/{id.Value}/tool-exposure?scopeRef=/instance",
             new PublishKnowledgeSourceToolExposureRequest { ProposalDigest = firstProposal.Digest });
         Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode, await stale.Content.ReadAsStringAsync());
@@ -127,8 +132,27 @@ public sealed partial class DataSourceDatasetTests
         var exposure = await exposures.PublishAsync(id, "1.0.0", false, default, proposal.Digest);
         Assert.HasCount(14, exposure.Value.Operations);
         var describedTool = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.Describe && t.Proposal!.Contribution is null).Tool;
+        var probeAgents = new Dictionary<string, AgentResource>(StringComparer.Ordinal);
         async Task<JsonElement> Run(ResourceReference tool, object request)
         {
+            var operation = exposure.Value.Operations.Single(value => value.Tool == tool).Operation;
+            if (operation is KnowledgeSourceOperation.Read or KnowledgeSourceOperation.SearchRegex or KnowledgeSourceOperation.StructuredQuery)
+            {
+                if (!probeAgents.TryGetValue(tool.Name, out var agent))
+                {
+                    agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, $"mixed-content-probe-{probeAgents.Count}", [tool], default);
+                    probeAgents.Add(tool.Name, agent);
+                }
+                var input = "Invoke the assigned Tool.\n" + KnowledgeToolsetProbeModel.ContentProbePrefix + JsonSerializer.Serialize(request);
+                var run = await RunKnowledgeAgentAsync(factory, agent, input, Owner);
+                var assignment = (await factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>()
+                    .GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, default))!.Value;
+                Assert.HasCount(2, assignment.Attempts);
+                Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, assignment.Attempts[0].State);
+                Assert.IsNotNull(assignment.DeferredBatch);
+                Assert.AreEqual("content-probe", assignment.DeferredBatch.Calls.Single().CallId);
+                return JsonSerializer.Deserialize<JsonElement>(run.Status.Response!);
+            }
             using var response = await client.PostAsJsonAsync($"/api/tools/{tool.Name}/run?scopeRef=/instance",
                 new RunToolRequest(JsonSerializer.SerializeToElement(request), ToolRunMode.Execute));
             Assert.IsTrue(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
@@ -143,17 +167,24 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsFalse(before.GetRawText().Contains("inputSchema", StringComparison.Ordinal));
         Assert.AreEqual("Updated supplier records", before.GetProperty("contributions")[0].GetProperty("description").GetString());
         Assert.IsEmpty(await acquisitions.ListAsync(origin.Value.Namespace, origin.Value.Name, Owner, default));
-        var profile = (await access.DescribeDocumentsAsync(id, null, default)).QueryProfiles.Single();
-        var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = StructuredStorageFixture.Json("{}"), PageSize = 10 };
+        var invoiceContribution = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.StructuredQuery
+            && t.Proposal?.Contribution?.BindingName == "invoices").Proposal!.Contribution;
+        var query = new KnowledgeDocumentQueryRequest { Contribution = invoiceContribution, Query = StructuredStorageFixture.Json("{}"), PageSize = 10 };
+        var shapeFailure = await Assert.ThrowsAsync<KnowledgeAccessException>(() => access.QueryDocumentsAsync(id,
+            query with { Query = StructuredStorageFixture.Json("""{"$filter":true}""") }, default));
+        Assert.AreEqual("invalid_query", shapeFailure.Code);
+        StringAssert.Contains(shapeFailure.Message, "$filter");
+        Assert.IsEmpty(await acquisitions.ListAsync(origin.Value.Namespace, origin.Value.Name, Owner, default));
         var published = await AwaitNativeAsync(await access.QueryDocumentsAsync(id, query, default),
             pending => access.QueryDocumentsAsync(id, query with { PreparationId = pending.PreparationId }, default));
         var a = published.SnapshotId!;
         var selected = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.StructuredQuery && t.Proposal!.Contribution!.BindingName == "invoices");
-        var inputDescribe = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.Describe && t.Proposal!.Contribution?.BindingName == "invoices").Tool;
+        var inputDescribeOperation = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.Describe && t.Proposal!.Contribution?.BindingName == "invoices");
+        var inputDescribe = inputDescribeOperation.Tool;
         var aggregate = await Run(selected.Tool, new { snapshotId = a, query = new Dictionary<string, string> { ["$apply"] = "aggregate($count as Count,value with sum as Total)" } });
         Assert.AreEqual(2, aggregate.GetProperty("documentPage").GetProperty("groups")[0].GetProperty("Count").GetInt32());
         Assert.AreEqual(30, aggregate.GetProperty("documentPage").GetProperty("groups")[0].GetProperty("Total").GetInt32());
-        var records = await Run(selected.Tool, new { snapshotId = a, query = new { }, pageSize = 1 });
+        var records = await Run(selected.Tool, new { snapshotId = a, query = new Dictionary<string, string> { ["$orderby"] = "value asc" }, pageSize = 1 });
         var member = records.GetProperty("records").EnumerateArray().Single();
         Assert.AreEqual(0, member.GetProperty("memberOrdinal").GetInt32());
         Assert.AreEqual(member.GetProperty("artifactId").GetString(), records.GetProperty("documentArtifacts").EnumerateObject().Single().Value.GetString());
@@ -164,9 +195,33 @@ public sealed partial class DataSourceDatasetTests
         var contracts = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.SearchRegex && t.Proposal!.Contribution!.BindingName == "contracts");
         var matches = await Run(contracts.Tool, new { snapshotId = a, pattern = "contracts" });
         Assert.AreEqual(1, matches.GetProperty("matches").GetArrayLength());
+        var match = matches.GetProperty("matches")[0];
+        var read = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.Read && t.Proposal!.Contribution!.BindingName == "contracts");
+        var readRequest = new
+        {
+            snapshotId = a,
+            documentId = match.GetProperty("documentId").GetString(),
+            range = match.GetProperty("readRange")
+        };
+        using (var refusedRead = await client.PostAsJsonAsync($"/api/tools/{read.Tool.Name}/run?scopeRef=/instance",
+            new RunToolRequest(JsonSerializer.SerializeToElement(readRequest), ToolRunMode.Execute)))
+        {
+            Assert.AreEqual(HttpStatusCode.Conflict, refusedRead.StatusCode, await refusedRead.Content.ReadAsStringAsync());
+            var problem = await refusedRead.Content.ReadFromJsonAsync<JsonElement>();
+            StringAssert.EndsWith(problem.GetProperty("type").GetString(), "deferred_tool_admission_required");
+        }
+        var retainedText = await Run(read.Tool, readRequest);
+        Assert.AreEqual(a, retainedText.GetProperty("snapshotId").GetString());
+        var chunk = retainedText.GetProperty("chunks").EnumerateArray().Single();
+        Assert.AreEqual(readRequest.documentId, chunk.GetProperty("documentId").GetString());
+        StringAssert.Contains(chunk.GetProperty("content").GetString(), "contracts");
+
         var described = await Run(describedTool, new { snapshotId = a });
         Assert.AreEqual(a, described.GetProperty("snapshotId").GetString());
         Assert.AreEqual(3, described.GetProperty("contributions").GetArrayLength());
+        var statusTool = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.GetStatus && t.Proposal!.Contribution is null).Tool;
+        var status = await Run(statusTool, new { snapshotId = a });
+        Assert.AreEqual(a, status.GetProperty("comparedSnapshotId").GetString());
         Assert.IsTrue((await exposures.ProposeAsync(id, default)).Tools.All(t => t.Change == "unchanged"));
         var queryPin = selected.Proposal!.Contribution!;
         var page = await access.QueryDocumentsAsync(id, query with { SnapshotId = a, Contribution = queryPin, PageSize = 1 }, default);
@@ -182,7 +237,7 @@ public sealed partial class DataSourceDatasetTests
         var details = await Run(describedTool, new { snapshotId = a, input = "contracts" });
         Assert.AreEqual("input", details.GetProperty("detailLevel").GetString());
         Assert.HasCount(1, details.GetProperty("contributions").EnumerateArray());
-        Assert.HasCount(4, details.GetProperty("tools").EnumerateArray());
+        Assert.HasCount(3, details.GetProperty("tools").EnumerateArray());
         Assert.IsTrue(details.GetProperty("tools")[0].TryGetProperty("inputSchema", out _));
         var metadataOnly = await sources.PutAsync(id, changed.Value.Definition with { DataSources = changed.Value.Definition.DataSources.Select(b => b.Name == "invoices" ? b with { Description = "Current invoice purpose" } : b).ToArray() }, changed.ETag, default);
         Assert.AreEqual(changed.Value.Generation, metadataOnly.Value.Generation);
@@ -190,9 +245,10 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(previewBeforeEditorial.Digest, afterEditorial.Digest);
         Assert.IsTrue(afterEditorial.Tools.All(t => t.Change == "unchanged"));
         Assert.AreEqual("1.0.0", (await exposures.GetAsync(id, default))!.Value.ToolSetVersion);
-        var invoiceDetails = await Run(inputDescribe, new { snapshotId = a });
+        var invoiceDetails = await Run(inputDescribe, new { });
+        Assert.AreEqual(a, invoiceDetails.GetProperty("snapshotId").GetString());
         Assert.AreEqual("invoices", invoiceDetails.GetProperty("contributions")[0].GetProperty("selection").GetProperty("bindingName").GetString());
-        Assert.HasCount(4, invoiceDetails.GetProperty("tools").EnumerateArray());
+        Assert.HasCount(3, invoiceDetails.GetProperty("tools").EnumerateArray());
         var alias = overview.GetProperty("contributions").EnumerateArray().Single(c => c.GetProperty("selection").GetProperty("bindingName").GetString() == "invoices").GetProperty("input").GetString();
         var aliased = await Run(describedTool, new { snapshotId = a, input = alias });
         Assert.AreEqual("invoices", aliased.GetProperty("contributions")[0].GetProperty("selection").GetProperty("bindingName").GetString());
@@ -236,33 +292,26 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(1, enrichers);
         var present = await Agentstration.Runtime.Abstractions.RuntimeAgentPresentation.CreateAsync("Original instructions", runtimeTools, enrichers, default);
         StringAssert.Contains(present.Instructions, "Knowledge Sources assigned to this Agent", JsonSerializer.Serialize(runtimeTools.Select(t => new { t.Name, t.ProviderId, t.ExternalId, t.ScopeRef })));
+        StringAssert.Contains(present.Instructions, "Assigned contribution describe Tools");
+        var contributionOnly = await Agentstration.Runtime.Abstractions.RuntimeAgentPresentation.CreateAsync("Original instructions",
+            runtimeTools.Where(t => t.Name == inputDescribeOperation.CallableName).ToArray(), enrichers, default);
+        StringAssert.Contains(contributionOnly.Instructions, "Assigned contribution describe Tools");
+        Assert.IsFalse(contributionOnly.Instructions.Contains("Knowledge Sources assigned to this Agent", StringComparison.Ordinal));
         var accessOnly = await Agentstration.Runtime.Abstractions.RuntimeAgentPresentation.CreateAsync("Original instructions",
             runtimeTools.Where(t => t.Name.Contains("query-documents", StringComparison.Ordinal)).ToArray(), enrichers, default);
         Assert.AreEqual("Original instructions", accessOnly.Instructions);
         StringAssert.Contains(accessOnly.Tools.Single().Description!, "Current invoice purpose");
         model.Snapshot = a;
-        var flows = factory.Services.GetRequiredService<FlowService>();
-        var flow = await flows.CreateExactAsync(Owner, new CreateFlowCommand("mixed-knowledge-agent", null, "1.0.0", true,
-            new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []), Graph: new()
-            {
-                EntryStep = "input",
-                InputSchema = JsonSerializer.SerializeToElement(new { type = "object" }),
-                Steps = [new InputFlowStepDefinition { Name = "input" },
-                    new AgentFlowStepDefinition { Name = "reader", Agent = new(agent.Value.Name, ScopeRef: Owner), InputMapping = JsonSerializer.SerializeToElement("Inspect the invoices") },
-                    new OutputFlowStepDefinition { Name = "output", OutputMapping = JsonSerializer.SerializeToElement("${steps.reader.output}") }],
-                Transitions = [new("start", "input", "completed", "reader"), new("done", "reader", "success", "output")]
-            }), default, default);
-        await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, default);
-        using var submitted = await client.PostAsJsonAsync("/api/flows/mixed-knowledge-agent/runs?scopeRef=/instance",
-            new CreateFlowRunRequest(Empty, "1.0.0") { DefinitionScopeRef = Owner, ExecutionScopeRef = workspaceExecution ? ResourceScopeRef.Workspace(fixture.Context.WorkspaceId) : Owner });
-        Assert.AreEqual(HttpStatusCode.Accepted, submitted.StatusCode, await submitted.Content.ReadAsStringAsync());
-        var agentRun = (await submitted.Content.ReadFromJsonAsync<FlowRun>())!;
-        for (var i = 0; i < 600 && agentRun.Status is FlowRunStatus.Pending or FlowRunStatus.Running; i++)
-        { await Task.Delay(20); agentRun = (await client.GetFromJsonAsync<FlowRun>($"/api/flowRuns/{agentRun.Id}"))!; }
-        Assert.AreEqual(FlowRunStatus.Succeeded, agentRun.Status, model.Diagnostic + "\n" + JsonSerializer.Serialize(agentRun.Error));
+        _ = await RunKnowledgeAgentAsync(factory, agent.Value, "Inspect the invoices", Owner);
         Assert.AreEqual(3, model.ObservedAccessCount);
         Assert.AreEqual(30, model.ObservedTotal);
         Assert.AreEqual(1, model.ObservedDetailedInputs);
+        var workspace = ResourceScopeRef.Workspace((await GetBootstrapContextAsync(factory)).WorkspaceId);
+        using var workspaceClient = factory.CreateClient();
+        SelectConsoleContext(workspaceClient, workspace);
+        using var inaccessible = await workspaceClient.PostAsJsonAsync("/api/runtime/runs",
+            KnowledgeAgentRunRequest(agent.Value, "Inspect the invoices", workspace));
+        Assert.AreEqual(HttpStatusCode.NotFound, inaccessible.StatusCode, await inaccessible.Content.ReadAsStringAsync());
         _ = await sources.PutAsync(id, metadataOnly.Value.Definition with { DataSources = metadataOnly.Value.Definition.DataSources.Take(2).ToArray() }, metadataOnly.ETag, default);
         var removed = await exposures.ProposeAsync(id, default);
         Assert.HasCount(4, removed.Tools.Where(t => t.Change == "removed"));
@@ -271,10 +320,39 @@ public sealed partial class DataSourceDatasetTests
 
     }
 
+    private static CreateRuntimeRunRequest KnowledgeAgentRunRequest(AgentResource agent, string input, ResourceScopeRef executionScope) => new()
+    {
+        Agent = new(agent.Name, agent.Generation) { ScopeRef = agent.ScopeRef, ResourceUid = agent.Uid },
+        ExecutionScopeRef = executionScope,
+        Input = new() { Messages = [new(RuntimeMessageRole.User, input)] }
+    };
+
+    private static async Task<RuntimeRun> RunKnowledgeAgentAsync(WebApplicationFactory<Program> factory, AgentResource agent,
+        string input, ResourceScopeRef executionScope)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = timeout.Token;
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, executionScope);
+        using var response = await client.PostAsJsonAsync("/api/runtime/runs", KnowledgeAgentRunRequest(agent, input, executionScope), ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+        Assert.AreEqual(executionScope, run.Scope.AccessScopeRef);
+        var runtimeRuns = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        while (!run.Status.State.IsTerminal())
+        {
+            await Task.Delay(35, ct);
+            run = (await runtimeRuns.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
+        }
+        Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
+        return run;
+    }
+
     private sealed class KnowledgeToolsetProbeModel : IChatClientResolver, IChatClient
     {
+        public const string ContentProbePrefix = "Content probe arguments: ";
+
         public string? Snapshot { get; set; }
-        public string? Diagnostic { get; private set; }
         public int ObservedAccessCount { get; private set; }
         public int ObservedTotal { get; private set; }
         public int ObservedDetailedInputs { get; private set; }
@@ -284,17 +362,34 @@ public sealed partial class DataSourceDatasetTests
             var history = messages.ToArray();
             var results = history.SelectMany(m => m.Contents).OfType<FunctionResultContent>().ToArray();
             var tools = options!.Tools!.OfType<AIFunctionDeclaration>().ToArray();
-            Diagnostic = JsonSerializer.Serialize(new { options.Instructions, Tools = tools.Select(t => new { t.Name, t.Description }), Results = results.Length });
+            var argumentsLine = history.Where(message => message.Role == ChatRole.User)
+                .SelectMany(message => message.Text.Split('\n'))
+                .SingleOrDefault(line => line.StartsWith(ContentProbePrefix, StringComparison.Ordinal));
+            if (argumentsLine is not null)
+            {
+                if (results.Length > 0)
+                    return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(results.Single().Result)))
+                    { FinishReason = ChatFinishReason.Stop });
+
+                var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(argumentsLine[ContentProbePrefix.Length..]);
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new FunctionCallContent("content-probe", tools.Single().Name, arguments)]))
+                { FinishReason = ChatFinishReason.ToolCalls });
+            }
             Assert.HasCount(3, tools);
             foreach (var declaration in tools)
             {
                 var properties = declaration.JsonSchema.GetProperty("properties");
                 Assert.IsFalse(properties.TryGetProperty("request", out _));
                 Assert.IsTrue(properties.TryGetProperty("snapshotId", out _));
+                if (declaration.Name.Contains(".describe.", StringComparison.Ordinal))
+                    Assert.IsTrue(!declaration.JsonSchema.TryGetProperty("required", out var required) || required.GetArrayLength() == 0);
                 StringAssert.Contains(declaration.Description!, "do not add a request wrapper");
             }
             StringAssert.Contains(options.Instructions!, "do not add a request wrapper");
             StringAssert.Contains(options.Instructions!, "Knowledge Sources assigned to this Agent");
+            StringAssert.Contains(options.Instructions!, "Assigned contribution describe Tools");
+            StringAssert.Contains(options.Instructions!, "When detailLevel is input, continue with an assigned data Tool");
             StringAssert.Contains(options.Instructions!, "mixed-knowledge");
             Assert.IsFalse(options.Instructions!.Contains("unassigned-knowledge", StringComparison.Ordinal));
             StringAssert.Contains(options.Instructions!, "before the first data access");
@@ -305,13 +400,14 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual("object", querySchema.GetProperty("type").GetString());
             Assert.IsTrue(querySchema.GetProperty("properties").TryGetProperty("$filter", out _));
             var queryDescription = queryDeclaration.Description!;
-            StringAssert.Contains(queryDescription, "Current invoice purpose");
             StringAssert.Contains(queryDescription, "$filter");
             StringAssert.Contains(queryDescription, "eq/ne/gt/ge/lt/le");
             if (results.Length > 0)
             {
                 var described = JsonSerializer.SerializeToElement(results[0].Result);
                 StringAssert.Contains(described.GetProperty("invocationInstructions").GetString()!, "do not add a request wrapper");
+                Assert.AreEqual(Snapshot, described.GetProperty("snapshotId").GetString());
+                Assert.AreEqual("overview", described.GetProperty("detailLevel").GetString());
                 ObservedAccessCount = described.GetProperty("access").GetArrayLength();
                 Assert.AreEqual(3, ObservedAccessCount);
                 Assert.HasCount(1, described.GetProperty("contributions").EnumerateArray());
@@ -320,15 +416,29 @@ public sealed partial class DataSourceDatasetTests
             {
                 var detail = JsonSerializer.SerializeToElement(results[1].Result);
                 Assert.AreEqual("input", detail.GetProperty("detailLevel").GetString());
+                Assert.AreEqual(Snapshot, detail.GetProperty("snapshotId").GetString());
                 ObservedDetailedInputs = detail.GetProperty("contributions").GetArrayLength();
-                var recordSchema = detail.GetProperty("contributions")[0].GetProperty("recordSchemas").EnumerateArray().Single();
+                var contribution = detail.GetProperty("contributions")[0];
+                Assert.IsFalse(contribution.TryGetProperty("describeTool", out _));
+                Assert.IsFalse(contribution.TryGetProperty("describeArguments", out _));
+                StringAssert.Contains(detail.GetProperty("invocationInstructions").GetString()!, "already described");
+                var recordSchema = contribution.GetProperty("recordSchemas").EnumerateArray().Single();
                 Assert.AreEqual("object", recordSchema.GetProperty("type").GetString());
                 Assert.IsTrue(recordSchema.GetProperty("properties").TryGetProperty("status", out _));
-                Assert.HasCount(2, detail.GetProperty("tools").EnumerateArray());
+                var dataTool = detail.GetProperty("tools").EnumerateArray().Single();
+                StringAssert.Contains(dataTool.GetProperty("route").GetString()!, "query_documents");
+                Assert.HasCount(1, detail.GetProperty("access").EnumerateArray());
+                Assert.HasCount(1, detail.GetProperty("toolSummaries").EnumerateArray());
             }
             if (results.Length > 2)
             {
-                var queryResult = JsonSerializer.SerializeToElement(results[2].Result);
+                var failure = JsonSerializer.SerializeToElement(results[2].Result);
+                Assert.AreEqual("error", failure.GetProperty("state").GetString());
+                Assert.AreEqual("deferred_tool_failed", failure.GetProperty("code").GetString());
+            }
+            if (results.Length > 3)
+            {
+                var queryResult = JsonSerializer.SerializeToElement(results[3].Result);
                 ObservedTotal = queryResult.GetProperty("documentPage").GetProperty("groups")[0].GetProperty("Total").GetInt32();
                 Assert.AreEqual(30, ObservedTotal);
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "INVOICES_OK")) { FinishReason = ChatFinishReason.Stop });
@@ -342,7 +452,12 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsFalse(tool.JsonSchema.GetProperty("properties").TryGetProperty("input", out _));
                 Assert.IsEmpty(input.GetProperty("describeArguments").EnumerateObject());
             }
-            object request = results.Length < 2 ? new { snapshotId = Snapshot } : new { snapshotId = Snapshot, query = new Dictionary<string, string> { ["$apply"] = "aggregate($count as Count,value with sum as Total)" } };
+            object request = results.Length switch
+            {
+                < 2 => new { },
+                2 => new { snapshotId = Snapshot, query = new Dictionary<string, string> { ["$filter"] = "eq(true)" } },
+                _ => new { snapshotId = Snapshot, query = new Dictionary<string, string> { ["$apply"] = "aggregate($count as Count,value with sum as Total)" } }
+            };
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
                 [new FunctionCallContent("knowledge-call-" + results.Length, tool.Name, JsonSerializer.Deserialize<Dictionary<string, object?>>(JsonSerializer.Serialize(request)))]))
             { FinishReason = ChatFinishReason.ToolCalls });

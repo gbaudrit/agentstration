@@ -63,8 +63,13 @@ public sealed class LocalAiAepModelProvider(HttpClient httpClient) : IAepModelPr
 
             using var document = JsonDocument.Parse(data);
             var root = document.RootElement;
-            if (!TryFirstChoice(root, out var choice)) continue;
             var model = GetString(root, "model") ?? request.Model;
+            var usage = ParseUsage(root);
+            if (!TryFirstChoice(root, out var choice))
+            {
+                if (usage is not null) yield return new AepChatUpdate([], Model: model, Usage: usage);
+                continue;
+            }
             var finishReason = MapFinishReason(GetString(choice, "finish_reason"));
             var contents = new List<AepContent>();
             AepRole? role = null;
@@ -79,8 +84,8 @@ public sealed class LocalAiAepModelProvider(HttpClient httpClient) : IAepModelPr
                 contents.AddRange(toolCalls.OrderBy(value => value.Key).Select(value => value.Value.Build()));
                 toolCalls.Clear();
             }
-            if (contents.Count > 0 || finishReason is not null)
-                yield return new AepChatUpdate(contents, role, model, finishReason, ParseUsage(root));
+            if (contents.Count > 0 || finishReason is not null || usage is not null)
+                yield return new AepChatUpdate(contents, role, model, finishReason, usage);
         }
     }
 
@@ -176,6 +181,7 @@ public sealed class LocalAiAepModelProvider(HttpClient httpClient) : IAepModelPr
             ["messages"] = BuildMessages(request.Messages),
             ["stream"] = streaming
         };
+        if (streaming) body["stream_options"] = new JsonObject { ["include_usage"] = true };
         ApplyOptions(body, request.Options);
         if (request.Tools is { Count: > 0 })
         {

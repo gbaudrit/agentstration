@@ -18,6 +18,7 @@
 
             </QuickActions>
         </ToolResourceSummary>
+        @AdditionalContent
     }
 </div>
 
@@ -25,6 +26,7 @@
     [Parameter, EditorRequired] public ScopedResourceAddress Address { get; set; }
     [Parameter, EditorRequired] public string OverviewHref { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string DefinitionHref { get; set; } = string.Empty;
+    [Parameter] public RenderFragment? AdditionalContent { get; set; }
     private ToolResource? resource;
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private CancellationTokenSource? pending;

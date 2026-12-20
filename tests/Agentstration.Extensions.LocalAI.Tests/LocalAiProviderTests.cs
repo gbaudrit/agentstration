@@ -11,6 +11,7 @@ namespace Agentstration.ModelProviders.Tests;
 public sealed class LocalAiProviderTests
 {
     [TestMethod]
+    [TestCategory("Unit")]
     public void DescriptorDoesNotClaimBackendDependentStructuredOutputOrVision()
     {
         using var client = Client((_, _) => Task.FromResult(Json(HttpStatusCode.OK, "{}")));
@@ -25,6 +26,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ChatMapsCanonicalAllowlistedNativeAndToolOptions()
     {
         string? captured = null;
@@ -63,6 +65,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task NativeOptionsCannotEnableLocalAiMcpOrArbitraryPassthrough()
     {
         var invoked = false;
@@ -87,18 +90,26 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
-    public async Task StreamingMapsTextAndAccumulatesFragmentedToolCalls()
+    [TestCategory("Component")]
+    public async Task StreamingMapsTextFragmentedToolCallsAndTrailingUsage()
     {
-        using var client = Client((_, _) => Task.FromResult(Sse("""
+        using var client = Client(async (request, cancellationToken) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Assert.IsTrue(body.RootElement.GetProperty("stream_options").GetProperty("include_usage").GetBoolean());
+            return Sse("""
             data: {"model":"chat-model","choices":[{"delta":{"role":"assistant","content":"hello "},"finish_reason":null}]}
 
             data: {"model":"chat-model","choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","function":{"name":"weather","arguments":"{\"city\":"}}]},"finish_reason":null}]}
 
             data: {"model":"chat-model","choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Paris\"}"}}]},"finish_reason":"tool_calls"}]}
 
+            data: {"model":"chat-model","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}}
+
             data: [DONE]
 
-            """)));
+            """);
+        });
         var updates = new List<AepChatUpdate>();
 
         await foreach (var update in new LocalAiAepModelProvider(client).ChatStreamingAsync(Request(), default)) updates.Add(update);
@@ -107,10 +118,13 @@ public sealed class LocalAiProviderTests
         var call = updates.SelectMany(value => value.Contents).Single(value => value.ToolCall is not null).ToolCall!;
         Assert.AreEqual("weather", call.Name);
         Assert.AreEqual("Paris", call.Arguments.GetProperty("city").GetString());
-        Assert.AreEqual(AepFinishReason.ToolCalls, updates[^1].FinishReason);
+        Assert.AreEqual(AepFinishReason.ToolCalls, updates[^2].FinishReason);
+        Assert.IsEmpty(updates[^1].Contents);
+        Assert.AreEqual(new AepUsage(12, 4, 16), updates[^1].Usage);
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryFiltersNonChatModelsAndMapsReportedCapabilities()
     {
         using var client = Client((request, _) => Task.FromResult(request.RequestUri?.AbsolutePath == "/v1/models/capabilities"
@@ -135,6 +149,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task DiscoveryRequiresCapabilitySafeLocalAiEndpoint()
     {
         using var client = Client((_, _) => Task.FromResult(Json(HttpStatusCode.NotFound, "{}")));
@@ -145,6 +160,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task HealthUsesReadinessAndDistinguishesLoadingAndUnreachable()
     {
         string? path = null;
@@ -165,6 +181,7 @@ public sealed class LocalAiProviderTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ApiAndNetworkFailuresUseStableAepErrors()
     {
         using var rejectedClient = Client((_, _) => Task.FromResult(Json(HttpStatusCode.BadRequest, "{\"error\":{\"message\":\"invalid request\"}}")));

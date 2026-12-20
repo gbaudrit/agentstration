@@ -1,7 +1,10 @@
 # Preview PostgreSQL document profile
 
 This optional Instance profile creates a Schema, local Vault, Secret, Connected
-Service and document Storage after the PostgreSQL AEP extension is enrolled.
+Service, document Storage, DataMaterialization and DataSpace after the PostgreSQL
+AEP extension is enrolled. The Preview smoke test writes to the adopted
+PreviewDocuments entity set and verifies that the next head retains the first
+record.
 It does not create an administrator, Tenant or Workspace, enable initial bootstrap
 or provision PostgreSQL. Use the existing profile application flow and choose
 the target explicitly; automatic PR profile selection remains #1419.

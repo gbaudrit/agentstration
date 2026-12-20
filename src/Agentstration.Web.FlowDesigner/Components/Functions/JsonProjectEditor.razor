@@ -1,0 +1,17 @@
+@inherits FunctionContentEditorBase
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+
+@if (Contract?.ProjectionProperties.Count > 0 && !Value.Parameters.TryGetProperty("properties", out _))
+{
+    <JsonProjectPropertyPicker Options="Contract.ProjectionProperties" Collection="Contract.ProjectionCollection" Paths="Paths" PathsChanged="SelectAsync" ReadOnly="ReadOnly" />
+}
+else
+{
+    <p role="status">@Strings["Projection.Undetermined"]</p>
+    <FunctionContentFields Function="Function" Value="Value" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+}
+@code {
+    private IReadOnlyList<string> Paths => Value.Parameters.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Array
+        ? paths.EnumerateArray().Where(path => path.ValueKind == JsonValueKind.String).Select(path => path.GetString()!).ToArray() : [];
+    private Task SelectAsync(IReadOnlyList<string> paths) => ChangeAsync(FlowFunctionConfiguration.SelectProperties(Value, paths, Contract));
+}

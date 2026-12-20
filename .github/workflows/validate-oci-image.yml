@@ -72,7 +72,8 @@ jobs:
           python3 - <<'PY'
           import json, os, subprocess
           entry = json.loads(subprocess.check_output(['python3', 'scripts/packaging/images.py', 'describe', '--extension', os.environ['EXTENSION_ID']], text=True))
-          subprocess.run(['dotnet', 'test', '--project', entry['testProject'], '--configuration', 'Release', '--filter', entry['testFilter'], '--minimum-expected-tests', '1'], check=True)
+          target = '--solution' if entry['testProject'].endswith('.slnx') else '--project'
+          subprocess.run(['dotnet', 'test', target, entry['testProject'], '--configuration', 'Release', '--filter', entry['testFilter'], '--minimum-expected-tests', '1'], check=True)
           PY
       - uses: docker/setup-buildx-action@v4
       - name: Build once to an OCI archive with provenance and SBOM

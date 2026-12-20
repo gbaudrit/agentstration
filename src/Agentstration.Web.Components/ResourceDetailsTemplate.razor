@@ -28,7 +28,7 @@
         <div class="resource-details-main">
             @if (BlocksContent)
             {
-                <div class="resource-details-state"><ResourceLoadFeedback State="@(LoadState!)" OnRetry="OnRetry" RetryTestId="@SectionTestId("retry")" /></div>
+                <div class="resource-details-state"><ResourceLoadFeedback State="@(LoadState!)" OnRetry="OnRetry" RetryTestId="@SectionTestId("retry")" CollectionHref="@CollectionHref" CollectionTestId="@SectionTestId("resource-list")" /></div>
             }
             else if (State is not null)
             {

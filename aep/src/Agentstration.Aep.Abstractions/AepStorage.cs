@@ -39,11 +39,17 @@ public sealed record AepStorageTypeVersion(string Version, string SchemaDigest, 
     public AepStorageDocumentCapabilities? Documents { get; init; }
 }
 public sealed record AepStorageQueryProfile(string Id, string Version, string Encoding);
+public sealed record AepStorageStructuredCapability(string ModelFormat, string ModelDialect,
+    AepStorageQueryProfile Ingestion, AepStorageQueryProfile Query, IReadOnlyList<string> SupportedConstructs);
+
 public sealed record AepStorageDocumentCapabilities(bool Get, bool Put, bool Delete, bool Query,
     bool ImmutablePublications, IReadOnlyList<AepStorageQueryProfile> QueryProfiles)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DocumentSelection { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AepStorageStructuredCapability>? Structured { get; init; }
 }
 public sealed record AepStorageTypeContribution(string Id, string DisplayName, string PreferredVersion,
     IReadOnlyList<AepStorageTypeVersion> Versions, string? Description = null);
@@ -57,6 +63,8 @@ public sealed record AepStorageBindingRequest(string ContributionId, string Vers
     public JsonElement? DocumentCollections { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? DocumentSelection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? ModelBinding { get; init; }
     public override string ToString() => "[REDACTED]";
 }
 public sealed record AepStorageBindingLease(string Token, DateTimeOffset ExpiresAt)
@@ -125,6 +133,14 @@ public static class AepStorageDescriptorValidator
                         || documents.QueryProfiles.Any(p => string.IsNullOrWhiteSpace(p.Id) || p.Id.Length > 128 || !Member(p.Version) || string.IsNullOrWhiteSpace(p.Encoding) || p.Encoding.Length > 128)
                         || documents.QueryProfiles.Select(p => (p.Id, p.Version, p.Encoding)).Distinct().Count() != documents.QueryProfiles.Count)
                         errors.Add("Document storage requires an explicit versioned document capability and bounded query profiles.");
+                    if (documents.Structured is { } structured && (!documents.ImmutablePublications || documents.QueryProfiles is null
+                        || structured is not { Count: > 0 and <= 32 } || structured.Any(item => item is null
+                            || !ProfilePart(item.ModelFormat) || !ProfilePart(item.ModelDialect) || !Profile(item.Ingestion) || !Profile(item.Query)
+                            || !documents.QueryProfiles.Contains(item.Query) || item.SupportedConstructs is not { Count: > 0 and <= 64 }
+                            || item.SupportedConstructs.Any(value => !ProfilePart(value))
+                            || item.SupportedConstructs.Distinct(StringComparer.Ordinal).Count() != item.SupportedConstructs.Count)
+                        || structured.Select(item => (item.ModelFormat, item.ModelDialect, item.Ingestion, item.Query)).Distinct().Count() != structured.Count))
+                        errors.Add("Structured storage requires unique, bounded model, ingestion and query combinations.");
                 }
                 else if (version.Asc?.Profile == "asc.documents/1") errors.Add("Document mappings require document capability declarations.");
                 if (version.Capabilities is null || version.Capabilities.Delete || version.Capabilities.StableVersions || version.Capabilities.DurableRetention
@@ -135,6 +151,10 @@ public static class AepStorageDescriptorValidator
         }
         return errors;
     }
+    private static bool Profile(AepStorageQueryProfile? profile) =>
+        profile is not null && ProfilePart(profile.Id) && Member(profile.Version) && ProfilePart(profile.Encoding);
+    private static bool ProfilePart(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= 128 && !value.Any(char.IsControl);
     private static bool Member(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128
         && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
     private static bool TypeId(string? value) => !string.IsNullOrEmpty(value) && value.Length <= 128

@@ -58,8 +58,9 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
         _ = await schemas.PutAsync(owner, schema.Value.Namespace, schema.Value.Name, schema.Value.Definition with
         { Content = StructuredStorageFixture.Json("""{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","required":["new_field"]}}}}""") }, schema.ETag, default);
         _ = await schemas.PublishAsync(owner, schema.Value.Namespace, schema.Value.Name, "B", default);
-        var target = await product.Services.GetRequiredService<StorageDocumentService>().ResolveTargetAsync(owner,
-            adopted.Value.Namespace, adopted.Value.Name, collection.Uid, default);
+        var reference = new StorageRevisionReference(new(owner, adopted.Value.Namespace, adopted.Value.Kind, adopted.Value.Name),
+            adopted.Value.Uid, adopted.Value.Generation, StorageDigests.Binding(adopted.Value.Definition));
+        var target = new StorageDocumentTarget(reference, new(owner, adopted.Value.Address), collection.Uid, collection.Policy);
         var gateway = product.Services.GetRequiredService<IStorageDocumentGateway>();
         var description = await gateway.DescribeAsync(target, default);
         Assert.AreEqual("status", description.Schema.GetProperty("required")[0].GetString());
@@ -68,28 +69,5 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
         var failure = await Assert.ThrowsAsync<StorageException>(() => gateway.PutAsync(target,
             new("schema-invalid", DateTimeOffset.UtcNow.AddMinutes(1), "invalid", StructuredStorageFixture.Json("""{"value":42}""")), default));
         Assert.AreEqual("storage_documents_schema_validation", failure.Code);
-    }
-
-    [TestMethod]
-    public async Task IncompatibleDocumentSchemaIsRejectedBeforePhysicalAccess()
-    {
-        await using var product = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
-            new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
-        var context = await GetBootstrapContextAsync(product);
-        using var caller = product.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
-        using var secretClient = product.CreateClient();
-        var owner = ResourceScopeRef.Workspace(context.WorkspaceId);
-        await using var fixture = await StructuredStorageFixture.StartAsync(product.Services, secretClient, owner, false);
-        var storages = product.Services.GetRequiredService<StorageManagementService>();
-        var current = (await storages.GetExactAsync(owner, fixture.Storage.Namespace, fixture.Storage.Name, default))!;
-        var definition = current.Value.Definition with
-        {
-            Collections = current.Value.Definition.Collections.Select(c => c with
-            { Schema = StructuredStorageFixture.Json("""{"type":"object","properties":{"status":{"type":"string","pattern":"^ok$"}}}""") }).ToArray()
-        };
-        var failure = await Assert.ThrowsAsync<StorageException>(() => storages.ReconcileAsync(owner,
-            current.Value.Namespace, current.Value.Name, definition, current.ETag, default));
-        Assert.AreEqual("storage_collection_schema_invalid", failure.Code);
-        Assert.AreEqual(0, fixture.Bindings.Configurations);
     }
 }

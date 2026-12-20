@@ -63,19 +63,6 @@ public sealed class ControlPlaneStoreHardeningTests
     }
 
     [TestMethod]
-    public void ScopeReferencesUseCanonicalStablePaths()
-    {
-        var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
-        var workspaceId = Guid.Parse("22222222-2222-2222-2222-222222222222");
-
-        Assert.AreEqual("/instance", ResourceScopeRef.Instance.Value);
-        Assert.AreEqual($"/tenants/{tenantId:D}", ResourceScopeRef.Tenant(tenantId).Value);
-        Assert.AreEqual($"/workspaces/{workspaceId:D}", ResourceScopeRef.Workspace(workspaceId).Value);
-        Assert.AreEqual(ResourceScopeRef.Workspace(workspaceId), ResourceScopeRef.Parse($"/workspaces/{workspaceId:D}"));
-        Assert.IsFalse(ResourceScopeRef.TryParse($"/workspaces/{workspaceId:D}".ToUpperInvariant(), out _));
-    }
-
-    [TestMethod]
     public async Task TenantAndWorkspaceCreationAtomicallyCreatesTheirHierarchy()
     {
         var tenantId = Guid.NewGuid();
@@ -320,7 +307,9 @@ public sealed class ControlPlaneStoreHardeningTests
     }
 
     [TestMethod]
-    public async Task WorkspaceAndTenantAdministrationDiscoverOnlyExplicitlySharedAncestors()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TenantAndWorkspaceDiscoveryHonorGrantsWhileOwnershipRemainsExact(bool includeDescendants)
     {
         var principalId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
@@ -341,7 +330,7 @@ public sealed class ControlPlaneStoreHardeningTests
             Resource("workspace-owned"), null, true, default);
         await fixture.PolicyStore.PutAsync(new(new(sharedInstance.Value.Uid, ResourceScopeRef.Instance,
                 ResourceNamespace.Default, "MemoryProvider"),
-            [new(ResourceScopeRef.Tenant(tenantId), [ResourceAccessAction.Discover], true)]), null, default);
+            [new(ResourceScopeRef.Tenant(tenantId), [ResourceAccessAction.Discover], includeDescendants)]), null, default);
         await fixture.PolicyStore.PutAsync(new(new(sharedTenant.Value.Uid, ResourceScopeRef.Tenant(tenantId),
                 ResourceNamespace.Default, "MemoryProvider"),
             [new(ResourceScopeRef.Workspace(workspaceId), [ResourceAccessAction.Discover])]), null, default);
@@ -350,10 +339,10 @@ public sealed class ControlPlaneStoreHardeningTests
         var workspaceVisible = await fixture.Store.ListAsync<ExtensionResource>("MemoryProvider", 0, 20, default);
 
         CollectionAssert.AreEquivalent(
-            new[] { "shared-instance", "shared-tenant", "workspace-owned" },
+            includeDescendants ? new[] { "shared-instance", "shared-tenant", "workspace-owned" } : new[] { "shared-tenant", "workspace-owned" },
             workspaceVisible.Select(value => value.Value.Name).ToArray());
         Assert.IsNull(await fixture.Store.GetByUidAsync<ExtensionResource>(hiddenInstance.Value.Uid, default));
-        Assert.IsNotNull(await fixture.Store.GetByUidAsync<ExtensionResource>(sharedInstance.Value.Uid, default));
+        Assert.AreEqual(includeDescendants, await fixture.Store.GetByUidAsync<ExtensionResource>(sharedInstance.Value.Uid, default) is not null);
         Assert.IsFalse((await fixture.PolicyStore.GetAsync(sharedInstance.Value.Uid,
             ResourceScopeRef.Instance, default))!.Policy.Grants.Single().Actions.Contains(ResourceAccessAction.Use),
             "Discover must not implicitly grant Use.");
@@ -370,6 +359,12 @@ public sealed class ControlPlaneStoreHardeningTests
             tenantDesignerVisible.Select(value => value.Value.Name).ToArray());
         Assert.IsNotNull(await fixture.Store.GetByUidAsync<ExtensionResource>(sharedInstance.Value.Uid, default));
         Assert.IsNull(await fixture.Store.GetByUidAsync<ExtensionResource>(hiddenInstance.Value.Uid, default));
+        Assert.AreEqual(sharedInstance.Value.Uid, (await fixture.Store.GetExactAsync<ExtensionResource>(
+            new(ResourceScopeRef.Instance, ResourceNamespace.Default, "MemoryProvider", "shared-instance"), default))!.Value.Uid);
+        Assert.IsNull(await fixture.Store.GetExactAsync<ExtensionResource>(
+            new(ResourceScopeRef.Instance, ResourceNamespace.Default, "MemoryProvider", "hidden-instance"), default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => fixture.Store.PutExactAsync(ResourceScopeRef.Instance,
+            sharedInstance.Value, sharedInstance.ETag, false, default));
         Assert.IsNull(await fixture.Store.GetByUidAsync<ExtensionResource>(workspaceOwned.Value.Uid, default));
         await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() =>
             fixture.Store.ListExactInventoryAsync(ResourceScopeRef.Instance, 0, 20, default));

@@ -16,8 +16,15 @@ internal static class KnowledgeAccessEndpoints
                 Results.Ok(await service.DescribeAsync(Id(name, @namespace, scopeRef), body, ct))))
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         sources.MapGet("/{name}/content/document-capabilities", (string name, string? @namespace, string? scopeRef,
-            string? snapshotId, KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
-                Results.Ok(await service.DescribeDocumentsAsync(Id(name, @namespace, scopeRef), snapshotId, ct))))
+            string? snapshotId, string? bindingName, Guid? dataSourceUid, string? publicationId,
+            KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
+            {
+                if ((bindingName is null) != (dataSourceUid is null))
+                    return Problem("knowledge_contribution_invalid");
+                var contribution = bindingName is null ? null : new KnowledgeContributionSelection(bindingName, dataSourceUid!.Value);
+                return Results.Ok(await service.DescribeDocumentsAsync(Id(name, @namespace, scopeRef),
+                    snapshotId, ct, contribution, publicationId));
+            }))
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         sources.MapPost("/{name}/content/query-documents", (string name, string? @namespace, string? scopeRef,
             KnowledgeDocumentQueryRequest body, KnowledgeAccessService service, CancellationToken ct) => ExecuteAsync(async () =>
@@ -43,7 +50,7 @@ internal static class KnowledgeAccessEndpoints
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
-        catch (KnowledgeAccessException exception) { return Problem(exception.Code); }
+        catch (KnowledgeAccessException exception) { return Problem(exception.Code, detail: exception.IsPublicDiagnostic ? exception.Message : null); }
         catch (KnowledgeSnapshotException exception) { return Problem(exception.Code); }
         catch (KnowledgeSourceValidationException exception) { return Problem(exception.Code); }
         catch (KnowledgeProjectionException exception) { return Problem(exception.Code); }
@@ -53,7 +60,7 @@ internal static class KnowledgeAccessEndpoints
         catch (Exception exception) when (exception is ArgumentException or FormatException)
         { return Problem("knowledge_access_request_invalid"); }
     }
-    private static IResult Problem(string code, int status = 422) => Results.Problem(
+    private static IResult Problem(string code, int status = 422, string? detail = null) => Results.Problem(
         type: "https://agentstration.dev/problems/" + code, title: "Knowledge content access failed",
-        statusCode: status, detail: "The Knowledge content operation is unavailable or invalid.");
+        statusCode: status, detail: detail ?? "The Knowledge content operation is unavailable or invalid.");
 }

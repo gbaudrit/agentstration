@@ -12,6 +12,12 @@ public static class FlowCompositionSchema
     public static bool IsAssignable(JsonElement output, JsonElement input, int depth = 0)
     {
         if (depth > 12) return false;
+        if (input.ValueKind == JsonValueKind.Object && output.ValueKind == JsonValueKind.Object
+            && input.GetRawText().Length <= DataContracts.MaximumSchemaCharacters && JsonElement.DeepEquals(output, input))
+        {
+            try { _ = DataContracts.Declared(input, "composition-identity"); return true; }
+            catch (DataContractException) { return false; }
+        }
         if (input.ValueKind == JsonValueKind.Object && !input.EnumerateObject().Any()) return output.ValueKind == JsonValueKind.Object;
         // A root type guarantee is sufficient for a receiver without narrower constraints.
         // Nested unions or format annotations cannot invalidate that type implication.

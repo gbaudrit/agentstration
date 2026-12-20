@@ -55,6 +55,17 @@ internal sealed class HtmlResponseHandler : DelegatingHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        if (request.RequestUri is { Host: "acquisition-failure.example.test", AbsolutePath: "/rss/search" })
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                RequestMessage = request,
+                Content = new StringContent("""
+                    <rss version="2.0"><channel><title>Offline Nantes fixture</title><link>https://example.test/</link><description>Synthetic local content</description>
+                    <item><title>Information A</title><link>https://example.test/a</link><guid>a</guid><description>First synthetic item</description></item>
+                    <item><title>Information B</title><link>https://example.test/b</link><guid>b</guid><description>Second synthetic item</description></item>
+                    </channel></rss>
+                    """, Encoding.UTF8, "application/rss+xml")
+            });
         if (request.RequestUri?.AbsoluteUri != "https://acquisition-failure.example.test/rejected.html")
             return base.SendAsync(request, cancellationToken);
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)

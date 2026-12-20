@@ -6,6 +6,13 @@ namespace Agentstration.Asc.Abstractions;
 
 public static class AscValidation
 {
+    public static TimeSpan MaximumRequestValidity { get; } = TimeSpan.FromMinutes(5);
+
+    public static bool IsProviderDiagnostic(AscProviderFailureKind? kind, string? code, string? message) =>
+        kind is AscProviderFailureKind.Rejected or AscProviderFailureKind.Unavailable or AscProviderFailureKind.Timeout
+        && code is { Length: > 0 and <= 128 } && code.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
+        && message is { Length: > 0 and <= 1024 } && !string.IsNullOrWhiteSpace(message) && !message.Any(char.IsControl);
+
     public static void Require([DoesNotReturnIf(false)] bool condition, string code, string message)
     {
         if (!condition) throw new AscException(code, message);
@@ -115,7 +122,15 @@ public static class AscValidation
     public static void Deadline(DateTimeOffset deadline, TimeProvider clock)
     {
         var now = clock.GetUtcNow();
-        Require(deadline > now && deadline <= now.AddMinutes(5), "request_expired", "Validity must be within the next five minutes.");
+        Require(deadline > now && deadline <= now.Add(MaximumRequestValidity), "request_expired", "Validity must be within the next five minutes.");
+    }
+
+    public static void Deadline(DateTimeOffset deadline, TimeProvider clock, TimeSpan maximumValidity)
+    {
+        var validity = deadline - clock.GetUtcNow();
+        if (validity <= TimeSpan.Zero || validity > maximumValidity)
+            throw new AscException("request_expired", FormattableString.Invariant(
+                $"Validity must be within the next {maximumValidity.TotalSeconds} seconds."));
     }
 
     public static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

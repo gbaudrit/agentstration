@@ -1,0 +1,76 @@
+@using Microsoft.OData.Edm
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+
+<div class="data-space-model-schema">
+    @if (entitySets.Count == 0)
+    {
+        <p class="form-field-help">@T("DataSpace.SchemaStructureUnavailable")</p>
+    }
+    @foreach (var set in entitySets)
+    {
+        <FormSection @key="set.Name" Title="@set.Name" Collapsible="true">
+            <p><code>@set.Type</code></p>
+            <CollectionView TItem="PropertyRow" Items="@set.Properties" IdentityLabel="@T("DataSpace.Property")"
+                InformationLabels="@(new[] { T("DataSpace.PropertyType"), T("DataSpace.PropertyConstraints") })" ShowViewSwitch="false">
+                <Identity Context="property"><code>@property.Name</code></Identity>
+                <Information Context="property">
+                    <CollectionValue Label="@T("DataSpace.PropertyType")"><code>@property.Type</code></CollectionValue>
+                    <CollectionValue Label="@T("DataSpace.PropertyConstraints")">
+                        @if (property.Key) { <span>@T("DataSpace.PropertyKey")</span> }
+                        else { <span>@T(property.Nullable ? "DataSpace.PropertyNullable" : "DataSpace.PropertyNonNullable")</span> }
+                        @if (property.Default is { } value)
+                        {
+                            <small>@T("DataSpace.PropertyDefault") <code>@value</code></small>
+                        }
+                    </CollectionValue>
+                </Information>
+            </CollectionView>
+        </FormSection>
+    }
+    <FormSection Title="@T("DataSpace.RawSchema")" Collapsible="true" InitiallyCollapsed="@(entitySets.Count > 0)">
+        <pre class="data-space-schema-json"><code>@schemaJson</code></pre>
+    </FormSection>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public JsonElement Content { get; set; }
+    [Parameter] public string? Dialect { get; set; }
+
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+    private IReadOnlyList<EntitySetRow> entitySets = [];
+    private JsonElement parsedContent;
+    private string? parsedDialect;
+    private string schemaJson = "";
+
+    protected override void OnParametersSet()
+    {
+        if (Content.Equals(parsedContent) && Dialect == parsedDialect) return;
+        parsedContent = Content;
+        parsedDialect = Dialect;
+        schemaJson = Content.ValueKind == JsonValueKind.Undefined ? "" : JsonSerializer.Serialize(Content, IndentedJson);
+        var result = BuiltinCsdlJsonFormatHandler.Parse(Content, Dialect, CancellationToken.None, out var model);
+        entitySets = result.IsValid && model?.EntityContainer is { } container
+            ? container.Elements.OfType<IEdmEntitySet>().Select(ToRow).ToArray() : [];
+    }
+
+    private static EntitySetRow ToRow(IEdmEntitySet set)
+    {
+        var type = set.EntityType;
+        var keys = type.Key().Select(key => key.Name).ToHashSet(StringComparer.Ordinal);
+        return new(set.Name, TypeName(type), type.StructuralProperties().OrderByDescending(property => keys.Contains(property.Name)).Select(property =>
+        {
+            var reference = property.Type;
+            var typeName = reference.IsCollection()
+                ? $"Collection({TypeName(reference.AsCollection().ElementType().Definition)})" : TypeName(reference.Definition);
+            return new PropertyRow(property.Name, typeName, keys.Contains(property.Name), reference.IsNullable,
+                property.DefaultValueString);
+        }).ToArray());
+    }
+
+    private static string TypeName(IEdmType type) => type is IEdmSchemaType named
+        ? $"{named.Namespace}.{named.Name}" : type.TypeKind.ToString();
+    private string T(string key) => Localizer[key].Value;
+
+    private sealed record EntitySetRow(string Name, string Type, IReadOnlyList<PropertyRow> Properties);
+    private sealed record PropertyRow(string Name, string Type, bool Key, bool Nullable, string? Default);
+}

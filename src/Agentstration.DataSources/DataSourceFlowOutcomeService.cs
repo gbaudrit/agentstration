@@ -21,7 +21,7 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
         using var system = scopes.PushSystem();
         var owner = ResourceScopeRef.Workspace(workspaceId);
         var records = await store.ListExactAsync<DataSourceAcquisitionResource>(owner, DataSourceResourceKinds.DataSourceAcquisition, 0, 10000, token);
-        foreach (var original in records.Where(item => item.Value.FlowRunId == runId && (item.Value.Dataset?.DurablePublication == true || item.Value.Dataset is { Definition.Storage: null })))
+        foreach (var original in records.Where(item => item.Value.FlowRunId == runId && (item.Value.Dataset?.DurablePublication == true || item.Value.Dataset is { Definition.Retained: false })))
         {
             var stored = original;
             for (var retry = 0; ; retry++)
@@ -30,13 +30,14 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                 var completionTime = value.CompletedAt ?? ResolveCompletedAt(value, completedAt);
                 var finalState = state;
                 var errorCode = code;
-                if (state == DataSourceAcquisitionState.Succeeded && value.Dataset is { Definition.Storage: null } direct)
+                if (state == DataSourceAcquisitionState.Succeeded && value.Dataset is { Definition.Retained: false } direct)
                 {
                     try
                     {
                         if (output is not { } directOutput) throw new DataSourceAcquisitionException("data_source_output_missing", "No direct output is available.");
-                        var projection = direct.Composition is null ? null : JsonRecordProjection.Parse(directOutput);
-                        var valueToValidate = projection?.Value ?? directOutput;
+                        var expanded = direct.Composition is null ? null : DataSourceDatasetAcquisitionService.ExpandedOutput(directOutput);
+                        var projection = expanded?.Records ?? (direct.Composition is null ? null : JsonRecordProjection.Parse(directOutput));
+                        var valueToValidate = expanded is null ? projection?.Value ?? directOutput : directOutput;
                         if (direct.OutputSchemaSnapshot is not null)
                         {
                             if (JsonSerializer.SerializeToUtf8Bytes(valueToValidate).Length > (contentOptions ?? new()).MaximumValueBytes)
@@ -44,9 +45,9 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                             DataContracts.Validate(DataSourceDatasetCompositionService.Contract(direct, value.Name), valueToValidate, "acquisition-output", runId);
                         }
                         else DataSourceDatasetCompositionService.ValidateOutput(direct.OutputSchema, valueToValidate, (contentOptions ?? new()).MaximumValueBytes);
-                        projection ??= JsonRecordProjection.Normalize(directOutput, DataSourceDatasetCompositionService.Contract(direct, value.Name));
+                        projection ??= DirectDataSourceRecords.Normalize(directOutput, DataSourceDatasetCompositionService.Contract(direct, value.Name));
                         var bytes = StorageRecordSets.Encode(projection.Value.EnumerateArray().ToArray());
-                        value = value with { DirectResult = new(bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), value.DirectResult?.ExpiresAt ?? clock.GetUtcNow().AddMinutes(5), value.IdempotencyKey ?? value.Name), RecordContract = projection.RecordContract };
+                        value = value with { DirectResult = new(bytes.Length, Convert.ToHexStringLower(SHA256.HashData(bytes)), value.DirectResult?.ExpiresAt ?? clock.GetUtcNow().AddMinutes(5), value.IdempotencyKey ?? value.Name), RecordContract = projection.RecordContract, ExpandedArtifacts = expanded?.Artifacts };
                     }
                     catch (Exception exception) when (exception is ArgumentException or DataContractException or DataSourceValidationException or DataSourceAcquisitionException)
                     {
@@ -66,15 +67,17 @@ public sealed class DataSourceFlowOutcomeService(IResourceStore store, IRequestC
                     finalState = DataSourceAcquisitionState.Failed;
                     errorCode = "data_source_publication_unconfirmed";
                 }
+                var errorMessage = errorCode is not null && progress.ErrorCode == errorCode ? progress.ErrorMessage : null;
                 try
                 {
                     var completed = await store.PutExactAsync(owner, value with
                     {
                         Generation = checked(value.Generation + 1),
                         State = finalState,
-                        Progress = progress with { State = finalState.ToString(), ErrorCode = errorCode, CompletedAt = progress.CompletedAt ?? completedAt },
+                        Progress = progress with { State = finalState.ToString(), ErrorCode = errorCode, ErrorMessage = errorMessage, CompletedAt = progress.CompletedAt ?? completedAt },
                         CompletedAt = completionTime,
                         ErrorCode = errorCode,
+                        ErrorMessage = errorMessage ?? value.ErrorMessage ?? DataSourceDatasetAcquisitionService.StructuredIngestionErrorMessage(errorCode),
                         ContractFailure = contractFailure,
                         Status = new() { ProvisioningState = finalState == DataSourceAcquisitionState.Succeeded ? ProvisioningState.Succeeded : ProvisioningState.Failed }
                     }, stored.ETag, false, token);

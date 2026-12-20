@@ -54,7 +54,21 @@ else
         <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.RequiresApproval" /> <span>@T("RequiresApproval")</span></label>
         <FormField Required="true" Label="@T("RelayVersion")"><Validation><ValidationMessage For="() => model.PublicationVersion" /></Validation><ChildContent><ClearableText @bind-Value="model.PublicationVersion" /></ChildContent></FormField>
         <label class="resource-enabled-toggle"><FormCheckbox role="switch" @bind-Value="model.Publish" /> <span>@T("PublishVersion")</span></label>
+        <FormField Label="@T("ExecutionMode")">
+            <ClearableSelect TValue="ToolExecutionMode" @bind-Value="model.ExecutionMode" AllowClear="false" data-testid="tool-execution-mode">
+                <option value="Immediate">@T("ExecutionMode.Immediate")</option>
+                <option value="Deferred">@T("ExecutionMode.Deferred")</option>
+            </ClearableSelect>
+        </FormField>
         <FormField Required="true" Label="@T("TimeoutSeconds")"><Validation><ValidationMessage For="() => model.TimeoutSeconds" /></Validation><ChildContent><ClearableNumber @bind-Value="model.TimeoutSeconds" min="1" max="900" /></ChildContent></FormField>
+        <FormField Required="true" Label="@T("TotalTimeoutSeconds")">
+            <ChildContent><ClearableNumber @bind-Value="model.TotalTimeoutSeconds" min="1" max="3600" data-testid="tool-total-timeout" /></ChildContent>
+            <Validation><ValidationMessage For="() => model.TotalTimeoutSeconds" /></Validation>
+        </FormField>
+        @if (model.ExecutionMode == ToolExecutionMode.Deferred)
+        {
+            <p class="form-span-2 muted">@T("DeferredExecutionHelp")</p>
+        }
     </FormGrid></FormSection>;
     private RenderFragment ImplementationFields => @<div>
     @if (acquisitionDefinition?.Acquisition is { } acquisition)

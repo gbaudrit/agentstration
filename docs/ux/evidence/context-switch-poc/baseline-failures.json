@@ -1,0 +1,55 @@
+{
+  "parentRevision": "7ba891adf3e7e775f95c73dba2f8db038379e7f4",
+  "parentComponentSuite": {
+    "total": 1552,
+    "passed": 1536,
+    "failed": 16
+  },
+  "reproducedOnParent": [
+    "AcquisitionToolUsesSavedRecipeAndSelectsOnePublishableArtifact (True)",
+    "CommonFrameKeepsSavedIdentityLabelsAndTheExactFormDeclarations (\"en-US\")",
+    "CommonFrameKeepsSavedIdentityLabelsAndTheExactFormDeclarations (\"fr-FR\")",
+    "ConversationListReturnsToThePersistedGenericInteraction",
+    "DetailUsesResourceNavigationAndYamlContainsReferencesWithoutConnectionValues",
+    "InheritedServiceActivationIsDisabled",
+    "SavedIdentityAndLabelsFollowMetricsAndUseTheCommonRetainedForm (\"en-US\",\"Identity\")",
+    "SavedIdentityAndLabelsFollowMetricsAndUseTheCommonRetainedForm (\"fr-FR\",\"Identit\u00e9\")",
+    "SavedOverviewDoesNotLeakDraftAndSectionsRetainTheFormAndExactUpdate (\"en-US\",\"Identity\")",
+    "SavedOverviewDoesNotLeakDraftAndSectionsRetainTheFormAndExactUpdate (\"fr-FR\",\"Identit\u00e9\")",
+    "ServiceDetailsKeepEditsMadeWhileARefreshIsPending",
+    "SharedCreatorRefreshesOptionsAndSavesItsNewExactReference",
+    "StagedRefreshKeepsInputTypedWhileTheReadIsPending",
+    "StorageKeepsEditsMadeDuringRefreshAndDoesNotLockTheFields",
+    "TypeDetailsShareTheFormStateAndRetainInvalidFieldsAndOriginalEtagUntilDiscard",
+    "TypeRefreshEvaluatesDraftsWhenTheResponseArrivesAndKeepsTheFieldsEditable"
+  ],
+  "additionalPreviouslyReproducedOn82206267": [
+    "LateReviewUnderAChangedOperationalWorkspaceCannotClearNewRows"
+  ],
+  "additionalPreviouslyObservedAfterFlowAccessFix": [
+    "ReplacedOperationalWorkspaceRejectsLateMetadataAndInspectRevocationClearsBothCollections"
+  ],
+  "notes": "Historical failures predate the synchronization onto current main. After the November 30 rebase and adapting the POC read-only metadata guard to the asynchronous upstream loader, all 3358 Fast tests pass. No unrelated test correction was made.",
+  "previousFastSuiteWithArtifactDisposal": {
+    "total": 2558,
+    "passed": 2541,
+    "failed": 17
+  },
+  "beforeMainRebaseFastSuite": {
+    "total": 2558,
+    "passed": 2542,
+    "failed": 16
+  },
+  "currentFastSuite": {
+    "baseRevision": "b8df22b53790c1bacb73b7d4d5edc3f7cc24d262",
+    "total": 3358,
+    "passed": 3358,
+    "failed": 0
+  },
+  "beforeNov30SyncFastSuite": {
+    "baseRevision": "519693966364e56b29cdc820161e8d41f2c3059a",
+    "total": 2641,
+    "passed": 2641,
+    "failed": 0
+  }
+}

@@ -20,6 +20,7 @@ public static class RuntimeEndpoints
         ListRuntimeRunEventsEndpoint.Map(group);
         StreamRuntimeRunEventsEndpoint.Map(group);
         CancelRuntimeRunEndpoint.Map(group);
+        RuntimeToolInputsEndpoint.Map(group);
         RetryRuntimeRunEndpoint.Map(group);
         var agents = endpoints.MapGroup("/api/runtime/agents")
             .RequireAuthorization(Agentstration.Web.Security.AgentstrationPolicies.Authenticated);

@@ -25,7 +25,17 @@ public sealed record EnsureRootFlowRunCommand(
     string? TriggerMessageId,
     FlowRunScope Scope)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool AuthorityCoordinated { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CausalParentStepName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
     public bool TransientPayloads { get; init; }
+    public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AcceptedCompositionSchemas { get; init; }
     public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; } = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
@@ -48,6 +58,7 @@ public sealed partial class FlowRunService
         if (existing is not null)
         {
             ValidateRootIdentity(existing.Value, command);
+            await EnsureCoordinatedChildQueuedAsync(existing.Value, command, cancellationToken);
             return existing;
         }
 
@@ -55,7 +66,10 @@ public sealed partial class FlowRunService
             throw new FlowValidationException("flow_definition_authorization_invalid", "Owner-side definition authorization requires an accepted internal composition.");
         var definitionUseScope = command.DefinitionUseScopeRef ?? command.Scope.AccessScopeRef;
         var resolved = await ResolveVersionAsync(definitionUseScope, command.FlowId, command.Version, command.DefinitionScopeRef, cancellationToken);
-        var composed = flowDefinitions is null ? new CompiledFlowComposition(resolved, null)
+        if (command.AuthorityCoordinated != (resolved.Metadata.GetValueOrDefault(FlowMetadataKeys.AuthorityCoordinated) == "true"))
+            throw new FlowValidationException("flow_authority_coordinator_required", "This Flow requires its owning operation to start it.");
+        await ValidateCoordinatedParentAsync(command, cancellationToken);
+        var composed = flowDefinitions is null || command.AuthorityCoordinated ? new CompiledFlowComposition(resolved, null)
             : await new FlowCompositionService(flowDefinitions, contentOptions).ResolveAsync(resolved, command.Compositions,
                 command.CompositionDefinitionUseScopes.Count == 0 ? definitionUseScope : command.Scope.AccessScopeRef,
                 cancellationToken, command.AcceptedCompositionSchemas, ownedPointUseScopes: command.CompositionDefinitionUseScopes);
@@ -68,6 +82,11 @@ public sealed partial class FlowRunService
                 : command.CompositionDefinitionUseScopes.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
             Composition = composed.Receipt,
             TransientPayloads = command.TransientPayloads,
+            ToolInvocationOwner = command.ToolInvocationOwner,
+            ToolExecutionDeadline = command.ToolExecutionDeadline,
+            PersistToolArguments = command.PersistToolArguments,
+            PersistToolResponses = command.PersistToolResponses,
+            PersistModelPrompt = command.PersistModelPrompt,
             WorkspaceId = command.Scope.WorkspaceId,
             Id = command.RunId,
             FlowId = command.FlowId,
@@ -83,6 +102,8 @@ public sealed partial class FlowRunService
             WorkItemResourceId = command.WorkItemResourceId,
             ResolvedFromActiveReference = command.ResolvedFromActiveReference,
             ParentFlowRunId = command.ParentFlowRunId,
+            CausalParentStepName = command.CausalParentStepName,
+            AuthorityCoordinated = command.AuthorityCoordinated,
             InteractionId = command.InteractionId,
             WorkTaskId = command.WorkTaskId,
             TriggerMessageId = command.TriggerMessageId,
@@ -109,14 +130,23 @@ public sealed partial class FlowRunService
             if (recovered is null) throw;
             stored = recovered;
             ValidateRootIdentity(stored.Value, command);
+            await EnsureCoordinatedChildQueuedAsync(stored.Value, command, cancellationToken);
             return stored;
         }
 
         RunsCreated.Add(1, new KeyValuePair<string, object?>("flow.definition.state", run.DefinitionState.ToString()));
         await EmitAsync(run.Scope.ScopeRef, run.Id, FlowRunEventType.FlowRunCreated, null,
             JsonSerializer.SerializeToElement(new { run.Status, run.DefinitionState, run.InvocationOrigin, run.CausationId }), cancellationToken);
-        await queue.EnqueueAsync(new(run.Id, run.Scope), cancellationToken);
+        await AttachCoordinatedChildAsync(command, cancellationToken);
+        if (!run.AuthorityCoordinated) await queue.EnqueueAsync(new(run.Id, run.Scope), cancellationToken);
         return stored;
+    }
+
+    private async Task EnsureCoordinatedChildQueuedAsync(FlowRun run, EnsureRootFlowRunCommand command, CancellationToken token)
+    {
+        if (command.CausalParentStepName is null) return;
+        await AttachCoordinatedChildAsync(command, token);
+        if (run.Status == FlowRunStatus.Pending) await queue.EnqueueAsync(new(run.Id, run.Scope), token);
     }
 
     private static void ValidateRootIdentity(FlowRun run, EnsureRootFlowRunCommand command)
@@ -126,12 +156,17 @@ public sealed partial class FlowRunService
             throw new FlowValidationException("flow_root_composition_conflict", "The accepted definition authority cannot change.");
         if (run.TransientPayloads && !run.TransientPayloadsAvailable)
             throw new FlowValidationException("direct_content_unavailable", "The ephemeral execution payload is no longer available.");
-        if (run.TransientPayloads != command.TransientPayloads || run.Scope != command.Scope
+        if (run.AuthorityCoordinated != command.AuthorityCoordinated || run.CausalParentStepName != command.CausalParentStepName
+            || run.TransientPayloads != command.TransientPayloads || run.Scope != command.Scope
+            || run.PersistToolArguments != command.PersistToolArguments
+            || run.PersistToolResponses != command.PersistToolResponses
+            || run.PersistModelPrompt != command.PersistModelPrompt
             || run.FlowId != command.FlowId
             || run.RootFlowRunId is not null
             || run.NestingDepth != 0
             || run.Trigger != command.Trigger
             || !string.Equals(run.WorkItemResourceId, command.WorkItemResourceId, StringComparison.Ordinal)
+            || run.ToolInvocationOwner != command.ToolInvocationOwner
             || run.ResolvedFromActiveReference != command.ResolvedFromActiveReference
             || !string.Equals(run.ParentFlowRunId, command.ParentFlowRunId, StringComparison.Ordinal)
             || run.InvocationOrigin != command.Origin

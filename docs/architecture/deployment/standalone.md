@@ -24,7 +24,7 @@ resolved target of each configured composition against its recorded success.
 Previously successful compositions skip the Bootstrap phases. The host still
 initializes its stores, reconciles platform resources, and activates enrollment
 before declaring readiness.
-[ADR-0280](../../decisions/0280-startup-bootstrap-remembers-completed-compositions.md)
+[ADR-0310](../../decisions/0310-startup-bootstrap-remembers-completed-compositions.md)
 
 The direct host embeds the Console and uses a separately started Runtime Worker.
 Aspire starts its Workers after the authority process starts, without waiting for

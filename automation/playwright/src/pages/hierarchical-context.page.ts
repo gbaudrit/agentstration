@@ -180,7 +180,7 @@ export class HierarchicalContextPage {
   public async assertDirtyContextGuard(
     consoleUrl: string,
     fixture: HierarchicalContextFixture,
-    expectedMessage: string,
+    expected: ExpectedText['contextSelector'],
   ): Promise<void> {
     await this.selectInstance();
     const response = await this.page.goto(
@@ -198,18 +198,50 @@ export class HierarchicalContextPage {
     const description = this.page.getByTestId(TestIds.agentEditor.description);
     await description.fill(`Unsaved context guard ${Date.now()}`);
     await description.blur();
+    const source = new URL(this.page.url());
     await expect(this.page.locator('.unsaved-changes-bar')).toBeVisible();
 
-    let dialogMessage = '';
-    this.page.once('dialog', async dialog => {
-      dialogMessage = dialog.message();
-      await dialog.dismiss();
-    });
     await this.openSelector();
     await this.workspaceOption(fixture.workspaceId).click();
-    await expect.poll(() => dialogMessage).toBe(expectedMessage);
+    const dialog = this.page.getByRole('alertdialog');
+    await expect(dialog).toContainText(expected.confirmDiscard);
+    await dialog.getByRole('button', { name: expected.cancel, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(this.shell).toHaveAttribute('data-context-kind', 'Instance');
-    await this.page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(description).toHaveValue(/Unsaved context guard/);
+    // Accept the same guarded switch and exercise the real unavailable-resource path.
+    await this.openSelector();
+    await this.workspaceOption(fixture.workspaceId).click();
+    await dialog.getByRole('button', { name: expected.discard, exact: true }).click();
+    await this.assertUnavailableResource(source, fixture.scopes.workspace, expected);
+    await expect(this.page.getByTestId(TestIds.console.contextReturnPrevious)).toHaveAttribute('href', source.href);
+    await this.page.getByTestId(TestIds.console.contextReturnPrevious).click();
+    await expect(this.shell).toHaveAttribute('data-context-kind', 'Instance');
+    await expect(this.page).toHaveURL(url => url.pathname === source.pathname && url.hash === source.hash);
+    await expect(this.page.getByTestId(TestIds.agentEditor.form)).toBeVisible();
+
+    // The selector must also remain usable without leaving the recovery card first.
+    await this.selectWorkspaceWithKeyboard(fixture.workspaceId, 'default');
+    await this.assertUnavailableResource(source, fixture.scopes.workspace, expected);
+    await this.selectInstance();
+    await expect(this.page).toHaveURL(url => url.pathname === source.pathname && url.hash === source.hash);
+    await expect(this.page.getByTestId(TestIds.agentEditor.form)).toBeVisible();
+    await this.selectWorkspaceWithKeyboard(fixture.workspaceId, 'default');
+    await this.assertUnavailableResource(source, fixture.scopes.workspace, expected);
+    const list = this.page.getByTestId(TestIds.console.contextResourceList);
+    await expect(list).toHaveText(expected.resourceList);
+    await list.focus();
+    await list.press('Enter');
+    await expect(this.page).toHaveURL(url => url.pathname === '/agents' && url.searchParams.get('context') === fixture.scopes.workspace);
+    await expect(this.page.getByTestId(TestIds.console.contextResourceUnavailable)).toHaveCount(0);
+  }
+
+  private async assertUnavailableResource(source: URL, scope: string, expected: ExpectedText['contextSelector']): Promise<void> {
+    const card = this.page.getByTestId(TestIds.console.contextResourceUnavailable);
+    await expect(card.getByRole('heading', { name: expected.unavailableTitle, exact: true })).toBeVisible();
+    await expect(this.page).toHaveURL(url => url.pathname === source.pathname && url.hash === source.hash && url.searchParams.get('context') === scope);
+    await expect(this.page.getByTestId(TestIds.agentEditor.form)).toHaveCount(0);
+    await expect(this.page.getByTestId(TestIds.console.contextSelectorTrigger)).toBeEnabled();
   }
 
   public async assertRestrictedMember(

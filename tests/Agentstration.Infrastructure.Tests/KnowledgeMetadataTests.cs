@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Agentstration.DataSpaces;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Knowledge;
@@ -222,7 +223,7 @@ public sealed partial class KnowledgeMetadataTests
     [TestMethod]
     public async Task StructuredDescriptionNeedsNoExecutionPermissionAndQueryValidatesOnlyItsExactPublication()
     {
-        var fixture = new Fixture(artifacts: 256, structured: true);
+        var fixture = new Fixture(structured: true);
         using var scope = fixture.Push();
         fixture.Authorization.Denied.Add(AuthorizationPermissions.RunsExecute);
         _ = await fixture.Access.DescribeDocumentsAsync(fixture.Id, fixture.Snapshot.Name, default);
@@ -238,11 +239,10 @@ public sealed partial class KnowledgeMetadataTests
         fixture.Store.Add(fixture.Observed with { ActiveSnapshotName = second.Name, ActiveSnapshotUid = second.Uid });
         var continued = await fixture.Access.QueryDocumentsAsync(fixture.Id, new() { Cursor = result.NextCursor }, default);
         Assert.AreEqual(fixture.Snapshot.Name, continued.SnapshotId);
-        Assert.HasCount(2, fixture.Documents.Inspections);
+        Assert.IsEmpty(fixture.Documents.Inspections);
         Assert.HasCount(2, fixture.Documents.Queries);
-        Assert.IsTrue(fixture.Documents.Inspections.All(reference => reference.Publication.Id == "publication-a"));
-        Assert.IsTrue(fixture.Documents.Queries.All(target => target.Publication == "publication-a"
-            && !target.Policy.Put && !target.Policy.Delete && !target.Policy.Publish));
+        Assert.IsTrue(fixture.Documents.Queries.All(publication => publication.PublicationId == "publication-a"));
+        Assert.AreEqual("empty", continued.State);
         Assert.AreEqual(0, fixture.Publications.Reads.Count);
         Assert.AreEqual(0, fixture.Resolver.Calls);
     }
@@ -252,13 +252,14 @@ public sealed partial class KnowledgeMetadataTests
         public const string Text = "Nantes records";
         public CurrentRequestContext Context { get; } = new();
         public RequestContext Caller { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        public MemoryStore Store { get; }
+        public MemoryResourceStore Store { get; }
         public Authorization Authorization { get; } = new();
         public Publications Publications { get; } = new();
         public Resolver Resolver { get; } = new();
         public TimeProvider Clock { get; } = TimeProvider.System;
         public KnowledgeSnapshotService Snapshots { get; }
         public KnowledgeAccessService Access { get; }
+        public KnowledgeProjectionService Projections { get; }
         public KnowledgeSourceManagementService Sources { get; }
         public KnowledgeSourceResource Source { get; }
         public Documents Documents { get; } = new();
@@ -287,9 +288,9 @@ public sealed partial class KnowledgeMetadataTests
             Source = source;
             var target = new StorageContentRequest(new(new(ownership, ResourceNamespace.Default, "Storage", "output"),
                 Guid.NewGuid(), 1, "binding"), new(ownership, source.Address), new());
-            var publication = new StorageDocumentPublicationReference(new(target.Storage, target.Consumer, Guid.NewGuid(), new(), "publication-a"),
-                new("publication-a", "digest", artifacts, "schema"), Documents.Profile);
-            if (structured) target = target with { DocumentCollectionUid = publication.Target.CollectionUid };
+            var publication = new DataSpaceMaterializationReference(new(ownership, ResourceNamespace.Default, "DataSpace", "output"),
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "publication-a", "digest", "schema", "mapping", null,
+                [new("document-0", "content")]);
             Snapshot = new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -318,9 +319,9 @@ public sealed partial class KnowledgeMetadataTests
                     MediaType = structured ? "application/json" : "text/plain",
                     Length = structured ? 4 : Encoding.UTF8.GetByteCount(Text),
                     Sha256 = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(structured ? "[{}]" : Text))),
-                    Content = structured ? new(target, "records-" + index, publication.Publication.Digest, 4,
+                    Content = structured ? new(target, publication.PublicationId, publication.PublicationDigest, 4,
                         Convert.ToHexStringLower(SHA256.HashData("[{}]"u8)))
-                    { Records = new([new("document-" + index, 2, Convert.ToHexStringLower(SHA256.HashData("{}"u8)))], publication) }
+                    { DataSpace = publication with { PublicationId = index == 0 ? publication.PublicationId : "publication-" + index, Members = [new("document-" + index, "content")] } }
                     : index % 2 == 0 ? new(target, "document-" + index, "exact-version", Encoding.UTF8.GetByteCount(Text),
                         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Text))))
                     : null
@@ -340,10 +341,17 @@ public sealed partial class KnowledgeMetadataTests
             var sources = new KnowledgeSourceManagementService(Store, null!, null!, null!, Context, new Audit(), Clock);
             Sources = sources;
             Snapshots = new(Store, sources, Context, Context, Authorization, Resolver, new Audit(), Clock, Publications);
-            var projections = new KnowledgeProjectionService(Store, null!, Context, Context, Authorization, sources,
+            Projections = new KnowledgeProjectionService(Store, null!, Context, Context, Authorization, sources,
                 null!, null!, null!, null!, Resolver, new Audit(), Clock, null!);
+            Access = CreateAccess();
+        }
+
+        public KnowledgeAccessService CreateAccess(KnowledgeProjectionService? projections = null, TimeProvider? clock = null,
+            IDataSpacePublicationQuery? documents = null)
+        {
             var reader = new KnowledgeSnapshotContentReader(Publications, null!, Store, Context, Context, Authorization);
-            Access = new(sources, Snapshots, projections, Store, Context, Context, Authorization, reader, new Protector(), Clock, documents: Documents);
+            return new(Sources, Snapshots, projections ?? Projections, Store, Context, Context, Authorization, reader, new Protector(),
+                clock ?? Clock, structured: documents ?? Documents);
         }
 
         public IDisposable Push() => owner switch
@@ -352,41 +360,6 @@ public sealed partial class KnowledgeMetadataTests
             "tenant" => Context.PushTenantAdministration(Caller),
             _ => Context.Push(Caller)
         };
-    }
-
-    private sealed class MemoryStore(CurrentRequestContext context) : IResourceStore
-    {
-        private readonly Dictionary<ScopedResourceAddress, Resource> values = [];
-        public int Writes { get; private set; }
-        public void Add(Resource value) => values[new(value.ScopeRef!.Value, value.Namespace, value.Kind, value.Name)] = value;
-        public Task<StoredResource<T>?> GetExactAsync<T>(ScopedResourceAddress address, CancellationToken ct) where T : Resource
-        {
-            ct.ThrowIfCancellationRequested();
-            return Task.FromResult(values.TryGetValue(address, out var value) ? Wrap((T)value) : null);
-        }
-        public Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scope, string kind, int skip, int take, CancellationToken ct) where T : Resource
-        {
-            ct.ThrowIfCancellationRequested();
-            IReadOnlyList<StoredResource<T>> result = values.Values.Where(value => value.ScopeRef == scope && value.Kind == kind)
-                .Cast<T>().Skip(skip).Take(take).Select(Wrap).ToArray();
-            return Task.FromResult(result);
-        }
-        public Task<StoredResource<T>> PutExactAsync<T>(ResourceScopeRef scope, T resource, string? ifMatch, bool ifNoneMatch, CancellationToken ct) where T : Resource
-        {
-            ct.ThrowIfCancellationRequested(); Writes++;
-            resource = (T)(resource with { ScopeRef = scope, Uid = resource.Uid == Guid.Empty ? Guid.NewGuid() : resource.Uid });
-            Add(resource);
-            return Task.FromResult(Wrap(resource));
-        }
-        public Task<StoredResource<T>?> GetAsync<T>(ResourceKey key, CancellationToken ct) where T : Resource =>
-            GetExactAsync<T>(new(ResourceScopeRef.Workspace(context.Current.WorkspaceId), key.Namespace, key.Kind, key.Name), ct);
-        public Task<IReadOnlyList<StoredResource<T>>> ListAsync<T>(string kind, int skip, int take, CancellationToken ct) where T : Resource =>
-            ListExactAsync<T>(ResourceScopeRef.Workspace(context.Current.WorkspaceId), kind, skip, take, ct);
-        public Task InitializeAsync(CancellationToken ct) => Task.CompletedTask;
-        public Task<StoredResource<T>> PutAsync<T>(T resource, string? ifMatch, bool ifNoneMatch, CancellationToken ct) where T : Resource => throw new NotSupportedException();
-        public Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken ct) where T : Resource => throw new NotSupportedException();
-        public Task DeleteAsync(ResourceKey key, string? ifMatch, CancellationToken ct) => throw new NotSupportedException();
-        private static StoredResource<T> Wrap<T>(T value) where T : Resource => new(value, "etag", DateTimeOffset.UnixEpoch);
     }
 
     private sealed class Authorization : IAuthorizationService
@@ -418,24 +391,30 @@ public sealed partial class KnowledgeMetadataTests
         public Task<StoragePublicationReference> PrepareAsync(StorageContentRequest target, string id, ReadOnlyMemory<byte> content, CancellationToken ct) => throw new InvalidOperationException("Unexpected preparation.");
         public Task SealAsync(StoragePublicationReference reference, CancellationToken ct) => throw new InvalidOperationException("Unexpected seal.");
     }
-    private sealed class Documents : IStorageDocumentGateway
+    private sealed class Documents : IDataSpacePublicationQuery
     {
-        public StorageQueryProfilePin Profile { get; } = new("query", "1", "json", "schema");
-        public List<StorageDocumentPublicationReference> Inspections { get; } = [];
-        public List<StorageDocumentTarget> Queries { get; } = [];
-        public Task<StorageDocumentDescription> DescribeAsync(StorageDocumentTarget target, CancellationToken ct) =>
-            Task.FromResult(new StorageDocumentDescription(new(true, false, false, true, true, [new("query", "1", "json")]),
-                target.Policy, [Profile], JsonSerializer.SerializeToElement(new { type = "object" }), "schema"));
-        public Task ValidatePublicationAsync(StorageDocumentPublicationReference reference, CancellationToken ct)
-        { Inspections.Add(reference); return Task.CompletedTask; }
-        public Task<StorageDocumentPage> QueryAsync(StorageDocumentTarget target, StorageDocumentQuery request, CancellationToken ct)
-        { Queries.Add(target); return Task.FromResult(new StorageDocumentPage([], [], request.Cursor is null ? "provider-cursor" : null)); }
-        public Task<StorageDocumentValue> GetAsync(StorageDocumentTarget target, string id, string? revision, CancellationToken ct) => throw new InvalidOperationException("Query must not read individual documents.");
-        public Task<StorageDocumentValue> PutAsync(StorageDocumentTarget target, StorageDocumentWrite request, CancellationToken ct) => throw new NotSupportedException();
-        public Task<StorageDocumentValue> DeleteAsync(StorageDocumentTarget target, StorageDocumentDelete request, CancellationToken ct) => throw new NotSupportedException();
-        public Task<StorageDocumentPublicationReference> PrepareAsync(StorageDocumentTarget target, string publicationId, IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter, CancellationToken ct) => throw new NotSupportedException();
-        public Task SealAsync(StorageDocumentPublicationReference reference, CancellationToken ct) => throw new NotSupportedException();
-        public Task RetireAsync(StorageDocumentPublicationReference reference, CancellationToken ct) => throw new NotSupportedException();
+        public StorageQueryProfilePin Profile { get; } = new("odata/4.01", "1.0", "odata-options+json", "schema");
+        public StorageDocumentPage? Page { get; set; }
+        public List<DataSpaceMaterializationReference> Inspections { get; } = [];
+        public List<DataSpaceMaterializationReference> Queries { get; } = [];
+        public Task<StorageDocumentDescription> DescribeModelAsync(DataSpaceReference reference, Guid entitySetUid,
+            StorageResolutionContext consumer, CancellationToken ct) =>
+            Task.FromResult(new StorageDocumentDescription(new(true, false, false, true, true, [new(Profile.Id, Profile.Version, Profile.Encoding)]),
+                new(Query: true), [Profile], JsonSerializer.SerializeToElement(new { type = "object" }), "schema"));
+        public Task<StorageQueryProfilePin> ValidateQueryAsync(DataSpaceReference reference, Guid entitySetUid, JsonElement query,
+            StorageQueryProfilePin? profile, CancellationToken ct) => Task.FromResult(Profile);
+        public Task<StorageDocumentDescription> DescribeAsync(DataSpaceMaterializationReference publication, StorageResolutionContext consumer,
+            CancellationToken ct, Guid? readModelRevisionUid = null)
+        {
+            Inspections.Add(publication);
+            return DescribeModelAsync(new(publication.Address, publication.DataSpaceUid, publication.ModelRevisionUid), publication.EntitySetUid, consumer, ct);
+        }
+        public Task<StorageDocumentPage> QueryAsync(DataSpaceMaterializationReference publication, StorageResolutionContext consumer,
+            StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
+        {
+            lock (Queries) Queries.Add(publication);
+            return Task.FromResult(Page ?? new StorageDocumentPage([], [], request.Cursor is null ? "provider-cursor" : null));
+        }
     }
     private sealed class Audit : ISecurityAuditWriter
     { public Task WriteAsync(SecurityAuditWrite entry, CancellationToken cancellationToken) => Task.CompletedTask; }

@@ -63,7 +63,8 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
         string Id,
         ResolvedRuntimeAgent Resolution,
         AIAgent Agent,
-        RuntimeExecutionBinding Binding);
+        RuntimeExecutionBinding Binding,
+        ModelTokenUsage TokenUsage);
     private sealed record WorkflowActor(string Id, bool IsManager);
 
     private sealed class ParticipantState(ResolvedParticipant participant, string? terminationPhrase)
@@ -85,25 +86,11 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
 
         public void Capture(IEnumerable<AIContent> contents)
         {
-            foreach (var content in contents)
+            foreach (var functionCall in contents.OfType<FunctionCallContent>())
             {
-                if (content is FunctionCallContent functionCall)
-                {
-                    if (!IsInternalOrchestrationTool(functionCall.Name))
-                        tools.Add(functionCall.Name);
-                }
-                if (content is UsageContent usage) MergeUsage(usage.Details);
+                if (!IsInternalOrchestrationTool(functionCall.Name))
+                    tools.Add(functionCall.Name);
             }
-        }
-        public void MergeUsage(UsageDetails? usage)
-        {
-            if (usage is null || Active is null) return;
-            if (usage.InputTokenCount is { } inputTokens)
-                Active.InputTokens = Math.Max(Active.InputTokens ?? 0, inputTokens);
-            if (usage.OutputTokenCount is { } outputTokens)
-                Active.OutputTokens = Math.Max(Active.OutputTokens ?? 0, outputTokens);
-            if (usage.TotalTokenCount is { } totalTokens)
-                Active.TotalTokens = Math.Max(Active.TotalTokens ?? 0, totalTokens);
         }
 
         public CompletedTurn CompleteActive()
@@ -122,12 +109,7 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
         public FlowParticipantResult ToResult()
         {
             var turns = Turns.Select(turn => new FlowParticipantTurnResult(turn.Turn, turn.Content.ToString())).ToArray();
-            var inputTokens = Sum(Turns.Select(turn => turn.InputTokens));
-            var outputTokens = Sum(Turns.Select(turn => turn.OutputTokens));
-            var totalTokens = Sum(Turns.Select(turn => turn.TotalTokens));
-            var usage = inputTokens is null && outputTokens is null && totalTokens is null
-                ? null
-                : new FlowStepRunUsage(ToInt32(inputTokens), ToInt32(outputTokens), ToInt32(totalTokens));
+            var usage = Participant.TokenUsage.Snapshot();
             return new FlowParticipantResult(
                 Participant.Id,
                 turns,
@@ -137,17 +119,8 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
                 Participant.Resolution.ModelProfileName,
                 null,
                 tools.Union(Participant.Resolution.Definition.EffectiveToolNames, StringComparer.Ordinal).Order().ToArray(),
-                usage);
+                usage is null ? null : new FlowStepRunUsage(usage.InputTokens, usage.OutputTokens, usage.TotalTokens));
         }
-
-        private static long? Sum(IEnumerable<long?> values)
-        {
-            var known = values.Where(value => value is not null).Select(value => value!.Value).ToArray();
-            return known.Length == 0 ? null : known.Sum();
-        }
-
-        private static int? ToInt32(long? value) => value is null ? null
-            : value > int.MaxValue ? int.MaxValue : checked((int)value.Value);
     }
 
     private sealed record CompletedTurn(MutableTurn Turn, string Delta);
@@ -162,9 +135,6 @@ public sealed partial class AgentFrameworkFlowOrchestrationEngine(
         public string ResponseId { get; } = responseId;
         public HashSet<string> ResponseIds { get; } = new(StringComparer.Ordinal) { responseId };
         public StringBuilder Content { get; } = new();
-        public long? InputTokens { get; set; }
-        public long? OutputTokens { get; set; }
-        public long? TotalTokens { get; set; }
         public bool IsTerminationMarkerOnly => terminationFilter?.Matched == true && Content.Length == 0;
 
         public string Append(string content)

@@ -30,6 +30,32 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    public async Task CanvasForwardsUserSelectionAndDeselectWithoutEchoingParentSynchronization()
+    {
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new(0, 0, 1024, 768));
+        var document = new FlowDesignerDocument([
+            new("first", "input", "First", new(0, 0), null, ["completed"]),
+            new("second", "transform", "Second", new(300, 0), null, ["completed"])], []);
+        var selected = new List<string?>();
+        var rendered = context.Render<FlowCanvas>(parameters => parameters.Add(value => value.Document, document)
+            .Add(value => value.SelectedStepName, "first").Add(value => value.SelectedStepChanged, (string? name) => selected.Add(name)));
+        Assert.IsEmpty(selected);
+        var diagram = GetDiagram(rendered.Instance);
+        var second = diagram.Nodes.OfType<FlowDiagramNode>().Single(node => node.Source.Name == "second");
+        await rendered.InvokeAsync(() => diagram.SelectModel(second, unselectOthers: true));
+        rendered.WaitForAssertion(() => Assert.AreEqual("second", selected.Last()));
+        selected.Clear();
+        await rendered.InvokeAsync(() => diagram.UnselectModel(second));
+        rendered.WaitForAssertion(() => { Assert.HasCount(1, selected); Assert.IsNull(selected[0]); });
+        selected.Clear();
+        rendered.Render(parameters => parameters.Add(value => value.SelectedStepName, "first"));
+        Assert.IsEmpty(selected);
+    }
+
+    [TestMethod]
     public void CanvasLeavesTheMouseWheelToPageScrollingAndSupportsExplicitAndCtrlWheelZoom()
     {
         using var culture = new CultureScope("en-US");

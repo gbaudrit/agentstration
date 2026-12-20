@@ -48,6 +48,11 @@ internal sealed class AwpAssignmentRunner(
             ValidateMaterialReference(assignment.ExecutionMaterial, material);
             await session.AppendEventAsync(AwpExecutionEventKind.RunStarted, location, null, null, execution.Token);
             var result = await executor.ExecuteAsync(session, material, execution.Token);
+            if (result.SuspendedForTool)
+            {
+                activity?.SetStatus(ActivityStatusCode.Ok, "waiting_for_tool");
+                return;
+            }
             await session.AppendEventAsync(AwpExecutionEventKind.RunCompleted, location,
                 JsonSerializer.SerializeToElement(new
                 {

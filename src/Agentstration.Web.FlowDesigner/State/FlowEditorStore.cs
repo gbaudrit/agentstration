@@ -98,7 +98,7 @@ public sealed record UpdateFlowInputContractCommand(InputFlowStepDefinition Step
 {
     public FlowGraphDefinition Apply(FlowGraphDefinition definition) => definition with
     {
-        InputSchema = null,
+        InputSchema = FlowInputValues.IsString(Step.Schema) ? FlowInputValues.StringSchema : FlowInputValues.ObjectSchema,
         InputSchemaBinding = null,
         Steps = definition.Steps.Select(current => current.Name == Step.Name ? Step : current).ToArray()
     };

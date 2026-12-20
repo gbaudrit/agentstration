@@ -48,21 +48,19 @@ public sealed partial class DataSourceDatasetTests
         if (itemCount == 0) await VerifyAcquisitionContentAdmissionAsync(factory.Services);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        (string Point, bool DocumentStorage, bool Explode)[] cases = itemCount == 0 || titleLength > 0
-            ? [("data-source", false, false)]
-            : [("data-source", false, false), ("data-source", false, true), ("data-source", true, true),
-                ("binding", false, true), ("postAggregate", false, true)];
-        foreach (var (point, documentStorage, explode) in cases)
-            await VerifyRssPublicationAsync(factory.Services, client, fixture, point, documentStorage, explode);
+        (string Point, bool Explode)[] cases = itemCount == 0 || titleLength > 0
+            ? [("data-source", false)]
+            : [("data-source", false), ("data-source", true),
+                ("binding", true), ("postAggregate", true)];
+        foreach (var (point, explode) in cases)
+            await VerifyRssPublicationAsync(factory.Services, client, fixture, point, explode);
     }
 
     private static async Task VerifyRssPublicationAsync(IServiceProvider services, HttpClient client, Fixture fixture,
-        string point, bool documentStorage, bool explode)
+        string point, bool explode)
     {
-        var suffix = point.ToLowerInvariant() + "-" + (documentStorage ? "document" : explode ? "records" : "feed");
-        var itemSchema = RssTransformationTestData.Declarations[1].Definition.GetProperty("content").GetProperty("properties").GetProperty("items").GetProperty("items");
-        await using var structured = documentStorage ? await StructuredStorageFixture.StartAsync(services, client, Owner, false, itemSchema) : null;
-        var storage = structured?.Reference ?? fixture.Storage;
+        var suffix = point.ToLowerInvariant() + "-" + (explode ? "records" : "feed");
+        var storage = fixture.Storage;
         var convert = new FlowCompositionCall { Function = new("rss-2-0-xml-to-json", "1.0.0", Owner) };
         var split = new FlowCompositionCall
         {
@@ -82,7 +80,6 @@ public sealed partial class DataSourceDatasetTests
                 Dataset = sourceDefinition.Definition.Dataset! with
                 {
                     Storage = point == "data-source" ? storage : fixture.Storage,
-                    DocumentCollectionUid = point == "data-source" ? structured?.Collection : null,
                     Transformations = point != "data-source" ? [] : explode
                         ? [convert, split]
                         : [convert]
@@ -151,7 +148,7 @@ public sealed partial class DataSourceDatasetTests
             Definition = new()
             {
                 DisplayName = "RSS knowledge",
-                Output = new(storage, new(Write: true)) { DocumentCollectionUid = structured?.Collection },
+                Output = new(storage, new(Write: true)),
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
                 DataSources = [new() { Name = "rss", DataSource = new(source.Value.Name, Owner), Transformations = point == "binding" ? [process!, split] : [] }],
                 Transformations = point == "postAggregate" ? [process!, split] : []
@@ -183,27 +180,9 @@ public sealed partial class DataSourceDatasetTests
         if (explode)
         {
             Assert.AreEqual("/properties/items/items", artifact.RecordContract!.SchemaEvidence!.SchemaPath);
-            if (structured is not null)
-            {
-                var access = services.GetRequiredService<KnowledgeAccessService>();
-                var description = await access.DescribeDocumentsAsync(id, snapshot.Name, default);
-                var page = await access.QueryDocumentsAsync(id, new()
-                {
-                    SnapshotId = snapshot.Name,
-                    Profile = description.QueryProfiles.Single(),
-                    Query = RssTransformationTestData.Json("""{"$filter":"creator eq 'Author 1'"}"""),
-                    PageSize = 1
-                }, default);
-                Assert.HasCount(1, page.DocumentPage!.Documents);
-                Assert.AreEqual(artifact.ArtifactId, page.Records.Single().ArtifactId);
-                Assert.AreEqual(1, page.Records.Single().MemberOrdinal);
-            }
-            else
-            {
-                var directory = Path.Combine(services.GetRequiredService<LocalStoragePaths>().DirectoryFor(storage), "publications", fixture.Context.WorkspaceId.ToString("N"));
-                foreach (var record in artifact.Content.Records.Members)
-                    Assert.IsTrue(File.Exists(Path.Combine(directory, record.Id + ".json")));
-            }
+            var directory = Path.Combine(services.GetRequiredService<LocalStoragePaths>().DirectoryFor(storage), "publications", fixture.Context.WorkspaceId.ToString("N"));
+            foreach (var record in artifact.Content.Records.Members)
+                Assert.IsTrue(File.Exists(Path.Combine(directory, record.Id + ".json")));
         }
     }
 }

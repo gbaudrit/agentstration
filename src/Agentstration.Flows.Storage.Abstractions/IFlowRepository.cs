@@ -65,6 +65,12 @@ public interface IFlowRepository
     Task<StoredFlowDraft?> GetDraftAsync(WorkspaceId workspaceId, FlowId flowId, CancellationToken cancellationToken) =>
         GetDraftExactAsync(workspaceId, ResourceScopeRef.Workspace(workspaceId.Value), flowId, cancellationToken);
     Task<StoredFlowDraft> UpdateDraftAsync(FlowDraft draft, string expectedETag, CancellationToken cancellationToken);
+    Task StoreToolResponseAsync(ResourceScopeRef scopeRef, string runId, string captureId,
+        System.Text.Json.JsonElement capture, DateTimeOffset capturedAt, CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException("The Flow repository does not support Tool responses."));
+    Task<System.Text.Json.JsonElement?> GetToolResponseAsync(ResourceScopeRef scopeRef, string runId,
+        string captureId, CancellationToken cancellationToken) => Task.FromResult<System.Text.Json.JsonElement?>(null);
+
     Task<FlowRunEvent> AppendRunEventAsync(FlowRunEvent runEvent, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRunEvent>> ListRunEventsExactAsync(ResourceScopeRef executionScopeRef, string runId, long afterSequence, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRunEvent>> ListRunEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken) =>

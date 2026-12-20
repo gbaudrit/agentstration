@@ -87,10 +87,6 @@ else
                 <FormSection Title="@T("Envelope")" Description="@T("Envelope.Help")" TestId="storage-envelope"><JsonSchemaInputEditor @key="TypeKey" Schema="current.Version.EnvelopeSchema" Value="model.Envelope" ValueChanged="SetEnvelope" ValidationChanged="EnvelopeValidationChanged" Disabled="@(busy || ExternalBusy)" ReadOnly="@(!CanWrite)" /></FormSection>
             }
             else if (!IsNew) { <p role="status">@T("SavedTypeUnavailable")</p> }
-            @if (SelectedType?.Version.Documents is { } documentCapabilities)
-            {
-                <StorageCollectionsEditor Value="model.Collections" ValueChanged="SetCollections" Capabilities="documentCapabilities" ReadOnly="@(!CanWrite)" ValidationChanged="CollectionsValidationChanged" />
-            }
 </div>;
     private RenderFragment SharingFields => @<div class="resource-editor-view">            <DescendantUseGrantEditor OwnerScopeRef="ownerScope" Targets="scopeTargets" Grants="model.UseGrants" OnChanged="UseGrantsChanged" /></div>;
     private RenderFragment Review => @<div><ResourceIdentitySummary DisplayName="@model.DisplayName" TechnicalName="@model.Name" Namespace="@model.Namespace" Description="@model.Description" Labels="original?.Metadata.Tags"><Scope><ResourceScopeBadge ScopeRef="ownerScope" /></Scope></ResourceIdentitySummary>
@@ -112,13 +108,13 @@ else
     public static IReadOnlyDictionary<string, ResourceSectionPresentation> DefinitionPresentations() => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { HasRequiredFields = true, Fields = [nameof(StorageEditorModel.Name), nameof(StorageEditorModel.DisplayName), nameof(StorageEditorModel.Description), nameof(StorageEditorModel.Namespace), nameof(StorageEditorModel.ScopeRef), nameof(StorageEditorModel.Tags)] },
-        ["definition/configuration"] = new() { HasRequiredFields = true, Fields = [nameof(StorageEditorModel.Type), nameof(StorageEditorModel.ConnectedService), nameof(StorageEditorModel.ConnectedServiceType), nameof(StorageEditorModel.Bindings), nameof(StorageEditorModel.Configuration), nameof(StorageEditorModel.Envelope), nameof(StorageEditorModel.Collections)] },
+        ["definition/configuration"] = new() { HasRequiredFields = true, Fields = [nameof(StorageEditorModel.Type), nameof(StorageEditorModel.ConnectedService), nameof(StorageEditorModel.ConnectedServiceType), nameof(StorageEditorModel.Bindings), nameof(StorageEditorModel.Configuration), nameof(StorageEditorModel.Envelope)] },
         ["definition/use-policy"] = new() { Fields = [nameof(StorageEditorModel.UseGrants)] }
     };
     private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [nameof(model.Name)] = T("TechnicalName"), [nameof(model.DisplayName)] = T("DisplayNameLabel"), [nameof(model.Description)] = T("Description"), [nameof(model.Namespace)] = T("Namespace"), [nameof(model.ScopeRef)] = T("Scope"), [nameof(model.Tags)] = Shared["Labels"],
-        [nameof(model.Type)] = T("Type"), [nameof(model.ConnectedService)] = T("ConnectedService"), [nameof(model.ConnectedServiceType)] = T("ServiceType"), [nameof(model.Bindings)] = T("Mappings"), [nameof(model.Configuration)] = T("Configuration"), [nameof(model.Envelope)] = T("Envelope"), [nameof(model.Collections)] = T("Documents.Collections"), [nameof(model.UseGrants)] = T("DescendantUsePolicy")
+        [nameof(model.Type)] = T("Type"), [nameof(model.ConnectedService)] = T("ConnectedService"), [nameof(model.ConnectedServiceType)] = T("ServiceType"), [nameof(model.Bindings)] = T("Mappings"), [nameof(model.Configuration)] = T("Configuration"), [nameof(model.Envelope)] = T("Envelope"), [nameof(model.UseGrants)] = T("DescendantUsePolicy")
     };
     private IReadOnlyList<ResourceScopeTargetResponse> IdentityScopeTargets => ownerScope is not { } scope ? [] : [new(scope, scope.Kind,
         scopeTargets.FirstOrDefault(target => target.ScopeRef == scope)?.DisplayName ?? Context.Current?.Contexts.FirstOrDefault(target => target.ScopeRef == scope.Value)?.DisplayName ?? scope.Value, CanWrite)];
@@ -133,10 +129,8 @@ else
     private void UseGrantsChanged() { editContext.NotifyFieldChanged(editContext.Field(nameof(model.UseGrants))); }
     private void SetConfiguration(JsonElement value) { if (CanWrite && !busy && !ExternalBusy) { model.Configuration = value; editContext.NotifyFieldChanged(editContext.Field(nameof(model.Configuration))); } }
     private void SetEnvelope(JsonElement value) { if (CanWrite && !busy && !ExternalBusy) { model.Envelope = value; editContext.NotifyFieldChanged(editContext.Field(nameof(model.Envelope))); } }
-    private void SetCollections(IReadOnlyList<StorageDocumentCollection> value) { if (CanWrite && !busy && !ExternalBusy) { model.Collections = value.ToList(); editContext.NotifyFieldChanged(editContext.Field(nameof(model.Collections))); } }
     private void ConfigurationValidationChanged(JsonSchemaInputValidationState state) { configurationValid = state.IsValid; ValidateSpecializedField(nameof(model.Configuration), state.IsValid); }
     private void EnvelopeValidationChanged(JsonSchemaInputValidationState state) { envelopeValid = state.IsValid; ValidateSpecializedField(nameof(model.Envelope), state.IsValid); }
-    private void CollectionsValidationChanged(bool valid) { collectionsValid = valid; ValidateSpecializedField(nameof(model.Collections), valid); }
     private void ValidateSpecializedField(string field, bool valid)
     {
         if (editContext is null || disposed) return;
@@ -147,7 +141,7 @@ else
     private Task RetryAsync() { loadedKey = null; return OnParametersSetAsync(); }
     private void ResetDraft(StorageResource value)
     {
-        model = StorageEditorModel.From(value); NewContext(); invalidInput = false; configurationValid = envelopeValid = collectionsValid = true;
+        model = StorageEditorModel.From(value); NewContext(); invalidInput = false; configurationValid = envelopeValid = true;
         confirmRebind = validationFailed = false; pendingProperties = null; error = null; baseline = Fingerprint;
     }
     public void ApplySnapshot(ResourceSnapshot<StorageResource> snapshot, bool discard = false)
@@ -194,7 +188,6 @@ else
         }
         if (!configurationValid) messages.Add(editContext.Field(nameof(model.Configuration)), T("Validation.Configuration"));
         if (!envelopeValid) messages.Add(editContext.Field(nameof(model.Envelope)), T("Validation.Configuration"));
-        if (!collectionsValid) messages.Add(editContext.Field(nameof(model.Collections)), T("Validation.Configuration"));
         editContext.NotifyValidationStateChanged();
     }
     private bool ValidateIdentity() => editContext.Validate();
@@ -241,7 +234,7 @@ else
     private ResourceScopeRef? ownerScope;
     private ResourceNamespace resourceNamespace = ResourceNamespace.Default;
     private string? etag, loadedKey;
-    private bool loading = true, busy, configurationValid = true, envelopeValid = true, collectionsValid = true, validationFailed, confirmRebind, servicesUnavailable;
+    private bool loading = true, busy, configurationValid = true, envelopeValid = true, validationFailed, confirmRebind, servicesUnavailable;
     private Exception? error;
     private bool IsNew => EmbeddedAddress is null && (string.IsNullOrEmpty(Name) || Navigation.ToAbsoluteUri(Navigation.Uri).AbsolutePath.TrimEnd('/').Equals("/storages/new", StringComparison.OrdinalIgnoreCase));
     private bool CanWrite => ReadOnlyReason is null && Context.HasPermission("resources/write") && ownerScope?.Value == Context.Current?.SelectedScopeRef && original?.Governance.IsManaged != true;
@@ -250,7 +243,7 @@ else
     private StorageTypeChoice? SelectedType => variants.FirstOrDefault(value => value.Matches(model.Type));
     private ConnectedServiceResource? SelectedService => services.FirstOrDefault(value => Key(value) == ServiceKey && value.Definition.Type == model.ConnectedServiceType);
     private bool BindingChanged => model.HasBindingChange(original);
-    private bool CanSave => CanEdit && !invalidInput && CanWrite && model.Type is not null && configurationValid && envelopeValid && collectionsValid && (!BindingChanged || ValidBinding);
+    private bool CanSave => CanEdit && !invalidInput && CanWrite && model.Type is not null && configurationValid && envelopeValid && (!BindingChanged || ValidBinding);
     private bool ValidBinding => model.HasValidBinding(SelectedType, SelectedService, Exports);
     private IReadOnlyList<ConnectedServiceExportDescriptor> Exports => SelectedService is not { } service ? [] : serviceTypes.Where(type => type.Uid == service.Definition.Type.TypeUid && type.Name == service.Definition.Type.Type.Name && type.ScopeRef == service.Definition.Type.Type.ScopeRef && type.Namespace == (service.Definition.Type.Type.Namespace ?? service.Namespace)).SelectMany(type => type.Definition.Versions.Where(version => version.Version == service.Definition.Type.Version && version.SchemaDigest == service.Definition.Type.SchemaDigest)).SelectMany(version => version.Exports).ToArray();
     private string BackUrl => ResourceOwnershipContext.PreserveNavigation(original is null ? "/storages" : StorageLinks.Details(original), Services);
@@ -259,7 +252,7 @@ else
     {
         var key = $"{IsNew}|{Name}|{ScopeRefValue}|{NamespaceValue}|{EmbeddedAddress}|{Context.Current?.SelectedScopeRef}";
         if (key == loadedKey) { if (InitialSnapshot is { } incoming && incoming.ETag != etag) ApplySnapshot(incoming); return; }
-        loadedKey = key; var request = ++loadVersion; loading = true; busy = false; loadState = new(ResourceLoadStatus.Loading); error = null; original = null; model = new(); etag = baseline = null; variants = []; services = []; serviceTypes = []; scopeTargets = []; ownerScope = null; pendingProperties = null; invalidInput = confirmRebind = validationFailed = false; configurationValid = envelopeValid = collectionsValid = true;
+        loadedKey = key; var request = ++loadVersion; loading = true; busy = false; loadState = new(ResourceLoadStatus.Loading); error = null; original = null; model = new(); etag = baseline = null; variants = []; services = []; serviceTypes = []; scopeTargets = []; ownerScope = null; pendingProperties = null; invalidInput = confirmRebind = validationFailed = false; configurationValid = envelopeValid = true;
         try
         {
             await Context.EnsureLoadedAsync(lifetimeToken);
@@ -328,7 +321,7 @@ else
         if (!CanWrite || busy || ExternalBusy) return;
         var choice = variants.FirstOrDefault(value => value.Key == args.Value?.ToString());
         if (choice is not null && !Available(choice) || choice is null && !string.IsNullOrEmpty(args.Value?.ToString())) return;
-        model.SelectType(choice); configurationValid = envelopeValid = collectionsValid = true; editContext.NotifyFieldChanged(editContext.Field(nameof(model.Type)));
+        model.SelectType(choice); configurationValid = envelopeValid = true; editContext.NotifyFieldChanged(editContext.Field(nameof(model.Type)));
     }
     private void ServiceChanged(ChangeEventArgs args) { if (!CanWrite || busy || ExternalBusy) return; model.SelectService(services.FirstOrDefault(value => Key(value) == args.Value?.ToString() && ServiceAvailable(value))); editContext.NotifyFieldChanged(editContext.Field(nameof(model.ConnectedService))); }
     private void ExportChanged(string id, ChangeEventArgs args) { if (!CanWrite || busy || ExternalBusy) return; model.Bind(id, Exports.FirstOrDefault(value => ExportKey(value) == args.Value?.ToString())); editContext.NotifyFieldChanged(editContext.Field(nameof(model.Bindings))); }
