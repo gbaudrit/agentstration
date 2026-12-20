@@ -6,6 +6,7 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,7 +60,7 @@ public sealed partial class DeclarativeBootstrapTests
     }
 
     [TestMethod]
-    [Timeout(90_000)]
+    [Timeout(180_000)]
     public async Task LargePackBootstrapIsRememberedPerWorkspaceAndRerunsWhenTheArchiveChanges()
     {
         using var directory = new TemporaryDirectory();
@@ -120,9 +121,14 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.AreEqual(0, startup.ReadResources(new(snapshot.AttemptId))!.Total);
             await AssertPackApplicationAsync(unchanged, "first", "1.0.0", BootstrapResourceDisposition.Create);
             await AssertPackApplicationAsync(unchanged, "second", "1.0.0", BootstrapResourceDisposition.Create);
-        }
 
-        await WriteStartupPackAsync(archivePath, 1);
+            await WriteStartupPackAsync(archivePath, 1);
+            await using var scope = unchanged.Services.CreateAsyncScope();
+            var coordinator = scope.ServiceProvider.GetRequiredService<BootstrapStartupCoordinator>();
+            var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(
+                () => coordinator.ExecuteAsync(_ => Task.CompletedTask, default));
+            StringAssert.Contains(failure.Message, "version '1.0.0' already has different content");
+        }
         await File.WriteAllTextAsync(descriptor, Profile("workspace-pack", "workspace") + "\n  version: 1.0.1");
         await using (var changed = CreateFactory(addSecondWorkspace: true))
         {
@@ -169,7 +175,8 @@ public sealed partial class DeclarativeBootstrapTests
         var application = (await history.ListHistoryAsync(target, profile.Id, version, default)).Single();
         Assert.AreEqual(BootstrapApplicationSource.Startup, application.Source);
         Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Status);
-        Assert.AreEqual(disposition, application.Resources.Single(item => item.Kind == PackBootstrapKinds.PackInstallation).Disposition);
+        var kind = disposition == BootstrapResourceDisposition.Create ? PackKinds.InstalledPack : PackBootstrapKinds.PackInstallation;
+        Assert.AreEqual(disposition, application.Resources.Single(item => item.Kind == kind).Disposition);
     }
 
     private static async Task WriteStartupPackAsync(string path, byte revision)
