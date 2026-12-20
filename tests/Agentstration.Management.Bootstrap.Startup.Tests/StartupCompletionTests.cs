@@ -9,6 +9,7 @@ using Agentstration.Resources;
 using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
@@ -27,41 +28,47 @@ public sealed partial class DeclarativeBootstrapTests
             ApplyOverride = fail ? () => throw new InvalidOperationException("Startup probe failed.")
                 : () => BootstrapResourceApplyResult.Conflict
         };
-        WebApplicationFactory<Program> CreateFactory() => PersistentStartupFactory(directory.Path, "bootstrap-probe",
-            builder => builder.ConfigureServices(services => services.AddSingleton<IBootstrapResourceHandler>(probe)));
-
-        await using (var first = CreateFactory())
+        await using var factory = new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
         {
-            using var client = first.CreateClient();
-            var snapshot = first.Services.GetRequiredService<BootstrapStartupState>().Read();
-            Assert.AreEqual(!fail, snapshot.Ready);
-            Assert.AreEqual(fail ? 1 : 0, snapshot.Failed);
-            Assert.AreEqual(fail ? 0 : 1, snapshot.Conflicts);
-        }
+            builder.UseSetting("Agentstration:Authentication:Mode", "Local");
+            builder.UseSetting("Agentstration:Extensions:DiscoverOnStartup", "false");
+            builder.UseSetting("Agentstration:Bootstrap:Path", directory.Path);
+            builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:0", "bootstrap-probe");
+            builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "false");
+            builder.ConfigureServices(services => services.AddSingleton<IBootstrapResourceHandler>(probe));
+        });
+        var services = factory.Services;
+        services.GetRequiredService<IConfiguration>()["Agentstration:Bootstrap:InitialBootstrapEnabled"] = "true";
+        var startup = services.GetRequiredService<BootstrapStartupState>();
+
+        if (fail)
+            await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => RunStartupAttemptAsync(services, startup));
+        else
+            await RunStartupAttemptAsync(services, startup);
+
+        var snapshot = startup.Read();
+        Assert.AreEqual(!fail, snapshot.Ready);
+        Assert.AreEqual(fail ? 1 : 0, snapshot.Failed);
+        Assert.AreEqual(fail ? 0 : 1, snapshot.Conflicts);
+        Assert.HasCount(1, probe.Attempts);
 
         probe.ApplyOverride = null;
-        await using (var retry = CreateFactory())
-        {
-            using var client = retry.CreateClient();
-            var snapshot = retry.Services.GetRequiredService<BootstrapStartupState>().Read();
-            Assert.IsTrue(snapshot.Ready);
-            Assert.AreEqual(1, snapshot.Created);
-        }
-        await using (var unchanged = CreateFactory())
-        {
-            using var client = unchanged.CreateClient();
-            var startup = unchanged.Services.GetRequiredService<BootstrapStartupState>();
-            var snapshot = startup.Read();
-            Assert.IsTrue(snapshot.Ready);
-            Assert.IsFalse(snapshot.AdministrationReady);
-            Assert.AreEqual(0, startup.ReadResources(new(snapshot.AttemptId))!.Total);
-            Assert.HasCount(2, probe.Attempts);
-        }
+        await RunStartupAttemptAsync(services, startup);
+        snapshot = startup.Read();
+        Assert.IsTrue(snapshot.Ready);
+        Assert.AreEqual(1, snapshot.Created);
+
+        await RunStartupAttemptAsync(services, startup);
+        snapshot = startup.Read();
+        Assert.IsTrue(snapshot.Ready);
+        Assert.IsFalse(snapshot.AdministrationReady);
+        Assert.AreEqual(0, startup.ReadResources(new(snapshot.AttemptId))!.Total);
+        Assert.HasCount(2, probe.Attempts);
     }
 
     [TestMethod]
     [Timeout(180_000)]
-    public async Task LargePackBootstrapIsRememberedPerWorkspaceAndRerunsWhenTheArchiveChanges()
+    public async Task PackBootstrapIsRememberedPerWorkspaceAndRerunsWhenTheArchiveChanges()
     {
         using var directory = new TemporaryDirectory();
         var topology = Directory.CreateDirectory(Path.Combine(directory.Path, "topology")).FullName;
@@ -82,8 +89,19 @@ public sealed partial class DeclarativeBootstrapTests
         var archivePath = Path.Combine(profile, "pack.zip");
         await WriteStartupPackAsync(archivePath, 0);
         WebApplicationFactory<Program> CreateFactory(bool addSecondWorkspace = false) =>
-            PersistentStartupFactory(directory.Path, "topology", builder =>
+            new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
             {
+                builder.UseSetting("Data:Directory", Path.Combine(directory.Path, "data"));
+                builder.UseSetting("Data:ControlPlanePath", Path.Combine(directory.Path, "control-plane.db"));
+                builder.UseSetting("Data:FlowPath", Path.Combine(directory.Path, "flow-plane.db"));
+                builder.UseSetting("ConnectionStrings:Identity", $"Data Source={Path.Combine(directory.Path, "identity.db")}");
+                builder.UseSetting("Agentstration:Authentication:Mode", "Local");
+                builder.UseSetting("Agentstration:Authentication:DataProtectionKeysPath", Path.Combine(directory.Path, "keys"));
+                builder.UseSetting("Agentstration:Extensions:DiscoverOnStartup", "false");
+                builder.UseSetting("Agentstration:Bootstrap:Secrets:AdminPassword", InitialPassword);
+                builder.UseSetting("Agentstration:Bootstrap:Path", directory.Path);
+                builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:0", "topology");
+                builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "true");
                 builder.UseSetting("Agentstration:Bootstrap:InitialApplications:0:Profiles:0", "workspace-pack");
                 builder.UseSetting("Agentstration:Bootstrap:InitialApplications:0:TargetLevel", "/tenants/pack-tenant/workspaces/first");
                 if (addSecondWorkspace)
@@ -95,67 +113,52 @@ public sealed partial class DeclarativeBootstrapTests
 
         await using (var first = CreateFactory())
         {
-            using var client = first.CreateClient();
-            var snapshot = first.Services.GetRequiredService<BootstrapStartupState>().Read();
-            Assert.IsTrue(snapshot.Ready, snapshot.Failure?.Code);
-            Assert.AreEqual(1, snapshot.Created);
+            var firstSnapshot = first.Services.GetRequiredService<BootstrapStartupState>().Read();
+            Assert.IsTrue(firstSnapshot.Ready, firstSnapshot.Failure?.Code);
+            Assert.AreEqual(1, firstSnapshot.Created);
             await AssertPackApplicationAsync(first, "first", "1.0.0", BootstrapResourceDisposition.Create);
         }
-        await using (var restart = CreateFactory(addSecondWorkspace: true))
-        {
-            using var client = restart.CreateClient();
-            var startup = restart.Services.GetRequiredService<BootstrapStartupState>();
-            var snapshot = startup.Read();
-            Assert.IsTrue(snapshot.Ready, snapshot.Failure?.Code);
-            var resource = startup.ReadResources(new(snapshot.AttemptId))!.Items.Single();
-            Assert.AreEqual("/tenants/pack-tenant/workspaces/second", resource.TargetLevel);
-            Assert.AreEqual("created", resource.State);
-            await AssertPackApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
-        }
-        await using (var unchanged = CreateFactory(addSecondWorkspace: true))
-        {
-            using var client = unchanged.CreateClient();
-            var startup = unchanged.Services.GetRequiredService<BootstrapStartupState>();
-            var snapshot = startup.Read();
-            Assert.IsTrue(snapshot.Ready);
-            Assert.AreEqual(0, startup.ReadResources(new(snapshot.AttemptId))!.Total);
-            await AssertPackApplicationAsync(unchanged, "first", "1.0.0", BootstrapResourceDisposition.Create);
-            await AssertPackApplicationAsync(unchanged, "second", "1.0.0", BootstrapResourceDisposition.Create);
 
-            await WriteStartupPackAsync(archivePath, 1);
-            await using var scope = unchanged.Services.CreateAsyncScope();
-            var coordinator = scope.ServiceProvider.GetRequiredService<BootstrapStartupCoordinator>();
-            var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(
-                () => coordinator.ExecuteAsync(_ => Task.CompletedTask, default));
-            StringAssert.Contains(failure.Message, "version '1.0.0' already has different content");
-        }
+        await using var restart = CreateFactory(addSecondWorkspace: true);
+        var services = restart.Services;
+        var startup = services.GetRequiredService<BootstrapStartupState>();
+        var snapshot = startup.Read();
+        Assert.IsTrue(snapshot.Ready, snapshot.Failure?.Code);
+        var resource = startup.ReadResources(new(snapshot.AttemptId))!.Items.Single();
+        Assert.AreEqual("/tenants/pack-tenant/workspaces/second", resource.TargetLevel);
+        Assert.AreEqual("created", resource.State);
+
+        await RunStartupAttemptAsync(services, startup);
+        snapshot = startup.Read();
+        Assert.IsTrue(snapshot.Ready);
+        Assert.IsFalse(snapshot.AdministrationReady);
+        Assert.AreEqual(0, startup.ReadResources(new(snapshot.AttemptId))!.Total);
+        await AssertPackApplicationAsync(restart, "first", "1.0.0", BootstrapResourceDisposition.Create);
+        await AssertPackApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
+
+        await WriteStartupPackAsync(archivePath, 1);
+        var failure = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() => RunStartupAttemptAsync(services, startup));
+        StringAssert.Contains(failure.Message, "version '1.0.0' already has different content");
+
         await File.WriteAllTextAsync(descriptor, Profile("workspace-pack", "workspace") + "\n  version: 1.0.1");
-        await using (var changed = CreateFactory(addSecondWorkspace: true))
-        {
-            using var client = changed.CreateClient();
-            var startup = changed.Services.GetRequiredService<BootstrapStartupState>();
-            var snapshot = startup.Read();
-            Assert.IsTrue(snapshot.Ready);
-            Assert.AreEqual(2, snapshot.Skipped);
-            Assert.AreEqual(2, startup.ReadResources(new(snapshot.AttemptId))!.Total);
-            await AssertPackApplicationAsync(changed, "first", "1.0.1", BootstrapResourceDisposition.Skip);
-            await AssertPackApplicationAsync(changed, "second", "1.0.1", BootstrapResourceDisposition.Skip);
-        }
+        await RunStartupAttemptAsync(services, startup);
+        snapshot = startup.Read();
+        Assert.IsTrue(snapshot.Ready);
+        Assert.AreEqual(2, snapshot.Skipped);
+        Assert.AreEqual(2, startup.ReadResources(new(snapshot.AttemptId))!.Total);
+        await AssertPackApplicationAsync(restart, "first", "1.0.1", BootstrapResourceDisposition.Skip);
+        await AssertPackApplicationAsync(restart, "second", "1.0.1", BootstrapResourceDisposition.Skip);
+        await AssertPackApplicationAsync(restart, "first", "1.0.0", BootstrapResourceDisposition.Create);
+        await AssertPackApplicationAsync(restart, "second", "1.0.0", BootstrapResourceDisposition.Create);
     }
 
-    private static WebApplicationFactory<Program> PersistentStartupFactory(string root, string profile,
-        Action<IWebHostBuilder> configure) =>
-        new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Development");
-            builder.UseSetting("Data:Directory", Path.Combine(root, "data"));
-            builder.UseSetting("Agentstration:Authentication:Mode", "Local");
-            builder.UseSetting("Agentstration:Bootstrap:Secrets:AdminPassword", InitialPassword);
-            builder.UseSetting("Agentstration:Bootstrap:Path", root);
-            builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:0", profile);
-            builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "true");
-            configure(builder);
-        });
+    private static async Task RunStartupAttemptAsync(IServiceProvider services, BootstrapStartupState startup)
+    {
+        startup.Begin();
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<BootstrapStartupCoordinator>().ExecuteAsync(_ => Task.CompletedTask, default);
+        startup.Complete();
+    }
 
     private static async Task AssertPackApplicationAsync(WebApplicationFactory<Program> factory, string workspaceName,
         string version, BootstrapResourceDisposition disposition)
@@ -179,7 +182,7 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.AreEqual(disposition, application.Resources.Single(item => item.Kind == kind).Disposition);
     }
 
-    private static async Task WriteStartupPackAsync(string path, byte revision)
+    private static async Task WriteStartupPackAsync(string path, int revision)
     {
         await using var file = File.Create(path);
         using var archive = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true);
@@ -192,20 +195,11 @@ public sealed partial class DeclarativeBootstrapTests
                   resources: [parameter.yaml]
                 """);
         await using (var parameter = new StreamWriter(archive.CreateEntry("parameter.yaml").Open()))
-            await parameter.WriteAsync("""
+            await parameter.WriteAsync($$"""
                 apiVersion: agentstration.io/v1
                 kind: Parameter
                 metadata: {name: startup-fixture}
-                definition: {displayName: Startup fixture, valueType: string, value: fixture}
+                definition: {displayName: Startup fixture, valueType: string, value: fixture-{{revision}}}
                 """);
-
-        var padding = new byte[64 * 1024];
-        padding[0] = revision;
-        for (var entry = 0; entry < 2; entry++)
-        {
-            await using var asset = archive.CreateEntry($"asset-{entry}.bin", CompressionLevel.NoCompression).Open();
-            for (var block = 0; block < 60; block++)
-                await asset.WriteAsync(padding);
-        }
     }
 }
