@@ -353,6 +353,7 @@ export class FlowDesignerPage {
     await expect(this.page.getByTestId(TestIds.flowObservability.transitionFrom)).toHaveValue(from);
     await expect(this.page.getByTestId(TestIds.flowObservability.transitionEvent)).toHaveValue(event);
     await expect(this.page.getByTestId(TestIds.flowObservability.transitionTo)).toHaveValue(to);
+    await expect(this.page.getByTestId(TestIds.flowObservability.transitionTargetInput)).toHaveValue('input');
     await expect(this.page.locator('.transition-editor input[readonly]').first()).toHaveValue(id);
   }
 

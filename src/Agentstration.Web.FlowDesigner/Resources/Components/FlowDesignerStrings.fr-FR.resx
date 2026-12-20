@@ -264,4 +264,11 @@
   <data name="InputTextInvalid" xml:space="preserve"><value>Le texte ne respecte pas les contraintes d’entrée déclarées.</value></data>
   <data name="InputTextCallHelp" xml:space="preserve"><value>Un objet JSON entrant est sérialisé en texte JSON. Sélectionnez explicitement une propriété texte pour transmettre seulement son contenu.</value></data>
   <data name="InputValue" xml:space="preserve"><value>Entrée</value></data>
+  <data name="TransitionTargetInput" xml:space="preserve"><value>Entrée cible</value></data>
+  <data name="ConnectionChoosePort" xml:space="preserve"><value>Choisir un port de connexion</value></data>
+  <data name="ConnectionActivationInput" xml:space="preserve"><value>Activation (input)</value></data>
+  <data name="ConnectionResultInput" xml:space="preserve"><value>Retour de traitement (result)</value></data>
+  <data name="ConnectionTargetUnavailable" xml:space="preserve"><value>Ce port ne peut pas relier ces étapes. Choisissez une sortie et une entrée compatibles.</value></data>
+  <data name="ConnectionTargetUseResult" xml:space="preserve"><value>Cette étape fait partie de la région de traitement. Reliez-la au port result.</value></data>
+  <data name="ConnectionTargetResultOutsideRegion" xml:space="preserve"><value>Le port result accepte les retours de sa propre région de traitement. Utilisez le port d’activation pour une étape extérieure à la région.</value></data>
 </root>

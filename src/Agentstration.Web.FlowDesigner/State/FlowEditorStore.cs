@@ -15,7 +15,10 @@ public sealed record FlowDesignerNode(string Name, string Type, string DisplayNa
 {
     public IReadOnlyDictionary<string, FlowOutputOutcome> OutputOutcomes { get; init; } = new Dictionary<string, FlowOutputOutcome>(StringComparer.Ordinal);
 }
-public sealed record FlowDesignerLink(string Id, string From, string To, string Event);
+public sealed record FlowDesignerLink(string Id, string From, string To, string Event)
+{
+    public string TargetInput { get; init; } = FlowProcessGraph.ActivationInput;
+}
 public sealed record FlowDesignerDocument(IReadOnlyList<FlowDesignerNode> Nodes, IReadOnlyList<FlowDesignerLink> Links)
 {
     public static FlowDesignerDocument From(FlowGraphDefinition definition, IReadOnlyDictionary<string, IReadOnlyList<FlowDesignerOutput>>? flowCallOutputs = null)
@@ -35,7 +38,10 @@ public sealed record FlowDesignerDocument(IReadOnlyList<FlowDesignerNode> Nodes,
                     ?? new Dictionary<string, FlowOutputOutcome>(StringComparer.Ordinal)
             };
         }).ToArray();
-        return new(nodes, definition.Transitions.Select(transition => new FlowDesignerLink(transition.Id, transition.FromStep, transition.ToStep, transition.Event)).ToArray());
+        return new(nodes, definition.Transitions.Select(transition => new FlowDesignerLink(transition.Id, transition.FromStep, transition.ToStep, transition.Event)
+        {
+            TargetInput = FlowProcessGraph.ResolveTargetInput(definition, transition)
+        }).ToArray());
     }
 }
 
@@ -138,12 +144,12 @@ public sealed record UpdateTransitionCommand(FlowTransitionDefinition Transition
         };
     }
 }
-public sealed record ReconnectTransitionCommand(string Id, string FromStep, string ToStep, string Event) : IFlowEditorCommand
+public sealed record ReconnectTransitionCommand(string Id, string FromStep, string ToStep, string Event, string? TargetInput = null) : IFlowEditorCommand
 {
     public FlowGraphDefinition Apply(FlowGraphDefinition definition) => definition with
     {
         Transitions = definition.Transitions
-            .Select(item => item.Id == Id ? item with { FromStep = FromStep, ToStep = ToStep, Event = Event } : item)
+            .Select(item => item.Id == Id ? item with { FromStep = FromStep, ToStep = ToStep, Event = Event, TargetInput = TargetInput ?? item.TargetInput } : item)
             .ToArray()
     };
 }

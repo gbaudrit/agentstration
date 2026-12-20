@@ -305,3 +305,7 @@ dialog.flow-draft-run-dialog {
 dialog.flow-draft-run-dialog textarea { min-height: 320px; max-height: 60dvh; resize: vertical; }
 dialog.flow-draft-run-dialog .dialog-actions { flex-wrap: wrap; }
 @media(max-width:600px){dialog.flow-draft-run-dialog{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);padding:16px}dialog.flow-draft-run-dialog textarea{min-height:240px}dialog.flow-draft-run-dialog .dialog-actions button{flex:1}}
+
+.flow-port-choices{position:absolute;z-index:26;display:grid;gap:4px;width:min(176px,calc(100% - 16px));max-height:136px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--surface);box-shadow:var(--shadow)}
+.flow-port-choices button{min-height:36px;text-align:left;overflow-wrap:anywhere}
+.flow-port-handle .diagram-port{touch-action:none}

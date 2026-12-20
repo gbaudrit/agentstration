@@ -86,24 +86,17 @@ public static class FlowDiagramMapper
                 continue;
 
             var target = byName[link.To];
-            var resultConnection = target.ProcessingResult is not null && IsProcessingReturn(document, target.Source.Name, link.From);
-            var model = new LinkModel(link.Id, output, resultConnection ? target.ProcessingResult! : target.Input);
+            var input = link.TargetInput switch
+            {
+                FlowProcessGraph.ActivationInput => target.Input,
+                FlowProcessGraph.ProcessResultInput => target.ProcessingResult,
+                _ => null
+            };
+            if (input is null) continue;
+            var model = new LinkModel(link.Id, output, input);
             model.AddLabel(link.Event, offset: new Point(0, -14));
             links.Add(model);
         }
         return new(nodes, links, byName);
-    }
-
-    public static bool IsProcessingReturn(FlowDesignerDocument document, string owner, string source)
-    {
-        var queue = new Queue<string>(document.Links.Where(link => link.From == owner && link.Event == "process").Select(link => link.To));
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        while (queue.TryDequeue(out var name))
-        {
-            if (name == owner || !visited.Add(name)) continue;
-            if (name == source) return true;
-            foreach (var link in document.Links.Where(link => link.From == name)) queue.Enqueue(link.To);
-        }
-        return false;
     }
 }

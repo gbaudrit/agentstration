@@ -261,12 +261,25 @@ public partial class FlowDesigner
     private Task MoveStepAsync(MoveStepCommand command) => DispatchAsync(command);
     private async Task CreateTransitionAsync(FlowTransitionDefinition transition)
     {
+        if (Editor.State.Resource?.Definition is not { } graph) return;
+        var port = FlowProcessGraph.ResolveTargetInput(graph, transition);
+        if (TargetInputProblem(transition.FromStep, transition.ToStep, port) is { } problem)
+        {
+            canvas?.ReportDropProblem(problem);
+            return;
+        }
+        transition = transition with { TargetInput = port };
         await DispatchAsync(new AddTransitionCommand(transition));
         Editor.SelectTransition(transition.Id);
         await OfferConnectedInputContractAsync(transition);
     }
     private async Task ReconnectTransitionAsync(ReconnectTransitionCommand command)
     {
+        if (command.TargetInput is { } port && TargetInputProblem(command.FromStep, command.ToStep, port) is { } problem)
+        {
+            canvas?.ReportDropProblem(problem);
+            return;
+        }
         await DispatchAsync(command);
         if (Editor.State.Resource?.Definition.Transitions.FirstOrDefault(transition => transition.Id == command.Id) is { } transition)
             await OfferConnectedInputContractAsync(transition);

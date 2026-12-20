@@ -30,6 +30,75 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    [DataRow("en-US", "The result port accepts returns")]
+    [DataRow("fr-FR", "Le port result accepte les retours")]
+    public async Task CanvasBodyAndDirectDropsPersistPortsAndRefuseAnUnrelatedReturn(string locale, string refusal)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext();
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            InputSchema = JsonSerializer.SerializeToElement(new { type = "array" }),
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ForeachFlowStepDefinition { Name = "loop" },
+                new AgentFlowStepDefinition { Name = "classify", Agent = new("test-agent") },
+                new AgentFlowStepDefinition { Name = "outside", Agent = new("test-agent") },
+                new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success }
+            ],
+            Transitions =
+            [
+                new("body", "loop", "process", "classify"),
+                new("done", "loop", "completed", "done")
+            ]
+        };
+        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly: false, graph));
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub());
+        context.Services.AddSingleton<FlowEditorStore>();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new(0, 0, 1024, 768));
+        var rendered = context.Render<FlowDesignerComponent>(parameters => parameters.Add(component => component.ResourceId, "parent"));
+        var store = context.Services.GetRequiredService<FlowEditorStore>();
+        var diagram = GetDiagram(rendered.FindComponent<FlowCanvas>().Instance);
+
+        await DropAsync("classify", "success", loop => loop);
+        rendered.WaitForAssertion(() => Assert.IsTrue(
+            store.State.Resource!.Definition.Transitions.Any(edge => edge.FromStep == "classify"),
+            string.Join(" ", rendered.FindAll(".flow-connection-feedback").Select(element => element.TextContent))));
+        var returned = store.State.Resource!.Definition.Transitions.Single(edge => edge.FromStep == "classify");
+        Assert.AreEqual("result", returned.TargetInput);
+        Assert.AreEqual("result", rendered.Find("[data-testid='transition-target-input']").GetAttribute("value"));
+
+        await DropAsync("input", "completed", loop => loop.Input);
+        rendered.WaitForAssertion(() => Assert.AreEqual("input",
+            store.State.Resource!.Definition.Transitions.FirstOrDefault(edge => edge.FromStep == "input")?.TargetInput,
+            string.Join(" ", rendered.FindAll(".flow-connection-feedback").Select(element => element.TextContent))));
+
+        var rows = store.State.Resource.Definition.Transitions.Count;
+        await DropAsync("outside", "success", loop => loop.ProcessingResult!);
+        Assert.AreEqual(rows, store.State.Resource.Definition.Transitions.Count);
+        Assert.Contains(refusal, rendered.Find(".flow-connection-feedback").TextContent);
+
+        var projection = FlowDiagramMapper.Project(FlowDesignerDocument.From(store.State.Resource.Definition));
+        Assert.AreSame(projection.NodesByName["loop"].ProcessingResult,
+            ((Blazor.Diagrams.Core.Anchors.SinglePortAnchor)projection.Links.Single(link => link.Id == returned.Id).Target).Port);
+
+        Task DropAsync(string step, string eventName, Func<FlowDiagramNode, Blazor.Diagrams.Core.Models.Base.Model> releaseOn) =>
+            rendered.InvokeAsync(() =>
+            {
+                var source = diagram.Nodes.OfType<FlowDiagramNode>().Single(node => node.Source.Name == step).Outputs.Single(port => port.EventName == eventName);
+                var loop = diagram.Nodes.OfType<FlowDiagramNode>().Single(node => node.Source.Name == "loop");
+                diagram.GetBehavior<Blazor.Diagrams.Core.Behaviors.DragNewLinkBehavior>()!.StartFrom(source, 0, 0);
+                var point = diagram.GetScreenPoint(loop.Position.X + 100, loop.Position.Y + 70);
+                diagram.TriggerPointerUp(releaseOn(loop), new Blazor.Diagrams.Core.Events.PointerEventArgs(point.X, point.Y, 0, 0,
+                    false, false, false, 1, 0, 0, 0, 0, 0, locale == "fr-FR" ? "touch" : "mouse", true));
+            });
+    }
+
+    [TestMethod]
     public async Task CanvasForwardsUserSelectionAndDeselectWithoutEchoingParentSynchronization()
     {
         using var context = CreateContext();

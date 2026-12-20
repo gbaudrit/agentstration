@@ -71,9 +71,23 @@ public partial class FlowDesigner
     }
 
     private async Task AddTransitionAsync() { if (!string.IsNullOrWhiteSpace(transitionFrom) && !string.IsNullOrWhiteSpace(transitionTo)) await CreateTransitionAsync(new($"{transitionFrom}-{transitionEvent}-{transitionTo}", transitionFrom, transitionEvent, transitionTo)); }
-    private Task UpdateTransitionFromAsync(ChangeEventArgs e) => UpdateSelectedTransitionAsync(transition => transition with { FromStep = Text(e) });
+    private Task UpdateTransitionFromAsync(ChangeEventArgs e) =>
+        UpdateSelectedTransitionAsync(transition => RetargetTransition(transition with { FromStep = Text(e) }));
     private Task UpdateTransitionEventAsync(ChangeEventArgs e) => UpdateSelectedTransitionAsync(transition => transition with { Event = Text(e) });
-    private Task UpdateTransitionToAsync(ChangeEventArgs e) => UpdateSelectedTransitionAsync(transition => transition with { ToStep = Text(e) });
+    private Task UpdateTransitionToAsync(ChangeEventArgs e) =>
+        UpdateSelectedTransitionAsync(transition => RetargetTransition(transition with { ToStep = Text(e) }));
+
+    private FlowTransitionDefinition RetargetTransition(FlowTransitionDefinition transition)
+    {
+        var graph = Editor.State.Resource!.Definition;
+        var port = FlowProcessGraph.ResolveTargetInput(graph, transition with { TargetInput = null });
+        if (TargetInputProblem(transition.FromStep, transition.ToStep, port) is { } problem)
+        {
+            canvas?.ReportDropProblem(problem);
+            return SelectedTransition!;
+        }
+        return transition with { TargetInput = port };
+    }
     private Task UpdateTransitionConditionAsync(ChangeEventArgs e) => UpdateSelectedTransitionAsync(transition => transition with { Condition = EmptyToNull(Text(e)) });
     private Task UpdateTransitionPriorityAsync(ChangeEventArgs e)
     {
@@ -83,10 +97,12 @@ public partial class FlowDesigner
             : (int?)null;
         return UpdateSelectedTransitionAsync(transition => transition with { Priority = priority });
     }
-    private Task UpdateSelectedTransitionAsync(Func<FlowTransitionDefinition, FlowTransitionDefinition> update) =>
-        ReadOnly || SelectedTransition is not { } transition
-            ? Task.CompletedTask
-            : DispatchAsync(new UpdateTransitionCommand(update(transition)));
+    private Task UpdateSelectedTransitionAsync(Func<FlowTransitionDefinition, FlowTransitionDefinition> update)
+    {
+        if (ReadOnly || SelectedTransition is not { } transition) return Task.CompletedTask;
+        var next = update(transition);
+        return next == transition ? Task.CompletedTask : DispatchAsync(new UpdateTransitionCommand(next));
+    }
     private async Task RemoveSelectedAsync()
     {
         if (SelectedStep is not { } step) return;
