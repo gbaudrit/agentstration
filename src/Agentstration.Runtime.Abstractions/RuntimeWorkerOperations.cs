@@ -213,6 +213,10 @@ public interface IRuntimeWorkerOperationGateway
         string name, string contentType, byte[] content, CancellationToken cancellationToken);
     Task<RuntimeGovernedArtifact?> GetArtifactAsync(WorkspaceId workspaceId, RuntimeAssignmentId assignmentId,
         Guid artifactId, CancellationToken cancellationToken);
+    Task<RuntimeFlowCollectionPage> ReadCollectionPageAsync(ResourceScopeRef scope, WorkspaceId workspaceId,
+        string ownerRunId, string stepName, int pageIndex, JsonElement arguments, CancellationToken token) =>
+        throw new RuntimeGovernedOperationException("foreach_source_unavailable", "This authority cannot admit collection pages.");
+
     Task CloseProcessAsync(ResourceScopeRef scope, string ownerRunId, string stepName, CancellationToken token) =>
         Task.FromException(new RuntimeGovernedOperationException("process_unavailable", "Process admission is unavailable."));
     Task<RuntimeGovernedChildFlow> AdmitProcessUnitAsync(ResourceScopeRef scope, WorkspaceId workspaceId,
@@ -224,3 +228,5 @@ public interface IRuntimeWorkerOperationGateway
         string stepDefinitionId, JsonElement input, string purpose, int? iteration,
         CancellationToken cancellationToken);
 }
+
+public sealed record RuntimeFlowCollectionPage(int FirstOrdinal, IReadOnlyList<JsonElement> Items, bool IsLast);

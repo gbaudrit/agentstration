@@ -53,7 +53,8 @@ internal sealed class AwpTestWorker : IAsyncDisposable
 
     public static async Task<AwpTestWorker> StartAsync(
         WebApplicationFactory<Program> factory,
-        bool processAssignments = true)
+        bool processAssignments = true,
+        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null)
     {
         _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
             .EnsureInitializedAsync(default);
@@ -74,12 +75,12 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             new(Guid.NewGuid()),
             TimeProvider.System,
             0,
-            factory.Server.CreateHandler());
+            configureTransport?.Invoke(factory.Server.CreateHandler()) ?? factory.Server.CreateHandler());
         await client.ActivateSessionAsync(default);
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2"])])), default);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.6"])])), default);
         return new AwpTestWorker(credential, client, processAssignments);
     }
 

@@ -79,6 +79,9 @@ public static class AwpRuntimeWorkerEndpoints
         awp.MapPost("/assignments/artifacts/get", GetArtifactAsync)
             .Produces<AwpEnvelope<AwpArtifactResponse>>()
             .WithSummary("Read an assignment Artifact through its opaque identity");
+        awp.MapPost("/assignments/process/page", ReadCollectionPageAsync)
+            .Produces<AwpEnvelope<AwpReadCollectionPageResponse>>()
+            .WithSummary("Admit or replay a collection page for an assigned Flow step");
         awp.MapPost("/assignments/process/close", CloseProcessAsync)
             .Produces<AwpEnvelope<AwpCloseProcessResponse>>()
             .WithSummary("Close work-unit admission for an assigned process-capable step");
@@ -547,6 +550,19 @@ public static class AwpRuntimeWorkerEndpoints
             ?? throw new RuntimeExecutionMaterialException("artifact_not_found", "The assignment Artifact was not found.");
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, ToContract(now, artifact));
+    }, principal);
+
+    private static async Task<IResult> ReadCollectionPageAsync(AwpEnvelope<AwpReadCollectionPageRequest> envelope,
+        ClaimsPrincipal principal, RuntimeWorkerDispatchService dispatch, RuntimeWorkerExecutionService execution,
+        TimeProvider timeProvider, CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
+    {
+        ValidateEnvelope(envelope.ProtocolVersion, envelope.MessageId);
+        var request = envelope.Payload ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "A collection page request is required.");
+        ValidateCommand(identity, request.Context, dispatch);
+        var page = await execution.ReadCollectionPageAsync(ToProof(request.Context), request.StepExecutionId.Value,
+            request.PageIndex, request.Arguments, cancellationToken);
+        return Envelope(envelope.MessageId, timeProvider.GetUtcNow(),
+            new AwpReadCollectionPageResponse(page.FirstOrdinal, page.Items, page.IsLast));
     }, principal);
 
     private static async Task<IResult> CloseProcessAsync(AwpEnvelope<AwpCloseProcessRequest> envelope,

@@ -275,6 +275,12 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                 if (iteration.MaximumItems is < 1 or > 128 || iteration.MaximumConcurrency is < 1 or > 16)
                     issues.Add(Error("foreach_limits_invalid", "Foreach requires bounded item count and concurrency.", step.Name));
                 ValidateJsonExpressions(iteration.ItemsMapping, issues, step.Name, "itemsMapping");
+                if (iteration.Source is { } source)
+                {
+                    if (!source.IsValid() || iteration.ItemsMapping is not null || iteration.Partition is not null)
+                        issues.Add(Error("foreach_source_invalid", "Declare a bounded collection source with no item mapping or partition.", step.Name, property: "source"));
+                    ValidateJsonExpressions(source.Arguments, issues, step.Name, "source.arguments");
+                }
                 if (!ValidContractSchema(iteration.ItemSchema) || !ValidContractSchema(iteration.ResultSchema))
                     issues.Add(Error("foreach_contract_invalid", "Foreach requires supported item and result contracts.", step.Name));
                 break;

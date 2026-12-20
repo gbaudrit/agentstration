@@ -66,6 +66,8 @@ public static partial class FlowEndpoints
         runs.MapGet("/{runId}/inputs/{inputId}", GetInputAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         runs.MapPost("/{runId}/inputs/{inputId}/response", RespondToInputAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
         runs.MapPost("/{runId}/cancel", CancelRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        runs.MapPost("/{runId}/resume", ResumeCollectionRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows)
+            .WithSummary("Resume an interrupted Flow Run with an admitted collection source");
         return endpoints;
     }
 

@@ -40,7 +40,8 @@ public sealed class RuntimeWorkerOperationGateway(
     IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null,
     StoreProducerRegistry? storeProducers = null,
     StoreProducerRefreshService? producerRefresh = null,
-    IFlowRunExecutionScope? flowScopes = null) : IRuntimeWorkerOperationGateway, IDisposable
+    IFlowRunExecutionScope? flowScopes = null,
+    RuntimeFlowCollectionTraversal? collectionTraversal = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
@@ -706,8 +707,25 @@ public sealed class RuntimeWorkerOperationGateway(
         CancellationToken cancellationToken) => await AdmitProcessUnitAsync(executionScopeRef, workspaceId, parentRunId,
             stepDefinitionId, Guid.Empty, input, purpose, iteration, null, cancellationToken);
 
+    public async Task<RuntimeFlowCollectionPage> ReadCollectionPageAsync(ResourceScopeRef executionScope,
+        Agentstration.Resources.WorkspaceId workspaceId, string ownerRunId, string stepName, int pageIndex, JsonElement arguments, CancellationToken token)
+    {
+        var (run, definition) = await GetFlowStepAsync(executionScope, ownerRunId, stepName, token);
+        if (definition is not ForeachFlowStepDefinition { Source: not null } iteration)
+            throw new RuntimeGovernedOperationException("foreach_source_not_declared", "The assigned step does not declare a collection source.");
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, token);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
+        try { return await CollectionTraversal().ReadAsync(run, iteration, pageIndex, arguments, token); }
+        catch (FlowValidationException exception) { throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception); }
+        catch (DataContractException exception)
+        { throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception) { ContractFailure = exception.Failure }; }
+    }
+
     public async Task CloseProcessAsync(ResourceScopeRef scope, string ownerRunId, string stepName, CancellationToken token)
     {
+        var (run, definition) = await GetFlowStepAsync(scope, ownerRunId, stepName, token);
+        if (definition is ForeachFlowStepDefinition { Source: not null })
+            await CollectionTraversal().VerifyFinalPageAsync(run, stepName, token);
         try { await flowRuns.CloseProcessAdmissionExactAsync(scope, ownerRunId, stepName, token); }
         catch (FlowValidationException exception) { throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception); }
     }
@@ -727,6 +745,8 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 if (definition is ForeachArtifactsFlowStepDefinition processing)
                     contracts = await artifactProcessing!.ContractsAsync(owner, processing, index, cancellationToken);
+                else if (definition is ForeachFlowStepDefinition { Source: not null })
+                    await CollectionTraversal().VerifyItemAsync(owner, stepDefinitionId, index, input, cancellationToken);
             }
             var child = await flowRuns.CreateOrGetAssignedChildExactAsync(executionScopeRef, parentRunId,
                 stepDefinitionId, input, purpose, iteration, cancellationToken, contracts,
@@ -754,6 +774,9 @@ public sealed class RuntimeWorkerOperationGateway(
             throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception) { ContractFailure = exception.Failure };
         }
     }
+
+    private RuntimeFlowCollectionTraversal CollectionTraversal() => collectionTraversal
+        ?? throw new RuntimeGovernedOperationException("foreach_source_unavailable", "Collection traversal is unavailable.");
 
     private static ChatRole ToRole(RuntimeMessageRole role) => role switch
     {

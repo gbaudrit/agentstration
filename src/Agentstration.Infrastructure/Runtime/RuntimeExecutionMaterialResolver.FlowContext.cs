@@ -21,7 +21,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
     {
         if (run.DefinitionSnapshot.Graph is not { } graph) return null;
         if (assignment.DeferredBatch is not { PreparationKey: not null, Next: null } batch || run.Id != assignment.TargetRunId)
-            return assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
+            return RuntimeExecutionMaterialVersions.SupportsGraphRecovery(assignment.ExecutionMaterialVersion)
                 ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null;
 
         // A context batch is tied to the original step execution. The Worker can reopen

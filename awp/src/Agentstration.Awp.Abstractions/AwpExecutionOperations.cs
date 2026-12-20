@@ -378,6 +378,10 @@ public sealed record AwpCreateChildFlowRequest(
 }
 
 public sealed record AwpProcessUnit(string Key, int Ordinal, string? Descriptor = null, int? TotalUnits = null);
+public sealed record AwpReadCollectionPageRequest(
+    AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId, int PageIndex, JsonElement Arguments);
+public sealed record AwpReadCollectionPageResponse(int FirstOrdinal, IReadOnlyList<JsonElement> Items, bool IsLast);
+
 public sealed record AwpCloseProcessRequest(AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId);
 public sealed record AwpCloseProcessResponse(DateTimeOffset ServerTime);
 

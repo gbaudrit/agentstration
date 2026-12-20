@@ -148,6 +148,16 @@ public static partial class FlowEndpoints
         return Results.Ok((await service.CancelAsync(runId, scope, token)).Value);
     });
 
+    private static Task<IResult> ResumeCollectionRunAsync(string runId, string? scopeRef, FlowRunService service,
+        IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
+    {
+        var scope = CurrentScope(requestContext, ParseScope(scopeRef));
+        await executionScopes.ValidateAsync(scope, token);
+        using var activeScope = executionScopes.Enter(scope);
+        var resumed = await service.ResumeCollectionAsync(runId, scope, token);
+        return Results.Accepted($"/api/flowRuns/{Uri.EscapeDataString(runId)}", resumed.Value);
+    });
+
     private static Task<IResult> ListInputsAsync(string runId, string? scopeRef, InputRequestStatus? status, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var scope = CurrentScope(requestContext, ParseScope(scopeRef));

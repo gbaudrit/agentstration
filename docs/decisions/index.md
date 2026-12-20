@@ -439,3 +439,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 320. [ADR-0320 — Initiators isolate Knowledge and Store instances](0320-initiators-isolate-knowledge-and-store-instances.md)
 
 321. [ADR-0321 — Flow transitions name the target input](0321-flow-transitions-name-the-target-input.md)
+
+322. [ADR-0322 — ForEach admits collection pages before processing](0322-foreach-admits-collection-pages-before-processing.md)

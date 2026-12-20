@@ -10,6 +10,9 @@ public static class RuntimeExecutionMaterialVersions
     public const string CoordinatedProcesses = "1.1";
     public const string DurableGraph = "1.2";
     public const string DeferredSequentialFlow = "1.5";
+    public const string CollectionSources = "1.6";
+
+    public static bool SupportsGraphRecovery(string version) => version is DurableGraph or CollectionSources;
 }
 
 public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);

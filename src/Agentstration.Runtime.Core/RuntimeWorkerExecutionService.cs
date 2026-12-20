@@ -390,6 +390,18 @@ public sealed partial class RuntimeWorkerExecutionService(
         return child with { Material = material };
     }
 
+    public async Task<RuntimeFlowCollectionPage> ReadCollectionPageAsync(RuntimeAssignmentOwnershipProof proof,
+        Guid stepExecutionId, int pageIndex, JsonElement arguments, CancellationToken token)
+    {
+        var authorization = await AuthorizeSideEffectAsync(proof, token);
+        var step = AuthorizedFlowStep(authorization, stepExecutionId, "Collection page admission");
+        if (authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.CollectionSources)
+            throw new RuntimeExecutionMaterialException("foreach_source_material_unsupported", "The assignment does not support collection sources.");
+        using var lease = await CreateLeaseGuardAsync(proof, authorization, token);
+        return await operations.ReadCollectionPageAsync(proof.ExecutionScopeRef, proof.WorkspaceId,
+            step.FlowRunId, step.StepDefinitionId, pageIndex, arguments, lease.Token);
+    }
+
     public async Task CloseProcessAsync(RuntimeAssignmentOwnershipProof proof, Guid stepExecutionId, CancellationToken token)
     {
         var authorization = await AuthorizeSideEffectAsync(proof, token);

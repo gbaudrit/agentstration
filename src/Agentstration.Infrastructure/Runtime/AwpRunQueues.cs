@@ -77,17 +77,19 @@ public sealed class AwpFlowRunQueue(
                 await projection.ProjectTerminalAsync(new(existing.Value, outcome, true,
                     existing.Value.CurrentAttempt?.ErrorMessage), cancellationToken);
             else if ((run.Value.Status == FlowRunStatus.WaitingForInput
-                || run.Value.Status == FlowRunStatus.Pending && run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true")
+                || run.Value.Status == FlowRunStatus.Pending && RuntimeExecutionMaterialVersions.SupportsGraphRecovery(existing.Value.ExecutionMaterialVersion))
                 && existing.Value.State == RuntimeAssignmentState.Succeeded)
                 await assignments.RequeueExactAsync(item.Scope.ScopeRef, existing.Value.Id, cancellationToken);
             else if (run.Value.Status == FlowRunStatus.Pending
-                && run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
+                && RuntimeExecutionMaterialVersions.SupportsGraphRecovery(existing.Value.ExecutionMaterialVersion)
                 && existing.Value.State == RuntimeAssignmentState.Failed)
                 await assignments.RequeueInterruptedFlowExactAsync(item.Scope.ScopeRef, existing.Value.Id, cancellationToken);
             return;
         }
 
-        var materialVersion = run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+        var materialVersion = run.Value.DefinitionSnapshot.Graph.HasCollectionSources()
+            ? RuntimeExecutionMaterialVersions.CollectionSources
+            : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
             ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow
             : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.durableGraph") == "true"
             ? RuntimeExecutionMaterialVersions.DurableGraph : run.Value.DefinitionSnapshot.Graph?.Steps.Any(step => step.Region() is not null
