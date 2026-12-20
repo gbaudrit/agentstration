@@ -7690,6 +7690,96 @@
         "routeEvidence": [],
         "interpretation": "Lists scoped Stores and links to their details and adopted profile."
       }
+    },
+    {
+      "id": "agent-bound-tools",
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentBoundTools.razor",
+      "line": 26,
+      "host": "console",
+      "routes": ["/agents/{Name}"],
+      "renderer": "CollectionView",
+      "itemType": "AgentKnowledgeToolPreview",
+      "identityLabel": "BoundToolName",
+      "scope": false,
+      "state": false,
+      "actions": false,
+      "informationKeys": ["Description"],
+      "validation": "source-adopted-current-validation-pending"
+    },
+    {
+      "id": "agent-selected-knowledge-operations",
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentKnowledgeConfiguration.razor",
+      "line": 57,
+      "host": "console",
+      "routes": ["/agents/new", "/agents/{Name}"],
+      "renderer": "CollectionView",
+      "itemType": "KnowledgeUnitToolOffer",
+      "identityLabel": "Operations",
+      "scope": false,
+      "state": false,
+      "actions": true,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending"
+    },
+    {
+      "id": "knowledge-definition-units",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
+      "line": 35,
+      "host": "console",
+      "routes": ["/knowledge/definitions/{Name}"],
+      "renderer": "CollectionView",
+      "itemType": "KnowledgeUnitDefinition",
+      "identityLabel": "UnitKey",
+      "scope": false,
+      "state": true,
+      "actions": false,
+      "informationKeys": ["UnitDescription", "Operations"],
+      "validation": "source-adopted-current-validation-pending"
+    },
+    {
+      "id": "knowledge-definition-unit-operations",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
+      "line": 175,
+      "host": "console",
+      "routes": ["/knowledge/definitions/new", "/knowledge/definitions/{Name}"],
+      "renderer": "CollectionView",
+      "itemType": "StoreOperationRequirement",
+      "identityLabel": "Operations",
+      "scope": false,
+      "state": false,
+      "actions": true,
+      "informationKeys": [],
+      "validation": "source-adopted-current-validation-pending"
+    },
+    {
+      "id": "knowledge-versions",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
+      "line": 10,
+      "host": "console",
+      "routes": ["/knowledge/definitions/{Name}"],
+      "renderer": "CollectionView",
+      "itemType": "KnowledgeVersionResource",
+      "identityLabel": "Version",
+      "scope": false,
+      "state": false,
+      "actions": true,
+      "informationKeys": ["PublishedAt", "Units"],
+      "validation": "source-adopted-current-validation-pending"
+    },
+    {
+      "id": "knowledge-version-local-bindings",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
+      "line": 37,
+      "host": "console",
+      "routes": ["/knowledge/definitions/{Name}"],
+      "renderer": "CollectionView",
+      "itemType": "KnowledgeBindingResource",
+      "identityLabel": "Bindings.Name",
+      "scope": false,
+      "state": false,
+      "actions": true,
+      "informationKeys": ["Units"],
+      "validation": "source-adopted-current-validation-pending"
     }
   ],
   "specialized": [
@@ -18409,15 +18499,6 @@
       "routes": ["/stores/{Name}"],
       "renderer": "native-specialized",
       "adaptation": "Shows each producer's freshness, publication time and authorized refresh or edit actions. Browser coverage is tracked in #1606.",
-      "validation": "source-reviewed-current-validation-pending"
-    },
-    {
-      "id": "knowledge-published-units",
-      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
-      "host": "console",
-      "routes": ["/knowledge/definitions/{Name}"],
-      "renderer": "native-specialized",
-      "adaptation": "Lists stable keys and descriptions in the selected Knowledge publication. Browser coverage is tracked in #1608.",
       "validation": "source-reviewed-current-validation-pending"
     },
     {
