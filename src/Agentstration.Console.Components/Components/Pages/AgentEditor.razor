@@ -102,13 +102,26 @@ else
             <OverviewSummary Context="identity">
                 @if (savedResource is not null)
                 {
-                    <AgentResourceSummary Resource="savedResource" Identity="identity" RunHref="@RunUrl" ActiveRevision="activeRevision" AgentModel="agentModel"
-                                          ModelResolutionWarning="@modelResolutionWarning" CanReconcile="CanManage" Busy="@(saving || refreshing)" HasDraft="isDirty" OnReconcile="ReconcileAsync" />
+                    <AgentResourceSummary Resource="savedResource" Identity="identity" ActiveRevision="activeRevision" AgentModel="agentModel"
+                                          ModelResolutionWarning="@modelResolutionWarning" />
                 }
             </OverviewSummary>
             <DefinitionContent Context="section">@definitionContent</DefinitionContent>
             <Metadata>@if (savedResource is not null) { <ResourceMetadataBadge Value="@T("Generation", generation)" /> }</Metadata>
-            <Actions>@if (SafeReturnUrl is { } returnUrl) { <a class="button-secondary" href="@returnUrl" data-testid="agent-context-return">@T("ReturnToSource")</a> }</Actions>
+            <Actions>
+                @if (CanRun)
+                {
+                    <a class="button-primary" href="@RunUrl" data-testid="agent-header-run"><UiIcon Name="play-circle" />@T("Run")</a>
+                }
+                @if (CanReconcile)
+                {
+                    <button type="button" class="button-secondary" disabled="@(saving || refreshing || isDirty)"
+                            title="@(isDirty ? T("SaveBeforeApply") : null)" @onclick="ReconcileAsync" data-testid="agent-header-reconcile">
+                        <UiIcon Name="refresh" />@T("ReconcileDeployment")
+                    </button>
+                }
+                @if (SafeReturnUrl is { } returnUrl) { <a class="button-secondary" href="@returnUrl" data-testid="agent-context-return">@T("ReturnToSource")</a> }
+            </Actions>
             <DraftActions>
                 <button class="text-button" type="button" data-testid="agent-discard" @onclick="DiscardAsync" disabled="@(saving || refreshing)">@T("Discard")</button>
                 @if (IsSource)
@@ -134,8 +147,23 @@ else
         TestId="agent-identity-section" DisplayNameTestId="agent-display-name" TechnicalNameTestId="agent-name" DescriptionTestId="agent-description" />; } }
     private RenderFragment ConfigurationFields { get { var model = this.model!; return @<div class="resource-editor-view">        <FormSection Title="@T("Configuration")" TestId="agent-behavior-section">
             <FormGrid>
-                <FormField Required="true" Label="@T("Handler")"><ChildContent><ClearableText @bind-Value="model.Handler" data-testid="agent-handler" /></ChildContent><Validation><ValidationMessage For="() => model.Handler" /></Validation></FormField>
-                <FormField Required="true" Label="@T("Instructions")" Class="form-span-2"><ChildContent><ClearableText Multiline @bind-Value="model.Instructions" rows="6" data-testid="agent-instructions" /></ChildContent><Validation><ValidationMessage For="() => model.Instructions" /></Validation></FormField>
+                <FormField Required="true" Label="@T("Handler")">
+                    <ChildContent>
+                        <ClearableSelect TValue="string" AllowClear="false" @bind-Value="model.Handler" data-testid="agent-handler">
+                            <option value="" disabled>@Shared["SelectValue"]</option>
+                            @foreach (var handler in AgentDefinitionCompiler.SupportedHandlers)
+                            {
+                                <option value="@handler">@handler</option>
+                            }
+                            @if (!string.IsNullOrEmpty(model.Handler) && !AgentDefinitionCompiler.SupportedHandlers.Contains(model.Handler, StringComparer.Ordinal))
+                            {
+                                <option value="@model.Handler">@model.Handler</option>
+                            }
+                        </ClearableSelect>
+                    </ChildContent>
+                    <Validation><ValidationMessage For="() => model.Handler" /></Validation>
+                </FormField>
+                <FormField Required="true" Label="@T("Instructions")" Class="form-span-2"><ChildContent><ClearableText Multiline @bind-Value="model.Instructions" rows="12" data-testid="agent-instructions" /></ChildContent><Validation><ValidationMessage For="() => model.Instructions" /></Validation></FormField>
             </FormGrid>
         </FormSection>
 
@@ -297,6 +325,9 @@ else
     private ResourceGovernance governance = ResourceGovernance.User;
     private bool IsNew => string.IsNullOrWhiteSpace(Name);
     private bool CanManage => IsNew || !governance.IsManaged && ResourceOwnershipContext.CanManage(selectedScope, Services);
+    private ConsoleContextState? ContextState => Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState;
+    private bool CanRun => savedResource?.Namespace.IsDefault == true && ContextState?.HasPermission(AuthorizationPermissions.RunsExecute) == true;
+    private bool CanReconcile => savedResource is not null && CanManage && ContextState?.HasPermission(AuthorizationPermissions.ResourcesWrite) == true;
     private string? SafeReturnUrl => ConsoleResourceUrls.LocalReturnUrl(ReturnUrl);
     private ResourceNamespace AgentResourceNamespace => string.IsNullOrWhiteSpace(AgentNamespace) ? ResourceNamespace.Default : ResourceNamespace.Parse(AgentNamespace);
     private string OverviewUrl => AgentResourceNamespace.IsDefault
@@ -920,7 +951,7 @@ else
 
     private async Task ReconcileAsync()
     {
-        if (!CanManage || model is null || IsNew || saving || refreshing || isDirty) return;
+        if (!CanReconcile || model is null || IsNew || saving || refreshing || isDirty) return;
         saving = true;
         errorMessage = null;
         try

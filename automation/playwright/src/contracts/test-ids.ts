@@ -626,7 +626,6 @@ export const TestIds = {
     agentRunPrompt: 'agent-run-prompt',
     agentRunSubmit: 'agent-run-submit',
     agentRunDetails: 'agent-run-details',
-    agentDefinitionScope: 'agent-definition-scope',
     agentRunDefinitionScope: 'agent-run-definition-scope',
     flowRunDefinitionScope: 'flow-run-definition-scope',
     flowRunExecutionScope: 'flow-run-execution-scope',

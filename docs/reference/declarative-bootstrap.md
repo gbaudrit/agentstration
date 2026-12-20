@@ -17,6 +17,10 @@ Agentstration treats `Agentstration:Bootstrap:Path` as the root of a profile cat
 
 Profiles use configuration order; files inside each profile use ordinal lexical filename order. Use profile order for dependencies across profiles and numeric filename prefixes for dependencies inside one profile. A file may contain one YAML resource or several YAML documents separated by `---`. Bootstrap runs after persistence initialization under the fenced instance initialization lifecycle. Handlers only create absent resources and never reconcile existing ones. Legacy endpoint synchronization can run before and after Bootstrap only when `Agentstration:Extensions:DiscoverOnStartup` is explicitly enabled; it is disabled by default. New staged startup accepts extension-initiated announcements instead.
 
+Startup records a successful composition in the control plane after its last phase. On restart it checks the ordered profiles, their file contents (including Pack archives), configured binding selections, and the resolved target identity. A matching success skips manifest processing, extension contribution waits, and progress for that composition. Scoped application history records actual execution attempts. Normal host readiness still applies.
+
+A changed composition or a new target runs through the usual create-only handlers. Changing the content of a registered profile requires a new profile version. Failed, interrupted, and conflicting applications remain eligible for retry. An existing database without a completion record runs the composition once to establish one. Referenced deployment values and credentials are resolved when the composition runs. Operators can use **System > Bootstrap profiles** to explicitly restore resources removed after a successful startup.
+
 For example:
 
 ```text

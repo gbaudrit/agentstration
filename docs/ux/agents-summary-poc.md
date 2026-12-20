@@ -22,7 +22,7 @@ Extension-managed resources retain the provenance component's existing authorize
 
 The optional `OverviewSummary` region receives the already-composed Identity fragment, including Extension provenance. It replaces the default family content/Identity/Configuration composition for this adopter, avoiding duplicate panels. Metrics retain their existing shared region. Other adopters keep their previous composition.
 
-Quick actions expose the existing Run and Reconcile deployment commands under their permissions on the full overview. Reconcile remains unavailable while busy or while a draft exists. List actions and Summary actions are independent: Reconcile is present only on the full overview, and no Summary is mounted for unopened collection rows. Preview reuses the Summary with its own additional navigation actions and saved configuration, without loading operational diagnostics. All commands continue to use existing application services.
+The full Agent details header exposes Run and Reconcile deployment according to the user's permissions in every section. Reconcile remains unavailable while busy or while a draft exists. The collection menu and Preview keep their own commands. Preview reuses the Summary with its own navigation and authorized Run link, and loads saved configuration without operational diagnostics. Unopened collection rows do not mount a Summary. All commands continue to use existing application services.
 
 ## Generalization findings
 

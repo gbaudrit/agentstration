@@ -1,0 +1,19 @@
+.agent-runs ::deep .resource-collection .data-grid {
+    table-layout: fixed;
+    min-width: 48rem;
+}
+
+.agent-runs ::deep .data-grid th:first-child { width: 22%; }
+.agent-runs ::deep .data-grid th:nth-child(2) { width: 16%; }
+.agent-runs ::deep .data-grid th:nth-child(3) { width: 15%; }
+.agent-runs ::deep .data-grid th:nth-child(4) { width: 12%; }
+.agent-runs ::deep .data-grid th:last-child { width: auto; }
+.agent-runs ::deep .collection-identity-cell .collection-identity { width: auto; }
+
+.agent-run-outcome {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
