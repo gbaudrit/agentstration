@@ -94,43 +94,7 @@ public sealed class ResourceRelationshipMapTests
         if (current) expected.Add(endpoint.Id);
         CollectionAssert.AreEquivalent(expected, map.Graph.Nodes.Select(node => node.Id).ToArray());
         Assert.AreEqual("memoire", map.Links.Single(link => link.Caption == "PrivateMemory").Evidence.Paths.Single().Steps.Single().Label);
-        Assert.AreEqual(new ResourceExtensionProvider("Hindsight", ExtensionProviderTarget.Type), map.ExtensionProviders[storage.Id].Single());
-        Assert.HasCount(1, map.ExtensionProviders);
-    }
-
-    [TestMethod]
-    public void OverviewShowsAllNamedProvidersAsCardAnnotationsForAnyResourceKind()
-    {
-        var flow = Node("Flow", "Report");
-        var implementation = Node("FlowImplementation", "Report engine") with { Evidence = new(3) };
-        var oldImplementation = Pin(implementation, 2);
-        var extension = Node("ExtensionRegistration", "paired-123") with { DisplayName = "Reports" };
-        var directExtension = Node("ExtensionRegistration", "paired-456") with { DisplayName = "Formatting" };
-        var unnamedExtension = Node("ExtensionRegistration", "paired-789");
-        var observation = new SystemGraphPage([flow, implementation, oldImplementation, extension, directExtension, unnamedExtension],
-            [
-                new(flow.Id, oldImplementation.Id, "exact-dependency") { Role = SystemGraphRelationRoles.Implementation },
-                new(implementation.Id, extension.Id, "exact-dependency") { Role = SystemGraphRelationRoles.ExtensionProvider },
-                new(flow.Id, directExtension.Id, "declared-reference") { Role = SystemGraphRelationRoles.ExtensionProvider },
-                new(flow.Id, unnamedExtension.Id, "declared-reference") { Role = SystemGraphRelationRoles.ExtensionProvider },
-                new(flow.Id, extension.Id, "declared-reference")
-            ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
-
-        var historical = ResourceRelationshipMaps.Create(observation, flow.Id);
-        Assert.IsTrue(historical.HasContent);
-        Assert.AreEqual(flow.Id, historical.Graph.Nodes.Single().Id);
-        Assert.IsEmpty(historical.Links);
-        Assert.AreEqual(new ResourceExtensionProvider("Formatting", ExtensionProviderTarget.Resource), historical.ExtensionProviders[flow.Id].Single());
-
-        var current = ResourceRelationshipMaps.Create(observation with
-        {
-            Relations = [.. observation.Relations.Skip(1), new(flow.Id, implementation.Id, "exact-dependency") { Role = SystemGraphRelationRoles.Implementation }]
-        }, flow.Id);
-        CollectionAssert.AreEqual(new[]
-        {
-            new ResourceExtensionProvider("Formatting", ExtensionProviderTarget.Resource),
-            new ResourceExtensionProvider("Reports", ExtensionProviderTarget.Implementation)
-        }, current.ExtensionProviders[flow.Id].ToArray());
+        Assert.HasCount(current ? 4 : 3, map.Links);
     }
 
     [TestMethod]
