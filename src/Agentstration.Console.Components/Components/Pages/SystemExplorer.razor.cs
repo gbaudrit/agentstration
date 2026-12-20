@@ -231,52 +231,10 @@ public partial class SystemExplorer
         catch (JSDisconnectedException) { }
         catch (JSException) { actionError = T("ExportFailed"); }
     }
-    private string? DetailsUrl(SystemGraphNode node, bool designer = false)
+    private string? DetailsUrl(SystemGraphNode node)
     {
-        if (node.ExternalService is not null) return null;
-        var identity = node.Identity;
-        if (identity.Kind == "AgentRevision")
-        {
-            var parentId = page?.Relations.FirstOrDefault(edge => edge.Kind == "publication" && edge.Target == node.Id)?.Source;
-            var parent = page?.Nodes.FirstOrDefault(candidate => candidate.Id == parentId && candidate.Identity.Kind == "Agent");
-            if (parent is null && catalog?.Revisions.Any(value => value.Id == node.Id) != true) return null;
-            identity = parent?.Identity ?? catalog!.Agent.Identity;
-        }
-        var prefix = identity.Kind switch
-        {
-            "Agent" => "/agents/",
-            "ModelProfile" => "/modelprofiles/",
-            "Tool" => "/tools/",
-            "ToolSet" => "/tools/sets/",
-            "ToolProvider" => "/tools/providers/",
-            "ToolDefinition" => "/tools/definitions/",
-            "Schema" => "/schemas/",
-            "Storage" => "/storages/",
-            "StorageType" => "/storage-types/",
-            "DataSource" => "/data-sources/",
-            "DataSourceProfile" => "/data-source-profiles/",
-            "KnowledgeSource" => "/knowledge-sources/",
-            "Knowledge" => "/knowledge/definitions/",
-            "Store" => "/stores/",
-            "ConnectedService" => "/connected-services/",
-            "ConnectedServiceOperation" => "/connected-service-operations/",
-            "ModelProvider" => "/modelproviders/",
-            "RuntimeProfile" => "/runtimeprofiles/",
-            "FunctionKind" => "/function-kinds/",
-            "TransformationFunction" => "/transformation-functions/",
-            "Trigger" => "/triggers/",
-            "Flow" => identity.Namespace.IsDefault ? "/flows/" : $"/namespaces/{Uri.EscapeDataString(identity.Namespace.Value)}/flows/",
-            _ => null
-        };
-        if (prefix is null) return null;
-        return QueryHelpers.AddQueryString(prefix + Uri.EscapeDataString(identity.Name) + (designer ? "/designer" : ""), new Dictionary<string, string?>
-        {
-            ["context"] = contextScope.Value,
-            ["scopeRef"] = identity.OwnerScope.Value,
-            ["namespace"] = identity.Namespace.Value,
-            ["version"] = node.Evidence?.Publication,
-            ["uid"] = identity.ResourceUid.ToString()
-        });
+        var catalogAgent = catalog?.Revisions.Any(value => value.Id == node.Id) == true ? catalog.Agent.Identity : null;
+        return SystemGraphResourceUrls.Details(node, contextScope, page, catalogAgent);
     }
     private IReadOnlyDictionary<string, string> RelationshipLabels
     {

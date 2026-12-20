@@ -14,7 +14,10 @@ public sealed partial class ResourceRelationsTests
         using var locale = new TestCultureScope("fr-FR");
         var agent = Node("Nantes");
         agent = agent with { Identity = agent.Identity with { Kind = "Agent" } };
-        var knowledge = Node("Nantes – Alertes") with { State = "publication", Evidence = new(Publication: "1.0.0") };
+        var workspace = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var definition = Node("nantes-alertes", workspace, "veille");
+        definition = definition with { Identity = definition.Identity with { Kind = "Knowledge" } };
+        var knowledge = Node("Nantes – Alertes", workspace, "veille") with { State = "publication", Evidence = new(Publication: "1.0.0") };
         knowledge = knowledge with { Identity = knowledge.Identity with { Kind = "KnowledgeVersion" } };
         var tool = Node("Alertes Nantes");
         tool = tool with { Identity = tool.Identity with { Kind = "Tool" } };
@@ -25,7 +28,8 @@ public sealed partial class ResourceRelationsTests
         extension = extension with { Identity = extension.Identity with { Kind = "ExtensionRegistration" } };
         var provider = new SystemGraphRelation(knowledge.Id, extension.Id, "declared-reference")
         { Role = SystemGraphRelationRoles.ExtensionProvider };
-        var client = new Client([agent, knowledge, tool, unit, extension], [relation, provider]);
+        var publication = new SystemGraphRelation(definition.Id, knowledge.Id, "knowledge-publication");
+        var client = new Client([agent, knowledge, tool, unit, extension, definition], [relation, provider, publication]);
         using var context = Context(client);
         var page = context.Render<ResourceRelationshipMapCard>(parameters => parameters
             .Add(component => component.Client, client)
@@ -41,11 +45,19 @@ public sealed partial class ResourceRelationsTests
         Assert.AreEqual("Exploite via 1 outil", diagram.RelationshipLabels[link.Kind]);
         Assert.IsFalse(diagram.RelationshipLabels.ContainsKey("provider:" + knowledge.Id));
         Assert.IsFalse(diagram.Page.Nodes.Any(node => node.Id == extension.Id));
+        Assert.IsFalse(diagram.Page.Nodes.Any(node => node.Id == definition.Id));
+        var cards = diagram.Options!.OverviewCards!;
+        Assert.AreEqual("I", cards[agent.Id].ScopeMarker);
+        Assert.AreEqual("W", cards[knowledge.Id].ScopeMarker);
+        Assert.AreEqual("Espace de travail", cards[knowledge.Id].ScopeLabel);
+        Assert.AreEqual($"/knowledge/definitions/nantes-alertes?context=%2Finstance&scopeRef={Uri.EscapeDataString(workspace.Value)}&namespace=veille&version=1.0.0&uid={definition.Identity.ResourceUid}#versions",
+            cards[knowledge.Id].DetailsHref);
         Assert.AreEqual("/agents/nantes#relations", page.Find("a").GetAttribute("href"));
         Assert.IsEmpty(page.FindAll(".graph-path-endpoint"));
         Assert.AreEqual("false", page.Find(".map-links-toggle").GetAttribute("aria-expanded"));
         Assert.IsTrue(page.Find(".relationship-map-list").HasAttribute("hidden"));
         Assert.IsTrue(client.Calls.Single().Query.IncludeRootPublications);
+        Assert.IsTrue(client.Calls.Single().Query.IncludePublicationOwners);
         await page.InvokeAsync(() => page.Find("button[aria-label='Agrandir']").ClickAsync());
         var viewport = context.JSInterop.Invocations.Last(call => call.Identifier == "viewport");
         Assert.AreEqual("in", viewport.Arguments[1]);
@@ -56,6 +68,8 @@ public sealed partial class ResourceRelationsTests
         Assert.Contains("alertes", page.FindAll(".graph-path-endpoint")[1].TextContent);
         await page.Find(".map-links-toggle").ClickAsync();
         Assert.IsFalse(page.Find(".relationship-map-list").HasAttribute("hidden"));
+        Assert.AreEqual(page.Find(".relationship-map-list").Id, page.Find(".map-links[role=separator]").GetAttribute("aria-controls"));
+        Assert.AreEqual(page.Find(".relationship-map-detail").Id, page.Find(".map-inspector[role=separator]").GetAttribute("aria-controls"));
         await page.Find(".relationship-map-list button").ClickAsync();
         Assert.IsEmpty(page.FindAll(".graph-path-endpoint"));
         await page.Find(".relationship-map-list button").ClickAsync();

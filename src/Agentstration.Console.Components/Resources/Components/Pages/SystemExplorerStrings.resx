@@ -369,6 +369,7 @@
   <data name="WorkspaceLibraryTitle" xml:space="preserve"><value>Inventory</value></data>
   <data name="WorkspaceResizeLibrary" xml:space="preserve"><value>Resize the resource panel</value></data>
   <data name="WorkspaceResizeInspector" xml:space="preserve"><value>Resize the information panel</value></data>
+  <data name="OverviewMap.ResizeLinks" xml:space="preserve"><value>Resize the links panel</value></data>
   <data name="WorkspaceResizeBottom" xml:space="preserve"><value>Resize the lower inventory</value></data>
   <data name="WorkspaceList" xml:space="preserve"><value>List</value></data>
   <data name="TechnicalResourcesShow" xml:space="preserve"><value>Show technical resources</value></data>

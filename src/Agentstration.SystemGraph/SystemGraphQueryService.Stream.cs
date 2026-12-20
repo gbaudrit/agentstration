@@ -295,6 +295,20 @@ public sealed partial class SystemGraphQueryService
             var to = reverse ? edge.Source : edge.Target;
             return depths.TryGetValue(from, out var depth) && depth >= query.MaximumDepth && !depths.ContainsKey(to);
         })) truncated = true;
+        if (query.IncludePublicationOwners && query.Root is not null)
+        {
+            // Return the authorized owner as navigation metadata without traversing its other relations.
+            foreach (var edge in edges.Keys)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (edge.Kind is not ("publication" or "knowledge-publication") || !related.Contains(edge.Target)
+                    || nodes[edge.Target].State != "publication" || emittedEdges.Contains(edge)) continue;
+                QueueNode(edge.Source);
+                QueueNode(edge.Target);
+                pendingEdges.Add(edge);
+                if (pendingNodes.Count >= 20 || pendingEdges.Count >= 100) yield return await Flush();
+            }
+        }
         if (pendingNodes.Count > 0 || pendingEdges.Count > 0) yield return await Flush();
         foreach (var id in emitted) { ct.ThrowIfCancellationRequested(); await Verify(id); }
         foreach (var edge in emittedEdges)

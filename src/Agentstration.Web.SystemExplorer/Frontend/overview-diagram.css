@@ -28,10 +28,11 @@
   --overview-accent: var(--overview-muted);
   box-sizing: border-box;
   display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 14px;
-  padding: 16px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 14px;
   border: 2px solid var(--overview-border);
   border-radius: 17px;
   background: var(--overview-card);
@@ -57,25 +58,75 @@
 }
 .overview-node[data-likec4-hovered="true"], .react-flow__node.selected .overview-node { border-color: var(--overview-accent); }
 
+.overview-node-header {
+  display: flex;
+  min-width: 0;
+  min-height: 36px;
+  align-items: center;
+  gap: 7px;
+}
+
 .overview-node-icon {
+  flex: 0 0 19px;
+  height: 19px;
+  background-color: var(--overview-accent);
+  mask: no-repeat center / contain;
+}
+
+.overview-node-scope {
+  flex: none;
   display: grid;
   place-items: center;
-  flex: 0 0 44px;
-  height: 44px;
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--overview-accent) 11%, var(--overview-card));
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--overview-border);
+  border-radius: 4px;
+  color: var(--overview-muted);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.overview-node-icon > span {
-  width: 26px;
-  height: 26px;
-  background-color: var(--overview-accent);
-  mask-position: center;
-  mask-repeat: no-repeat;
-  mask-size: contain;
+.overview-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.overview-node-copy { min-width: 0; }
+.overview-node-open {
+  flex: 0 0 36px;
+  height: 36px;
+  margin-inline-start: auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--overview-border);
+  border-radius: 8px;
+  background: var(--overview-card);
+  color: var(--overview-text);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.overview-node-open > span {
+  width: 20px;
+  height: 20px;
+  background-color: currentColor;
+  mask: no-repeat center / contain;
+}
+
+.overview-node:is(:hover, :focus-within) .overview-node-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.overview-node-open:is(:hover, :focus-visible) { color: var(--overview-primary); border-color: var(--overview-primary); }
+.overview-node-open:focus-visible { outline: 2px solid var(--overview-primary); outline-offset: 2px; }
+
+@media (hover: none) {
+  .react-flow__node.selected .overview-node-open { opacity: 1; pointer-events: auto; }
+}
 
 .overview-node-title, .overview-node-type {
   display: -webkit-box;
@@ -84,8 +135,8 @@
   overflow-wrap: anywhere;
 }
 
-.overview-node-title { -webkit-line-clamp: 2; font-size: 24px; font-weight: 700; line-height: 1.14; }
-.overview-node-type { -webkit-line-clamp: 1; margin-block-end: 4px; color: var(--overview-muted); font-size: 15px; font-weight: 600; }
+.overview-node-title { -webkit-line-clamp: 2; min-height: 2lh; font-size: 21px; font-weight: 650; line-height: 1.2; text-wrap: pretty; }
+.overview-node-type { -webkit-line-clamp: 1; min-width: 0; color: var(--overview-muted); font-size: 15px; font-weight: 600; }
 
 .react-flow__edge .react-flow__edge-path[marker-end] { stroke: var(--overview-link); stroke-width: 3px; }
 .react-flow__edge [data-likec4-color="blue"] .react-flow__edge-path[marker-end],

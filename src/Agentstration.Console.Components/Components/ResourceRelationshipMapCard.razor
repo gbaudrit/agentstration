@@ -4,9 +4,11 @@
 @using Agentstration.Web.Components.ResourceRelations
 @using Agentstration.Web.SystemExplorer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
 @implements IDisposable
 
-<div class="relationship-map-host">
+<div id="@WorkspaceId" class="relationship-map-host">
+    <SystemExplorerWorkspaceBehavior RootId="@WorkspaceId" RelationshipMap />
     @if (!maximized) { @Workspace }
     <ModalFrame IsOpen="maximized" TitleId="@headingId" Class="relationship-map-fullscreen" OnClose="CloseMaximized" OnClosed="RestoreMaximizeFocusAsync">
         @Workspace
@@ -66,6 +68,8 @@
                         <SystemGraphDiagram @ref="diagram" FillContainer Page="current.Graph" Label="@T("OverviewMap.Title")"
                             RelationshipLabels="labels" Options="options" Selected="SelectNode" LinkSelected="SelectLink"
                             LoadingChanged="value => diagramLoading = value" Failed="() => diagramFailed = true" />
+                        @if (linksOpen) { @ResizeHandle("map-links", "OverviewMap.ResizeLinks", LinksId) }
+                        @if (selectedLink is not null || selectedNode is not null) { @ResizeHandle("map-inspector", "WorkspaceResizeInspector", InspectorId) }
                         @if (diagramLoading) { <span class="map-canvas-status" role="status">@T("RelationsPreparingGraph")</span> }
                         <div class="map-viewport" role="group" aria-label="@T("RelationsViewport")">
                             <button class="icon-button" type="button" aria-label="@T("RelationsZoomIn")" title="@T("RelationsZoomIn")" @onclick="() => diagram?.ZoomInAsync() ?? Task.CompletedTask"><TablerIcon Name="plus" /></button>
@@ -77,7 +81,7 @@
                 </div>
                 @if (selectedLink is { } selected && observation is { } photo)
                 {
-                    <aside @ref="linkDetail" class="relationship-map-detail" aria-label="@T("SummaryLinkDetails")" tabindex="-1">
+                    <aside @ref="linkDetail" id="@InspectorId" class="relationship-map-detail" aria-label="@T("SummaryLinkDetails")" tabindex="-1">
                         <header><h3>@T("SummaryLinkDetails")</h3><button class="icon-button" type="button" aria-label="@T("RelationsCloseDetails")" @onclick="CloseInspectorAsync"><TablerIcon Name="x" /></button></header>
                         <div class="map-detail-content">
                             <div class="map-link-route">
@@ -91,7 +95,7 @@
                 }
                 else if (selectedNode is { } node)
                 {
-                    <aside class="relationship-map-detail" aria-label="@T("WorkspacePreview")">
+                    <aside id="@InspectorId" class="relationship-map-detail" aria-label="@T("WorkspacePreview")">
                         <header><h3>@T("WorkspacePreview")</h3><button class="icon-button" type="button" aria-label="@T("RelationsCloseDetails")" @onclick="CloseInspectorAsync"><TablerIcon Name="x" /></button></header>
                         <div class="map-detail-content">
                             <h4>@Name(node)</h4>
@@ -130,7 +134,14 @@
             <footer class="relationship-map-status" role="status">@T(loading ? "OverviewMap.LoadingMore" : "OverviewMap.Partial")</footer>
         }
     </section>;
+    private RenderFragment ResizeHandle(string pane, string label, string panelId) => @<div
+        class="map-pane-resizer @pane" data-resize-pane="@pane" role="separator" tabindex="0"
+        aria-label="@T(label)" aria-controls="@panelId" aria-orientation="vertical"
+        aria-valuemin="@(pane == "map-links" ? 192 : 256)" aria-valuemax="@(pane == "map-links" ? 480 : 640)"
+        aria-valuenow="@(pane == "map-links" ? 230 : 290)"></div>;
+    private string WorkspaceId => headingId + "-workspace";
     private string LinksId => headingId + "-links";
+    private string InspectorId => headingId + "-inspector";
 }
 
 @code {
@@ -247,6 +258,13 @@
         var nodes = next.Graph.Nodes.Select(node => node with { DisplayName = GraphName(node) }).ToArray();
         var nextLabels = next.Links.ToDictionary(link => link.Evidence.Id, Caption, StringComparer.Ordinal);
         foreach (var kind in nodes.Select(node => node.DisplayKind).Distinct(StringComparer.Ordinal)) nextLabels["kind:" + kind] = Kind(kind);
+        nextLabels["overview:open"] = T("OpenDetails");
+        var cards = nodes.Where(node => node.ExternalService is null).ToDictionary(node => node.Id, node =>
+        {
+            var scope = node.Identity.OwnerScope.Kind;
+            return new SystemGraphOverviewCard(ResourceScopeBadge.Marker(scope), Forms[$"ResourceScope.{scope}"].Value,
+                SystemGraphResourceUrls.Details(node, Context, photo));
+        }, StringComparer.Ordinal);
         var graph = map is { } previous && nodes.SequenceEqual(previous.Graph.Nodes) &&
             next.Graph.Relations.SequenceEqual(previous.Graph.Relations) && nextLabels.Count == labels.Count &&
             nextLabels.All(pair => labels.GetValueOrDefault(pair.Key) == pair.Value)
@@ -254,7 +272,9 @@
 
         map = next with { Graph = graph };
         labels = nextLabels;
-        options ??= new("overview", Root);
+        if (options?.OverviewCards is not { } previousCards || previousCards.Count != cards.Count ||
+            cards.Any(pair => previousCards.GetValueOrDefault(pair.Key) != pair.Value))
+            options = new("overview", Root) { OverviewCards = cards };
         if (selectedLink is { } link) selectedLink = next.Links.FirstOrDefault(value => value.Evidence.Id == link.Evidence.Id);
         if (selectedNode is { } node) selectedNode = SelectionNode(node.Id);
         return true;

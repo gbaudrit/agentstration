@@ -21,7 +21,7 @@ public static class SystemGraphApiModule
             .RequireAuthorization(AgentstrationPolicies.CanReadResources)
             .Produces<SystemGraphStreamFrame>(contentType: "application/x-ndjson")
             .WithSummary("Stream bounded authorized provisional SystemGraph observations")
-            .WithDescription("Finite newline-delimited JSON batches for progressive exploration. A root follows authorized outgoing dependencies across namespaces, with maximumDepth from 1 to 32 (default 16), plus direct consumers of the root. Optional direction=dependencies or direction=usages requires an exact root and follows outgoing or incoming relations respectively, excluding lifecycle publication/membership edges. Knowledge usage exploration follows saved versions and local bindings to their consumers. Set includeRootPublications=true to explore the root's authorized publications and their relations, including their direct consumers in context mode. Original edge directions and authorization are preserved. Namespace filters the inventory or the root itself. Not an atomic snapshot or a reconciliation read set. Errors clear the observation; no resume cursor is issued.");
+            .WithDescription("Finite newline-delimited JSON batches for progressive exploration. A root follows authorized outgoing dependencies across namespaces, with maximumDepth from 1 to 32 (default 16), plus direct consumers of the root. Optional direction=dependencies or direction=usages requires an exact root and follows outgoing or incoming relations respectively, excluding lifecycle publication/membership edges. Knowledge usage exploration follows saved versions and local bindings to their consumers. Set includeRootPublications=true to explore the root's authorized publications and their relations, including their direct consumers in context mode. Set includePublicationOwners=true to return the authorized owning resource as navigation metadata for each observed publication. Original edge directions and authorization are preserved. Namespace filters the inventory or the root itself. Not an atomic snapshot or a reconciliation read set. Errors clear the observation; no resume cursor is issued.");
         endpoints.MapGet("/api/system-graph/impact", ImpactAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadResources)
             .Produces<SystemGraphImpactResult>()
@@ -41,7 +41,7 @@ public static class SystemGraphApiModule
     }
 
     private static async Task<IResult> StreamAsync(string? @namespace, string? root, int? maximumNodes, int? maximumDepth, string? direction,
-        bool? includeRootPublications, [FromQuery] string[]? family, ISystemGraphStreamService service, HttpResponse response, CancellationToken ct)
+        bool? includeRootPublications, bool? includePublicationOwners, [FromQuery] string[]? family, ISystemGraphStreamService service, HttpResponse response, CancellationToken ct)
     {
         response.Headers.CacheControl = "no-store";
         try
@@ -57,6 +57,7 @@ public static class SystemGraphApiModule
             var query = new SystemGraphStreamQuery(ns, root, maximumNodes ?? 10000, maximumDepth ?? 16, traversal)
             {
                 IncludeRootPublications = includeRootPublications == true,
+                IncludePublicationOwners = includePublicationOwners == true,
                 ContributorFamilies = family ?? []
             };
             await using var frames = service.ReadStreamAsync(query, ct).GetAsyncEnumerator(ct);

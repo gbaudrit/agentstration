@@ -22,6 +22,7 @@ public static class ResourceRelationshipMaps
         new(ns, root, MaximumDepth: 11)
         {
             IncludeRootPublications = true,
+            IncludePublicationOwners = true,
             ContributorFamilies = ContributorFamilies
         };
 

@@ -1,12 +1,16 @@
 import type {GraphPage} from './model';
 import type {DeploymentOptions} from './deployment-model';
+import type {OverviewCard} from './overview-diagram';
+export interface DiagramOptions extends DeploymentOptions {
+ overviewCards?: Readonly<Record<string, OverviewCard>> | null;
+}
 export interface DiagramRenderInput {
  page:GraphPage;
  labels:Record<string,string>;
  notes:Record<string,string>;
  select:(id:string)=>void;
  selectLink?:(id:string)=>void;
- options?:DeploymentOptions;
+ options?:DiagramOptions;
 }
 // Keep the displayed graph while one layout runs; retain only the latest pending update.
 export class DiagramRenderQueue {

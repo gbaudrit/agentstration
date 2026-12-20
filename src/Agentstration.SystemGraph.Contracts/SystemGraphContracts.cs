@@ -161,6 +161,7 @@ public sealed record SystemGraphStreamQuery(ResourceNamespace? Namespace = null,
     int MaximumDepth = 16, SystemGraphDirection Direction = SystemGraphDirection.Context)
 {
     public bool IncludeRootPublications { get; init; }
+    public bool IncludePublicationOwners { get; init; }
     public IReadOnlyList<string> ContributorFamilies { get; init; } = [];
 }
 public sealed record SystemGraphStreamFrame(Guid Epoch, long Sequence, string Kind, DateTimeOffset ObservedAt,

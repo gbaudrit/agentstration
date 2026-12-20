@@ -93,6 +93,33 @@ public sealed partial class SystemGraphStreamTests
     }
 
     [TestMethod]
+    public async Task PublicationOwnersAreAuthorizedNavigationEndpointsWithoutExpandingTheirRelations()
+    {
+        var agent = Node("agent");
+        var owner = Node("knowledge");
+        var publication = Node("knowledge-v1") with { State = "publication" };
+        var sibling = Node("knowledge-v2") with { State = "publication" };
+        var owns = new SystemGraphRelation(owner.Id, publication.Id, "knowledge-publication");
+        var access = new Access();
+        var service = new SystemGraphQueryService([new Source([new([agent, owner, publication, sibling],
+        [
+            new(agent.Id, publication.Id, SystemGraphRelationKinds.AgentKnowledgeExploitation),
+            owns, new(owner.Id, sibling.Id, "knowledge-publication")
+        ])])], access, TimeProvider.System);
+
+        var query = new SystemGraphStreamQuery(Root: agent.Id, MaximumDepth: 1);
+        Assert.IsFalse((await Collect(service, query)).SelectMany(frame => frame.Nodes).Any(node => node.Id == owner.Id));
+        var frames = await Collect(service, query with { IncludePublicationOwners = true });
+        CollectionAssert.AreEquivalent(new[] { agent.Id, publication.Id, owner.Id },
+            frames.SelectMany(frame => frame.Nodes).Select(node => node.Id).ToArray());
+        Assert.IsTrue(frames.SelectMany(frame => frame.Relations).Contains(owns));
+        access.Hidden.Add(owner.Identity.ResourceUid);
+        frames = await Collect(service, query with { IncludePublicationOwners = true });
+        Assert.IsFalse(frames.SelectMany(frame => frame.Nodes).Any(node => node.Id == owner.Id));
+        Assert.IsFalse(frames.SelectMany(frame => frame.Relations).Contains(owns));
+    }
+
+    [TestMethod]
     public async Task ContextCanIncludeDirectConsumersOfTheRootPublications()
     {
         var root = Node("agent");

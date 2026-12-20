@@ -9,6 +9,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Agentstration.SystemGraph.Contracts;
+using Agentstration.Web.Console;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Management.Tests;
@@ -291,6 +292,16 @@ public sealed class KnowledgeInformationGraphApiTests : ModelManagementApiTestBa
                     && edge.Kind == "private-memory-tool-target" && edge.ExpectedHash == profile.Digest));
             }
         }
+
+        var mapQuery = ResourceRelationshipMaps.CreateQuery(ns, Id(agent));
+        var buffer = new SystemGraphStreamBuffer();
+        await foreach (var frame in new SystemExplorerApiClient(client).StreamAsync(owner, mapQuery, ct))
+            Assert.IsTrue(buffer.Apply(frame), frame.ErrorCode);
+        Assert.IsTrue(buffer.Complete);
+        var observation = buffer.Page!;
+        var knowledgeCard = ResourceRelationshipMaps.Create(observation, Id(agent)).Graph.Nodes.Single(node => node.Id == Id(version));
+        Assert.AreEqual($"/knowledge/definitions/{knowledge.Name}?context={Uri.EscapeDataString(owner.Value)}&scopeRef={Uri.EscapeDataString(owner.Value)}&namespace={ns.Value}&version={version.Version}&uid={knowledge.Uid}#versions",
+            SystemGraphResourceUrls.Details(knowledgeCard, owner, observation));
 
         var usages = await Read(knowledge, 3, "usages");
         Assert.IsTrue(usages.Nodes.Any(node => node.Id == Id(agent)));

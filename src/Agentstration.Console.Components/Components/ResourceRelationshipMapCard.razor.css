@@ -98,6 +98,29 @@
     grid-row: 1;
 }
 .has-no-graph .relationship-map-graph { height: auto; }
+.map-pane-resizer {
+    display: none;
+    position: absolute;
+    inset-block: 0;
+    width: .65rem;
+    z-index: 3;
+    cursor: col-resize;
+    touch-action: none;
+}
+.map-pane-resizer.map-links { inset-inline-start: 0; }
+.map-pane-resizer.map-inspector { inset-inline-end: 0; }
+.map-pane-resizer::after {
+    content: "";
+    position: absolute;
+    inset-block: 35% 35%;
+    inset-inline: .22rem;
+    border-radius: .2rem;
+    background: var(--map-border);
+}
+.map-pane-resizer:hover::after, .map-pane-resizer:focus-visible::after,
+.relationship-map-host.is-resizing .map-pane-resizer::after { background: var(--primary, #2563eb); }
+.map-pane-resizer:focus-visible { outline: 2px solid var(--primary, #2563eb); outline-offset: -2px; }
+.relationship-map-host.is-resizing { user-select: none; }
 .map-viewport {
     position: absolute;
     z-index: 1;
@@ -147,8 +170,9 @@
 .is-fullscreen .relationship-map-graph { height: clamp(14rem, 34dvh, 22rem); }
 
 @container (min-width: 49rem) {
-    .relationship-map-body.has-links { grid-template-columns: clamp(12rem, 20%, 17rem) minmax(0, 1fr); }
-    .relationship-map-body.has-detail:not(.has-links) { grid-template-columns: minmax(0, 1fr) minmax(16rem, 29%); }
+    .relationship-map-body.has-links { grid-template-columns: clamp(192px, var(--map-links-width, clamp(12rem, 20%, 17rem)), min(480px, 32%)) minmax(0, 1fr); }
+    .relationship-map-body.has-detail:not(.has-links) { grid-template-columns: minmax(0, 1fr) clamp(256px, var(--map-inspector-width, 29%), min(640px, 42%)); }
+    .map-pane-resizer.map-links, .has-detail:not(.has-links) .map-pane-resizer.map-inspector { display: block; }
     .relationship-map-graph { grid-row: auto; }
     .relationship-map-detail { border-block-start: 0; border-inline-start: 1px solid var(--map-border); }
     .has-links .relationship-map-detail { grid-column: 1 / -1; border-block-start: 1px solid var(--map-border); border-inline-start: 0; }
@@ -160,7 +184,11 @@
     .is-fullscreen .has-links .relationship-map-detail { max-height: 40dvh; }
 }
 @container (min-width: 63rem) {
-    .relationship-map-body.has-links.has-detail { grid-template-columns: clamp(12rem, 20%, 17rem) minmax(0, 1fr) clamp(16rem, 25%, 22rem); }
+    .relationship-map-body.has-links.has-detail {
+        grid-template-columns: clamp(192px, var(--map-links-width, clamp(12rem, 20%, 17rem)), min(480px, 32%))
+            minmax(0, 1fr) clamp(256px, var(--map-inspector-width, clamp(16rem, 25%, 22rem)), min(640px, 42%));
+    }
+    .map-pane-resizer.map-inspector { display: block; }
     .has-links .relationship-map-detail { grid-column: auto; border-block-start: 0; border-inline-start: 1px solid var(--map-border); }
     .is-fullscreen .has-links .relationship-map-detail { max-height: none; }
 }

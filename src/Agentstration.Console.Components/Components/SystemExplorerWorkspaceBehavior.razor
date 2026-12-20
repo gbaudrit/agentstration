@@ -4,8 +4,9 @@
 
 @code {
     [Parameter, EditorRequired] public string RootId { get; set; } = "";
-    [Parameter, EditorRequired] public SystemExplorerPaneSizes Sizes { get; set; } = new();
+    [Parameter] public SystemExplorerPaneSizes Sizes { get; set; } = new();
     [Parameter] public EventCallback<SystemExplorerPaneSizes> SizesChanged { get; set; }
+    [Parameter] public bool RelationshipMap { get; set; }
     private IJSObjectReference? module, observer;
     private DotNetObjectReference<SystemExplorerWorkspaceBehavior>? reference;
     private bool disposed;
@@ -13,9 +14,17 @@
     {
         if (!firstRender || disposed) return;
         module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Console.Components/system-explorer-workspace.js");
+        if (module is null) return;
         if (disposed) { await module.DisposeAsync(); return; }
-        reference = DotNetObjectReference.Create(this);
-        observer = await module.InvokeAsync<IJSObjectReference>("observeWorkspace", RootId, reference);
+        if (RelationshipMap)
+        {
+            observer = await module.InvokeAsync<IJSObjectReference>("observeRelationshipMap", RootId);
+        }
+        else
+        {
+            reference = DotNetObjectReference.Create(this);
+            observer = await module.InvokeAsync<IJSObjectReference>("observeWorkspace", RootId, reference);
+        }
         if (disposed && observer is not null) await observer.InvokeVoidAsync("dispose");
     }
     [JSInvokable]
