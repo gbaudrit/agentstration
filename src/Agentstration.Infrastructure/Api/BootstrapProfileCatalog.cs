@@ -18,6 +18,12 @@ internal sealed record LoadedBootstrapProfile(
     string DirectoryPath,
     IReadOnlyList<BootstrapResourceSource> Resources);
 
+internal sealed record BootstrapProfileFilesSnapshot(
+    string Name,
+    string DirectoryPath,
+    string Digest,
+    IReadOnlyDictionary<string, byte[]> Manifests);
+
 internal sealed record BootstrapProfileBindingDefinition
 {
     public string Name { get; init; } = string.Empty;
@@ -146,19 +152,32 @@ public sealed class BootstrapProfileCatalog(
         return full;
     }
 
-    internal async Task<IReadOnlyList<LoadedBootstrapProfile>> LoadDirectoriesAsync(
-        IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    internal async Task<IReadOnlyList<BootstrapProfileFilesSnapshot>> InspectDirectoriesAsync(
+        IReadOnlyList<string> paths, CancellationToken cancellationToken, bool includeManifests = true)
     {
         if (paths.Count is < 1 or > MaximumProfilesPerApplication)
             throw new DeclarativeBootstrapException("bootstrap_profile_count_invalid");
-        var loaded = new List<LoadedBootstrapProfile>();
+        var profiles = new List<BootstrapProfileFilesSnapshot>(paths.Count);
         foreach (var path in paths)
         {
             var full = ResolveStartupDirectory(path);
-            loaded.Add(await LoadProfileAsync(Path.GetDirectoryName(full)!, Path.GetFileName(full), cancellationToken));
+            profiles.Add(await InspectProfileAsync(Path.GetDirectoryName(full)!, Path.GetFileName(full), includeManifests, cancellationToken));
         }
-        if (loaded.Select(value => value.Summary.Name).Distinct(StringComparer.Ordinal).Count() != loaded.Count)
+        if (profiles.Select(value => value.Name).Distinct(StringComparer.Ordinal).Count() != profiles.Count)
             throw new DeclarativeBootstrapException("bootstrap_profile_duplicate");
+        return profiles;
+    }
+
+    internal async Task<IReadOnlyList<LoadedBootstrapProfile>> LoadDirectoriesAsync(
+        IReadOnlyList<string> paths, CancellationToken cancellationToken) =>
+        ReadProfiles(await InspectDirectoriesAsync(paths, cancellationToken), cancellationToken);
+
+    internal static IReadOnlyList<LoadedBootstrapProfile> ReadProfiles(
+        IReadOnlyList<BootstrapProfileFilesSnapshot> profiles, CancellationToken cancellationToken)
+    {
+        var loaded = new List<LoadedBootstrapProfile>(profiles.Count);
+        foreach (var profile in profiles)
+            loaded.Add(ReadProfile(profile, cancellationToken));
         return loaded;
     }
 
@@ -169,9 +188,11 @@ public sealed class BootstrapProfileCatalog(
         LoadProfileAsync(rootPath, profile, cancellationToken);
 
     private async Task<LoadedBootstrapProfile> LoadProfileAsync(
-        string rootPath,
-        string profile,
-        CancellationToken cancellationToken)
+        string rootPath, string profile, CancellationToken cancellationToken) =>
+        ReadProfile(await InspectProfileAsync(rootPath, profile, includeManifests: true, cancellationToken), cancellationToken);
+
+    private static async Task<BootstrapProfileFilesSnapshot> InspectProfileAsync(
+        string rootPath, string profile, bool includeManifests, CancellationToken cancellationToken)
     {
         ValidateProfileName(profile);
         if (!Directory.Exists(rootPath))
@@ -184,35 +205,53 @@ public sealed class BootstrapProfileCatalog(
             RejectReparsePoint(new DirectoryInfo(directory), $"Bootstrap profile directory '{Path.GetRelativePath(profilePath, directory)}'");
 
         var allFiles = Directory.EnumerateFiles(profilePath, "*", SearchOption.AllDirectories)
+            .Take(MaximumFilesPerProfile + 1)
             .OrderBy(path => Path.GetRelativePath(profilePath, path), StringComparer.Ordinal)
             .ToArray();
         if (allFiles.Length > MaximumFilesPerProfile)
             throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' contains more than {MaximumFilesPerProfile} files.");
         long totalBytes = 0;
+        var buffer = new byte[64 * 1024];
         var manifests = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var file in allFiles)
         {
             var info = new FileInfo(file);
-            RejectReparsePoint(info, $"Bootstrap profile file '{Path.GetRelativePath(profilePath, file)}'");
-            totalBytes = checked(totalBytes + info.Length);
+            var relativePath = Path.GetRelativePath(profilePath, file).Replace('\\', '/');
+            RejectReparsePoint(info, $"Bootstrap profile file '{relativePath}'");
+            var length = info.Length;
+            totalBytes += length;
             if (totalBytes > MaximumProfileBytes)
                 throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' exceeds {MaximumProfileBytes} bytes.");
-            var relativePath = Path.GetRelativePath(profilePath, file).Replace('\\', '/');
+            var isManifest = !relativePath.Contains('/') && IsManifest(file);
+            if (isManifest && length > MaximumManifestBytes)
+                throw new DeclarativeBootstrapException($"Bootstrap file '{profile}/{relativePath}' exceeds {MaximumManifestBytes} bytes.");
+            var manifest = includeManifests && isManifest ? new byte[(int)length] : null;
             digest.AppendData(Encoding.UTF8.GetBytes(relativePath));
             digest.AppendData([0]);
-            var bytes = await File.ReadAllBytesAsync(file, cancellationToken);
-            if (bytes.LongLength != info.Length)
-                throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' changed while it was being read.");
-            digest.AppendData(bytes);
-            if (!relativePath.Contains('/') && IsManifest(file))
+            await using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var offset = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
             {
-                if (bytes.Length > MaximumManifestBytes)
-                    throw new DeclarativeBootstrapException($"Bootstrap file '{profile}/{relativePath}' exceeds {MaximumManifestBytes} bytes.");
-                manifests.Add(relativePath, bytes);
+                if (read > length - offset)
+                    throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' changed while it was being read.");
+                digest.AppendData(buffer.AsSpan(0, read));
+                if (manifest is not null) buffer.AsSpan(0, read).CopyTo(manifest.AsSpan(offset));
+                offset += read;
             }
+            if (offset != length)
+                throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' changed while it was being read.");
+            if (manifest is not null) manifests.Add(relativePath, manifest);
         }
+        return new(profile, profilePath, Convert.ToHexStringLower(digest.GetHashAndReset()), manifests);
+    }
 
+    private static LoadedBootstrapProfile ReadProfile(BootstrapProfileFilesSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (profile, profilePath, digest, manifests) = snapshot;
         var displayName = profile;
         string? description = null;
         var version = "1.0.0";
@@ -259,6 +298,7 @@ public sealed class BootstrapProfileCatalog(
         var resources = new List<BootstrapResourceSource>();
         foreach (var file in resourceFiles)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var documents = ReadDocuments(manifests[file], file, profile);
             for (var index = 0; index < documents.Count; index++)
             {
@@ -270,9 +310,8 @@ public sealed class BootstrapProfileCatalog(
             }
         }
 
-        var hash = Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant();
         return new(
-            new(profile, displayName, description, scope, resourceFiles.Length, resources.Count, hash, bindings)
+            new(profile, displayName, description, scope, resourceFiles.Length, resources.Count, digest, bindings)
             {
                 Version = version,
                 Topology = resources.Where(item => item.Resource.Kind is "Tenant" or "Workspace")

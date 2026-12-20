@@ -73,10 +73,11 @@ public sealed partial class DeclarativeBootstrapTests
         using var client = factory.CreateClient();
         Assert.IsTrue(factory.Services.GetRequiredService<BootstrapStartupState>().IsReady);
         Assert.AreEqual(expected, string.Join(',', probe.Applied));
-        // Replay through the same phased service, retaining existing resource identities.
+        // The same compositions require no further resource handler calls.
         await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<BootstrapStartupCoordinator>().ExecuteAsync(_ => Task.CompletedTask, default);
         Assert.AreEqual(expected, string.Join(',', probe.Applied));
+        Assert.AreEqual(expected, string.Join(',', probe.Attempts));
     }
 
     [TestMethod]
@@ -134,6 +135,8 @@ public sealed partial class DeclarativeBootstrapTests
         public string Kind => "StartupProbe";
         public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
         public List<string> Applied { get; } = [];
+        public List<string> Attempts { get; } = [];
+        public Func<BootstrapResourceApplyResult>? ApplyOverride { get; set; }
         public Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument resource,
             BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken cancellationToken) =>
             Task.FromResult(new BootstrapResourcePlanResult(Applied.Contains(resource.Metadata.Name)
@@ -141,6 +144,8 @@ public sealed partial class DeclarativeBootstrapTests
         public Task<BootstrapResourceApplyResult> ApplyAsync(BootstrapResourceDocument resource,
             BootstrapResourceOperationContext operation, CancellationToken cancellationToken)
         {
+            Attempts.Add(resource.Metadata.Name);
+            if (ApplyOverride is not null) return Task.FromResult(ApplyOverride());
             if (Applied.Contains(resource.Metadata.Name)) return Task.FromResult(BootstrapResourceApplyResult.Skipped);
             Applied.Add(resource.Metadata.Name);
             return Task.FromResult(BootstrapResourceApplyResult.Created);
