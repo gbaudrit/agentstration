@@ -29,7 +29,7 @@ public static class ResourceRelationshipMaps
     private static readonly HashSet<string> CardKinds = new(StringComparer.Ordinal)
     {
         "Flow", "Agent", "AgentRevision", "Knowledge", "KnowledgeVersion", "DataSource", "Store", "StoreProfileVersion",
-        "Storage", "ConnectedService", "ExternalService"
+        "DataSourceProfile", "Storage", "ConnectedService", "ExternalService"
     };
     private static readonly HashSet<string> IntermediateKinds = new(StringComparer.Ordinal)
     { "KnowledgeBinding", "KnowledgeBoundUnit", "ConnectedServiceOperation" };
@@ -164,6 +164,7 @@ public static class ResourceRelationshipMaps
             ("KnowledgeVersion", "KnowledgeBinding", "knowledge-local-binding") => "UsesData",
             ("KnowledgeBinding", "KnowledgeBoundUnit", "knowledge-unit") => "UsesData",
             ("KnowledgeBoundUnit", "DataSource" or "Store", "exact-dependency") => "UsesData",
+            ("DataSource", "DataSourceProfile", "dynamic-dependency") when relation.SourceField == "definition.profile" => "UsesProfile",
             ("DataSource", "Store", "store-producer-output") => "Feeds",
             ("Store" or "StoreProfileVersion" or "DataSource", "Storage", "exact-dependency") => "UsesStorage",
             ("DataSource", "ConnectedServiceOperation", "exact-dependency") when relation.SourceField == "definition.dataset.acquisition.operation" => "AcquiresFrom",

@@ -124,6 +124,52 @@ public sealed class ResourceRelationshipMapTests
         else Assert.IsEmpty(map.Links);
     }
 
+    [TestMethod]
+    public void KnowledgeOverviewFollowsPublishedKnowledgeToItsSourcesAndStorage()
+    {
+        var knowledge = Node("Knowledge", "Nantes");
+        var publication = Node("KnowledgeVersion", "Nantes", version: "1.0.0");
+        var binding = Node("KnowledgeBinding", "Nantes local");
+        var unit = Node("KnowledgeBinding", "Alerts", part: "KnowledgeBoundUnit");
+        var source = Node("DataSource", "Alert source");
+        var store = Node("Store", "Alert store");
+        var storage = Node("Storage", "Shared storage");
+        var observation = new SystemGraphPage([knowledge, publication, binding, unit, source, store, storage],
+            [
+                new(knowledge.Id, publication.Id, "knowledge-publication"),
+                new(publication.Id, binding.Id, "knowledge-local-binding"),
+                new(binding.Id, unit.Id, "knowledge-unit"),
+                new(unit.Id, source.Id, "exact-dependency"),
+                new(source.Id, store.Id, "store-producer-output"),
+                new(store.Id, storage.Id, "exact-dependency")
+            ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+
+        var map = ResourceRelationshipMaps.Create(observation, knowledge.Id);
+        CollectionAssert.AreEquivalent(new[] { knowledge.Id, publication.Id, source.Id, store.Id, storage.Id },
+            map.Graph.Nodes.Select(node => node.Id).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "Publishes", "UsesData", "Feeds", "UsesStorage" },
+            map.Links.Select(link => link.Caption).ToArray());
+        Assert.HasCount(3, map.Links.Single(link => link.Caption == "UsesData").Evidence.Paths.Single().Steps);
+    }
+
+    [TestMethod]
+    public void DataSourceOverviewShowsItsConfiguredProfile()
+    {
+        var source = Node("DataSource", "Alert source");
+        var selectedProfile = Node("DataSourceProfile", "Alerts");
+        var otherProfile = Node("DataSourceProfile", "Other profile");
+        var reference = new SystemGraphRelation(source.Id, selectedProfile.Id, "dynamic-dependency", "definition.profile");
+        var observation = new SystemGraphPage([source, selectedProfile, otherProfile],
+            [reference, new(source.Id, otherProfile.Id, "dynamic-dependency", "definition.other")],
+            "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+
+        var map = ResourceRelationshipMaps.Create(observation, source.Id);
+        CollectionAssert.AreEquivalent(new[] { source.Id, selectedProfile.Id }, map.Graph.Nodes.Select(node => node.Id).ToArray());
+        var link = map.Links.Single();
+        Assert.AreEqual("UsesProfile", link.Caption);
+        Assert.AreEqual(reference, link.Evidence.Paths.Single().Steps.Single());
+    }
+
     private static SystemGraphNode Pin(SystemGraphNode definition, long generation) => definition with
     {
         Id = SystemGraphIds.Generation(definition.Identity.ResourceUid, generation),

@@ -1,13 +1,74 @@
+using Agentstration.DataSources.Contracts;
+using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Components;
+using Agentstration.Web.Components.State;
 using Agentstration.Web.SystemExplorer;
 using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
 
 public sealed partial class ResourceRelationsTests
 {
+    [TestMethod]
+    [DataRow("DataSource")]
+    [DataRow("Knowledge")]
+    public async Task ResourceOverviewMountsTheSharedMapForTheSavedIdentity(string kind)
+    {
+        var root = Node("saved", ns: "related");
+        root = root with { Identity = root.Identity with { Kind = kind } };
+        var client = new Client([root], []);
+        using var context = Context(client);
+        var actor = ResourceScopeRef.Workspace(Guid.NewGuid());
+        context.Services.AddSingleton<IConsoleNavigationContext>(new OverviewNavigation(actor));
+        const string url = "http://localhost/resources/saved";
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo(url + "#overview");
+        var route = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
+        route.Setup<string>("navigate", call => Equals(call.Arguments[0], url + "#definition/configuration"))
+            .SetResult(url + "#definition/configuration");
+        Resource resource = kind == "DataSource"
+            ? new DataSourceResource { ApiVersion = ResourceApiVersions.CoreV1, Definition = new() { DisplayName = "Saved" } }
+            : new KnowledgeResource { ApiVersion = ResourceApiVersions.CoreV1, Definition = new("Saved", []) };
+        resource = resource with
+        {
+            Kind = kind, Uid = root.Identity.ResourceUid, ScopeRef = root.Identity.OwnerScope,
+            Metadata = new() { Name = root.Identity.Name, Namespace = root.Identity.Namespace }
+        };
+        var page = context.Render<ConsoleResourceDetailsTemplate>(p =>
+        {
+            p.Add(c => c.Name, "Saved").Add(c => c.ResourceType, kind).Add(c => c.Resource, resource)
+                .Add(c => c.DefinitionContent, _ => builder => builder.AddContent(0, "Definition"))
+                .Add(c => c.Yaml, "kind: " + kind);
+            if (resource is DataSourceResource source)
+                p.Add(c => c.OverviewSummary, identity => builder =>
+                {
+                    builder.OpenComponent<DataSourceResourceSummary>(0);
+                    builder.AddAttribute(1, nameof(DataSourceResourceSummary.Resource), source);
+                    builder.AddAttribute(2, nameof(DataSourceResourceSummary.Identity), identity);
+                    builder.CloseComponent();
+                });
+            else
+                p.Add(c => c.OverviewConfiguration, "<p>Saved settings</p>");
+        });
+
+        page.WaitForAssertion(() => Assert.HasCount(1, client.Calls));
+        Assert.HasCount(1, page.FindComponents<ResourceRelationshipMapCard>());
+        Assert.AreEqual(actor, client.Calls.Single().Context);
+        Assert.AreEqual(root.Id, client.Calls.Single().Query.Root);
+        Assert.AreEqual(root.Identity.Namespace, client.Calls.Single().Query.Namespace);
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/configuration"));
+        Assert.IsEmpty(page.FindComponents<ResourceRelationshipMapCard>());
+    }
+
+    private sealed class OverviewNavigation(ResourceScopeRef actor) : IConsoleNavigationContext
+    {
+        public string ScopeRef => actor.Value;
+        public string AddToUri(string uri) => uri;
+    }
+
     [TestMethod]
     public async Task OverviewExpandsTheToolsOnTheExistingGraphLinkAndCollapsesThemOnSecondClick()
     {

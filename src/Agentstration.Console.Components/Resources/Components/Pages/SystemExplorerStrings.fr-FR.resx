@@ -416,6 +416,7 @@
   <data name="OverviewMap.Open" xml:space="preserve"><value>Voir toutes les relations</value></data>
   <data name="OverviewMap.Calls" xml:space="preserve"><value>Appelle</value></data>
   <data name="OverviewMap.Publishes" xml:space="preserve"><value>Publie</value></data>
+  <data name="OverviewMap.UsesProfile" xml:space="preserve"><value>Utilise le profil</value></data>
   <data name="OverviewMap.UsesData" xml:space="preserve"><value>S’appuie sur</value></data>
   <data name="OverviewMap.Feeds" xml:space="preserve"><value>Alimente</value></data>
   <data name="OverviewMap.UsesStorage" xml:space="preserve"><value>S’appuie sur</value></data>

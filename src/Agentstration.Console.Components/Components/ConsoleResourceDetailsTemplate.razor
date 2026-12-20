@@ -131,7 +131,7 @@
         ? [.. AdditionalSections, new("relations", Ui["ResourceSection.Relations"], "hierarchy")]
         : AdditionalSections;
     private RenderFragment<string>? ComposedContent => HasRelations ? RenderAdditionalSection : AdditionalContent;
-    private RenderFragment? OverviewRelationshipMap => Resource is { Kind: "Agent" } saved && HasRelations
+    private RenderFragment? OverviewRelationshipMap => Resource is { Kind: "Agent" or "DataSource" or "Knowledge" } saved && HasRelations
         && Services.GetService(typeof(ISystemGraphStreamClient)) is ISystemGraphStreamClient client
         ? @<ResourceRelationshipMapCard @key="@((EffectiveIdentity, RelationsContext, saved.Generation, saved.ETag))"
             Client="client" Context="RelationsContext!.Value" Namespace="saved.Namespace" Root="@SystemGraphIds.Definition(saved.Uid)" RootDisplayName="@Name"
