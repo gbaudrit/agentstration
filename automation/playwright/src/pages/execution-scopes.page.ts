@@ -126,8 +126,8 @@ export class ExecutionScopesPage {
       `${consoleUrl}/agents/${encodeURIComponent(fixture.agentName)}/run?scopeRef=${encodeURIComponent('/instance')}`,
       TestIds.flowObservability.agentRunner,
     );
-    await expect(this.agentDefinitionScope).toContainText('Instance');
-    await expect(this.page.getByTestId(TestIds.flowObservability.agentDefinitionScope)).toHaveCount(0);
+    await expect(this.agentRunnerHeaderScope).toContainText('Instance');
+    await expect(this.agentRunnerFormScope).toHaveCount(0);
     const prompt = this.page.getByTestId(TestIds.flowObservability.agentRunPrompt);
     await expect(prompt).toHaveAttribute('rows', '12');
     const submit = this.page.getByTestId(TestIds.flowObservability.agentRunSubmit);
@@ -275,6 +275,9 @@ export class ExecutionScopesPage {
       `${consoleUrl}/runs/${encodeURIComponent(evidence.runtimeRunId)}?scopeRef=${encodeURIComponent(evidence.scopeRef)}`,
       TestIds.flowObservability.agentRunner,
     );
+    await selectResourceSection(this.page, 'run');
+    await expect(this.agentRunnerHeaderScope).toHaveAttribute('data-scope-ref', evidence.scopeRef);
+    await expect(this.agentRunnerFormScope).toHaveCount(0);
     await selectResourceSection(this.page, 'execution/details');
     await expect(this.agentRunDefinitionScope).toContainText('Instance');
   }
@@ -326,7 +329,8 @@ export class ExecutionScopesPage {
     await expect(this.flowRunExecutionScope.getByText('Execution scope', { exact: true })).toBeVisible();
   }
 
-  private get agentDefinitionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.agentRunner).locator('.resource-header-badges [data-scope-ref]'); }
+  private get agentRunnerHeaderScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.agentRunner).locator('.resource-header-badges [data-scope-ref]'); }
+  private get agentRunnerFormScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.agentRunner).locator('#agent-runner-form [data-scope-ref]'); }
   public get agentRunDefinitionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.agentRunDefinitionScope); }
   public get flowRunDefinitionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.flowRunDefinitionScope); }
   public get flowRunExecutionScope(): Locator { return this.page.getByTestId(TestIds.flowObservability.flowRunExecutionScope); }
