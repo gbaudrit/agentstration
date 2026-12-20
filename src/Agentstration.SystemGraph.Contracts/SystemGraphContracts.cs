@@ -56,6 +56,12 @@ public static class SystemGraphRelationKinds
     public const string AgentKnowledgeExploitation = "agent-knowledge-exploitation";
 }
 
+public static class SystemGraphRelationRoles
+{
+    public const string Implementation = "implementation";
+    public const string ExtensionProvider = "extension-provider";
+}
+
 /// <summary>Supporting path between two additional, authorized nodes of a relation.</summary>
 public sealed record SystemGraphRelationPath(string Source, string Target, string Label, string FallbackKind);
 
@@ -66,6 +72,8 @@ public sealed record SystemGraphRelation(
     string? SourceField = null,
     string? Resolution = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Role { get; init; }
     // An additional semantic endpoint, authorized together with source and target.
     public string? ViaNodeId { get; init; }
     public string? Assessment { get; init; }

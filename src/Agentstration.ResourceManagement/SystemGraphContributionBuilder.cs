@@ -24,7 +24,7 @@ public sealed class SystemGraphContributionBuilder(SystemGraphNode source, IReso
 
     public void Link(string target, string field, string kind = "exact-dependency", string resolution = "recorded-pin", string? assessment = null, string? selectedPublication = null,
         string? targetField = null, string? expectedHash = null, string? parentHash = null, string? bindingHash = null, string? capabilityHash = null,
-        string? viaNodeId = null, string? label = null, SystemGraphRelationPath? path = null) =>
+        string? viaNodeId = null, string? label = null, SystemGraphRelationPath? path = null, string? role = null) =>
         relations.Add(new(source.Id, target, kind, field, resolution)
         {
             Assessment = assessment,
@@ -36,13 +36,14 @@ public sealed class SystemGraphContributionBuilder(SystemGraphNode source, IReso
             CapabilityHash = capabilityHash,
             ViaNodeId = viaNodeId,
             Label = label,
-            Path = path
+            Path = path,
+            Role = role
         });
 
     public async Task<string?> PinAsync(Guid uid, string field, CancellationToken ct, long? generation = null,
         string? version = null, string kind = "exact-dependency", string resolution = "recorded-pin", bool identityOnly = false, string? assessment = null,
         string? targetField = null, string? expectedHash = null, string? parentHash = null, string? bindingHash = null, string? capabilityHash = null,
-        string? selectedPublication = null, ScopedResourceAddress? address = null, string? viaNodeId = null, string? label = null)
+        string? selectedPublication = null, ScopedResourceAddress? address = null, string? viaNodeId = null, string? label = null, string? role = null)
     {
         ct.ThrowIfCancellationRequested();
         var identity = await identities.GetIdentityByUidAsync(uid, ct);
@@ -58,7 +59,7 @@ public sealed class SystemGraphContributionBuilder(SystemGraphNode source, IReso
         }
         else if (identityOnly)
             nodes.Add(new(target, targetIdentity, "reference-identity"));
-        Link(target, field, kind, resolution, assessment, selectedPublication ?? version, targetField, expectedHash, parentHash, bindingHash, capabilityHash, viaNodeId, label);
+        Link(target, field, kind, resolution, assessment, selectedPublication ?? version, targetField, expectedHash, parentHash, bindingHash, capabilityHash, viaNodeId, label, role: role);
         return target;
     }
 }

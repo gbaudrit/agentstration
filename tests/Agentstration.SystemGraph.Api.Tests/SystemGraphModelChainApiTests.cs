@@ -120,9 +120,16 @@ public sealed class SystemGraphModelChainApiTests : ModelManagementApiTestBase
             Assert.AreEqual("Visible provider", nodes.Single(node => node.Identity.ResourceUid == providerUid).DisplayName);
             Assert.AreEqual("Linked model extension", nodes.Single(node => node.Identity.ResourceUid == extensionUid).DisplayName);
             Assert.IsTrue(edges.Any(edge => edge.Source == SystemGraphIds.Definition(profileUid) && edge.Target == SystemGraphIds.Definition(providerUid)
-                && edge.SourceField == "definition.provider" && edge.Kind == "declared-reference" && edge.Resolution == "exact-owner"));
+                && edge.SourceField == "definition.provider" && edge.Kind == "declared-reference" && edge.Resolution == "exact-owner"
+                && edge.Role == SystemGraphRelationRoles.Implementation));
             Assert.IsTrue(edges.Any(edge => edge.Source == SystemGraphIds.Definition(providerUid) && edge.Target == SystemGraphIds.Definition(extensionUid)
-                && edge.SourceField == "definition.extension" && edge.Kind == "declared-reference"));
+                && edge.SourceField == "definition.extension" && edge.Kind == "declared-reference" && edge.Role == SystemGraphRelationRoles.ExtensionProvider));
+
+            var extensionOnly = await client.GetStringAsync("/api/system-graph/stream?namespace=" + extensions.Value
+                + "&root=" + Uri.EscapeDataString(SystemGraphIds.Definition(extensionUid)) + "&family=extensions", lifetime.Token);
+            Assert.Contains("\"kind\":\"complete\"", extensionOnly);
+            Assert.Contains("Linked model extension", extensionOnly);
+            Assert.DoesNotContain("private-extension.invalid", extensionOnly);
         }
         var json = JsonSerializer.Serialize(frames);
         foreach (var secret in new[] { "private-provider-value", "private-extension-credential", "private-extension.invalid", "private-agent-instructions" })

@@ -1,6 +1,7 @@
 using Agentstration.Agents;
 using Agentstration.ConnectedServices;
 using Agentstration.DataSources;
+using Agentstration.Extensions;
 using Agentstration.Flows.Application;
 using Agentstration.Functions;
 using Agentstration.Infrastructure.SystemGraph;
@@ -31,6 +32,7 @@ internal static class SystemGraphServiceCollectionExtensions
         services.AddSingleton<ISystemGraphContributor, AgentInformationGraphContributor>();
         services.AddSingleton<AgentDeploymentAssignmentService>();
         services.AddSingleton<ISystemGraphContributor, ModelSystemGraphContributor>();
+        services.AddSingleton<ISystemGraphContributor, ExtensionSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, FlowSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, ToolSystemGraphContributor>();
         services.AddSingleton<ISystemGraphContributor, DataSourceSystemGraphContributor>();

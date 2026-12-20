@@ -21,7 +21,9 @@ public sealed class StorageSystemGraphContributor(IResourceStore resources, IRes
                 var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Publication(value, value.Uid, value.Kind, value.Name,
                     version.Version, contractHash: version.ContractDigest, hasNativeUid: false), identities);
                 builder.PublicationOf(value.Uid);
-                if (version.Contribution is { } contribution) await builder.PinAsync(contribution.ProviderUid, "versions.contribution.provider", ct, contribution.ProviderGeneration);
+                if (version.Contribution is { } contribution)
+                    await builder.PinAsync(contribution.ProviderUid, "versions.contribution.provider", ct, contribution.ProviderGeneration,
+                        address: contribution.Provider, role: SystemGraphRelationRoles.ExtensionProvider);
                 yield return builder.Build();
             }
         }
@@ -29,7 +31,7 @@ public sealed class StorageSystemGraphContributor(IResourceStore resources, IRes
         {
             var value = stored.Value;
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(value), identities);
-            await builder.PinAsync(value.Definition.Type.TypeUid, "definition.type", ct, version: value.Definition.Type.Version);
+            await builder.PinAsync(value.Definition.Type.TypeUid, "definition.type", ct, version: value.Definition.Type.Version, role: SystemGraphRelationRoles.Implementation);
             if (value.Definition.ConnectedService is { } service) await builder.PinAsync(service.ServiceUid, "definition.connectedService", ct, service.Generation);
             if (value.Definition.ConnectedServiceType is { } type) await builder.PinAsync(type.TypeUid, "definition.connectedServiceType", ct, version: type.Version);
             yield return builder.Build();

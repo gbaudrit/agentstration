@@ -22,7 +22,8 @@ public sealed class ModelSystemGraphContributor(IResourceStore resources, IResou
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(profile) with { DisplayName = profile.Definition.DisplayName }, identities);
             var provider = await ResolveAsync<ModelProviderResource>(profile.Definition.Provider, profile.Namespace, ModelResourceKinds.ModelProvider, scope, cancellationToken);
             if (provider is not null)
-                await builder.PinAsync(provider.Value.Uid, "definition.provider", cancellationToken, kind: "declared-reference", resolution: profile.Definition.Provider.ScopeRef is null ? "owner-relative" : "exact-owner");
+                await builder.PinAsync(provider.Value.Uid, "definition.provider", cancellationToken, kind: "declared-reference",
+                    resolution: profile.Definition.Provider.ScopeRef is null ? "owner-relative" : "exact-owner", role: SystemGraphRelationRoles.Implementation);
             yield return builder.Build();
         }
         await foreach (var stored in ResourceSystemGraph.ReadAsync<ModelProviderResource>(resources, scope, ModelResourceKinds.ModelProvider, cancellationToken))
@@ -31,10 +32,10 @@ public sealed class ModelSystemGraphContributor(IResourceStore resources, IResou
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(provider) with { DisplayName = provider.Definition.DisplayName }, identities);
             var extension = await ResolveAsync<ExtensionRegistrationResource>(provider.Definition.Extension, provider.Namespace, ExtensionKinds.ExtensionRegistration, scope, cancellationToken);
             if (extension is not null)
-                await builder.PinAsync(extension.Value.Uid, "definition.extension", cancellationToken, kind: "declared-reference", resolution: provider.Definition.Extension.ScopeRef is null ? "owner-relative" : "exact-owner");
+                await builder.PinAsync(extension.Value.Uid, "definition.extension", cancellationToken, kind: "declared-reference",
+                    resolution: provider.Definition.Extension.ScopeRef is null ? "owner-relative" : "exact-owner", role: SystemGraphRelationRoles.ExtensionProvider);
             var contribution = builder.Build();
-            // The Models family supplies only metadata for the registration it explicitly references.
-            // Execution availability, endpoint/credential values and provider discovery are not read.
+            // Preserve the registration metadata when only the Models family is selected.
             yield return extension is null ? contribution : contribution with
             {
                 Nodes = [.. contribution.Nodes, ResourceSystemGraph.Node(extension.Value) with { DisplayName = extension.Value.Definition.DisplayName }]

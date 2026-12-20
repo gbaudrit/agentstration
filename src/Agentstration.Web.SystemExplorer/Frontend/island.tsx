@@ -7,7 +7,7 @@ import {OverviewGraphvizAdapter} from './overview-layout';
 import {focusedResourceViewport,resourceViewportAnchor} from './resource-viewport';
 import {DiagramRenderQueue,DiagramRenderInput} from './render-queue';
 import {buildDeploymentModel,DeploymentOptions} from './deployment-model';
-import {overviewNodes, overviewStyles} from './overview-diagram';
+import {overviewNodes, overviewStyles, OverviewProviderTooltips} from './overview-diagram';
 type Callback={invokeMethodAsync(method:string,id:string):Promise<void>};
 type Mount={root:Root; graphviz?:GraphvizWasmAdapter; overviewGraphviz?:OverviewGraphvizAdapter; queue:DiagramRenderQueue; revision:number; focusRoot?:string; focusAnchor?:number; pendingFocus?:string; viewport?:{zoomIn:()=>unknown;zoomOut:()=>unknown;fit:()=>unknown;focus:(id?:string)=>unknown;initial:()=>unknown}};
 function ThemedDiagram({element,children,revision,fit}:{element:HTMLElement;children:(scheme:'light'|'dark')=>React.ReactNode;revision:object;fit?:()=>void}){
@@ -40,13 +40,18 @@ async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,cu
   if(current()&&mounts.get(element)===mount&&mount.revision===revision)void Promise.resolve(mount.viewport?.initial()).catch(()=>{});
  }:undefined;
  const {model,ids}=built;
+ const providers = new Map<string,string>();
+ if (overview) for (const [renderer, id] of ids) {
+   const label = input.labels['provider:' + id];
+   if (label) providers.set(renderer, label);
+ }
  const links='links' in built&&built.links instanceof Map?built.links:new Map<string,string>();
  const graphviz = overview ? (mount.overviewGraphviz ??= new OverviewGraphvizAdapter()) : (mount.graphviz ??= new GraphvizWasmAdapter());
  const layouted=await layoutLikeC4Model(model,{graphviz,concurrency:1,timeout:20000,throwOnTimeout:true});
  if(!current()||mounts.get(element)!==mount)return true;
  mount.focusRoot=input.options?.root?rendererId(input.options.root):undefined;
  mount.focusAnchor=input.options?.root?resourceViewportAnchor(input.options.root,input.page.relations):.5;
- mount.root.render(<LikeC4ModelProvider likec4model={layouted}><ThemedDiagram element={element} revision={layouted} fit={fit}>{scheme=><ReactLikeC4 colorScheme={scheme}
+ mount.root.render(<OverviewProviderTooltips.Provider value={providers}><LikeC4ModelProvider likec4model={layouted}><ThemedDiagram element={element} revision={layouted} fit={fit}>{scheme=><ReactLikeC4 colorScheme={scheme}
   {...overview && {renderNodes: overviewNodes, background: 'solid'}}
   onInitialized={({xyflow})=>{
   if(!current()||mounts.get(element)!==mount)return;
@@ -69,7 +74,7 @@ async function apply(element:HTMLElement,mount:Mount,input:DiagramRenderInput,cu
    }};
  }} viewId="topology" injectFontCss={false} controls={false} enableSearch={false} enableFocusMode={false} enableElementDetails={false} enableRelationshipDetails={false} enableNotations={false} showNavigationButtons={false} nodesSelectable onEdgeClick={(edge)=>{if(!current()||mounts.get(element)!==mount)return;for(const relation of edge.relations){const id=links.get(relation);if(id){input.selectLink?.(id);break;}}}} onNodeClick={(node)=>{const id=ids.get(node.id);if(id&&current()&&mounts.get(element)===mount)input.select(id);}} style={{height:'100%',width:'100%'}}>
   {overview && <style>{overviewStyles}</style>}
- </ReactLikeC4>}</ThemedDiagram></LikeC4ModelProvider>);
+ </ReactLikeC4>}</ThemedDiagram></LikeC4ModelProvider></OverviewProviderTooltips.Provider>);
  return true;
 }
 export function render(element:HTMLElement,page:GraphPage,labels:Record<string,string>,callback:Callback,overlayNotes:Record<string,string>|null=null,options?:DeploymentOptions):Promise<boolean> {

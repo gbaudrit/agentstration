@@ -33,10 +33,10 @@
                 <a class="button-secondary" href="@RelationsHref">@T("OverviewMap.Open") <TablerIcon Name="arrow-up-right" /></a>
             </div>
         </header>
-        @if (map is { Links.Count: > 0 } current)
+        @if (map is { HasContent: true } current)
         {
-            <div class="relationship-map-body @(linksOpen || diagramFailed ? "has-links" : null) @(selectedLink is not null || selectedNode is not null ? "has-detail" : null) @(diagramFailed ? "has-no-graph" : null)">
-                <aside id="@LinksId" class="relationship-map-list" aria-label="@T("WorkspaceLinks")" hidden="@(!linksOpen && !diagramFailed)">
+            <div class="relationship-map-body @(current.Links.Count > 0 && (linksOpen || diagramFailed) ? "has-links" : null) @(selectedLink is not null || selectedNode is not null ? "has-detail" : null) @(diagramFailed ? "has-no-graph" : null)">
+                <aside id="@LinksId" class="relationship-map-list" aria-label="@T("WorkspaceLinks")" hidden="@(current.Links.Count == 0 || !linksOpen && !diagramFailed)">
                     <header><h3>@T("WorkspaceLinks")</h3><span>@current.Links.Count</span></header>
                     <ul>
                         @foreach (var link in current.Links)
@@ -125,7 +125,7 @@
         {
             <div class="relationship-map-state"><p role="status">@T("OverviewMap.Empty")</p></div>
         }
-        @if ((map is { Links.Count: > 0 } && loading) || truncated || map?.Limited == true)
+        @if ((map is { HasContent: true } && loading) || truncated || map?.Limited == true)
         {
             <footer class="relationship-map-status" role="status">@T(loading ? "OverviewMap.LoadingMore" : "OverviewMap.Partial")</footer>
         }
@@ -208,7 +208,7 @@
                 if (!buffer.Apply(frame)) throw new InvalidOperationException("The graph observation was invalidated.");
                 if (frame.Kind == "append" && buffer.Page is { Relations.Count: > 0 } partial &&
                     (map is null || System.Diagnostics.Stopwatch.GetElapsedTime(lastUpdate) >= TimeSpan.FromMilliseconds(350)) &&
-                    UpdateMap(partial, requireLinks: true))
+                    UpdateMap(partial, requireContent: true))
                 {
                     lastUpdate = System.Diagnostics.Stopwatch.GetTimestamp();
                     await InvokeAsync(StateHasChanged);
@@ -218,7 +218,7 @@
             if (disposed || ct.IsCancellationRequested) return;
             if (!buffer.Complete || buffer.Page is not { } photo) throw new InvalidOperationException("The graph observation is incomplete.");
             truncated = buffer.Truncated;
-            UpdateMap(photo, requireLinks: false);
+            UpdateMap(photo, requireContent: false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception)
@@ -239,10 +239,10 @@
         }
     }
 
-    private bool UpdateMap(SystemGraphPage photo, bool requireLinks)
+    private bool UpdateMap(SystemGraphPage photo, bool requireContent)
     {
         var next = ResourceRelationshipMaps.Create(photo, Root);
-        if (requireLinks && next.Links.Count == 0) return false;
+        if (requireContent && !next.HasContent) return false;
 
         observation = photo;
         observedNodes = photo.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
@@ -251,6 +251,8 @@
         var nodes = next.Graph.Nodes.Select(node => node with { DisplayName = GraphName(node) }).ToArray();
         var nextLabels = next.Links.ToDictionary(link => link.Evidence.Id, Caption, StringComparer.Ordinal);
         foreach (var kind in nodes.Select(node => node.DisplayKind).Distinct(StringComparer.Ordinal)) nextLabels["kind:" + kind] = Kind(kind);
+        foreach (var (id, providers) in next.ExtensionProviders)
+            nextLabels["provider:" + id] = Localizer["OverviewMap.Provider", string.Join(", ", providers)];
         var graph = map is { } previous && nodes.SequenceEqual(previous.Graph.Nodes) &&
             next.Graph.Relations.SequenceEqual(previous.Graph.Relations) && nextLabels.Count == labels.Count &&
             nextLabels.All(pair => labels.GetValueOrDefault(pair.Key) == pair.Value)
@@ -276,7 +278,7 @@
     private async Task CloseInspectorAsync()
     {
         CloseSelection();
-        try { await (diagramFailed ? fullscreenButton : linksButton).FocusAsync(preventScroll: true); }
+        try { await (diagramFailed || map?.Links.Count is not > 0 ? fullscreenButton : linksButton).FocusAsync(preventScroll: true); }
         catch (JSException) { }
     }
 

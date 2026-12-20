@@ -76,6 +76,57 @@
 }
 
 .overview-node-copy { min-width: 0; }
+.overview-node-copy.has-provider .overview-node-type { padding-inline-end: 20px; }
+
+.overview-provider {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  z-index: 1;
+}
+
+.overview-provider-toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--overview-border);
+  border-radius: 8px;
+  background: var(--overview-surface);
+  color: var(--overview-muted);
+  cursor: pointer;
+}
+
+.overview-provider-toggle:hover,
+.overview-provider-toggle:focus-visible { color: var(--overview-primary); }
+
+.overview-provider-toggle span {
+  width: 18px;
+  height: 18px;
+  background-color: currentColor;
+  mask: no-repeat center / contain;
+}
+
+.overview-provider-tooltip {
+  display: none;
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: 200px;
+  padding: 6px 10px;
+  border: 1px solid var(--overview-border);
+  border-radius: 8px;
+  background: var(--overview-card);
+  color: var(--overview-text);
+  box-shadow: 0 4px 12px rgb(23 39 61 / 14%);
+  font-size: 15px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.overview-provider[data-dismissed="false"]:is(:hover, :focus-within) .overview-provider-tooltip { display: block; }
 
 .overview-node-title, .overview-node-type {
   display: -webkit-box;

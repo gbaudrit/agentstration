@@ -4,7 +4,11 @@ namespace Agentstration.Web.Console;
 
 public sealed record ResourceRelationshipMapLink(SystemExplorerLink Evidence, string Caption);
 public sealed record ResourceRelationshipMap(SystemGraphPage Graph, IReadOnlyList<ResourceRelationshipMapLink> Links,
-    IReadOnlyDictionary<string, IReadOnlyList<SystemGraphNode>> RepresentedNodes, bool Limited);
+    IReadOnlyDictionary<string, IReadOnlyList<SystemGraphNode>> RepresentedNodes,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> ExtensionProviders, bool Limited)
+{
+    public bool HasContent => Links.Count > 0 || ExtensionProviders.Count > 0;
+}
 
 /// <summary>Projects the same authorized relationships for any overview root; it does not resolve references.</summary>
 public static class ResourceRelationshipMaps
@@ -13,15 +17,15 @@ public static class ResourceRelationshipMaps
     private const int CallerLimit = 6;
     public static IReadOnlyList<string> ContributorFamilies { get; } = Array.AsReadOnly(new[]
     {
-        "agent-information", "agents", "connected-services", "data-sources-and-queries", "flows", "knowledge", "storage", "stores", "tools"
+        "agent-information", "agents", "connected-services", "data-sources-and-queries", "extensions", "flows", "knowledge", "storage", "stores", "tools"
     });
     private static readonly HashSet<string> CardKinds = new(StringComparer.Ordinal)
     {
         "Flow", "Agent", "AgentRevision", "Knowledge", "KnowledgeVersion", "DataSource", "Store", "StoreProfileVersion",
-        "Storage", "ConnectedService", "ExternalService", "ExtensionRegistration"
+        "Storage", "ConnectedService", "ExternalService"
     };
     private static readonly HashSet<string> IntermediateKinds = new(StringComparer.Ordinal)
-    { "KnowledgeBinding", "KnowledgeBoundUnit", "ConnectedServiceOperation", "StorageType" };
+    { "KnowledgeBinding", "KnowledgeBoundUnit", "ConnectedServiceOperation" };
 
     public static ResourceRelationshipMap Create(SystemGraphPage observation, string root)
     {
@@ -32,12 +36,11 @@ public static class ResourceRelationshipMaps
         var summary = SystemExplorerSummaries.Create(observation, window, root,
             restrictAgentAccess: false, mergeKnowledgeUnits: false, preferDefinitions: true);
         var nodes = summary.Graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
-        if (!nodes.TryGetValue(root, out var focus)) return new(window with { Nodes = [], Relations = [] }, [], summary.RepresentedNodes, false);
-        var observed = window.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
-
+        if (!nodes.TryGetValue(root, out var focus)) return new(window with { Nodes = [], Relations = [] }, [], summary.RepresentedNodes,
+            new Dictionary<string, IReadOnlyList<string>>(), false);
+        var observed = observation.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         bool SameGeneration(string first, string second) => first == second ||
-            observed.TryGetValue(first, out var left) && observed.TryGetValue(second, out var right) &&
-            left.Identity == right.Identity && left.Evidence?.Generation is { } generation && generation == right.Evidence?.Generation;
+            observed.TryGetValue(first, out var left) && observed.TryGetValue(second, out var right) && SameRecordedGeneration(left, right);
 
         var rootLinks = summary.Links.Where(link => link.Source.Id == root).SelectMany(link => link.Paths).SelectMany(path => path.Steps).ToArray();
         var revisions = rootLinks.Where(edge => edge.Kind == "publication" && nodes.GetValueOrDefault(edge.Target)?.DisplayKind == "AgentRevision")
@@ -129,7 +132,7 @@ public static class ResourceRelationshipMaps
             Nodes = ids.Select(id => nodes[id]).ToArray(),
             Relations = links.Select(item => new SystemGraphRelation(item.Evidence.Source.Id, item.Evidence.Target.Id, item.Evidence.Id)).ToArray()
         };
-        return new(graph, links, summary.RepresentedNodes, limited);
+        return new(graph, links, summary.RepresentedNodes, ExtensionProviders(graph.Nodes, observed, observation.Relations), limited);
 
         bool Add(string id)
         {
@@ -138,6 +141,44 @@ public static class ResourceRelationshipMaps
             limited = true;
             return false;
         }
+    }
+
+    private static bool SameRecordedGeneration(SystemGraphNode left, SystemGraphNode right) =>
+        left.Identity == right.Identity && left.Evidence?.Generation is { } generation && generation == right.Evidence?.Generation;
+
+    private static Dictionary<string, IReadOnlyList<string>> ExtensionProviders(IReadOnlyList<SystemGraphNode> cards,
+        IReadOnlyDictionary<string, SystemGraphNode> observed, IReadOnlyList<SystemGraphRelation> relations)
+    {
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var outgoing = relations.Where(relation => relation.Role is SystemGraphRelationRoles.Implementation or SystemGraphRelationRoles.ExtensionProvider)
+            .ToLookup(relation => relation.Source, StringComparer.Ordinal);
+        var definitions = observed.Values.Where(node => node.State == "definition" && node.Id == SystemGraphIds.Definition(node.Identity.ResourceUid))
+            .ToDictionary(node => node.Identity);
+        foreach (var card in cards)
+        {
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            var visited = new HashSet<string>(StringComparer.Ordinal) { card.Id };
+            var pending = new Queue<SystemGraphNode>();
+            pending.Enqueue(card);
+            while (pending.TryDequeue(out var current))
+            {
+                // Follow the recorded implementation. A current definition can complete the path only for the same generation.
+                var matching = definitions.GetValueOrDefault(current.Identity);
+                var edges = matching is not null && matching.Id != current.Id && SameRecordedGeneration(current, matching)
+                    ? outgoing[current.Id].Concat(outgoing[matching.Id]) : outgoing[current.Id];
+                foreach (var edge in edges)
+                {
+                    if (!observed.TryGetValue(edge.Target, out var target)) continue;
+                    if (edge.Role == SystemGraphRelationRoles.Implementation && visited.Add(target.Id)) pending.Enqueue(target);
+                    if (edge.Role == SystemGraphRelationRoles.ExtensionProvider && target.DisplayKind == "ExtensionRegistration" &&
+                        (definitions.GetValueOrDefault(target.Identity)?.DisplayName ?? target.DisplayName) is { } name &&
+                        !string.IsNullOrWhiteSpace(name))
+                        names.Add(name);
+                }
+            }
+            if (names.Count > 0) result.Add(card.Id, names.ToArray());
+        }
+        return result;
     }
 
     private static string? Caption(SystemGraphNode source, SystemGraphNode target, SystemGraphRelation relation) =>
@@ -158,8 +199,6 @@ public static class ResourceRelationshipMaps
             ("ConnectedServiceOperation", "ConnectedService", "exact-dependency") when relation.SourceField == "definition.service" => "AcquiresFrom",
             ("Storage", "ConnectedService", "exact-dependency") when relation.SourceField == "definition.connectedService" => "UsesService",
             ("ConnectedService", "ExternalService", "declared-external-service") => "DeclaredEndpoint",
-            ("Storage", "StorageType", "exact-dependency") when relation.SourceField == "definition.type" => "Provider",
-            ("StorageType", "ExtensionRegistration", "exact-dependency") when relation.SourceField == "versions.contribution.provider" => "Provider",
             _ => null
         };
 }

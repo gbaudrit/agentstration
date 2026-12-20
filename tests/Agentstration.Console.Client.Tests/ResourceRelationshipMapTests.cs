@@ -67,7 +67,8 @@ public sealed class ResourceRelationshipMapTests
         var profile = Node("StoreProfileVersion", "hindsight-memory", version: "1.0.0");
         var storage = Node("Storage", "Hindsight");
         var storageType = Node("StorageType", "Hindsight memory", version: "1.0.0");
-        var extension = Node("ExtensionRegistration", "Hindsight extension");
+        var extension = Node("ExtensionRegistration", "paired-123") with { DisplayName = "Hindsight" };
+        var extensionPin = Pin(extension with { DisplayName = null }, 1);
         var service = Node("ConnectedService", "Hindsight API") with { Evidence = new(3) };
         var pinned = Pin(service, current ? 3 : 2);
         var endpoint = service with
@@ -78,24 +79,54 @@ public sealed class ResourceRelationshipMapTests
         };
         var otherStore = Node("Store", "Unrelated");
         var observation = new SystemGraphPage(
-            [agent, profile, storage, storageType, extension, service, pinned, endpoint, otherStore],
+            [agent, profile, storage, storageType, extension, extensionPin, service, pinned, endpoint, otherStore],
             [
                 new(agent.Id, profile.Id, "agent-private-store-profile") { Label = "memoire" },
                 new(profile.Id, storage.Id, "exact-dependency", "snapshot.storage"),
-                new(storage.Id, storageType.Id, "exact-dependency", "definition.type"),
-                new(storageType.Id, extension.Id, "exact-dependency", "versions.contribution.provider"),
+                new(storage.Id, storageType.Id, "exact-dependency", "definition.type") { Role = SystemGraphRelationRoles.Implementation },
+                new(storageType.Id, extensionPin.Id, "exact-dependency", "versions.contribution.provider") { Role = SystemGraphRelationRoles.ExtensionProvider },
                 new(storage.Id, pinned.Id, "exact-dependency", "definition.connectedService"),
                 new(service.Id, endpoint.Id, "declared-external-service")
             ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
 
         var map = ResourceRelationshipMaps.Create(observation, agent.Id);
-        var expected = new List<string> { agent.Id, profile.Id, storage.Id, extension.Id, service.Id };
+        var expected = new List<string> { agent.Id, profile.Id, storage.Id, service.Id };
         if (current) expected.Add(endpoint.Id);
         CollectionAssert.AreEquivalent(expected, map.Graph.Nodes.Select(node => node.Id).ToArray());
         Assert.AreEqual("memoire", map.Links.Single(link => link.Caption == "PrivateMemory").Evidence.Paths.Single().Steps.Single().Label);
-        var provider = map.Links.Single(link => link.Caption == "Provider").Evidence;
-        Assert.AreEqual(extension.Id, provider.Target.Id);
-        Assert.AreEqual(2, provider.Paths.Single().Steps.Count);
+        CollectionAssert.AreEqual(new[] { "Hindsight" }, map.ExtensionProviders[storage.Id].ToArray());
+        Assert.HasCount(1, map.ExtensionProviders);
+    }
+
+    [TestMethod]
+    public void OverviewShowsAllNamedProvidersAsCardAnnotationsForAnyResourceKind()
+    {
+        var flow = Node("Flow", "Report");
+        var implementation = Node("FlowImplementation", "Report engine") with { Evidence = new(3) };
+        var oldImplementation = Pin(implementation, 2);
+        var extension = Node("ExtensionRegistration", "paired-123") with { DisplayName = "Reports" };
+        var directExtension = Node("ExtensionRegistration", "paired-456") with { DisplayName = "Formatting" };
+        var unnamedExtension = Node("ExtensionRegistration", "paired-789");
+        var observation = new SystemGraphPage([flow, implementation, oldImplementation, extension, directExtension, unnamedExtension],
+            [
+                new(flow.Id, oldImplementation.Id, "exact-dependency") { Role = SystemGraphRelationRoles.Implementation },
+                new(implementation.Id, extension.Id, "exact-dependency") { Role = SystemGraphRelationRoles.ExtensionProvider },
+                new(flow.Id, directExtension.Id, "declared-reference") { Role = SystemGraphRelationRoles.ExtensionProvider },
+                new(flow.Id, unnamedExtension.Id, "declared-reference") { Role = SystemGraphRelationRoles.ExtensionProvider },
+                new(flow.Id, extension.Id, "declared-reference")
+            ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+
+        var historical = ResourceRelationshipMaps.Create(observation, flow.Id);
+        Assert.IsTrue(historical.HasContent);
+        Assert.AreEqual(flow.Id, historical.Graph.Nodes.Single().Id);
+        Assert.IsEmpty(historical.Links);
+        CollectionAssert.AreEqual(new[] { "Formatting" }, historical.ExtensionProviders[flow.Id].ToArray());
+
+        var current = ResourceRelationshipMaps.Create(observation with
+        {
+            Relations = [.. observation.Relations.Skip(1), new(flow.Id, implementation.Id, "exact-dependency") { Role = SystemGraphRelationRoles.Implementation }]
+        }, flow.Id);
+        CollectionAssert.AreEqual(new[] { "Formatting", "Reports" }, current.ExtensionProviders[flow.Id].ToArray());
     }
 
     [TestMethod]

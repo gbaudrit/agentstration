@@ -21,7 +21,11 @@ public sealed partial class ResourceRelationsTests
         var unit = Node("alertes") with { PartKind = "KnowledgeUnit" };
         var relation = new SystemGraphRelation(agent.Id, knowledge.Id, SystemGraphRelationKinds.AgentKnowledgeExploitation)
         { Path = new(tool.Id, unit.Id, "nantes_alertes_query", "agent-knowledge-version") };
-        var client = new Client([agent, knowledge, tool, unit], [relation]);
+        var extension = Node("paired-123") with { DisplayName = "Nantes Knowledge" };
+        extension = extension with { Identity = extension.Identity with { Kind = "ExtensionRegistration" } };
+        var provider = new SystemGraphRelation(knowledge.Id, extension.Id, "declared-reference")
+        { Role = SystemGraphRelationRoles.ExtensionProvider };
+        var client = new Client([agent, knowledge, tool, unit, extension], [relation, provider]);
         using var context = Context(client);
         var page = context.Render<ResourceRelationshipMapCard>(parameters => parameters
             .Add(component => component.Client, client)
@@ -35,6 +39,8 @@ public sealed partial class ResourceRelationsTests
         Assert.AreEqual("Veille Nantes", diagram.Page.Nodes.Single(node => node.Id == agent.Id).DisplayName);
         var link = diagram.Page.Relations.Single();
         Assert.AreEqual("Exploite via 1 outil", diagram.RelationshipLabels[link.Kind]);
+        Assert.AreEqual("Fourni par Nantes Knowledge", diagram.RelationshipLabels["provider:" + knowledge.Id]);
+        Assert.IsFalse(diagram.Page.Nodes.Any(node => node.Id == extension.Id));
         Assert.AreEqual("/agents/nantes#relations", page.Find("a").GetAttribute("href"));
         Assert.IsEmpty(page.FindAll(".graph-path-endpoint"));
         Assert.AreEqual("false", page.Find(".map-links-toggle").GetAttribute("aria-expanded"));
