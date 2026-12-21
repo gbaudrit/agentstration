@@ -1,0 +1,7 @@
+<Project Sdk="MSTest.Sdk/4.3.3">
+  <ItemGroup>
+    <Compile Include="../ExtensionTestFixtures/OpenApiContractFixture.cs" Link="OpenApiContractFixture.cs" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Schemas/Agentstration.Schemas.csproj" />
+  </ItemGroup>
+</Project>

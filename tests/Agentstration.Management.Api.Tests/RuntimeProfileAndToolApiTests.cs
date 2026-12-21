@@ -10,6 +10,7 @@ using Agentstration.ModelProviders;
 using Agentstration.Models;
 using Agentstration.Models.Contracts;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
@@ -29,6 +30,49 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
 {
+    [TestMethod]
+    public async Task ToolProviderCommandsKeepTheirExactNamespaceAndOwnerAcrossDiscovery()
+    {
+        var discovery = new QualifiedProviderDiscovery();
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IToolProviderDiscovery>(); services.AddSingleton<IToolProviderDiscovery>(discovery);
+        }));
+        var requestContext = await GetBootstrapContextAsync(factory);
+        using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(requestContext);
+        var owner = ResourceScopeRef.Workspace(requestContext.WorkspaceId);
+        var service = factory.Services.GetRequiredService<ToolManagementService>();
+        var properties = new ToolProviderProperties { DisplayName = "Original", ProviderType = ToolProviderType.Mcp, Mcp = new() { Transport = McpToolProviderTransport.StreamableHttp, Endpoint = new("http://localhost/mcp-fixture") } };
+        var homonym = await service.PutProviderAsync(new ToolProviderResource { ApiVersion = ResourceApiVersions.CoreV1, Kind = ToolResourceKinds.ToolProvider, ScopeRef = owner, Metadata = new() { Name = "qualified-provider" }, Definition = properties }, null, true, default);
+        var target = await service.PutProviderAsync(homonym.Value with { Uid = Guid.Empty, Metadata = new() { Name = "qualified-provider", Namespace = new("other.providers") } }, null, true, default);
+        using var client = factory.CreateClient();
+        var query = $"?resourceNamespace=other.providers&scopeRef={Uri.EscapeDataString(owner.Value)}";
+        using var update = new HttpRequestMessage(HttpMethod.Put, "/api/toolproviders/qualified-provider" + query) { Content = JsonContent.Create(new PutToolProviderRequest(properties with { DisplayName = "Changed exact target" })) };
+        update.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(target.ETag));
+        using var updated = await client.SendAsync(update); Assert.AreEqual(HttpStatusCode.OK, updated.StatusCode, await updated.Content.ReadAsStringAsync());
+        var saved = await updated.Content.ReadFromJsonAsync<ToolProviderResource>(); Assert.AreEqual(target.Value.Uid, saved!.Uid); Assert.AreEqual(target.Value.Namespace, saved.Namespace); Assert.AreEqual(owner, saved.ScopeRef);
+        using var test = await client.PostAsync("/api/toolproviders/qualified-provider/test" + query, null); Assert.AreEqual(HttpStatusCode.OK, test.StatusCode);
+        using var refresh = await client.PostAsync("/api/toolproviders/qualified-provider/refresh" + query, null); Assert.AreEqual(HttpStatusCode.OK, refresh.StatusCode);
+        Assert.HasCount(3, discovery.Targets); Assert.IsTrue(discovery.Targets.All(v => v == (owner, target.Value.Namespace, target.Value.Name)));
+        var original = await service.GetProviderExactAsync(owner, homonym.Value.Name, homonym.Value.Namespace, default);
+        Assert.AreEqual(homonym.ETag, original!.ETag); Assert.AreEqual("Original", original.Value.Definition.DisplayName);
+        using var stale = new HttpRequestMessage(HttpMethod.Put, "/api/toolproviders/qualified-provider" + query) { Content = JsonContent.Create(new PutToolProviderRequest(properties)) };
+        stale.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(target.ETag));
+        using var rejected = await client.SendAsync(stale); Assert.AreEqual(HttpStatusCode.Conflict, rejected.StatusCode);
+        var problem = await rejected.Content.ReadFromJsonAsync<JsonElement>(); Assert.AreEqual("Resource version conflict", problem.GetProperty("title").GetString());
+    }
+
+    private sealed class QualifiedProviderDiscovery : IToolProviderDiscovery
+    {
+        public List<(ResourceScopeRef? Scope, ResourceNamespace Namespace, string Name)> Targets { get; } = [];
+        public bool Supports(ToolProviderType providerType) => providerType == ToolProviderType.Mcp;
+        public Task<ToolProviderDiscoveryResult> DiscoverAsync(ToolProviderResource provider, CancellationToken cancellationToken)
+        {
+            Targets.Add((provider.ScopeRef, provider.Namespace, provider.Name));
+            return Task.FromResult(new ToolProviderDiscoveryResult([], new Dictionary<string, bool>(), new Dictionary<string, string>()));
+        }
+    }
+
     [TestMethod]
     public async Task ToolCatalogReadsDoNotWriteControlPlaneResources()
     {
@@ -158,7 +202,7 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
     {
         await using var factory = Factory();
         var requestContext = await GetBootstrapContextAsync(factory);
-        using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(requestContext);
+        using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(requestContext);
         var service = factory.Services.GetRequiredService<RuntimeProfileManagementService>();
         var id = RuntimeProfileManagementService.ProfileId("maf-persistent-test");
         var stored = await service.CreateAsync(new RuntimeProfileResource
@@ -212,17 +256,20 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
         const string runtimeName = "runtime-cleanup-profile";
         const string deploymentName = "runtime-cleanup-test--g000001";
 
-        var runtime = await runtimes.CreateAsync(new RuntimeProfileResource
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = RuntimeProfileResourceKinds.RuntimeProfile,
-            Metadata = new ResourceMetadata { Name = runtimeName },
-            Definition = new RuntimeProfileProperties
+        StoredResource<RuntimeProfileResource> runtime;
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(requestContext))
+            runtime = await runtimes.CreateAsync(new RuntimeProfileResource
             {
-                DisplayName = "Runtime cleanup test",
-                RuntimeType = "microsoft-agent-framework"
-            }
-        }, default);
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = RuntimeProfileResourceKinds.RuntimeProfile,
+                Metadata = new ResourceMetadata { Name = runtimeName },
+                Definition = new RuntimeProfileProperties
+                {
+                    DisplayName = "Runtime cleanup test",
+                    RuntimeType = "microsoft-agent-framework"
+                }
+            }, default);
+        await GrantRuntimeUseAsync(factory, requestContext, runtime.Value);
         var agent = await agents.PutAgentAsync(new AgentResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -251,7 +298,8 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
 
         Assert.IsNull(await agents.GetDeploymentAsync(deploymentName, default));
         Assert.IsEmpty(await runtimes.GetUsagesAsync(runtimeName, default));
-        await runtimes.DeleteAsync(runtimeName, runtime.ETag, default);
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(requestContext))
+            await runtimes.DeleteAsync(runtimeName, runtime.ETag, default);
         Assert.IsNull(await store.GetAsync<RuntimeProfileResource>(new(RuntimeProfileResourceKinds.RuntimeProfile, runtimeName), default));
     }
 
@@ -312,13 +360,16 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
         const string runtimeName = "orphan-cleanup-profile";
         const string deploymentName = "orphan-cleanup-test--g000001";
 
-        var runtime = await runtimes.CreateAsync(new RuntimeProfileResource
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = RuntimeProfileResourceKinds.RuntimeProfile,
-            Metadata = new ResourceMetadata { Name = runtimeName },
-            Definition = new RuntimeProfileProperties { DisplayName = "Orphan cleanup test", RuntimeType = "microsoft-agent-framework" }
-        }, default);
+        StoredResource<RuntimeProfileResource> runtime;
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(requestContext))
+            runtime = await runtimes.CreateAsync(new RuntimeProfileResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = RuntimeProfileResourceKinds.RuntimeProfile,
+                Metadata = new ResourceMetadata { Name = runtimeName },
+                Definition = new RuntimeProfileProperties { DisplayName = "Orphan cleanup test", RuntimeType = "microsoft-agent-framework" }
+            }, default);
+        await GrantRuntimeUseAsync(factory, requestContext, runtime.Value);
         var agent = await agents.PutAgentAsync(new AgentResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -344,7 +395,8 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
         await store.DeleteAsync(new(AgentResourceKinds.Agent, agentName), agent.ETag, default);
 
         Assert.IsEmpty(await runtimes.GetUsagesAsync(runtimeName, default));
-        await runtimes.DeleteAsync(runtimeName, runtime.ETag, default);
+        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(requestContext))
+            await runtimes.DeleteAsync(runtimeName, runtime.ETag, default);
 
         Assert.IsNull(await agents.GetDeploymentAsync(deploymentName, default));
         Assert.IsNull(await runtimes.GetAsync(runtimeName, default));
@@ -355,13 +407,15 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
     {
         await using var factory = Factory();
         using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
         const string resourceNamespace = "team-a";
         const string providerName = "ollama-local";
 
         using var extensionResponse = await client.PostAsJsonAsync("/api/extensionregistrations", new CreateExtensionRegistrationRequest(
             "team-ollama-extension",
             new ExtensionRegistrationProperties { DisplayName = "Team Ollama extension", Endpoint = new Uri("http://127.0.0.1:11439") },
-            resourceNamespace));
+            resourceNamespace,
+            ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, extensionResponse.StatusCode);
 
         using var providerResponse = await client.PostAsJsonAsync("/api/modelproviders", new CreateModelProviderRequest(
@@ -372,7 +426,8 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
                 Extension = new ResourceReference("team-ollama-extension"),
                 ContributionId = "ollama"
             },
-            resourceNamespace));
+            resourceNamespace,
+            ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, providerResponse.StatusCode);
 
         var provider = await client.GetFromJsonAsync<ModelProviderResource>($"/api/modelproviders/{providerName}?resourceNamespace={resourceNamespace}");
@@ -387,10 +442,11 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
             new ModelProfileProperties
             {
                 DisplayName = "Team profile",
-                Provider = new ResourceReference(providerName, @namespace: new ResourceNamespace(resourceNamespace)),
+                Provider = new ResourceReference(providerName, ResourceScopeRef.Instance, new ResourceNamespace(resourceNamespace)),
                 Model = new ModelSelection { Name = "qwen3:8b" }
             },
-            resourceNamespace));
+            resourceNamespace,
+            ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, profileResponse.StatusCode);
         var profile = await client.GetFromJsonAsync<ModelProfileResource>($"/api/modelprofiles/{profileName}?resourceNamespace={resourceNamespace}");
         Assert.AreEqual(resourceNamespace, profile?.Namespace.Value);
@@ -466,6 +522,19 @@ public sealed class RuntimeProfileAndToolApiTests : ModelManagementApiTestBase
         delete.Headers.IfMatch.Add(updatedResponse.Headers.ETag!);
         using var deleted = await client.SendAsync(delete);
         Assert.AreEqual(HttpStatusCode.NoContent, deleted.StatusCode);
+    }
+
+    private static async Task GrantRuntimeUseAsync(WebApplicationFactory<Program> factory,
+        RequestContext context, RuntimeProfileResource runtime)
+    {
+        using var instanceScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(context);
+        var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
+        _ = await policies.PutAsync(new ResourceAccessPolicy(
+            new(runtime.Uid, ResourceScopeRef.Instance, runtime.Namespace,
+                RuntimeProfileResourceKinds.RuntimeProfile, runtime.Generation),
+            [new(ResourceScopeRef.Workspace(context.WorkspaceId),
+                [ResourceAccessAction.Discover, ResourceAccessAction.Use])]),
+            null, default);
     }
 
     [TestMethod]

@@ -36,6 +36,39 @@ public sealed partial class ApiClientTests
     }
 
     [TestMethod]
+    [DataRow("default")]
+    [DataRow("shared.knowledge")]
+    public async Task ToolSetClientPreservesExactScopeForReadsVersionsAndDeletion(string namespaceValue)
+    {
+        var scope = ResourceScopeRef.Tenant(Guid.Parse("11111111-2222-3333-4444-555555555555"));
+        var ns = new ResourceNamespace(namespaceValue);
+        var requests = new List<(string Path, string? ETag)>();
+        using var http = new HttpClient(new StubHandler(request =>
+        {
+            requests.Add((request.RequestUri!.PathAndQuery, request.Headers.IfMatch.SingleOrDefault()?.ToString()));
+            if (request.Method == HttpMethod.Delete) return new(HttpStatusCode.NoContent);
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = request.RequestUri.AbsolutePath.EndsWith("/versions", StringComparison.Ordinal)
+                    ? JsonContent.Create(new ValueResponse<ToolSetVersionResource>([])) : JsonContent.Create(ToolSet("documentation", ns))
+            };
+            response.Headers.ETag = EntityTagHeaderValue.Parse("\"exact\"");
+            return response;
+        }))
+        { BaseAddress = new("http://localhost/") };
+        var client = new ToolSetsApiClient(http);
+        var resource = await client.GetToolSetAsync(scope, ns, "documentation");
+        _ = await client.GetVersionsAsync(scope, ns, "documentation");
+        await client.DeleteAsync(scope, ns, "documentation", resource.ETag);
+        var query = ns.IsDefault ? "?" : "?resourceNamespace=shared.knowledge&";
+        query += $"scopeRef={Uri.EscapeDataString(scope.Value)}";
+        Assert.AreEqual("/api/toolsets/documentation" + query, requests[0].Path);
+        Assert.AreEqual("/api/toolsets/documentation/versions" + query, requests[1].Path);
+        Assert.AreEqual(requests[0].Path, requests[2].Path);
+        Assert.AreEqual("\"exact\"", requests[2].ETag);
+    }
+
+    [TestMethod]
     public async Task KnowledgeSourceClientPublishesExposureInTheSelectedNamespace()
     {
         Uri? requested = null;
@@ -55,11 +88,12 @@ public sealed partial class ApiClientTests
         var snapshot = await new KnowledgeSourcesApiClient(http).PublishExposureAsync(
             sourceNamespace,
             "documentation",
-            new PublishKnowledgeSourceToolExposureRequest { Version = "2.0.0", RequiresApproval = true });
+            new PublishKnowledgeSourceToolExposureRequest { Version = "2.0.0", RequiresApproval = true, ProposalDigest = "reviewed" });
 
         Assert.AreEqual("/api/knowledgesources/documentation/tool-exposure?namespace=shared.knowledge", requested!.PathAndQuery);
         Assert.AreEqual("2.0.0", submitted!.Version);
         Assert.IsTrue(submitted.RequiresApproval);
+        Assert.AreEqual("reviewed", submitted.ProposalDigest);
         Assert.AreEqual("\"exposure-etag\"", snapshot.ETag);
     }
 
@@ -148,4 +182,25 @@ public sealed partial class ApiClientTests
         WorkspaceId = Guid.NewGuid(),
         CreatedAt = new DateTimeOffset(2026, 10, 8, 8, 0, 0, TimeSpan.Zero)
     };
+    [TestMethod]
+    public async Task KnowledgeSourceClientInspectsUnpublishedProposalWithoutPosting()
+    {
+        Uri? requested = null;
+        using var http = new HttpClient(new StubHandler(request =>
+        {
+            requested = request.RequestUri;
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new KnowledgeSourceToolProposal
+                { SourceUid = Guid.NewGuid(), SourceGeneration = 2, Digest = "proposal", ToolSetName = "documentation.access", Ready = false })
+            };
+        }))
+        { BaseAddress = new Uri("http://localhost/") };
+        var proposal = await new KnowledgeSourcesApiClient(http).GetToolProposalAsync(new("shared.knowledge"), "documentation");
+        Assert.AreEqual("/api/knowledgesources/documentation/tool-proposal?namespace=shared.knowledge", requested!.PathAndQuery);
+        Assert.IsNull(proposal!.PublishedVersion);
+        Assert.IsFalse(proposal.Ready);
+    }
+
 }

@@ -197,6 +197,223 @@ Use **Proposed** when implementation or repository evidence does not establish a
 169. [ADR-0169 — Schemas are format-neutral versioned resources](0169-schemas-are-format-neutral-versioned-resources.md)
 170. [ADR-0170 — Schema format resolution is explicit](0170-schema-format-resolution-is-explicit.md)
 171. [ADR-0171 — AEP Schema formats use governed MCP operations](0171-aep-schema-formats-use-governed-mcp-operations.md)
+172. [ADR-0172 — Descendant resource access is a local administrative overlay](0172-resource-access-is-a-local-administrative-overlay.md)
 173. [ADR-0173 — Schema bindings resolve at consumer publication](0173-schema-bindings-resolve-at-consumer-publication.md)
 174. [ADR-0174 — Agent and Tool Schema bindings preserve runtime protocols](0174-agent-and-tool-schema-bindings-preserve-runtime-protocols.md)
 175. [ADR-0175 — Flow error termination has no Failure step](0175-flow-error-termination-has-no-failure-step.md)
+176. [ADR-0176 — Flow definitions use hierarchical resource ownership](0176-flow-definitions-use-hierarchical-resource-ownership.md)
+177. [ADR-0177 — Model infrastructure is Instance-owned and Model Profiles are hierarchical](0177-model-infrastructure-is-instance-owned.md)
+178. [ADR-0178 — Agent definitions use hierarchical resource ownership](0178-agent-definitions-use-hierarchical-resource-ownership.md)
+179. [ADR-0179 — Data Source profiles pin owner-scoped dependencies](0179-data-source-profiles-pin-owner-scoped-dependencies.md)
+180. [ADR-0180 — Execution state uses the exact invocation scope](0180-execution-state-uses-exact-invocation-scope.md)
+181. [ADR-0181 — Managed resources record origin and management authority](0181-managed-resources-record-origin-and-management-authority.md)
+182. [ADR-0182 — Data Sources discover and promote acquisition targets](0182-data-sources-discover-and-promote-acquisition-targets.md)
+183. [ADR-0183 — Knowledge Source definitions use hierarchical ownership](0183-knowledge-source-definitions-use-hierarchical-ownership.md)
+184. [ADR-0184 — Console context is one exact administrative scope](0184-console-context-is-a-single-exact-administrative-scope.md)
+185. [ADR-0185 — Administrative execution uses governed operational Workspaces](0185-administrative-execution-uses-governed-operational-workspaces.md)
+186. [ADR-0186 — Triggers use operational Workspaces for administrative contexts](0186-triggers-use-operational-workspaces-for-administrative-contexts.md)
+187. [ADR-0187 - Console navigation context is URL-authoritative](0187-console-navigation-context-is-url-authoritative.md)
+188. [ADR-0188 — Agentstration resources and AEP use agentstration.io/v1](0188-canonical-agentstration-api-version.md)
+189. [ADR-0189 — Service registration has explicit module ownership](0189-service-registration-has-explicit-module-ownership.md)
+190. [ADR-0190 — ToolDefinitions replay governed Data Source acquisitions](0190-tool-definitions-replay-governed-data-source-acquisitions.md)
+191. [ADR-0191 — OpenAPI discovery and invocation remain an AEP extension](0191-openapi-discovery-and-invocation-remain-an-aep-extension.md)
+192. [ADR-0192 — ASP defines a standalone content profile over MCP](0192-asp-defines-a-standalone-content-profile-over-mcp.md)
+193. [ADR-0193 — ASP Tools select logical targets and Agentstration owns parameter relays](0193-asp-tools-select-logical-targets-and-product-owns-relays.md)
+194. [ADR-0194 — Model Provider bindings support typed literals](0194-typed-literal-model-provider-bindings.md)
+195. [ADR-0195 — Connected Services are product resources over extension-defined types](0195-connected-services-are-product-resources-over-extension-defined-types.md)
+196. [ADR-0196 — Connected Service types are governed resources](0196-connected-service-types-are-governed-resources.md)
+197. [ADR-0197 — Connected Service bindings support typed literals](0197-connected-service-bindings-support-typed-literals.md)
+198. [ADR-0198 — Connected Service operations are typed discovered resources](0198-connected-service-operations-are-typed-discovered-resources.md)
+199. [ADR-0199 — Storages own explicit Connected Service export bindings](0199-storages-own-explicit-service-export-bindings.md)
+200. [ADR-0200 — Storage execution pins protected bindings and local Workspace defaults](0200-storage-execution-pins-protected-bindings-and-local-workspace-defaults.md)
+201. [ADR-0201 — OpenAPI discovery uses protected Connected Service execution](0201-openapi-discovery-uses-protected-connected-service-execution.md)
+202. [ADR-0202 — ToolDefinitions publish independent governed relay versions](0202-tool-definitions-publish-independent-governed-relay-versions.md)
+203. [ADR-0203 — Durable Flow inputs retain live Secret references](0203-durable-flow-inputs-retain-live-secret-references.md)
+204. [ADR-0204 — Data Sources compose operation acquisitions with logical datasets](0204-data-sources-compose-operation-acquisitions-with-logical-datasets.md)
+205. [ADR-0205 — ASP uses scoped progressive content sessions](0205-asp-uses-scoped-progressive-content-sessions.md)
+206. [ADR-0206 — OpenDAL runs in an autonomous ASP extension](0206-opendal-runs-in-an-autonomous-asp-extension.md)
+207. [ADR-0207 — Knowledge publishes retained Storage content](0207-knowledge-publishes-retained-storage-content.md)
+
+208. [ADR-0208 — Produced content remains an Artifact materialized in Storage](0208-produced-content-remains-an-artifact-materialized-in-storage.md)
+209. [ADR-0209 — Knowledge Tools follow the publishing Console scope](0209-knowledge-tools-follow-the-publishing-console-scope.md)
+
+210. [ADR-0210 — Knowledge exposes native Snapshot access Tools](0210-knowledge-exposes-native-snapshot-access-tools.md)
+
+211. [ADR-0211 — Resources bind ordered Flows to typed composition points](0211-resource-bound-flow-composition-points.md)
+
+212. [ADR-0212 — Source content has independent freshness and retention policies](0212-source-content-lifecycle-and-ephemeral-handoff.md)
+
+213. [ADR-0213 — Artifact transformations own scoped content processing](0213-artifact-transformations-own-scoped-content-processing.md)
+
+214. [ADR-0214 — Effective data contracts follow Flow invocations](0214-effective-data-contracts-follow-flow-invocations.md)
+
+215. [ADR-0215 — Process regions have derived Flow identities](0215-process-regions-have-derived-flow-identities.md)
+
+219. [ADR-0219 — Builtin HTTP discovery derives request shape from example URLs](0219-builtin-http-discovery-derives-request-shape-from-example-urls.md)
+
+220. [ADR-0220 — ASP documents use additive capabilities and open query profiles](0220-asp-document-capabilities-and-open-query-profiles.md)
+
+221. [ADR-0221 — Structured queries start with a bounded OData profile](0221-bounded-standard-odata-query-profile.md)
+
+222. [ADR-0222 — Logical document collections remain governed Storage configuration](0222-logical-document-collections-remain-storage-configuration.md)
+
+223. [ADR-0223 — PostgreSQL JSONB uses an autonomous provider-owned layout](0223-postgresql-jsonb-is-an-autonomous-asp-provider.md)
+
+224. [ADR-0224 — Structured Snapshots pin immutable document publications](0224-structured-snapshots-pin-immutable-document-publications.md)
+
+225. [ADR-0225 — Structured storage does not define agent Memory policy](0225-structured-storage-does-not-define-memory-policy.md)
+
+226. [ADR-0226 — Schema bindings select sub-schemas of exact published versions](0226-schema-bindings-select-versioned-subschemas.md)
+
+227. [ADR-0227 — Data Source document Tools select latest or exact acquisitions](0227-data-source-document-tools-select-latest-or-exact-acquisitions.md)
+
+228. [ADR-0228 — Data Source queries evolve independently from Tool exposures](0228-data-source-queries-evolve-independently-from-tool-exposures.md)
+229. [ADR-0229 — General HTTP diagnostics observe bounded streams](0229-http-diagnostics-observe-bounded-streams.md)
+230. [ADR-0230 — HTTP diagnostics use explicit category capture policies](0230-http-diagnostics-use-category-policies.md)
+231. [ADR-0231 — HTTP category switches always enable both payload directions](0231-http-categories-enable-both-bodies.md)
+
+232. [ADR-0232 — Tool relays can omit optional inputs](0232-tool-relays-can-omit-optional-inputs.md)
+
+233. [ADR-0233 — Native function catalogue and explicit iteration](0233-native-function-catalogue-and-explicit-iteration.md)
+234. [ADR-0234 — Knowledge consultation reads only metadata](0234-knowledge-consultation-reads-only-metadata.md)
+
+235. [ADR-0235 — One Artifact owns a collection of JSON records](0235-json-record-projection.md)
+
+236. [ADR-0236 — Storage content has operator ceilings and resource envelopes](0236-storage-content-has-operator-ceilings-and-resource-envelopes.md)
+
+237. [ADR-0237 — Knowledge ToolSets describe and restrict published contributions](0237-knowledge-toolsets-describe-and-restrict-contributions.md)
+
+238. [ADR-0238 — Resource-local sections use URL fragments](0238-fragment-selection-for-resource-navigation.md)
+239. [ADR-0239 — Discovered operations can inherit Connected Service access](0239-discovered-operations-can-inherit-connected-service-access.md)
+240. [ADR-0240 — Shared Connected Service consumption keeps owner-bound dependencies](0240-shared-connected-service-consumption-keeps-owner-bound-dependencies.md)
+
+241. [ADR-0241 — Bootstrap declares local descendant resource access](0241-bootstrap-declares-local-descendant-access.md)
+
+242. [ADR-0242 — Model Provider discovery runs asynchronously](0242-model-provider-discovery-runs-asynchronously.md)
+
+243. [ADR-0243 — Standalone startup always runs in phases](0243-standalone-startup-always-runs-in-phases.md)
+244. [ADR-0244 — Observe startup through an administrator-only progress screen](0244-authenticated-startup-progress-and-admission.md)
+
+245. [ADR-0245 — Bootstrap policies assign SharedKeyFile extension installations](0245-bootstrap-policies-assign-shared-key-extensions.md)
+
+246. [ADR-0246 — Bootstrap applications run independently of HTTP requests](0246-bootstrap-applications-run-independently-of-http.md)
+
+247. [ADR-0247 — Correct blocked Bootstrap models through versioned plan substitutions](0247-bootstrap-model-substitutions-preserve-plan-and-owner.md)
+
+248. [ADR-0248 — Manual Bootstrap plans preserve per-profile targets](0248-manual-bootstrap-plans-preserve-profile-targets.md)
+
+249. [ADR-0249 — Bootstrap resolves public extension and contribution identities](0249-bootstrap-resolves-public-extension-contribution-identities.md)
+
+250. [ADR-0250 — Initial Bootstrap waits for required extension contributions](0250-initial-bootstrap-waits-for-required-extension-contributions.md)
+
+251. [ADR-0251 — Bootstrap configures resource graphs and discovers operations](0251-bootstrap-configures-resource-graphs-and-discovers-operations.md)
+
+252. [ADR-0252 — Extension images have independent OCI releases](0252-extension-images-have-independent-oci-releases.md)
+
+253. [ADR-0253 — Initial Bootstrap admits its own Worker assignments](0253-initial-bootstrap-admits-its-own-worker-assignments.md)
+
+254. [ADR-0254 — MAF Worker images have independent AWP releases](0254-maf-worker-images-have-independent-awp-releases.md)
+
+255. [ADR-0255 — SQLite previews consume private OCI deliveries](0255-sqlite-previews-consume-private-oci-deliveries.md)
+
+256. [ADR-0256 — Preview lifecycle binds provider-neutral requests to owned resources](0256-preview-lifecycle-binds-provider-neutral-requests-to-owned-resources.md)
+
+257. [ADR-0257 — Azure previews use OIDC and credential-free OCI transfer](0257-azure-previews-use-oidc-and-credential-free-oci-transfer.md)
+
+258. [ADR-0258 — Manual previews resolve published revisions as data](0258-manual-previews-resolve-published-revisions-as-data.md)
+
+259. [ADR-0259 — Preview routes use owned tunnels and an isolated Access proxy](0259-preview-routes-use-owned-tunnels-and-an-isolated-access-proxy.md)
+
+260. [ADR-0260 — Transformation Schemas have explicit function exposure](0260-transformation-schemas-have-explicit-function-exposure.md)
+
+261. [ADR-0261 — Acquisition text content is selected at admission](0261-acquisition-text-content-is-selected-at-admission.md)
+
+262. [ADR-0262 — XML processing uses operator content settings](0262-xml-processing-uses-operator-content-settings.md)
+
+263. [ADR-0263 — Issue preview commands dispatch trusted manual workflows](0263-issue-preview-commands-dispatch-trusted-manual-workflows.md)
+
+264. [ADR-0264 — Storage contract identity is independent of its MCP exposure](0264-storage-contract-identity-and-mcp-exposure.md)
+
+265. [ADR-0265 — Preview labels select independently delivered AEP extensions](0265-preview-labels-select-independently-delivered-aep-extensions.md)
+
+266. [ADR-0266 — PR preview commands use frozen heads and owned feedback](0266-pr-preview-commands-use-frozen-heads-and-owned-feedback.md)
+
+267. [ADR-0267 — Pre-merge AEP previews consume published catalogue data](0267-pre-merge-aep-previews-consume-published-catalogue-data.md)
+
+268. [ADR-0268 — Explicit preview redeployment resets owned state](0268-explicit-preview-redeployment-resets-owned-state.md)
+
+269. [ADR-0269 — Preview reconciliation enforces owned expiry and capacity](0269-preview-reconciliation-enforces-owned-expiry-and-capacity.md)
+
+270. [ADR-0270 — Instance extension options use a separate operational AEP contract](0270-instance-extension-options-use-an-operational-aep-contract.md)
+
+271. [ADR-0271 — Opted-in PRs publish server images through main](0271-opted-in-prs-publish-server-images-through-main.md)
+
+272. [ADR-0272 — Preview publication promotes selective CI archives](0272-preview-publication-promotes-selective-ci-archives.md)
+
+273. [ADR-0273 — Preview extension recipes own optional dependencies](0273-preview-extension-recipes-own-optional-dependencies.md)
+
+274. [ADR-0274 — Additional settings compose independent startup Bootstrap](0274-additional-settings-compose-independent-startup-bootstrap.md)
+
+275. [ADR-0275 — Bootstrap binds Connected Services at the consumer scope](0275-bootstrap-binds-connected-services-at-the-consumer-scope.md)
+
+276. [ADR-0276 — Preview administration access is independent of execution readiness](0276-preview-administration-access-is-independent-of-execution-readiness.md)
+
+277. [ADR-0277 — Preview Bootstrap passwords use host-scoped Key Vault delivery](0277-preview-bootstrap-passwords-use-host-scoped-key-vault-delivery.md)
+
+278. [ADR-0278 — Preview access references can use private SMTP notifications](0278-preview-access-references-can-use-private-smtp-notifications.md)
+
+279. [ADR-0279 — Native acquisition publication is durable Flow execution](0279-native-acquisition-publication-is-durable-flow-execution.md)
+
+280. [ADR-0280 — Execution inspection records model calls and bounded Tool responses](0280-execution-inspection-records-model-calls-and-bounded-tool-responses.md)
+
+281. [ADR-0281 — Execution traces can retain Tool results passed to model clients](0281-execution-traces-retain-tool-results-passed-to-model-clients.md)
+
+282. [ADR-0282 — Data Source Artifact expansion preserves publication membership](0282-data-source-artifact-expansion-preserves-publication-membership.md)
+
+283. [ADR-0283 — Content transformations share function editors and contract resolution](0283-content-transformations-share-function-editors-and-contract-resolution.md)
+
+284. [ADR-0284 — Native functions own analysis and builtin registration](0284-native-functions-own-analysis-and-registration.md)
+
+285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
+
+290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
+
+291. [ADR-0291 — Defer DuckLake until an embedded workload is validated](0291-defer-ducklake-until-an-embedded-workload-is-validated.md)
+
+292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
+
+293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+
+294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
+
+295. [ADR-0295 — Source authoring keeps contracts and raw samples separate](0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+
+296. [ADR-0296 — Guided projections and disabled composition calls](0296-guided-projections-and-disabled-composition-calls.md)
+
+297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
+
+298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
+
+299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
+
+300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
+
+301. [ADR-0301 — Tool execution policy is part of publication](0301-tool-execution-policy-is-part-of-publication.md)
+
+302. [ADR-0302 — Deferred Tools suspend direct Runtime Runs](0302-deferred-tools-suspend-direct-runtime-runs.md)
+
+303. [ADR-0303 — Suspended Tool batches resume in call order](0303-suspended-tool-batches-resume-in-call-order.md)
+
+304. [ADR-0304 — Deferred Tool replay requires an explicit guarantee](0304-deferred-tool-replay-requires-an-explicit-guarantee.md)
+
+305. [ADR-0305 — Durable Tool batches gate protected calls on approval](0305-durable-tool-batches-gate-protected-calls-on-approval.md)
+
+306. [ADR-0306 — Sequential workflows resume a whole assignment](0306-sequential-workflows-resume-a-whole-assignment.md)
+
+307. [ADR-0307 — Durable Tool dispatch preserves Run authority](0307-durable-tool-dispatch-preserves-run-authority.md)
+
+308. [ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
+
+309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
+
+310. [ADR-0310 — Startup Bootstrap remembers completed compositions](0310-startup-bootstrap-remembers-completed-compositions.md)

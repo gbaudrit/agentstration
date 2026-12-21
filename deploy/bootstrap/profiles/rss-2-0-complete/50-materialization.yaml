@@ -1,0 +1,21 @@
+apiVersion: agentstration.io/v1
+kind: DataMaterialization
+metadata:
+  name: rss-items-mapping
+definition:
+  displayName: RSS items mapping
+  version: 1.0.0
+  draft:
+    source:
+      reference:
+        name: rss-2-0-json
+        version: 1.0.0
+    entityType: RssItem
+    entitySet: RssItems
+    selection:
+      sourcePointer: /items
+      properties:
+      - sourceName: title
+      - sourceName: description
+      - sourceName: link
+      - sourceName: publishedAt

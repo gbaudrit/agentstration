@@ -232,11 +232,11 @@ public sealed class FlowRunTimelineTests
 
     private static BunitContext CreateContext()
     {
-        var context = new BunitContext();
+        var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         return context;
     }
 
     private static FlowRunEvent Event(long sequence, FlowRunEventType type, string? stepId, object? payload, DateTimeOffset timestamp) =>
-        new(new(Guid.Parse("11111111-1111-1111-1111-111111111111")), "run-1", sequence, type, stepId, payload is null ? null : JsonSerializer.SerializeToElement(payload), timestamp);
+        new(ResourceScopeRef.Workspace(Guid.Parse("11111111-1111-1111-1111-111111111111")), "run-1", sequence, type, stepId, payload is null ? null : JsonSerializer.SerializeToElement(payload), timestamp);
 }

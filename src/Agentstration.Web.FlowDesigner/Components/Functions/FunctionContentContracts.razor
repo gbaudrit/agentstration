@@ -1,0 +1,70 @@
+@using Agentstration.Functions.Contracts
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+
+<section class="function-content-contracts" data-testid="@TestId" aria-busy="@Updating.ToString().ToLowerInvariant()">
+    <div class="content-contract-heading"><h3>@Strings["ContentEditor.Contracts"]</h3>
+        @if (Updating) { <span role="status">@Strings["ContentEditor.Updating"]</span> }
+        else if (Disabled) { <span class="muted">@Strings["ContentEditor.Disabled"]</span> }
+        else if (Contract?.ConfigurationError is not null) { <span>@Strings["ContentEditor.ConfigurationRequired"]</span> }
+        else { <span data-testid="sequence-compatibility"><StatusBadge Text="@Strings["ContentEditor.Compatibility." + (Contract?.Compatibility ?? SequenceCompatibility.Undetermined)]"
+            Status="@(Contract?.Compatibility == SequenceCompatibility.Verified ? UiStatus.Success : Contract?.Compatibility == SequenceCompatibility.Incompatible ? UiStatus.Danger : UiStatus.Neutral)" /></span> }
+    </div>
+    <div class="content-contract-grid">
+        @ContractView(Contract?.Input, "ContentEditor.Input")
+        @ContractView(Contract?.Output, "ContentEditor.Output")
+    </div>
+    @if (Contract?.ConfigurationError is not null) { <p role="status">@Strings["ContentEditor.ConfigurationRequired"]</p> }
+</section>
+
+@code {
+    [Parameter] public string TestId { get; set; } = "function-content-contracts";
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public SequenceStepContract? Contract { get; set; }
+    [Parameter] public bool Updating { get; set; }
+    private string KindLabel(SchemaBindingSnapshot? source)
+    {
+        var content = FunctionContentContractView.Content(source);
+        if (content?.Format == SchemaFormatIds.JsonSchema)
+        {
+            var schema = FunctionContentContractView.Schema(source);
+            if (schema is { ValueKind: JsonValueKind.Object } value && value.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String)
+            {
+                var label = Strings["Projection.Type." + type.GetString()];
+                if (!label.ResourceNotFound) return Strings["ContentEditor.JsonType", label.Value].Value;
+            }
+            return Strings["ContentEditor.Json"].Value;
+        }
+        return content?.Format == BuiltinXmlSchemaFormatHandler.Format ? Strings["ContentEditor.Xml"].Value
+            : content?.Format ?? Strings["ContentEditor.Undetermined"].Value;
+    }
+    private RenderFragment ContractView(SchemaBindingSnapshot? source, string label) => @<details class="content-contract-panel">
+        <summary><span class="content-contract-summary"><span class="content-contract-label">@Strings[label]</span>
+            @if (FunctionContentContractView.Content(source) is { } content)
+            {
+                <span class="content-contract-identity"><strong>@(content.Source?.Name ?? KindLabel(source))</strong>
+                    @if (content.Source is { } reference) { <small>@KindLabel(source)</small><span>@reference.Version</span> }
+                    @if (content.Derivation is not null) { <span class="content-contract-derived">@Strings["ContentEditor.Derived"]</span> }
+                </span>
+            }
+            else { <span>@Strings["ContentEditor.Undetermined"]</span> }
+        </span><UiIcon Name="chevron-right" /></summary>
+        @if (FunctionContentContractView.Content(source) is { } contract && FunctionContentContractView.Schema(source) is { } schema)
+        {
+            <div class="content-contract-body">
+                @if (contract.Source is { } reference)
+                {
+                    <p class="muted">@Strings["ContentEditor.ExactReference"]</p>
+                    <code>@reference.ScopeRef · @reference.Namespace · @reference.Name · @reference.Version @reference.SchemaPath</code>
+                }
+                else if (contract.Derivation?.InputSchema is { } parent)
+                {
+                    <p class="muted">@Strings["ContentEditor.ExactReference"]</p>
+                    <code>@parent.ScopeRef · @parent.Namespace · @parent.Name · @parent.Version @parent.SchemaPath</code>
+                }
+                @if (contract.Derivation?.Paths is { Count: > 0 } paths) { <p class="muted">@Strings["ContentEditor.DerivedFrom", string.Join(", ", paths.Select(path => path.Length == 0 ? "$" : path))]</p> }
+                <p class="muted">@Strings["ContentEditor.ContractFingerprint"]</p><CopyableValue Value="@contract.DefinitionHash" />
+                <SchemaDocumentEditor Value="schema" Format="@contract.Format" Dialect="@contract.Dialect" ReadOnly="true" />
+            </div>
+        }
+    </details>;
+}

@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: rss-2-0-flow
+definition:
+  displayName: RSS 2.0 item transformation Flow
+  description: Publish an editable RSS XML to per-item JSON Artifact Flow. Apply rss-2-0-schemas and rss-2-0-functions first at Instance scope.
+  targetScope: instance

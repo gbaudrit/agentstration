@@ -1,23 +1,60 @@
 using System.Net;
 using System.Net.Http.Json;
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
 
 namespace Agentstration.Web.Console;
 
 public interface IBootstrapProfilesApiClient
 {
+    Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request, CancellationToken cancellationToken);
     Task<BootstrapManagementView> GetAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<AppliedBootstrapProfile>> ListAppliedProfilesAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<AppliedBootstrapProfile>>([]);
+    Task<IReadOnlyList<AppliedBootstrapVersion>> ListVersionsAsync(string profileId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+    Task<IReadOnlyList<ScopedBootstrapApplication>> ListHistoryAsync(string profileId, string version, ResourceScopeRef scope,
+        CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task<ScopedBootstrapApplication?> GetScopedApplicationAsync(Guid id, ResourceScopeRef scope, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     Task<BootstrapProfileSummary> GetSourceProfileAsync(BootstrapSourceProfileSelection selection, CancellationToken cancellationToken);
     Task<IReadOnlyList<BootstrapBindingTargetOption>> GetBindingTargetsAsync(BootstrapBindingTargetsRequest request, CancellationToken cancellationToken);
     Task<BootstrapCompositionPreview> PreviewAsync(BootstrapProfileSelection selection, CancellationToken cancellationToken);
-    Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken);
+    Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null);
+    Task<BootstrapApplicationResource> CancelAsync(string applicationId, CancellationToken cancellationToken);
     Task<BootstrapApplicationResource?> GetApplicationAsync(string applicationId, CancellationToken cancellationToken);
 }
 
 public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstrapProfilesApiClient
 {
+    public async Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/bootstrap/profiles/files", request, cancellationToken);
+        return await ReadAsync<BootstrapProfileFiles>(response, "Bootstrap profile files", cancellationToken);
+    }
+
     public Task<BootstrapManagementView> GetAsync(CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<BootstrapManagementView>(httpClient, "api/bootstrap/profiles", cancellationToken);
+
+    public async Task<IReadOnlyList<AppliedBootstrapProfile>> ListAppliedProfilesAsync(CancellationToken cancellationToken) =>
+        await ApiResponse.ReadAsync<AppliedBootstrapProfile[]>(httpClient, "api/bootstrap/applied-profiles", cancellationToken);
+
+    public async Task<IReadOnlyList<AppliedBootstrapVersion>> ListVersionsAsync(string profileId, CancellationToken cancellationToken) =>
+        await ApiResponse.ReadAsync<AppliedBootstrapVersion[]>(httpClient,
+            $"api/bootstrap/applied-profiles/{Uri.EscapeDataString(profileId)}/versions", cancellationToken);
+
+    public async Task<IReadOnlyList<ScopedBootstrapApplication>> ListHistoryAsync(string profileId, string version,
+        ResourceScopeRef scope, CancellationToken cancellationToken) =>
+        await ApiResponse.ReadAsync<ScopedBootstrapApplication[]>(httpClient,
+            $"api/bootstrap/applied-profiles/{Uri.EscapeDataString(profileId)}/versions/{Uri.EscapeDataString(version)}/applications?scope={Uri.EscapeDataString(scope.Value)}",
+            cancellationToken);
+
+    public async Task<ScopedBootstrapApplication?> GetScopedApplicationAsync(Guid id, ResourceScopeRef scope, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync($"api/bootstrap/scoped-applications/{id:D}?scope={Uri.EscapeDataString(scope.Value)}", cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        return await ReadAsync<ScopedBootstrapApplication>(response, "scoped Bootstrap application", cancellationToken);
+    }
 
     public async Task<BootstrapProfileSummary> GetSourceProfileAsync(BootstrapSourceProfileSelection selection, CancellationToken cancellationToken)
     {
@@ -35,17 +72,23 @@ public sealed class BootstrapProfilesApiClient(HttpClient httpClient) : IBootstr
     {
         using var response = await httpClient.PostAsJsonAsync(
             "api/bootstrap/profiles/preview",
-            new BootstrapProfilePreviewRequest(selection.Profiles, selection.Target, selection.Bindings, selection.Source),
+            new BootstrapProfilePreviewRequest(selection.Profiles, selection.Target, selection.Bindings, selection.Source, selection.Applications, selection.Inputs),
             cancellationToken);
         return await ReadAsync<BootstrapCompositionPreview>(response, "Bootstrap preview", cancellationToken);
     }
 
-    public async Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken)
+    public async Task<BootstrapApplicationResource> ApplyAsync(BootstrapProfileSelection selection, string expectedDigest, CancellationToken cancellationToken, Guid? requestId = null)
     {
         using var response = await httpClient.PostAsJsonAsync(
             "api/bootstrap/applications",
-            new ApplyBootstrapProfilesRequest(selection.Profiles, expectedDigest, selection.Target, selection.Bindings, selection.Source),
+            new ApplyBootstrapProfilesRequest(selection.Profiles, expectedDigest, selection.Target, selection.Bindings, selection.Source, requestId, selection.Applications, selection.Inputs),
             cancellationToken);
+        return await ReadAsync<BootstrapApplicationResource>(response, "Bootstrap application", cancellationToken);
+    }
+
+    public async Task<BootstrapApplicationResource> CancelAsync(string applicationId, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.PostAsync($"api/bootstrap/applications/{Uri.EscapeDataString(applicationId)}/cancel", null, cancellationToken);
         return await ReadAsync<BootstrapApplicationResource>(response, "Bootstrap application", cancellationToken);
     }
 

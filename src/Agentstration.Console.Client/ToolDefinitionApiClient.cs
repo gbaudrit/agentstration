@@ -9,9 +9,24 @@ namespace Agentstration.Web.Console;
 
 public interface IToolDefinitionsClient
 {
+    Task<ResourceSnapshot<ToolDefinitionResource>> GetAsync(ResourceScopeRef scopeRef, string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Exact-scope ToolDefinition reads are not implemented by this client.");
+    Task<IReadOnlyList<ToolDefinitionVersionResource>> GetVersionsAsync(ResourceScopeRef scopeRef, string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Exact-scope ToolDefinition publication reads are not implemented by this client.");
+    Task<IReadOnlyList<ToolDefinitionUsage>> GetUsagesAsync(ResourceScopeRef scopeRef, string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Exact-scope ToolDefinition consumer reads are not implemented by this client.");
+    Task<IReadOnlyList<ToolDefinitionVersionResource>> GetVersionsAsync(string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ToolDefinitionVersionResource>>([]);
+    Task<IReadOnlyList<ToolDefinitionUsage>> GetUsagesAsync(string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<ToolDefinitionUsage>>([]);
+    Task<ToolDefinitionVersionResource> PublishAsync(string name, ResourceNamespace @namespace, string version, CancellationToken cancellationToken, string? expectedETag = null) =>
+        throw new NotSupportedException("This client does not publish ToolDefinition versions.");
     Task<IReadOnlyList<ToolDefinitionResource>> GetAsync(CancellationToken cancellationToken);
     Task<ResourceSnapshot<ToolDefinitionResource>> GetAsync(string name, ResourceNamespace @namespace, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ToolDefinitionResource>> CreateAsync(CreateToolDefinitionRequest request, CancellationToken cancellationToken);
+    Task<ToolDefinitionResource> CreateFromAcquisitionAsync(ResourceNamespace acquisitionNamespace, string acquisitionId,
+        CreateToolDefinitionFromAcquisitionRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not create Tools from acquisitions.");
     Task<ResourceSnapshot<ToolDefinitionResource>> UpdateAsync(string name, ResourceNamespace @namespace, PutToolDefinitionRequest request, string etag, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ToolDefinitionResource>> SetEnabledAsync(string name, ResourceNamespace @namespace, bool enabled, string etag, CancellationToken cancellationToken);
     Task DeleteAsync(string name, ResourceNamespace @namespace, string etag, CancellationToken cancellationToken);
@@ -19,6 +34,27 @@ public interface IToolDefinitionsClient
 
 public sealed class ToolDefinitionsApiClient(HttpClient httpClient) : IToolDefinitionsClient
 {
+    public async Task<ResourceSnapshot<ToolDefinitionResource>> GetAsync(ResourceScopeRef scopeRef, string name, ResourceNamespace @namespace, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync(Path(name, @namespace) + $"&scopeRef={Uri.EscapeDataString(scopeRef.Value)}", cancellationToken);
+        return await ReadAsync(response, cancellationToken);
+    }
+    public async Task<IReadOnlyList<ToolDefinitionVersionResource>> GetVersionsAsync(ResourceScopeRef scopeRef, string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        (await ApiResponse.ReadAsync<ValueResponse<ToolDefinitionVersionResource>>(httpClient, ChildPath(name, @namespace, "versions") + $"&scopeRef={Uri.EscapeDataString(scopeRef.Value)}", cancellationToken)).Value;
+    public async Task<IReadOnlyList<ToolDefinitionUsage>> GetUsagesAsync(ResourceScopeRef scopeRef, string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        (await ApiResponse.ReadAsync<ValueResponse<ToolDefinitionUsage>>(httpClient, ChildPath(name, @namespace, "usages") + $"&scopeRef={Uri.EscapeDataString(scopeRef.Value)}", cancellationToken)).Value;
+
+    public async Task<IReadOnlyList<ToolDefinitionVersionResource>> GetVersionsAsync(string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        (await ApiResponse.ReadAsync<ValueResponse<ToolDefinitionVersionResource>>(httpClient, ChildPath(name, @namespace, "versions"), cancellationToken)).Value;
+    public async Task<IReadOnlyList<ToolDefinitionUsage>> GetUsagesAsync(string name, ResourceNamespace @namespace, CancellationToken cancellationToken) =>
+        (await ApiResponse.ReadAsync<ValueResponse<ToolDefinitionUsage>>(httpClient, ChildPath(name, @namespace, "usages"), cancellationToken)).Value;
+    public async Task<ToolDefinitionVersionResource> PublishAsync(string name, ResourceNamespace @namespace, string version, CancellationToken cancellationToken, string? expectedETag = null)
+    {
+        using var response = await httpClient.PostAsJsonAsync(ChildPath(name, @namespace, "versions"), new PublishToolDefinitionRequest(version, expectedETag), cancellationToken);
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<ToolDefinitionVersionResource>(cancellationToken)
+            ?? throw new InvalidOperationException("ToolDefinition publication response is empty.");
+    }
     public async Task<IReadOnlyList<ToolDefinitionResource>> GetAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ToolDefinitionResource>>(httpClient, "api/tooldefinitions", cancellationToken)).Value;
 
@@ -32,6 +68,17 @@ public sealed class ToolDefinitionsApiClient(HttpClient httpClient) : IToolDefin
     {
         using var response = await httpClient.PostAsJsonAsync("api/tooldefinitions", request, cancellationToken);
         return await ReadAsync(response, cancellationToken);
+    }
+
+
+    public async Task<ToolDefinitionResource> CreateFromAcquisitionAsync(ResourceNamespace acquisitionNamespace, string acquisitionId,
+        CreateToolDefinitionFromAcquisitionRequest request, CancellationToken cancellationToken)
+    {
+        var path = $"api/tooldefinitions/from-acquisition/{Uri.EscapeDataString(acquisitionId)}?namespace={Uri.EscapeDataString(acquisitionNamespace.Value)}";
+        using var response = await httpClient.PostAsJsonAsync(path, request, cancellationToken);
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<ToolDefinitionResource>(cancellationToken)
+            ?? throw new InvalidOperationException("ToolDefinition API returned an empty response.");
     }
 
     public async Task<ResourceSnapshot<ToolDefinitionResource>> UpdateAsync(string name, ResourceNamespace @namespace, PutToolDefinitionRequest request, string etag, CancellationToken cancellationToken) =>

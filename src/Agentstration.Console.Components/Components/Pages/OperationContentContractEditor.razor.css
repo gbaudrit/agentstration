@@ -1,0 +1,7 @@
+.operation-content-contract { min-width:0; width:100%; }
+.operation-content-contract > p { max-width:75ch; color:var(--muted); line-height:1.5; }
+.operation-contract-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem; margin:1rem 0; }
+.operation-contract-fields ::deep .form-field { min-width:0; }
+.operation-contract-fields ::deep .form-field:first-child { grid-column:1 / -1; }
+.operation-contract-fields ::deep select { width:100%; min-width:0; }
+@media(max-width:600px) { .operation-contract-fields { grid-template-columns:minmax(0,1fr); } }

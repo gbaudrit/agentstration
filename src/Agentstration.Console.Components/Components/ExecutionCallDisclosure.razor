@@ -1,0 +1,18 @@
+<button type="button" class="execution-call-disclosure @Class" aria-expanded="@Expanded.ToString().ToLowerInvariant()" @onclick="OnToggle">
+    <TablerIcon Name="@(Expanded ? "chevron-down" : "chevron-right")" Class="execution-call-chevron" />
+    <span class="execution-call-caption">
+        <span class="execution-call-title">@ChildContent</span>
+        @if (Metadata is not null)
+        {
+            <small class="execution-call-context">@Metadata</small>
+        }
+    </span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public RenderFragment ChildContent { get; set; } = default!;
+    [Parameter] public RenderFragment? Metadata { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public bool Expanded { get; set; }
+    [Parameter] public EventCallback OnToggle { get; set; }
+}

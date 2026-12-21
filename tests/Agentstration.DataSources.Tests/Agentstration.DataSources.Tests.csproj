@@ -1,0 +1,9 @@
+<Project Sdk="MSTest.Sdk/4.3.3">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Agentstration.DataSources/Agentstration.DataSources.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Functions/Agentstration.Functions.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Functions.Builtins/Agentstration.Functions.Builtins.csproj" />
+    <None Include="../../deploy/bootstrap/profiles/rss-2-0-schemas/*-rss-2-0-*.yaml"
+          Link="RssProfiles/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

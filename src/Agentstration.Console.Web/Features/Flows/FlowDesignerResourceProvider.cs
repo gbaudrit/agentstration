@@ -1,6 +1,8 @@
 using Agentstration.Flows;
+using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
+using Agentstration.Tools;
 using Agentstration.Web.Console;
 using Agentstration.Web.FlowDesigner.Backend;
 
@@ -11,25 +13,36 @@ public sealed class FlowDesignerResourceProvider(
     IFlowApiClient flowClient,
     IToolsClient toolsClient,
     IToolDefinitionsClient toolDefinitionsClient,
-    ISchemasClient schemasClient) : IFlowDesignerResourceProvider
+    ISchemasClient schemasClient,
+    ITransformationFunctionsClient? functionsClient = null) : IFlowDesignerResourceProvider
 {
-    public async Task<IReadOnlyList<FlowDesignerAgent>> GetAgentsAsync(CancellationToken cancellationToken) =>
-        (await client.GetAgentsAsync(cancellationToken)).Select(agent => new FlowDesignerAgent(agent.Id, agent.Name)
-        {
-            Namespace = agent.Namespace,
-            InputSchema = agent.InputSchema?.Clone(),
-            InputSchemaReference = agent.InputSchemaReference
-        }).ToArray();
+    public Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct) =>
+        flowClient.AnalyzeContentContractsAsync(request, ct);
 
-    public async Task<IReadOnlyList<FlowDesignerFlow>> GetFlowsAsync(CancellationToken cancellationToken) =>
-        (await flowClient.GetFlowsAsync(cancellationToken))
-            .Select(flow => new FlowDesignerFlow(flow.Id, flow.Name, flow.Namespace, flow.ActiveVersion)).ToArray();
+    public async Task<IReadOnlyList<FlowDesignerFunction>> GetFunctionsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
+        functionsClient is null ? [] : (await functionsClient.ChoicesAsync(contextScope, cancellationToken)).Select(choice => new FlowDesignerFunction(choice.DisplayName, choice.Function) { Description = choice.Description, IsBuiltIn = choice.IsBuiltIn }).ToArray();
+
+    public async Task<IReadOnlyList<FlowDesignerAgent>> GetAgentsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
+        (await client.GetAgentsAsync(contextScope, cancellationToken)).Where(agent => agent.ScopeRef is not null)
+            .Select(agent => new FlowDesignerAgent(agent.Id, agent.Name, agent.ScopeRef!.Value)
+            {
+                Namespace = agent.Namespace,
+                OutputContract = agent.OutputContract,
+                InputSchema = agent.InputSchema?.Clone(),
+                OutputSchema = agent.OutputSchema?.Clone(),
+                InputSchemaReference = agent.InputSchemaReference
+            }).ToArray();
+
+    public async Task<IReadOnlyList<FlowDesignerFlow>> GetFlowsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
+        (await flowClient.GetFlowsAsync(contextScope, cancellationToken)).Where(flow => flow.ScopeRef is not null)
+            .Select(flow => new FlowDesignerFlow(flow.Id, flow.Name, flow.Namespace, flow.ScopeRef!.Value, flow.ActiveVersion)).ToArray();
 
     public async Task<IReadOnlyList<FlowDesignerFlowVersion>> GetFlowVersionsAsync(
+        ResourceScopeRef scopeRef,
         Agentstration.Resources.ResourceNamespace @namespace,
         string name,
         CancellationToken cancellationToken) =>
-        (await flowClient.GetFlowVersionsAsync(@namespace, name, cancellationToken))
+        (await flowClient.GetFlowVersionsAsync(@namespace, name, scopeRef, cancellationToken))
             .Select(version =>
             {
                 var input = version.Graph?.Steps.OfType<InputFlowStepDefinition>().SingleOrDefault();
@@ -43,28 +56,40 @@ public sealed class FlowDesignerResourceProvider(
                 inputReference);
             }).ToArray();
 
-    public async Task<IReadOnlyList<FlowDesignerTool>> GetToolsAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<FlowDesignerTool>> GetToolsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken)
     {
-        var toolsTask = toolsClient.GetToolsAsync(cancellationToken: cancellationToken);
+        var toolsTask = toolsClient.GetToolsAsync(contextScope, cancellationToken: cancellationToken);
         var definitionsTask = toolDefinitionsClient.GetAsync(cancellationToken);
-        await Task.WhenAll(toolsTask, definitionsTask);
+        var providersTask = toolsClient.GetProvidersAsync(cancellationToken);
+        await Task.WhenAll(toolsTask, definitionsTask, providersTask);
+        var providers = await providersTask;
         var definitions = (await definitionsTask).ToDictionary(
             definition => (definition.Namespace, definition.Name));
         return (await toolsTask)
-            .Where(tool => tool.Definition.Schema is not null)
+            .Where(tool => tool.Definition.Schema is not null && tool.ScopeRef is not null)
             .Select(tool => new FlowDesignerTool(
                 tool.Metadata.Name,
                 tool.Definition.DisplayName,
                 tool.Metadata.Namespace,
                 tool.Definition.Schema!.Input.Clone(),
-                tool.Definition.Schema.Output?.Clone(),
+                InvocationOutputSchema(tool, providers),
                 tool.Definition.Enabled,
                 tool.Definition.Discovery?.Available == true,
-                tool.Definition.RequiresApproval)
+                tool.Definition.RequiresApproval,
+                tool.ScopeRef!.Value)
             {
                 InputSchemaReference = ToolInputSchemaReference(tool, definitions)
             })
             .ToArray();
+    }
+
+    private static System.Text.Json.JsonElement? InvocationOutputSchema(ToolResource tool, IReadOnlyList<ToolProviderResource> providers)
+    {
+        var reference = tool.Definition.Provider;
+        var matching = providers.Where(provider => provider.Name == reference?.Name
+            && provider.Namespace == (reference?.Namespace ?? tool.Namespace)
+            && (reference?.ScopeRef is null || provider.ScopeRef == reference.ScopeRef)).ToArray();
+        return matching.Length == 1 ? ToolInvocationContracts.OutputSchema(tool.Definition.Schema?.Output, matching[0].Definition) : null;
     }
 
     private static SchemaVersionReference? ToolInputSchemaReference(

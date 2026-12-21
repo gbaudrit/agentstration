@@ -61,8 +61,8 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.IsFalse(output.GetProperty("properties").TryGetProperty("recovered", out _));
         Assert.AreEqual(2, output.GetProperty("oneOf").GetArrayLength());
 
-        await using var factory = Factory();
-        var context = await GetBootstrapContextAsync(factory);
+        await using var factory = await ManagementServiceFixture.CreateAsync();
+        var context = factory.Context;
         using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
         var handler = factory.Services.GetServices<IInternalMcpToolHandler>()
             .Single(value => value.Definition.Name == AgentstrationInternalTools.NotificationCreate);
@@ -96,8 +96,8 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
 
         Assert.IsInstanceOfType<ToolFlowStepDefinition>(delivery.Definition.Graph!.Steps.Single(value => value.Name == "create-notification"));
         Assert.IsInstanceOfType<FlowCallStepDefinition>(parent.Definition.Graph!.Steps.Single(value => value.Name == "deliver"));
-        Assert.AreEqual("notification-delivery", definition.Definition.Flow.Name);
-        Assert.IsTrue(definition.Definition.Flow.UseActiveVersion);
+        Assert.AreEqual("notification-delivery", ((FlowToolDefinitionProperties)definition.Definition).Flow.Name);
+        Assert.IsTrue(((FlowToolDefinitionProperties)definition.Definition).Flow.UseActiveVersion);
         Assert.IsTrue(ToolDefinitionService.SameSchema(definition.Definition.InputSchema, delivery.Definition.Graph.InputSchema));
         StringAssert.Contains(definition.Definition.Description!, "distinct notification identity");
         Assert.IsTrue(definition.Definition.InputSchema.GetProperty("properties").GetProperty("actionUrl").TryGetProperty("pattern", out _));
@@ -144,8 +144,10 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             JsonSerializer.SerializeToElement(new { title = "Spoof", message = "Spoof", workspaceId = Guid.NewGuid() }),
             ToolDefinitionCallerKind.Mcp), default));
         Assert.AreEqual("notification_argument_unknown", spoof.Code);
-        var projected = await factory.Services.GetRequiredService<IResourceStore>().GetAsync<ToolResource>(
-            new(ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(AgentstrationInternalTools.NotificationCreate)), default);
+        var projected = await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+            ScopedResourceAddress.Create(ResourceScopeRef.Workspace(context.WorkspaceId), ResourceNamespace.Default,
+                ToolResourceKinds.Tool,
+                AgentstrationToolProvider.ToolResourceName(AgentstrationInternalTools.NotificationCreate)), default);
         Assert.IsNotNull(projected);
         Assert.AreEqual(AgentstrationInternalTools.NotificationCreate, projected.Value.Definition.ExternalId);
         Assert.AreEqual(tool.Description, projected.Value.Definition.Description);
@@ -164,16 +166,19 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
     [TestMethod]
     public async Task InternalNotificationProjectionRefreshesContractWithoutEnablingDisabledTool()
     {
-        await using var factory = Factory();
-        var context = await GetBootstrapContextAsync(factory);
+        await using var factory = await ManagementServiceFixture.CreateAsync();
+        var context = factory.Context;
         using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
         var scope = ResourceScopeRef.Workspace(context.WorkspaceId);
         var projection = factory.Services.GetRequiredService<InternalMcpToolProjectionService>();
         var store = factory.Services.GetRequiredService<IResourceStore>();
         var key = new ResourceKey(ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(AgentstrationInternalTools.NotificationCreate));
+        var address = key.AtScope(scope);
         await projection.EnsureAsync(scope, ResourceNamespace.Default, default);
-        var original = (await store.GetAsync<ToolResource>(key, default))!;
-        var stale = await store.PutAsync(original.Value with
+        var original = (await store.GetExactAsync<ToolResource>(address, default))!;
+        using var governanceScope = factory.Services.GetRequiredService<IResourceGovernanceContext>()
+            .Push(ResourceGovernance.Core("tools.internal-mcp"));
+        var stale = await store.PutExactAsync(scope, original.Value with
         {
             Generation = original.Value.Generation + 1,
             Definition = original.Value.Definition with
@@ -186,7 +191,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
 
         await projection.EnsureAsync(scope, ResourceNamespace.Default, default);
 
-        var refreshed = (await store.GetAsync<ToolResource>(key, default))!;
+        var refreshed = (await store.GetExactAsync<ToolResource>(address, default))!;
         Assert.IsFalse(refreshed.Value.Definition.Enabled);
         Assert.AreEqual(stale.Value.Generation + 1, refreshed.Value.Generation);
         Assert.AreEqual(new WorkNotificationMcpToolDefinitionProvider().Definition.Description, refreshed.Value.Definition.Description);
@@ -224,7 +229,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             workspaceId,
             context.PrincipalId,
             ResourceNamespace.Default,
-            "news.alert",
+            "news.alert.v1.0.0",
             "news-alert-call-1",
             "news-correlation-1",
             arguments,
@@ -237,7 +242,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.IsTrue(replay.Receipt.Recovered);
         Assert.AreEqual(first.Receipt.FlowRunId, replay.Receipt.FlowRunId);
         var root = await factory.Services.GetRequiredService<FlowRunService>().GetAsync(
-            first.Receipt.FlowRunId,
+            first.Receipt.FlowRunId ?? throw new AssertFailedException("Expected a Flow-backed receipt."),
             new FlowRunScope(context.TenantId, workspaceId, context.PrincipalId),
             default);
         Assert.IsNotNull(root);
@@ -279,10 +284,15 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             null,
             version,
             true,
-            new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "unused")),
+            GraphOnlyDefinition(),
             Graph: graph), ResourceNamespace.Default, default);
         await flows.PublishVersionAsync(workspaceId, new FlowId(name), version, activate, default);
     }
+
+    private static WorkflowFlowDefinition GraphOnlyDefinition() => new(
+        "input",
+        [new FlowNode("input", FlowNodeKind.Input)],
+        []);
 
     private static ToolDefinitionResource NotificationToolDefinition(
         string name,
@@ -294,9 +304,10 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             Kind = ToolResourceKinds.ToolDefinition,
             Metadata = new ResourceMetadata { Name = name },
             ScopeRef = scope,
-            Definition = new ToolDefinitionProperties
+            Definition = new FlowToolDefinitionProperties
             {
                 DisplayName = name,
+                Publish = true,
                 InputSchema = schemas.Input.Clone(),
                 OutputSchema = schemas.Output.Clone(),
                 Flow = new ToolDefinitionFlowTarget { Name = flow, UseActiveVersion = true }
@@ -399,7 +410,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             Definition = new ToolResourceProperties
             {
                 DisplayName = "Send external message",
-                Provider = new ResourceReference("third-party"),
+                Provider = new ResourceReference("third-party", scope),
                 ExternalId = "messages.send",
                 Enabled = true,
                 Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = now, LastSeenAt = now },

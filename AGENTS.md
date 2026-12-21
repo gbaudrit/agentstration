@@ -18,6 +18,10 @@ Before making a non-trivial change, read:
 - `README.md` for supported workflows and launch instructions.
 - `docs/architecture.md` for boundaries, current flows, and planned increments.
 - Relevant records in `docs/decisions/` for established architectural decisions.
+- For persisted Console resource screens, follow `docs/ux/resource-screen-authoring.md` for the shared template, composition order and required component mapping.
+- For Console resource list screens, follow `docs/ux/list-screen-authoring.md` for the shared page template, column/filter declarations and explicit pagination/count semantics.
+
+Console resource presentation must not expose internal Instance/Tenant operational Workspaces in normal headers, Identity, creation/review summaries, pickers or collection badges. For resources backed by such a Workspace, present their logical administrative scope; in Workspace mode, show the actual user Workspace. Ordinary and inherited resources continue to show their actual resource owner. Preserve physical ownership internally for authorization, persistence, commands and faithful technical exports. Follow the operational Workspace rules in the UX guides.
 
 Inspect the existing implementation before adding a new abstraction. This is an intentionally small MVP; extend the current verticals instead of creating parallel frameworks.
 
@@ -39,6 +43,7 @@ src/
   Agentstration.ResourceManagement.Contracts/ Generic resource and Bootstrap handler contracts
   Agentstration.Extensions/      Extension registration and inventory use cases
   Agentstration.Extensions.Aep/  AEP enrollment use cases
+  extensions/                   Autonomous AEP extension executables (Foundry, OpenAPI, OpenDAL, Crawl4AI, PostgreSQL, Ollama, llama.cpp, LocalAI, Git and Utilities)
   Agentstration.Identity.Contracts/ Identity, authorization and PAT contracts
   Agentstration.Identity/        Identity, authorization, scope and audit use cases
   Agentstration.Security.Contracts/ Provider-neutral security audit contracts
@@ -61,6 +66,10 @@ src/
 awp/
   src/Agentstration.Awp.Abstractions/ Provider-neutral AWP wire contracts
 tests/
+  Agentstration.ResourceManagement.Tests/ Fast resource-policy and scope rules
+  Agentstration.Schemas.Tests/    Fast schema-format registry behavior
+  Agentstration.Secrets.Tests/    Fast secret-capability behavior
+  Agentstration.Infrastructure.Tests/ Fast internal-tool and adapter behavior
   Agentstration.Awp.Tests/
   Agentstration.Application.Tests/
   Agentstration.ArchitectureTests/
@@ -157,7 +166,7 @@ In Visual Studio, select the profile on the configured startup project. When `Ag
 
 Build configuration and host environment are independent. `--configuration Release` still uses the selected Development launch profile and does not disable bootstrap. Use a `NoBootstrap` profile or `--no-launch-profile` when initial bootstrap must be omitted intentionally. `NoBootstrap` controls `Agentstration:Bootstrap:InitialBootstrapEnabled`; it does not hide the catalog or erase `InitialProfiles`.
 
-Catalog profiles may include a reserved `profile.yaml` with kind `BootstrapProfile` and `targetScope` `instance`, `tenant`, or `workspace`. Profiles applied together must use the same scope. Manual application is available to Platform administrators under **System > Bootstrap profiles** and requires an explicit Tenant or Workspace target for scoped profiles. Workspace profiles may directly create editable `ModelProvider`, `RuntimeProfile`, `ModelProfile`, `Agent`, `Flow`, and `Entry` resources; order dependencies before consumers. Keep Pack archives inside their profile and reference them with a relative `PackInstallation` path when Pack ownership and immutability are required; bootstrap installs a missing Pack but never replaces an installed version.
+Catalog profiles may include a reserved `profile.yaml` with kind `BootstrapProfile` and `targetScope` `instance`, `tenant`, or `workspace`. Legacy flat compositions share one scope and target. Console plans select a target per profile and execute Instance, then Tenant, then Workspace profiles; profiles retain their order within a level. Manual application is available to Platform administrators under **System > Bootstrap profiles** and requires an explicit Tenant or Workspace target for scoped profiles. Workspace profiles may directly create editable `ModelProvider`, `RuntimeProfile`, `ModelProfile`, `Agent`, `Flow`, and `Entry` resources; order dependencies before consumers. Keep Pack archives inside their profile and reference them with a relative `PackInstallation` path when Pack ownership and immutability are required; bootstrap installs a missing Pack but never replaces an installed version.
 
 ## C# Conventions
 
@@ -184,6 +193,8 @@ Catalog profiles may include a reserved `profile.yaml` with kind `BootstrapProfi
 
 Use MSTest. Add or update tests in the same change as behavior changes.
 
+When creating or splitting a family's test projects, use `Agentstration.<Family>.Tests` for its unit and in-process component tests. Use `Agentstration.<Family>.Integration.Tests` when the family needs tests against a real boundary. Register each project in its corresponding functional lane. [Family test project naming](docs/contributing/testing.md#family-test-project-naming)
+
 At minimum, cover the relevant combination of:
 
 - Happy path and expected validation failures.
@@ -194,7 +205,11 @@ At minimum, cover the relevant combination of:
 - REST and MCP surfaces reusing application services.
 - Project dependency rules when introducing or changing references.
 
-Prefer in-memory infrastructure for fast application tests. Use integration infrastructure only when behavior genuinely depends on HTTP, the ASP.NET Core host, SQLite, or another real boundary. Tests must not require internet access or a live LLM.
+Choose the lowest test level that can detect the specified regression. Test isolated rules directly. Exercise collaborating production components in process, with deterministic inputs and controlled time. For an integration test, identify the contract that requires the real boundary. Keep the required functional suites offline and use deterministic model responses.
+
+Prefer Moq on an existing acquisition, storage, publication, or remote-service interface when the test needs a controlled response or must observe an external effect. Keep the system under test and the production code that makes the decision real. For example, exercise the actual mapping and record limit, then verify that a rejected batch never reaches publication. Follow the [test level and boundary guidance](docs/contributing/testing.md#choosing-a-test-level).
+
+Before removing an integration test or data row, map each observable guarantee to a named replacement test and any integration test that still exercises the real boundary. Run them on the relevant profiles and record the results under **Validation** in the PR. Keep the original case while equivalence is unresolved or a required profile was skipped. See [Migrating integration tests](docs/contributing/testing.md#migrating-integration-tests).
 
 ### UX test scenario follow-up
 
@@ -219,8 +234,8 @@ Run from the repository root:
 ```powershell
 dotnet restore Agentstration.slnx
 dotnet build Agentstration.slnx --configuration Release --no-restore
-dotnet test --solution Agentstration.Tests.Fast.slnx --configuration Release --no-build --minimum-expected-tests 365 --max-parallel-test-modules 4
-dotnet test --solution Agentstration.Tests.Integration.slnx --configuration Release --no-build --minimum-expected-tests 524 --max-parallel-test-modules 2
+dotnet test --solution Agentstration.Tests.Fast.slnx --configuration Release --no-build --minimum-expected-tests 4144 --max-parallel-test-modules 4
+dotnet test --solution Agentstration.Tests.Integration.slnx --configuration Release --no-build --minimum-expected-tests 954 --max-parallel-test-modules 2
 ```
 
 The two test solutions together form the required deterministic, offline functional suite. Performance and live-provider workloads are explicit opt-ins documented in `docs/contributing/testing.md`. For a focused iteration, run the affected test project first, then run both functional lanes before handoff. Do not suppress warnings or disable analyzers to make a change pass.

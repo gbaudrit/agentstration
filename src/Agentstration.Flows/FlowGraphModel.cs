@@ -2,13 +2,27 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.Schemas;
 
 namespace Agentstration.Flows;
 
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 
-public sealed record FlowResourceReference(string ResourceId, string VersionStrategy = "UseDeploymentVersion", long? Version = null, ResourceNamespace? Namespace = null);
+public sealed record FlowResourceReference(
+    string ResourceId,
+    string VersionStrategy = "UseDeploymentVersion",
+    long? Version = null,
+    ResourceNamespace? Namespace = null,
+    ResourceScopeRef? ScopeRef = null,
+    Guid? ResourceUid = null,
+    Guid? RevisionUid = null,
+    string? DefinitionHash = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? InputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? OutputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataContractDefinition? OutputContract { get; init; }
+}
 public sealed record FlowNodePosition(double X, double Y);
 public sealed record FlowViewportMetadata(double X, double Y, double Zoom = 1);
 public sealed record FlowDesignerMetadata
@@ -24,7 +38,10 @@ public sealed record FlowDesignerMetadata
 [JsonDerivedType(typeof(RouterFlowStepDefinition), "router")]
 [JsonDerivedType(typeof(ConditionFlowStepDefinition), "condition")]
 [JsonDerivedType(typeof(TransformFlowStepDefinition), "transform")]
+[JsonDerivedType(typeof(ForeachFlowStepDefinition), "foreach")]
+[JsonDerivedType(typeof(ForeachArtifactsFlowStepDefinition), "foreachArtifacts")]
 [JsonDerivedType(typeof(FlowCallStepDefinition), "flow")]
+[JsonDerivedType(typeof(FlowCompositionPointStepDefinition), "composition")]
 [JsonDerivedType(typeof(RepeatFlowStepDefinition), "repeat")]
 [JsonDerivedType(typeof(ToolFlowStepDefinition), "tool")]
 [JsonDerivedType(typeof(ToolRouteFlowStepDefinition), "toolRoute")]
@@ -128,6 +145,18 @@ public sealed record ConditionFlowStepDefinition : FlowStepDefinition
 
 public sealed record TransformFlowStepDefinition : FlowStepDefinition
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, SchemaBinding>? FunctionSchemas { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, SchemaBindingSnapshot>? FunctionSchemaSnapshots { get; init; }
+    public Agentstration.Functions.Contracts.FunctionReference? Function { get; init; }
+    public JsonElement? FunctionInputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? FunctionParameters { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedItemSchemaParentHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DerivedProjectionInputHash { get; init; }
     public string Mode { get; init; } = "Mapping";
     public JsonElement? Mapping { get; init; }
     public string? Expression { get; init; }
@@ -150,13 +179,26 @@ public sealed record FlowCallReference(
     string ResourceId,
     FlowCallVersionStrategy VersionStrategy = FlowCallVersionStrategy.Active,
     string? Version = null,
-    ResourceNamespace? Namespace = null)
+    ResourceNamespace? Namespace = null,
+    ResourceScopeRef? ScopeRef = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefinitionHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ResourceUid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? InputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? OutputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? OutputMediaType { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Agentstration.Schemas.Contracts.SchemaBindingSnapshot? OutputSchemaSnapshot { get; init; }
     public FlowId Resolve(ResourceNamespace ownerNamespace) => new(ResourceId, Namespace ?? ownerNamespace);
 }
 
 public sealed record FlowCallStepDefinition : FlowStepDefinition
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CompositionPoint { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? CompositionParameters { get; init; }
     public required FlowCallReference Flow { get; init; }
     public JsonElement? InputMapping { get; init; }
 }
@@ -172,8 +214,13 @@ public sealed record RepeatFlowStepDefinition : FlowStepDefinition
 
 public sealed record FlowToolReference(
     string ResourceId,
-    ResourceNamespace? Namespace = null)
+    ResourceNamespace? Namespace = null,
+    ResourceScopeRef? ScopeRef = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? InputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? OutputSchema { get; init; }
     public ResourceNamespace ResolveNamespace(ResourceNamespace ownerNamespace) => Namespace ?? ownerNamespace;
 }
 
@@ -181,12 +228,18 @@ public sealed record ToolFlowStepDefinition : FlowStepDefinition
 {
     public required FlowToolReference Tool { get; init; }
     public JsonElement? ArgumentsMapping { get; init; }
+    public Agentstration.Functions.Contracts.ResolvedTransformationFunction? FunctionBinding { get; init; }
+    public JsonElement? FunctionParameters { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, SchemaBindingSnapshot>? FunctionSchemaSnapshots { get; init; }
+    public JsonElement? FunctionOutputSchema { get; init; }
 }
 
 public sealed record FlowToolSetReference(
     string ResourceId,
     string Version,
-    ResourceNamespace? Namespace = null)
+    ResourceNamespace? Namespace = null,
+    ResourceScopeRef? ScopeRef = null)
 {
     public ResourceNamespace ResolveNamespace(ResourceNamespace ownerNamespace) => Namespace ?? ownerNamespace;
 }
@@ -240,6 +293,8 @@ public sealed record FlowTransitionDefinition(
 
 public sealed record FlowGraphDefinition
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ContentTransformation { get; init; }
     public required string EntryStep { get; init; }
     public JsonElement? InputSchema { get; init; }
     public SchemaBinding? InputSchemaBinding { get; init; }
@@ -253,6 +308,7 @@ public sealed record FlowGraphDefinition
 public sealed record FlowDraft
 {
     public required Agentstration.Resources.WorkspaceId WorkspaceId { get; init; }
+    public Agentstration.Resources.ResourceScopeRef? ScopeRef { get; init; }
     public required string Id { get; init; }
     public required FlowId FlowId { get; init; }
     public required string DisplayName { get; init; }
@@ -284,7 +340,10 @@ public static class FlowStepDefinitionExtensions
         RouterFlowStepDefinition => "router",
         ConditionFlowStepDefinition => "condition",
         TransformFlowStepDefinition => "transform",
+        ForeachFlowStepDefinition => "foreach",
+        ForeachArtifactsFlowStepDefinition => "foreachArtifacts",
         FlowCallStepDefinition => "flow",
+        FlowCompositionPointStepDefinition => "composition",
         RepeatFlowStepDefinition => "repeat",
         ToolFlowStepDefinition => "tool",
         ToolRouteFlowStepDefinition => "toolRoute",
@@ -298,7 +357,11 @@ public static class FlowStepDefinitionExtensions
         AgentFlowStepDefinition => ["success", "error"],
         RouterFlowStepDefinition => ["selected", "failed"],
         ConditionFlowStepDefinition => ["true", "false"],
+        TransformFlowStepDefinition { Function: not null } => ["completed", "error"],
         TransformFlowStepDefinition => ["completed"],
+        ForeachArtifactsFlowStepDefinition => ["process", "completed", "error"],
+        ForeachFlowStepDefinition => ["process", "completed", "error"],
+        FlowCompositionPointStepDefinition => ["completed"],
         ToolFlowStepDefinition => ["success", "error"],
         ToolRouteFlowStepDefinition => ["success", "error"],
         FlowCallStepDefinition => [],
@@ -310,8 +373,8 @@ public static class FlowStepDefinitionExtensions
 public static class FlowGraphDefinitionExtensions
 {
     public static JsonElement? ResolveInputSchema(this FlowGraphDefinition definition) =>
-        definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault()?.Schema
-        ?? definition.InputSchema;
+        FlowInputValues.EffectiveSchema(definition.Steps.OfType<InputFlowStepDefinition>().FirstOrDefault()?.Schema
+        ?? definition.InputSchema);
 
     public static JsonElement? ResolveSingleSuccessOutputSchema(
         this FlowGraphDefinition definition,
@@ -357,11 +420,13 @@ public static class FlowGraphDefinitionExtensions
     {
         ambiguous = false;
         if (output.Schema is { } declared) return declared;
+        if (output.Outcome is FlowOutputOutcome.Error) return null;
         if (output.Outcome is not FlowOutputOutcome.Error && definition.OutputSchema is { } legacy) return legacy;
-        if (output.OutputMapping is { } mapping
-            && (mapping.ValueKind != JsonValueKind.String
-                || !string.Equals(mapping.GetString(), "${transition.output}", StringComparison.Ordinal)))
-            return null;
+        var incoming = definition.Transitions.Where(transition => transition.ToStep == output.Name).ToArray();
+        if (output.OutputMapping is { } mapping && (mapping.ValueKind != JsonValueKind.String
+            || mapping.GetString() != "${transition.output}"
+                && (incoming.Select(edge => edge.FromStep).Distinct(StringComparer.Ordinal).Count() != 1
+                    || mapping.GetString() != "${steps." + incoming[0].FromStep + ".output}"))) return null;
 
         var candidates = definition.Transitions
             .Where(transition => transition.ToStep == output.Name)
@@ -370,14 +435,16 @@ public static class FlowGraphDefinitionExtensions
             {
                 InputFlowStepDefinition input => input.Schema ?? definition.InputSchema,
                 TransformFlowStepDefinition transform => transform.Schema,
+                AgentFlowStepDefinition agent => agent.Agent.OutputSchema,
+                ToolFlowStepDefinition tool => tool.Tool.OutputSchema,
+                FlowCallStepDefinition flow => flow.Flow.OutputSchema,
                 _ => null
             })
-            .Where(schema => schema is not null)
-            .Select(schema => schema!.Value)
             .ToArray();
-        var distinct = new List<JsonElement>();
+        var distinct = new List<JsonElement?>();
         foreach (var candidate in candidates)
-            if (!distinct.Any(existing => JsonElement.DeepEquals(existing, candidate))) distinct.Add(candidate);
+            if (!distinct.Any(existing => existing is null && candidate is null
+                || existing is { } left && candidate is { } right && JsonElement.DeepEquals(left, right))) distinct.Add(candidate);
         ambiguous = distinct.Count > 1;
         return distinct.Count == 1 ? distinct[0] : null;
     }
@@ -386,6 +453,12 @@ public static class FlowGraphDefinitionExtensions
 public static class FlowDefinitionHash
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    public static string Compute(FlowDefinition definition)
+    {
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(definition, JsonOptions));
+        return Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
+
     public static string Compute(FlowGraphDefinition definition)
     {
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(definition, JsonOptions));

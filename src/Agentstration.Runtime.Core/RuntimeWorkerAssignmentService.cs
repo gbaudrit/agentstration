@@ -26,13 +26,14 @@ public sealed record RuntimeWorkerLeaseOptions
     }
 }
 
-public sealed class RuntimeWorkerAssignmentService(
+public sealed partial class RuntimeWorkerAssignmentService(
     IRuntimeWorkerAssignmentStore assignments,
     TimeProvider timeProvider,
     RuntimeWorkerLeaseOptions options,
     RuntimeAssignmentAvailabilitySignal availability,
     RuntimeAssignmentLeaseGuardRegistry leaseGuards,
-    IRuntimeAssignmentProjection? configuredProjection = null)
+    IRuntimeAssignmentProjection? configuredProjection = null,
+    IRuntimeAssignmentAdmission? admission = null)
 {
     private const int MaximumEventPayloadLength = 2 * 1024 * 1024;
 
@@ -52,7 +53,7 @@ public sealed class RuntimeWorkerAssignmentService(
         string executionMaterialId,
         string executionMaterialDigest,
         CancellationToken cancellationToken)
-        => CreateAsync(workspaceId, Guid.Empty, RuntimeAssignmentTargetKind.RuntimeRun, runId, runtimeCapability,
+        => CreateAsync(ResourceScopeRef.Workspace(workspaceId.Value), workspaceId, Guid.Empty, RuntimeAssignmentTargetKind.RuntimeRun, runId, runtimeCapability,
             runtimeCapabilityVersion, executionMaterialVersion, executionMaterialId, executionMaterialDigest, cancellationToken);
 
     public Task<StoredRuntimeWorkerAssignment> CreateAsync(
@@ -66,6 +67,43 @@ public sealed class RuntimeWorkerAssignmentService(
         string executionMaterialId,
         string executionMaterialDigest,
         CancellationToken cancellationToken)
+        => CreateAsync(ResourceScopeRef.Workspace(workspaceId.Value), workspaceId, tenantId, targetKind, runId,
+            runtimeCapability, runtimeCapabilityVersion, executionMaterialVersion, executionMaterialId,
+            executionMaterialDigest, cancellationToken);
+
+    public Task<StoredRuntimeWorkerAssignment> CreateExactAsync(
+        ResourceScopeRef scopeRef,
+        Guid? tenantId,
+        RuntimeAssignmentTargetKind targetKind,
+        string runId,
+        string runtimeCapability,
+        string runtimeCapabilityVersion,
+        string executionMaterialVersion,
+        string executionMaterialId,
+        string executionMaterialDigest,
+        CancellationToken cancellationToken,
+        DateTimeOffset? runDeadline = null,
+        ToolInvocationOwner? invocationOwner = null) =>
+        CreateAsync(scopeRef,
+            scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId ? new WorkspaceId(workspaceId) : default,
+            tenantId ?? Guid.Empty,
+            targetKind, runId, runtimeCapability, runtimeCapabilityVersion, executionMaterialVersion,
+            executionMaterialId, executionMaterialDigest, cancellationToken, runDeadline, invocationOwner);
+
+    private Task<StoredRuntimeWorkerAssignment> CreateAsync(
+        ResourceScopeRef scopeRef,
+        WorkspaceId workspaceId,
+        Guid tenantId,
+        RuntimeAssignmentTargetKind targetKind,
+        string runId,
+        string runtimeCapability,
+        string runtimeCapabilityVersion,
+        string executionMaterialVersion,
+        string executionMaterialId,
+        string executionMaterialDigest,
+        CancellationToken cancellationToken,
+        DateTimeOffset? runDeadline = null,
+        ToolInvocationOwner? invocationOwner = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeCapability);
@@ -73,12 +111,12 @@ public sealed class RuntimeWorkerAssignmentService(
         ArgumentException.ThrowIfNullOrWhiteSpace(executionMaterialVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(executionMaterialId);
         ArgumentException.ThrowIfNullOrWhiteSpace(executionMaterialDigest);
-        if (targetKind == RuntimeAssignmentTargetKind.FlowRun && tenantId == Guid.Empty)
-            throw new ArgumentException("A Flow assignment requires its Tenant identity.", nameof(tenantId));
+        ValidateExecutionCoordinates(scopeRef, tenantId, workspaceId);
         var now = timeProvider.GetUtcNow();
         return CreateAndSignalAsync(new RuntimeWorkerAssignment
         {
             WorkspaceId = workspaceId,
+            ScopeRef = scopeRef,
             TenantId = tenantId,
             Id = new RuntimeAssignmentId(Guid.NewGuid()),
             TargetKind = targetKind,
@@ -88,6 +126,9 @@ public sealed class RuntimeWorkerAssignmentService(
             ExecutionMaterialVersion = executionMaterialVersion,
             ExecutionMaterialId = executionMaterialId,
             ExecutionMaterialDigest = executionMaterialDigest,
+            RunDeadline = invocationOwner is { } owner && (runDeadline is null || owner.ExpiresAt < runDeadline)
+                ? owner.ExpiresAt : runDeadline,
+            InvocationOwner = invocationOwner,
             CreatedAt = now,
             UpdatedAt = now
         }, cancellationToken);
@@ -113,6 +154,7 @@ public sealed class RuntimeWorkerAssignmentService(
         var token = CreateOwnershipToken();
         var request = new RuntimeWorkerClaimRequest
         {
+            AllowedAssignmentIds = admission?.ClaimableAssignmentIds,
             AttemptId = new RuntimeAssignmentAttemptId(Guid.NewGuid()),
             WorkerId = workerId,
             WorkerSessionId = workerSessionId,
@@ -121,14 +163,21 @@ public sealed class RuntimeWorkerAssignmentService(
             ExecutionMaterialVersions = executionMaterialVersions,
             MaximumConcurrentAssignments = maximumConcurrentAssignments
         };
+        if (request.AllowedAssignmentIds is { Count: 0 }) return null;
         var claimed = await assignments.ClaimNextAsync(request, Digest(token), now, now.Add(options.LeaseDuration), cancellationToken);
         if (claimed is null) return null;
+        if (admission?.ClaimableAssignmentIds is { } currentAdmission && !currentAdmission.Contains(claimed.Value.Id))
+        {
+            _ = await assignments.RequestCancellationExactAsync(claimed.Value.ExecutionScopeRef, claimed.Value.Id, timeProvider.GetUtcNow(), cancellationToken);
+            return null;
+        }
         var attempt = claimed.Value.CurrentAttempt ?? throw new InvalidOperationException("The claimed assignment has no active attempt.");
         return new ClaimedRuntimeWorkerAssignment(
             claimed.Value,
             new RuntimeAssignmentOwnershipProof
             {
                 WorkspaceId = claimed.Value.WorkspaceId,
+                ScopeRef = claimed.Value.ExecutionScopeRef,
                 AssignmentId = claimed.Value.Id,
                 AttemptId = attempt.Id,
                 WorkerId = attempt.WorkerId,
@@ -141,8 +190,12 @@ public sealed class RuntimeWorkerAssignmentService(
 
     public async Task<RuntimeAssignmentHeartbeat> HeartbeatAsync(RuntimeAssignmentOwnershipProof proof, CancellationToken cancellationToken)
     {
-        var now = timeProvider.GetUtcNow();
-        var renewed = await assignments.RenewAsync(proof, Digest(proof.OwnershipToken), now, now.Add(options.LeaseDuration), cancellationToken);
+        EnsureAdmitted(proof);
+        var renewed = await RetryAssignmentMutationAsync(() =>
+        {
+            var observed = timeProvider.GetUtcNow();
+            return assignments.RenewAsync(proof, Digest(proof.OwnershipToken), observed, observed.Add(options.LeaseDuration), cancellationToken);
+        }, cancellationToken);
         var cancellationRequested = renewed.Value.CancellationRequestedAt is not null;
         var attempt = renewed.Value.CurrentAttempt
             ?? throw new InvalidOperationException("A renewed assignment has no current attempt.");
@@ -150,10 +203,33 @@ public sealed class RuntimeWorkerAssignmentService(
         return new RuntimeAssignmentHeartbeat(renewed.Value, cancellationRequested);
     }
 
-    public Task<RuntimeAssignmentAuthorization> AuthorizeAsync(
+    private static async Task<T> RetryAssignmentMutationAsync<T>(Func<Task<T>> mutate, CancellationToken token)
+    {
+        for (var retry = 0; ; retry++)
+        {
+            token.ThrowIfCancellationRequested();
+            try { return await mutate(); }
+            catch (RuntimeRunConcurrencyException) when (retry < 32) { await Task.Yield(); }
+        }
+    }
+
+    private static Task RetryAssignmentMutationAsync(Func<Task> mutate, CancellationToken token) =>
+        RetryAssignmentMutationAsync(async () => { await mutate(); return true; }, token);
+
+    public async Task<RuntimeAssignmentAuthorization> AuthorizeAsync(
         RuntimeAssignmentOwnershipProof proof,
-        CancellationToken cancellationToken) =>
-        assignments.ValidateOwnershipAsync(proof, Digest(proof.OwnershipToken), timeProvider.GetUtcNow(), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        EnsureAdmitted(proof);
+        var authorization = await assignments.ValidateOwnershipAsync(proof, Digest(proof.OwnershipToken), timeProvider.GetUtcNow(), cancellationToken);
+        if (authorization.Assignment.InvocationOwner is { } owner)
+        {
+            var parent = (await assignments.GetExactAsync(owner.AssignmentScope, new(owner.AssignmentId), cancellationToken))?.Value;
+            if (!owner.Authorizes(parent, timeProvider.GetUtcNow()))
+                throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned, "The parent Tool invocation is no longer authorized.");
+        }
+        return authorization;
+    }
 
     public Task<RuntimeAssignmentStepExecution> OpenStepExecutionAsync(
         RuntimeAssignmentOwnershipProof proof,
@@ -180,6 +256,7 @@ public sealed class RuntimeWorkerAssignmentService(
         CancellationToken cancellationToken)
     {
         if (commandId == Guid.Empty) throw new ArgumentException("The command identity must not be empty.", nameof(commandId));
+        EnsureAdmitted(proof);
         ArgumentException.ThrowIfNullOrWhiteSpace(flowRunId);
         ArgumentException.ThrowIfNullOrWhiteSpace(flowVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(flowDefinitionHash);
@@ -188,7 +265,7 @@ public sealed class RuntimeWorkerAssignmentService(
         ArgumentException.ThrowIfNullOrWhiteSpace(stepType);
         ArgumentOutOfRangeException.ThrowIfNegative(definitionPosition);
         var now = timeProvider.GetUtcNow();
-        return assignments.OpenStepExecutionAsync(proof, Digest(proof.OwnershipToken), new RuntimeAssignmentStepExecution
+        return RetryAssignmentMutationAsync(() => assignments.OpenStepExecutionAsync(proof, Digest(proof.OwnershipToken), new RuntimeAssignmentStepExecution
         {
             CommandId = commandId,
             Id = Guid.NewGuid(),
@@ -200,7 +277,7 @@ public sealed class RuntimeWorkerAssignmentService(
             StepType = stepType,
             DefinitionPosition = definitionPosition,
             OpenedAt = now
-        }, now, cancellationToken);
+        }, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
     }
 
     public Task<RuntimeAssignmentTurn> OpenTurnAsync(
@@ -219,9 +296,10 @@ public sealed class RuntimeWorkerAssignmentService(
         CancellationToken cancellationToken)
     {
         if (commandId == Guid.Empty) throw new ArgumentException("The command identity must not be empty.", nameof(commandId));
+        EnsureAdmitted(proof);
         ArgumentException.ThrowIfNullOrWhiteSpace(runId);
         var now = timeProvider.GetUtcNow();
-        return assignments.OpenTurnAsync(proof, Digest(proof.OwnershipToken), new RuntimeAssignmentTurn
+        return RetryAssignmentMutationAsync(() => assignments.OpenTurnAsync(proof, Digest(proof.OwnershipToken), new RuntimeAssignmentTurn
         {
             CommandId = commandId,
             Id = Guid.NewGuid(),
@@ -231,15 +309,16 @@ public sealed class RuntimeWorkerAssignmentService(
             StepExecutionId = stepExecutionId,
             ParticipantId = participantId,
             OpenedAt = now
-        }, now, cancellationToken);
+        }, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
     }
 
     public Task RegisterChildFlowAsync(RuntimeAssignmentOwnershipProof proof, string childFlowRunId,
         CancellationToken cancellationToken)
     {
+        EnsureAdmitted(proof);
         ArgumentException.ThrowIfNullOrWhiteSpace(childFlowRunId);
-        return assignments.RegisterChildFlowAsync(proof, Digest(proof.OwnershipToken), childFlowRunId,
-            timeProvider.GetUtcNow(), cancellationToken);
+        return RetryAssignmentMutationAsync(() => assignments.RegisterChildFlowAsync(proof, Digest(proof.OwnershipToken), childFlowRunId,
+            timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
     }
 
     public async Task<RuntimeAssignmentEventAppendResult> AppendEventsAsync(
@@ -247,13 +326,14 @@ public sealed class RuntimeWorkerAssignmentService(
         IReadOnlyList<RuntimeAssignmentExecutionEvent> events,
         CancellationToken cancellationToken)
     {
+        EnsureAdmitted(proof);
         if (events.Any(value => string.IsNullOrWhiteSpace(value.Kind) || value.Kind.Length > 128
             || value.Payload?.GetRawText().Length > MaximumEventPayloadLength))
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LimitExceeded,
                 "Event kinds are limited to 128 characters and individual payloads to 2 MiB.");
-        var result = await assignments.AppendEventsAsync(proof, Digest(proof.OwnershipToken), events,
-            timeProvider.GetUtcNow(), cancellationToken);
-        var assignment = (await assignments.GetAsync(proof.WorkspaceId, proof.AssignmentId, cancellationToken))!.Value;
+        var result = await RetryAssignmentMutationAsync(() => assignments.AppendEventsAsync(proof, Digest(proof.OwnershipToken), events,
+            timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
+        var assignment = (await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken))!.Value;
         await projection.ProjectEventsAsync(assignment, events, cancellationToken);
         return result;
     }
@@ -266,6 +346,7 @@ public sealed class RuntimeWorkerAssignmentService(
         System.Text.Json.JsonElement payload,
         CancellationToken cancellationToken)
     {
+        EnsureAdmitted(proof);
         ArgumentException.ThrowIfNullOrWhiteSpace(checkpointId);
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(compatibilityKey);
@@ -273,8 +354,8 @@ public sealed class RuntimeWorkerAssignmentService(
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LimitExceeded,
                 "A checkpoint payload cannot exceed 1 MiB.");
         var now = timeProvider.GetUtcNow();
-        return assignments.StoreCheckpointAsync(proof, Digest(proof.OwnershipToken),
-            new RuntimeAssignmentCheckpoint(checkpointId, schemaVersion, compatibilityKey, payload.Clone(), now), now, cancellationToken);
+        return RetryAssignmentMutationAsync(() => assignments.StoreCheckpointAsync(proof, Digest(proof.OwnershipToken),
+            new RuntimeAssignmentCheckpoint(checkpointId, schemaVersion, compatibilityKey, payload.Clone(), now), timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
     }
 
     public Task<RuntimeAssignmentCheckpoint?> GetCheckpointAsync(
@@ -282,9 +363,30 @@ public sealed class RuntimeWorkerAssignmentService(
         string checkpointId,
         CancellationToken cancellationToken)
     {
+        EnsureAdmitted(proof);
         ArgumentException.ThrowIfNullOrWhiteSpace(checkpointId);
         return assignments.GetCheckpointAsync(proof, Digest(proof.OwnershipToken), checkpointId,
             timeProvider.GetUtcNow(), cancellationToken);
+    }
+
+    public async Task<bool> IsToolSuspensionReplayAsync(RuntimeAssignmentOwnershipProof proof, string checkpointId,
+        byte[] receipt, CancellationToken cancellationToken)
+    {
+        EnsureAdmitted(proof);
+        var stored = await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
+        return stored?.Value.DeferredBatch is { SuspensionProof: { } accepted } batch
+            && string.Equals(batch.CheckpointId, checkpointId, StringComparison.Ordinal)
+            && CryptographicOperations.FixedTimeEquals(Convert.FromHexString(accepted), receipt);
+    }
+
+    public async Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentCheckpoint checkpoint,
+        RuntimeDeferredToolBatch batch, CancellationToken cancellationToken)
+    {
+        EnsureAdmitted(proof);
+        await RetryAssignmentMutationAsync(() => assignments.SuspendForToolAsync(proof, Digest(proof.OwnershipToken),
+            checkpoint, batch, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
+        leaseGuards.Revoke(proof);
+        availability.Pulse();
     }
 
     public async Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
@@ -298,12 +400,24 @@ public sealed class RuntimeWorkerAssignmentService(
         return result;
     }
 
+    public async Task<StoredRuntimeWorkerAssignment> RequestCancellationExactAsync(
+        ResourceScopeRef scopeRef,
+        RuntimeAssignmentId assignmentId,
+        CancellationToken cancellationToken)
+    {
+        var result = await assignments.RequestCancellationExactAsync(
+            scopeRef, assignmentId, timeProvider.GetUtcNow(), cancellationToken);
+        leaseGuards.Revoke(result.Value.WorkspaceId, assignmentId);
+        return result;
+    }
+
     public async Task<RuntimeAssignmentTerminalResult> CompleteAsync(
         RuntimeAssignmentOwnershipProof proof,
         RuntimeAssignmentTerminalCommand command,
         CancellationToken cancellationToken)
     {
-        var result = await assignments.CompleteAsync(proof, Digest(proof.OwnershipToken), command, timeProvider.GetUtcNow(), cancellationToken);
+        EnsureAdmitted(proof);
+        var result = await RetryAssignmentMutationAsync(() => assignments.CompleteAsync(proof, Digest(proof.OwnershipToken), command, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
         leaseGuards.Revoke(proof.WorkspaceId, proof.AssignmentId);
         await projection.ProjectTerminalAsync(result, cancellationToken);
         return result;
@@ -336,12 +450,29 @@ public sealed class RuntimeWorkerAssignmentService(
         CancellationToken cancellationToken) =>
         assignments.GetByTargetAsync(workspaceId, targetKind, targetRunId, cancellationToken);
 
+    public Task<StoredRuntimeWorkerAssignment?> GetByTargetExactAsync(
+        ResourceScopeRef scopeRef,
+        RuntimeAssignmentTargetKind targetKind,
+        string targetRunId,
+        CancellationToken cancellationToken) =>
+        assignments.GetByTargetExactAsync(scopeRef, targetKind, targetRunId, cancellationToken);
+
     public async Task<StoredRuntimeWorkerAssignment> RequeueAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,
         CancellationToken cancellationToken)
     {
         var stored = await assignments.RequeueAsync(workspaceId, assignmentId, timeProvider.GetUtcNow(), cancellationToken);
+        availability.Pulse();
+        return stored;
+    }
+
+    public async Task<StoredRuntimeWorkerAssignment> RequeueExactAsync(
+        ResourceScopeRef scopeRef,
+        RuntimeAssignmentId assignmentId,
+        CancellationToken cancellationToken)
+    {
+        var stored = await assignments.RequeueExactAsync(scopeRef, assignmentId, timeProvider.GetUtcNow(), cancellationToken);
         availability.Pulse();
         return stored;
     }
@@ -355,6 +486,20 @@ public sealed class RuntimeWorkerAssignmentService(
         return stored;
     }
 
+    public async Task<StoredRuntimeWorkerAssignment> RequeueInterruptedFlowExactAsync(ResourceScopeRef scopeRef,
+        RuntimeAssignmentId assignmentId, CancellationToken cancellationToken)
+    {
+        var stored = await assignments.RequeueInterruptedFlowExactAsync(scopeRef, assignmentId, timeProvider.GetUtcNow(), cancellationToken);
+        availability.Pulse();
+        return stored;
+    }
+
+    private void EnsureAdmitted(RuntimeAssignmentOwnershipProof proof)
+    {
+        if (admission?.ClaimableAssignmentIds is { } allowed && !allowed.Contains(proof.AssignmentId))
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.ExecutionSuspended, "Assignment execution is suspended by the host.");
+    }
+
     private static string CreateOwnershipToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
         .TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -362,5 +507,21 @@ public sealed class RuntimeWorkerAssignmentService(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         return SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token));
+    }
+
+    private static void ValidateExecutionCoordinates(ResourceScopeRef scopeRef, Guid tenantId, WorkspaceId workspaceId)
+    {
+        var valid = scopeRef.Kind switch
+        {
+            ResourceScopeKind.Instance => tenantId == Guid.Empty && workspaceId.Value == Guid.Empty,
+            ResourceScopeKind.Tenant => scopeRef.TargetId == tenantId && workspaceId.Value == Guid.Empty,
+            // TenantId was not persisted by the original Workspace-only assignment contract. Keep
+            // those records readable while exact-scope producers always supply the tenant coordinate.
+            ResourceScopeKind.Workspace => scopeRef.TargetId == workspaceId.Value,
+            _ => false
+        };
+        if (!valid)
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.InvalidCoordinate,
+                "The assignment coordinates do not match the exact execution scope.");
     }
 }

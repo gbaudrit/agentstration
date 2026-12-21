@@ -34,12 +34,8 @@ using Microsoft.Extensions.Options;
 
 namespace Agentstration.Management.Tests;
 
-[TestClass]
-public sealed class DeclarativeBootstrapTests
+public sealed partial class DeclarativeBootstrapTests
 {
-    private const string InitialPassword = "Initial123!Password";
-    private const string ChangedPassword = "Changed123!Password";
-
     [TestMethod]
     public async Task DisabledUnconfiguredOrEmptyBootstrapHasNoEffect()
     {
@@ -416,6 +412,7 @@ public sealed class DeclarativeBootstrapTests
             Definition = application.Definition with
             {
                 Status = BootstrapApplicationStatus.Running,
+                ExecutionOwner = null,
                 CompletedAt = null,
                 Error = null,
                 Resources = []
@@ -438,6 +435,7 @@ public sealed class DeclarativeBootstrapTests
         using var health = await client.GetAsync("/health");
         health.EnsureSuccessStatusCode();
         await File.WriteAllTextAsync(Path.Combine(directory.Path, "99-interrupt.yaml"), Resource("Interrupting", "stop"));
+        await File.WriteAllTextAsync(Path.Combine(directory.Path, "profile.yaml"), Profile(Path.GetFileName(directory.Path), "instance", "1.1.0"));
 
         await using var scope = factory.Services.CreateAsyncScope();
         var account = await scope.ServiceProvider.GetRequiredService<UserManager<LocalIdentityUser>>()
@@ -565,14 +563,16 @@ public sealed class DeclarativeBootstrapTests
     {
         using var directory = new TemporaryDirectory();
         var initial = Directory.CreateDirectory(Path.Combine(directory.Path, "initial"));
+        var infrastructure = Directory.CreateDirectory(Path.Combine(directory.Path, "instance-resources"));
         var resources = Directory.CreateDirectory(Path.Combine(directory.Path, "workspace-resources"));
         await File.WriteAllTextAsync(Path.Combine(initial.FullName, "00-platform-admin.yaml"), PlatformAdministrator());
         await File.WriteAllTextAsync(Path.Combine(initial.FullName, "10-tenant.yaml"), Tenant("dev", "Development"));
         await File.WriteAllTextAsync(Path.Combine(initial.FullName, "20-workspace.yaml"), Workspace("default", "Default workspace", "dev"));
         await File.WriteAllTextAsync(Path.Combine(initial.FullName, "30-default-context.yaml"), DefaultContext("bootstrap-admin", "dev", "default"));
+        await File.WriteAllTextAsync(Path.Combine(infrastructure.FullName, "profile.yaml"), Profile("instance-resources", "instance"));
+        await File.WriteAllTextAsync(Path.Combine(infrastructure.FullName, "10-model-provider.yaml"), ModelProvider());
+        await File.WriteAllTextAsync(Path.Combine(infrastructure.FullName, "20-runtime-profile.yaml"), RuntimeProfile());
         await File.WriteAllTextAsync(Path.Combine(resources.FullName, "profile.yaml"), ProfileWithBinding("workspace-resources", includeDefault: true, defaultTargetName: "bootstrap-model"));
-        await File.WriteAllTextAsync(Path.Combine(resources.FullName, "10-model-provider.yaml"), ModelProvider());
-        await File.WriteAllTextAsync(Path.Combine(resources.FullName, "20-runtime-profile.yaml"), RuntimeProfile());
         await File.WriteAllTextAsync(Path.Combine(resources.FullName, "30-model-profile.yaml"), ModelProfile());
         await File.WriteAllTextAsync(Path.Combine(resources.FullName, "40-agent.yaml"), Agent());
         await File.WriteAllTextAsync(Path.Combine(resources.FullName, "50-flow.yaml"), Flow());
@@ -594,15 +594,38 @@ public sealed class DeclarativeBootstrapTests
         Assert.IsNotNull(tenant);
         var workspace = await identities.FindWorkspaceByNameAsync(tenant.Id, "default", default);
         Assert.IsNotNull(workspace);
-        using (scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>()
-            .Push(new RequestContext(principal.Id, tenant.Id, workspace.Id)))
+        var scopeFactory = scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>();
+        using (scopeFactory.PushSystem())
         {
             _ = await scope.ServiceProvider.GetRequiredService<ExtensionSourceDiscoveryService>().DiscoverAsync(default);
+        }
+        var management = scope.ServiceProvider.GetRequiredService<BootstrapProfileManagementService>();
+        var infrastructureSelection = new BootstrapProfileSelection(["instance-resources"]);
+        var infrastructurePreview = await management.PreviewAsync(infrastructureSelection, principal.Id, default);
+        Assert.IsTrue(infrastructurePreview.CanApply,
+            string.Join(Environment.NewLine, infrastructurePreview.Resources.Select(resource => $"{resource.Kind}/{resource.Name}: {resource.Message}")));
+        _ = await management.ApplyAsync(infrastructureSelection, infrastructurePreview.Digest, principal.Id, default);
+
+        using (scopeFactory.PushSystem())
+        {
+            var policies = scope.ServiceProvider.GetRequiredService<IResourceAccessPolicyService>();
+            var provider = await scope.ServiceProvider.GetRequiredService<ModelProviderManagementService>()
+                .GetExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "bootstrap-provider", default);
+            var runtime = await scope.ServiceProvider.GetRequiredService<RuntimeProfileManagementService>()
+                .GetExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default, "bootstrap-runtime", default);
+            Assert.IsNotNull(provider);
+            Assert.IsNotNull(runtime);
+            foreach (var resource in new Resource[] { provider.Value, runtime.Value })
+            {
+                _ = await policies.PutAsync(new ResourceAccessPolicy(
+                    new(resource.Uid, ResourceScopeRef.Instance, resource.Namespace, resource.Kind, resource.Generation),
+                    [new(ResourceScopeRef.Workspace(workspace.Id), [ResourceAccessAction.Discover, ResourceAccessAction.Use])]),
+                    null, default);
+            }
         }
         var selection = new BootstrapProfileSelection(
             ["workspace-resources"],
             new(tenant.Id, workspace.Id));
-        var management = scope.ServiceProvider.GetRequiredService<BootstrapProfileManagementService>();
 
         var bindingTargets = await management.GetBindingTargetsAsync(
             selection.Target,
@@ -618,12 +641,12 @@ public sealed class DeclarativeBootstrapTests
         Assert.IsTrue(
             preview.CanApply,
             string.Join(Environment.NewLine, preview.Resources.Select(resource => $"{resource.Kind}/{resource.Name}: {resource.Message}")));
-        Assert.HasCount(6, preview.Resources);
+        Assert.HasCount(4, preview.Resources);
         Assert.IsTrue(preview.Resources.All(resource => resource.Disposition == BootstrapResourceDisposition.Create));
         var application = await management.ApplyAsync(selection, preview.Digest, principal.Id, default);
         Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Definition.Status);
         Assert.AreEqual("bootstrap-model", application.Definition.Bindings.Single().Target.Name);
-        Assert.HasCount(6, application.Definition.Resources);
+        Assert.HasCount(4, application.Definition.Resources);
         Assert.IsTrue(application.Definition.Resources.All(resource => resource.Disposition == BootstrapResourceDisposition.Create));
         var persistedBindingTargets = await management.GetBindingTargetsAsync(
             selection.Target,
@@ -649,10 +672,13 @@ public sealed class DeclarativeBootstrapTests
             var entry = await scope.ServiceProvider.GetRequiredService<IWorkplaceRepository>()
                 .GetEntryAsync(new(workspace.Id), new("bootstrap-entry"), default);
             var resourceStore = scope.ServiceProvider.GetRequiredService<IResourceStore>();
-            var internalProvider = await resourceStore.GetAsync<ToolProviderResource>(
-                new(ToolResourceKinds.ToolProvider, AgentstrationToolProvider.Name), default);
-            var planningTool = await resourceStore.GetAsync<ToolResource>(
-                new(ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(AgentstrationInternalTools.ResourcePlanCreate)), default);
+            var workspaceScope = ResourceScopeRef.Workspace(workspace.Id);
+            var internalProvider = await resourceStore.GetExactAsync<ToolProviderResource>(
+                ScopedResourceAddress.Create(workspaceScope, ResourceNamespace.Default,
+                    ToolResourceKinds.ToolProvider, AgentstrationToolProvider.Name), default);
+            var planningTool = await resourceStore.GetExactAsync<ToolResource>(
+                ScopedResourceAddress.Create(workspaceScope, ResourceNamespace.Default, ToolResourceKinds.Tool,
+                    AgentstrationToolProvider.ToolResourceName(AgentstrationInternalTools.ResourcePlanCreate)), default);
 
             Assert.IsNotNull(provider);
             Assert.IsNotNull(runtime);
@@ -690,7 +716,7 @@ public sealed class DeclarativeBootstrapTests
     }
 
     [TestMethod]
-    public async Task ParameterAndBoundModelProviderArePlannedAppliedAndReappliedTogether()
+    public async Task WorkspaceBoundModelProviderIsRejectedAcrossScopeHierarchy()
     {
         using var directory = new TemporaryDirectory();
         var initial = Directory.CreateDirectory(Path.Combine(directory.Path, "initial-parameter-binding"));
@@ -760,8 +786,7 @@ public sealed class DeclarativeBootstrapTests
         Assert.IsNotNull(tenant);
         var workspace = await identities.FindWorkspaceByNameAsync(tenant.Id, "default", default);
         Assert.IsNotNull(workspace);
-        using (scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>()
-            .Push(new RequestContext(principal.Id, tenant.Id, workspace.Id)))
+        using (scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
         {
             _ = await scope.ServiceProvider.GetRequiredService<ExtensionSourceDiscoveryService>().DiscoverAsync(default);
         }
@@ -781,26 +806,10 @@ public sealed class DeclarativeBootstrapTests
         Assert.IsTrue(planned.Planned);
         Assert.AreEqual(parameterScope, planned.ScopeRef);
         var preview = await management.PreviewAsync(selection, principal.Id, default);
-        Assert.IsTrue(preview.CanApply,
-            string.Join(Environment.NewLine, preview.Resources.Select(resource => resource.Message)));
-        Assert.IsTrue(preview.Resources.All(resource => resource.Disposition == BootstrapResourceDisposition.Create));
-
-        var application = await management.ApplyAsync(selection, preview.Digest, principal.Id, default);
-        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Definition.Status);
-        using (scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>()
-            .Push(new RequestContext(principal.Id, tenant.Id, workspace.Id)))
-        {
-            var parameter = await scope.ServiceProvider.GetRequiredService<ParameterManagementService>()
-                .GetExactAsync(parameterScope, "provider-endpoint", default);
-            var provider = await scope.ServiceProvider.GetRequiredService<ModelProviderManagementService>()
-                .GetExactAsync(parameterScope, ResourceNamespace.Default, "bound-provider", default);
-            Assert.IsNotNull(parameter);
-            Assert.IsNotNull(provider);
-            Assert.AreEqual(parameterScope, provider.Value.Definition.ValueBindings.Single().Parameter?.ScopeRef);
-        }
-
-        var secondPreview = await management.PreviewAsync(selection, principal.Id, default);
-        Assert.IsTrue(secondPreview.Resources.All(resource => resource.Disposition == BootstrapResourceDisposition.Skip));
+        Assert.IsFalse(preview.CanApply);
+        var providerPlan = preview.Resources.Single(resource => resource.Kind == ModelResourceKinds.ModelProvider);
+        Assert.AreEqual(BootstrapResourceDisposition.Invalid, providerPlan.Disposition);
+        StringAssert.Contains(providerPlan.Message, "Resource scope 'Instance' does not match profile scope 'Workspace'.");
     }
 
     [TestMethod]
@@ -818,6 +827,7 @@ public sealed class DeclarativeBootstrapTests
         var created = await users.CreateAsync(account, ChangedPassword);
         Assert.IsTrue(created.Succeeded, string.Join("; ", created.Errors.Select(error => error.Description)));
         await File.WriteAllTextAsync(Path.Combine(directory.Path, "00-platform-admin.yaml"), PlatformAdministrator());
+        await File.WriteAllTextAsync(Path.Combine(directory.Path, "profile.yaml"), Profile(Path.GetFileName(directory.Path), "instance", "1.1.0"));
         factory.Services.GetRequiredService<IConfiguration>()["Agentstration:Bootstrap:Secrets:AdminPassword"] = null;
 
         var result = await scope.ServiceProvider.GetRequiredService<DeclarativeBootstrapService>().ApplyAsync(default);
@@ -871,7 +881,7 @@ public sealed class DeclarativeBootstrapTests
     }
 
     [TestMethod]
-    public async Task WorkspaceCreatedByBootstrapReceivesDiscoveredExtensions()
+    public async Task WorkspaceCreatedByBootstrapDoesNotImplicitlyDiscoverExtensions()
     {
         using var directory = new TemporaryDirectory();
         await File.WriteAllTextAsync(Path.Combine(directory.Path, "profile.yaml"), Profile(Path.GetFileName(directory.Path), "instance"));
@@ -887,16 +897,31 @@ public sealed class DeclarativeBootstrapTests
         health.EnsureSuccessStatusCode();
 
         var identities = factory.Services.GetRequiredService<IIdentityStore>();
-        var tenant = (await identities.ListTenantsAsync(default)).Single();
-        var workspace = (await identities.ListWorkspacesAsync(tenant.Id, default)).Single();
+        var tenant = (await identities.ListTenantsAsync(default)).Single(value =>
+            !OperationalTopologyIdentities.IsSystemTenant(value));
+        var workspace = (await identities.ListWorkspacesAsync(tenant.Id, default)).Single(value =>
+            !OperationalTopologyIdentities.IsOperationalWorkspace(value));
         var localIdentity = (await identities.ListLocalIdentitiesAsync(default)).Single();
         var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
-        using var workspaceScope = scopes.Push(new RequestContext(localIdentity.PrincipalId, tenant.Id, workspace.Id));
-        var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
-            .GetAsync(ResourceNamespace.Default, "startup-order", default);
+        var registrations = factory.Services.GetRequiredService<ExtensionRegistrationManagementService>();
+        StoredResource<ExtensionRegistrationResource>? registration;
+        using (scopes.Push(new RequestContext(localIdentity.PrincipalId, tenant.Id, workspace.Id)))
+            registration = await registrations.GetAsync(ResourceNamespace.Default, "startup-order", default);
 
-        Assert.IsNotNull(registration);
-        Assert.AreEqual(ResourceScopeRef.Instance, registration.Value.ScopeRef);
+        Assert.IsNull(registration);
+        await using var historyScope = factory.Services.CreateAsyncScope();
+        var historyService = historyScope.ServiceProvider.GetRequiredService<IBootstrapVersionHistory>();
+        var appliedProfile = (await historyService.ListProfilesAsync(default)).Single();
+        var application = (await historyService.ListHistoryAsync(ResourceScopeRef.Instance, appliedProfile.Id, "1.0.0", default)).Single();
+        Assert.AreEqual(BootstrapApplicationSource.Startup, application.Source);
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Status);
+        Assert.HasCount(4, application.Resources);
+        Assert.IsTrue(application.Resources.All(resource => resource.Version == "1.0.0"));
+        using var instanceScope = scopes.PushInstance(new RequestContext(localIdentity.PrincipalId, tenant.Id, workspace.Id));
+        var exact = await registrations.GetExactAsync(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            "startup-order", default);
+        Assert.IsNotNull(exact);
+        Assert.AreEqual(ResourceScopeRef.Instance, exact.Value.ScopeRef);
     }
 
     [TestMethod]
@@ -929,480 +954,4 @@ public sealed class DeclarativeBootstrapTests
         Assert.IsTrue(defaultPolicy.RequireNonAlphanumeric);
     }
 
-    private static DeclarativeBootstrapService Service(
-        string contentRoot,
-        IBootstrapResourceHandler handler,
-        string? path = null,
-        bool enabled = true)
-    {
-        if (path is null)
-            return ServiceForConfiguration(contentRoot, handler, null);
-
-        var root = Directory.GetParent(path)?.FullName
-            ?? throw new InvalidOperationException($"Bootstrap test path '{path}' has no parent directory.");
-        var profile = Path.GetFileName(path);
-        return ServiceForProfiles(root, handler, [profile], enabled);
-    }
-
-    private static DeclarativeBootstrapService ServiceForProfiles(
-        string root,
-        IBootstrapResourceHandler handler,
-        IReadOnlyList<string> profiles,
-        bool enabled = true)
-    {
-        foreach (var profile in profiles)
-            EnsureInstanceProfileDescriptor(Path.Combine(root, profile));
-        var values = new Dictionary<string, string?>
-        {
-            ["Agentstration:Bootstrap:Path"] = root,
-            ["Agentstration:Bootstrap:InitialBootstrapEnabled"] = enabled.ToString()
-        };
-        for (var index = 0; index < profiles.Count; index++)
-            values[$"Agentstration:Bootstrap:InitialProfiles:{index}"] = profiles[index];
-
-        return ServiceForConfiguration(root, handler, values);
-    }
-
-    private static DeclarativeBootstrapService ServiceForConfiguration(
-        string contentRoot,
-        IBootstrapResourceHandler handler,
-        IEnumerable<KeyValuePair<string, string?>>? values)
-    {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        var environment = new TestHostEnvironment(contentRoot);
-        var catalog = new BootstrapProfileCatalog(configuration, environment);
-        return new(configuration, catalog, [handler], NullLogger<DeclarativeBootstrapService>.Instance);
-    }
-
-    private static WebApplicationFactory<Program> Factory(
-        string path,
-        string? password,
-        Action<IServiceCollection>? configureServices = null,
-        bool configureOllamaExtension = false)
-    {
-        EnsureInstanceProfileDescriptor(path);
-        return new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Testing");
-            builder.UseSetting("Agentstration:Authentication:Mode", "Local");
-            builder.UseSetting("Agentstration:Bootstrap:Path", Directory.GetParent(path)!.FullName);
-            builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "true");
-            builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:0", Path.GetFileName(path));
-            if (configureOllamaExtension)
-                builder.UseSetting("Agentstration:Extensions:Agentstration.Extensions.Ollama:Endpoint", "http://127.0.0.1:1");
-            if (password is not null) builder.UseSetting("Agentstration:Bootstrap:Secrets:AdminPassword", password);
-            if (configureServices is not null) builder.ConfigureServices(configureServices);
-        });
-    }
-
-    private static WebApplicationFactory<Program> FactoryWithExtensionPresenceHandler(string path, bool discoverOnStartup)
-    {
-        EnsureInstanceProfileDescriptor(path);
-        return new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Testing");
-            builder.UseSetting("Agentstration:Authentication:Mode", "Development");
-            builder.UseSetting("Agentstration:Bootstrap:Path", Directory.GetParent(path)!.FullName);
-            builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "true");
-            builder.UseSetting("Agentstration:Bootstrap:InitialProfiles:0", Path.GetFileName(path));
-            builder.UseSetting("Agentstration:Extensions:DiscoverOnStartup", discoverOnStartup.ToString());
-            builder.UseSetting("Agentstration:Extensions:Startup.Order:Endpoint", "http://localhost:5399/");
-            builder.ConfigureServices(services =>
-            {
-                services.AddSingleton<ExtensionPresenceBootstrapHandler>();
-                services.AddSingleton<IBootstrapResourceHandler>(provider =>
-                    provider.GetRequiredService<ExtensionPresenceBootstrapHandler>());
-            });
-        });
-    }
-
-    private static void EnsureInstanceProfileDescriptor(string profilePath)
-    {
-        if (!Directory.Exists(profilePath)) return;
-        var descriptor = Path.Combine(profilePath, "profile.yaml");
-        if (!File.Exists(descriptor)) File.WriteAllText(descriptor, Profile(Path.GetFileName(profilePath), "instance"));
-    }
-
-    private static string PlatformAdministrator() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: PlatformAdministrator
-        metadata:
-          name: bootstrap-admin
-        definition:
-          displayName: Bootstrap administrator
-          email: bootstrap@example.test
-          passwordFrom:
-            configuration: Agentstration:Bootstrap:Secrets:AdminPassword
-        """;
-
-    private static string Tenant(string name, string displayName) => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: Tenant
-        metadata:
-          name: {{name}}
-        definition:
-          displayName: {{displayName}}
-        """;
-
-    private static string Workspace(string name, string displayName, string tenantName) => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: Workspace
-        metadata:
-          name: {{name}}
-        definition:
-          displayName: {{displayName}}
-          tenantRef:
-            name: {{tenantName}}
-        """;
-
-    private static string DefaultContext(string localAccount, string tenantName, string workspaceName) => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: PrincipalDefaultContext
-        metadata:
-          name: {{localAccount}}
-        definition:
-          principalRef:
-            localAccount: {{localAccount}}
-          tenantRef:
-            name: {{tenantName}}
-          workspaceRef:
-            name: {{workspaceName}}
-        """;
-
-    private static string Resource(string kind, string name) => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: {{kind}}
-        metadata:
-          name: {{name}}
-        definition: {}
-        """;
-
-    private static string Profile(string name, string targetScope) => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: BootstrapProfile
-        metadata:
-          name: {{name}}
-        definition:
-          displayName: {{name}}
-          targetScope: {{targetScope}}
-        """;
-
-    private static string ProfileWithBinding(string name, bool includeDefault = false, string defaultTargetName = "reasoning-default") => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: BootstrapProfile
-        metadata:
-          name: {{name}}
-        definition:
-          displayName: {{name}}
-          targetScope: workspace
-          bindings:
-            - name: agent-model
-              targetKind: modelProfile
-              displayName: Agent model
-              required: true
-        {{(includeDefault ? $"      defaultTarget:\n        name: {defaultTargetName}\n        namespace: default" : string.Empty)}}
-        """;
-
-    private static string ModelProvider() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: ModelProvider
-        metadata:
-          name: bootstrap-provider
-        definition:
-          displayName: Bootstrap provider
-          extension:
-            name: ollama-extension
-          contributionId: ollama
-        """;
-
-    private static string RuntimeProfile() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: RuntimeProfile
-        metadata:
-          name: bootstrap-runtime
-        definition:
-          displayName: Bootstrap runtime
-          runtimeType: microsoft-agent-framework
-          execution:
-            sessionMode: transient
-            toolInvocation: automatic
-            streaming: automatic
-        """;
-
-    private static string ModelProfile() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: ModelProfile
-        metadata:
-          name: bootstrap-model
-        definition:
-          displayName: Bootstrap model
-          provider:
-            name: bootstrap-provider
-          model:
-            name: qwen3:1.7b
-          generation:
-            temperature: 0.2
-        """;
-
-    private static string Agent() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: Agent
-        metadata:
-          name: bootstrap-agent
-        definition:
-          displayName: Bootstrap agent
-          instructions: Answer concisely.
-          modelProfile:
-            binding: agent-model
-          runtimeProfile:
-            name: bootstrap-runtime
-          tools: []
-        """;
-
-    private static string Flow() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: Flow
-        metadata:
-          name: bootstrap-flow
-        definition:
-          displayName: Bootstrap flow
-          version: 1.0.0
-          enabled: true
-          spec:
-            flowKind: direct
-            target:
-              kind: agent
-              id: bootstrap-agent
-          publish: true
-          activate: true
-        """;
-
-    private static string Entry() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: Entry
-        metadata:
-          name: bootstrap-entry
-        definition:
-          displayName: Bootstrap entry
-          presentation:
-            kind: prompt
-            placeholder: Ask something
-            allowAttachments: false
-            allowVoiceInput: false
-            fields:
-              - name: request
-                type: prompt
-                label: Request
-                required: true
-                order: 0
-                role: primaryInput
-          binding:
-            kind: flow
-            resourceId: bootstrap-flow
-          behavior:
-            taskCreationMode: automatic
-            allowConversation: true
-            streamResponse: true
-          publish: true
-        """;
-
-    private static string InactiveFlow() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: Flow
-        metadata:
-          name: inactive-flow
-        definition:
-          displayName: Inactive flow
-          version: 1.0.0
-          enabled: true
-          spec:
-            flowKind: direct
-            target:
-              kind: agent
-              id: bootstrap-agent
-          publish: false
-          activate: false
-        """;
-
-    private static string InactiveFlowEntry() => $$"""
-        apiVersion: {{ResourceApiVersions.CoreV1}}
-        kind: Entry
-        metadata:
-          name: inactive-flow-entry
-        definition:
-          displayName: Inactive flow entry
-          presentation:
-            kind: prompt
-            placeholder: Ask something
-            allowAttachments: false
-            allowVoiceInput: false
-            fields:
-              - name: request
-                type: prompt
-                label: Request
-                required: true
-                order: 0
-                role: primaryInput
-          binding:
-            kind: flow
-            resourceId: inactive-flow
-          behavior:
-            taskCreationMode: automatic
-          publish: true
-        """;
-
-    private sealed class RecordingHandler(BootstrapProfileScope scope = BootstrapProfileScope.Instance) : IBootstrapResourceHandler
-    {
-        public string Kind => "Recording";
-        public BootstrapProfileScope Scope { get; } = scope;
-        public List<string> Names { get; } = [];
-
-        public Task<BootstrapResourcePlanResult> PlanAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            BootstrapPlanningContext planning,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create));
-
-        public Task<BootstrapResourceApplyResult> ApplyAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            CancellationToken cancellationToken)
-        {
-            Names.Add(resource.Metadata.Name);
-            return Task.FromResult(BootstrapResourceApplyResult.Created);
-        }
-    }
-
-    private sealed class InterruptingHandler : IBootstrapResourceHandler
-    {
-        public string Kind => "Interrupting";
-        public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
-
-        public Task<BootstrapResourcePlanResult> PlanAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            BootstrapPlanningContext planning,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create));
-
-        public Task<BootstrapResourceApplyResult> ApplyAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            CancellationToken cancellationToken) =>
-            throw new OperationCanceledException(cancellationToken);
-    }
-
-    private sealed class BindingCaptureHandler : IBootstrapResourceHandler
-    {
-        public string Kind => "Recording";
-        public BootstrapProfileScope Scope => BootstrapProfileScope.Workspace;
-        public BootstrapResourceDocument Applied { get; private set; } = new();
-
-        public Task<BootstrapResourcePlanResult> PlanAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            BootstrapPlanningContext planning,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create));
-
-        public Task<BootstrapResourceApplyResult> ApplyAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            CancellationToken cancellationToken)
-        {
-            Applied = resource;
-            return Task.FromResult(BootstrapResourceApplyResult.Created);
-        }
-    }
-
-    private sealed class ExtensionPresenceBootstrapHandler(ExtensionRegistrationManagementService registrations) : IBootstrapResourceHandler
-    {
-        public string Kind => "ExtensionPresence";
-        public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
-        public bool Found { get; private set; }
-
-        public Task<BootstrapResourcePlanResult> PlanAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            BootstrapPlanningContext planning,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new BootstrapResourcePlanResult(BootstrapResourceDisposition.Create));
-
-        public async Task<BootstrapResourceApplyResult> ApplyAsync(
-            BootstrapResourceDocument resource,
-            BootstrapResourceOperationContext operation,
-            CancellationToken cancellationToken)
-        {
-            Found = await registrations.GetAsync(ResourceNamespace.Default, "startup-order", cancellationToken) is not null;
-            return BootstrapResourceApplyResult.Created;
-        }
-    }
-
-    private sealed class BootstrapValueInspector : IExtensionInspector
-    {
-        private static readonly IReadOnlyList<AepValueRequirement> Requirements =
-        [
-            new(AepContributionKinds.ModelProvider, "ollama", "endpoint", true, AepValueType.Text)
-        ];
-
-        public bool CanHandle(string providerType) => true;
-        public bool CanInspectEndpoint(Uri endpoint) => true;
-
-        public ValueTask<ExtensionInspection> InspectAsync(
-            ModelProviderConfiguration provider,
-            CancellationToken cancellationToken = default) =>
-            InspectAsync(provider.Name, provider.Endpoint, cancellationToken);
-
-        public ValueTask<ExtensionInspection> InspectAsync(
-            string registrationName,
-            Uri endpoint,
-            CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(new ExtensionInspection(
-                registrationName,
-                endpoint,
-                "available",
-                new ExtensionIdentity("ollama-extension", "Ollama extension", "1.0.0", null),
-                [new ExtensionContribution(AepContributionKinds.ModelProvider, "ollama")],
-                [],
-                ValueRequirements: Requirements));
-    }
-
-    private sealed class TestHostEnvironment(string contentRoot) : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = Environments.Development;
-        public string ApplicationName { get; set; } = "Agentstration.Management.Tests";
-        public string ContentRootPath { get; set; } = contentRoot;
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Agentstration.slnx")))
-            directory = directory.Parent;
-        return directory?.FullName ?? throw new InvalidOperationException("The Agentstration repository root could not be located.");
-    }
-
-    private sealed class TemporaryDirectory : IDisposable
-    {
-        public TemporaryDirectory()
-        {
-            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"agentstration-bootstrap-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(Path);
-        }
-
-        public string Path { get; }
-        public void Dispose() => Directory.Delete(Path, recursive: true);
-    }
-}
-
-internal sealed class BootstrapApiOnlyWebApplicationFactory : WebApplicationFactory<Program>
-{
-    protected override void ConfigureWebHost(IWebHostBuilder builder)
-    {
-        builder.UseEnvironment("Testing");
-        builder.UseSetting("Agentstration:Testing:ApiOnly", "true");
-        builder.UseSetting("Logging:LogLevel:Default", "Warning");
-    }
 }

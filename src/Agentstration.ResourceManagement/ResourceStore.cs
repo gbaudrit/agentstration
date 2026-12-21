@@ -1,3 +1,4 @@
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 
 namespace Agentstration.ResourceManagement;
@@ -15,13 +16,104 @@ public sealed record ResourceInventoryEntry(
     ResourceNamespace Namespace,
     string Kind,
     string Name,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    public bool IsManaged { get; init; }
+}
+
+public sealed record ResourceIdentitySnapshot(
+    Guid Uid,
+    ResourceScopeRef ScopeRef,
+    ResourceNamespace Namespace,
+    string Kind,
+    string Name,
+    long Generation,
+    string? Version,
+    string ETag)
+{
+    public ResourceAccessIdentity? AccessPolicySource { get; init; }
+}
+
+public interface IResourceIdentityContributor
+{
+    Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
+        ResourceScopeRef scopeRef,
+        CancellationToken cancellationToken);
+}
+
+public interface IResourceIdentityCatalog
+{
+    Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
+        ResourceScopeRef scopeRef,
+        CancellationToken cancellationToken);
+}
+
+public sealed class ResourceIdentityCatalog(
+    IResourceStore resources,
+    IEnumerable<IResourceIdentityContributor> contributors) : IResourceIdentityCatalog
+{
+    public async Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(
+        Guid uid,
+        CancellationToken cancellationToken)
+    {
+        var matches = new List<ResourceIdentitySnapshot>();
+        var managed = await resources.GetIdentityByUidAsync(uid, cancellationToken);
+        if (managed is not null) matches.Add(managed);
+        foreach (var contributor in contributors)
+        {
+            var candidate = await contributor.GetIdentityByUidAsync(uid, cancellationToken);
+            if (candidate is not null) matches.Add(candidate);
+        }
+        return matches.Count switch
+        {
+            0 => null,
+            1 => matches[0],
+            _ => throw new InvalidOperationException($"Resource UID '{uid:D}' is not unique across resource families.")
+        };
+    }
+
+    public async Task<IReadOnlyList<ResourceInventoryEntry>> ListExactInventoryAsync(
+        ResourceScopeRef scopeRef,
+        CancellationToken cancellationToken)
+    {
+        const int pageSize = 500;
+        var result = new List<ResourceInventoryEntry>();
+        while (true)
+        {
+            var page = await resources.ListExactInventoryAsync(scopeRef, result.Count, pageSize, cancellationToken);
+            result.AddRange(page);
+            if (page.Count < pageSize) break;
+        }
+        foreach (var contributor in contributors)
+            result.AddRange(await contributor.ListExactInventoryAsync(scopeRef, cancellationToken));
+        return result
+            .OrderBy(value => value.Namespace.Value, StringComparer.Ordinal)
+            .ThenBy(value => value.Kind, StringComparer.Ordinal)
+            .ThenBy(value => value.Name, StringComparer.Ordinal)
+            .ToArray();
+    }
+}
+
+public sealed record ResourceDiscoveryWindow<T>(IReadOnlyList<StoredResource<T>> Value, int? NextOffset) where T : Resource;
 
 public interface IResourceStore
 {
     Task InitializeAsync(CancellationToken cancellationToken);
+    async Task<ResourceDiscoveryWindow<T>> ListDiscoveryWindowAsync<T>(string kind, ResourceScopeRef? exactScope, int offset, int take, CancellationToken cancellationToken) where T : Resource
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        var values = exactScope is { } scope
+            ? await ListExactAsync<T>(scope, kind, offset, take, cancellationToken)
+            : await ListAsync<T>(kind, offset, take, cancellationToken);
+        return new(values, values.Count == take ? checked(offset + values.Count) : null);
+    }
+
     Task<StoredResource<T>?> GetAsync<T>(ResourceKey key, CancellationToken cancellationToken) where T : Resource;
     Task<StoredResource<T>?> GetByUidAsync<T>(Guid uid, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support UID lookup.");
+    Task<ResourceIdentitySnapshot?> GetIdentityByUidAsync(Guid uid, CancellationToken cancellationToken) => throw new NotSupportedException("This store does not support resource identity lookup.");
     Task<StoredResource<T>?> GetExactAsync<T>(ScopedResourceAddress address, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact-scope lookup.");
     Task<IReadOnlyList<StoredResource<T>>> ListExactAsync<T>(ResourceScopeRef scopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact-scope enumeration.");
     Task<IReadOnlyList<StoredResource<T>>> ListVisibleAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support descendant-visible enumeration.");
@@ -56,6 +148,13 @@ public interface IResourceStore
             if (page.Count < pageSize) return values;
         }
     }
+
+    Task<IReadOnlyDictionary<Guid, string>> FindLatestDataSourceProfileVersionsAsync(IReadOnlyCollection<Guid> profileUids, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This store does not provide Data Source Profile publication projections.");
+
+    // Latest immutable ToolSet publication for an already-visible, bounded set of identities.
+    Task<IReadOnlyDictionary<Guid, string>> FindLatestToolSetVersionsAsync(IReadOnlyCollection<Guid> toolSetUids, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This store does not provide ToolSet publication projections.");
 
     Task<StoredResource<T>> PutAsync<T>(T resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken) where T : Resource;
     Task<StoredResource<T>> PutExactAsync<T>(ResourceScopeRef scopeRef, T resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException("This store does not support exact-scope writes.");

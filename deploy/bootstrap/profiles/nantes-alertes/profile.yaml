@@ -1,0 +1,18 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: nantes-alertes
+definition:
+  displayName: Nantes - Alertes
+  description: Alertes Nantes Métropole, actualités RSS et Knowledge Source, sans transformation. Nécessite les extensions OpenAPI et PostgreSQL et un Worker.
+  targetScope: instance
+  bindings:
+    - name: documents-database
+      targetKind: connectedService
+      displayName: PostgreSQL document connection
+      description: Existing PostgreSQL connection used by the document Storage.
+      required: true
+      defaultTarget:
+        name: nantes-alertes-postgresql
+        scopeRef: /instance
+        namespace: default

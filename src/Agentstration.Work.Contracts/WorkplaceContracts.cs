@@ -23,6 +23,8 @@ public sealed record EntryResponse(Guid WorkspaceId, string Id, string Name, str
     public EntryExecutionResponse? Execution { get; init; }
 }
 public sealed record EntryExecutionResponse(bool CanInvoke, EntryExecutionAvailability Availability, string? ReasonCode);
+public sealed record EntrySavedSummaryResponse(EntryDraft Value, EntryResource? Published);
+
 public sealed record EntryDraftResponse(EntryDraft Value, EntryResource? Published, bool ManagedByPack = false);
 public sealed record EntryValidationResponse(bool IsValid, IReadOnlyList<EntryValidationIssueContract> Issues);
 public sealed record EntryValidationIssueContract(string Code, string Message);
@@ -30,6 +32,7 @@ public sealed record EntryDependencyResponse(string ResourceId, string ResourceT
 public sealed record ResourcePickerItem(string ResourceId, string Name, string? Description, string Version, string State, string ResourceType, IReadOnlyDictionary<string, string>? Details = null)
 {
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
+    public ResourceScopeRef? ScopeRef { get; init; }
 }
 public sealed record CreateInteractionRequest(IReadOnlyDictionary<string, JsonElement> Values, IReadOnlyList<WorkAttachmentRequest>? Attachments = null);
 public sealed record EntrySubmissionResponse(InteractionResponse Interaction, WorkplaceAction Action, WorkTaskResponse? Task);

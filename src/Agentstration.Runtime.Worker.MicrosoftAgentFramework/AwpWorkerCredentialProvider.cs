@@ -13,6 +13,7 @@ internal sealed record AwpClientCredential(Guid WorkerId, Guid CredentialId, str
 
 internal sealed class AwpWorkerCredentialProvider(
     IOptions<RuntimeWorkerOptions> options,
+    IHttpClientFactory httpClientFactory,
     ILogger<AwpWorkerCredentialProvider> logger)
 {
     public async Task<AwpClientCredential> LoadAsync(CancellationToken cancellationToken)
@@ -36,7 +37,8 @@ internal sealed class AwpWorkerCredentialProvider(
 
         if (logger.IsEnabled(LogLevel.Information))
             logger.LogInformation("Announcing AWP Worker {WorkerId} for pairing", configured.WorkerId);
-        using var enrollment = new HttpClient { BaseAddress = new Uri(configured.AuthorityUrl, UriKind.Absolute) };
+        using var enrollment = httpClientFactory.CreateClient("agentstration-awp-enrollment");
+        enrollment.BaseAddress = new Uri(configured.AuthorityUrl, UriKind.Absolute);
         using var announced = await enrollment.PostAsJsonAsync("/api/awp/enrollment/announce",
             new AnnounceAwpWorkerRequest(configured.WorkerId, configured.DisplayName, AwpWorkerAuthentication.ProtocolVersion),
             AwpProtocolJson.Options, cancellationToken);
@@ -110,6 +112,9 @@ internal sealed class AwpWorkerCredentialProvider(
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         if (response.IsSuccessStatusCode) return;
+        if (response.StatusCode is System.Net.HttpStatusCode.ServiceUnavailable or System.Net.HttpStatusCode.BadGateway
+            or System.Net.HttpStatusCode.GatewayTimeout or System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.TooManyRequests)
+            throw new HttpRequestException("AWP Worker enrollment is temporarily unavailable.", null, response.StatusCode);
         var detail = await response.Content.ReadAsStringAsync(cancellationToken);
         throw new InvalidOperationException($"AWP Worker enrollment failed with HTTP {(int)response.StatusCode}: {detail}");
     }

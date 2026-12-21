@@ -1,0 +1,15 @@
+@inherits FunctionContentEditorBase
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+<ContentPathEditor Function="Function" Value="Value" ReadOnly="ReadOnly" ValueChanged="ValueChanged" />
+<FormField Label="@Strings["ContentEditor.CompareValue"]" Required>
+    <JsonSchemaInputEditor Value="Comparison" ValueChanged="SetComparisonAsync" AllowAnyRoot Disabled="ReadOnly" ValueLabel="@Strings["ContentEditor.CompareValue"]" />
+</FormField>
+@code {
+    private JsonElement Comparison => Value.Parameters.TryGetProperty("equals", out var value) ? value : JsonSerializer.SerializeToElement<object?>(null);
+    private Task SetComparisonAsync(JsonElement value)
+    {
+        var fields = Value.Parameters.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone());
+        fields["equals"] = value.Clone();
+        return ParametersAsync(JsonSerializer.SerializeToElement(fields));
+    }
+}

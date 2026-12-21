@@ -1,6 +1,8 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { ExecutionInspectionTextByLocale } from '../locales/expected-text.js';
 import { fillAndCommit } from './controls.js';
+import { selectResourceSection } from './resource-sections.js';
 
 type FlowObservabilityMarker = keyof Pick<typeof TestIds.flowObservability,
   'flows' | 'flowDetails' | 'designer' | 'runs' | 'runDetails' | 'agentRunner' |
@@ -12,6 +14,7 @@ export class FlowObservabilityPage {
   public async open(consoleUrl: string, path: string, marker: FlowObservabilityMarker): Promise<void> {
     const response = await this.page.goto(`${consoleUrl}${path}`, { waitUntil: 'domcontentloaded' });
     if (!response?.ok()) throw new Error(`Flow observability route '${path}' returned HTTP ${response?.status() ?? 'no response'}.`);
+    await expect(this.page.getByTestId(TestIds.console.shell)).toHaveAttribute('data-preferences-ready', 'true');
     await this.page.getByTestId(TestIds.flowObservability[marker]).waitFor({ state: 'visible' });
   }
 
@@ -23,14 +26,23 @@ export class FlowObservabilityPage {
     });
     expect(created.status(), await created.text()).toBe(201);
     await this.open(consoleUrl, `/flows/${flowName}/designer`, 'designer');
+    await this.page.getByRole('button', { name: ExecutionInspectionTextByLocale['en-US'].runDraft, exact: true })
+      .or(this.page.getByRole('button', { name: ExecutionInspectionTextByLocale['fr-FR'].runDraft, exact: true })).click();
+    const draftDialog = this.page.getByTestId(TestIds.flowObservability.draftRunDialog);
+    await expect(draftDialog).toBeVisible();
+    await this.exerciseToolCaptureSwitches(draftDialog);
+    if (checkInvalidYaml) expect((await draftDialog.boundingBox())?.width ?? 0).toBeGreaterThan(800);
+    await this.page.keyboard.press('Escape');
+    await expect(draftDialog).toBeHidden();
 
     const shell = this.page.locator('.flow-editor-shell.definition');
+    const source = shell.locator('.source-editor');
+    const lines = source.locator('.view-lines');
     await expect(async () => {
       await this.page.getByRole('button', { name: 'Definition', exact: true }).click();
       await expect(shell).toBeVisible({ timeout: 2_000 });
+      await expect(lines).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
-    const source = shell.locator('.source-editor');
-    const lines = source.locator('.view-lines');
     await expect(lines).toContainText('entryStep');
     await expect(lines).not.toContainText('sourceText');
     await expect(source.locator('.error-panel')).toHaveCount(0);
@@ -64,23 +76,84 @@ export class FlowObservabilityPage {
     await expect(split.locator('.flow-node')).toHaveCount(3);
   }
 
+  public async inspectCausalOutputs(): Promise<void> {
+    await selectResourceSection(this.page, 'causality');
+    const tree = this.page.locator('.causality-tree');
+    await expect(tree.locator('.causality-node').first()).toBeVisible();
+    const card = tree.locator('.causality-node').first();
+    await expect(card.locator(':scope > .panel-header .status-badge')).toBeVisible();
+    const link = card.locator('.causality-meta a[href^="/flow-runs/"]').first();
+    await expect(link).toHaveAttribute('href', /scopeRef=/);
+    const toggle = tree.getByTestId(TestIds.flowObservability.causalOutputToggle).first();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(this.page.getByTestId(TestIds.flowObservability.output)).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await link.click();
+    await expect(this.page.getByTestId(TestIds.flowObservability.runDetails)).toBeVisible();
+    await selectResourceSection(this.page, 'overview');
+    await expect(this.page.getByTestId(TestIds.flowObservability.runTokenUsage)).toBeVisible();
+  }
+
   public async openManualRunDialog(consoleUrl: string, expectWide: boolean): Promise<void> {
     await this.open(consoleUrl, '/flows/universal-router', 'flowDetails');
-    const runOpen = this.page.getByTestId(TestIds.flowObservability.runOpen);
-    await expect(async () => {
-      await this.page.getByRole('button', { name: 'Runs', exact: true }).click();
-      await expect(runOpen).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
-    await runOpen.click();
+    const openRun = this.page.getByTestId(TestIds.flowObservability.runOpen);
+    await selectResourceSection(this.page, 'runs');
+    await expect(openRun).toBeVisible();
+    await openRun.click();
     const dialog = this.page.getByTestId(TestIds.flowObservability.runDialog);
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('select')).toHaveCount(1);
+    await this.exerciseToolCaptureSwitches(dialog);
     await expect(this.page.getByTestId(TestIds.common.schemaInputEditor)).toBeVisible();
     await expect(this.page.getByTestId(TestIds.common.schemaRawMode)).toBeVisible();
     await expect(this.page.getByTestId(TestIds.flowObservability.runSubmit)).toBeEnabled();
     const dialogWidth = (await dialog.boundingBox())?.width ?? 0;
     if (expectWide) expect(dialogWidth).toBeGreaterThan(800);
     else expect(dialogWidth).toBeLessThanOrEqual(390);
+  }
+
+  public async exerciseToolCaptureSwitches(dialog: Locator): Promise<void> {
+    for (const key of ['retainToolArguments', 'retainToolResponse', 'retainModelPrompt'] as const) {
+      const field = dialog.getByRole('switch', { name: ExecutionInspectionTextByLocale['en-US'][key], exact: true })
+        .or(dialog.getByRole('switch', { name: ExecutionInspectionTextByLocale['fr-FR'][key], exact: true }));
+      await expect(field).not.toBeChecked();
+      await field.click();
+      await expect(field).toBeChecked();
+      await field.click();
+      await expect(field).not.toBeChecked();
+    }
+  }
+
+  public async inspectTokenBreakdown(owner: 'flow' | 'agent'): Promise<void> {
+    const section = owner === 'flow' ? 'tokens' : 'execution/tokens';
+    await selectResourceSection(this.page, section);
+    const icon = this.page.locator(`.resource-navigation-rail a[data-resource-section="${section}"] use`);
+    await expect(icon).toHaveAttribute('href', /#tabler-hash$/);
+    const breakdown = this.page.getByRole('region', { name: ExecutionInspectionTextByLocale['en-US'].tokens, exact: true });
+    await expect(breakdown.getByRole('table')).toBeVisible();
+    await expect.poll(() => breakdown.getByRole('row').count()).toBeGreaterThan(3);
+    if (owner === 'flow') {
+      const step = breakdown.locator('.token-step-heading').first();
+      const graphLink = step.getByRole('link', { name: ExecutionInspectionTextByLocale['en-US'].openInGraph });
+      await expect(graphLink).toHaveAttribute('href', /[?&]step=[^&#]+.*#overview$/);
+      const linkWidth = (await graphLink.boundingBox())!.width;
+      const rowWidth = (await step.boundingBox())!.width;
+      expect(linkWidth).toBeLessThan(rowWidth);
+      const toggle = step.getByRole('button');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(graphLink).toBeVisible();
+    }
+    await selectResourceSection(this.page, 'overview');
+  }
+
+  public async inspectFlowTools(): Promise<void> {
+    await selectResourceSection(this.page, 'tools');
+    const tools = this.page.getByRole('region', { name: ExecutionInspectionTextByLocale['en-US'].toolCalls, exact: true });
+    await expect(tools.getByRole('heading', { name: ExecutionInspectionTextByLocale['en-US'].toolCalls })).toBeVisible();
+    await selectResourceSection(this.page, 'overview');
   }
 
   public async openTask(consoleUrl: string, taskId: string): Promise<void> {
@@ -90,13 +163,17 @@ export class FlowObservabilityPage {
 
   public async openFirstTaskFlowRun(taskId: string): Promise<string> {
     requireIdentifier(taskId, 'task');
+    await selectResourceSection(this.page, 'execution');
     const link = this.page.locator(`a[href^="/tasks/${attributeValue(taskId)}/flowruns/"]`).first();
     await link.waitFor({ state: 'visible' });
     const href = await link.getAttribute('href');
     if (!href) throw new Error(`Task '${taskId}' does not expose a Flow Run link.`);
-    const runId = decodeURIComponent(href.split('/').at(-1)!);
+    const runId = decodeURIComponent(new URL(href, this.page.url()).pathname.split('/').at(-1)!);
     await link.click();
     await this.page.getByTestId(TestIds.flowObservability.taskRunDetails).waitFor({ state: 'visible' });
+    await expect(this.page.locator('[data-task-run-section=overview]')).toContainText(runId);
+    await selectResourceSection(this.page, 'execution');
+    await expect(this.page.locator('[data-task-run-section=execution] .topology-shell')).toBeVisible();
     return runId;
   }
 

@@ -1,12 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.DataSpaces;
+using Agentstration.Flows;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Knowledge.Contracts;
 
 public static class KnowledgeResourceKinds
 {
     public const string KnowledgeSource = "KnowledgeSource";
+    public const string KnowledgeToolExposureVersion = "KnowledgeToolExposureVersion";
     public const string KnowledgeSourceToolExposure = "KnowledgeSourceToolExposure";
     public const string KnowledgeProjection = "KnowledgeProjection";
     public const string KnowledgeSnapshot = "KnowledgeSnapshot";
@@ -32,11 +37,16 @@ public static class KnowledgeFlowContracts
     };
 }
 
-public enum KnowledgeSourceOperation { Search, Query, Read }
+public enum KnowledgeSourceOperation { Search, Query, Read, SearchRegex, GetStatus, StructuredQuery, Describe }
 
-public readonly record struct KnowledgeSourceId(string Value, ResourceNamespace Namespace = default)
+public readonly record struct KnowledgeSourceId(
+    string Value,
+    ResourceNamespace Namespace = default,
+    ResourceScopeRef? ScopeRef = null)
 {
-    public override string ToString() => $"{Namespace}/{Value}";
+    public override string ToString() => ScopeRef is null
+        ? $"{Namespace}/{Value}"
+        : $"{ScopeRef}/{Namespace}/{Value}";
 }
 
 public readonly record struct KnowledgeSnapshotId(string Value, ResourceNamespace Namespace = default)
@@ -48,9 +58,13 @@ public sealed record KnowledgeFlowTarget
 {
     public required string Name { get; init; }
     public ResourceNamespace? Namespace { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
     public string? Version { get; init; }
     public bool UseActiveVersion { get; init; } = true;
 }
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record KnowledgeOutputStorage(StorageRevisionReference Storage, StorageContentPolicy Rule);
 
 public sealed record KnowledgeSourceProperties
 {
@@ -58,23 +72,39 @@ public sealed record KnowledgeSourceProperties
     public string? Description { get; init; }
     public bool Enabled { get; init; } = true;
     public KnowledgeFlowTarget? RetrievalFlow { get; init; }
+    public JsonElement ProjectionParameters { get; init; } = JsonSerializer.SerializeToElement(new { });
     public IReadOnlyList<KnowledgeDataSourceBinding> DataSources { get; init; } = [];
     public KnowledgeFlowTarget? ProjectionFlow { get; init; }
+    public KnowledgeOutputStorage? Output { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StructuredIngestionDesign? StructuredOutput { get; init; }
+    public KnowledgeProjectionPolicy? Lifecycle { get; init; }
+    public FlowCallReference? Orchestration { get; init; }
+    public IReadOnlyList<FlowCompositionCall> Transformations { get; init; } = [];
+    public IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> Compositions { get; init; }
+        = new Dictionary<string, IReadOnlyList<FlowCompositionCall>>();
 }
 
 public sealed record KnowledgeDataSourceBinding
 {
+    public string? Description { get; init; }
     public required string Name { get; init; }
     public required ResourceReference DataSource { get; init; }
+    public ResourceReference? AcquisitionTarget { get; init; }
     public KnowledgeFlowTarget? TransformationFlow { get; init; }
     public JsonElement Configuration { get; init; } = JsonSerializer.SerializeToElement(new { });
+    public IReadOnlyList<FlowCompositionCall> Transformations { get; init; } = [];
     public bool Required { get; init; } = true;
     public TimeSpan? MaximumAge { get; init; }
+    public bool RefreshIfNecessary { get; init; }
+    public bool AllowStaleOnRefreshFailure { get; init; }
+    public TimeSpan? MaximumFallbackAge { get; init; }
 }
 
 public sealed record KnowledgeSourceResource : Resource
 {
     public KnowledgeSourceProperties Definition { get; init; } = null!;
+    public ResolvedKnowledgeSourceComposition? Composition { get; init; }
 }
 
 public sealed record ResolvedKnowledgeFlowBinding(
@@ -85,7 +115,55 @@ public sealed record ResolvedKnowledgeFlowBinding(
     JsonElement? InputSchema,
     JsonElement? OutputSchema,
     string? Contract = null,
-    IReadOnlyList<string>? Capabilities = null);
+    IReadOnlyList<string>? Capabilities = null,
+    string? DefinitionHash = null)
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+}
+
+public sealed record ResolvedKnowledgeDataSourceBinding
+{
+    public required string BindingName { get; init; }
+    public required ResourceScopeRef DataSourceScopeRef { get; init; }
+    public required ResourceNamespace DataSourceNamespace { get; init; }
+    public required string DataSourceName { get; init; }
+    public required Guid DataSourceUid { get; init; }
+    public required long DataSourceGeneration { get; init; }
+    public string? DatasetDependencyHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataSpaceReference? DataSpace { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? EntitySetUid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceScopeRef? ProfileScopeRef { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceNamespace? ProfileNamespace { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileName { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ProfileUid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ProfileGeneration { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileDefinitionHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProfileDependencyHash { get; init; }
+}
+
+public sealed record ResolvedKnowledgeSourceComposition
+{
+    public required ResolvedKnowledgeFlowBinding ProjectionFlow { get; init; }
+    public ResolvedKnowledgeFlowBinding? RetrievalFlow { get; init; }
+    public IReadOnlyList<ResolvedKnowledgeDataSourceBinding> DataSources { get; init; } = [];
+    public IReadOnlyDictionary<string, ResolvedKnowledgeFlowBinding> TransformationFlows { get; init; }
+        = new Dictionary<string, ResolvedKnowledgeFlowBinding>(StringComparer.Ordinal);
+    public ResolvedFlowComposition? ProjectionComposition { get; init; }
+    public IReadOnlyDictionary<string, ResolvedFlowComposition> InputCompositions { get; init; }
+        = new Dictionary<string, ResolvedFlowComposition>();
+    public required string DependencyHash { get; init; }
+}
 
 public sealed record KnowledgeSourceReadiness(
     bool Ready,
@@ -105,6 +183,8 @@ public sealed record KnowledgeDataSourceBindingReadiness(
 
 public sealed record KnowledgeSourceToolOperationExposure
 {
+    public string? CallableName { get; init; }
+    public KnowledgeToolProposal? Proposal { get; init; }
     public required KnowledgeSourceOperation Operation { get; init; }
     public required ResourceReference Tool { get; init; }
     public required string Capability { get; init; }
@@ -114,9 +194,10 @@ public sealed record KnowledgeSourceToolOperationExposure
 public sealed record KnowledgeSourceToolExposureResource : Resource
 {
     public required Guid KnowledgeSourceUid { get; init; }
+    public ResourceScopeRef? KnowledgeSourceScopeRef { get; init; }
     public required string KnowledgeSourceName { get; init; }
     public required long KnowledgeSourceGeneration { get; init; }
-    public required ResolvedKnowledgeFlowBinding RetrievalFlow { get; init; }
+    public ResolvedKnowledgeFlowBinding? RetrievalFlow { get; init; }
     public required ResourceReference ToolSet { get; init; }
     public required string ToolSetVersion { get; init; }
     public IReadOnlyList<KnowledgeSourceToolOperationExposure> Operations { get; init; } = [];
@@ -125,12 +206,14 @@ public sealed record KnowledgeSourceToolExposureResource : Resource
 public sealed record CreateKnowledgeSourceRequest(
     string Name,
     KnowledgeSourceProperties Properties,
-    string? Namespace = null);
+    string? Namespace = null,
+    ResourceScopeRef? ScopeRef = null);
 
-public sealed record PutKnowledgeSourceRequest(KnowledgeSourceProperties Properties);
+public sealed record PutKnowledgeSourceRequest(KnowledgeSourceProperties Properties, bool RebindDependencies = false);
 public sealed record SetKnowledgeSourceEnabledRequest(bool Enabled);
 public sealed record PublishKnowledgeSourceToolExposureRequest
 {
+    public string? ProposalDigest { get; init; }
     public string Version { get; init; } = "1.0.0";
     public bool RequiresApproval { get; init; }
 }
@@ -148,16 +231,20 @@ public enum KnowledgeProjectionState
 }
 
 public enum KnowledgeArtifactDisposition { Intermediate, Diagnostic, Publishable }
-public enum KnowledgeArtifactKind { Staged, Durable }
+public enum KnowledgeArtifactKind { Staged, Durable, Inline }
 
 public sealed record KnowledgeProjectionArtifact
 {
+    public ResolvedDataContract? RecordContract { get; init; }
+    public IReadOnlyDictionary<string, string> Provenance { get; init; } = new Dictionary<string, string>();
+    public ResolvedDataContract? DataContract { get; init; }
     public required string ArtifactId { get; init; }
     public required KnowledgeArtifactKind Kind { get; init; }
     public required KnowledgeArtifactDisposition Disposition { get; init; }
     public string? Name { get; init; }
     public string? MediaType { get; init; }
     public string? Digest { get; init; }
+    public string? ContentBase64 { get; init; }
 }
 
 public sealed record KnowledgeProjectionManifest
@@ -167,20 +254,39 @@ public sealed record KnowledgeProjectionManifest
 
 public sealed record StartKnowledgeProjectionRequest
 {
+    public Guid? ExpectedSourceUid { get; init; }
+    public long? ExpectedSourceGeneration { get; init; }
+    public string? IdempotencyKey { get; init; }
     public IReadOnlyDictionary<string, string> AcquisitionIds { get; init; }
         = new Dictionary<string, string>(StringComparer.Ordinal);
     public JsonElement Parameters { get; init; } = JsonSerializer.SerializeToElement(new { });
     public string? CorrelationId { get; init; }
 }
 
+public sealed record KnowledgeStorageInput(StorageRevisionReference Storage, string Key,
+    string? Version, long Length, string? Sha256);
+
+public sealed record DirectKnowledgeInput(long Length, string Sha256, DateTimeOffset ExpiresAt, string RequestId);
+public sealed record KnowledgeInputRefreshFailure(string? AcquisitionId, string Code, DateTimeOffset FailedAt);
+
 public sealed record KnowledgeProjectionInputEvidence
 {
+    public KnowledgeStorageInput? StorageInput { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DirectKnowledgeInput? DirectInput { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InputLeaseId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool UsesAcquisitionLifecycle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public TimeSpan? AcquisitionTimeToLive { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public KnowledgeInputRefreshFailure? RefreshFailure { get; init; }
     public required string BindingName { get; init; }
     public required ResourceScopeRef DataSourceScopeRef { get; init; }
     public required Guid DataSourceUid { get; init; }
     public required string DataSourceName { get; init; }
     public required ResourceNamespace DataSourceNamespace { get; init; }
     public required long DataSourceGeneration { get; init; }
+    public string? AcquisitionTargetName { get; init; }
+    public Guid? AcquisitionTargetUid { get; init; }
+    public string? DiscoveryId { get; init; }
+    public string? ChoiceId { get; init; }
     public required string AcquisitionId { get; init; }
     public required Guid AcquisitionUid { get; init; }
     public required string AcquisitionFlowRunId { get; init; }
@@ -189,17 +295,38 @@ public sealed record KnowledgeProjectionInputEvidence
     public IReadOnlyList<KnowledgeProjectionArtifact> AcquiredArtifacts { get; init; } = [];
     public ResolvedKnowledgeFlowBinding? TransformationFlow { get; init; }
     public string? TransformationFlowRunId { get; init; }
+    public ResolvedFlowComposition? TransformationComposition { get; init; }
     public IReadOnlyList<KnowledgeProjectionArtifact> PreparedArtifacts { get; init; } = [];
+}
+
+public enum KnowledgeProjectionStage { Acquisition, Transformation, Projection, Publication }
+
+public sealed record KnowledgePublicationLimitWarning(int ReceivedDocuments, int PublishedDocuments, int MaximumDocuments)
+{
+    [JsonIgnore] public int OmittedDocuments => ReceivedDocuments - PublishedDocuments;
 }
 
 public sealed record KnowledgeProjectionResource : Resource
 {
+    public string? OrchestrationFlowRunId { get; init; }
+    public KnowledgeProjectionStage? FailureStage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgePublicationLimitWarning? PublicationWarning { get; init; }
+    public string? RequestHash { get; init; }
+    public string? IdempotencyKey { get; init; }
+    public ResourceScopeRef? LogicalScopeRef { get; init; }
+    public IReadOnlyDictionary<string, string> AcquisitionIds { get; init; } = new Dictionary<string, string>();
+    public KnowledgeOutputStorage? Output { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AcceptedStructuredIngestion? StructuredOutput { get; init; }
     public required Guid KnowledgeSourceUid { get; init; }
+    public ResourceScopeRef? KnowledgeSourceScopeRef { get; init; }
     public required string KnowledgeSourceName { get; init; }
     public required ResourceNamespace KnowledgeSourceNamespace { get; init; }
     public required long KnowledgeSourceGeneration { get; init; }
     public required ResolvedKnowledgeFlowBinding ProjectionFlow { get; init; }
-    public required ResolvedKnowledgeFlowBinding RetrievalFlow { get; init; }
+    public ResolvedFlowComposition? ProjectionComposition { get; init; }
+    public ResolvedKnowledgeFlowBinding? RetrievalFlow { get; init; }
     public IReadOnlyList<KnowledgeProjectionInputEvidence> Inputs { get; init; } = [];
     public IReadOnlyList<KnowledgeProjectionInputIssue> InputIssues { get; init; } = [];
     public required string ProjectionFlowRunId { get; init; }
@@ -264,10 +391,18 @@ public sealed record KnowledgeArtifactTransformationInput
     public required string TransformationId { get; init; }
 }
 
-public enum KnowledgeSnapshotLifecycleState { Active, Superseded, Unavailable }
+public enum KnowledgeSnapshotLifecycleState { Active, Superseded, Unavailable, Retired, Retiring }
+
+public enum KnowledgeContentAvailability { Unknown, Retired }
 
 public sealed record KnowledgeSnapshotArtifact
 {
+    public KnowledgeContributionSelection? Contribution { get; init; }
+    public ResolvedDataContract? RecordContract { get; init; }
+    public ResolvedDataContract? DataContract { get; init; }
+    public StoragePublicationReference? Content { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BorrowedPublication { get; init; }
     public required string ArtifactId { get; init; }
     public required string ProducerFlowRunId { get; init; }
     public required string ProducerFlowStepId { get; init; }
@@ -280,7 +415,12 @@ public sealed record KnowledgeSnapshotArtifact
 
 public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgePublicationLimitWarning? PublicationWarning { get; init; }
+    public string? OrchestrationFlowRunId { get; init; }
+    [JsonIgnore] public DateTimeOffset? ContentRetiredAt { get; init; }
     public required Guid KnowledgeSourceUid { get; init; }
+    public ResourceScopeRef? KnowledgeSourceScopeRef { get; init; }
     public required string KnowledgeSourceName { get; init; }
     public required ResourceNamespace KnowledgeSourceNamespace { get; init; }
     public required long KnowledgeSourceGeneration { get; init; }
@@ -292,12 +432,15 @@ public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
     public required ResolvedKnowledgeFlowBinding ProjectionFlow { get; init; }
     public required string ProjectionFlowRunId { get; init; }
     public IReadOnlyList<KnowledgeProjectionInputEvidence> ProjectionInputs { get; init; } = [];
-    public required ResolvedKnowledgeFlowBinding RetrievalFlow { get; init; }
+    public ResolvedKnowledgeFlowBinding? RetrievalFlow { get; init; }
     public IReadOnlyList<KnowledgeSnapshotArtifact> Artifacts { get; init; } = [];
 }
 
 public sealed record KnowledgeSnapshotObservedResource : Resource
 {
+    public IReadOnlyList<Guid> RetiringSnapshots { get; init; } = [];
+    public IReadOnlyDictionary<Guid, DateTimeOffset> RetiredSnapshots { get; init; } = new Dictionary<Guid, DateTimeOffset>();
+    public IReadOnlyList<Guid> RetirementPendingSnapshots { get; init; } = [];
     public required Guid KnowledgeSourceUid { get; init; }
     public string? ActiveSnapshotName { get; init; }
     public Guid? ActiveSnapshotUid { get; init; }
@@ -310,7 +453,10 @@ public sealed record KnowledgeSnapshotObservedResource : Resource
 
 public sealed record KnowledgeSnapshotView(
     KnowledgeSnapshotResource Snapshot,
-    KnowledgeSnapshotLifecycleState LifecycleState);
+    KnowledgeSnapshotLifecycleState LifecycleState)
+{
+    public KnowledgeContentAvailability ContentAvailability { get; init; } = KnowledgeContentAvailability.Unknown;
+}
 
 public sealed record SelectActiveKnowledgeSnapshotRequest(string SnapshotName);
 
@@ -344,6 +490,7 @@ public sealed record ReadKnowledgeRequest
 
 public sealed record KnowledgeRetrievalSnapshotInput
 {
+    public ResourceNamespace Namespace { get; init; }
     public required string Name { get; init; }
     public required Guid Uid { get; init; }
     public IReadOnlyList<KnowledgeSnapshotArtifact> Artifacts { get; init; } = [];

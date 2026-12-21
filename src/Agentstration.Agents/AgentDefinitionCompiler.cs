@@ -13,7 +13,10 @@ public interface IAgentDefinitionCompiler
         AgentResource agent,
         AgentDeploymentSpec deployment,
         IReadOnlyCollection<ResourceReference>? toolSetTools = null,
-        IReadOnlyCollection<ResolvedAgentToolSetAssignment>? toolSetAssignments = null);
+        IReadOnlyCollection<ResolvedAgentToolSetAssignment>? toolSetAssignments = null,
+        IReadOnlyCollection<ResolvedResourceDependency>? toolPins = null,
+        ResolvedResourceDependency? modelProfilePin = null,
+        ResolvedResourceDependency? runtimeProfilePin = null);
 }
 
 public sealed class AgentDefinitionValidationException(string code, string message) : Exception(message)
@@ -23,21 +26,22 @@ public sealed class AgentDefinitionValidationException(string code, string messa
 
 public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
 {
-    private static readonly HashSet<string> SupportedHandlers = new(StringComparer.Ordinal)
-    {
-        "prompt-agent", "router-agent", "remote-agent", "custom-agent"
-    };
+    public static IReadOnlyList<string> SupportedHandlers { get; } = Array.AsReadOnly(
+        new[] { "prompt-agent", "router-agent", "remote-agent", "custom-agent" });
 
     public ResolvedAgentDefinition Compile(
         AgentResource resource,
         AgentDeploymentSpec deployment,
         IReadOnlyCollection<ResourceReference>? toolSetTools = null,
-        IReadOnlyCollection<ResolvedAgentToolSetAssignment>? toolSetAssignments = null)
+        IReadOnlyCollection<ResolvedAgentToolSetAssignment>? toolSetAssignments = null,
+        IReadOnlyCollection<ResolvedResourceDependency>? toolPins = null,
+        ResolvedResourceDependency? modelProfilePin = null,
+        ResolvedResourceDependency? runtimeProfilePin = null)
     {
         ArgumentNullException.ThrowIfNull(resource);
         ArgumentNullException.ThrowIfNull(deployment);
         var agent = resource.Definition;
-        if (!SupportedHandlers.Contains(agent.Handler))
+        if (!SupportedHandlers.Contains(agent.Handler, StringComparer.Ordinal))
             throw new AgentDefinitionValidationException("handler_not_supported", $"Handler '{agent.Handler}' is not supported.");
 
         var instructions = NormalizeInstructions(agent.Instructions);
@@ -61,10 +65,13 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             agent.Handler,
             Instructions = instructions,
             ModelProfile = modelProfile,
+            ModelProfilePin = modelProfilePin,
             deployment.RuntimeProfileName,
             deployment.RuntimeProfileNamespace,
+            RuntimeProfilePin = runtimeProfilePin,
             deployment.HostingMode,
             Tools = tools,
+            ToolPins = toolPins ?? [],
             ToolSetAssignments = toolSetAssignments ?? [],
             Middleware = middleware,
             ContextProviders = contextProviders,
@@ -73,7 +80,9 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             agent.InputSchema,
             agent.OutputSchema
         };
-        var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(canonical))).ToLowerInvariant();
+        var canonicalBytes = JsonSerializer.SerializeToUtf8Bytes(canonical);
+        if (agent.OutputContract is not null) canonicalBytes = [.. canonicalBytes, .. JsonSerializer.SerializeToUtf8Bytes(agent.OutputContract)];
+        var hash = Convert.ToHexString(SHA256.HashData(canonicalBytes)).ToLowerInvariant();
 
         return new ResolvedAgentDefinition
         {
@@ -85,9 +94,12 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             EffectiveInstructions = instructions,
             ModelProfileName = modelProfile.Name,
             ModelProfileNamespace = modelProfile.Namespace,
+            ModelProfilePin = modelProfilePin,
             RuntimeProfileName = deployment.RuntimeProfileName,
             RuntimeProfileNamespace = deployment.RuntimeProfileNamespace,
+            RuntimeProfilePin = runtimeProfilePin,
             EffectiveToolNames = tools,
+            ToolPins = toolPins ?? [],
             ToolSetAssignments = toolSetAssignments ?? [],
             MiddlewareIds = middleware,
             ContextProviderIds = contextProviders,
@@ -95,7 +107,8 @@ public sealed class AgentDefinitionCompiler : IAgentDefinitionCompiler
             Handler = agent.Handler,
             DefinitionHash = hash,
             InputSchema = agent.InputSchema?.Clone(),
-            OutputSchema = agent.OutputSchema?.Clone()
+            OutputSchema = (agent.OutputSchema ?? (agent.OutputContract is { Mode: Agentstration.Schemas.DataContractMode.Fixed } ? agent.OutputContract.Schema : null))?.Clone(),
+            OutputContract = agent.OutputContract
         };
     }
 

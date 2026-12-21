@@ -140,6 +140,7 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
             services.AddSingleton<IExtensionInspector>(new ConfiguredEndpointInspector(requirements));
         }));
         using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
 
         var response = await client.GetFromJsonAsync<ValueResponse<ExtensionResponse>>("/api/extensions");
         var projected = response!.Value.Single(value => value.RegistrationName == "ollama-extension").ValueRequirements!;
@@ -203,6 +204,8 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
                 services.AddSingleton<IExtensionInspector, ConfiguredEndpointInspector>();
             }));
         using var client = factory.CreateClient();
+        var context = await GetBootstrapContextAsync(factory);
+        SelectConsoleContext(client, ResourceScopeRef.Tenant(context.TenantId));
         var properties = new ExtensionRegistrationProperties
         {
             DisplayName = "Registered extension",
@@ -250,68 +253,52 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task ExtensionRegistrationRejectsUnsafeAndDuplicateEndpoints()
+    public async Task ExtensionRegistrationCreateMapsInvalidDefinitionsToUnprocessableEntity()
     {
         await using var factory = Factory();
         using var client = factory.CreateClient();
-        var unsafeProperties = new ExtensionRegistrationProperties
+        var context = await GetBootstrapContextAsync(factory);
+        SelectConsoleContext(client, ResourceScopeRef.Tenant(context.TenantId));
+        var properties = new ExtensionRegistrationProperties
         {
-            DisplayName = "Unsafe",
-            Endpoint = new("https://user:password@example.test/aep")
+            DisplayName = "Registered extension",
+            Endpoint = new("https://extension.example/aep")
         };
 
-        using var unsafeResponse = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("unsafe-extension", unsafeProperties));
+        await AssertInvalidAsync(new("unsafe-extension", properties with
+        {
+            Endpoint = new("https://user:password@example.test/aep")
+        }));
+        await AssertInvalidAsync(new("insecure-remote-extension", properties with
+        {
+            Endpoint = new("http://extension.example/aep")
+        }));
+        await AssertInvalidAsync(new("ignored-credential", properties with
+        {
+            Credential = new ResourceReference("extension-token")
+        }), "An AEP credential requires the staticBearer authentication mode.");
+        await AssertInvalidAsync(new("missing-credential", properties with
+        {
+            AuthenticationMode = AepTransportAuthenticationMode.StaticBearer
+        }), "The staticBearer authentication mode requires a Secret credential.");
 
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, unsafeResponse.StatusCode);
-
-        using var insecureRemoteResponse = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("insecure-remote-extension", unsafeProperties with
-            {
-                DisplayName = "Insecure remote",
-                Endpoint = new("http://extension.example/aep")
-            }));
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, insecureRemoteResponse.StatusCode);
-
-        var endpoint = new ExtensionRegistrationProperties { DisplayName = "First", Endpoint = new("http://127.0.0.1:6790") };
+        var endpoint = properties with { DisplayName = "First", Endpoint = new("http://127.0.0.1:6790") };
         using var first = await client.PostAsJsonAsync(
             "/api/extensionregistrations",
             new CreateExtensionRegistrationRequest("first-extension", endpoint, "extensions"));
         Assert.AreEqual(HttpStatusCode.Created, first.StatusCode);
-        using var duplicate = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("duplicate-extension", endpoint with { DisplayName = "Duplicate" }, "extensions"));
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
-    }
+        await AssertInvalidAsync(new("duplicate-extension", endpoint with { DisplayName = "Duplicate" }, "extensions"));
 
-    [TestMethod]
-    public async Task ExtensionRegistrationRequiresCredentialAndAuthenticationModeTogether()
-    {
-        await using var factory = Factory();
-        using var client = factory.CreateClient();
-        var properties = new ExtensionRegistrationProperties
+        async Task AssertInvalidAsync(CreateExtensionRegistrationRequest request, string? expectedDetail = null)
         {
-            DisplayName = "Authenticated extension",
-            Endpoint = new("https://extension.example/aep")
-        };
-
-        using var ignoredCredential = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("ignored-credential", properties with
-            {
-                Credential = new ResourceReference("extension-token")
-            }));
-        using var missingCredential = await client.PostAsJsonAsync(
-            "/api/extensionregistrations",
-            new CreateExtensionRegistrationRequest("missing-credential", properties with
-            {
-                AuthenticationMode = AepTransportAuthenticationMode.StaticBearer
-            }));
-
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, ignoredCredential.StatusCode);
-        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, missingCredential.StatusCode);
+            using var response = await client.PostAsJsonAsync("/api/extensionregistrations", request);
+            Assert.AreEqual(HttpStatusCode.UnprocessableEntity, response.StatusCode, request.Name);
+            Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.AreEqual("extension-registration-invalid", problem.GetProperty("title").GetString());
+            if (expectedDetail is not null)
+                Assert.AreEqual(expectedDetail, problem.GetProperty("detail").GetString());
+        }
     }
 
     [TestMethod]
@@ -319,20 +306,21 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
     {
         await using var factory = Factory();
         using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
         using var registrationResponse = await client.PostAsJsonAsync(
             "/api/extensionregistrations",
             new CreateExtensionRegistrationRequest("bound-extension", new ExtensionRegistrationProperties
             {
                 DisplayName = "Bound extension",
                 Endpoint = new Uri("http://127.0.0.1:6792")
-            }));
+            }, ScopeRef: ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, registrationResponse.StatusCode);
         using var providerResponse = await client.PostAsJsonAsync(
             "/api/modelproviders",
             new CreateModelProviderRequest("bound-provider", new ModelProviderProperties
             {
                 DisplayName = "Bound provider",
-                Extension = new ResourceReference("bound-extension"),
+                Extension = new ResourceReference("bound-extension", ResourceScopeRef.Instance),
                 ContributionId = "ollama"
             }));
         Assert.AreEqual(HttpStatusCode.Created, providerResponse.StatusCode);
@@ -350,18 +338,19 @@ public sealed class ExtensionRegistrationApiTests : ModelManagementApiTestBase
     {
         await using var factory = Factory();
         using var client = factory.CreateClient();
+        SelectConsoleContext(client, ResourceScopeRef.Instance);
         using var registrationResponse = await client.PostAsJsonAsync(
             "/api/extensionregistrations",
             new CreateExtensionRegistrationRequest("ollama-lab-extension", new ExtensionRegistrationProperties
             {
                 DisplayName = "Ollama lab extension",
                 Endpoint = new Uri("http://127.0.0.1:11435")
-            }));
+            }, ScopeRef: ResourceScopeRef.Instance));
         Assert.AreEqual(HttpStatusCode.Created, registrationResponse.StatusCode);
         var properties = new ModelProviderProperties
         {
             DisplayName = "Ollama lab",
-            Extension = new ResourceReference("ollama-lab-extension"),
+            Extension = new ResourceReference("ollama-lab-extension", ResourceScopeRef.Instance),
             ContributionId = "ollama"
         };
 

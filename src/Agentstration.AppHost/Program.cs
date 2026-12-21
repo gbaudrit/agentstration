@@ -1,5 +1,6 @@
 using Agentstration.AppHost;
 using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
 {
@@ -7,6 +8,12 @@ var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOpt
     DeveloperCertificateDefaultHttpsTerminationEnabled = false
 });
 var worktreeRoot = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", ".."));
+var lanEnabled = bool.Parse(builder.Configuration["Agentstration:Lan:Enabled"] ?? "false");
+var lanHost = builder.Configuration["Agentstration:Lan:Host"] ?? Environment.MachineName;
+if (lanEnabled && Uri.CheckHostName(lanHost) == UriHostNameType.Unknown)
+{
+    throw new InvalidOperationException("Agentstration:Lan:Host must be a host name or IP address without a scheme, port or path.");
+}
 var slot = builder.Configuration["Agentstration:Slot"] ?? "main";
 var dynamicApplicationPorts = bool.TryParse(
     builder.Configuration["Agentstration:DynamicApplicationPorts"],
@@ -78,6 +85,47 @@ var foundryEnabledSetting = builder.Configuration["Foundry:Enabled"];
 if (foundryEnabledSetting is not null && !bool.TryParse(foundryEnabledSetting, out _))
     throw new InvalidOperationException("Foundry:Enabled must be true or false.");
 var foundryEnabled = bool.TryParse(foundryEnabledSetting, out var configuredFoundryEnabled) && configuredFoundryEnabled;
+var openApiEnabledSetting = builder.Configuration["OpenApi:Enabled"];
+if (openApiEnabledSetting is not null && !bool.TryParse(openApiEnabledSetting, out _))
+    throw new InvalidOperationException("OpenApi:Enabled must be true or false.");
+var openApiEnabled = bool.TryParse(openApiEnabledSetting, out var configuredOpenApiEnabled) && configuredOpenApiEnabled;
+var openDalEnabledSetting = builder.Configuration["OpenDal:Enabled"] ?? "false";
+if (!bool.TryParse(openDalEnabledSetting, out var openDalEnabled))
+    throw new InvalidOperationException("OpenDal:Enabled must be true or false.");
+var structuredIngestionSettings = builder.Configuration.GetSection("Agentstration:StructuredIngestion").GetChildren();
+var postgreSqlDocumentsEnabledSetting = builder.Configuration["PostgreSqlDocuments:Enabled"] ?? "false";
+if (!bool.TryParse(postgreSqlDocumentsEnabledSetting, out var postgreSqlDocumentsEnabled))
+    throw new InvalidOperationException("PostgreSqlDocuments:Enabled must be true or false.");
+var openApiAllowedDomains = builder.Configuration.GetSection("OpenApi:AllowedDomains")
+    .GetChildren()
+    .Select(value => value.Value)
+    .Where(value => !string.IsNullOrWhiteSpace(value))
+    .Cast<string>()
+    .ToArray();
+var openApiAllowedPorts = builder.Configuration.GetSection("OpenApi:AllowedPorts")
+    .GetChildren()
+    .Select(value => value.Value)
+    .Where(value => !string.IsNullOrWhiteSpace(value))
+    .Cast<string>()
+    .ToArray();
+var openApiAllowedMethods = builder.Configuration.GetSection("OpenApi:AllowedMethods")
+    .GetChildren()
+    .Select(value => value.Value)
+    .Where(value => !string.IsNullOrWhiteSpace(value))
+    .Cast<string>()
+    .ToArray();
+var openApiAllowedContractMediaTypes = builder.Configuration.GetSection("OpenApi:AllowedContractMediaTypes")
+    .GetChildren()
+    .Select(value => value.Value)
+    .Where(value => !string.IsNullOrWhiteSpace(value))
+    .Cast<string>()
+    .ToArray();
+var openApiAllowedResponseMediaTypes = builder.Configuration.GetSection("OpenApi:AllowedResponseMediaTypes")
+    .GetChildren()
+    .Select(value => value.Value)
+    .Where(value => !string.IsNullOrWhiteSpace(value))
+    .Cast<string>()
+    .ToArray();
 var crawl4AiEnabledSetting = builder.Configuration["Crawl4AI:Enabled"];
 if (crawl4AiEnabledSetting is not null && !bool.TryParse(crawl4AiEnabledSetting, out _))
     throw new InvalidOperationException("Crawl4AI:Enabled must be true or false.");
@@ -113,11 +161,17 @@ var crawl4AiAllowedPorts = builder.Configuration.GetSection("Crawl4AI:AllowedPor
     .Cast<string>()
     .ToArray();
 
+var aepInferenceTimeout = builder.Configuration["Agentstration:Aep:Inference:Timeout"];
+var ollamaInferenceTimeout = builder.Configuration["Ollama:Inference:Timeout"];
+
 var ollamaExtension = builder.AddProject<Projects.Agentstration_Extensions_Ollama>("ollama-extension")
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("Ollama__Endpoint", parsedOllamaEndpoint.AbsoluteUri)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
+if (ollamaInferenceTimeout is not null)
+    ollamaExtension.WithEnvironment("Ollama__Inference__Timeout", ollamaInferenceTimeout);
+
 var llamaCppExtension = builder.AddProject<Projects.Agentstration_Extensions_LlamaCpp>("llama-cpp-extension")
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("LlamaCpp__Endpoint", parsedLlamaCppEndpoint.AbsoluteUri)
@@ -161,6 +215,81 @@ if (foundryEnabled)
     }
     developmentExtensions.Add(new DevelopmentAepExtension(
         "Agentstration.Extensions.Foundry", "foundry-extension", foundryExtension));
+}
+if (openApiEnabled)
+{
+    var openApiExtension = builder.AddProject<Projects.Agentstration_Extensions_OpenApi>("openapi-extension")
+        .WithEnvironment("Agentstration__Slot", slot)
+        .WithHttpHealthCheck("/health")
+        .WithDynamicHostPorts(dynamicApplicationPorts);
+    for (var index = 0; index < openApiAllowedDomains.Length; index++)
+        openApiExtension.WithEnvironment($"OpenApi__AllowedDomains__{index}", openApiAllowedDomains[index]);
+    for (var index = 0; index < openApiAllowedPorts.Length; index++)
+        openApiExtension.WithEnvironment($"OpenApi__AllowedPorts__{index}", openApiAllowedPorts[index]);
+    for (var index = 0; index < openApiAllowedMethods.Length; index++)
+        openApiExtension.WithEnvironment($"OpenApi__AllowedMethods__{index}", openApiAllowedMethods[index]);
+    for (var index = 0; index < openApiAllowedContractMediaTypes.Length; index++)
+        openApiExtension.WithEnvironment($"OpenApi__AllowedContractMediaTypes__{index}", openApiAllowedContractMediaTypes[index]);
+    for (var index = 0; index < openApiAllowedResponseMediaTypes.Length; index++)
+        openApiExtension.WithEnvironment($"OpenApi__AllowedResponseMediaTypes__{index}", openApiAllowedResponseMediaTypes[index]);
+    foreach (var key in new[]
+    {
+        "AllowPrivateAddresses", "MaximumCandidatePaths", "MaximumDocumentBytes", "MaximumResponseBytes",
+        "MaximumOperations", "MaximumReferences", "MaximumReferenceDepth", "MaximumPages", "TimeoutSeconds"
+    })
+    {
+        if (builder.Configuration[$"OpenApi:{key}"] is { } value)
+            openApiExtension.WithEnvironment($"OpenApi__{key}", value);
+    }
+    developmentExtensions.Add(new DevelopmentAepExtension(
+        "Agentstration.Extensions.OpenApi", "openapi-extension", openApiExtension));
+}
+if (openDalEnabled)
+{
+    const string hostingStartupExclusionsKey = "ASPNETCORE_HOSTINGSTARTUPEXCLUDEASSEMBLIES";
+    var hostingStartupExclusions = (builder.Configuration[hostingStartupExclusionsKey] ?? string.Empty)
+        .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Append("Microsoft.WebTools.ApiEndpointDiscovery")
+        .Distinct(StringComparer.OrdinalIgnoreCase);
+    var openDalExtension = builder.AddProject<Projects.Agentstration_Extensions_OpenDal>(
+            "opendal-extension", options => options.ExcludeLaunchProfile = true)
+        .WithHttpEndpoint(port: 5189, name: "http")
+        .WithHttpHealthCheck("/health")
+        .WithDynamicHostPorts(dynamicApplicationPorts)
+        .WithEnvironment(hostingStartupExclusionsKey, string.Join(';', hostingStartupExclusions))
+        .WithEnvironment("OpenDal__RootDirectory", Path.Combine(slotDataPath, "opendal-data"))
+        .WithEnvironment("OpenDal__AllowPairedClient", usePairingCode ? "true" : "false");
+    if (!usePairingCode)
+    {
+        const string clientId = "agentstration-development";
+        openDalExtension
+            .WithEnvironment("Aep__SharedKeyFile__ClientId", clientId)
+            .WithEnvironment("OpenDal__AllowedClients__0", clientId);
+    }
+    developmentExtensions.Add(new DevelopmentAepExtension(
+        "agentstration.extensions.opendal", "opendal-extension", openDalExtension));
+}
+if (postgreSqlDocumentsEnabled)
+{
+    var extension = builder.AddProject<Projects.Agentstration_Extensions_PostgreSql>("postgresql-documents-extension", options => options.ExcludeLaunchProfile = true)
+        .WithHttpEndpoint(port: 5190, name: "http")
+        .WithDynamicHostPorts(dynamicApplicationPorts)
+        .WithEnvironment("PostgreSqlDocuments__AllowPairedClient", usePairingCode ? "true" : "false")
+        .WithEnvironment("PostgreSqlDocuments__ProvisionSchema", builder.Configuration["PostgreSqlDocuments:ProvisionSchema"] ?? "false")
+        .WithEnvironment("PostgreSqlDocuments__AllowLoopbackWithoutTls", builder.Configuration["PostgreSqlDocuments:AllowLoopbackWithoutTls"] ?? "false");
+    if (!usePairingCode)
+    {
+        const string clientId = "agentstration-development";
+        extension.WithEnvironment("Aep__SharedKeyFile__ClientId", clientId)
+            .WithEnvironment("PostgreSqlDocuments__AllowedClients__0", clientId);
+    }
+    foreach (var setting in structuredIngestionSettings)
+        if (setting.Value is { } value)
+            extension.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
+    foreach (var key in new[] { "ConnectionTimeoutSeconds", "CommandTimeoutSeconds", "ProvisioningCommandTimeoutSeconds", "MaximumPoolSize", "SecretRequestTimeout" })
+        if (builder.Configuration[$"PostgreSqlDocuments:{key}"] is { } value)
+            extension.WithEnvironment($"PostgreSqlDocuments__{key}", value);
+    developmentExtensions.Add(new DevelopmentAepExtension("agentstration.extensions.postgresql", "postgresql-documents-extension", extension));
 }
 if (crawl4AiEnabled)
 {
@@ -239,6 +368,7 @@ var runtimeWorkerCredentials = AwpDevelopmentWorkerCredentials.Provision(
     Path.Combine(slotDataPath, "awp-workers"), instanceId, runtimeWorkerCount);
 
 var console = builder.AddProject<Projects.Agentstration_Web>("agentstration-console")
+    .WithHttpDiagnostics(builder.Configuration)
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("Agentstration__InstanceId", instanceId)
     .WithEnvironment("Agentstration__SlotDataPath", slotDataPath)
@@ -254,10 +384,32 @@ var console = builder.AddProject<Projects.Agentstration_Web>("agentstration-cons
     .WithEnvironment("Agentstration__BffWorkloadTrust__Credentials__0__SharedKeyFile", bffWorkloadCredential)
     .WithEnvironment("Agentstration__AwpWorkerTrust__Enabled", "true")
     .WithEnvironment("Agentstration__AwpWorkerTrust__InstanceId", instanceId)
-    .WithEnvironment("Agentstration__AwpWorkerTrust__MaximumBodyBytes", "2097152")
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
+if (builder.Configuration["Agentstration:AwpWorkerTrust:MaximumBodyBytes"] is { } maximumWorkerBodyBytes)
+    console.WithEnvironment("Agentstration__AwpWorkerTrust__MaximumBodyBytes", maximumWorkerBodyBytes);
+foreach (var setting in structuredIngestionSettings)
+    if (setting.Value is { } value)
+        console.WithEnvironment($"Agentstration__StructuredIngestion__{setting.Key}", value);
+foreach (var section in new[] { "ArtifactStorageReferences", "KnowledgeAccess", "DataSourceContent" })
+    foreach (var setting in builder.Configuration.GetSection($"Agentstration:{section}").GetChildren())
+        if (setting.Value is { } value)
+            console.WithEnvironment($"Agentstration__{section}__{setting.Key}", value);
+foreach (var setting in BootstrapEnrollmentConfiguration.CreateEnvironment(builder.Configuration))
+    console.WithEnvironment(setting.Key, setting.Value);
+foreach (var setting in BootstrapEnrollmentConfiguration.SecretEnvironment(builder.Configuration))
+{
+    var parameterName = "bootstrap-secret-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(setting.Key)))[..16].ToLowerInvariant();
+    var parameter = builder.AddParameter(parameterName, () => setting.Value, secret: true);
+    console.WithEnvironment(setting.Key, parameter);
+}
+// AppHost resolves these values relative to its own content root and launch profile.
+console.WithEnvironment("Agentstration__Bootstrap__Path", bootstrapPath)
+    .WithEnvironment("Agentstration__Bootstrap__InitialBootstrapEnabled", initialBootstrapEnabled.ToString());
 console.WithEnvironment("Agentstration__Extensions__DiscoverOnStartup", "false");
+if (aepInferenceTimeout is not null)
+    console.WithEnvironment("Agentstration__Aep__Inference__Timeout", aepInferenceTimeout);
 if (usePairingCode)
 {
     foreach (var extension in developmentExtensions)
@@ -276,12 +428,17 @@ var allowedAepHosts = new[] { "localhost", "127.0.0.1", "::1" }
     .Concat(developmentExtensions.Select(extension => extension.ResourceName))
     .Distinct(StringComparer.OrdinalIgnoreCase)
     .ToArray();
-for (var index = 0; index < allowedAepHosts.Length; index++)
-{
-    console
-        .WithEnvironment($"Agentstration__Aep__Transport__AllowedHttpHosts__{index}", allowedAepHosts[index])
-        .WithEnvironment($"Agentstration__Aep__Transport__AllowedPrivateNetworkHosts__{index}", allowedAepHosts[index]);
-}
+var configuredHttpHosts = allowedAepHosts
+    .Concat(builder.Configuration.GetSection("Agentstration:Aep:Transport:AllowedHttpHosts").Get<string[]>() ?? [])
+    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+var configuredPrivateHosts = allowedAepHosts
+    .Concat(builder.Configuration.GetSection("Agentstration:Aep:Transport:AllowedPrivateNetworkHosts").Get<string[]>() ?? [])
+    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+for (var index = 0; index < configuredHttpHosts.Length; index++)
+    console.WithEnvironment($"Agentstration__Aep__Transport__AllowedHttpHosts__{index}", configuredHttpHosts[index]);
+for (var index = 0; index < configuredPrivateHosts.Length; index++)
+    console.WithEnvironment($"Agentstration__Aep__Transport__AllowedPrivateNetworkHosts__{index}", configuredPrivateHosts[index]);
+
 if (string.Equals(storageProvider, "PostgreSql", StringComparison.OrdinalIgnoreCase))
     console.WithPostgreSqlStorage(builder, slot, instanceId);
 else
@@ -311,6 +468,7 @@ for (var index = 0; index < runtimeWorkerCredentials.Count; index++)
 {
     var credential = runtimeWorkerCredentials[index];
     builder.AddProject<Projects.Agentstration_Runtime_Worker_MicrosoftAgentFramework>($"runtime-worker-{index + 1}")
+        .WithHttpDiagnostics(builder.Configuration)
         .WithEnvironment("Agentstration__Slot", slot)
         .WithEnvironment("Agentstration__RuntimeWorker__AuthorityUrl", console.GetEndpoint("http"))
         .WithEnvironment("Agentstration__RuntimeWorker__WorkerId", credential.WorkerId.ToString("D"))
@@ -320,10 +478,11 @@ for (var index = 0; index < runtimeWorkerCredentials.Count; index++)
         .WithEnvironment("Agentstration__RuntimeWorker__AllowInsecureHttp", "true")
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts)
-        .WaitFor(console);
+        .WaitForStart(console);
 }
 
 var workplace = builder.AddProject<Projects.Agentstration_Workplace_Web>("agentstration-workplace")
+    .WithHttpDiagnostics(builder.Configuration)
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("Agentstration__InstanceId", instanceId)
     .WithEnvironment("Agentstration__ApiBaseUrl", console.GetEndpoint("http"))
@@ -332,6 +491,16 @@ var workplace = builder.AddProject<Projects.Agentstration_Workplace_Web>("agents
     .WithDynamicHostPorts(dynamicApplicationPorts);
 
 console.WithEnvironment("Agentstration__WorkplaceBaseUrl", workplace.GetEndpoint("http"));
+if (lanEnabled)
+{
+    // Keep service discovery on the existing loopback endpoints.
+    console.WithEnvironment("AllowedHosts", "*")
+        .WithHttpsEndpoint(port: 7101, targetPort: 7101, name: "https-lan", isProxied: false)
+        .WithEndpoint("https-lan", endpoint => endpoint.TargetHost = "0.0.0.0");
+    workplace.WithHttpsEndpoint(port: 7181, targetPort: 7181, name: "https-lan", isProxied: false)
+        .WithEndpoint("https-lan", endpoint => endpoint.TargetHost = "0.0.0.0");
+    console.WithEnvironment("Agentstration__WorkplaceBaseUrl", new UriBuilder("https", lanHost, 7181).Uri.AbsoluteUri);
+}
 await builder.Build().RunAsync();
 
 static void ConfigureSharedKeyExtension(

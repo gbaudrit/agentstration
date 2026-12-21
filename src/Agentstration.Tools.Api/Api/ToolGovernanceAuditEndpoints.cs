@@ -11,7 +11,52 @@ public static class ToolGovernanceAuditEndpoints
     {
         endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}", ListAsync)
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/response", GetResponseAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/tool-input", GetModelInputAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId:guid}/prompt", GetModelPromptAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         return endpoints;
+    }
+
+    private static Task<IResult> GetResponseAsync(string ownerKind, string runId, string toolCallId,
+        string invocationId, string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader,
+        ICurrentRequestContext requestContext, CancellationToken cancellationToken) =>
+        ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
+            reader.GetResponseAsync(query with { ToolCallId = toolCallId, InvocationId = invocationId }, cancellationToken));
+
+    private static Task<IResult> GetModelInputAsync(string ownerKind, string runId, Guid modelCallId,
+        string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader, ICurrentRequestContext requestContext,
+        CancellationToken cancellationToken) =>
+        ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
+            reader.GetModelInputAsync(query, modelCallId, cancellationToken));
+
+    private static Task<IResult> GetModelPromptAsync(string ownerKind, string runId, Guid modelCallId,
+        string? scopeRef, HttpResponse response, IToolGovernanceAuditReader reader, ICurrentRequestContext requestContext,
+        CancellationToken cancellationToken) =>
+        ReadCaptureAsync(ownerKind, runId, scopeRef, response, requestContext, query =>
+            reader.GetModelPromptAsync(query, modelCallId, cancellationToken));
+
+    private static async Task<IResult> ReadCaptureAsync(string ownerKind, string runId, string? scopeRef, HttpResponse response,
+        ICurrentRequestContext requestContext, Func<ToolGovernanceAuditQuery, Task<ToolResponseCapture?>> read)
+    {
+        response.Headers.CacheControl = "no-store";
+        try
+        {
+            var capture = await read(new ToolGovernanceAuditQuery
+            {
+                OwnerKind = ParseOwnerKind(ownerKind),
+                RunId = runId,
+                ScopeRef = RequestedScope(requestContext, scopeRef)
+            });
+            return capture is null ? Results.NotFound() : Results.Ok(capture);
+        }
+        catch (ToolGovernanceAuditRunNotFoundException) { return Results.NotFound(); }
+        catch (ToolGovernanceAuditValidationException exception)
+        {
+            return Results.Problem(statusCode: 400, title: exception.Code, detail: exception.Message);
+        }
     }
 
     private static async Task<IResult> ListAsync(
@@ -25,16 +70,18 @@ public static class ToolGovernanceAuditEndpoints
         string? hookId,
         long? resourceGeneration,
         string? decision,
+        string? scopeRef,
         IToolGovernanceAuditReader reader,
         ICurrentRequestContext requestContext,
         CancellationToken cancellationToken)
     {
         try
         {
+            var scope = RequestedScope(requestContext, scopeRef);
             var query = new ToolGovernanceAuditQuery
             {
                 OwnerKind = ParseOwnerKind(ownerKind),
-                WorkspaceId = new WorkspaceId(requestContext.Current.WorkspaceId),
+                ScopeRef = scope,
                 RunId = runId,
                 AfterSequence = afterSequence ?? 0,
                 Limit = limit ?? 100,
@@ -77,4 +124,21 @@ public static class ToolGovernanceAuditEndpoints
     }
 
     private static string? NullIfWhiteSpace(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private static ResourceScopeRef RequestedScope(ICurrentRequestContext requestContext, string? value)
+    {
+        var current = requestContext.Current;
+        var requested = string.IsNullOrWhiteSpace(value)
+            ? ResourceScopeRef.Workspace(current.WorkspaceId)
+            : ResourceScopeRef.Parse(value);
+        return requested.Kind switch
+        {
+            ResourceScopeKind.Instance => requested,
+            ResourceScopeKind.Tenant when requested.TargetId == current.TenantId => requested,
+            ResourceScopeKind.Workspace when requested.TargetId == current.WorkspaceId => requested,
+            _ => throw new ToolGovernanceAuditValidationException(
+                "execution_scope_not_authorized",
+                "The requested execution scope is not the current Instance, Tenant, or Workspace context.")
+        };
+    }
 }

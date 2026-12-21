@@ -1,0 +1,23 @@
+@inherits FunctionContentEditorBase
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+
+@if (Contract?.Collections.Count > 0)
+{
+    <FormField Label="@Strings["ContentEditor.Collection"]" Required Help="@Strings["ContentEditor.CollectionHelp"]">
+        <ClearableSelect TValue="string" Value="@Selection" ValueChanged="SelectAsync" disabled="@ReadOnly" aria-required="true" required data-testid="source-collection-path">
+            <option value="">@Strings["ContentEditor.SelectCollection"]</option>
+            @foreach (var item in Contract.Collections)
+            { <option value="@("path:" + item.DataPath)">@(item.DataPath.Length == 0 ? "$" : item.DataPath) · @Strings["ContentEditor.ObjectArray"]</option> }
+        </ClearableSelect>
+    </FormField>
+    @if (Selection.Length == 0) { <p class="muted" role="status">@Strings["ContentEditor.CollectionRequired"]</p> }
+}
+else
+{
+    <p role="status">@Strings["ContentEditor.UnknownCollection"]</p>
+    <FunctionContentFields Function="Function" Value="Value" ReadOnly="ReadOnly" ValueChanged="ValueChanged" SchemaVersions="SchemaVersions" />
+}
+@code {
+    private string Selection => Value.Parameters.TryGetProperty("path", out var path) && path.ValueKind == JsonValueKind.String ? "path:" + path.GetString() : "";
+    private Task SelectAsync(string? value) => ChangeAsync(FlowFunctionConfiguration.SelectCollection(Value, value, Contract));
+}

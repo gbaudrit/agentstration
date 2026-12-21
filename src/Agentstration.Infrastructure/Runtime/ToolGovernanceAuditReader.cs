@@ -10,8 +10,74 @@ namespace Agentstration.Infrastructure.Runtime;
 public sealed class ToolGovernanceAuditReader(
     IRuntimeRunStore runtimeRuns,
     IFlowRepository flowRuns,
-    ICurrentRequestContext requestContext) : IToolGovernanceAuditReader
+    ICurrentRequestContext requestContext,
+    IRuntimeRunExecutionScope runtimeExecutionScope,
+    ToolResponseCaptures? captures = null) : IToolGovernanceAuditReader
 {
+    public async Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default)
+    {
+        Validate(query);
+        if (query.ToolCallId is not { Length: > 0 and <= 1024 } || query.InvocationId is not { Length: > 0 and <= 1024 })
+            throw new ToolGovernanceAuditValidationException("tool_call_required", "A Tool call and invocation are required.");
+        query = await AuthorizeCaptureAsync(query, cancellationToken);
+        return captures is null ? null : await captures.ReadAsync(query, cancellationToken);
+    }
+
+    public Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        CancellationToken cancellationToken = default) =>
+        ReadModelCaptureAsync(query, modelCallId, prompt: false, cancellationToken);
+
+    public Task<ToolResponseCapture?> GetModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        CancellationToken cancellationToken = default) =>
+        ReadModelCaptureAsync(query, modelCallId, prompt: true, cancellationToken);
+
+    private async Task<ToolResponseCapture?> ReadModelCaptureAsync(ToolGovernanceAuditQuery query, Guid modelCallId,
+        bool prompt, CancellationToken cancellationToken)
+    {
+        Validate(query);
+        if (modelCallId == Guid.Empty)
+            throw new ToolGovernanceAuditValidationException("model_call_required", "A model call is required.");
+        query = await AuthorizeCaptureAsync(query, cancellationToken, prompt);
+        if (captures is null) return null;
+        return prompt ? await captures.ReadModelPromptAsync(query, modelCallId, cancellationToken)
+            : await captures.ReadModelInputAsync(query, modelCallId, cancellationToken);
+    }
+
+    private async Task<ToolGovernanceAuditQuery> AuthorizeCaptureAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken, bool prompt = false)
+    {
+        var current = requestContext.Current;
+        var logicalScope = requestContext.AccessMode switch
+        {
+            ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.TenantId),
+            _ => ResourceScopeRef.Workspace(current.WorkspaceId)
+        };
+        var physicalScope = current.WorkspaceId == Guid.Empty ? logicalScope : ResourceScopeRef.Workspace(current.WorkspaceId);
+        if (query.ScopeRef != logicalScope && query.ScopeRef != physicalScope)
+            throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
+        query = query with { ScopeRef = physicalScope };
+        var logicalOverride = physicalScope == logicalScope ? (ResourceScopeRef?)null : logicalScope;
+        if (query.OwnerKind == ToolExecutionOwnerKind.FlowRun)
+        {
+            var scope = FlowScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
+            if (await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
+                throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
+        }
+        else
+        {
+            var scope = RuntimeScope(query.ScopeRef) with { LogicalScopeRef = logicalOverride };
+            if (prompt)
+            {
+                try { await runtimeExecutionScope.ValidateReadAsync(scope, cancellationToken); }
+                catch (RuntimeRunValidationException) { throw new ToolGovernanceAuditRunNotFoundException(query.RunId); }
+            }
+            var storedScope = (await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken))?.Value.Scope;
+            if (storedScope is null || (prompt ? storedScope with { PrincipalId = scope.PrincipalId } : storedScope) != scope)
+                throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
+        }
+        return query;
+    }
+
     public async Task<ToolGovernanceAuditPage> ListAsync(
         ToolGovernanceAuditQuery query,
         CancellationToken cancellationToken = default)
@@ -35,10 +101,12 @@ public sealed class ToolGovernanceAuditReader(
         ToolGovernanceAuditQuery query,
         CancellationToken cancellationToken)
     {
-        if (await runtimeRuns.GetAsync(query.WorkspaceId, query.RunId, cancellationToken) is null)
+        var expectedScope = RuntimeScope(query.ScopeRef);
+        var stored = await runtimeRuns.GetExactAsync(query.ScopeRef, query.RunId, cancellationToken);
+        if (stored is null || stored.Value.Scope != expectedScope)
             throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
-        var events = await runtimeRuns.ListEventsAsync(
-            query.WorkspaceId,
+        var events = await runtimeRuns.ListEventsExactAsync(
+            query.ScopeRef,
             query.RunId,
             query.AfterSequence,
             cancellationToken);
@@ -52,13 +120,11 @@ public sealed class ToolGovernanceAuditReader(
         ToolGovernanceAuditQuery query,
         CancellationToken cancellationToken)
     {
-        var current = requestContext.Current;
-        var scope = new FlowRunScope(current.TenantId, new WorkspaceId(current.WorkspaceId), current.PrincipalId);
-        if (scope.WorkspaceId != query.WorkspaceId
-            || await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
+        var scope = FlowScope(query.ScopeRef);
+        if (await flowRuns.GetRunAsync(scope, query.RunId, cancellationToken) is null)
             throw new ToolGovernanceAuditRunNotFoundException(query.RunId);
-        var events = await flowRuns.ListRunEventsAsync(
-            query.WorkspaceId,
+        var events = await flowRuns.ListRunEventsExactAsync(
+            query.ScopeRef,
             query.RunId,
             query.AfterSequence,
             cancellationToken);
@@ -137,6 +203,34 @@ public sealed class ToolGovernanceAuditReader(
             throw new ToolGovernanceAuditValidationException(
                 "invalid_resource_generation",
                 "resourceGeneration must be greater than zero.");
+    }
+
+    private RuntimeRunScope RuntimeScope(ResourceScopeRef scopeRef)
+    {
+        var current = requestContext.Current;
+        return scopeRef.Kind switch
+        {
+            ResourceScopeKind.Instance => RuntimeRunScope.Instance(current.PrincipalId),
+            ResourceScopeKind.Tenant when scopeRef.TargetId == current.TenantId =>
+                RuntimeRunScope.Tenant(current.TenantId, current.PrincipalId),
+            ResourceScopeKind.Workspace when scopeRef.TargetId == current.WorkspaceId =>
+                RuntimeRunScope.Workspace(current.TenantId, new WorkspaceId(current.WorkspaceId), current.PrincipalId),
+            _ => throw new ToolGovernanceAuditRunNotFoundException(string.Empty)
+        };
+    }
+
+    private FlowRunScope FlowScope(ResourceScopeRef scopeRef)
+    {
+        var current = requestContext.Current;
+        return scopeRef.Kind switch
+        {
+            ResourceScopeKind.Instance => FlowRunScope.Instance(current.PrincipalId),
+            ResourceScopeKind.Tenant when scopeRef.TargetId == current.TenantId =>
+                FlowRunScope.Tenant(current.TenantId, current.PrincipalId),
+            ResourceScopeKind.Workspace when scopeRef.TargetId == current.WorkspaceId =>
+                FlowRunScope.Workspace(current.TenantId, new WorkspaceId(current.WorkspaceId), current.PrincipalId),
+            _ => throw new ToolGovernanceAuditRunNotFoundException(string.Empty)
+        };
     }
 
     private static string RequiredString(JsonElement payload, string name) =>

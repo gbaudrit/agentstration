@@ -91,10 +91,11 @@ public sealed record EntryPresentation
     public EntryResultsPresentation Results { get; init; } = new();
 }
 
-public sealed record EntryBinding(EntryBindingKind Kind, string ResourceId, ResourceNamespace? Namespace = null);
+public sealed record EntryBinding(EntryBindingKind Kind, string ResourceId, ResourceNamespace? Namespace = null, ResourceScopeRef? ScopeRef = null);
 public sealed record EntryResolvedTarget(string FlowResourceId, string Version, EntryVersionStrategy VersionStrategy = EntryVersionStrategy.Pinned)
 {
     public ResourceNamespace Namespace { get; init; } = ResourceNamespace.Default;
+    public ResourceScopeRef? ScopeRef { get; init; }
 }
 public sealed record EntryConversationBehavior(bool Enabled = true, EntryResolvedTarget? ContinuationTarget = null);
 public sealed record EntryBehavior(TaskCreationMode TaskCreationMode = TaskCreationMode.Automatic, bool AllowConversation = true, bool StreamResponse = true, EntryConversationBehavior? Conversation = null);
@@ -105,13 +106,15 @@ public sealed record EntryDraft
     public required EntryId Id { get; init; }
     public required string Name { get; init; }
     public string Type { get; init; } = WorkResourceTypes.Entries;
-    public string ApiVersion { get; init; } = WorkplaceApiVersions.CoreV1;
+    public string ApiVersion { get; init; } = ResourceApiVersions.CoreV1;
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public required EntryPresentation Presentation { get; init; }
     public EntryExposure Exposure { get; init; } = new();
     public required EntryBinding Binding { get; init; }
     public EntryBinding? PublishedBinding { get; init; }
+    public ResourceOrigin? Origin { get; init; }
+    public ResourceBootstrapApplication? AppliedBy { get; init; }
     public EntryBehavior Behavior { get; init; } = new();
     public long Revision { get; init; } = 1;
     public DateTimeOffset UpdatedAt { get; init; }
@@ -123,12 +126,14 @@ public sealed record EntryResource
     public required EntryId Id { get; init; }
     public required string Name { get; init; }
     public string Type { get; init; } = WorkResourceTypes.Entries;
-    public string ApiVersion { get; init; } = WorkplaceApiVersions.CoreV1;
+    public string ApiVersion { get; init; } = ResourceApiVersions.CoreV1;
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public required EntryPresentation Presentation { get; init; }
     public EntryExposure Exposure { get; init; } = new();
     public required EntryResolvedTarget ResolvedTarget { get; init; }
+    public ResourceOrigin? Origin { get; init; }
+    public ResourceBootstrapApplication? AppliedBy { get; init; }
     public EntryBehavior Behavior { get; init; } = new();
     public int Version { get; init; } = 1;
     public DateTimeOffset PublishedAt { get; init; }

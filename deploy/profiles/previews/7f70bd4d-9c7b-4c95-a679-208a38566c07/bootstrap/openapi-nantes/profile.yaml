@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: openapi-nantes
+definition:
+  displayName: Nantes - OpenAPI installation options
+  description: Authorize Nantes API discovery through the enrolled OpenAPI extension.
+  targetScope: instance

@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Agentstration.Runtime.Tests/Agentstration.Runtime.Tests.csproj" />
+  <Project Path="Agentstration.Runtime.Integration.Tests/Agentstration.Runtime.Integration.Tests.csproj" />
+  <Project Path="Agentstration.Awp.Tests/Agentstration.Awp.Tests.csproj" />
+</Solution>

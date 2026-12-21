@@ -10,6 +10,7 @@
   <data name="Tab.Designer"><value>Designer</value></data>
   <data name="Tab.Runs"><value>Runs</value></data>
   <data name="Tab.Deployments"><value>Deployments</value></data>
+  <data name="Tab.Access"><value>Access</value></data>
   <data name="CurrentVersion"><value>Current version</value></data>
   <data name="NotPublished"><value>Not published</value></data>
   <data name="ActiveVersion"><value>Active {0}</value></data>
@@ -29,6 +30,8 @@
   <data name="ExecutionProfile"><value>Execution profile</value></data>
   <data name="LastPublication"><value>Last publication</value></data>
   <data name="ManagedByNamespace"><value>This Flow is managed by namespace</value></data>
+  <data name="InheritedScope"><value>This Flow is inherited from scope {0}.</value></data>
+  <data name="InheritedReadOnlyHelp"><value>Its definition and published versions are read-only from this workspace.</value></data>
   <data name="PublishedVersionPrefix"><value>Its active published version can be inspected in the</value></data>
   <data name="ReadOnlyOrchestrationView"><value>read-only orchestration view</value></data>
   <data name="ReadOnlyDesigner"><value>read-only Flow Designer</value></data>
@@ -40,7 +43,7 @@
   <data name="DefinitionIdentityHelp"><value>Update the Flow’s details here. Open the Designer to edit its steps and connections.</value></data>
   <data name="DefinitionIdentitySection"><value>Identity and description</value></data>
   <data name="DefinitionDraftHelp"><value>Changes saved here remain in the draft until it is published.</value></data>
-  <data name="DefinitionPublishedHelp"><value>This namespaced Flow is published and read-only.</value></data>
+  <data name="DefinitionPublishedHelp"><value>This inherited Flow is published and read-only in this workspace.</value></data>
   <data name="DefinitionIdentityFixedHelp"><value>Fixed when the Flow is created.</value></data>
   <data name="DefinitionDraftUnavailable"><value>No editable draft is available for this Flow. Open the Designer to inspect its definition.</value></data>
   <data name="DefinitionDisplayNameRequired"><value>Enter a display name before saving.</value></data>
@@ -85,4 +88,15 @@
   <data name="ExecutionPreview"><value>Execution preview</value></data>
   <data name="ExecutionPreviewHelp"><value>Review the current Flow topology at a glance.</value></data>
 <data name="Tab.Definition"><value>Definition</value></data><data name="Tab.YAML"><value>YAML</value></data><data name="RawDefinition"><value>Raw definition</value></data><data name="FlowYaml"><value>Flow YAML</value></data><data name="FlowYamlEditableHelp"><value>Edit the complete Flow definition as YAML.</value></data><data name="FlowYamlReadOnlyHelp"><value>This published Flow definition is read-only.</value></data><data name="Source"><value>Source</value></data><data name="ReadOnly"><value>Read-only</value></data><data name="FlowYamlDefinition"><value>Flow YAML definition</value></data><data name="OpenYamlEditor"><value>Open YAML editor</value></data>
+<data name="Refresh" xml:space="preserve"><value>Refresh</value></data>
+<data name="ResourceUid" xml:space="preserve"><value>Resource UID</value></data>
+<data name="DefinitionConfiguration" xml:space="preserve"><value>Saved Flow configuration</value></data>
+<data name="Metadata" xml:space="preserve"><value>Saved metadata</value></data>
+<data name="IdentityMismatch" xml:space="preserve"><value>The returned Flow does not match this resource.</value></data>
+<data name="Back" xml:space="preserve"><value>Back to Flows</value></data>
+  <data name="ListFlows" xml:space="preserve"><value>Flow list</value></data>
+  <data name="ResourceManifestHelp" xml:space="preserve"><value>This manifest reflects the saved resource. Edit the Flow from Definition or its editor.</value></data>
+  <data name="OpenFlowEditor" xml:space="preserve"><value>Open Flow editor</value></data>
+  <data name="RefreshDraftConflict"><value>The saved Flow or its metadata draft changed elsewhere. Your inputs are retained; discard them to load the newer snapshot.</value></data>
+  <data name="HistoryUnavailable"><value>Published versions or recent runs could not be read. Refresh to try again.</value></data>
 </root>

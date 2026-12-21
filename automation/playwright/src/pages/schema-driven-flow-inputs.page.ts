@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { selectResourceSection } from './resource-sections.js';
 
 interface DraftWire {
   value: { displayName: string; description?: string; tags?: Record<string, string> };
@@ -9,6 +10,11 @@ interface DraftWire {
 interface FlowRunWire {
   id: string;
   input: Record<string, unknown>;
+}
+
+interface FlowRunLocation {
+  id: string;
+  scopeRef?: string;
 }
 
 export interface SchemaDrivenFlowInputFixture {
@@ -57,8 +63,8 @@ export class SchemaDrivenFlowInputsPage {
     await this.openRunDialog(consoleUrl, flowName, false);
     await this.exerciseGeneratedEditor();
     await this.exerciseVersionChangeAndFallback();
-    const runId = await this.submit();
-    await this.assertSubmittedInput(consoleUrl, runId, { count: 2 });
+    const run = await this.submit();
+    await this.assertSubmittedInput(consoleUrl, run, { count: 2 });
 
     await this.openRunDialog(consoleUrl, flowName, true);
     await expect(this.editor.getByTestId(TestIds.common.schemaFormMode)).toBeVisible();
@@ -165,19 +171,24 @@ export class SchemaDrivenFlowInputsPage {
     await expect(submit).toBeEnabled();
   }
 
-  private async submit(): Promise<string> {
+  private async submit(): Promise<FlowRunLocation> {
     await this.page.getByTestId(TestIds.flowObservability.runSubmit).click();
     await this.page.waitForURL(url => /\/flow-runs\/[^/]+$/.test(url.pathname), { timeout: 30_000 });
-    const runId = this.page.url().split('/').at(-1);
+    const location = new URL(this.page.url());
+    const runId = location.pathname.split('/').at(-1);
     if (!runId) throw new Error('The submitted Flow Run did not expose its identifier.');
-    return decodeURIComponent(runId);
+    return {
+      id: decodeURIComponent(runId),
+      scopeRef: location.searchParams.get('scopeRef') ?? undefined,
+    };
   }
 
-  private async assertSubmittedInput(consoleUrl: string, runId: string, expectedInput: Record<string, unknown>): Promise<void> {
-    const response = await this.page.request.get(`${consoleUrl}/api/flowRuns/${encodeURIComponent(runId)}`);
+  private async assertSubmittedInput(consoleUrl: string, run: FlowRunLocation, expectedInput: Record<string, unknown>): Promise<void> {
+    const query = run.scopeRef ? `?scopeRef=${encodeURIComponent(run.scopeRef)}` : '';
+    const response = await this.page.request.get(`${consoleUrl}/api/flowRuns/${encodeURIComponent(run.id)}${query}`);
     expect(response.status(), await response.text()).toBe(200);
-    const run = await response.json() as FlowRunWire;
-    expect(run.input).toEqual(expectedInput);
+    const flowRun = await response.json() as FlowRunWire;
+    expect(flowRun.input).toEqual(expectedInput);
   }
 
   private async openRunDialog(consoleUrl: string, flowName: string, namespaced: boolean): Promise<void> {
@@ -187,11 +198,7 @@ export class SchemaDrivenFlowInputsPage {
     const response = await this.page.goto(`${consoleUrl}${path}`, { waitUntil: 'domcontentloaded' });
     if (!response?.ok()) throw new Error(`Flow details route '${path}' returned HTTP ${response?.status() ?? 'no response'}.`);
     await this.page.getByTestId(TestIds.flowObservability.flowDetails).waitFor({ state: 'visible' });
-    const runTab = this.page.locator('.section-tabs button').nth(2);
-    await expect(async () => {
-      await runTab.click();
-      await expect(runTab).toHaveClass(/active/, { timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
+    await selectResourceSection(this.page, 'runs');
     await this.page.getByTestId(TestIds.flowObservability.runOpen).click();
     await expect(this.dialog).toBeVisible();
   }

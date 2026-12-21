@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader><resheader name="version"><value>2.0</value></resheader>
-  <data name="DataSources" xml:space="preserve"><value>Sources de données</value></data><data name="DataSourcesHelp" xml:space="preserve"><value>Gérez les origines gouvernées indépendamment des projections qui consomment leurs artefacts.</value></data>
+  <data name="DataSources" xml:space="preserve"><value>Sources de données</value></data><data name="DataSourcesHelp" xml:space="preserve"><value>Composez des acquisitions d’opérations gouvernées en datasets logiques dans des Storages existants.</value></data>
   <data name="Profiles" xml:space="preserve"><value>Profils de source de données</value></data><data name="ProfilesHelp" xml:space="preserve"><value>Définissez des contrats réutilisables de configuration et d’acquisition.</value></data>
   <data name="Create" xml:space="preserve"><value>Créer</value></data><data name="Refresh" xml:space="preserve"><value>Actualiser</value></data><data name="Loading" xml:space="preserve"><value>Chargement…</value></data><data name="Open" xml:space="preserve"><value>Ouvrir</value></data><data name="Back" xml:space="preserve"><value>Retour</value></data><data name="Delete" xml:space="preserve"><value>Supprimer</value></data><data name="Save" xml:space="preserve"><value>Enregistrer</value></data><data name="Saving" xml:space="preserve"><value>Enregistrement…</value></data>
   <data name="EmptySources" xml:space="preserve"><value>Aucune source de données n’a été créée.</value></data><data name="EmptyProfiles" xml:space="preserve"><value>Aucun profil de source de données n’est visible dans ce contexte.</value></data>
@@ -33,4 +33,478 @@
   <data name="DataSourceYamlHelp" xml:space="preserve"><value>Modifiez la ressource Data Source complète au format YAML.</value></data>
   <data name="ResourceManifest" xml:space="preserve"><value>Manifeste de ressource</value></data>
   <data name="SaveYaml" xml:space="preserve"><value>Enregistrer le YAML</value></data>
+  <data name="Discovery" xml:space="preserve"><value>Découverte</value></data>
+  <data name="DiscoveryTargets" xml:space="preserve"><value>Cibles d’acquisition découvertes</value></data>
+  <data name="DiscoveryHelp" xml:space="preserve"><value>Exécutez le Flow de découverte du profil, examinez ses choix bornés et promouvez explicitement ceux qui peuvent être acquis.</value></data>
+  <data name="StartDiscovery" xml:space="preserve"><value>Lancer la découverte</value></data>
+  <data name="NoDiscovery" xml:space="preserve"><value>Aucune découverte réussie n’est encore disponible.</value></data>
+  <data name="Choice" xml:space="preserve"><value>Choix</value></data>
+  <data name="Parent" xml:space="preserve"><value>Parent</value></data>
+  <data name="Eligible" xml:space="preserve"><value>Éligible</value></data>
+  <data name="Ineligible" xml:space="preserve"><value>Non éligible</value></data>
+  <data name="Promote" xml:space="preserve"><value>Promouvoir</value></data>
+  <data name="AcquisitionTarget" xml:space="preserve"><value>Cible d’acquisition</value></data>
+  <data name="AcquisitionTargets" xml:space="preserve"><value>Cibles d’acquisition</value></data>
+  <data name="SelectTarget" xml:space="preserve"><value>Sélectionner une cible</value></data>
+  <data name="Stale" xml:space="preserve"><value>Obsolète</value></data>
+  <data name="Current" xml:space="preserve"><value>À jour</value></data>
+  <data name="TargetName" xml:space="preserve"><value>Nom de la cible</value></data>
+  <data name="DiscoveryFlow" xml:space="preserve"><value>Flow de découverte (facultatif)</value></data>
+  <data name="DiscoveryToolBindings" xml:space="preserve"><value>Associations d’outils de découverte (JSON)</value></data>
+  <data name="Access"><value>Accès</value></data>
+  <data name="ManagedReadOnly"><value>Géré · lecture seule</value></data><data name="Editable"><value>Modifiable</value></data><data name="ManagedProfileHelp"><value>Ce profil et ses révisions publiées sont contrôlés par l’installation de l’extension et ne peuvent pas être modifiés directement.</value></data><data name="ManagingExtension"><value>Extension gestionnaire</value></data>
+  <data name="OperationalLoadFailed" xml:space="preserve"><value>La définition de la source de données est chargée, mais son état opérationnel ou son historique n’a pas pu être chargé. Rechargez la page pour réessayer.</value></data>
+  <data name="DiscoveryFlowTitle" xml:space="preserve"><value>Flow de découverte</value></data>
+  <data name="DiscoveryHistory" xml:space="preserve"><value>Historique des découvertes</value></data>
+  <data name="DiscoveryLiveUpdates" xml:space="preserve"><value>L’état des exécutions et les choix découverts sont actualisés automatiquement pendant une exécution active.</value></data>
+  <data name="OperationalRefreshFailed" xml:space="preserve"><value>Impossible d’actualiser l’état des exécutions. Les résultats affichés ont été conservés. Utilisez Actualiser pour réessayer.</value></data>
+  <data name="DiscoveryResultsTab" xml:space="preserve"><value>Résultats</value></data>
+  <data name="DiscoveryHistoryTab" xml:space="preserve"><value>Historique</value></data>
+  <data name="ReconcileTarget" xml:space="preserve"><value>Réconcilier</value></data>
+  <data name="ReconcileHelp" xml:space="preserve"><value>Après une redécouverte, réconciliez une cible existante pour adopter explicitement le nouveau choix tout en conservant son identité et son historique d’acquisition.</value></data>
+  <data name="ReconcileUnavailable" xml:space="preserve"><value>Lancez une nouvelle découverte réussie contenant ce choix éligible, puis actualisez les résultats.</value></data>
+  <data name="TargetNameInUse" xml:space="preserve"><value>Ce nom de cible existe déjà. Réconciliez la cible existante ci-dessous, ou choisissez un autre nom pour une nouvelle cible.</value></data>
+  <data name="TargetConcurrencyConflict" xml:space="preserve"><value>La cible a été modifiée depuis son chargement. Actualisez les résultats, vérifiez la cible, puis réessayez.</value></data>
+  <data name="TargetPromoted" xml:space="preserve"><value>Déjà promu</value></data>
+  <data name="TargetNameUsed" xml:space="preserve"><value>Nom déjà utilisé</value></data>
+  <data name="AcquiredArtifacts" xml:space="preserve"><value>Artefacts acquis</value></data>
+  <data name="ViewAcquiredArtifacts" xml:space="preserve"><value>Voir les artefacts</value></data>
+  <data name="HideAcquiredArtifacts" xml:space="preserve"><value>Masquer les artefacts</value></data>
+  <data name="AcquiredArtifactUnavailable" xml:space="preserve"><value>Cet artefact est indisponible.</value></data>
+  <data name="CreateAcquisitionTool"><value>Créer un Tool</value></data>
+  <data name="CreateAcquisitionToolHelp"><value>Chaque appel relance une acquisition avec la cible et les paramètres ci-dessous, puis renvoie une référence d’artefact.</value></data>
+  <data name="AcquisitionToolSource"><value>Source de données</value></data>
+  <data name="AcquisitionToolSuggestedName"><value>{0} · {1}</value></data>
+  <data name="AcquisitionToolWorkspace"><value>Créer dans</value></data>
+  <data name="AcquisitionToolParameters"><value>Paramètres fixes</value></data>
+  <data name="AcquisitionToolOutput"><value>Artefact de sortie</value></data>
+  <data name="AcquisitionToolConflict"><value>Un Tool porte déjà ce nom. Choisissez un autre nom technique.</value></data>
+  <data name="AcquisitionToolForbidden"><value>Vous n’avez pas l’autorisation de créer un Tool à partir de cette acquisition.</value></data>
+  <data name="AcquisitionToolCreateFailed"><value>Le Tool n’a pas pu être créé à partir de cette acquisition.</value></data>
+  <data name="Cancel"><value>Annuler</value></data>
+<data name="VersionState.Active"><value>Active</value></data><data name="VersionState.Published"><value>Publiée</value></data>  <data name="PublishedVersion" xml:space="preserve"><value>Version publiée</value></data>
+  <data name="DatasetStorageOrProfile" xml:space="preserve"><value>Storage / profil</value></data>
+  <data name="DatasetHelp" xml:space="preserve"><value>Un dataset logique acquis depuis une opération gouvernée dans un Storage existant.</value></data>
+  <data name="DatasetStorage" xml:space="preserve"><value>Storage de contenu</value></data>
+  <data name="DatasetPinnedUnavailable" xml:space="preserve"><value>Révision épinglée indisponible — sélectionnez explicitement une révision actuelle.</value></data>
+  <data name="DatasetStorageHelp" xml:space="preserve"><value>Sélectionnez un Storage capable de conserver et de relire le contenu acquis.</value></data>
+  <data name="DatasetPrefix" xml:space="preserve"><value>Préfixe du dataset</value></data>
+  <data name="DatasetPrefixHelp" xml:space="preserve"><value>Répertoire relatif facultatif se terminant par /. Le segment datasets est réservé ; une partition unique du dataset est toujours ajoutée.</value></data>
+  <data name="DatasetOperation" xml:space="preserve"><value>Opération</value></data>
+  <data name="DatasetOperationHelp" xml:space="preserve"><value>Sélectionnez une révision exacte d’une opération en lecture seule. Les actions suivent un parcours distinct.</value></data>
+  <data name="DatasetNoConfiguration" xml:space="preserve"><value>Sans configuration</value></data>
+  <data name="DatasetParametersHelp" xml:space="preserve"><value>Ces paramètres sauvegardés sont validés et fixés pour chaque acquisition. Les valeurs par défaut du schéma ne sont jamais remplies automatiquement.</value></data>
+  <data name="DatasetLegacyProfile" xml:space="preserve"><value>Depuis un profil historique</value></data>
+  <data name="DatasetService" xml:space="preserve"><value>Connected Service</value></data>
+  <data name="DatasetFixedCallHelp" xml:space="preserve"><value>L’acquisition utilise l’opération, les paramètres et le Storage sauvegardés. Les substitutions par l’appelant sont refusées.</value></data>
+  <data name="DatasetNotReady" xml:space="preserve"><value>La composition sauvegardée est indisponible. Vérifiez ses révisions exactes, son activation et ses accès avant une acquisition.</value></data>
+  <data name="DatasetContent" xml:space="preserve"><value>Contenu acquis</value></data>
+  <data name="DatasetReadContent" xml:space="preserve"><value>Lire le contenu</value></data>
+  <data name="DatasetStructuredRecordLimit" xml:space="preserve"><value>Le nombre d’enregistrements dépasse la limite configurée par publication.</value></data>
+  <data name="DatasetStructuredInputTooLarge" xml:space="preserve"><value>Le contenu acquis dépasse la taille maximale autorisée pour l’ingestion structurée.</value></data>
+  <data name="DatasetExecutionFailed" xml:space="preserve"><value>Échec de l’acquisition.</value></data>
+  <data name="DatasetContentUntrusted" xml:space="preserve"><value>Le contenu est affiché comme des données et n’est jamais exécuté.</value></data>
+  <data name="DatasetContentTruncated" xml:space="preserve"><value>Cet aperçu est limité au premier segment du contenu.</value></data>
+  <data name="DatasetCloseContent" xml:space="preserve"><value>Fermer le contenu</value></data>
+  <data name="DatasetLoadFailed" xml:space="preserve"><value>Le dataset ou ses dépendances disponibles n’ont pas pu être chargés.</value></data>
+  <data name="DatasetActionFailed" xml:space="preserve"><value>L’action a été refusée ou n’a pas abouti. Vérifiez les révisions actuelles, les valeurs saisies et les accès, puis réessayez explicitement.</value></data>
+  <data name="DatasetAcquisitionNotAuthorized" xml:space="preserve"><value>Vous n’êtes pas autorisé à lancer des acquisitions dans le Workspace opérationnel.</value></data>
+  <data name="DatasetServiceHelp" xml:space="preserve"><value>Choisissez le service connecté propriétaire de l’opération d’acquisition. La découverte et l’activation se gèrent sur ce service.</value></data>
+  <data name="DatasetManageOperations" xml:space="preserve"><value>Ouvrir la découverte et les opérations du service</value></data>
+  <data name="DatasetSelectOperationFirst" xml:space="preserve"><value>Choisissez un service connecté, puis une opération pour configurer ses paramètres d’appel enregistrés.</value></data>
+  <data name="DatasetNoServiceOperations" xml:space="preserve"><value>Aucune opération n’est actuellement disponible pour ce service. Ouvrez son onglet Découverte pour découvrir et examiner ses opérations.</value></data>
+  <data name="DatasetOperationTypeUnavailable" xml:space="preserve"><value>La version exacte du type d’opération est indisponible. Vérifiez sa référence et les accès.</value></data>
+  <data name="DatasetOperationAdapterUnavailable" xml:space="preserve"><value>Ce type d’opération ne fournit pas de Flow d’acquisition. Il ne peut pas alimenter une Data Source activée.</value></data>
+  <data name="DatasetOperationNotReadOnly" xml:space="preserve"><value>L’acquisition nécessite une opération en lecture seule de type requête-réponse.</value></data>
+  <data name="DatasetOperationSchemaMissing" xml:space="preserve"><value>Le schéma effectif d’entrée ou de sortie est absent ou non pris en charge pour l’acquisition.</value></data>
+  <data name="DatasetParametersUnavailable" xml:space="preserve"><value>Les paramètres sont disponibles lorsque l’opération prend en charge l’acquisition.</value></data>
+  <data name="DatasetParametersInvalid" xml:space="preserve"><value>Les paramètres sauvegardés ne respectent pas le schéma d’entrée de l’opération.</value></data>
+  <data name="DatasetPrefixInvalid" xml:space="preserve"><value>Utilisez un préfixe de répertoire relatif se terminant par /, sans .. ni le segment réservé datasets.</value></data>
+  <data name="DatasetErrorReference" xml:space="preserve"><value>Référence de l’erreur :</value></data>
+  <data name="DatasetEdit" xml:space="preserve"><value>Modifier</value></data>
+  <data name="DatasetCancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="DatasetSections" xml:space="preserve"><value>Sections de la source de données</value></data>
+  <data name="DatasetContentTab" xml:space="preserve"><value>Contenu</value></data>
+  <data name="DatasetComposition" xml:space="preserve"><value>Chaîne d’acquisition</value></data>
+  <data name="DatasetDataSource" xml:space="preserve"><value>Source de données</value></data>
+  <data name="DatasetBytes" xml:space="preserve"><value>{0:N0} octets</value></data>
+  <data name="DatasetViewFlowRun" xml:space="preserve"><value>Voir l’exécution du Flow</value></data>
+  <data name="DatasetSavedConfiguration" xml:space="preserve"><value>Configuration sauvegardée</value></data>
+  <data name="DatasetIdentity" xml:space="preserve"><value>Identité</value></data>
+  <data name="DatasetSavedAcquisition" xml:space="preserve"><value>Acquisition configurée</value></data>
+  <data name="DatasetDestination" xml:space="preserve"><value>Destination du dataset</value></data>
+  <data name="DatasetIsolatedContent" xml:space="preserve"><value>Chaque Data Source conserve son propre dataset. Les contraintes du Storage restent appliquées.</value></data>
+  <data name="DatasetRecentAcquisitions" xml:space="preserve"><value>Dernières acquisitions</value></data>
+  <data name="DatasetAllHistory" xml:space="preserve"><value>Tout l’historique</value></data>
+  <data name="DatasetNoContent" xml:space="preserve"><value>Aucun contenu acquis n’est disponible pour le moment. Lancez une acquisition, puis actualisez son historique.</value></data>
+  <data name="DatasetContentAcquisition" xml:space="preserve"><value>Acquisition à consulter</value></data>
+  <data name="DatasetYamlHelp" xml:space="preserve"><value>Manifeste en lecture seule de la source de données sauvegardée. Utilisez l’onglet Définition pour modifier sa configuration.</value></data>
+  <data name="SequenceHelp" xml:space="preserve"><value>Les fonctions et les Flows s’exécutent dans cet ordre ; les contrats se transmettent d’une étape à la suivante.</value></data>
+  <data name="SequenceIdentity" xml:space="preserve"><value>Aucune transformation : conserver l’entrée.</value></data>
+  <data name="SequenceUnavailable" xml:space="preserve"><value>Le Flow publié ou ses dépendances n’ont pas pu être chargés.</value></data>
+  <data name="SequenceInvalid" xml:space="preserve"><value>La séquence de transformations n’a pas pu être enregistrée. Vérifiez que les versions sélectionnées sont disponibles et que leurs contrats d’entrée, de paramètres et de sortie sont compatibles.</value></data>
+  <data name="CompositionValidationReason" xml:space="preserve"><value>Validation de la composition :</value></data>
+  <data name="SequencePosition" xml:space="preserve"><value>Transformation {0}</value></data>
+  <data name="SequenceFlow" xml:space="preserve"><value>Version publiée du Flow</value></data>
+  <data name="SequenceUp" xml:space="preserve"><value>Monter</value></data>
+  <data name="SequenceDown" xml:space="preserve"><value>Descendre</value></data>
+  <data name="SequenceRemove" xml:space="preserve"><value>Retirer la transformation</value></data>
+  <data name="SequenceAdd" xml:space="preserve"><value>Ajouter une transformation</value></data>
+  <data name="CompositionTitle" xml:space="preserve"><value>Orchestration des Flows et transformations</value></data>
+  <data name="CompositionOrchestration" xml:space="preserve"><value>Flow d’orchestration</value></data>
+  <data name="CompositionStandard" xml:space="preserve"><value>Orchestration standard</value></data>
+  <data name="CompositionBoundaryHelp" xml:space="preserve"><value>Configurez les points déclarés. L’acquisition et la publication restent gouvernées par la source.</value></data>
+  <data name="CompositionOrphanHelp" xml:space="preserve"><value>Ce point n’est pas déclaré par l’orchestration sélectionnée. Retirez sa configuration ou sélectionnez son Flow d’origine avant d’enregistrer.</value></data>
+  <data name="CompositionRemovePoint" xml:space="preserve"><value>Retirer la configuration du point</value></data>
+  <data name="LifecycleTitle" xml:space="preserve"><value>Fraîcheur et historique</value></data>
+  <data name="LifecycleEnable" xml:space="preserve"><value>Configurer la fraîcheur et la conservation</value></data>
+  <data name="LifecycleTtl" xml:space="preserve"><value>Durée de fraîcheur (hh:mm:ss)</value></data>
+  <data name="LifecycleTtlHelp" xml:space="preserve"><value>Laissez vide pour ne pas appliquer d’expiration automatique. La durée commence lorsque le résultat est disponible avec succès.</value></data>
+  <data name="LifecycleHistory" xml:space="preserve"><value>Conserver les versions précédentes réussies</value></data>
+  <data name="LifecycleRetention" xml:space="preserve"><value>Durée de conservation de l’historique (hh:mm:ss)</value></data>
+  <data name="LifecycleHistoryHelp" xml:space="preserve"><value>Sans historique, le dernier résultat réussi reste disponible jusqu’au succès de son remplacement. Les exécutions et curseurs de lecture en cours protègent leur contenu exact.</value></data>
+  <data name="LifecycleDurationInvalid" xml:space="preserve"><value>Saisissez une durée positive sous la forme heures:minutes:secondes (au maximum 3 650 jours).</value></data>
+  <data name="LifecycleStorageRequired" xml:space="preserve"><value>La fraîcheur et l’historique des acquisitions nécessitent un Storage d’entrée.</value></data>
+  <data name="DirectPermission" xml:space="preserve"><value>Autoriser l’acquisition directe sans Storage d’entrée</value></data>
+  <data name="DirectPermissionHelp" xml:space="preserve"><value>Sans Storage d’entrée, chaque nouvelle projection acquiert un résultat borné en mémoire. Les métadonnées et la provenance restent disponibles ; le Snapshot final est stocké séparément.</value></data>
+  <data name="DirectInput" xml:space="preserve"><value>Entrée directe · sans Storage intermédiaire</value></data>
+  <data name="DirectResult" xml:space="preserve"><value>Résultat direct · contenu temporaire</value></data>
+  <data name="DirectResultHelp" xml:space="preserve"><value>Le contenu a été transmis à sa projection ; l’historique d’acquisition conserve son identité et sa provenance.</value></data>
+  <data name="ContentRetired" xml:space="preserve"><value>Contenu retiré · provenance conservée</value></data>
+  <data name="ContentRetirementPending" xml:space="preserve"><value>Retrait du contenu en attente</value></data>
+  <data name="SequenceCreate" xml:space="preserve"><value>Créer un flow de transformation</value></data>
+  <data name="SequenceCreateHelp" xml:space="preserve"><value>Le brouillon reprend les contrats d’entrée et de sortie déclarés lorsqu’ils sont disponibles. Sans contrat déclaré, la frontière reste sans contrainte. Le Designer s’ouvre dans un autre onglet ; vos modifications de la source restent ici.</value></data>
+  <data name="SequenceNoPublishedFlows" xml:space="preserve"><value>Aucun Flow de transformation publié n’est disponible dans ce contexte. Créez-en un, définissez sa transformation et publiez-le, puis actualisez la liste.</value></data>
+  <data name="SequenceRefresh" xml:space="preserve"><value>Actualiser les Flows</value></data>
+  <data name="SequenceCancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="SequenceCreateDraft" xml:space="preserve"><value>Créer le brouillon et ouvrir le Designer</value></data>
+  <data name="SequenceOpenDesigner" xml:space="preserve"><value>Ouvrir le Designer dans un autre onglet</value></data>
+  <data name="SequenceCreated" xml:space="preserve"><value>Brouillon créé. Après sa publication dans le Designer, actualisez les Flows pour l’ajouter à la séquence.</value></data>
+  <data name="SequenceCreateFailed" xml:space="preserve"><value>Le brouillon n’a pas pu être créé. Vérifiez le nom, le contexte et les droits de création des Flows, puis réessayez.</value></data>
+  <data name="SequenceClose" xml:space="preserve"><value>Fermer</value></data>
+  <data name="SequenceSearchFlow" xml:space="preserve"><value>Rechercher un Flow</value></data>
+  <data name="SequenceResource" xml:space="preserve"><value>Flow</value></data>
+  <data name="SequenceVersion" xml:space="preserve"><value>Version publiée</value></data>
+  <data name="SequenceOpenVersion" xml:space="preserve"><value>Ouvrir cette version du Flow</value></data>
+  <data name="BeforePublicationTitle" xml:space="preserve"><value>Transformations avant publication</value></data>
+  <data name="BeforePublicationHelp" xml:space="preserve"><value>Ces transformations traitent les résultats réunis de toutes les sources d’entrée, avant la création et la publication du Snapshot.</value></data>
+  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirmez le mapping du DataSpace avant d’enregistrer la Data Source.</value></data>
+  <data name="SequenceFunction" xml:space="preserve"><value>Fonction et version</value></data>
+  <data name="SequenceAddFunction" xml:space="preserve"><value>Ajouter une fonction</value></data>
+  <data name="AcquisitionOutputSchema" xml:space="preserve"><value>Schéma adopté pour la réponse de l’opération</value></data>
+  <data name="ProjectedOutputSchema" xml:space="preserve"><value>Schéma adopté pour la sortie de projection</value></data>
+  <data name="Documents.QueryTitle" xml:space="preserve"><value>Interroger les documents acquis</value></data>
+  <data name="Documents.QueryHelp" xml:space="preserve"><value>Les requêtes lisent la publication immuable de l’acquisition sélectionnée. Elles ne déclenchent aucune acquisition.</value></data>
+  <data name="Documents.Publication" xml:space="preserve"><value>Publication sélectionnée</value></data>
+  <data name="Documents.SchemaVersion" xml:space="preserve"><value>Schéma de requête publié</value></data>
+  <data name="Documents.EnvelopeHelp" xml:space="preserve"><value>Les requêtes suivent la structure des documents stockés. Sélectionner un sous-schéma ne découpe pas l’enveloppe acquise.</value></data>
+  <data name="Documents.ToolTitle" xml:space="preserve"><value>Publier un Tool de requête</value></data>
+  <data name="Documents.ToolMode" xml:space="preserve"><value>Sélection de l’acquisition</value></data>
+  <data name="Documents.ToolLatest" xml:space="preserve"><value>Dernière acquisition réussie ou précisée à l’appel</value></data>
+  <data name="Documents.ToolExact" xml:space="preserve"><value>Uniquement cette acquisition</value></data>
+  <data name="Documents.ToolModeHelp" xml:space="preserve"><value>Le mode dynamique lit la dernière acquisition réussie et conservée dans ce contexte, sauf si l’appel fournit acquisitionId. Le mode fixe conserve cette acquisition exacte.</value></data>
+  <data name="Documents.ToolContractHelp" xml:space="preserve"><value>Chaque version du Tool fixe l’identité de la Data Source, le contexte d’acquisition, la version du schéma et le profil de requête. Un contrat modifié exige une republication explicite. La pagination conserve l’acquisition choisie à la première page.</value></data>
+  <data name="Documents.PublishTool" xml:space="preserve"><value>Publier le Tool de requête</value></data>
+  <data name="Documents.ToolPublished" xml:space="preserve"><value>Tool de requête publié :</value></data>
+  <data name="Documents.ContractMismatch" xml:space="preserve"><value>Le contrat de l’acquisition diffère de cette version du Tool. Inspectez la dernière acquisition ou publiez une nouvelle version ; utilisez le mode fixe pour cette acquisition.</value></data>
+  <data name="Documents.Unavailable" xml:space="preserve"><value>Cette acquisition ne possède pas de publication structurée conservée et disponible pour les requêtes.</value></data>
+  <data name="Documents.CursorInvalid" xml:space="preserve"><value>Cette continuation de requête est indisponible ou expirée. Relancez la requête.</value></data>
+  <data name="Documents.QueryFailed" xml:space="preserve"><value>La requête ou la publication du Tool a échoué. Vérifiez l’acquisition sélectionnée, le profil de requête et les permissions.</value></data>
+  <data name="Queries" xml:space="preserve"><value>Queries</value></data>
+  <data name="Tools" xml:space="preserve"><value>Tools</value></data>
+  <data name="Queries.SaveDraft" xml:space="preserve"><value>Enregistrer le brouillon</value></data>
+  <data name="Queries.SaveHelp" xml:space="preserve"><value>Enregistrez cette requête JSON sous sa propre identité, puis publiez-la et exposez-la depuis Queries et Tools.</value></data>
+  <data name="Queries.Saved" xml:space="preserve"><value>Brouillon de Query enregistré. Ouvrez Queries pour le publier.</value></data>
+  <data name="Queries.Help" xml:space="preserve"><value>Les Queries possèdent leurs brouillons et versions publiées immuables. Enregistrez une requête depuis le Contenu acquis pour en créer une.</value></data>
+  <data name="Queries.ToolsHelp" xml:space="preserve"><value>Les expositions publiées pour cette Data Source sont rechargées depuis le stockage. Modifier ouvre la définition du Tool pour préparer une nouvelle version. Un relais fixe le nom de Query et éventuellement sa version ; sinon chaque appel résout la dernière publication.</value></data>
+  <data name="Queries.EditTool" xml:space="preserve"><value>Modifier</value></data>
+  <data name="Queries.NoTools" xml:space="preserve"><value>Aucun Tool de requête publié pour cette Data Source.</value></data>
+  <data name="Queries.Empty" xml:space="preserve"><value>Aucune Query enregistrée. Testez une requête dans Contenu puis enregistrez son brouillon.</value></data>
+  <data name="Queries.Version" xml:space="preserve"><value>Version publiée</value></data>
+  <data name="Queries.QueryVersion" xml:space="preserve"><value>Version de Query</value></data>
+  <data name="Queries.Latest" xml:space="preserve"><value>Dernière version publiée</value></data>
+  <data name="Queries.LatestAcquisition" xml:space="preserve"><value>Dernière acquisition réussie ou précisée à l’appel</value></data>
+  <data name="Queries.Legacy" xml:space="preserve"><value>Tool direct d’acquisition (existant)</value></data>
+  <data name="Queries.Select" xml:space="preserve"><value>Query à exposer</value></data>
+  <data name="Queries.VersionHelp" xml:space="preserve"><value>Sans version exacte, le prochain appel utilise la publication la plus récente. Les modifications du brouillon sont sans effet. Les contrats incompatibles sont refusés explicitement.</value></data>
+  <data name="Queries.Approval" xml:space="preserve"><value>Exiger une approbation pour ce Tool</value></data>
+  <data name="Queries.State" xml:space="preserve"><value>État</value></data>
+  <data name="Queries.Edit" xml:space="preserve"><value>Ouvrir le brouillon</value></data>
+  <data name="Queries.Json" xml:space="preserve"><value>Requête JSON</value></data>
+  <data name="Queries.Publish" xml:space="preserve"><value>Enregistrer et publier</value></data>
+  <data name="Queries.Published" xml:space="preserve"><value>Exécuter une version publiée</value></data>
+  <data name="Queries.Run" xml:space="preserve"><value>Exécuter la Query</value></data>
+  <data name="Queries.Next" xml:space="preserve"><value>Page suivante</value></data>
+  <data name="Queries.Resolved" xml:space="preserve"><value>Version de Query et acquisition résolues</value></data>
+  <data name="Queries.Failed" xml:space="preserve"><value>L’opération sur la Query a échoué. Vérifiez le JSON, la version, le contrat et les permissions ; le code précise l’échec.</value></data>
+  <data name="Queries.Done" xml:space="preserve"><value>Enregistrement effectué.</value></data>
+  <data name="Queries.Generic" xml:space="preserve"><value>Exécuteur générique de Query</value></data>
+  <data name="Queries.Reference" xml:space="preserve"><value>JSON d’appel du Tool générique</value></data>
+  <data name="WizardIdentity" xml:space="preserve"><value>Identité</value></data>
+  <data name="WizardAcquisition" xml:space="preserve"><value>Acquisition</value></data>
+  <data name="WizardStorage" xml:space="preserve"><value>Destination</value></data>
+  <data name="WizardTreatments" xml:space="preserve"><value>Traitements</value></data>
+  <data name="WizardContracts" xml:space="preserve"><value>Contrats</value></data>
+  <data name="WizardReview" xml:space="preserve"><value>Vérification</value></data>
+  <data name="WizardCreate" xml:space="preserve"><value>Créer la source</value></data>
+  <data name="WizardReviewTitle" xml:space="preserve"><value>Vérifier avant de créer</value></data>
+  <data name="WizardReviewHelp" xml:space="preserve"><value>Vérifiez la configuration. La création de la source ne lance pas d’acquisition.</value></data>
+  <data name="WizardEdit" xml:space="preserve"><value>Modifier</value></data>
+  <data name="WizardIdentityRequired" xml:space="preserve"><value>Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.</value></data>
+  <data name="WizardAcquisitionRequired" xml:space="preserve"><value>Sélectionnez un service connecté et une opération d’acquisition exacte.</value></data>
+  <data name="WizardStorageRequired" xml:space="preserve"><value>Configurez un DataSpace ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.</value></data>
+  <data name="WizardLifecycleInvalid" xml:space="preserve"><value>Vérifiez les durées de fraîcheur et d’historique et leurs exigences de Storage.</value></data>
+  <data name="WizardInlineContract" xml:space="preserve"><value>Contrat intégré</value></data>
+  <data name="WizardNoContract" xml:space="preserve"><value>Non configuré</value></data>
+  <data name="WizardStandardOrchestration" xml:space="preserve"><value>Orchestration standard</value></data>
+  <data name="WizardLifecycleOff" xml:space="preserve"><value>Fraîcheur et conservation non configurées</value></data>
+  <data name="WizardNoExpiry" xml:space="preserve"><value>Sans expiration automatique</value></data>
+  <data name="WizardNoHistory" xml:space="preserve"><value>Versions précédentes réussies non conservées</value></data>
+  <data name="WizardEditIdentity" xml:space="preserve"><value>Modifier : identité</value></data>
+  <data name="WizardEditAcquisition" xml:space="preserve"><value>Modifier : acquisition</value></data>
+  <data name="WizardEditStorage" xml:space="preserve"><value>Modifier : stockage</value></data>
+  <data name="WizardEditTreatments" xml:space="preserve"><value>Modifier : traitements</value></data>
+  <data name="WizardEditContracts" xml:space="preserve"><value>Modifier : contrats</value></data>
+  <data name="WizardTransformationCount" xml:space="preserve"><value>{0} transformation(s), dans l’ordre configuré</value></data>
+  <data name="WizardFormInvalid" xml:space="preserve"><value>Corrigez les champs invalides avant de créer la source de données.</value></data>
+  <data name="WizardNotEntered" xml:space="preserve"><value>Non renseigné</value></data>
+  <data name="WizardNotSelected" xml:space="preserve"><value>Non sélectionné</value></data>
+  <data name="ProfileCreateAndPublish" xml:space="preserve"><value>Créer et publier</value></data>
+  <data name="ProfileCreateAndPublishHelp" xml:space="preserve"><value>La création enregistre le profil et publie la version indiquée ci-dessous.</value></data>
+  <data name="ProfileExecution" xml:space="preserve"><value>Politiques d’exécution</value></data>
+  <data name="ProfileFieldRequired" xml:space="preserve"><value>Renseignez une valeur.</value></data>
+  <data name="ProfileIdentityInvalid" xml:space="preserve"><value>Renseignez un espace de noms valide.</value></data>
+  <data name="ProfileJsonInvalid" xml:space="preserve"><value>Renseignez un JSON valide avec la structure attendue.</value></data>
+  <data name="ProfileSaveBeforeYaml" xml:space="preserve"><value>Enregistrez ou abandonnez les modifications de la définition avant de modifier le YAML.</value></data>
+  <data name="ProfileSaveBeforePublication" xml:space="preserve"><value>Enregistrez ou abandonnez les modifications de la définition avant de publier ou d’activer une version.</value></data>
+  <data name="ProfilePublicationPending" xml:space="preserve"><value>Le profil a été créé, mais sa publication n’a pas été confirmée. Vérifiez ses révisions publiées, puis relancez la publication si nécessaire.</value></data>
+  <data name="ProfileRefreshDraftConflict" xml:space="preserve"><value>Le profil enregistré a changé. Votre brouillon de définition ou de YAML et son ETag initial sont conservés. Abandonnez les modifications pour charger le profil enregistré.</value></data>
+  <data name="ProfileResourceIdentityMismatch" xml:space="preserve"><value>Le profil retourné ne correspond pas à l’identité demandée.</value></data>
+  <data name="SourceRefreshDraftConflict" xml:space="preserve"><value>La source de données enregistrée a changé. Vos brouillons et leur ETag initial sont conservés. Abandonnez les modifications pour charger la version enregistrée.</value></data>
+  <data name="SourceDiscard" xml:space="preserve"><value>Abandonner</value></data>
+  <data name="SourceSettingValue" xml:space="preserve"><value>Valeur</value></data>
+  <data name="SourceNamespaceInvalid" xml:space="preserve"><value>Saisissez un espace de noms valide.</value></data>
+  <data name="Preview.Tree" xml:space="preserve"><value>Arbre</value></data>
+  <data name="Preview.JsonSource" xml:space="preserve"><value>JSON source</value></data>
+  <data name="Preview.Property" xml:space="preserve"><value>Propriété</value></data>
+  <data name="Preview.Type" xml:space="preserve"><value>Type</value></data>
+  <data name="Preview.Value" xml:space="preserve"><value>Valeur</value></data>
+  <data name="Preview.Excerpt" xml:space="preserve"><value>Extrait : la valeur affichée est bornée.</value></data>
+  <data name="Preview.DisplayBounds" xml:space="preserve"><value>Affichage : au plus 100 enfants par conteneur, 12 niveaux et 512 caractères par scalaire. L’exécution conserve la valeur complète.</value></data>
+  <data name="Preview.More" xml:space="preserve"><value>Afficher la suite</value></data>
+  <data name="Preview.Properties" xml:space="preserve"><value>{0} propriétés</value></data>
+  <data name="Preview.Items" xml:space="preserve"><value>{0} éléments</value></data>
+  <data name="Preview.Acquire" xml:space="preserve"><value>Acquérir un échantillon</value></data>
+  <data name="Preview.Recalculate" xml:space="preserve"><value>Recalculer l’aperçu</value></data>
+  <data name="Preview.DeleteSample" xml:space="preserve"><value>Supprimer l’échantillon</value></data>
+  <data name="Preview.Unavailable" xml:space="preserve"><value>Cet échantillon ou aperçu autorisé est indisponible. Vérifiez l’opération, les permissions et les limites configurées.</value></data>
+  <data name="Preview.Input" xml:space="preserve"><value>Entrée</value></data>
+  <data name="Preview.Output" xml:space="preserve"><value>Sortie</value></data>
+  <data name="Preview.Title" xml:space="preserve"><value>Aperçu</value></data>
+  <data name="Preview.Stale" xml:space="preserve"><value>Cet aperçu est périmé. Recalculez-le pour le brouillon courant.</value></data>
+  <data name="Preview.NoSample" xml:space="preserve"><value>Acquérez un échantillon pour prévisualiser les transformations.</value></data>
+  <data name="Preview.NoStepResult" xml:space="preserve"><value>Recalculez l’aperçu pour inspecter cette étape. Une étape en échec ou non prise en charge arrête les résultats suivants.</value></data>
+  <data name="Preview.Partial" xml:space="preserve"><value>Aperçu arrêté. Les résultats précédents restent consultables.</value></data>
+  <data name="Preview.Collection" xml:space="preserve"><value>Collection à extraire</value></data>
+  <data name="Preview.SelectCollection" xml:space="preserve"><value>Sélectionner une collection déclarée</value></data>
+  <data name="Preview.ObjectArray" xml:space="preserve"><value>tableau d’objets</value></data>
+  <data name="Preview.DerivedHelp" xml:space="preserve"><value>Le contrat des éléments provient du schéma précédent exact. Les chemins des données et du schéma restent distincts.</value></data>
+  <data name="Preview.ManualRequired" xml:space="preserve"><value>Aucune collection prise en charge non ambiguë n’est connue. Configurez explicitement le chemin et le contrat des éléments ci-dessous.</value></data>
+  <data name="Preview.UnsupportedFlow" xml:space="preserve"><value>Ce Flow ne dispose pas d’une frontière d’aperçu gouvernée. L’aperçu s’arrête ici sans l’exécuter.</value></data>
+  <data name="Preview.Undetermined" xml:space="preserve"><value>Non déterminé</value></data>
+  <data name="Preview.Origin" xml:space="preserve"><value>Origine</value></data>
+  <data name="Preview.ParentHash" xml:space="preserve"><value>Empreinte du schéma parent</value></data>
+  <data name="Preview.Compatibility.Verified" xml:space="preserve"><value>Compatibilité vérifiée</value></data>
+  <data name="Preview.Compatibility.Incompatible" xml:space="preserve"><value>Contrats incompatibles</value></data>
+  <data name="Preview.Compatibility.Undetermined" xml:space="preserve"><value>Compatibilité non déterminée ; la validation à l’exécution reste requise</value></data>
+  <data name="Preview.State.Pending" xml:space="preserve"><value>Échantillon en attente</value></data>
+  <data name="Preview.State.Running" xml:space="preserve"><value>Acquisition de l’échantillon brut</value></data>
+  <data name="Preview.State.Ready" xml:space="preserve"><value>Échantillon disponible</value></data>
+  <data name="Preview.State.Invalid" xml:space="preserve"><value>Échantillon capturé ; validation du contrat en échec</value></data>
+  <data name="Preview.State.Failed" xml:space="preserve"><value>Acquisition de l’échantillon en échec</value></data>
+  <data name="Preview.State.Cancelled" xml:space="preserve"><value>Échantillon annulé</value></data>
+  <data name="Preview.Type.Object" xml:space="preserve"><value>objet</value></data>
+  <data name="Preview.Type.Array" xml:space="preserve"><value>tableau</value></data>
+  <data name="Preview.Type.String" xml:space="preserve"><value>chaîne</value></data>
+  <data name="Preview.Type.Number" xml:space="preserve"><value>nombre</value></data>
+  <data name="Preview.Type.True" xml:space="preserve"><value>booléen</value></data>
+  <data name="Preview.Type.False" xml:space="preserve"><value>booléen</value></data>
+  <data name="Preview.Type.Null" xml:space="preserve"><value>null</value></data>
+  <data name="Preview.Type.Undefined" xml:space="preserve"><value>indisponible</value></data>
+  <data name="Preview.FindConsumed" xml:space="preserve"><value>Rechercher les acquisitions compatibles</value></data>
+  <data name="Preview.NoConsumed" xml:space="preserve"><value>Aucune entrée conservée compatible n’est disponible. Préparez explicitement la Data Source en amont. Un résultat final publié est une entrée consommée, jamais un échantillon brut de l’opération.</value></data>
+  <data name="Preview.ConsumedAcquisition" xml:space="preserve"><value>Acquisition consommée exacte</value></data>
+  <data name="Preview.SelectAcquisition" xml:space="preserve"><value>Sélectionner une acquisition</value></data>
+  <data name="Preview.PrepareConsumed" xml:space="preserve"><value>Préparer cette entrée consommée</value></data>
+  <data name="Preview.PreparedStale" xml:space="preserve"><value>L’entrée préparée est périmée. Préparez-la à nouveau après modification des liaisons, règles ou compositions.</value></data>
+  <data name="Preview.PrepareAggregate" xml:space="preserve"><value>Préparer l’entrée agrégée de l’aperçu</value></data>
+  <data name="Preview.AggregateUnavailable" xml:space="preserve"><value>Aperçu agrégé indisponible. Les entrées compatibles obligatoires doivent être préparées. Les projections et points de composition personnalisés sans frontière d’aperçu gouvernée sont indisponibles.</value></data>
+  <data name="Preview.Content" xml:space="preserve"><value>Contenu natif</value></data>
+  <data name="Preview.EffectiveContracts" xml:space="preserve"><value>Contrats effectifs</value></data>
+  <data name="Preview.Precedence" xml:space="preserve"><value>L’opération et les versions de Function/Flow sélectionnées contribuent aux contrats effectifs. Les contrats supplémentaires rédigés sont validés à leur propre frontière ; un échantillon ne définit jamais un schéma faisant autorité.</value></data>
+  <data name="Preview.Expired" xml:space="preserve"><value>Échantillon expiré. Acquérez ou préparez un autre échantillon.</value></data>
+  <data name="Preview.Advanced" xml:space="preserve"><value>Configuration avancée / manuelle</value></data>
+  <data name="Preview.DerivedStale" xml:space="preserve"><value>Le contrat déduit des éléments appartient à un autre contrat amont. Sélectionnez à nouveau la collection ou modifiez explicitement la liaison manuelle.</value></data>
+  <data name="Preview.Source" xml:space="preserve"><value>Source</value></data>
+  <data name="Preview.Transport" xml:space="preserve"><value>Réponse brute du transport</value></data>
+  <data name="Preview.Focus" xml:space="preserve"><value>Accéder à l’aperçu sélectionné</value></data>
+  <data name="Preview.NoPreparedSample" xml:space="preserve"><value>Préparez un échantillon d’entrée compatible pour prévisualiser cette séquence.</value></data>
+  <data name="Preview.CancelSample" xml:space="preserve"><value>Annuler l’acquisition de l’échantillon</value></data>
+  <data name="Preview.RawSampleId" xml:space="preserve"><value>Identifiant de l’échantillon brut Data Source</value></data>
+  <data name="Preview.PrepareSourceHelp" xml:space="preserve"><value>Acquérez explicitement un échantillon brut sur la Data Source, puis collez son identifiant ici. La préparation applique une seule fois la séquence enregistrée de cette Data Source sans publier de contenu de production.</value></data>
+  <data name="Preview.PrepareSource" xml:space="preserve"><value>Préparer le résultat de la Data Source</value></data>
+<data name="SequenceTextInputHelp" xml:space="preserve"><value>Cette fonction attend un texte issu de l’étape précédente. Si celle-ci renvoie un objet JSON, ajoutez d’abord une sélection JSON du champ texte (pour une réponse HTTP : /content).</value></data>
+
+<data name="SequenceFunctionInputIncompatible" xml:space="preserve"><value>Une fonction de transformation n’accepte pas le résultat de l’étape précédente. Ajoutez une sélection ou une projection JSON pour fournir une valeur conforme à son contrat d’entrée.</value></data>
+
+<data name="SequenceAcquisitionContentHelp" xml:space="preserve"><value>Cette transformation reçoit le contenu texte de la réponse d’acquisition. Cette sélection est figée à l’enregistrement.</value></data>
+
+  <data name="Preview.ReplaceSample" xml:space="preserve"><value>Remplacer l’échantillon</value></data>
+  <data name="Preview.SampleMissing" xml:space="preserve"><value>Aucun échantillon acquis</value></data>
+  <data name="Preview.AvailableUntil" xml:space="preserve"><value>Disponible jusqu’au {0}</value></data>
+  <data name="Preview.ReuseHelp" xml:space="preserve"><value>Réutilisez cet échantillon pendant l’édition. Recalculez l’aperçu après modification des transformations ; remplacez ou préparez l’échantillon uniquement pour actualiser son entrée. Les échantillons expirent après 15 minutes.</value></data>
+  <data name="Preview.Sequence" xml:space="preserve"><value>Séquence</value></data>
+  <data name="Preview.StepCount" xml:space="preserve"><value>{0} transformations</value></data>
+  <data name="Preview.SelectedResult" xml:space="preserve"><value>Résultat de l’étape sélectionnée</value></data>
+  <data name="Preview.RecalculateHelp" xml:space="preserve"><value>Recalculez l’aperçu pour inspecter cette étape avec le même échantillon.</value></data>
+  <data name="Preview.Transformations" xml:space="preserve"><value>Transformations</value></data>
+  <data name="Preview.FunctionHelp" xml:space="preserve"><value>Détails de la fonction</value></data>
+  <data name="Preview.SearchCollections" xml:space="preserve"><value>Rechercher une collection</value></data>
+  <data name="Preview.ContractFormat" xml:space="preserve"><value>Format du schéma</value></data>
+  <data name="Preview.ExactReference" xml:space="preserve"><value>Référence exacte</value></data>
+  <data name="Preview.SchemaPath" xml:space="preserve"><value>Chemin dans le schéma</value></data>
+  <data name="Preview.DefinitionHash" xml:space="preserve"><value>Empreinte de définition</value></data>
+  <data name="Preview.JsonSchema" xml:space="preserve"><value>Schéma JSON</value></data>
+  <data name="Preview.XmlSchema" xml:space="preserve"><value>Schéma XML (XSD)</value></data>
+  <data name="Preview.Derived" xml:space="preserve"><value>Déduit</value></data>
+  <data name="Preview.Adopted" xml:space="preserve"><value>Adopté</value></data>
+  <data name="Preview.SourceOperation" xml:space="preserve"><value>Opération source</value></data>
+  <data name="Preview.ContentUsed" xml:space="preserve"><value>Contenu utilisé</value></data>
+  <data name="Preview.ContentContract" xml:space="preserve"><value>Contrat de contenu</value></data>
+  <data name="Preview.TransportContract" xml:space="preserve"><value>Enveloppe de transport</value></data>
+  <data name="Preview.InputContract" xml:space="preserve"><value>Contrat d’entrée</value></data>
+  <data name="Preview.Format.Rss" xml:space="preserve"><value>XML · RSS</value></data>
+  <data name="Preview.Format.Atom" xml:space="preserve"><value>XML · Atom</value></data>
+  <data name="Preview.Format.Xml" xml:space="preserve"><value>XML</value></data>
+  <data name="Preview.Format.Json" xml:space="preserve"><value>JSON</value></data>
+  <data name="Preview.Format.Text" xml:space="preserve"><value>Texte</value></data>
+  <data name="Sequence.CollapseAll" xml:space="preserve"><value>Tout replier</value></data>
+  <data name="Sequence.ExpandAll" xml:space="preserve"><value>Tout déplier</value></data>
+  <data name="Sequence.Collapse" xml:space="preserve"><value>Replier cette carte</value></data>
+  <data name="Sequence.Expand" xml:space="preserve"><value>Déplier cette carte</value></data>
+  <data name="Sequence.Enabled" xml:space="preserve"><value>Activée</value></data>
+  <data name="Sequence.Disabled" xml:space="preserve"><value>Désactivée</value></data>
+  <data name="Sequence.Contracts" xml:space="preserve"><value>Contrats</value></data>
+  <data name="Sequence.NeedsConfiguration" xml:space="preserve"><value>À configurer</value></data>
+  <data name="Sequence.Unavailable" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="Sequence.Incompatible" xml:space="preserve"><value>Contrats incompatibles</value></data>
+  <data name="Sequence.DisabledCompatibility" xml:space="preserve"><value>Non évaluée lorsque l’étape est désactivée</value></data>
+  <data name="Sequence.BypassHelp" xml:space="preserve"><value>Étape désactivée : son entrée est transmise sans modification.</value></data>
+  <data name="Preview.CollectionRequired" xml:space="preserve"><value>Sélectionnez une collection. La racine ($) est valide lorsque l’entrée est un tableau d’objets.</value></data>
+  <data name="Preview.SampleDetails" xml:space="preserve"><value>Détails de l’échantillon</value></data>
+  <data name="Preview.SampleKind" xml:space="preserve"><value>Entrée capturée</value></data>
+  <data name="Preview.RawResponse" xml:space="preserve"><value>Réponse brute de l’opération, avant les transformations Data Source</value></data>
+  <data name="Preview.AggregatedInput" xml:space="preserve"><value>Entrée Knowledge après agrégation</value></data>
+  <data name="Preview.ConsumedResult" xml:space="preserve"><value>Résultat consommé de la Data Source, après ses transformations</value></data>
+  <data name="Preview.SampleSource" xml:space="preserve"><value>Source</value></data>
+  <data name="Preview.CapturedAt" xml:space="preserve"><value>Acquis le</value></data>
+  <data name="Preview.ExpiresAt" xml:space="preserve"><value>Expire le</value></data>
+  <data name="Preview.NamedBindings" xml:space="preserve"><value>Liaisons nommées Knowledge</value></data>
+  <data name="Preview.TechnicalDetails" xml:space="preserve"><value>Détails techniques</value></data>
+  <data name="Preview.ContentSchema" xml:space="preserve"><value>Contrat des contenus</value></data>
+  <data name="Preview.Derivation" xml:space="preserve"><value>Dérivation du contrat</value></data>
+  <data name="Projection.Properties" xml:space="preserve"><value>Propriétés à conserver</value></data>
+  <data name="Projection.Help" xml:space="preserve"><value>Choisissez les propriétés déclarées. Les objets imbriqués gardent leur structure ; les propriétés facultatives absentes restent absentes.</value></data>
+  <data name="Projection.EachItem" xml:space="preserve"><value>Appliqué à chaque item, en conservant l’ordre de la collection.</value></data>
+  <data name="Projection.Search" xml:space="preserve"><value>Rechercher une propriété</value></data>
+  <data name="Projection.All" xml:space="preserve"><value>Tout sélectionner</value></data>
+  <data name="Projection.Clear" xml:space="preserve"><value>Effacer la sélection</value></data>
+  <data name="Projection.Required" xml:space="preserve"><value>Sélectionnez au moins une propriété.</value></data>
+  <data name="Projection.Limit" xml:space="preserve"><value>Sélectionnez au plus 64 chemins de propriété.</value></data>
+  <data name="Projection.Undetermined" xml:space="preserve"><value>Le contrat déclaré des contenus est indisponible, ambigu ou hétérogène. Adoptez un contrat d’entrée ou utilisez la configuration explicite. Aucun contrat n’est déduit des valeurs de l’échantillon.</value></data>
+  <data name="Projection.Type.string" xml:space="preserve"><value>Chaîne</value></data>
+  <data name="Projection.Type.number" xml:space="preserve"><value>Nombre</value></data>
+  <data name="Projection.Type.integer" xml:space="preserve"><value>Entier</value></data>
+  <data name="Projection.Type.boolean" xml:space="preserve"><value>Booléen</value></data>
+  <data name="Projection.Type.object" xml:space="preserve"><value>Objet</value></data>
+  <data name="Projection.Type.array" xml:space="preserve"><value>Tableau</value></data>
+  <data name="Projection.Type.null" xml:space="preserve"><value>Null</value></data>
+  <data name="Projection.Type.unknown" xml:space="preserve"><value>Non déterminé</value></data>
+  <data name="Sequence.ContractsRefreshing" xml:space="preserve"><value>Actualisation des contrats…</value></data>
+  <data name="Acquisition.ArtifactCount" xml:space="preserve"><value>{0} artefacts</value></data>
+  <data name="Acquisition.ArtifactCount.One" xml:space="preserve"><value>1 artefact</value></data>
+  <data name="Acquisition.OpenArtifact" xml:space="preserve"><value>Ouvrir l’Artifact</value></data>
+  <data name="DatasetIngestionSchemaMismatch" xml:space="preserve"><value>Les données à ingérer ne respectent pas le schéma source déclaré.</value></data>
+  <data name="DatasetStorageSection" xml:space="preserve"><value>Stockage</value></data>
+  <data name="Queries.New" xml:space="preserve"><value>Créer une Query</value></data>
+  <data name="Queries.Type" xml:space="preserve"><value>Query</value></data>
+  <data name="Queries.Expose" xml:space="preserve"><value>Exposer comme Tool</value></data>
+  <data name="Queries.DefaultWaiting" xml:space="preserve"><value>La Query get apparaîtra dès que le contrat de lecture de la source sera disponible.</value></data>
+  <data name="Queries.Source" xml:space="preserve"><value>Source de données</value></data>
+  <data name="Queries.Unpublished" xml:space="preserve"><value>Non publiée</value></data>
+  <data name="Queries.Preview" xml:space="preserve"><value>Prévisualiser les résultats</value></data>
+  <data name="Queries.Fields" xml:space="preserve"><value>Champs et opérations</value></data>
+  <data name="Queries.Field" xml:space="preserve"><value>Champ</value></data>
+  <data name="Queries.Return" xml:space="preserve"><value>Retourner</value></data>
+  <data name="Queries.Filter" xml:space="preserve"><value>Filtrer</value></data>
+  <data name="Queries.Sort" xml:space="preserve"><value>Trier</value></data>
+  <data name="Queries.OData" xml:space="preserve"><value>Requête OData effective</value></data>
+  <data name="Queries.FixedOptions" xml:space="preserve"><value>Options OData avancées</value></data>
+  <data name="Queries.OutputSchema" xml:space="preserve"><value>Schéma de sortie de la Query</value></data>
+  <data name="Queries.RecordSchema" xml:space="preserve"><value>Schéma de l’enregistrement matérialisé</value></data>
+  <data name="Queries.SourceSchema" xml:space="preserve"><value>Schéma logique de la source</value></data>
+  <data name="Queries.ReadSource" xml:space="preserve"><value>Prévisualiser en lisant la source</value></data>
+  <data name="Queries.NoResults" xml:space="preserve"><value>Aucun résultat</value></data>
+  <data name="Queries.NoContract" xml:space="preserve"><value>Une acquisition interrogeable ou un schéma logique déclaré pour la source est nécessaire.</value></data>
+  <data name="Queries.Duplicate" xml:space="preserve"><value>Dupliquer</value></data>
+  <data name="Queries.Discard" xml:space="preserve"><value>Abandonner</value></data>
+  <data name="Queries.UpdateExposedTool" xml:space="preserve"><value>Publier une nouvelle version du Tool exposé si le contrat change</value></data>
+  <data name="Queries.FilterValue" xml:space="preserve"><value>Valeur du filtre</value></data>
+  <data name="Queries.FilterOperator" xml:space="preserve"><value>Opérateur</value></data>
+  <data name="Queries.SortDirection" xml:space="preserve"><value>Sens du tri</value></data>
+  <data name="Queries.Ascending" xml:space="preserve"><value>Croissant</value></data>
+  <data name="Queries.Descending" xml:space="preserve"><value>Décroissant</value></data>
+  <data name="DirectQueryStorage" xml:space="preserve"><value>Interroger directement la source</value></data>
+  <data name="DirectQueryStorageHelp" xml:space="preserve"><value>Les Query lisent la source connectée à chaque appel initial. Enregistrez pour appliquer ce changement de destination aux prochaines lectures.</value></data>
+  <data name="Queries.UpdateTool" xml:space="preserve"><value>Mettre à jour le Tool exposé</value></data>
+  <data name="Queries.ManifestHelp" xml:space="preserve"><value>Consultez la définition enregistrée de la Query au format YAML.</value></data>
+  <data name="Queries.DefaultFieldsHelp" xml:space="preserve"><value>La Query par défaut suit le modèle de la source. Dupliquez-la pour personnaliser les champs et les opérations.</value></data>
+  <data name="Queries.NextVersion" xml:space="preserve"><value>Version à publier</value></data>
+  <data name="Queries.PublishSaved" xml:space="preserve"><value>Publier la Query</value></data>
+  <data name="Queries.VersionExists" xml:space="preserve"><value>Cette version est déjà publiée. La prochaine version disponible a été renseignée.</value></data>
+  <data name="Queries.VersionPublished" xml:space="preserve"><value>Version {0} de la Query publiée.</value></data>
+  <data name="Queries.FieldsHelp" xml:space="preserve"><value>Choisissez les champs à retourner et ceux utilisables pour filtrer ou trier les résultats.</value></data>
+  <data name="Queries.Default" xml:space="preserve"><value>Par défaut</value></data>
+  <data name="Queries.Publication" xml:space="preserve"><value>Publication</value></data>
+  <data name="Queries.Draft" xml:space="preserve"><value>Brouillon actuel</value></data>
+  <data name="Queries.Results" xml:space="preserve"><value>Résultats</value></data>
+  <data name="Queries.NoAcquisitions" xml:space="preserve"><value>Aucune acquisition structurée conservée n’est disponible. Actualisez après une acquisition réussie.</value></data>
+  <data name="Queries.UnsupportedOperation" xml:space="preserve"><value>Indisponible pour ce type de champ</value></data>
+  <data name="Queries.CurrentDefinition" xml:space="preserve"><value>Définition actuelle</value></data>
+  <data name="Queries.NoODataOptions" xml:space="preserve"><value>Aucune option OData</value></data>
+  <data name="Queries.FixedOptionsJson" xml:space="preserve"><value>Options fixes (JSON)</value></data>
+  <data name="Queries.ODataProjectionHelp" xml:space="preserve"><value>Sélectionnez les champs à retourner dans Champs et opérations.</value></data>
+  <data name="Queries.Filters" xml:space="preserve"><value>Filtres</value></data>
+  <data name="Queries.Sorts" xml:space="preserve"><value>Tris</value></data>
+  <data name="Queries.AddFilter" xml:space="preserve"><value>Ajouter un filtre</value></data>
+  <data name="Queries.AddSort" xml:space="preserve"><value>Ajouter un tri</value></data>
+  <data name="Queries.RemoveFilter" xml:space="preserve"><value>Retirer le filtre</value></data>
+  <data name="Queries.RemoveSort" xml:space="preserve"><value>Retirer le tri</value></data>
+  <data name="Queries.MoveSortUp" xml:space="preserve"><value>Remonter le tri</value></data>
+  <data name="Queries.MoveSortDown" xml:space="preserve"><value>Descendre le tri</value></data>
+  <data name="Queries.FilterConjunction" xml:space="preserve"><value>Tous les filtres doivent être satisfaits.</value></data>
+  <data name="Queries.SortPriority" xml:space="preserve"><value>Le premier tri est prioritaire. Les suivants départagent les valeurs égales.</value></data>
+  <data name="Queries.IsNull" xml:space="preserve"><value>Est nul</value></data>
+  <data name="Queries.IsNotNull" xml:space="preserve"><value>N’est pas nul</value></data>
+  <data name="Queries.True" xml:space="preserve"><value>Vrai</value></data>
+  <data name="Queries.False" xml:space="preserve"><value>Faux</value></data>
+  <data name="Queries.FilterInvalidValue" xml:space="preserve"><value>Saisissez une valeur du type attendu pour le champ {0}.</value></data>
+  <data name="Queries.GuidHelp" xml:space="preserve"><value>UUID au format 00000000-0000-0000-0000-000000000000.</value></data>
+  <data name="Queries.DateHelp" xml:space="preserve"><value>Date au format AAAA-MM-JJ.</value></data>
+  <data name="Queries.DateTimeHelp" xml:space="preserve"><value>Date et heure ISO 8601 avec fuseau horaire.</value></data>
+  <data name="Queries.ErrorTitle" xml:space="preserve"><value>Erreur de Query</value></data>
+  <data name="Queries.OpenTool" xml:space="preserve"><value>Ouvrir le Tool</value></data>
+  <data name="Queries.LinkedTool" xml:space="preserve"><value>Tool associé</value></data>
+  <data name="Queries.OpenToolSet" xml:space="preserve"><value>Ouvrir le ToolSet de la source</value></data>
+  <data name="Queries.PreviewCriteriaChanged" xml:space="preserve"><value>Les résultats précédents restent affichés. Relancez la Query pour appliquer les critères actuels.</value></data>
 </root>

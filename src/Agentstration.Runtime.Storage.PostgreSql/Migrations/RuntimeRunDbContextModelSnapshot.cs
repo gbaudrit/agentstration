@@ -25,6 +25,11 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
 
             modelBuilder.Entity("Agentstration.Runtime.Storage.PostgreSql.RuntimeExecutionStateDocument", b =>
                 {
+                    b.Property<string>("ScopeRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid");
 
@@ -51,15 +56,20 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.HasKey("WorkspaceId", "RunId", "RuntimeType", "StateId");
+                    b.HasKey("ScopeRef", "RunId", "RuntimeType", "StateId");
 
-                    b.HasIndex("WorkspaceId", "RunId", "RuntimeType", "CreatedAt");
+                    b.HasIndex("ScopeRef", "RunId", "RuntimeType", "CreatedAt");
 
                     b.ToTable("RuntimeExecutionStates", "runtime");
                 });
 
             modelBuilder.Entity("Agentstration.Runtime.Storage.PostgreSql.RuntimeRunDocument", b =>
                 {
+                    b.Property<string>("ScopeRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid");
 
@@ -93,15 +103,20 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                     b.Property<long>("UpdatedAt")
                         .HasColumnType("bigint");
 
-                    b.HasKey("WorkspaceId", "RunId");
+                    b.HasKey("ScopeRef", "RunId");
 
-                    b.HasIndex("WorkspaceId", "AgentResourceId", "CreatedAt");
+                    b.HasIndex("ScopeRef", "AgentResourceId", "CreatedAt");
 
                     b.ToTable("RuntimeRuns", "runtime");
                 });
 
             modelBuilder.Entity("Agentstration.Runtime.Storage.PostgreSql.RuntimeRunEventDocument", b =>
                 {
+                    b.Property<string>("ScopeRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid");
 
@@ -119,15 +134,20 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                     b.Property<DateTimeOffset>("Timestamp")
                         .HasColumnType("timestamp with time zone");
 
-                    b.HasKey("WorkspaceId", "RunId", "Sequence");
+                    b.HasKey("ScopeRef", "RunId", "Sequence");
 
-                    b.HasIndex("WorkspaceId", "RunId", "Sequence");
+                    b.HasIndex("ScopeRef", "RunId", "Sequence");
 
                     b.ToTable("RuntimeRunEvents", "runtime");
                 });
 
             modelBuilder.Entity("Agentstration.Runtime.Storage.PostgreSql.RuntimeWorkerAssignmentDocument", b =>
                 {
+                    b.Property<string>("ScopeRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid");
 
@@ -149,6 +169,19 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                         .HasColumnType("character varying(64)");
 
                     b.Property<long>("FencingGeneration")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("DeferredDispatchAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("OwnerAssignmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("OwnerScopeRef")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("RunDeadline")
                         .HasColumnType("bigint");
 
                     b.Property<long?>("LeaseExpiresAt")
@@ -196,15 +229,23 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                     b.Property<long>("UpdatedAt")
                         .HasColumnType("bigint");
 
-                    b.HasKey("WorkspaceId", "AssignmentId");
+                    b.HasKey("ScopeRef", "AssignmentId");
 
                     b.HasIndex("State", "LeaseExpiresAt");
+
+                    b.HasIndex("State", "RunDeadline");
+
+                    b.HasIndex("OwnerScopeRef", "OwnerAssignmentId", "State")
+                        .HasDatabaseName("IX_RuntimeWorkerAssignments_Owner");
+
+                    b.HasIndex("State", "DeferredDispatchAt", "CreatedAt", "AssignmentId")
+                        .HasDatabaseName("IX_RuntimeWorkerAssignments_DeferredDispatch");
 
                     b.HasIndex("State", "ActiveWorkerId", "ActiveWorkerSessionId");
 
                     b.HasIndex("State", "RuntimeCapability", "CreatedAt");
 
-                    b.HasIndex("WorkspaceId", "TargetKind", "TargetRunId")
+                    b.HasIndex("ScopeRef", "TargetKind", "TargetRunId")
                         .IsUnique();
 
                     b.ToTable("RuntimeWorkerAssignments", "runtime");

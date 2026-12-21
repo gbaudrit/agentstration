@@ -1,0 +1,35 @@
+@using Agentstration.JsonSchemaToEdm
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+<details class="mapping-card" open>
+    <summary>@Localizer["Materialization.RecordProperties"]</summary>
+    <table class="mapping-properties">
+        <thead><tr><th scope="col">@Localizer["Materialization.SourceProperty"]</th><th scope="col">@Localizer["Materialization.TargetProperty"]</th></tr></thead>
+        <tbody>@Rows(Fields, Mappings, 0)</tbody>
+    </table>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<StructuredSchemaField> Fields { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<PropertyMapping> Mappings { get; set; } = [];
+
+    private RenderFragment Rows(IReadOnlyList<StructuredSchemaField> source, IReadOnlyList<PropertyMapping> mappings,
+        int depth) => @<text>
+        @foreach (var field in source)
+        {
+            var mapped = mappings.FirstOrDefault(candidate => candidate.SourceName == field.Name);
+            <tr @key="field.Path" class="@(mapped is null ? "mapping-excluded" : null)">
+                <td><code style="--mapping-depth:@depth">@field.Name</code></td>
+                <td>
+                    @if (mapped is null) { <small>@Localizer["Materialization.Excluded"]</small> }
+                    else { <span class="mapped-property"><span aria-hidden="true">→</span><code>@mapped.TargetName</code></span> }
+                </td>
+            </tr>
+            @if (mapped is not null && field.Children.Count > 0)
+            {
+                @Rows(field.Children, mapped.Children, depth + 1)
+            }
+        }
+    </text>;
+}

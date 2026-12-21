@@ -1,11 +1,21 @@
 import { test as base } from '@playwright/test';
 import { resolveExternalProductAddresses } from './external-product.js';
 import { startProductHosts, type ProductHosts } from './product-hosts.js';
-import { isActionableConsoleError, isActionableFirstPartyFailure } from '../health/page-health.js';
+import { isActionableAssetResponse, isActionableConsoleError, isActionableFirstPartyFailure } from '../health/page-health.js';
 
 interface AgentstrationWorkerFixtures {
   product: ProductHosts;
+  sourcePolicyFixture: boolean;
+  acquisitionFailureFixture: boolean;
+  governedInventoryFixture: boolean;
+  organizationStructureFixture: boolean;
+  collectionCampaign: boolean;
+  collectionLayoutFixture: boolean;
   authenticationMode: 'Development' | 'Local';
+  initialBootstrapEnabled: boolean;
+  formPendingFixture: boolean;
+  bootstrapProvenanceFixture: boolean;
+  aiProvider: 'Deterministic' | 'Managed';
 }
 
 interface AgentstrationTestFixtures {
@@ -14,14 +24,25 @@ interface AgentstrationTestFixtures {
 
 export const test = base.extend<AgentstrationTestFixtures, AgentstrationWorkerFixtures>({
   authenticationMode: ['Development', { option: true, scope: 'worker' }],
-  product: [async ({ authenticationMode }, use) => {
+  initialBootstrapEnabled: [true, { option: true, scope: 'worker' }],
+  formPendingFixture: [false, { option: true, scope: 'worker' }],
+  bootstrapProvenanceFixture: [false, { option: true, scope: 'worker' }],
+  aiProvider: ['Deterministic', { option: true, scope: 'worker' }],
+  sourcePolicyFixture: [false, { option: true, scope: 'worker' }],
+  acquisitionFailureFixture: [false, { option: true, scope: 'worker' }],
+  governedInventoryFixture: [false, { option: true, scope: 'worker' }],
+  organizationStructureFixture: [false, { option: true, scope: 'worker' }],
+  // The worker-scoped key gives the expanded campaign its own managed product data.
+  collectionLayoutFixture: [false, { option: true, scope: 'worker' }],
+  collectionCampaign: [false, { option: true, scope: 'worker' }],
+  product: [async ({ collectionLayoutFixture, authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture }, use) => {
     const external = resolveExternalProductAddresses(process.env);
     if (external) {
       await use({ ...external, stop: async () => {} });
       return;
     }
 
-    const product = await startProductHosts(authenticationMode);
+    const product = await startProductHosts(authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, collectionLayoutFixture);
     try {
       await use(product);
     } finally {
@@ -41,6 +62,12 @@ export const test = base.extend<AgentstrationTestFixtures, AgentstrationWorkerFi
       const reason = request.failure()?.errorText ?? 'unknown failure';
       if (!isActionableFirstPartyFailure(request.url(), firstPartyOrigins, reason)) return;
       failures.push(`First-party request failed: ${request.method()} ${request.url()} (${reason})`);
+    });
+    page.on('response', response => {
+      const resourceType = response.request().resourceType();
+      if (isActionableAssetResponse(response.url(), firstPartyOrigins, resourceType, response.status())) {
+        failures.push(`First-party ${resourceType} failed: HTTP ${response.status()} ${response.url()}`);
+      }
     });
     await use();
     if (!page.isClosed()) {

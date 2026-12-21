@@ -1,5 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../Agentstration.Functions/Agentstration.Functions.csproj" />
+    <ProjectReference Include="../Agentstration.Functions.Builtins/Agentstration.Functions.Builtins.csproj" />
+
+    <ProjectReference Include="../../asc/src/Agentstration.Asc.OData/Agentstration.Asc.OData.csproj" />
+    <ProjectReference Include="../../asc/src/Agentstration.Asc.Abstractions/Agentstration.Asc.Abstractions.csproj" />
+    <ProjectReference Include="../../asc/src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
+    <ProjectReference Include="../Agentstration.Storage/Agentstration.Storage.csproj" />
+    <ProjectReference Include="../Agentstration.DataSpaces/Agentstration.DataSpaces.csproj" />
+    <ProjectReference Include="../Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
+    <ProjectReference Include="../Agentstration.ConnectedServices.Contracts/Agentstration.ConnectedServices.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.DataSources/Agentstration.DataSources.csproj" />
     <ProjectReference Include="../Agentstration.Artifacts/Agentstration.Artifacts.csproj" />
     <ProjectReference Include="../Agentstration.Artifacts.Contracts/Agentstration.Artifacts.Contracts.csproj" />
@@ -43,11 +53,18 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Management.Api.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Infrastructure.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Startup.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Scenarios.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Progress.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Plans.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Security.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Aep.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Management.Aep.Automatic.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Sources.Tests" />
     <InternalsVisibleTo Include="Agentstration.Runtime.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Runtime.Integration.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.AI" />

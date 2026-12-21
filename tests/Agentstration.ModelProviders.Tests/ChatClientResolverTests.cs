@@ -17,6 +17,7 @@ public sealed class ChatClientResolverTests
     private const string ProviderId = "ollama-local";
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverTraversesProfileDeploymentProviderAndTechnicalImplementation()
     {
         using var chatClient = new StubChatClient();
@@ -56,6 +57,7 @@ public sealed class ChatClientResolverTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverPreservesProfileAndProviderNamespaces()
     {
         var profileNamespace = new ResourceNamespace("agentstration.sample-pack");
@@ -81,6 +83,35 @@ public sealed class ChatClientResolverTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
+    public async Task ScopedResolverPreservesProfileOwnerAndAuthorizesProviderForThatOwner()
+    {
+        var tenantScope = ResourceScopeRef.Tenant(Guid.NewGuid());
+        var providerNamespace = new ResourceNamespace("shared.providers");
+        using var chatClient = new StubChatClient();
+        var profiles = new StubProfileStore();
+        var deployments = new StubDeploymentStore(providerNamespace: providerNamespace);
+        var providers = new StubProviderStore(providerNamespace: providerNamespace);
+        var resolver = new ChatClientResolver(
+            profiles,
+            deployments,
+            providers,
+            new ModelProviderResolver([new RecordingProvider(chatClient)]),
+            new GenAiObservabilityOptions { Enabled = false },
+            NullLoggerFactory.Instance,
+            NullLogger<ChatClientResolver>.Instance);
+
+        _ = await resolver.ResolveAsync(tenantScope, ResourceNamespace.Default, ProfileId);
+
+        Assert.AreEqual(tenantScope, profiles.RequestedScope);
+        Assert.AreEqual(tenantScope, deployments.RequestedScope);
+        Assert.AreEqual(ResourceScopeRef.Instance, providers.RequestedProviderScope);
+        Assert.AreEqual(tenantScope, providers.RequestedConsumerScope);
+        Assert.AreEqual(providerNamespace, providers.RequestedNamespace);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverUsesGovernedEffectiveModelSpecificationForRuntimeCapabilities()
     {
         using var chatClient = new StubChatClient();
@@ -112,51 +143,56 @@ public sealed class ChatClientResolverTests
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public async Task UnknownProfileIsExplicit()
     {
-        var store = new StubProfileStore(configured: false);
-        await Assert.ThrowsExactlyAsync<ModelProfileNotFoundException>(async () => await store.GetRequiredAsync("missing"));
+        var resolver = CreateResolver(profiles: new StubProfileStore(configured: false));
+
+        await Assert.ThrowsExactlyAsync<ModelProfileNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public async Task UnknownDeploymentIsExplicit()
     {
-        var store = new StubDeploymentStore(configured: false);
-        await Assert.ThrowsExactlyAsync<ModelDeploymentNotFoundException>(async () => await store.GetRequiredAsync("missing"));
+        var resolver = CreateResolver(deployments: new StubDeploymentStore(configured: false));
+
+        await Assert.ThrowsExactlyAsync<ModelDeploymentNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Unit")]
     public async Task UnknownProviderConfigurationIsExplicit()
     {
-        var store = new StubProviderStore(configured: false);
-        await Assert.ThrowsExactlyAsync<ModelProviderConfigurationNotFoundException>(async () => await store.GetRequiredAsync("missing"));
+        var resolver = CreateResolver(providers: new StubProviderStore(configured: false));
+
+        await Assert.ThrowsExactlyAsync<ModelProviderConfigurationNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task MissingTechnicalProviderImplementationIsExplicit()
     {
-        var resolver = new ChatClientResolver(
-            new StubProfileStore(),
-            new StubDeploymentStore(),
-            new StubProviderStore(),
-            new ModelProviderResolver([]),
-            new GenAiObservabilityOptions { Enabled = false },
-            NullLoggerFactory.Instance,
-            NullLogger<ChatClientResolver>.Instance);
+        var resolver = CreateResolver();
 
         await Assert.ThrowsExactlyAsync<ModelProviderNotFoundException>(async () => await resolver.ResolveAsync(ProfileId));
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task ResolverEmitsChatTelemetryWithoutMessageContent()
     {
         const string secretPrompt = "secret-provider-prompt";
+        using var parent = new Activity("resolved-chat-test").SetIdFormat(ActivityIdFormat.W3C).Start();
         var stopped = new ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == GenAiObservabilityOptions.ChatClientSourceName,
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = stopped.Enqueue
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == parent.TraceId) stopped.Enqueue(activity);
+            }
         };
         ActivitySource.AddActivityListener(listener);
         using var chatClient = new StubChatClient();
@@ -177,6 +213,16 @@ public sealed class ChatClientResolverTests
         Assert.IsFalse(emittedData.Contains(secretPrompt, StringComparison.Ordinal));
     }
 
+    private static ChatClientResolver CreateResolver(IModelProfileStore? profiles = null,
+        IModelDeploymentStore? deployments = null, IModelProviderConfigurationStore? providers = null) =>
+        new(profiles ?? new StubProfileStore(),
+            deployments ?? new StubDeploymentStore(),
+            providers ?? new StubProviderStore(),
+            new ModelProviderResolver([]),
+            new GenAiObservabilityOptions { Enabled = false },
+            NullLoggerFactory.Instance,
+            NullLogger<ChatClientResolver>.Instance);
+
     private static IEnumerable<string> ActivityData(Activity activity) =>
         activity.TagObjects.Select(tag => $"{tag.Key}={tag.Value}")
             .Concat(activity.Events.SelectMany(activityEvent => activityEvent.Tags.Select(tag => $"{tag.Key}={tag.Value}")));
@@ -184,6 +230,7 @@ public sealed class ChatClientResolverTests
     private sealed class StubProfileStore(bool configured = true) : IModelProfileStore
     {
         public ResourceNamespace? RequestedNamespace { get; private set; }
+        public ResourceScopeRef? RequestedScope { get; private set; }
 
         public ValueTask<ModelProfileConfiguration> GetRequiredAsync(string resourceId, CancellationToken cancellationToken = default) =>
             GetRequiredAsync(ResourceNamespace.Default, resourceId, cancellationToken);
@@ -201,6 +248,16 @@ public sealed class ChatClientResolverTests
                 })
                 : ValueTask.FromException<ModelProfileConfiguration>(new ModelProfileNotFoundException(resourceId));
         }
+
+        public ValueTask<ModelProfileConfiguration> GetRequiredAsync(
+            ResourceScopeRef scopeRef,
+            ResourceNamespace @namespace,
+            string resourceId,
+            CancellationToken cancellationToken = default)
+        {
+            RequestedScope = scopeRef;
+            return GetRequiredAsync(@namespace, resourceId, cancellationToken);
+        }
     }
 
     private sealed class StubDeploymentStore(
@@ -209,6 +266,7 @@ public sealed class ChatClientResolverTests
         ModelSpecification? effectiveSpecification = null) : IModelDeploymentStore
     {
         public ResourceNamespace? RequestedNamespace { get; private set; }
+        public ResourceScopeRef? RequestedScope { get; private set; }
 
         public ValueTask<ModelDeploymentConfiguration> GetRequiredAsync(string name, CancellationToken cancellationToken = default) =>
             GetRequiredAsync(ResourceNamespace.Default, name, cancellationToken);
@@ -223,16 +281,29 @@ public sealed class ChatClientResolverTests
                     Name = ProfileId,
                     ProviderName = ProviderId,
                     ProviderNamespace = providerNamespace ?? ResourceNamespace.Default,
+                    ProviderScopeRef = ResourceScopeRef.Instance,
                     ModelName = "qwen3:1.7b",
                     EffectiveSpecification = effectiveSpecification
                 })
                 : ValueTask.FromException<ModelDeploymentConfiguration>(new ModelDeploymentNotFoundException(name));
+        }
+
+        public ValueTask<ModelDeploymentConfiguration> GetRequiredAsync(
+            ResourceScopeRef scopeRef,
+            ResourceNamespace @namespace,
+            string name,
+            CancellationToken cancellationToken = default)
+        {
+            RequestedScope = scopeRef;
+            return GetRequiredAsync(@namespace, name, cancellationToken);
         }
     }
 
     private sealed class StubProviderStore(bool configured = true, ResourceNamespace? providerNamespace = null) : IModelProviderConfigurationStore
     {
         public ResourceNamespace? RequestedNamespace { get; private set; }
+        public ResourceScopeRef? RequestedProviderScope { get; private set; }
+        public ResourceScopeRef? RequestedConsumerScope { get; private set; }
 
         private ModelProviderConfiguration Provider => new()
         {
@@ -255,6 +326,18 @@ public sealed class ChatClientResolverTests
             configured && string.Equals(name, ProviderId, StringComparison.Ordinal)
                 ? ValueTask.FromResult(Provider)
                 : ValueTask.FromException<ModelProviderConfiguration>(new ModelProviderConfigurationNotFoundException(name));
+        }
+
+        public ValueTask<ModelProviderConfiguration> GetRequiredForConsumerAsync(
+            ResourceScopeRef providerScopeRef,
+            ResourceNamespace @namespace,
+            string name,
+            ResourceScopeRef consumerScopeRef,
+            CancellationToken cancellationToken = default)
+        {
+            RequestedProviderScope = providerScopeRef;
+            RequestedConsumerScope = consumerScopeRef;
+            return GetRequiredAsync(@namespace, name, cancellationToken);
         }
 
         public ValueTask<IReadOnlyList<ModelProviderConfiguration>> ListAsync(CancellationToken cancellationToken = default) =>

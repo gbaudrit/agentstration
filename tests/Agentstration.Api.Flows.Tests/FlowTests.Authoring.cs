@@ -1,0 +1,430 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Flows.Storage.Sqlite;
+using Agentstration.Infrastructure.Flows;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Work;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Agentstration.Application.Tests;
+
+public sealed partial class FlowTests
+{
+    [TestMethod]
+    public async Task FlowServicePersistsVersionsResolvesActiveAndEnforcesConcurrency()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var created = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand("technical-router", "Routes work", "1.0.0", true,
+            new RoutingFlowDefinition(FlowRoutingStrategy.Capabilities, [new FlowTargetReference(FlowTargetKind.Agent, "technical-expert")])), default);
+        var published = await fixture.Service.PublishVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", true, default);
+        var precise = await fixture.Service.GetVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", default);
+        var resolved = await fixture.Service.ResolveAsync(TestScope.WorkspaceId, new FlowReference(created.Value.Id), default);
+
+        Assert.AreEqual(JsonSerializer.Serialize(published.Value, JsonOptions), JsonSerializer.Serialize(precise!.Value, JsonOptions));
+        Assert.AreEqual("1.0.0", resolved.Version);
+        Assert.AreEqual("1.0.0", (await fixture.Service.GetAsync(TestScope.WorkspaceId, created.Value.Id, default))!.Value.ActiveVersion);
+        await Assert.ThrowsAsync<FlowConcurrencyException>(() => fixture.Service.UpdateAsync(TestScope.WorkspaceId, created.Value.Id,
+            new UpdateFlowCommand("Changed", "1.1.0", true, created.Value.Definition), "\"stale\"", default));
+        var duplicate = await Assert.ThrowsAsync<FlowValidationException>(() => fixture.Service.PublishVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", true, default));
+        Assert.AreEqual("flow_version_already_published", duplicate.Code);
+    }
+
+    [TestMethod]
+    public async Task ManagedFlowCanOnlyBeChangedByItsExactManager()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var manager = ResourceGovernance.Core("agentstration.core", "1.0.0");
+        StoredFlow created;
+        using (fixture.Governance.Push(manager))
+            created = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand(
+                "managed-flow", null, "1.0.0", true,
+                new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "agent-id"))), default);
+
+        Assert.AreEqual(manager, created.Value.Governance);
+        var blocked = await Assert.ThrowsExactlyAsync<ResourceGovernanceViolationException>(() => fixture.Service.UpdateAsync(
+            TestScope.WorkspaceId,
+            created.Value.Id,
+            new UpdateFlowCommand("forbidden", "1.0.1", true, created.Value.Definition),
+            created.ETag,
+            default));
+        Assert.AreEqual("resource_managed", blocked.Code);
+
+        var nextManagerVersion = ResourceGovernance.Core("agentstration.core", "2.0.0");
+        StoredFlow updated;
+        using (fixture.Governance.Push(nextManagerVersion))
+            updated = await fixture.Service.UpdateAsync(
+                TestScope.WorkspaceId,
+                created.Value.Id,
+                new UpdateFlowCommand("reconciled", "2.0.0", true, created.Value.Definition),
+                created.ETag,
+                default);
+
+        Assert.AreEqual("2.0.0", updated.Value.Governance.Origin.Version);
+        using (fixture.Governance.Push(nextManagerVersion))
+            await fixture.Service.DeleteAsync(TestScope.WorkspaceId, created.Value.Id, updated.ETag, default);
+    }
+
+    [TestMethod]
+    public async Task PublicationSnapshotsInheritedToolContractForEveryNamedSuccessOutput()
+    {
+        var outputSchema = JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            properties = new { answer = new { type = "string" } }
+        });
+        await using var fixture = await FlowFixture.CreateAsync(
+            resourceReferenceResolver: new ToolContractResolver(outputSchema));
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ToolFlowStepDefinition { Name = "tool", Tool = new("answer") },
+                new OutputFlowStepDefinition
+                {
+                    Name = "output2",
+                    DisplayName = "Output 2",
+                    Outcome = FlowOutputOutcome.Success,
+                    OutputMapping = JsonSerializer.SerializeToElement("${transition.output}")
+                },
+                new OutputFlowStepDefinition { Name = "error", Outcome = FlowOutputOutcome.Error }
+            ],
+            Transitions =
+            [
+                new("input-tool", "input", "completed", "tool"),
+                new("tool-output2", "tool", "success", "output2"),
+                new("tool-error", "tool", "error", "error")
+            ]
+        };
+        var created = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand(
+            "tool-contract-output", null, "1.0.0", true,
+            new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "agent")),
+            Graph: graph), default);
+
+        var published = await fixture.Service.PublishVersionAsync(
+            TestScope.WorkspaceId, created.Value.Id, "1.0.0", false, default);
+
+        var publishedGraph = published.Value.Graph!;
+        var output = publishedGraph.GetOutputs().Single(candidate => candidate.Name == "output2");
+        Assert.AreEqual("string", output.Schema!.Value.GetProperty("properties")
+            .GetProperty("answer").GetProperty("type").GetString());
+        Assert.IsNull(publishedGraph.GetOutputs().Single(candidate => candidate.Name == "error").Schema);
+        var draftOutput = created.Value.Graph!.Steps.OfType<OutputFlowStepDefinition>()
+            .Single(candidate => candidate.Name == "output2");
+        Assert.IsNull(draftOutput.Schema);
+    }
+
+    [TestMethod]
+    public async Task DuplicateDraftPublicationDoesNotChangeTheFlowDefinition()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var created = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand("draft-duplicate", null, "1.0.0", true,
+            new RoutingFlowDefinition(FlowRoutingStrategy.Capabilities, [new FlowTargetReference(FlowTargetKind.Agent, "agent-id")])), default);
+        await fixture.Service.PublishVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", true, default);
+        await fixture.Repository.CreateDraftAsync(new FlowDraft
+        {
+            WorkspaceId = TestScope.WorkspaceId,
+            Id = "draft-duplicate-draft",
+            FlowId = created.Value.Id,
+            DisplayName = "Draft duplicate",
+            Definition = new FlowGraphDefinition { EntryStep = "input", Steps = [new InputFlowStepDefinition { Name = "input" }], Transitions = [] },
+            CreatedAt = Now,
+            UpdatedAt = Now
+        }, default);
+        var before = await fixture.Service.GetAsync(TestScope.WorkspaceId, created.Value.Id, default);
+        var drafts = new FlowDraftService(fixture.Repository, fixture.Service, new AlwaysValidFlowValidator(), TimeProvider.System);
+
+        var duplicate = await Assert.ThrowsAsync<FlowValidationException>(() =>
+            drafts.PublishAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", null, true, default));
+
+        Assert.AreEqual("flow_version_already_published", duplicate.Code);
+        var after = await fixture.Service.GetAsync(TestScope.WorkspaceId, created.Value.Id, default);
+        Assert.AreEqual(before!.ETag, after!.ETag);
+    }
+
+    [TestMethod]
+    public async Task GraphOnlyDraftPublishesAsWorkflowWithoutPlaceholderAgent()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var drafts = new FlowDraftService(fixture.Repository, fixture.Service, new AlwaysValidFlowValidator(), TimeProvider.System);
+        await drafts.CreateAsync(TestScope.WorkspaceId,
+            new CreateFlowDraftCommand("graph-only", "Graph only", null, null, "Empty"), default);
+
+        var published = await drafts.PublishAsync(TestScope.WorkspaceId, new FlowId("graph-only"), "1.0.0", null, true, default);
+
+        var workflow = Assert.IsInstanceOfType<WorkflowFlowDefinition>(published.Value.Definition);
+        Assert.AreEqual("input", workflow.EntryNodeId);
+        Assert.AreEqual(FlowNodeKind.Input, workflow.Nodes.Single().Kind);
+    }
+
+    [TestMethod]
+    public async Task DraftPublicationPreservesExactAgentScopeWhilePinningLegacyAndGraphSnapshots()
+    {
+        var agentScopeRef = ResourceScopeRef.Instance;
+        var agentNamespace = new ResourceNamespace("shared");
+        var resolver = new ExactFlowAgentReferenceResolver(agentScopeRef, agentNamespace, "duplicate-agent");
+        await using var fixture = await FlowFixture.CreateAsync(agentReferenceResolver: resolver);
+        var drafts = new FlowDraftService(fixture.Repository, fixture.Service, new AlwaysValidFlowValidator(), TimeProvider.System);
+        var created = await drafts.CreateAsync(TestScope.WorkspaceId,
+            new CreateFlowDraftCommand("scoped-agent", "Scoped agent", null, null, "Empty"), default);
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition
+                {
+                    Name = "agent",
+                    Agent = new("duplicate-agent", Namespace: agentNamespace, ScopeRef: agentScopeRef)
+                },
+                new OutputFlowStepDefinition { Name = "completed" }
+            ],
+            Transitions =
+            [
+                new("input-agent", "input", "completed", "agent"),
+                new("agent-completed", "agent", "success", "completed")
+            ]
+        };
+        await drafts.SaveAsync(TestScope.WorkspaceId, created.Value.FlowId,
+            new UpdateFlowDraftCommand("Scoped agent", null, null, graph, "tester"), created.ETag, default);
+
+        var published = await drafts.PublishAsync(TestScope.WorkspaceId, created.Value.FlowId,
+            "1.0.0", null, true, default);
+
+        Assert.AreEqual(2, resolver.References.Count);
+        Assert.IsTrue(resolver.References.All(reference => reference.ScopeRef == agentScopeRef));
+        Assert.IsTrue(resolver.References.All(reference => reference.Namespace == agentNamespace));
+        var legacyTarget = Assert.IsInstanceOfType<RoutingFlowDefinition>(published.Value.Definition)
+            .Destinations.Single();
+        Assert.AreEqual(agentScopeRef, legacyTarget.ScopeRef);
+        Assert.AreEqual(agentNamespace, legacyTarget.Namespace);
+        var graphTarget = published.Value.Graph!.Steps.OfType<AgentFlowStepDefinition>().Single().Agent;
+        Assert.AreEqual(agentScopeRef, graphTarget.ScopeRef);
+        Assert.AreEqual(agentNamespace, graphTarget.Namespace);
+    }
+
+    [TestMethod]
+    public async Task CreatesMissingDraftFromNamespacedPublishedVersion()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var @namespace = new ResourceNamespace("agentstration.assistant");
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps = [new InputFlowStepDefinition { Name = "input" }],
+            Transitions = []
+        };
+        var created = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand(
+            "assistant-diagnostics",
+            "Bootstrap diagnostics",
+            "1.0.0",
+            true,
+            new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "assistant-diagnostics")),
+            Graph: graph,
+            DisplayName: "Assistant diagnostics"), @namespace, default);
+        await fixture.Service.PublishVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", true, default);
+        var drafts = new FlowDraftService(fixture.Repository, fixture.Service, new AlwaysValidFlowValidator(), TimeProvider.System);
+
+        var draft = await drafts.CreateFromVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", "local-user", default);
+
+        Assert.AreEqual(new FlowId("assistant-diagnostics", @namespace), draft.Value.FlowId);
+        Assert.AreEqual("Assistant diagnostics", draft.Value.DisplayName);
+        Assert.AreEqual("input", draft.Value.Definition.EntryStep);
+        Assert.AreEqual(1L, draft.Value.Revision);
+    }
+
+    private sealed class AlwaysValidFlowValidator : IFlowDefinitionValidator
+    {
+        public ValueTask<FlowValidationResult> ValidateAsync(FlowGraphDefinition definition, FlowValidationContext context, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(new FlowValidationResult([]));
+    }
+
+    private sealed class ToolContractResolver(JsonElement outputSchema) : IFlowResourceReferenceResolver
+    {
+        public Task<bool> ExistsAsync(string resourceId, ResourceNamespace? @namespace,
+            CancellationToken cancellationToken) => Task.FromResult(true);
+
+        public Task<ResolvedFlowTool?> ResolveToolAsync(
+            WorkspaceId workspaceId,
+            ResourceNamespace ownerNamespace,
+            FlowToolReference reference,
+            CancellationToken cancellationToken) => Task.FromResult<ResolvedFlowTool?>(new(
+                reference.ResourceId,
+                reference.ResolveNamespace(ownerNamespace),
+                JsonSerializer.SerializeToElement(new { type = "object" }),
+                outputSchema.Clone(),
+                true,
+                true,
+                false));
+    }
+
+    [TestMethod]
+    public async Task ExplicitManagedDeleteRemovesOnlyOrphanedDirectAgentFlows()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var direct = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand(
+            "system-direct-agent-expert",
+            null,
+            "1.0.0",
+            true,
+            new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "expert")),
+            new Dictionary<string, string>
+            {
+                ["systemManaged"] = bool.TrueString,
+                ["systemKind"] = "DirectAgentFlow"
+            }), default);
+
+        var protectedDelete = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            fixture.Service.DeleteAsync(TestScope.WorkspaceId, direct.Value.Id, direct.ETag, default));
+        Assert.AreEqual("system_flow_managed", protectedDelete.Code);
+
+        await fixture.Service.DeleteAsync(TestScope.WorkspaceId, direct.Value.Id, direct.ETag, allowSystemManaged: true, default);
+
+        Assert.IsNull(await fixture.Service.GetAsync(TestScope.WorkspaceId, direct.Value.Id, default));
+
+        var otherManaged = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand(
+            "system-other",
+            null,
+            "1.0.0",
+            true,
+            new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "expert")),
+            new Dictionary<string, string>
+            {
+                ["systemManaged"] = bool.TrueString,
+                ["systemKind"] = "Other"
+            }), default);
+        var unsupportedDelete = await Assert.ThrowsExactlyAsync<FlowValidationException>(() =>
+            fixture.Service.DeleteAsync(TestScope.WorkspaceId, otherManaged.Value.Id, otherManaged.ETag, allowSystemManaged: true, default));
+        Assert.AreEqual("system_flow_managed", unsupportedDelete.Code);
+    }
+
+    [TestMethod]
+    public async Task FlowRunSnapshotAndHistoryRemainAfterDeletingThePublishedFlow()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var created = await fixture.Service.CreateAsync(TestScope.WorkspaceId, new CreateFlowCommand("routing-run", "Routes SQL", "1.0.0", true,
+            new RoutingFlowDefinition(FlowRoutingStrategy.Deterministic,
+            [
+                new FlowTargetReference(FlowTargetKind.Agent, "dotnet-expert"),
+                new FlowTargetReference(FlowTargetKind.Agent, "sql-expert")
+            ])), default);
+        await fixture.Service.PublishVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", true, default);
+        var queue = new TestFlowRunQueue();
+        var runs = new FlowRunService(
+            fixture.Repository,
+            queue,
+            new TestCancellationRegistry(),
+            new NullFlowRunEventSink(),
+            TimeProvider.System);
+        using var input = JsonDocument.Parse("""{"prompt":"Review this SQL query"}""");
+
+        var pending = await runs.CreateAsync(created.Value.Id, null, "local", FlowRunTrigger.Manual, "tester", "correlation-1", input.RootElement, TestScope, default);
+        Assert.AreEqual(FlowRunStatus.Pending, pending.Value.Status);
+        Assert.AreEqual(pending.Value.Id, queue.Enqueued.Single().RunId);
+        Assert.AreEqual(TestScope, queue.Enqueued.Single().Scope);
+        Assert.AreEqual("1.0.0", pending.Value.DefinitionSnapshot.Version);
+        CollectionAssert.AreEqual(new[] { "Input", "Router", "Agent", "Output" },
+            pending.Value.Steps.Select(step => step.StepName).ToArray());
+        Assert.AreEqual(1, (await runs.ListAsync(created.Value.Id, FlowRunStatus.Pending,
+            0, 20, TestScope, default)).Items.Count);
+
+        var current = await fixture.Service.GetAsync(TestScope.WorkspaceId, created.Value.Id, default);
+        await fixture.Service.DeleteAsync(TestScope.WorkspaceId, created.Value.Id, current!.ETag, default);
+
+        Assert.IsNull(await fixture.Service.GetAsync(TestScope.WorkspaceId, created.Value.Id, default));
+        Assert.IsNull(await fixture.Repository.GetVersionAsync(TestScope.WorkspaceId, created.Value.Id, "1.0.0", default));
+        Assert.IsNotNull(await fixture.Repository.GetRunAsync(TestScope.WorkspaceId, pending.Value.Id, default));
+        Assert.IsNotEmpty(await fixture.Repository.ListRunEventsAsync(TestScope.WorkspaceId, pending.Value.Id, 0, default));
+    }
+
+    [TestMethod]
+    public async Task DraftSnapshotsPreserveRouterAndStaticAgentTargetsWithoutTreatingExpressionsAsAgents()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var queue = new TestFlowRunQueue();
+        var runs = new FlowRunService(fixture.Repository, queue, new TestCancellationRegistry(),
+            new NullFlowRunEventSink(), TimeProvider.System);
+
+        var routed = await SnapshotAsync("routed", new FlowGraphDefinition
+        {
+            EntryStep = "router",
+            Steps = [new RouterFlowStepDefinition
+            {
+                Name = "router",
+                Candidates = [new("sql", new("sql-expert")), new("dotnet", new("dotnet-expert"))],
+                Fallback = new("fallback-agent")
+            }]
+        });
+        CollectionAssert.AreEqual(new[] { "sql-expert", "dotnet-expert" }, Assert.IsInstanceOfType<RoutingFlowDefinition>(routed).Destinations.Select(target => target.Id).ToArray());
+        Assert.AreEqual("fallback-agent", Assert.IsInstanceOfType<RoutingFlowDefinition>(routed).Fallback?.Id);
+
+        var staticAgent = await SnapshotAsync("static", new FlowGraphDefinition
+        {
+            EntryStep = "agent",
+            Steps = [new AgentFlowStepDefinition { Name = "agent", Agent = new("sql-expert") }]
+        });
+        CollectionAssert.AreEqual(new[] { "sql-expert" }, Assert.IsInstanceOfType<RoutingFlowDefinition>(staticAgent).Destinations.Select(target => target.Id).ToArray());
+
+        var dynamicAgent = await SnapshotAsync("dynamic", new FlowGraphDefinition
+        {
+            EntryStep = "agent",
+            Steps = [new AgentFlowStepDefinition { Name = "agent", Agent = new("${steps.router.output.selectedAgent}") }]
+        });
+        Assert.IsInstanceOfType<WorkflowFlowDefinition>(dynamicAgent);
+
+        var noTarget = await SnapshotAsync("no-target", new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps = [new InputFlowStepDefinition { Name = "input" }]
+        });
+        Assert.IsInstanceOfType<WorkflowFlowDefinition>(noTarget);
+
+        async Task<FlowDefinition> SnapshotAsync(string id, FlowGraphDefinition graph)
+        {
+            var now = TimeProvider.System.GetUtcNow();
+            var draft = new FlowDraft { WorkspaceId = TestScope.WorkspaceId, Id = $"{id}-draft", FlowId = new(id), DisplayName = id, Definition = graph, CreatedAt = now, UpdatedAt = now };
+            using var input = JsonDocument.Parse("{}");
+            var pending = await runs.CreateDraftAsync(draft, FlowRunTrigger.Manual, "tester", id, input.RootElement, TestScope, default);
+            return pending.Value.DefinitionSnapshot.Definition;
+        }
+    }
+
+    private sealed class ExactFlowAgentReferenceResolver(
+        ResourceScopeRef expectedScopeRef,
+        ResourceNamespace expectedNamespace,
+        string expectedName) : IFlowAgentReferenceResolver
+    {
+        public List<FlowTargetReference> References { get; } = [];
+
+        public Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef,
+            ResourceNamespace ownerNamespace, FlowTargetReference reference,
+            CancellationToken cancellationToken)
+        {
+            References.Add(reference);
+            Assert.AreEqual(expectedScopeRef, reference.ScopeRef);
+            Assert.AreEqual(expectedNamespace, reference.Namespace);
+            Assert.AreEqual(expectedName, reference.Id);
+            return Task.FromResult(reference with
+            {
+                Version = "1",
+                ResourceUid = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+                RevisionUid = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+                DefinitionHash = "pinned-definition"
+            });
+        }
+    }
+}
+
