@@ -106,15 +106,15 @@ public sealed partial class ResourceRelationsTests
             Assert.AreEqual(string.Empty, page.FindComponent<ResourceRelationshipMapCard>().Instance.Root);
         }
         var next = initial == "1.0.0" ? "2.0.0" : "1.0.0";
-        await page.InvokeAsync(() => page.Find(pickerSelector).ChangeAsync(new() { Value = next }));
+        await page.InvokeAsync(() => page.FindComponent<ClearableSelect<string>>().Instance.ValueChanged.InvokeAsync(next));
         page.WaitForAssertion(() => Assert.AreEqual(Root(next), client.Calls.Last().Query.Root));
         await page.InvokeAsync(() => page.Find("button[aria-label='Plein écran']").ClickAsync());
         var alternate = next == "1.0.0" ? "2.0.0" : "1.0.0";
-        await page.InvokeAsync(() => page.Find("dialog " + pickerSelector).ChangeAsync(new() { Value = alternate }));
+        await page.InvokeAsync(() => page.FindComponent<ClearableSelect<string>>().Instance.ValueChanged.InvokeAsync(alternate));
         page.WaitForAssertion(() => Assert.AreEqual(Root(alternate), client.Calls.Last().Query.Root));
         Assert.IsNotNull(page.Find("dialog " + pickerSelector));
         await page.InvokeAsync(() => page.Find("dialog .relationship-map-toolbar button[aria-label='Quitter le plein écran']").ClickAsync());
-        await page.InvokeAsync(() => page.Find(pickerSelector).ChangeAsync(new() { Value = next }));
+        await page.InvokeAsync(() => page.FindComponent<ClearableSelect<string>>().Instance.ValueChanged.InvokeAsync(next));
         await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("relations"));
         var detail = page.FindComponent<ConsoleResourceRelations>().Instance;
         Assert.AreEqual(Root(next), detail.Root);
