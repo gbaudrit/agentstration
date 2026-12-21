@@ -12,7 +12,7 @@ namespace Agentstration.Infrastructure.Storage;
 
 /// <summary>The same governed boundary serves API, Flow, Agent Tools and Knowledge publication.</summary>
 public sealed class StorageDocumentGateway(IStorageResolver resolver, StoreService stores, ICurrentRequestContext current,
-    IAuthorizationService authorization, StorageAscRemoteAdapter remote, ISecurityAuditWriter? audit = null,
+    IAuthorizationService authorization, StorageAscRemoteAdapter remote, StoreProfileManagementService profiles, ISecurityAuditWriter? audit = null,
     AscStructuredIngestionLimits? ingestionLimits = null) : IStorageDocumentGateway
 {
     private readonly AscStructuredIngestionLimits limits = ingestionLimits ?? new();
@@ -136,6 +136,14 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, StoreServi
         var binding = await stores.ResolveCollectionAsync(target.Collection, target.Consumer, ct);
         if (binding.Store.Definition.Storage != target.Storage)
             throw new StorageException("store_collection_storage_mismatch", "The collection does not belong to this exact Storage.", 403);
+        var exactProfile = binding.Store.Definition.ProfileVersion
+            ?? throw new StoreException("store_profile_version_unavailable", "The Store requires an exact profile publication.", 409);
+        var profile = await profiles.ResolveAsync(exactProfile, target.Consumer, ct);
+        var operations = profile.Snapshot.Implementation.Operations.Where(item => item.Profile == AscDocuments.Profile)
+            .Select(item => item.Operation).ToHashSet(StringComparer.Ordinal);
+        if (profile.Snapshot.Storage != target.Storage || !operations.Contains(operation)
+            || operation == "prepare" && (!operations.Contains("describe") || !operations.Contains("seal")))
+            throw new StoreException("store_operation_unavailable", "The adopted profile does not authorize this document operation.", 403);
         var context = await resolver.ResolveAsync(target.Storage, target.Consumer, ct);
         var capability = context.Documents ?? throw new StorageException("storage_documents_unsupported", "This Storage does not support documents.");
         var collection = binding.Collection;
@@ -153,11 +161,12 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, StoreServi
             AscDocumentValidation.Intersect(Map(collection.Policy, id), Map(target.Policy with { QueryProfiles = target.Policy.QueryProfiles ?? capability.QueryProfiles.Select(p => p.Id).ToArray() }, id)));
         policy = policy with
         {
-            Get = policy.Get && capability.Get,
-            Put = policy.Put && capability.Put,
-            Delete = policy.Delete && capability.Delete,
-            Query = policy.Query && capability.Query,
-            Publish = policy.Publish && capability.ImmutablePublications,
+            Get = policy.Get && capability.Get && operations.Contains("get"),
+            Put = policy.Put && capability.Put && operations.Contains("put"),
+            Delete = policy.Delete && capability.Delete && operations.Contains("delete"),
+            Query = policy.Query && capability.Query && operations.Contains("query"),
+            Publish = policy.Publish && capability.ImmutablePublications
+                && (operation != "describe" || operations.Contains("prepare") && operations.Contains("seal")),
             QueryProfiles = policy.QueryProfiles!.Where(p => capability.QueryProfiles.Any(c => c.Id == p)).ToArray()
         };
         if (operation != "describe") policy = policy with

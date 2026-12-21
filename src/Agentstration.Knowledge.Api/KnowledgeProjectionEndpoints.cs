@@ -12,74 +12,18 @@ internal static class KnowledgeProjectionEndpoints
 {
     private const string ProblemBase = "https://agentstration.dev/problems/";
 
-    public static void Map(RouteGroupBuilder sources, RouteGroupBuilder projections)
+    public static void Map(RouteGroupBuilder definitions, IEndpointRouteBuilder endpoints)
     {
-        sources.MapPost("/{name}/projections", StartAsync)
-            .WithSummary("Project exact Data Source acquisitions into an immutable Knowledge Snapshot")
+        definitions.MapPost("/{name}/runs", StartAsync)
             .Produces<KnowledgeProjectionResource>(StatusCodes.Status202Accepted)
+            .WithSummary("Start a Projection run against exact inputs")
             .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
-        sources.MapGet("/{name}/projections", ListAsync)
-            .WithSummary("List Knowledge projection history")
+        definitions.MapGet("/{name}/runs", ListAsync)
             .Produces<IEnumerable<KnowledgeProjectionResource>>()
+            .WithSummary("List Projection runs")
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
-        projections.MapGet("/{id}", GetAsync)
-            .WithSummary("Get a Knowledge projection")
-            .Produces<KnowledgeProjectionResource>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
-    }
-
-    public static void MapDefinitions(IEndpointRouteBuilder endpoints)
-    {
-        var definitions = endpoints.MapGroup("/api/projections").WithTags("Projections");
-        definitions.MapGet("/", (int? skip, int? take, HttpRequest http, ProjectionManagementService service, CancellationToken ct) =>
-            ExecuteAsync(async () =>
-            {
-                var offset = skip ?? 0;
-                var limit = take ?? 50;
-                if (offset < 0 || limit is < 1 or > 100)
-                    throw new KnowledgeProjectionException("projection_page_invalid", "The requested Projection page is invalid.");
-                var items = await service.ListAsync(offset, limit + 1, ct);
-                var next = items.Count > limit ? $"{http.Path}?skip={checked(offset + limit)}&take={limit}" : null;
-                return Results.Ok(new PagedResponse<ProjectionResource>(items.Take(limit).Select(item => item.Value).ToArray(), next));
-            })).Produces<PagedResponse<ProjectionResource>>().WithSummary("List visible Projection definitions")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        definitions.MapPost("/", (CreateProjectionRequest body, HttpResponse response, ProjectionManagementService service, CancellationToken ct) =>
-            ExecuteAsync(async () => DefinitionResult(await service.CreateAsync(body, ct), response, StatusCodes.Status201Created)))
-            .Produces<ProjectionResource>(StatusCodes.Status201Created).WithSummary("Create a reusable Projection definition")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
-        definitions.MapGet("/{name}", (string scopeRef, string? resourceNamespace, string name, HttpResponse response,
-            ProjectionManagementService service, CancellationToken ct) => ExecuteAsync(async () => DefinitionResult(
-                await service.GetAsync(ProjectionAddress(scopeRef, resourceNamespace, name), ct), response)))
-            .Produces<ProjectionResource>().WithSummary("Read an exact Projection definition")
-            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        definitions.MapPut("/{name}", (string scopeRef, string? resourceNamespace, string name, ProjectionDefinition body, HttpContext http,
-            ProjectionManagementService service, CancellationToken ct) => ExecuteAsync(async () => DefinitionResult(
-                await service.UpdateAsync(ProjectionAddress(scopeRef, resourceNamespace, name), body,
-                    http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
-            .Produces<ProjectionResource>().WithSummary("Update an exact Projection definition")
-            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
-        definitions.MapPost("/{name}/runs", (string scopeRef, string? resourceNamespace, string name, StartKnowledgeProjectionRequest body,
-            HttpResponse response, ProjectionManagementService definitions, KnowledgeProjectionService execution, CancellationToken ct) =>
-            ExecuteAsync(async () =>
-            {
-                var exact = await definitions.GetAsync(ProjectionAddress(scopeRef, resourceNamespace, name), ct);
-                var run = await execution.AdmitProjectionAsync(ProjectionManagementService.Reference(exact.Value), body, ct);
-                response.Headers.Location = $"/api/projection-runs/{Uri.EscapeDataString(run.Value.Name)}?namespace={Uri.EscapeDataString(run.Value.Namespace.Value)}";
-                response.Headers.ETag = run.ETag;
-                return Results.Json(run.Value, statusCode: StatusCodes.Status202Accepted);
-            })).Produces<KnowledgeProjectionResource>(StatusCodes.Status202Accepted).WithSummary("Start a Projection run against exact inputs")
-            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         endpoints.MapGet("/api/projection-runs/{id}", GetAsync).Produces<KnowledgeProjectionResource>()
             .WithSummary("Read the state and provenance of a Projection run").RequireAuthorization(AgentstrationPolicies.CanReadRuns);
-    }
-
-    private static ScopedResourceAddress ProjectionAddress(string scope, string? ns, string name) =>
-        new(ResourceScopeRef.Parse(scope), ResourceNamespace.Parse(ns), ProjectionKinds.Projection, name);
-
-    private static IResult DefinitionResult(StoredResource<ProjectionResource> stored, HttpResponse response, int status = StatusCodes.Status200OK)
-    {
-        response.Headers.ETag = stored.ETag;
-        return Results.Json(stored.Value, statusCode: status);
     }
 
     private static Task<IResult> StartAsync(
@@ -118,7 +62,7 @@ internal static class KnowledgeProjectionEndpoints
         });
 
     private static string Location(KnowledgeProjectionResource value) =>
-        $"/api/knowledgeprojections/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString(value.Namespace.Value)}";
+        $"/api/projection-runs/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString(value.Namespace.Value)}";
 
     internal static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {

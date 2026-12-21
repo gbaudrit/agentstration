@@ -399,14 +399,17 @@ public sealed partial class RuntimeWorkerExecutionService(
             throw new RuntimeExecutionMaterialException("child_flow_not_allowed", "Only a root Flow assignment can create a child Flow.");
         var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The child Flow does not reference an authorized StepExecution.");
-        using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        var child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
-            step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, lease.Token);
-        await assignments.RegisterChildFlowAsync(proof, child.RunId, lease.Token);
-        var terminal = child.Status is "Succeeded" or "Failed" or "Cancelled" or "TimedOut";
-        var material = terminal && authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.V1
-            ? null : await materials.ResolveFlowRunAsync(authorization.Assignment, child.RunId, lease.Token);
-        return child with { Material = material };
+        return await WithMaterialLeaseAsync(proof, authorization, async token =>
+        {
+            var child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+                step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, token);
+            await assignments.RegisterChildFlowAsync(proof, child.RunId, token);
+            var terminal = child.Status is "Succeeded" or "Failed" or "Cancelled" or "TimedOut";
+            var material = terminal && authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.V1
+                ? null : await materials.ResolveFlowRunAsync(authorization.Assignment, child.RunId, token);
+            token.ThrowIfCancellationRequested();
+            return child with { Material = material };
+        }, cancellationToken);
     }
 
     public async Task CloseProcessAsync(RuntimeAssignmentOwnershipProof proof, Guid stepExecutionId, CancellationToken token)

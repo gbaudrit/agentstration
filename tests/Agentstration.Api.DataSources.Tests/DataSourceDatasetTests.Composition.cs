@@ -121,10 +121,10 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         _ = await AcquireAsync(client, source.Value.Name);
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "untransformed-knowledge" },
             ScopeRef = Owner,
             Definition = new()
@@ -221,10 +221,10 @@ public sealed partial class DataSourceDatasetTests
             new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input), new("output", FlowNodeKind.Output)], [new("input", "output")], ["output"]), Graph: manifestGraph), ResourceNamespace.Default, default);
         await service.PublishVersionExactAsync(Owner, new("manifest-identity"), "1.0.0", true, default);
         calls = calls.Select(call => call with { Flow = new("manifest-identity", ScopeRef: Owner) }).ToArray();
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "composed-knowledge" },
             ScopeRef = Owner,
             Definition = new()

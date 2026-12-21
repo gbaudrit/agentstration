@@ -20,6 +20,7 @@ public record ProjectionDefinition
     public JsonElement ProjectionParameters { get; init; } = JsonSerializer.SerializeToElement(new { });
     public IReadOnlyList<KnowledgeDataSourceBinding> DataSources { get; init; } = [];
     public KnowledgeFlowTarget? ProjectionFlow { get; init; }
+    public KnowledgeFlowTarget? RetrievalFlow { get; init; }
     public KnowledgeOutputStorage? Output { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StructuredIngestionDesign? StructuredOutput { get; init; }
@@ -33,8 +34,8 @@ public record ProjectionDefinition
 public sealed record ProjectionResource : Resource
 {
     public required ProjectionDefinition Definition { get; init; }
-    public required ResolvedKnowledgeSourceComposition Composition { get; init; }
-    public required string Digest { get; init; }
+    public ResolvedProjectionComposition? Composition { get; init; }
+    public string Digest { get; init; } = "";
 }
 
 public sealed record ProjectionReference(ScopedResourceAddress Address, Guid Uid, long Generation, string Digest);

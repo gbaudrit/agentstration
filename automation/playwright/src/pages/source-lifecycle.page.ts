@@ -207,10 +207,10 @@ export class SourceLifecyclePage {
     await this.retrieve(consoleUrl, aggregate);
 
     // Reacquisition does not publish a Snapshot or launch a projection.
-    const before = await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/projections');
+    const before = await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/runs');
     const reacquired = await this.acquire(consoleUrl, f.sources[0]);
     expect(reacquired.metadata.name).not.toBe(first.metadata.name);
-    expect(await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/projections')).toEqual(before);
+    expect(await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/runs')).toEqual(before);
     const next = await this.runProjection(consoleUrl);
     await this.assertProjection(consoleUrl, next, [reacquired, second]);
     const snapshots = await this.read<{ snapshot: Snapshot }[]>(consoleUrl, this.knowledgeApi() + '/snapshots');
@@ -228,7 +228,7 @@ export class SourceLifecyclePage {
   public async prepareReadyKnowledge(consoleUrl: string, scope: ExecutionScopeFixture, text: ExpectedText['sourceLifecycle']): Promise<void> {
     await this.projectSingleInput(consoleUrl, scope, text, true);
     expect(await this.read<Acquisition[]>(consoleUrl, this.sourceApi(this.fixture.sources[0]) + '/acquisitions')).toHaveLength(1);
-    expect(await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/projections')).toHaveLength(1);
+    expect(await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/runs')).toHaveLength(1);
     await this.openKnowledge(consoleUrl, 'snapshots');
     await expect(this.snapshots).toBeVisible();
     await expect(this.page.getByTestId(TestIds.sourceLifecycle.snapshotDetails)).toBeVisible();
@@ -238,8 +238,8 @@ export class SourceLifecyclePage {
     await this.provision(consoleUrl, scopeFixture, true, singleSource);
     const f = this.fixture;
     const first = await this.acquire(consoleUrl, f.sources[0]);
-    await this.open(consoleUrl, '/knowledge-sources', TestIds.sourceLifecycle.knowledgeSources);
-    await this.open(consoleUrl, '/knowledge-sources/new', TestIds.schemaDrivenSources.knowledgeSourceEditor);
+    await this.open(consoleUrl, '/data-projections', TestIds.sourceLifecycle.knowledgeSources);
+    await this.open(consoleUrl, '/data-projections/new', TestIds.schemaDrivenSources.knowledgeSourceEditor);
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceDisplayName).fill(f.knowledge);
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceDisplayName).blur();
     await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceName)).toHaveValue(f.knowledge);
@@ -447,7 +447,7 @@ export class SourceLifecyclePage {
     await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceFields)).toBeEnabled();
     await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceSave)).toBeEnabled();
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceSave).click();
-    await expect(this.page).toHaveURL(new RegExp(`/knowledge-sources/${this.fixture.knowledge}(?:\\?|$)`));
+    await expect(this.page).toHaveURL(new RegExp(`/data-projections/${this.fixture.knowledge}(?:\\?|$)`));
     await expect(this.page.getByTestId(TestIds.sourceLifecycle.knowledgeDetails)).toBeVisible();
   }
   private async updateKnowledgeDependencies(consoleUrl: string, text: ExpectedText['sourceLifecycle']): Promise<void> {
@@ -470,16 +470,16 @@ export class SourceLifecyclePage {
   }
 
   private async editKnowledge(consoleUrl: string): Promise<void> {
-    await this.open(consoleUrl, `/knowledge-sources/${this.fixture.knowledge}/edit#definition/configuration`, TestIds.schemaDrivenSources.knowledgeSourceEditor);
+    await this.open(consoleUrl, `/data-projections/${this.fixture.knowledge}/edit#definition/configuration`, TestIds.schemaDrivenSources.knowledgeSourceEditor);
   }
   private async runProjection(consoleUrl: string): Promise<Projection> {
-    const before = await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/projections');
+    const before = await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/runs');
     await this.openKnowledge(consoleUrl, 'projections');
     await this.fillParameters(TestIds.schemaDrivenSources.knowledgeSourceProjectionParameters, { audience: 'operators', includeMetadata: true });
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceStartProjection).click();
     let result!: Projection;
     await expect.poll(async () => {
-      const history = await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/projections');
+      const history = await this.read<Projection[]>(consoleUrl, this.knowledgeApi() + '/runs');
       result = history.find(item => !before.some(old => old.metadata.name === item.metadata.name))!;
       return result !== undefined && result.state >= 4;
     }, { timeout: 90_000 }).toBe(true);
@@ -582,12 +582,12 @@ export class SourceLifecyclePage {
           }), 201);
         }
       }
-      const path = knowledge ? '/api/knowledgesources' : '/api/datasources';
+      const path = knowledge ? '/api/projections' : '/api/datasources';
       const properties = knowledge ? this.knowledgeProperties(f.sources[0], target) : {
         ...this.sourceProperties(0), profile: { name: f.profile, scopeRef: target },
       };
       const response = await this.page.request.post(this.apiUrl(consoleUrl, path), {
-        data: { name: `${f.sources[0]}-denied`, scopeRef: f.scope, properties },
+        data: { name: `${f.sources[0]}-denied`, scopeRef: f.scope, ...(knowledge ? { definition: properties } : { properties }) },
       });
       await status(response, 422);
       const problem = await response.json() as { type: string };
@@ -609,16 +609,16 @@ export class SourceLifecyclePage {
         data: { resource: { uid: ancestor.uid, ownerScopeRef: '/instance', namespace: 'default', kind: 'DataSource', generation: ancestor.generation },
           grants: [{ targetScopeRef: f.scope, actions: ['discover', 'use'], includeDescendants: false }] },
       }), 200);
-      await this.post(consoleUrl, '/api/knowledgesources', {
-        name: `${f.knowledge}-ancestor`, scopeRef: f.scope, properties: this.knowledgeProperties(ancestorName, '/instance'),
+      await this.post(consoleUrl, '/api/projections', {
+        name: `${f.knowledge}-ancestor`, scopeRef: f.scope, definition: this.knowledgeProperties(ancestorName, '/instance'),
       }, 201);
-      await this.open(consoleUrl, `/knowledge-sources/${f.knowledge}-ancestor/edit#definition/configuration`, TestIds.schemaDrivenSources.knowledgeSourceEditor);
+      await this.open(consoleUrl, `/data-projections/${f.knowledge}-ancestor/edit#definition/configuration`, TestIds.schemaDrivenSources.knowledgeSourceEditor);
       await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceBindingDataSource).locator('option:checked')).toContainText(ancestorName);
     }
     if (knowledge) {
-      const elevated = await this.page.request.post(this.apiUrl(consoleUrl, '/api/knowledgesources'), {
+      const elevated = await this.page.request.post(this.apiUrl(consoleUrl, '/api/projections'), {
         headers: { 'X-Agentstration-Context': '/instance' },
-        data: { name: `${f.knowledge}-elevated`, scopeRef: '/instance', properties: this.knowledgeProperties(f.sources[0], f.scope) },
+        data: { name: `${f.knowledge}-elevated`, scopeRef: '/instance', definition: this.knowledgeProperties(f.sources[0], f.scope) },
       });
       await status(elevated, 422);
     }
@@ -693,7 +693,7 @@ export class SourceLifecyclePage {
     await editor.locator('textarea.runner-json').blur();
   }
   private sourceApi(name: string): string { return `/api/datasources/${name}`; }
-  private knowledgeApi(): string { return `/api/knowledgesources/${this.fixture.knowledge}`; }
+  private knowledgeApi(): string { return `/api/projections/${this.fixture.knowledge}`; }
   private apiUrl(consoleUrl: string, path: string): string {
     return `${consoleUrl}${path}?namespace=default&scopeRef=${encodeURIComponent(this.scope)}`;
   }
@@ -713,7 +713,7 @@ export class SourceLifecyclePage {
     await this.open(consoleUrl, `/data-sources/${name}`, TestIds.schemaDrivenSources.dataSourceEditor, view);
   }
   private async openKnowledge(consoleUrl: string, view: string): Promise<void> {
-    await this.open(consoleUrl, `/knowledge-sources/${this.fixture.knowledge}`, TestIds.sourceLifecycle.knowledgeDetails, view);
+    await this.open(consoleUrl, `/data-projections/${this.fixture.knowledge}`, TestIds.sourceLifecycle.knowledgeDetails, view);
   }
   private async open(consoleUrl: string, path: string, marker: string, view?: string): Promise<void> {
     const url = new URL(path, consoleUrl);
@@ -722,7 +722,7 @@ export class SourceLifecyclePage {
     url.searchParams.set('context', this.scope);
     if (view) url.hash = view === 'definition' ? 'definition/configuration' : view;
     const current = new URL(this.page.url());
-    if ((path.startsWith('/data-sources/') || path.startsWith('/knowledge-sources/')) && url.hash && current.origin === url.origin && current.pathname === url.pathname && current.search === url.search) {
+    if ((path.startsWith('/data-sources/') || path.startsWith('/data-projections/')) && url.hash && current.origin === url.origin && current.pathname === url.pathname && current.search === url.search) {
       await selectResourceSection(this.page, url.hash.slice(1));
       // Data Source fixtures also change profile readiness through the API.
       // Knowledge section changes retain the live projection/snapshot state already updated by the screen.

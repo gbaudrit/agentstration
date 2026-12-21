@@ -26,7 +26,7 @@ public sealed class KnowledgeSourceCollectionTests
         cut.WaitForAssertion(() => Assert.HasCount(20, cut.FindAll("tbody tr")));
         Assert.HasCount(20, cut.FindAll(".collection-actions"));
         var originalUrl = cut.Find(".resource-name-link").GetAttribute("href");
-        StringAssert.Contains(originalUrl!, "/knowledge-sources/source-0?namespace=team&scopeRef=%2Finstance&context=%2Finstance");
+        StringAssert.Contains(originalUrl!, "/data-projections/source-0?namespace=team&scopeRef=%2Finstance&context=%2Finstance");
         await cut.FindAll(".collection-page-number")[2].ClickAsync(new());
         Assert.HasCount(5, cut.FindAll("tbody tr"));
         await cut.FindAll(".collection-view-switch button")[1].ClickAsync(new());
@@ -88,7 +88,7 @@ public sealed class KnowledgeSourceCollectionTests
         await refresh;
         Assert.HasCount(2, cut.FindAll(".resource-name-link"));
         await cut.Find("[data-testid=resource-knowledge-sources-refresh]").ClickAsync(new());
-        Assert.IsEmpty(cut.FindAll(".resource-name-link, a[href*='/knowledge-sources/new']"));
+        Assert.IsEmpty(cut.FindAll(".resource-name-link, a[href*='/data-projections/new']"));
     }
 
     [TestMethod]
@@ -99,14 +99,14 @@ public sealed class KnowledgeSourceCollectionTests
         using (var context = Context(handler, provider))
         {
             var cut = context.Render<KnowledgeSources>();
-            Assert.IsEmpty(cut.FindAll(".resource-name-link, a[href*='/knowledge-sources/new']"));
+            Assert.IsEmpty(cut.FindAll(".resource-name-link, a[href*='/data-projections/new']"));
             Assert.AreEqual(0, handler.Requests);
         }
         provider.Permissions = new HashSet<string> { AuthorizationPermissions.ResourcesRead };
         using var reader = Context(handler, provider);
         var list = reader.Render<KnowledgeSources>();
         Assert.HasCount(1, list.FindAll(".resource-name-link"));
-        Assert.IsEmpty(list.FindAll("a[href*='/knowledge-sources/new']"));
+        Assert.IsEmpty(list.FindAll("a[href*='/data-projections/new']"));
     }
 
     [TestMethod]
@@ -121,10 +121,10 @@ public sealed class KnowledgeSourceCollectionTests
 
     private static HttpResponseMessage Response(int count) => new(HttpStatusCode.OK)
     {
-        Content = JsonContent.Create(Enumerable.Range(0, count).Select(index => new KnowledgeSourceResource
+        Content = JsonContent.Create(Enumerable.Range(0, count).Select(index => new ProjectionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = $"source-{index}", Namespace = ResourceNamespace.Parse(index % 3 == 0 ? "team" : "other") },
             ScopeRef = ResourceScopeRef.Instance,
             Definition = new()

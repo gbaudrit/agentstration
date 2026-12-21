@@ -322,7 +322,7 @@ public sealed class ToolDefinitionExecutor(
                 "agentstration.io/knowledge-source-scope", out var serializedScope)
                 ? ResourceScopeRef.Parse(serializedScope)
                 : (ResourceScopeRef?)null;
-            var sourceId = new KnowledgeSourceId(sourceName, definition.Namespace, sourceScope);
+            var sourceId = new ProjectionId(sourceName, definition.Namespace, sourceScope);
             var executionContext = new KnowledgeRetrievalExecutionContext(
                 invocation.ExecutionContext?.AgentId,
                 invocation.ExecutionContext?.AgentRevisionId,
@@ -369,7 +369,7 @@ public sealed class ToolDefinitionExecutor(
                 result.CorrelationId,
                 false,
                 new ToolDefinitionKnowledgeReceipt(
-                    result.KnowledgeSourceId,
+                    result.ProjectionId,
                     result.KnowledgeSourceUid,
                     result.KnowledgeSourceGeneration,
                     result.SnapshotName,

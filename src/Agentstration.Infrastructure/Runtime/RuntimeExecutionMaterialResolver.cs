@@ -20,6 +20,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     IRuntimeRunExecutionScope runtimeScopes,
     IFlowRunExecutionScope flowScopes,
     IRuntimeAgentResolver agents,
+    IRuntimeAgentAccessValidator agentAccess,
     AgentManagementService agentManagement,
     IToolCatalog tools,
     IOptions<FlowRunExecutionOptions> flowOptions,
@@ -59,7 +60,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             if (runId != assignment.TargetRunId || !participants.Contains("agent")) return observed;
             var (stored, operating) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
             using var scope = runtimeScopes.Enter(operating);
-            observed.Add("agent", await ResolveRuntimeAgentAsync(stored.Value.Properties.Agent, cancellationToken));
+            observed.Add("agent", await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operating.AccessScopeRef, cancellationToken));
             return observed;
         }
 
@@ -111,7 +112,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     {
         if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
         {
-            _ = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+            var (stored, operatingScope) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+            using var execution = runtimeScopes.Enter(operatingScope);
+            _ = await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operatingScope.AccessScopeRef, cancellationToken);
             return;
         }
 
@@ -142,7 +145,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         var (stored, operating) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
         var origin = stored.Value.Properties.VerifiedOrigin;
         using var scope = runtimeScopes.Enter(operating);
-        var resolved = await ResolveRuntimeAgentAsync(stored.Value.Properties.Agent, cancellationToken);
+        var resolved = await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operating.AccessScopeRef, cancellationToken);
         var agent = await CreateAgentMaterialAsync("agent", resolved, cancellationToken);
         agent = await ResolveKnowledgeAsync(assignment, stored.Value.Id, operating.AccessScopeRef, agent, origin, cancellationToken);
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,
@@ -472,6 +475,21 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             RevisionUid = binding.RevisionUid,
             DefinitionHash = binding.DefinitionHash
         };
+
+    private async Task<ResolvedRuntimeAgent> ResolveAdmittedAgentAsync(RuntimeAgentReference reference,
+        ResourceScopeRef consumer, CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveRuntimeAgentAsync(reference, cancellationToken);
+        await ValidateAgentUseAsync(resolved, consumer, cancellationToken);
+        return resolved;
+    }
+
+    private async Task ValidateAgentUseAsync(ResolvedRuntimeAgent resolved, ResourceScopeRef consumer, CancellationToken cancellationToken)
+    {
+        try { await agentAccess.ValidateUseAsync(resolved, consumer, cancellationToken); }
+        catch (RuntimeAgentResolutionException exception)
+        { throw new RuntimeExecutionMaterialException(exception.Code, exception.Message); }
+    }
 
     private async Task<ResolvedRuntimeAgent> ResolveRuntimeAgentAsync(
         RuntimeAgentReference reference,

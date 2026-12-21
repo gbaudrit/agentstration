@@ -450,7 +450,7 @@ public sealed partial class KnowledgeMetadataTests
         return (definition, first);
     }
 
-    private static KnowledgeSnapshotResource PublishSuccessor(Fixture fixture, KnowledgeSourceResource source,
+    private static KnowledgeSnapshotResource PublishSuccessor(Fixture fixture, ProjectionResource source,
         KnowledgeSnapshotResource previous, DateTimeOffset publishedAt)
     {
         var artifact = previous.Artifacts.Single();

@@ -43,7 +43,7 @@ public interface IKnowledgeSnapshotArtifactResolver
 
 public sealed class KnowledgeSnapshotService(
     IResourceStore store,
-    KnowledgeSourceManagementService sources,
+    ProjectionCompositionService sources,
     ICurrentRequestContext requestContext,
     IRequestContextScopeFactory requestScopes,
     IAuthorizationService authorization,
@@ -67,7 +67,7 @@ public sealed class KnowledgeSnapshotService(
     }
 
     public async Task<IReadOnlyList<KnowledgeSnapshotView>> ListAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
@@ -85,7 +85,7 @@ public sealed class KnowledgeSnapshotService(
     }
 
     public async Task<KnowledgeSnapshotView?> GetActiveAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
@@ -103,7 +103,7 @@ public sealed class KnowledgeSnapshotService(
     }
 
     public async Task<KnowledgeSnapshotResource> ResolveForRetrievalAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         string? snapshotName,
         CancellationToken cancellationToken)
     {
@@ -137,7 +137,7 @@ public sealed class KnowledgeSnapshotService(
     }
 
     public async Task<KnowledgeSnapshotView> SelectActiveAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         string snapshotName,
         CancellationToken cancellationToken)
     {
@@ -160,7 +160,7 @@ public sealed class KnowledgeSnapshotService(
         return new(snapshot.Value, KnowledgeSnapshotLifecycleState.Active);
     }
 
-    public async Task EnsureNewReadAllowedAsync(KnowledgeSourceResource source, KnowledgeSnapshotResource snapshot, CancellationToken cancellationToken)
+    public async Task EnsureNewReadAllowedAsync(ProjectionResource source, KnowledgeSnapshotResource snapshot, CancellationToken cancellationToken)
     {
         var observed = await LoadObservedAsync(ResourceScopeRef.Workspace(RequireContext().WorkspaceId), source, cancellationToken);
         if (observed?.Value.RetiringSnapshots.Contains(snapshot.Uid) == true || observed?.Value.RetiredSnapshots.ContainsKey(snapshot.Uid) == true)
@@ -172,12 +172,12 @@ public sealed class KnowledgeSnapshotService(
         ResourceScopeRef scopeRef,
         CancellationToken cancellationToken)
     {
-        var observed = await LoadObservedAsync(scopeRef, new KnowledgeSourceResource
+        var observed = await LoadObservedAsync(scopeRef, new ProjectionResource
         {
             Metadata = new() { Name = snapshot.KnowledgeSourceName, Namespace = snapshot.KnowledgeSourceNamespace },
             Definition = new() { DisplayName = snapshot.KnowledgeSourceName },
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Uid = snapshot.KnowledgeSourceUid
         }, cancellationToken);
         if (observed?.Value.RetiredSnapshots.TryGetValue(snapshot.Uid, out var retiredAt) == true)
@@ -210,7 +210,7 @@ public sealed class KnowledgeSnapshotService(
 
     private async Task SaveObservedAsync(
         ResourceScopeRef scopeRef,
-        KnowledgeSourceResource source,
+        ProjectionResource source,
         KnowledgeSnapshotResource active,
         CancellationToken cancellationToken)
     {
@@ -252,13 +252,13 @@ public sealed class KnowledgeSnapshotService(
 
     private Task<StoredResource<KnowledgeSnapshotObservedResource>?> LoadObservedAsync(
         ResourceScopeRef scopeRef,
-        KnowledgeSourceResource source,
+        ProjectionResource source,
         CancellationToken cancellationToken) => InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotObservedResource>(Scoped(scopeRef,
             source.Namespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState, ObservedName(source.Uid)), cancellationToken));
 
-    private async Task<StoredResource<KnowledgeSourceResource>> RequireSourceAsync(
+    private async Task<StoredResource<ProjectionResource>> RequireSourceAsync(
         ResourceScopeRef executionScopeRef,
-        KnowledgeSourceId id,
+        ProjectionId id,
         CancellationToken cancellationToken)
     {
         try { return await sources.ResolveForUseAsync(id, executionScopeRef, cancellationToken); }

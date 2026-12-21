@@ -46,11 +46,11 @@ export class SourcePoliciesPage {
     await this.page.goto(`${base}/data-sources/${direct}?context=%2Finstance&scopeRef=%2Finstance#acquisitions`);
     await expect(this.page.getByTestId(TestIds.sourcePolicies.directResult).first()).toContainText(text.direct);
     await control.change({ advanceSeconds: 21 * 60 });
-    expect((await fixtures.api('POST', `/api/knowledgesources/${knowledge}/content/status?scopeRef=%2Finstance`, {})).value.preparationRequired).toBe(true);
+    expect((await fixtures.api('POST', `/api/projections/${knowledge}/content/status?scopeRef=%2Finstance`, {})).value.preparationRequired).toBe(true);
     const implicit = await this.currentRead(knowledge, fixtures);
     expect(implicit.state).toBe('ready');
     expect(implicit.snapshotId).not.toBe(first.snapshotName);
-    const implicitProjection = (await fixtures.api('GET', `/api/knowledgesources/${knowledge}/projections?scopeRef=%2Finstance`)).value
+    const implicitProjection = (await fixtures.api('GET', `/api/projections/${knowledge}/runs?scopeRef=%2Finstance`)).value
       .find((value: any) => value.snapshotName === implicit.snapshotId);
     expect(implicitProjection.inputs[1].acquisitionId).toBe(first.inputs[1].acquisitionId);
     await control.change({ advanceSeconds: 24 * 60 });
@@ -86,15 +86,15 @@ export class SourcePoliciesPage {
     const permitted = await this.currentRead(knowledge, fixtures);
     expect(permitted.state).toBe('ready');
     expect(permitted.snapshotId).toBe(fallback.snapshotName);
-    const before = (await fixtures.api('GET', `/api/knowledgesources/${knowledge}/snapshots?scopeRef=%2Finstance`)).value;
+    const before = (await fixtures.api('GET', `/api/projections/${knowledge}/snapshots?scopeRef=%2Finstance`)).value;
     expect(before.some((view: any) => view.snapshot.metadata.name === first.snapshotName && ![3, 'retired'].includes(view.lifecycleState))).toBe(true);
     await this.openKnowledge(base, knowledge, 'definition/storage');
     await this.page.getByTestId(TestIds.sourcePolicies.history).uncheck();
     await this.saveKnowledge(knowledge, fixtures);
     await control.change({ advanceSeconds: 3601, reconcile: true });
-    const retired = (await fixtures.api('GET', `/api/knowledgesources/${knowledge}/snapshots?scopeRef=%2Finstance`)).value;
+    const retired = (await fixtures.api('GET', `/api/projections/${knowledge}/snapshots?scopeRef=%2Finstance`)).value;
     expect(String(retired.find((view: any) => view.snapshot.metadata.name === first.snapshotName).lifecycleState)).toMatch(/retired|3/i);
-    await this.page.goto(`${base}/knowledge-sources/${knowledge}?context=%2Finstance#snapshots`);
+    await this.page.goto(`${base}/data-projections/${knowledge}?context=%2Finstance#snapshots`);
     await selectResourceSection(this.page, "snapshots");
     await this.page.reload({ waitUntil: 'domcontentloaded' });
     await expect(this.page.getByTestId(TestIds.console.shell)).toHaveAttribute('data-preferences-ready', 'true');
@@ -236,7 +236,7 @@ export class SourcePoliciesPage {
     await expect(this.page.locator(`[data-definition-section="${section}"]`)).toBeVisible();
   }
   public async openKnowledge(base: string, name: string, section = 'definition/configuration'): Promise<void> {
-    await this.page.goto(`${base}/knowledge-sources/${name}?context=%2Finstance#${section}`);
+    await this.page.goto(`${base}/data-projections/${name}?context=%2Finstance#${section}`);
     await selectResourceSection(this.page, section);
     await expect(this.definition).toBeEnabled();
     await expect(this.page.locator(`[data-definition-section="${section}"]`)).toBeVisible();
@@ -249,15 +249,15 @@ export class SourcePoliciesPage {
     await expect(this.page).toHaveURL(new RegExp(`/data-sources/${name}\\?`));
   }
   public async saveKnowledge(name: string, fixtures: SourcePolicyFixtures): Promise<void> {
-    const before = (await fixtures.api('GET', `/api/knowledgesources/${name}?scopeRef=%2Finstance`)).value.generation;
+    const before = (await fixtures.api('GET', `/api/projections/${name}?scopeRef=%2Finstance`)).value.generation;
     await this.page.keyboard.press('Tab');
     await this.page.locator('.unsaved-changes-bar button[form="knowledge-source-definition"]').click();
-    await expect.poll(async () => (await fixtures.api('GET', `/api/knowledgesources/${name}?scopeRef=%2Finstance`)).value.generation).toBeGreaterThan(before);
+    await expect.poll(async () => (await fixtures.api('GET', `/api/projections/${name}?scopeRef=%2Finstance`)).value.generation).toBeGreaterThan(before);
   }
   public async project(base: string, name: string, fixtures: SourcePolicyFixtures, failed = false): Promise<any> {
-    const path = `/api/knowledgesources/${name}/projections?scopeRef=%2Finstance`;
+    const path = `/api/projections/${name}/runs?scopeRef=%2Finstance`;
     const prior = (await fixtures.api('GET', path)).value.map((value: any) => value.metadata.name);
-    await this.page.goto(`${base}/knowledge-sources/${name}?context=%2Finstance#projections`);
+    await this.page.goto(`${base}/data-projections/${name}?context=%2Finstance#projections`);
     await selectResourceSection(this.page, "projections");
     await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceProjections)).toHaveAttribute('data-interactive', 'true');
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceStartProjection).click();
@@ -267,20 +267,20 @@ export class SourcePoliciesPage {
       return Boolean(selected);
     }, { timeout: 90_000 }).toBe(true);
     expect(Boolean(selected.snapshotName), JSON.stringify(selected)).toBe(!failed);
-    await this.page.goto(`${base}/knowledge-sources/${name}?context=%2Finstance#projections`);
+    await this.page.goto(`${base}/data-projections/${name}?context=%2Finstance#projections`);
     await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceProjections)).toContainText(selected.metadata.name.slice(0, 20));
     return selected;
   }
   private async currentRead(name: string, fixtures: SourcePolicyFixtures): Promise<any> {
-    let result = (await fixtures.api('POST', `/api/knowledgesources/${name}/content/read?scopeRef=%2Finstance`, {})).value;
+    let result = (await fixtures.api('POST', `/api/projections/${name}/content/read?scopeRef=%2Finstance`, {})).value;
     await expect.poll(async () => {
-      if (result.state === 'preparing') result = (await fixtures.api('POST', `/api/knowledgesources/${name}/content/read?scopeRef=%2Finstance`, { preparationId: result.preparationId })).value;
+      if (result.state === 'preparing') result = (await fixtures.api('POST', `/api/projections/${name}/content/read?scopeRef=%2Finstance`, { preparationId: result.preparationId })).value;
       return result.state;
     }, { timeout: 90_000 }).not.toBe('preparing');
     return result;
   }
   private async assertActive(name: string, snapshot: string, fixtures: SourcePolicyFixtures): Promise<void> {
-    const status = (await fixtures.api('POST', `/api/knowledgesources/${name}/content/status?scopeRef=%2Finstance`, {})).value;
+    const status = (await fixtures.api('POST', `/api/projections/${name}/content/status?scopeRef=%2Finstance`, {})).value;
     expect(status.activeSnapshotId).toBe(snapshot);
   }
   public async assertResponsive(): Promise<void> {

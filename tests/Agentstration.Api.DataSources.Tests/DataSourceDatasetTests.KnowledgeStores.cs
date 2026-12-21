@@ -73,10 +73,10 @@ public sealed partial class DataSourceDatasetTests
 
         var alerts = await AddInput("alertes", "titre", "debut");
         var news = await AddInput("actualites", "title", "publishedAt");
-        var source = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var source = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "nantes-stores" },
             ScopeRef = Owner,
             Definition = new()
@@ -86,7 +86,7 @@ public sealed partial class DataSourceDatasetTests
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner }
             }
         }, default);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var exposure = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>().PublishAsync(id, "1.0.0", false, default);
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var selector = new KnowledgeContributionSelection("actualites", news.Acquisition.DataSourceUid);
@@ -158,7 +158,7 @@ public sealed partial class DataSourceDatasetTests
         var design = await storage.AdoptAsync(factory.Services, Owner, "large-knowledge-space", StructuredStorageFixture.InlineSchema(
             StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
         var ingestion = factory.Services.GetRequiredService<Agentstration.Stores.IStructuredIngestion>();
-        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "KnowledgeSource", "large"), default);
+        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "Projection", "large"), default);
         using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Enumerable.Range(0, count).Select(value => new { value })));
         var receipt = await ingestion.PrepareAsync(plan, "large-" + Guid.NewGuid().ToString("N"), "application/json", input,
             DateTimeOffset.UtcNow.AddMinutes(2), default);
@@ -197,7 +197,7 @@ public sealed partial class DataSourceDatasetTests
             """{"type":"array","items":{"type":"object","required":["index","value"],"properties":{"index":{"type":"integer"},"value":{"type":"string"}}}}"""));
         var design = await storage.AdoptAsync(factory.Services, Owner, "configurable-bounds-space", schema, ["index", "value"]);
         var ingestion = factory.Services.GetRequiredService<IStructuredIngestion>();
-        var resource = new ScopedResourceAddress(Owner, ResourceNamespace.Default, "KnowledgeSource", "configurable-bounds");
+        var resource = new ScopedResourceAddress(Owner, ResourceNamespace.Default, "Projection", "configurable-bounds");
         var plan = await ingestion.AdmitAsync(design, resource, default);
         var identity = "configurable-bounds-" + Guid.NewGuid().ToString("N");
 
@@ -250,7 +250,7 @@ public sealed partial class DataSourceDatasetTests
         var design = await storage.AdoptAsync(factory.Services, Owner, "receipt-budget-space", StructuredStorageFixture.InlineSchema(
             StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
         var ingestion = factory.Services.GetRequiredService<IStructuredIngestion>();
-        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "KnowledgeSource", "receipt-budget"), default);
+        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "Projection", "receipt-budget"), default);
         var identity = "receipt-budget-" + Guid.NewGuid().ToString("N");
         var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
 

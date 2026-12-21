@@ -4,14 +4,14 @@ namespace Agentstration.Knowledge.Contracts;
 
 public static class KnowledgeDefinitionSemantics
 {
-    public static KnowledgeSourceProperties ExecutionDefinition(KnowledgeSourceProperties value) => value with
+    public static ProjectionDefinition ExecutionDefinition(ProjectionDefinition value) => value with
     {
         DisplayName = string.Empty,
         Description = null,
         DataSources = value.DataSources.Select(binding => binding with { Description = null }).ToArray()
     };
 
-    public static bool ExecutionEquals(KnowledgeSourceProperties left, KnowledgeSourceProperties right) =>
+    public static bool ExecutionEquals(ProjectionDefinition left, ProjectionDefinition right) =>
         JsonElement.DeepEquals(JsonSerializer.SerializeToElement(ExecutionDefinition(left)),
             JsonSerializer.SerializeToElement(ExecutionDefinition(right)));
 }

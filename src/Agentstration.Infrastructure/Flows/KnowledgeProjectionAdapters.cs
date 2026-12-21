@@ -532,6 +532,7 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
         {
             DefinitionScopeRef = ResourceScopeRef.Instance,
             VerifiedOrigin = projection.VerifiedOrigin,
+            ProtectedPayloadOwner = projection.Address,
             AuthorityCoordinated = true
         }, token);
     }
@@ -573,6 +574,7 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
                 scope)
             {
                 VerifiedOrigin = request.VerifiedOrigin,
+                ProtectedPayloadOwner = request.PayloadOwner,
                 DefinitionScopeRef = request.Flow.ScopeRef,
                 CausalParentStepName = request.Parent?.StepName,
                 Compositions = request.Compositions,

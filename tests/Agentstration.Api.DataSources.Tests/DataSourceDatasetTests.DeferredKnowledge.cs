@@ -435,7 +435,7 @@ public sealed partial class DataSourceDatasetTests
         ? await DeferredKnowledgeProcessWorker.StartAsync(factory, ct)
         : await AwpTestWorker.StartAsync(factory);
 
-    private static async Task<(KnowledgeSourceId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
+    private static async Task<(ProjectionId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
         Fixture input, StructuredStorageFixture storage, CancellationToken ct)
     {
         var draft = Source("deferred-structured-input", input, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
@@ -454,10 +454,10 @@ public sealed partial class DataSourceDatasetTests
                     }
                 }
             }));
-        var source = await services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var source = await services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "deferred-structured-knowledge" },
             Definition = new()
@@ -472,7 +472,7 @@ public sealed partial class DataSourceDatasetTests
                     } }]
             }
         }, ct);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var access = services.GetRequiredService<KnowledgeAccessService>();
         var profile = (await access.DescribeDocumentsAsync(id, null, ct)).QueryProfiles.Single();
         var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = Empty, PageSize = 10 };

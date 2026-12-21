@@ -108,7 +108,7 @@
     [Parameter] public ResourceScopeRef? OwnerScopeRef { get; set; }
     private IKnowledgeSourcesClient ScopedClient => Client.WithOwner(OwnerScopeRef);
     [Parameter] public bool SupportsStructured { get; set; }
-    [Parameter] public KnowledgeSourceResource? Source { get; set; }
+    [Parameter] public ProjectionResource? Source { get; set; }
     [Parameter] public ResourceNamespace SourceNamespace { get; set; } = ResourceNamespace.Default;
     [Parameter] public IReadOnlyList<KnowledgeSnapshotView> Snapshots { get; set; } = [];
     private readonly CancellationTokenSource cancellation = new();

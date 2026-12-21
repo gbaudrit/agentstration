@@ -90,7 +90,13 @@ public sealed class RuntimeObservabilityQueryService(
                 .GroupBy(value => value.RunId, StringComparer.Ordinal))
             {
                 var participants = runTurns.Select(turn => turn.ParticipantId!).ToHashSet(StringComparer.Ordinal);
-                var agents = await materials.ReadObservedAgentsAsync(assignment, runTurns.Key, participants, cancellationToken);
+                IReadOnlyDictionary<string, ResolvedRuntimeAgent> agents;
+                try { agents = await materials.ReadObservedAgentsAsync(assignment, runTurns.Key, participants, cancellationToken); }
+                catch (RuntimeExecutionMaterialException error) when (error.Code is "agent_not_found" or "agent_version_not_found"
+                    or "agent_reference_stale" or "runtime_agent_identity_unavailable")
+                { continue; }
+                catch (RuntimeRunValidationException error) when (error.Code == "runtime_run_authorization_denied")
+                { continue; }
                 foreach (var turns in runTurns.GroupBy(value => new { ParticipantId = value.ParticipantId!, value.StepExecutionId }))
                 {
                     if (!agents.TryGetValue(turns.Key.ParticipantId, out var agent)) continue;

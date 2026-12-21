@@ -1052,7 +1052,7 @@ public sealed class DependencyTests
             typeof(AepEnrollmentService).Assembly,
             typeof(ExternalIdentityAdministrationService).Assembly,
             typeof(ModelProviderManagementService).Assembly,
-            typeof(KnowledgeSourceManagementService).Assembly,
+            typeof(ProjectionCompositionService).Assembly,
             typeof(PackManagementService).Assembly,
             typeof(SourceManagementService).Assembly,
             typeof(RuntimeProfileManagementService).Assembly,
@@ -1144,13 +1144,13 @@ public sealed class DependencyTests
     {
         var expected = new[]
         {
-            "Agent", "AgentRevision", "AgentDeployment", "Flow", "Entry", "KnowledgeSource", "KnowledgeSourceToolExposure", "ModelProvider", "ModelProfile", "RuntimeProfile", "Parameter", "ConnectedServiceType", "ConnectedService", "StorageType", "Storage",
+            "Agent", "AgentRevision", "AgentDeployment", "Flow", "Entry", "Projection", "KnowledgeSourceToolExposure", "ModelProvider", "ModelProfile", "RuntimeProfile", "Parameter", "ConnectedServiceType", "ConnectedService", "StorageType", "Storage",
             "Secret", "Vault", "Tool", "ToolDefinition", "ToolProvider", "ToolExecutionHook", "ToolSet", "ToolSetVersion", "Trigger", "Source", "SourceVersion", "SourceProvider"
         };
         var actual = new[]
         {
             AgentResourceKinds.Agent, AgentResourceKinds.AgentRevision, AgentResourceKinds.AgentDeployment, FlowResourceKinds.Flow,
-            EntryResourceKinds.Entry, KnowledgeResourceKinds.KnowledgeSource, KnowledgeResourceKinds.KnowledgeSourceToolExposure, ModelResourceKinds.ModelProvider, ModelResourceKinds.ModelProfile, RuntimeProfileResourceKinds.RuntimeProfile, ParameterResourceKinds.Parameter, ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServiceResourceKinds.ConnectedService, StorageResourceKinds.StorageType, StorageResourceKinds.Storage,
+            EntryResourceKinds.Entry, KnowledgeResourceKinds.Projection, KnowledgeResourceKinds.KnowledgeSourceToolExposure, ModelResourceKinds.ModelProvider, ModelResourceKinds.ModelProfile, RuntimeProfileResourceKinds.RuntimeProfile, ParameterResourceKinds.Parameter, ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServiceResourceKinds.ConnectedService, StorageResourceKinds.StorageType, StorageResourceKinds.Storage,
             SecretResourceKinds.Secret, SecretResourceKinds.Vault, ToolResourceKinds.Tool, ToolResourceKinds.ToolDefinition,
             ToolResourceKinds.ToolProvider, ToolResourceKinds.ToolExecutionHook, ToolResourceKinds.ToolSet, ToolResourceKinds.ToolSetVersion, TriggerResourceKinds.Trigger, SourceResourceKinds.Source,
             SourceResourceKinds.SourceVersion, SourceResourceKinds.SourceProvider
@@ -1169,7 +1169,7 @@ public sealed class DependencyTests
             typeof(Agentstration.Bootstrap.Contracts.BootstrapApplicationResource).Assembly,
             typeof(Agentstration.Extensions.Contracts.ExtensionResponse).Assembly,
             typeof(Agentstration.Identity.Contracts.IdentityConsoleContextResponse).Assembly,
-            typeof(KnowledgeSourceResource).Assembly,
+            typeof(ProjectionResource).Assembly,
             typeof(Agentstration.Models.Contracts.ModelProviderResponse).Assembly,
             typeof(Agentstration.Parameters.Contracts.CreateParameterRequest).Assembly,
             typeof(CreateConnectedServiceRequest).Assembly,

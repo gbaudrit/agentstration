@@ -18,7 +18,7 @@ public sealed class KnowledgeSourceValidationException(string code, string messa
     public string Code { get; } = code;
 }
 
-public sealed class KnowledgeSourceNotFoundException(KnowledgeSourceId id)
+public sealed class KnowledgeSourceNotFoundException(ProjectionId id)
     : Exception($"KnowledgeSource '{id}' was not found.");
 
 public interface IKnowledgeFlowResolver
@@ -34,7 +34,7 @@ public interface IKnowledgeFlowResolver
         CancellationToken cancellationToken);
 }
 
-public sealed class KnowledgeSourceManagementService(
+public sealed class ProjectionCompositionService(
     IResourceStore store,
     IResourceScopeOperations scopeOperations,
     IKnowledgeFlowResolver flows,
@@ -49,17 +49,17 @@ public sealed class KnowledgeSourceManagementService(
     public const int MaximumDisplayNameLength = 200;
     public const int MaximumDescriptionLength = 2_000;
 
-    public Task<IReadOnlyList<StoredResource<KnowledgeSourceResource>>> ListAsync(CancellationToken cancellationToken) =>
-        store.ListAllAsync<KnowledgeSourceResource>(KnowledgeResourceKinds.KnowledgeSource, cancellationToken);
+    public Task<IReadOnlyList<StoredResource<ProjectionResource>>> ListAsync(CancellationToken cancellationToken) =>
+        store.ListAllAsync<ProjectionResource>(KnowledgeResourceKinds.Projection, cancellationToken);
 
-    public Task<StoredResource<KnowledgeSourceResource>?> GetAsync(
-        KnowledgeSourceId id,
+    public Task<StoredResource<ProjectionResource>?> GetAsync(
+        ProjectionId id,
         CancellationToken cancellationToken) => id.ScopeRef is { } exact
             ? GetExactAsync(exact, id, cancellationToken)
-            : store.GetAsync<KnowledgeSourceResource>(Key(id), cancellationToken);
+            : store.GetAsync<ProjectionResource>(Key(id), cancellationToken);
 
-    public async Task<StoredResource<KnowledgeSourceResource>> ResolveForUseAsync(
-        KnowledgeSourceId id,
+    public async Task<StoredResource<ProjectionResource>> ResolveForUseAsync(
+        ProjectionId id,
         ResourceScopeRef consumerScopeRef,
         CancellationToken cancellationToken)
     {
@@ -68,7 +68,7 @@ public sealed class KnowledgeSourceManagementService(
         if (ownerScopeRef != consumerScopeRef)
         {
             var decision = await accessPolicies.EvaluateAsync(new ResourceAccessIdentity(source.Value.Uid,
-                ownerScopeRef, source.Value.Namespace, KnowledgeResourceKinds.KnowledgeSource,
+                ownerScopeRef, source.Value.Namespace, KnowledgeResourceKinds.Projection,
                 source.Value.Generation), consumerScopeRef, ResourceAccessAction.Use, cancellationToken);
             if (!decision.Allowed)
                 throw new KnowledgeSourceValidationException("knowledge_source_access_denied",
@@ -77,42 +77,43 @@ public sealed class KnowledgeSourceManagementService(
         return source;
     }
 
-    public Task<StoredResource<KnowledgeSourceResource>?> GetExactAsync(
+    public Task<StoredResource<ProjectionResource>?> GetExactAsync(
         ResourceScopeRef scopeRef,
-        KnowledgeSourceId id,
+        ProjectionId id,
         CancellationToken cancellationToken) =>
-        store.GetExactAsync<KnowledgeSourceResource>(Scoped(scopeRef, id), cancellationToken);
+        store.GetExactAsync<ProjectionResource>(Scoped(scopeRef, id), cancellationToken);
 
-    public async Task ValidateForCreateAsync(KnowledgeSourceResource resource, CancellationToken cancellationToken)
+    public async Task ValidateForCreateAsync(ProjectionResource resource, CancellationToken cancellationToken)
     {
-        var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(KnowledgeResourceKinds.KnowledgeSource);
+        var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(KnowledgeResourceKinds.Projection);
         ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
         _ = await ValidateAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
     }
 
-    public async Task<StoredResource<KnowledgeSourceResource>> CreateAsync(
-        KnowledgeSourceResource resource,
+    public async Task<StoredResource<ProjectionResource>> CreateAsync(
+        ProjectionResource resource,
         CancellationToken cancellationToken)
     {
-        var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(KnowledgeResourceKinds.KnowledgeSource);
+        var scopeRef = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(KnowledgeResourceKinds.Projection);
         var scoped = resource with { ScopeRef = scopeRef };
         var created = await scopeOperations.WriteAsync(scoped, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var (readiness, composition) = await ValidateAsync(scoped, token);
-            return await store.PutExactAsync(scopeRef, scoped with
+            var compiled = scoped with
             {
                 Generation = 1,
                 Composition = composition,
                 Status = Status(readiness)
-            }, null, true, token);
+            };
+            return await store.PutExactAsync(scopeRef, compiled with { Digest = ProjectionManagementService.Digest(compiled) }, null, true, token);
         }, cancellationToken);
         await AuditAsync(SecurityAuditActions.KnowledgeSourceCreated, scopeRef, cancellationToken);
         return created;
     }
 
-    public async Task<StoredResource<KnowledgeSourceResource>> PutAsync(
-        KnowledgeSourceId id,
-        KnowledgeSourceProperties definition,
+    public async Task<StoredResource<ProjectionResource>> PutAsync(
+        ProjectionId id,
+        ProjectionDefinition definition,
         string? etag,
         CancellationToken cancellationToken,
         bool rebindDependencies = false)
@@ -121,10 +122,10 @@ public sealed class KnowledgeSourceManagementService(
         return await PutAsync(existing, definition, etag, SecurityAuditActions.KnowledgeSourceUpdated, cancellationToken, rebindDependencies);
     }
 
-    public async Task<StoredResource<KnowledgeSourceResource>> PutExactAsync(
+    public async Task<StoredResource<ProjectionResource>> PutExactAsync(
         ResourceScopeRef scopeRef,
-        KnowledgeSourceId id,
-        KnowledgeSourceProperties definition,
+        ProjectionId id,
+        ProjectionDefinition definition,
         string? etag,
         CancellationToken cancellationToken,
         bool rebindDependencies = false)
@@ -133,8 +134,8 @@ public sealed class KnowledgeSourceManagementService(
         return await PutAsync(existing, definition, etag, SecurityAuditActions.KnowledgeSourceUpdated, cancellationToken, rebindDependencies);
     }
 
-    public async Task<StoredResource<KnowledgeSourceResource>> SetEnabledAsync(
-        KnowledgeSourceId id,
+    public async Task<StoredResource<ProjectionResource>> SetEnabledAsync(
+        ProjectionId id,
         bool enabled,
         string? etag,
         CancellationToken cancellationToken)
@@ -146,7 +147,7 @@ public sealed class KnowledgeSourceManagementService(
     }
 
     public async Task<KnowledgeSourceReadiness> GetReadinessAsync(
-        KnowledgeSourceId id,
+        ProjectionId id,
         CancellationToken cancellationToken)
     {
         var existing = await GetAsync(id, cancellationToken) ?? throw new KnowledgeSourceNotFoundException(id);
@@ -157,7 +158,7 @@ public sealed class KnowledgeSourceManagementService(
     }
 
     public async Task<KnowledgeSourceReadiness> GetReadinessForUseAsync(
-        KnowledgeSourceId id,
+        ProjectionId id,
         ResourceScopeRef consumerScopeRef,
         CancellationToken cancellationToken)
     {
@@ -166,7 +167,7 @@ public sealed class KnowledgeSourceManagementService(
             includeOperationalState: true, rejectInvalidBindings: false, cancellationToken);
     }
 
-    public async Task DeleteAsync(KnowledgeSourceId id, string? etag, CancellationToken cancellationToken)
+    public async Task DeleteAsync(ProjectionId id, string? etag, CancellationToken cancellationToken)
     {
         var existing = await GetAsync(id, cancellationToken) ?? throw new KnowledgeSourceNotFoundException(id);
         await DeleteAsync(existing, etag, cancellationToken);
@@ -174,7 +175,7 @@ public sealed class KnowledgeSourceManagementService(
 
     public async Task DeleteExactAsync(
         ResourceScopeRef scopeRef,
-        KnowledgeSourceId id,
+        ProjectionId id,
         string? etag,
         CancellationToken cancellationToken)
     {
@@ -182,9 +183,9 @@ public sealed class KnowledgeSourceManagementService(
         await DeleteAsync(existing, etag, cancellationToken);
     }
 
-    private async Task<StoredResource<KnowledgeSourceResource>> PutAsync(
-        StoredResource<KnowledgeSourceResource> existing,
-        KnowledgeSourceProperties definition,
+    private async Task<StoredResource<ProjectionResource>> PutAsync(
+        StoredResource<ProjectionResource> existing,
+        ProjectionDefinition definition,
         string? etag,
         string auditAction,
         CancellationToken cancellationToken,
@@ -196,14 +197,14 @@ public sealed class KnowledgeSourceManagementService(
         {
             ValidateStructure(changed);
             var editorial = await scopeOperations.WriteAsync(changed, scopeRef, AuthorizationPermissions.ResourcesWrite,
-                token => store.PutExactAsync(scopeRef, changed, etag, false, token), cancellationToken);
+                token => store.PutExactAsync(scopeRef, changed with { Digest = ProjectionManagementService.Digest(changed) }, etag, false, token), cancellationToken);
             await AuditAsync(auditAction, scopeRef, cancellationToken);
             return editorial;
         }
         var updated = await scopeOperations.WriteAsync(changed, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             KnowledgeSourceReadiness readiness;
-            ResolvedKnowledgeSourceComposition? composition;
+            ResolvedProjectionComposition? composition;
             if (!rebindDependencies && existing.Value.Composition is not null && SameDependencies(existing.Value.Definition, definition))
             {
                 ValidateStructure(changed);
@@ -217,19 +218,20 @@ public sealed class KnowledgeSourceManagementService(
                 if (!rebindDependencies && existing.Value.Composition is not null && composition is not null)
                     EnsureUnchangedPins(existing.Value, definition, composition);
             }
-            return await store.PutExactAsync(scopeRef, changed with
+            var compiled = changed with
             {
                 Generation = checked(existing.Value.Generation + 1),
                 Composition = composition,
                 Status = Status(readiness)
-            }, etag, false, token);
+            };
+            return await store.PutExactAsync(scopeRef, compiled with { Digest = ProjectionManagementService.Digest(compiled) }, etag, false, token);
         }, cancellationToken);
         await AuditAsync(auditAction, scopeRef, cancellationToken);
         return updated;
     }
 
-    private static void EnsureUnchangedPins(KnowledgeSourceResource existing, KnowledgeSourceProperties changed,
-        ResolvedKnowledgeSourceComposition resolved)
+    private static void EnsureUnchangedPins(ProjectionResource existing, ProjectionDefinition changed,
+        ResolvedProjectionComposition resolved)
     {
         static void Same(object? left, object? right)
         {
@@ -260,9 +262,9 @@ public sealed class KnowledgeSourceManagementService(
     private static bool SameJson(object? left, object? right) => JsonElement.DeepEquals(
         JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
 
-    private static bool SameDependencies(KnowledgeSourceProperties left, KnowledgeSourceProperties right)
+    private static bool SameDependencies(ProjectionDefinition left, ProjectionDefinition right)
     {
-        static JsonElement Dependencies(KnowledgeSourceProperties value) => JsonSerializer.SerializeToElement(new
+        static JsonElement Dependencies(ProjectionDefinition value) => JsonSerializer.SerializeToElement(new
         {
             value.ProjectionFlow,
             value.RetrievalFlow,
@@ -276,12 +278,12 @@ public sealed class KnowledgeSourceManagementService(
     }
 
     private async Task DeleteAsync(
-        StoredResource<KnowledgeSourceResource> existing,
+        StoredResource<ProjectionResource> existing,
         string? etag,
         CancellationToken cancellationToken)
     {
         var scopeRef = RequireScope(existing.Value);
-        await scopeOperations.WriteAsync(KnowledgeResourceKinds.KnowledgeSource, scopeRef,
+        await scopeOperations.WriteAsync(KnowledgeResourceKinds.Projection, scopeRef,
             AuthorizationPermissions.ResourcesDelete, async token =>
             {
                 if (await HasSnapshotAsync(scopeRef, existing.Value.Uid, token))
@@ -305,11 +307,12 @@ public sealed class KnowledgeSourceManagementService(
                 && value.Value.KnowledgeSourceScopeRef == sourceScopeRef);
     }
 
-    private Task<(KnowledgeSourceReadiness Readiness, ResolvedKnowledgeSourceComposition? Composition)> ValidateAsync(
-        KnowledgeSourceResource resource, CancellationToken cancellationToken) => ValidateAsync(resource, false, cancellationToken);
+    private Task<(KnowledgeSourceReadiness Readiness, ResolvedProjectionComposition? Composition)> ValidateAsync(
+        ProjectionResource resource, CancellationToken cancellationToken) => ValidateAsync(resource,
+        resource.Definition is { Output: null, RetrievalFlow: null }, cancellationToken);
 
-    internal async Task<(KnowledgeSourceReadiness Readiness, ResolvedKnowledgeSourceComposition? Composition)> ValidateAsync(
-        KnowledgeSourceResource resource, bool allowDirectResult, CancellationToken cancellationToken)
+    internal async Task<(KnowledgeSourceReadiness Readiness, ResolvedProjectionComposition? Composition)> ValidateAsync(
+        ProjectionResource resource, bool allowDirectResult, CancellationToken cancellationToken)
     {
         ValidateStructure(resource);
         if (resource.Definition.Output is { } output && publications is not null)
@@ -323,9 +326,9 @@ public sealed class KnowledgeSourceManagementService(
         return (readiness, composition);
     }
 
-    public static void ValidateStructure(KnowledgeSourceResource resource)
+    public static void ValidateStructure(ProjectionResource resource)
     {
-        if (resource.Kind != KnowledgeResourceKinds.KnowledgeSource || resource.ApiVersion != ResourceApiVersions.CoreV1)
+        if (resource.Kind != KnowledgeResourceKinds.Projection || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new KnowledgeSourceValidationException("knowledge_source_identity_invalid", "Invalid KnowledgeSource resource envelope.");
         if (resource.ScopeRef is not { } scopeRef)
             throw new KnowledgeSourceValidationException("knowledge_source_scope_invalid", "A KnowledgeSource requires an ownership scope.");
@@ -396,7 +399,7 @@ public sealed class KnowledgeSourceManagementService(
     }
 
     private async Task<KnowledgeSourceReadiness> EvaluateReadinessAsync(
-        KnowledgeSourceResource resource,
+        ProjectionResource resource,
         ResourceScopeRef executionScope,
         bool includeOperationalState,
         bool rejectInvalidBindings,
@@ -495,8 +498,8 @@ public sealed class KnowledgeSourceManagementService(
         }
     }
 
-    private async Task<ResolvedKnowledgeSourceComposition?> ResolveCompositionAsync(
-        KnowledgeSourceResource resource,
+    private async Task<ResolvedProjectionComposition?> ResolveCompositionAsync(
+        ProjectionResource resource,
         bool allowDirectResult, CancellationToken cancellationToken)
     {
         var ownerScope = RequireScope(resource);
@@ -590,7 +593,7 @@ public sealed class KnowledgeSourceManagementService(
         };
     }
 
-    private async Task<ResolvedFlowComposition> ResolveSequenceAsync(KnowledgeSourceResource resource,
+    private async Task<ResolvedFlowComposition> ResolveSequenceAsync(ProjectionResource resource,
         FlowCallReference root, IReadOnlyDictionary<string, IReadOnlyList<FlowCompositionCall>> bindings, CancellationToken ct, bool accepted = false)
     {
         if (sequences is null) throw new KnowledgeSourceValidationException("knowledge_source_composition_unavailable", "Flow composition is unavailable.");
@@ -617,7 +620,7 @@ public sealed class KnowledgeSourceManagementService(
     };
 
     internal async Task<ResolvedKnowledgeFlowBinding> ResolveRetrievalAsync(
-        KnowledgeSourceResource resource,
+        ProjectionResource resource,
         CancellationToken cancellationToken)
     {
         var readiness = await EvaluateReadinessAsync(resource, RequireScope(resource),
@@ -628,7 +631,7 @@ public sealed class KnowledgeSourceManagementService(
     }
 
     private async Task<KnowledgeDataSourceBindingReadiness> ValidateDependencyAsync(
-        KnowledgeSourceResource resource,
+        ProjectionResource resource,
         KnowledgeDataSourceBinding binding,
         ResolvedKnowledgeDataSourceBinding dependency,
         CancellationToken cancellationToken)
@@ -642,7 +645,7 @@ public sealed class KnowledgeSourceManagementService(
     }
 
     private async Task<ResolvedKnowledgeFlowBinding?> ResolveAsync(
-        KnowledgeSourceResource resource,
+        ProjectionResource resource,
         KnowledgeFlowTarget target,
         string role,
         List<string> issues,
@@ -689,7 +692,7 @@ public sealed class KnowledgeSourceManagementService(
                 "KnowledgeSource names must contain 1 to 128 lowercase letters, digits, '-' or '.', and start with a letter or digit.");
     }
 
-    private ResourceStatus Status(KnowledgeSourceReadiness readiness) => new()
+    internal ResourceStatus Status(KnowledgeSourceReadiness readiness) => new()
     {
         ProvisioningState = ProvisioningState.Succeeded,
         Conditions =
@@ -707,9 +710,9 @@ public sealed class KnowledgeSourceManagementService(
 
     private static ResourceScopeRef RequireScope(Resource resource) => resource.ScopeRef
         ?? throw new KnowledgeSourceValidationException("knowledge_source_scope_invalid", "A KnowledgeSource requires an ownership scope.");
-    private static ResourceKey Key(KnowledgeSourceId id) => new(KnowledgeResourceKinds.KnowledgeSource, id.Value, id.Namespace);
-    private static ScopedResourceAddress Scoped(ResourceScopeRef scopeRef, KnowledgeSourceId id) =>
-        ScopedResourceAddress.Create(scopeRef, id.Namespace, KnowledgeResourceKinds.KnowledgeSource, id.Value);
+    private static ResourceKey Key(ProjectionId id) => new(KnowledgeResourceKinds.Projection, id.Value, id.Namespace);
+    private static ScopedResourceAddress Scoped(ResourceScopeRef scopeRef, ProjectionId id) =>
+        ScopedResourceAddress.Create(scopeRef, id.Namespace, KnowledgeResourceKinds.Projection, id.Value);
 
     private Task AuditAsync(string action, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
         audit.WriteAsync(new(action,

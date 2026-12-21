@@ -9,7 +9,7 @@ public partial class KnowledgeSources
 {
     private readonly CancellationTokenSource cancellation = new();
     private CancellationTokenSource? pending;
-    private IReadOnlyList<KnowledgeSourceResource>? items;
+    private IReadOnlyList<ProjectionResource>? items;
     private CollectionQuery query = new();
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private string? contextKey;
@@ -20,7 +20,7 @@ public partial class KnowledgeSources
     private string CurrentContextKey => $"{Context.Current?.UserId:D}|{Context.Current?.SelectedScopeRef}";
 
     // The existing endpoint returns the complete authorized catalog in one array. No additional reads are introduced.
-    private IReadOnlyList<KnowledgeSourceResource> Filtered => (items ?? []).Where(source =>
+    private IReadOnlyList<ProjectionResource> Filtered => (items ?? []).Where(source =>
         (string.IsNullOrWhiteSpace(query.Search) || source.Name.Contains(query.Search, StringComparison.OrdinalIgnoreCase) || source.Definition.DisplayName.Contains(query.Search, StringComparison.OrdinalIgnoreCase))
         && (query.Filter("enabled").Value.Length == 0 || source.Definition.Enabled.ToString().Equals(query.Filter("enabled").Value, StringComparison.OrdinalIgnoreCase))
         && (query.Filter("inputs").Value.Length == 0 || source.Definition.DataSources.Any(binding => binding.DataSource.Name.Contains(query.Filter("inputs").Value, StringComparison.OrdinalIgnoreCase)))
@@ -28,7 +28,7 @@ public partial class KnowledgeSources
         && (query.Filter("retrieval").Value.Length == 0 || source.Definition.RetrievalFlow is { } retrieval && Flow(source, retrieval).Contains(query.Filter("retrieval").Value, StringComparison.OrdinalIgnoreCase))
         && (query.Filter("namespace").Value.Length == 0 || source.Namespace.Value == query.Filter("namespace").Value)
         && (query.Filter("scope").Value.Length == 0 || source.ScopeRef?.Value == query.Filter("scope").Value)).ToArray();
-    private IReadOnlyList<KnowledgeSourceResource> PageItems => Filtered.Skip(checked((query.Page - 1) * query.PageSize)).Take(query.PageSize).ToArray();
+    private IReadOnlyList<ProjectionResource> PageItems => Filtered.Skip(checked((query.Page - 1) * query.PageSize)).Take(query.PageSize).ToArray();
     private CollectionPagination Pagination => new(query.Page, query.PageSize, query.Page * query.PageSize < Filtered.Count)
     {
         Total = Filtered.Count,

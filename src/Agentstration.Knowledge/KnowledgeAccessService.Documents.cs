@@ -7,7 +7,7 @@ namespace Agentstration.Knowledge;
 
 public sealed partial class KnowledgeAccessService
 {
-    public async Task<StorageDocumentDescription> DescribeDocumentsAsync(KnowledgeSourceId id, string? snapshotId,
+    public async Task<StorageDocumentDescription> DescribeDocumentsAsync(ProjectionId id, string? snapshotId,
         CancellationToken ct, KnowledgeContributionSelection? contribution = null, string? publicationId = null)
     {
         var source = await SourceAsync(id, false, ct);
@@ -21,7 +21,7 @@ public sealed partial class KnowledgeAccessService
         return await DescribeModelAsync(space, set, source, ct);
     }
 
-    private async Task<KnowledgeSnapshotResource?> DocumentSnapshotAsync(KnowledgeSourceResource source, string? snapshotId, CancellationToken ct)
+    private async Task<KnowledgeSnapshotResource?> DocumentSnapshotAsync(ProjectionResource source, string? snapshotId, CancellationToken ct)
     {
         var view = snapshotId is null ? await snapshots.GetActiveAsync(Id(source), ct)
             : (await snapshots.ListAsync(Id(source), ct)).SingleOrDefault(candidate => candidate.Snapshot.Name == snapshotId)
@@ -30,24 +30,24 @@ public sealed partial class KnowledgeAccessService
     }
 
     private async Task<StorageDocumentDescription> DescribeModelAsync(StoreReference space, Guid set,
-        KnowledgeSourceResource source, CancellationToken ct)
+        ProjectionResource source, CancellationToken ct)
     {
         try { return await DocumentGateway().DescribeModelAsync(space, set, new(Consumer(), source.Address), ct); }
         catch (StoreException error) { throw DocumentDiagnostic(error); }
     }
 
     private async Task<StorageDocumentDescription> DescribeRetainedModelAsync(StoreMaterializationReference retained,
-        KnowledgeSourceResource source, CancellationToken ct)
+        ProjectionResource source, CancellationToken ct)
     {
         try { return await DocumentGateway().DescribeRetainedModelAsync(retained, new(Consumer(), source.Address), ct); }
         catch (StoreException error) { throw DocumentDiagnostic(error); }
     }
 
-    public Task<KnowledgeAccessResult> QueryDocumentsAsync(KnowledgeSourceId id,
+    public Task<KnowledgeAccessResult> QueryDocumentsAsync(ProjectionId id,
         KnowledgeDocumentQueryRequest request, CancellationToken ct) =>
         QueryDocumentsAsync(id, request, waitForPreparation: false, ct);
 
-    public async Task<KnowledgeAccessResult> QueryDocumentsAsync(KnowledgeSourceId id,
+    public async Task<KnowledgeAccessResult> QueryDocumentsAsync(ProjectionId id,
         KnowledgeDocumentQueryRequest request, bool waitForPreparation, CancellationToken ct)
     {
         var source = await SourceAsync(id, true, ct);
@@ -170,7 +170,7 @@ public sealed partial class KnowledgeAccessService
         return (publications[0], publications[0].Content!.Store!);
     }
 
-    internal static (StoreReference Space, Guid Set)? ContributionModel(KnowledgeSourceResource source,
+    internal static (StoreReference Space, Guid Set)? ContributionModel(ProjectionResource source,
         KnowledgeContributionSelection selection)
     {
         var pin = source.Composition?.DataSources.SingleOrDefault(binding =>
@@ -185,7 +185,7 @@ public sealed partial class KnowledgeAccessService
         return design is null ? null : (design.Destination, design.EntitySetUid);
     }
 
-    private static (StoreReference Space, Guid Set) DeclaredDocumentModel(KnowledgeSourceResource source,
+    private static (StoreReference Space, Guid Set) DeclaredDocumentModel(ProjectionResource source,
         KnowledgeContributionSelection? selection)
     {
         if (selection is not null && ContributionModel(source, selection) is { } model) return model;

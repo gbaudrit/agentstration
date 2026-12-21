@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Infrastructure.Storage;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -248,7 +249,11 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
     }
 
     private async Task<StoreProfileTypeOption> ChooseTypeAsync(StorageRevisionReference reference, ResourceScopeRef scope, ResourceNamespace ns,
-        StoreTypeSelection choice, CancellationToken ct)
+        StoreTypeSelection choice, CancellationToken ct) =>
+        await ChooseTypeAsync(profiles, reference, scope, ns, choice, ct);
+
+    private static async Task<StoreProfileTypeOption> ChooseTypeAsync(StoreProfileManagementService profiles,
+        StorageRevisionReference reference, ResourceScopeRef scope, ResourceNamespace ns, StoreTypeSelection choice, CancellationToken ct)
     {
         var choices = await profiles.ListStoreTypesAsync(reference, scope, ns, ct);
         return choices.SingleOrDefault(option => option.Type.ContributionId == choice.Id && option.Type.Version == choice.Version)
@@ -273,6 +278,28 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
         Parse(resource).StoreProfile is { } profile
             ? (new(profile.ScopeRef ?? scope, profile.Namespace ?? resource.Metadata.Namespace, StoreProfileKinds.Definition, profile.Name), profile.Version)
             : null;
+
+    internal static async Task<(IReadOnlyList<StoreOperationRequirement> Operations, bool Local)?> PlannedInlineOperationsAsync(
+        BootstrapResourceDocument resource, ResourceScopeRef scope, BootstrapPlanningContext planning, IResourceStore resources,
+        StoreProfileManagementService profiles, CancellationToken ct)
+    {
+        var declaration = Parse(resource);
+        var ns = resource.Metadata.Namespace;
+        var address = declaration.Storage!.Address(StorageResourceKinds.Storage, scope, ns);
+        var choice = declaration.StoreType!;
+        if ((await resources.GetExactAsync<StorageResource>(address, ct))?.Value is { } storage)
+        {
+            var revision = new StorageRevisionReference(address, storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
+            var selected = await ChooseTypeAsync(profiles, revision, scope, ns, choice, ct);
+            return (selected.Operations, selected.Type == StoreProfileImplementationResolver.Local
+                || selected.Type == StoreProfileImplementationResolver.RetirableLocal);
+        }
+        if (address.ScopeRef == scope && planning.TryGetDocument(address.Kind, address.Name, address.Namespace.Value, out var document)
+            && StoreProfileBootstrapResourceHandler.IsPlannedLocalStorage(document.Definition))
+            return (StoreProfileImplementationResolver.PlannedLocalOperations(choice.Id, choice.Version,
+                document.Definition.TryGetProperty("envelope", out var envelope) ? envelope : default), true);
+        return null;
+    }
 
     private async Task<StoreResource?> FindAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
     {

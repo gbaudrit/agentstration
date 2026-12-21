@@ -667,6 +667,32 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(RuntimeAssignmentErrorCodes.CancellationRequested, refused.Code);
     }
 
+    [TestMethod]
+    public async Task ChildMaterialResolutionReportsCancellationAfterTheChildIsRegistered()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        const string root = "flowrun-root";
+        const string child = "flowrun-child";
+        _ = await fixture.Service.CreateAsync(Workspace, Guid.NewGuid(), RuntimeAssignmentTargetKind.FlowRun,
+            root, "microsoft-agent-framework", "1.0", "1.0", "material-root", "sha256:flow", default);
+        var claim = await fixture.ClaimRequiredAsync();
+        var step = await fixture.Service.OpenStepExecutionAsync(claim.Ownership, root, "1.0.0", "sha256:def",
+            "child", "child", "flow", 0, default);
+        fixture.Operations.Child = new(child, "Pending", null);
+        var resolver = new BlockingMaterialResolver();
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, resolver, fixture.Operations,
+            new(), fixture.LeaseGuards, clock: fixture.Clock);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var resolving = execution.CreateOrGetChildFlowAsync(claim.Ownership, step.Id,
+            System.Text.Json.JsonSerializer.SerializeToElement(new { }), "flow", null, deadline.Token);
+        await resolver.Started.Task.WaitAsync(deadline.Token);
+        _ = await fixture.Service.RequestCancellationAsync(Workspace, claim.Assignment.Id, deadline.Token);
+
+        var refused = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(async () => await resolving);
+        Assert.AreEqual(RuntimeAssignmentErrorCodes.CancellationRequested, refused.Code);
+    }
+
     private sealed class BlockingMaterialResolver : IRuntimeExecutionMaterialResolver
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -679,6 +705,14 @@ public sealed partial class RuntimeWorkerAssignmentTests
             Started.SetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             throw new AssertFailedException("Material resolution should have been cancelled.");
+        }
+
+        public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(RuntimeWorkerAssignment assignment, string flowRunId,
+            CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new AssertFailedException("Child material resolution should have been cancelled.");
         }
 
         public Task<RuntimeFlowStepMaterial> ResolveStepAsync(RuntimeWorkerAssignment assignment, string flowRunId,
@@ -838,6 +872,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public int ToolInvocations => Volatile.Read(ref toolInvocations);
             public bool AllowDeferredValidation { get; set; }
             public Func<RuntimeGovernedToolRequest, System.Text.Json.JsonElement>? DeferredResponse { get; set; }
+            public RuntimeGovernedChildFlow? Child { get; set; }
 
             public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) => Unexpected<RuntimeGovernedModelResponse>();
             public IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
@@ -875,7 +910,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public Task<RuntimeGovernedArtifact?> GetArtifactAsync(WorkspaceId workspaceId, RuntimeAssignmentId assignmentId, Guid artifactId, CancellationToken cancellationToken) => Unexpected<RuntimeGovernedArtifact?>();
             public Task<RuntimeGovernedChildFlow> CreateOrGetChildFlowAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId, string parentRunId,
                 string stepDefinitionId, System.Text.Json.JsonElement input, string purpose, int? iteration,
-                CancellationToken cancellationToken) => Unexpected<RuntimeGovernedChildFlow>();
+                CancellationToken cancellationToken) => Child is { } child ? Task.FromResult(child) : Unexpected<RuntimeGovernedChildFlow>();
 
             private static Task<T> Unexpected<T>() => Task.FromException<T>(new AssertFailedException("A governed operation was not expected."));
         }

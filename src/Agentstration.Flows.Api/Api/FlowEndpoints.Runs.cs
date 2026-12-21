@@ -68,7 +68,10 @@ public static partial class FlowEndpoints
         await executionScopes.ValidateReadAsync(scope, token);
         var page = await service.ListAsync(flowId, status, actualSkip, actualTop, scope, token);
         var next = page.HasMore ? FlowRunNextLink(route, includeFlowIdFilter ? flowId : null, status, scope.ScopeRef, actualSkip + actualTop, actualTop) : null;
-        return Results.Ok(new FlowRunPageResponse(page.Items.Select(item => item.Value).ToArray(), next));
+        var visible = new List<FlowRun>(page.Items.Count);
+        foreach (var item in page.Items)
+            visible.Add(await service.PresentAsync(item.Value, scope, token));
+        return Results.Ok(new FlowRunPageResponse(visible, next));
     });
 
     private static string FlowRunNextLink(string route, FlowId? flowId, FlowRunStatus? status, ResourceScopeRef scopeRef, int skip, int top)
@@ -89,7 +92,7 @@ public static partial class FlowEndpoints
         var stored = await RequiredRunAsync(runId, service, scope, token);
         if (stored.Value.FlowId != new FlowId(id)) throw new FlowRunNotFoundException(runId);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(stored.Value);
+        return Results.Ok(await service.PresentAsync(stored.Value, scope, token));
     });
 
     private static Task<IResult> GetRunAsync(string runId, string? scopeRef, HttpResponse response, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -98,7 +101,7 @@ public static partial class FlowEndpoints
         await executionScopes.ValidateReadAsync(scope, token);
         var stored = await RequiredRunAsync(runId, service, scope, token);
         response.Headers.ETag = stored.ETag;
-        return Results.Ok(stored.Value);
+        return Results.Ok(await service.PresentAsync(stored.Value, scope, token));
     });
 
     private static Task<IResult> GetRunCausalityAsync(
@@ -138,14 +141,14 @@ public static partial class FlowEndpoints
         await executionScopes.ValidateAsync(scope, token);
         var stored = await RequiredRunAsync(runId, service, scope, token);
         if (stored.Value.FlowId != new FlowId(id)) throw new FlowRunNotFoundException(runId);
-        return Results.Ok((await service.CancelAsync(runId, scope, token)).Value);
+        return Results.Ok(await service.PresentAsync((await service.CancelAsync(runId, scope, token)).Value, scope, token));
     });
 
     private static Task<IResult> CancelRunAsync(string runId, string? scopeRef, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
     {
         var scope = CurrentScope(requestContext, ParseScope(scopeRef));
         await executionScopes.ValidateAsync(scope, token);
-        return Results.Ok((await service.CancelAsync(runId, scope, token)).Value);
+        return Results.Ok(await service.PresentAsync((await service.CancelAsync(runId, scope, token)).Value, scope, token));
     });
 
     private static Task<IResult> ListInputsAsync(string runId, string? scopeRef, InputRequestStatus? status, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -153,7 +156,9 @@ public static partial class FlowEndpoints
         var scope = CurrentScope(requestContext, ParseScope(scopeRef));
         await executionScopes.ValidateReadAsync(scope, token);
         var inputs = await service.ListInputsAsync(runId, status, scope, token);
-        return Results.Ok(inputs.Select(value => value.Value));
+        var run = await RequiredRunAsync(runId, service, scope, token);
+        var visible = await service.CanPresentPayloadAsync(run.Value, scope, token);
+        return Results.Ok(inputs.Select(value => visible ? value.Value : RedactInput(value.Value)));
     });
 
     private static Task<IResult> GetInputAsync(string runId, string inputId, string? scopeRef, HttpResponse response, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -163,7 +168,8 @@ public static partial class FlowEndpoints
         var input = await service.GetInputAsync(runId, inputId, scope, token)
             ?? throw new FlowValidationException("input_request_not_found", $"Input Request '{inputId}' was not found.");
         response.Headers.ETag = input.ETag;
-        return Results.Ok(input.Value);
+        var run = await RequiredRunAsync(runId, service, scope, token);
+        return Results.Ok(await service.CanPresentPayloadAsync(run.Value, scope, token) ? input.Value : RedactInput(input.Value));
     });
 
     private static Task<IResult> RespondToInputAsync(
@@ -181,7 +187,12 @@ public static partial class FlowEndpoints
         await executionScopes.ValidateAsync(scope, token);
         var principal = context.Features.Get<ResolvedPrincipalFeature>()?.PrincipalId.ToString("D")
             ?? requestContext.Current.PrincipalId.ToString("D");
-        return Results.Accepted($"/api/flowRuns/{runId}", (await service.RespondAsync(runId, inputId, body.Value, principal, scope, token)).Value);
+        var run = await RequiredRunAsync(runId, service, scope, token);
+        if (!await service.CanPresentPayloadAsync(run.Value, scope, token))
+            return Results.Forbid();
+        var updated = await service.RespondAsync(runId, inputId, body.Value, principal, scope, token);
+        return Results.Accepted($"/api/flowRuns/{runId}", await service.CanPresentPayloadAsync(run.Value, scope, token)
+            ? updated.Value : RedactInput(updated.Value));
     });
 
     private static Task<IResult> ObserveRunAsync(string runId, string? scopeRef, HttpResponse response, FlowRunService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) => ExecuteAsync(async () =>
@@ -192,7 +203,8 @@ public static partial class FlowEndpoints
         response.Headers.CacheControl = "no-cache";
         await foreach (var run in service.ObserveAsync(runId, scope, token))
         {
-            await response.WriteAsync($"data: {JsonSerializer.Serialize(run, JsonOptions)}\n\n", token);
+            var visible = await service.PresentAsync(run, scope, token);
+            await response.WriteAsync($"data: {JsonSerializer.Serialize(visible, JsonOptions)}\n\n", token);
             await response.Body.FlushAsync(token);
         }
         return Results.Empty;
@@ -202,8 +214,11 @@ public static partial class FlowEndpoints
     {
         var scope = CurrentScope(requestContext, ParseScope(scopeRef));
         await executionScopes.ValidateReadAsync(scope, token);
-        return Results.Ok(await service.ListEventsAsync(scope, runId, Math.Max(0, afterSequence ?? 0), token));
+        return Results.Ok(await service.PresentEventsAsync(scope, runId, Math.Max(0, afterSequence ?? 0), token));
     });
+
+    private static InputRequest RedactInput(InputRequest request) =>
+        request with { Prompt = "", Options = [], Schema = null, Response = null };
 
     private static async Task<StoredFlowRun> RequiredRunAsync(string id, FlowRunService service, FlowRunScope scope, CancellationToken token) =>
         await service.GetAsync(id, scope, token) ?? throw new FlowRunNotFoundException(id);

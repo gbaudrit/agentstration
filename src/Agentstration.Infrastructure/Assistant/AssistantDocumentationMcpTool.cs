@@ -91,10 +91,10 @@ public sealed class AssistantDocumentationCatalog(string rootPath)
 
 public sealed class AssistantDocumentationMcpTool(
     AssistantDocumentationCatalog catalog,
-    KnowledgeSourceManagementService? sources = null,
+    ProjectionCompositionService? sources = null,
     KnowledgeRetrievalService? retrieval = null) : IInternalMcpToolHandler
 {
-    private static readonly KnowledgeSourceId DocumentationSource = new("agentstration-documentation");
+    private static readonly ProjectionId DocumentationSource = new("agentstration-documentation");
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public InternalMcpToolDefinition Definition { get; } = new(

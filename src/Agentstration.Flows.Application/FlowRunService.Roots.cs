@@ -29,6 +29,8 @@ public sealed record EnsureRootFlowRunCommand(
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AuthorityCoordinated { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public ResourceAddress? ProtectedPayloadOwner { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? CausalParentStepName { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public ToolInvocationOwner? ToolInvocationOwner { get; init; }
@@ -85,6 +87,7 @@ public sealed partial class FlowRunService
         var run = new FlowRun
         {
             VerifiedOrigin = verified.WithCurrentContext(LogicalContextKind.FlowRun, command.RunId),
+            ProtectedPayloadOwner = command.ProtectedPayloadOwner,
             CompositionDefinitionUseScopes = command.CompositionDefinitionUseScopes.Count == 0 ? null
                 : command.CompositionDefinitionUseScopes.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
             Composition = composed.Receipt,
@@ -163,7 +166,8 @@ public sealed partial class FlowRunService
             throw new FlowValidationException("flow_root_composition_conflict", "The accepted definition authority cannot change.");
         if (run.TransientPayloads && !run.TransientPayloadsAvailable)
             throw new FlowValidationException("direct_content_unavailable", "The ephemeral execution payload is no longer available.");
-        if (run.AuthorityCoordinated != command.AuthorityCoordinated || run.CausalParentStepName != command.CausalParentStepName
+        if (run.ProtectedPayloadOwner != command.ProtectedPayloadOwner
+            || run.AuthorityCoordinated != command.AuthorityCoordinated || run.CausalParentStepName != command.CausalParentStepName
             || run.TransientPayloads != command.TransientPayloads || run.Scope != (command.Scope with { Delegation = null })
             || command.VerifiedOrigin is { } origin && (run.VerifiedOrigin?.Identity != origin.Identity
                 || run.VerifiedOrigin?.Occurrence != origin.Occurrence)

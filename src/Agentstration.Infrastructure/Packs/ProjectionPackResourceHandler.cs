@@ -29,6 +29,8 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
         var address = Address(plan.Namespace, resource.Name);
         ProjectionManagementService.ValidateStructure(address, definition);
         await ValidateFlowAsync(definition.ProjectionFlow ?? throw Invalid(), KnowledgeFlowContracts.Projection);
+        if (definition.RetrievalFlow is { } retrieval)
+            await ValidateFlowAsync(retrieval, KnowledgeFlowContracts.Retrieval);
         var hasStoreInput = false;
         var pending = false;
         foreach (var binding in definition.DataSources)

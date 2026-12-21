@@ -1,5 +1,6 @@
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Microsoft.AspNetCore.SignalR;
@@ -39,8 +40,12 @@ public sealed class FlowRunHub(ICurrentRequestContext requestContext, FlowRunSer
     internal static string Group(WorkspaceId workspaceId, string runId) => Group(ResourceScopeRef.Workspace(workspaceId.Value), runId);
 }
 
-public sealed class SignalRFlowRunEventSink(IHubContext<FlowRunHub> hub) : IFlowRunEventSink
+public sealed class SignalRFlowRunEventSink(IHubContext<FlowRunHub> hub, IFlowRepository repository) : IFlowRunEventSink
 {
-    public Task PublishAsync(FlowRunEvent runEvent, CancellationToken cancellationToken) =>
-        hub.Clients.Group(FlowRunHub.Group(runEvent.ScopeRef, runEvent.RunId)).SendAsync("FlowRunEvent", runEvent, cancellationToken);
+    public async Task PublishAsync(FlowRunEvent runEvent, CancellationToken cancellationToken)
+    {
+        if (runEvent.Payload is not null && await FlowRunService.IsProtectedEventAsync(repository, runEvent, cancellationToken))
+            runEvent = runEvent with { Payload = null };
+        await hub.Clients.Group(FlowRunHub.Group(runEvent.ScopeRef, runEvent.RunId)).SendAsync("FlowRunEvent", runEvent, cancellationToken);
+    }
 }

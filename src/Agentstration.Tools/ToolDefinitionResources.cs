@@ -249,7 +249,7 @@ public sealed record ToolDefinitionInvocation(
 }
 
 public sealed record ToolDefinitionKnowledgeReceipt(
-    string KnowledgeSourceId,
+    string ProjectionId,
     Guid KnowledgeSourceUid,
     long KnowledgeSourceGeneration,
     string SnapshotName,

@@ -11,7 +11,7 @@ namespace Agentstration.Knowledge;
 
 public sealed partial class KnowledgeSourceToolExposureService
 {
-    public async Task<KnowledgeSourceToolProposal> ProposeAsync(KnowledgeSourceId id, CancellationToken ct)
+    public async Task<KnowledgeSourceToolProposal> ProposeAsync(ProjectionId id, CancellationToken ct)
     {
         var scope = KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? CurrentWorkspaceScope();
         var source = (await sources.ResolveForUseAsync(id, scope, ct)).Value;

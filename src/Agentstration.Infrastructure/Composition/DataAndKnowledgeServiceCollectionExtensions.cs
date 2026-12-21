@@ -45,8 +45,9 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IDataSourceDocumentToolResolver, DataSourceDocumentToolResolver>();
         services.AddSingleton<DataSourceDiscoveryService>();
         services.AddSingleton<DataSourceAcquisitionTargetService>();
-        services.AddSingleton<KnowledgeSourceManagementService>();
+        services.AddSingleton<ProjectionCompositionService>();
         services.AddSingleton<KnowledgeProjectionService>();
+        services.AddSingleton<Agentstration.Flows.Application.IFlowRunPayloadAccess, ProjectionFlowPayloadAccess>();
         services.AddSingleton<ProjectionManagementService>();
         services.AddSingleton<KnowledgeDefinitionService>();
         services.AddSingleton<KnowledgeBindingService>();

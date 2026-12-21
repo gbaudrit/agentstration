@@ -44,7 +44,7 @@ internal static class KnowledgeAccessEndpoints
             .WithSummary("Inspect recorded Knowledge status without checking physical content or starting preparation")
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
     }
-    private static KnowledgeSourceId Id(string name, string? ns, string? scope) => new(name,
+    private static ProjectionId Id(string name, string? ns, string? scope) => new(name,
         ResourceNamespace.Parse(ns), string.IsNullOrWhiteSpace(scope) ? null : ResourceScopeRef.Parse(scope));
     private static IResult Content(KnowledgeAccessResult result) => Results.Json(result, statusCode: result.State == "preparing" ? 202 : 200);
     private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)

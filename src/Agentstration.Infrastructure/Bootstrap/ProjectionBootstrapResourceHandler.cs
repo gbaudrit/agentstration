@@ -29,6 +29,8 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         var materialization = DataSourceMaterializationBootstrapBinding.Read(resource);
         ProjectionManagementService.ValidateStructure(owner, definition);
         var pending = await CheckFlowAsync(owner, definition.ProjectionFlow, KnowledgeFlowContracts.Projection, planning, ct);
+        if (definition.RetrievalFlow is { } retrieval)
+            pending |= await CheckFlowAsync(owner, retrieval, KnowledgeFlowContracts.Retrieval, planning, ct);
         foreach (var binding in definition.DataSources)
         {
             if (binding.TransformationFlow is { } transformation)
@@ -135,6 +137,6 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
     }
 
     private static bool Matches(ProjectionResource existing, ProjectionResource compiled) =>
-        existing.Composition.DependencyHash == compiled.Composition.DependencyHash
-        && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(existing.Definition), JsonSerializer.SerializeToElement(compiled.Definition));
+        existing.Composition?.DependencyHash == compiled.Composition?.DependencyHash
+        && KnowledgeDefinitionSemantics.ExecutionEquals(existing.Definition, compiled.Definition);
 }

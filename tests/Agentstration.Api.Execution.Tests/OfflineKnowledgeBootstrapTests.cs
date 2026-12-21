@@ -178,7 +178,10 @@ public sealed class OfflineKnowledgeBootstrapTests
 
                 var projection = await client.GetFromJsonAsync<ProjectionResource>("/api/projections/investigation-reference-projection" + scopeQuery, ct);
                 Assert.IsNotNull(projection);
+                Assert.IsNotNull(projection.Composition);
                 Assert.AreEqual("1.0.0", projection.Composition.ProjectionFlow.Version);
+                using var removedRoute = await client.GetAsync("/api/knowledgesources/investigation-reference-projection" + scopeQuery, ct);
+                Assert.AreEqual(HttpStatusCode.NotFound, removedRoute.StatusCode);
             }
 
             await using (var restarted = CreateFactory())
@@ -300,7 +303,9 @@ public sealed class OfflineKnowledgeBootstrapTests
     }
 
     [TestMethod]
-    public async Task BootstrapPreviewChecksTheOperationsOfAnEarlierStoreProfile()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task BootstrapPreviewChecksTheOperationsOfAnEarlierStoreProfile(bool inline)
     {
         var directory = Directory.CreateTempSubdirectory("knowledge-bootstrap-plan-");
         const string profile = "knowledge-memory-offline";
@@ -313,6 +318,22 @@ public sealed class OfflineKnowledgeBootstrapTests
             var operation = Array.IndexOf(lines, "    - operation: list");
             Assert.IsGreaterThanOrEqualTo(0, operation);
             await File.WriteAllLinesAsync(manifest, lines.Take(operation).Concat(lines.Skip(operation + 3)), ct);
+            if (inline)
+            {
+                var storage = Path.Combine(directory.FullName, profile, "05-storage.yaml");
+                var storageManifest = await File.ReadAllTextAsync(storage, ct);
+                await File.WriteAllTextAsync(storage, storageManifest.Replace("list: true", "list: false", StringComparison.Ordinal), ct);
+                await File.WriteAllTextAsync(Path.Combine(directory.FullName, profile, "20-common-store.yaml"), """
+                    apiVersion: agentstration.io/v1
+                    kind: Store
+                    metadata:
+                      name: common-documentation
+                    definition:
+                      displayName: Common documentation
+                      storage: { name: investigation-storage }
+                      storeType: { id: local-content, version: 1.0.0 }
+                    """, ct);
+            }
             await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Testing");

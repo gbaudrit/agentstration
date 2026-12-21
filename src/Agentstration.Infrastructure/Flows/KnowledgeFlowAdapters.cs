@@ -348,7 +348,7 @@ public sealed class KnowledgeFlowDeletionGuard(
     public async Task ValidateDeleteAsync(WorkspaceId workspaceId, FlowId flowId, CancellationToken cancellationToken)
     {
         using var requestScope = requestScopes.PushSystem();
-        var sources = await store.ListAllAsync<KnowledgeSourceResource>(KnowledgeResourceKinds.KnowledgeSource, cancellationToken);
+        var sources = await store.ListAllAsync<ProjectionResource>(KnowledgeResourceKinds.Projection, cancellationToken);
         var usage = sources.Select(value => value.Value).FirstOrDefault(value =>
             value.ScopeRef is { Kind: ResourceScopeKind.Workspace, TargetId: { } targetId }
             && targetId == workspaceId.Value
@@ -372,7 +372,7 @@ public sealed class KnowledgeFlowDeletionGuard(
                 $"Flow '{flowId}' is retained by Knowledge Snapshot '{retained.Address}'.");
     }
 
-    private static bool References(KnowledgeSourceResource source, KnowledgeFlowTarget? target, FlowId flowId) =>
+    private static bool References(ProjectionResource source, KnowledgeFlowTarget? target, FlowId flowId) =>
         target is not null
         && string.Equals(target.Name, flowId.Value, StringComparison.Ordinal)
         && (target.Namespace ?? source.Namespace) == flowId.Namespace;

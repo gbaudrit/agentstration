@@ -429,15 +429,15 @@ internal static class OpenApiSuccessResponseCatalog
                     : Json<ValueResponse<SchemaResource>>(200, "List Schema drafts");
             return Json<SchemaResource>(200, method == "PUT" ? "Update a Schema draft" : "Get a Schema draft");
         }
-        if (path.StartsWith("/api/knowledgesources", StringComparison.OrdinalIgnoreCase))
+        if (path.StartsWith("/api/projections", StringComparison.OrdinalIgnoreCase))
         {
             if (path.EndsWith("/readiness", StringComparison.OrdinalIgnoreCase))
-                return Json<KnowledgeSourceReadiness>(200, "Inspect KnowledgeSource readiness");
-            if (path == "/api/knowledgesources")
+                return Json<KnowledgeSourceReadiness>(200, "Inspect Projection readiness");
+            if (path == "/api/projections")
                 return method == "POST"
-                    ? Json<KnowledgeSourceResource>(201, "Create a KnowledgeSource")
-                    : Json<IReadOnlyList<KnowledgeSourceResource>>(200, "List KnowledgeSources");
-            return Json<KnowledgeSourceResource>(200, method == "PUT" ? "Update a KnowledgeSource" : "Get a KnowledgeSource");
+                    ? Json<ProjectionResource>(201, "Create a Projection")
+                    : Json<PagedResponse<ProjectionResource>>(200, "List Projections");
+            return Json<ProjectionResource>(200, method == "PUT" ? "Update a Projection" : "Get a Projection");
         }
         if (path.StartsWith("/api/secrets", StringComparison.OrdinalIgnoreCase))
         {
@@ -557,7 +557,7 @@ internal static class OpenApiSuccessResponseCatalog
         || path.StartsWith("/api/toolexecutionhooks", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/api/parameters", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/api/knowledgesourceprofiles", StringComparison.OrdinalIgnoreCase)
-        || path.StartsWith("/api/knowledgesources", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/projections", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/api/vaults", StringComparison.OrdinalIgnoreCase)
         || path.StartsWith("/api/secrets", StringComparison.OrdinalIgnoreCase);
 

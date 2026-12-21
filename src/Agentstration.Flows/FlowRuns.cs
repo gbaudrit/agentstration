@@ -183,6 +183,10 @@ public sealed record FlowRunParent(string RunId, string StepName);
 public sealed record FlowRun : IExecutionOriginRecord
 {
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceAddress? ProtectedPayloadOwner { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PayloadRedacted { get; init; }
     public ToolInvocationOwner? ToolInvocationOwner { get; init; }
     public DateTimeOffset? ToolExecutionDeadline { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

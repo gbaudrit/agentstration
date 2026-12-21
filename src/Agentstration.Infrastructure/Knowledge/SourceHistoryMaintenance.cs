@@ -100,9 +100,9 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         }
     }
 
-    public Task MaintainAsync(KnowledgeSourceResource source, CancellationToken ct) => MaintainAsync(source, 0, ct);
+    public Task MaintainAsync(ProjectionResource source, CancellationToken ct) => MaintainAsync(source, 0, ct);
 
-    private async Task MaintainAsync(KnowledgeSourceResource source, long round, CancellationToken ct)
+    private async Task MaintainAsync(ProjectionResource source, long round, CancellationToken ct)
     {
         if (source.Definition.Lifecycle is not { } policy) return;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -305,9 +305,9 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         {
             var item = group.OrderByDescending(value => value.Value.CreatedAt).First().Value;
             if (item.CreatedBy == Guid.Empty || item.WorkspaceId == Guid.Empty || item.TenantId == Guid.Empty || item.KnowledgeSourceScopeRef is not { } owner) continue;
-            StoredResource<KnowledgeSourceResource>? source;
-            using (scopes.PushSystem()) source = await resources.GetExactAsync<KnowledgeSourceResource>(new(owner,
-                item.KnowledgeSourceNamespace, KnowledgeResourceKinds.KnowledgeSource, item.KnowledgeSourceName), ct);
+            StoredResource<ProjectionResource>? source;
+            using (scopes.PushSystem()) source = await resources.GetExactAsync<ProjectionResource>(new(owner,
+                item.KnowledgeSourceNamespace, KnowledgeResourceKinds.Projection, item.KnowledgeSourceName), ct);
             if (source?.Value.Uid != item.KnowledgeSourceUid || source.Value.Definition.Lifecycle is null) continue;
             using var actor = Enter(RequestContext.Resume(item.CreatedBy, item.TenantId, item.WorkspaceId, item.VerifiedOrigin), item.LogicalScopeRef);
             await MaintainAsync(source.Value, sourceRound, ct);
