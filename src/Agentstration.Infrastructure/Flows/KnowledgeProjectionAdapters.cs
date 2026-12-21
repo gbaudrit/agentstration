@@ -148,7 +148,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 throw Error("projection_access_denied", "The exact Projection input is unavailable to this caller.");
         }
         catch (Exception exception) when (exception is DataSourceValidationException or DataSourceAcquisitionException
-            or ResourceScopeAccessDeniedException)
+            or ResourceScopeAccessDeniedException or AuthorizationDeniedException)
         {
             throw Error("projection_access_denied", "The exact Projection input is unavailable to this caller.");
         }

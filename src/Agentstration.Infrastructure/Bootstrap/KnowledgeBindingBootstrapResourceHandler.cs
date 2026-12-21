@@ -190,7 +190,14 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                 var target = Address(owner, existingStore, StoreResourceKinds.Store);
                 var local = (await resources.GetExactAsync<StoreResource>(target, ct))?.Value;
                 pending |= MissingDependency(local, target, owner, planned);
-                if (local is not null)
+                if (planned is not null && target.ScopeRef == owner.ScopeRef
+                    && planned.TryGetDocument(target.Kind, target.Name, target.Namespace.Value, out var storeDocument)
+                    && local?.Status.ProvisioningState != ProvisioningState.Succeeded)
+                {
+                    await ValidatePlannedBorrowAsync(storeDocument, target.ScopeRef, selection, planned, ct);
+                    pending = true;
+                }
+                else if (local is not null)
                     selected.Add(new(unitUid, selection.Operations, ExistingStore: new(target, local.Uid), StorePolicy: selection.StorePolicy));
             }
             else
@@ -242,6 +249,35 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             }
         }
         return pending ? null : new(KnowledgeDefinitionService.Reference(version!), declaration.Policy, selected);
+    }
+
+    private async Task ValidatePlannedBorrowAsync(BootstrapResourceDocument store, ResourceScopeRef scope, UnitDeclaration selection,
+        BootstrapPlanningContext planned, CancellationToken ct)
+    {
+        if (selection.StorePolicy is not
+            {
+                Lifetime: StoreLifetime.Durable, Isolation: InitiatorIsolationMode.None,
+                ContextScope: null, MinimumRemoval: StoreDeletionGuarantee.None, RetireOnExpiry: false
+            })
+            throw Invalid("store_policy_incompatible");
+        if (StoreBootstrapResourceHandler.PlannedProfile(store, scope) is not { } profile) return;
+
+        IReadOnlyList<StoreOperationRequirement> operations;
+        try
+        {
+            var reference = (await profiles.GetVersionAsync(profile.Address.ScopeRef, profile.Address.Namespace, profile.Address.Name, profile.Version, ct)).Value;
+            operations = reference.Snapshot.Implementation.Operations;
+        }
+        catch (StoreException error) when (error.Code is "store_profile_not_found" or "store_profile_version_unavailable")
+        {
+            if (profile.Address.ScopeRef != scope || !planned.TryGetDocument(profile.Address.Kind, profile.Address.Name,
+                    profile.Address.Namespace.Value, out var document)
+                || ResourceManifestSerializer.FromJson<StoreProfileBootstrapResourceHandler.Declaration>(document.Definition.GetRawText())
+                    is not { Publish: var publication } declaration || publication != profile.Version)
+                throw Invalid("profile_version_missing");
+            operations = declaration.Operations;
+        }
+        if (!selection.Operations.All(operations.Contains)) throw Invalid("profile_capability_unavailable");
     }
 
     private static bool MissingDependency(Resource? actual, ScopedResourceAddress target, ScopedResourceAddress owner,

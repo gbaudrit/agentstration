@@ -87,7 +87,9 @@ public sealed class OfflineKnowledgeBootstrapTests
     }
 
     [TestMethod]
-    public async Task BootstrapPinsNamedAgentOperationsAndDefersContextualStoresUntilAdmission()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task BootstrapPinsNamedAgentOperationsAndDefersContextualStoresUntilAdmission(bool inlineStore)
     {
         const string agentName = "investigation-assistant";
         const string scopeQuery = "?scopeRef=%2Finstance";
@@ -98,10 +100,29 @@ public sealed class OfflineKnowledgeBootstrapTests
         var ct = timeout.Token;
         var directory = Directory.CreateTempSubdirectory("knowledge-bootstrap-");
         var localStorage = Path.Combine(directory.FullName, "local-storage");
+        var catalog = FindCatalog();
         string commonMarker;
         Guid commonUid;
         try
         {
+            if (inlineStore)
+            {
+                var testCatalog = Directory.CreateDirectory(Path.Combine(directory.FullName, "catalog"));
+                foreach (var name in new[] { "knowledge-memory-offline", "knowledge-memory-agent" })
+                    CopyProfile(catalog, testCatalog.FullName, name);
+                catalog = testCatalog.FullName;
+                await File.WriteAllTextAsync(Path.Combine(catalog, "knowledge-memory-offline", "20-common-store.yaml"), """
+                    apiVersion: agentstration.io/v1
+                    kind: Store
+                    metadata:
+                      name: common-documentation
+                    definition:
+                      displayName: Common documentation
+                      storage:
+                        name: investigation-storage
+                      storeType: { id: local-content, version: 1.0.0 }
+                    """, ct);
+            }
             var selection = new BootstrapProfileSelection(["knowledge-memory-offline", "knowledge-memory-agent"]);
             Guid uid;
             Guid memory;
@@ -133,7 +154,9 @@ public sealed class OfflineKnowledgeBootstrapTests
                 Assert.IsTrue(recovery.CanApply, Describe(recovery));
                 var applied = await bootstrap.ApplyAsync(selection, recovery.Digest, actor.PrincipalId, ct);
                 Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Definition.Status, applied.Definition.Error);
-                Assert.AreEqual(commonUid, (await GetCommonStoreAsync(factory, actor)).Uid);
+                var ready = await GetCommonStoreAsync(factory, actor);
+                Assert.AreEqual(commonUid, ready.Uid);
+                Assert.AreEqual(ProvisioningState.Succeeded, ready.Status.ProvisioningState);
                 Assert.AreEqual(commonMarker, Directory.EnumerateFiles(localStorage, "store-configuration.json", SearchOption.AllDirectories).Single());
                 await CheckStoresAsync(factory, actor, 1);
 
@@ -229,7 +252,7 @@ public sealed class OfflineKnowledgeBootstrapTests
             builder.UseSetting("ConnectionStrings:Identity", $"Data Source={Path.Combine(directory.FullName, "identity.db")}");
             builder.UseSetting("AI:Provider", "Deterministic");
             builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
-            builder.UseSetting("Agentstration:Bootstrap:Path", FindCatalog());
+            builder.UseSetting("Agentstration:Bootstrap:Path", catalog);
             AwpTestWorker.Configure(builder);
             if (loseAllocationReply)
                 builder.ConfigureTestServices(services =>
@@ -274,6 +297,48 @@ public sealed class OfflineKnowledgeBootstrapTests
             Assert.AreEqual(expected, stores.Count(store => store.Value.Namespace == ns && store.Value.Definition.ProfileVersion?.Address.ScopeRef == owner
                 && store.Value.Definition.Storage.Storage.Name == "investigation-storage"));
         }
+    }
+
+    [TestMethod]
+    public async Task BootstrapPreviewChecksTheOperationsOfAnEarlierStoreProfile()
+    {
+        var directory = Directory.CreateTempSubdirectory("knowledge-bootstrap-plan-");
+        const string profile = "knowledge-memory-offline";
+        var ct = TestContext.CancellationToken;
+        try
+        {
+            CopyProfile(FindCatalog(), directory.FullName, profile);
+            var manifest = Path.Combine(directory.FullName, profile, "10-store-profile.yaml");
+            var lines = await File.ReadAllLinesAsync(manifest, ct);
+            var operation = Array.IndexOf(lines, "    - operation: list");
+            Assert.IsGreaterThanOrEqualTo(0, operation);
+            await File.WriteAllLinesAsync(manifest, lines.Take(operation).Concat(lines.Skip(operation + 3)), ct);
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                builder.UseSetting("Agentstration:Bootstrap:Path", directory.FullName);
+            });
+            var actor = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var identities = scope.ServiceProvider.GetRequiredService<IIdentityStore>();
+            if (!await identities.IsPlatformAdministratorAsync(actor.PrincipalId, ct))
+                await identities.AddPlatformAdministratorAsync(new(actor.PrincipalId, scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow()), ct);
+            var bootstrap = scope.ServiceProvider.GetRequiredService<IBootstrapProfileApiService>();
+
+            var preview = await bootstrap.PreviewAsync(new([profile]), actor.PrincipalId, ct);
+
+            Assert.IsFalse(preview.CanApply);
+            Assert.AreEqual(BootstrapResourceDisposition.Create, preview.Resources.Single(item => item.Kind == "Store").Disposition);
+            Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == "KnowledgeBinding").Disposition);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static void CopyProfile(string source, string destination, string name)
+    {
+        var target = Directory.CreateDirectory(Path.Combine(destination, name));
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(source, name)))
+            File.Copy(file, Path.Combine(target.FullName, Path.GetFileName(file)));
     }
 
     private sealed class LostAllocationReply(IStoreAllocation inner) : IStoreAllocation

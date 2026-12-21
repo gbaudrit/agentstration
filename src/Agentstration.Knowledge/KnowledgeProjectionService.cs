@@ -649,6 +649,7 @@ public sealed partial class KnowledgeProjectionService(
         CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
+        var callerScope = KnowledgeOperationalRead.AdministrativeScope(requestContext);
         var context = administrative ?? RequireContext();
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
@@ -658,17 +659,23 @@ public sealed partial class KnowledgeProjectionService(
             try
             {
                 sourceUid = (await sources.ResolveForUseAsync(requested,
-                KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, cancellationToken)).Value.Uid;
+                callerScope ?? scopeRef, cancellationToken)).Value.Uid;
             }
             catch (KnowledgeSourceNotFoundException)
             { throw Error("knowledge_projection_source_not_found", $"KnowledgeSource '{requested}' was not found."); }
         }
-        using var operational = administrative is null ? null : requestScopes.Push(context);
-        var values = await store.ListExactAsync<KnowledgeProjectionResource>(scopeRef,
-            KnowledgeResourceKinds.KnowledgeProjection, 0, 1000, cancellationToken);
-        return values.Select(value => value.Value)
-            .Where(value => value.Projection is null && (sourceUid is null || value.KnowledgeSourceUid == sourceUid))
-            .OrderByDescending(value => value.CreatedAt).ToArray();
+        IReadOnlyList<StoredResource<KnowledgeProjectionResource>> values;
+        using (administrative is null ? null : requestScopes.Push(context))
+            values = await store.ListExactAsync<KnowledgeProjectionResource>(scopeRef,
+                KnowledgeResourceKinds.KnowledgeProjection, 0, 1000, cancellationToken);
+        var visible = new List<KnowledgeProjectionResource>();
+        foreach (var run in values.Where(run => run.Value.Projection is null
+                     && (sourceUid is null || run.Value.KnowledgeSourceUid == sourceUid)))
+        {
+            try { visible.Add((await AuthorizeDeliveryAsync(run, context, callerScope, cancellationToken)).Value); }
+            catch (KnowledgeProjectionException exception) when (exception.Code == "projection_access_denied") { }
+        }
+        return visible.OrderByDescending(run => run.CreatedAt).ToArray();
     }
 
     public async Task<StoredResource<KnowledgeProjectionResource>> GetAsync(
@@ -693,12 +700,13 @@ public sealed partial class KnowledgeProjectionService(
         StoredResource<KnowledgeProjectionResource> stored, RequestContext context, ResourceScopeRef? callerScope, CancellationToken ct)
     {
         var projection = stored.Value;
-        if (projection.Projection is null) return stored;
-        if (projection.CreatedBy != context.PrincipalId || projection.LogicalScopeRef != callerScope)
+        if (projection.Projection is not null && (projection.CreatedBy != context.PrincipalId || projection.LogicalScopeRef != callerScope))
             throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
+        if (projection.Inputs.Count == 0 && projection.Manifest is { Artifacts.Count: > 0 })
+            throw Error("projection_access_denied", "The original Projection inputs cannot be authorized.");
         foreach (var evidence in projection.Inputs)
             await inputs.AuthorizeDeliveryAsync(callerScope ?? ResourceScopeRef.Workspace(context.WorkspaceId), evidence, ct);
-        if (projection.State != KnowledgeProjectionState.Succeeded
+        if (projection.Projection is null || projection.State != KnowledgeProjectionState.Succeeded
             || HistoryAddress(projection) is not { } address || projection.SnapshotName is not { } name) return stored;
         using var workspace = requestScopes.Push(context);
         var observed = (await store.GetExactAsync<KnowledgeSnapshotObservedResource>(address, ct))?.Value;

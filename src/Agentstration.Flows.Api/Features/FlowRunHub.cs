@@ -13,7 +13,7 @@ public sealed class FlowRunHub(ICurrentRequestContext requestContext, FlowRunSer
         if (string.IsNullOrWhiteSpace(runId) || runId.Length > 160)
             throw new HubException("A valid Flow Run identifier is required.");
         var scope = CurrentScope(scopeRef);
-        await executionScopes.ValidateAsync(scope, Context.ConnectionAborted);
+        await executionScopes.ValidateReadAsync(scope, Context.ConnectionAborted);
         if (await runs.GetAsync(runId, scope, Context.ConnectionAborted) is null)
             throw new HubException("The Flow Run was not found in the requested execution scope.");
         await Groups.AddToGroupAsync(Context.ConnectionId, Group(scope.ScopeRef, runId), Context.ConnectionAborted);

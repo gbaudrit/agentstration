@@ -87,7 +87,9 @@ public sealed partial class SecurityApiTests
     }
 
     [TestMethod]
-    public async Task PersonalAccessTokenIsWorkspaceScopedPermissionLimitedAndRevocable()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PersonalAccessTokenIsWorkspaceScopedPermissionLimitedAndRevocable(bool runsRead)
     {
         await using var factory = Factory("Local");
         using var browser = UnredirectedClient(factory);
@@ -99,7 +101,9 @@ public sealed partial class SecurityApiTests
         {
             name = "Read-only automation",
             workspaceId = context.Context.WorkspaceId,
-            permissions = new[] { AuthorizationPermissions.ResourcesRead },
+            permissions = runsRead
+                ? new[] { AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsRead }
+                : new[] { AuthorizationPermissions.ResourcesRead },
             expiresAt = DateTimeOffset.UtcNow.AddDays(30)
         });
         Assert.AreEqual(HttpStatusCode.Created, createdResponse.StatusCode);
@@ -119,10 +123,12 @@ public sealed partial class SecurityApiTests
         tokenClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         tokenClient.DefaultRequestHeaders.Add("X-Agentstration-Workspace", context.Context.WorkspaceId.ToString("D"));
         using var allowed = await tokenClient.GetAsync("/api/agents");
-        using var deniedByScope = await tokenClient.GetAsync("/api/flowRuns");
+        using var flowRuns = await tokenClient.GetAsync("/api/flowRuns");
+        using var flowCancellation = await tokenClient.PostAsync("/api/flowRuns/read-only/cancel", null);
         using var deniedAdministration = await tokenClient.GetAsync("/api/identity/pat");
         Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
-        Assert.AreEqual(HttpStatusCode.Forbidden, deniedByScope.StatusCode);
+        Assert.AreEqual(runsRead ? HttpStatusCode.OK : HttpStatusCode.Forbidden, flowRuns.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, flowCancellation.StatusCode);
         Assert.AreEqual(HttpStatusCode.Forbidden, deniedAdministration.StatusCode);
 
         using var crossWorkspace = UnredirectedClient(factory);

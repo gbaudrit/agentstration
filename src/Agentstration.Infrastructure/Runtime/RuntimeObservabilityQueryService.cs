@@ -103,7 +103,7 @@ public sealed class RuntimeObservabilityQueryService(
                     var started = turns.Min(value => value.OpenedAt);
                     var instanceId = $"{assignment.Id.Value:N}:{attempt.Id.Value:N}:{turns.Key.ParticipantId}:{turns.Key.StepExecutionId?.ToString("N") ?? "direct"}";
                     result.Add(new(instanceId, agent.AgentNamespace, agent.AgentName, agent.Generation,
-                        agent.RevisionId, agent.RuntimeProfileName, assignment.TargetKind.ToString(), assignment.TargetRunId,
+                        agent.RevisionId, agent.RuntimeProfileName, assignment.TargetKind.ToString(), runTurns.Key,
                         turns.Key.ParticipantId, turns.Key.StepExecutionId, turns.Count(), assignment.Id.Value,
                         attempt.Id.Value, attempt.WorkerId.Value, attempt.WorkerSessionId.Value, started, activity,
                         attempt.LeaseExpiresAt, assignment.ExecutionScopeRef));

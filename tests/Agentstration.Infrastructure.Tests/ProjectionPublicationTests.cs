@@ -19,16 +19,25 @@ public sealed partial class KnowledgeMetadataTests
 {
     [TestMethod]
     [TestCategory("Component")]
-    [DataRow(KnowledgeProjectionState.Running)]
-    [DataRow(KnowledgeProjectionState.Failed)]
-    public async Task ProjectionStatusReadsAuthorizeEveryRetainedInput(KnowledgeProjectionState state)
+    [DataRow(KnowledgeProjectionState.Running, true)]
+    [DataRow(KnowledgeProjectionState.Failed, true)]
+    [DataRow(KnowledgeProjectionState.Running, false)]
+    [DataRow(KnowledgeProjectionState.Failed, false)]
+    public async Task ProjectionStatusReadsAuthorizeEveryRetainedInput(KnowledgeProjectionState state, bool autonomous)
     {
         var fixture = new Fixture(structured: true);
         using var requestScope = fixture.Push();
         var scope = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
         var (_, initial) = CreateAutonomousProjection(fixture, new HistoryClock());
         var input = Input("inventory", "part-a", scope);
-        var projection = initial with { State = state, Inputs = [input], SnapshotName = null, Manifest = null };
+        var projection = initial with
+        {
+            State = state,
+            Inputs = [input],
+            SnapshotName = null,
+            Manifest = null,
+            Projection = autonomous ? initial.Projection : null
+        };
         fixture.Store.Add(projection);
         var inputs = new Mock<IKnowledgeProjectionInputResolver>(MockBehavior.Strict);
         inputs.Setup(resolver => resolver.AuthorizeDeliveryAsync(scope, input, default)).Returns(Task.CompletedTask);

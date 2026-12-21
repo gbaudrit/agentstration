@@ -343,6 +343,9 @@ public sealed class RuntimeRunTests
         var created = await createdResponse.Content.ReadFromJsonAsync<RuntimeRun>();
         Assert.IsNotNull(created);
         Assert.AreEqual("agentstration.io/v1", created.ApiVersion);
+        Assert.IsTrue(created.Properties.Agent.HasExactIdentity);
+        Assert.AreEqual(agent.Uid, created.Properties.Agent.ResourceUid);
+        Assert.AreEqual(agent.ScopeRef, created.Properties.Agent.ScopeRef);
         using var payload = JsonDocument.Parse(await createdResponse.Content.ReadAsStringAsync());
         Assert.AreEqual("agentstration.io/v1", payload.RootElement.GetProperty("apiVersion").GetString());
         var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
@@ -360,6 +363,7 @@ public sealed class RuntimeRunTests
             .GetByTargetAsync(new(current.WorkspaceId), RuntimeAssignmentTargetKind.RuntimeRun, created.Id, default);
 
         Assert.AreEqual("agentstration.io/v1", dispatched!.ApiVersion);
+        Assert.AreEqual(created.Properties.Agent, dispatched.Properties.Agent);
         Assert.AreEqual(RuntimeRunState.Pending, dispatched.Status.State);
         Assert.IsNotNull(assignment);
         Assert.AreEqual(RuntimeAssignmentState.Pending, assignment.Value.State);

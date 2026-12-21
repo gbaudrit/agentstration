@@ -128,6 +128,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         var origin = stored.Value.Properties.VerifiedOrigin;
         if (origin is not { IsValid: true } || AwpRunIdentityProof.Runtime(stored.Value) != assignment.ExecutionMaterialDigest)
             throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from the assignment.");
+        if (!stored.Value.Properties.Agent.HasExactIdentity)
+            throw new RuntimeExecutionMaterialException("runtime_agent_identity_unavailable", "The assigned Runtime Run has no exact Agent revision.");
         var operating = stored.Value.Scope with { Delegation = origin?.Delegation };
         await runtimeScopes.ValidateAsync(operating, cancellationToken);
         return (stored, operating);
@@ -140,7 +142,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         var (stored, operating) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
         var origin = stored.Value.Properties.VerifiedOrigin;
         using var scope = runtimeScopes.Enter(operating);
-        var resolved = await ResolveAgentAsync(stored.Value.Properties.Agent, cancellationToken);
+        var resolved = await ResolveRuntimeAgentAsync(stored.Value.Properties.Agent, cancellationToken);
         var agent = await CreateAgentMaterialAsync("agent", resolved, cancellationToken);
         agent = await ResolveKnowledgeAsync(assignment, stored.Value.Id, operating.AccessScopeRef, agent, origin, cancellationToken);
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,

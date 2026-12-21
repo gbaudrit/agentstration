@@ -645,7 +645,45 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var refused = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() =>
             fixture.Execution.GetMaterialAsync(claim.Ownership, default));
 
-        Assert.AreEqual(RuntimeAssignmentErrorCodes.LeaseTooShort, refused.Code);
+        Assert.AreEqual(RuntimeAssignmentErrorCodes.CancellationRequested, refused.Code);
+    }
+
+    [TestMethod]
+    public async Task MaterialResolutionReturnsAnAssignmentConflictWhenCancelledInFlight()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        var resolver = new BlockingMaterialResolver();
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, resolver, fixture.Operations,
+            new(), fixture.LeaseGuards, clock: fixture.Clock);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        var material = execution.GetMaterialAsync(claim.Ownership, deadline.Token);
+        await resolver.Started.Task.WaitAsync(deadline.Token);
+        _ = await fixture.Service.RequestCancellationAsync(Workspace, claim.Assignment.Id, deadline.Token);
+
+        var refused = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(async () => await material);
+        Assert.AreEqual(RuntimeAssignmentErrorCodes.CancellationRequested, refused.Code);
+    }
+
+    private sealed class BlockingMaterialResolver : IRuntimeExecutionMaterialResolver
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task ValidateAccessAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
+        public async Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new AssertFailedException("Material resolution should have been cancelled.");
+        }
+
+        public Task<RuntimeFlowStepMaterial> ResolveStepAsync(RuntimeWorkerAssignment assignment, string flowRunId,
+            string flowVersion, string flowDefinitionHash, string stepDefinitionId, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Step resolution was not expected.");
     }
 
     [TestMethod]
