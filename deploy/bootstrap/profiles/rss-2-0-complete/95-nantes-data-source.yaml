@@ -1,0 +1,29 @@
+apiVersion: agentstration.io/v1
+kind: DataSource
+metadata:
+  name: nantes-metropole-alertes
+definition:
+  displayName: Nantes - Alertes Métropole
+  materializationBinding:
+    materialization:
+      name: nantes-metropole-alertes-mapping
+      version: 1.0.0
+    dataSpace:
+      name: nantes-metropole-alertes
+    modelVersion: 1.0.0
+  dataset:
+    rule: {}
+    acquisition:
+      parameters:
+        query:
+          limit:
+            valueFrom:
+              configuration: Agentstration:Bootstrap:Parameters:NantesAlertsLimit
+              type: integer
+              default: 20
+        path:
+          dataset_id: 244400404_alertes-notifications-nantes-metropole
+      operation:
+        resourceRef:
+          name: nantes-metropole-operations
+          output: alertes

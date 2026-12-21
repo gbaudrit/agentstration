@@ -1,7 +1,7 @@
 # Project sharing
 
 A private Project can connect to one portable sharing space while retaining local Work execution.
-The default local Project needs no connector. See [ADR-0275](../decisions/0275-project-sharing-preserves-portable-plans-and-local-execution-authority.md).
+The default local Project needs no connector. See [ADR-0316](../decisions/0316-project-sharing-preserves-portable-plans-and-local-execution-authority.md).
 
 ## Configure a connection
 
@@ -127,7 +127,7 @@ At execution start omitted local selections use the immutable plan's declared na
 different selection is rejected. Shared admission checks consumed declarations against the local
 Project and retains shared metadata revision/digest evidence. The existing service resolver
 validates actual target-specific Describe proof and current access. Unrelated unconfigured needs
-remain optional. See [ADR-0293](../decisions/0293-sharing-carries-connection-needs-without-local-assignments.md).
+remain optional. See [ADR-0330](../decisions/0330-sharing-carries-connection-needs-without-local-assignments.md).
 
 ## Concurrency and local authority
 
@@ -166,4 +166,4 @@ records while retaining the original Git history. A legacy `index.json` at the s
 returns `sharing_format_upgrade_required`; it is never treated as an empty new space. Never reset
 an existing index or replay an uncertain old operation into a different format/location.
 
-See [ADR-0284](../decisions/0284-tracking-documents-use-strict-versioned-yaml.md).
+See [ADR-0325](../decisions/0325-tracking-documents-use-strict-versioned-yaml.md).

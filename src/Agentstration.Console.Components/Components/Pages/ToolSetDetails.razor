@@ -7,13 +7,17 @@
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ToolSetsStrings> Localizer
 
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> KnowledgeLabels
+
 <PageTitle>@(toolSet?.Definition.DisplayName ?? Name) · Agentstration</PageTitle>
 @{ var presentations = Presentations; }
 <ConsoleResourceDetailsTemplate Resource="toolSet" Name="@(toolSet?.Definition.DisplayName ?? Name)" ResourceType="@T("ToolSet")" Domain="tool" IconName="layers" CollectionHref="@BackUrl" CollectionLabel="@T("Title")"
     Description="@toolSet?.Definition.Description" Enabled="toolSet?.Definition.Enabled" EnabledDisabled="true" LoadState="loadState" OnRetry="RetryAsync" OnRefresh="RefreshAsync"
     ResourceIdentity="@(loadedKey ?? Name)" SectionState="sectionState" SectionPresentations="presentations" AdditionalSections="AdditionalSections"
-    Yaml="@SavedYaml" Busy="busy" TestId="resource-toolset-details" SectionTestIdPrefix="toolset">
-    <Actions>@if (CanMutate) { <button class="button-danger" type="button" disabled="@(busy || refreshing)" @onclick="() => confirmDelete = true">@T("Delete")</button> }</Actions>
+    AccessVersion="@toolSet?.Definition.Version" Yaml="@SavedYaml" Busy="busy" TestId="resource-toolset-details" SectionTestIdPrefix="toolset">
+    <Actions>
+        @if (knowledgeSourceHref is { } sourceHref) { <a class="button-secondary" href="@sourceHref" data-testid="toolset-knowledge-source-link">@KnowledgeLabels["OpenKnowledgeSourceTools"]</a> }
+        @if (CanMutate) { <button class="button-danger" type="button" disabled="@(busy || refreshing)" @onclick="() => confirmDelete = true">@T("Delete")</button> }</Actions>
     <Feedback>@if (message is not null) { <div class="form-alert form-alert-danger" role="alert">@message</div> }</Feedback>
     <OverviewMetrics>@if (toolSet is not null) {
         <MetricCard Label="@T("DraftVersion")" Value="@toolSet.Definition.Version" Detail="@T(toolSet.Definition.Publish ? "PublishRequested" : "Draft")" Status="UiStatus.Info" />
@@ -39,7 +43,7 @@
         "definition/configuration" => @<ToolSetResourceSummary Resource="toolSet!" ShowIdentity="false" ConfigurationInitiallyCollapsed="false" />,
         _ => throw new ArgumentOutOfRangeException(nameof(path))
     };
-    private RenderFragment Versions => @<div>
+    private RenderFragment Versions => @<div class="resource-editor-view toolset-versions">
     <FormSection Title="@T("PublishedVersions")" Eyebrow="@T("Publication")" Description="@T("PinnedHelp")" TestId="toolset-versions"><ChildContent>
         @if (versions.Count == 0) { <p class="muted">@T("NoVersions")</p> }
         @foreach (var version in versions.OrderByDescending(value => value.PublishedAt))
@@ -68,6 +72,7 @@
     private readonly CancellationTokenSource cancellation = new();
     private readonly ResourceSectionState sectionState = new();
     private ToolSetResource? toolSet;
+    private string? knowledgeSourceHref;
     private ToolSetInspectionModel model = new();
     private IReadOnlyList<ToolSetVersionResource> versions = [];
     private string? etag, message, loadedKey, returnAfterDelete;
@@ -99,7 +104,7 @@
         if (key == loadedKey) return Task.CompletedTask;
         loadedKey = key; return LoadAsync();
     }
-    private void Clear() { toolSet = null; model = new(); editContext = null; versions = []; etag = null; message = null; confirmDelete = false; }
+    private void Clear() { toolSet = null; knowledgeSourceHref = null; model = new(); editContext = null; versions = []; etag = null; message = null; confirmDelete = false; }
     private void Apply(ResourceSnapshot<ToolSetResource> snapshot)
     {
         toolSet = snapshot.Value; model = ToolSetInspectionModel.From(snapshot.Value); etag = snapshot.ETag;
@@ -121,7 +126,8 @@
             if (request != loadVersion) return;
             if (snapshot.Value.Name != requestedName || snapshot.Value.Namespace != ns || snapshot.Value.ScopeRef is not { } exact || scope is { } expected && exact != expected) throw new InvalidOperationException(T("ResourceIdentityMismatch"));
             var history = await Client.GetVersionsAsync(exact, ns, requestedName, cancellation.Token); if (request != loadVersion) return;
-            Apply(snapshot); versions = history; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+            var sourceHref = await KnowledgeToolNavigation.SourceHrefAsync(Services, snapshot.Value, cancellation.Token); if (request != loadVersion) return;
+            Apply(snapshot); versions = history; knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (request == loadVersion) { Clear(); loadState = Failure(exception); } }
@@ -138,7 +144,8 @@
             var next = snapshot.Value;
             if (next.Uid != current.Uid || next.Address != current.Address || next.ScopeRef != owner) { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
             var history = await Client.GetVersionsAsync(owner, current.Namespace, current.Name, cancellation.Token); if (request != loadVersion) return;
-            Apply(snapshot); versions = history; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+            var sourceHref = await KnowledgeToolNavigation.SourceHrefAsync(Services, snapshot.Value, cancellation.Token); if (request != loadVersion) return;
+            Apply(snapshot); versions = history; knowledgeSourceHref = sourceHref; loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (request == loadVersion) { var failure = Failure(exception); if (failure.Status is ResourceLoadStatus.NotFound or ResourceLoadStatus.Forbidden) Clear(); loadState = failure with { HasContent = toolSet is not null }; } }

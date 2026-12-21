@@ -17,6 +17,9 @@ internal static class BootstrapServiceCollectionExtensions
     internal static IServiceCollection AddAgentstrationBootstrapHandlers(this IServiceCollection services, AgentstrationCompositionContext context)
     {
         services.AddSingleton(context.Options.BootstrapContent);
+        services.AddScoped<Agentstration.Web.Hosting.BootstrapVersionHistory>();
+        services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapVersionHistory>(provider =>
+            provider.GetRequiredService<Agentstration.Web.Hosting.BootstrapVersionHistory>());
         services.AddScoped<Agentstration.Bootstrap.Contracts.IBootstrapStartupModelCorrections, BootstrapStartupModelCorrectionService>();
         services.AddHttpClient(WorkspaceSeedService.HttpClientName, client =>
         {
@@ -61,7 +64,11 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, AgentBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, FlowBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceProfileBootstrapResourceHandler>();
+        services.AddScoped<DataSourceMaterializationBootstrapBinding>();
+        services.AddScoped<IBootstrapResourceHandler, DataMaterializationBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, DataSpaceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, DataSourceQueryExposureBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceToolExposureBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, EntryBootstrapResourceHandler>();

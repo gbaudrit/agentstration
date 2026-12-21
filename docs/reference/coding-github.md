@@ -25,7 +25,7 @@ Agent assignments. Draft membership remains inspectable with disabled Tools;
 publication/invocation still require available, enabled members and ordinary
 resource/provider/Connected Service authorization. The access-rule changes in
 #1436 are separate. The groups are created on enrollment of a fresh installation. No old-name aliases,
-resource conversion or compatibility migration are supplied. See [ADR-0307](../decisions/0307-aep-toolsets-project-governed-drafts.md).
+resource conversion or compatibility migration are supplied. See [ADR-0343](../decisions/0343-aep-toolsets-project-governed-drafts.md).
 
 ## Named Connected Services over ATC/AFC
 
@@ -84,7 +84,7 @@ The generic task-operation routes below accept the named ATC requirement as `bin
 and a provider-qualified `input.tracking` target. Existing native Coding repository/PR
 routes retain their relay path until #1346/#1349 adopt these typed connections. Direct
 AFC operations are executable through the independent SDK and governed Tools.
-See [ADR-0292](../decisions/0292-github-contracts-consume-protected-connected-services.md).
+See [ADR-0329](../decisions/0329-github-contracts-consume-protected-connected-services.md).
 
 ## Existing native consumer connection
 
@@ -186,7 +186,7 @@ injection. They do not validate live GitHub credentials, permissions or service 
 Live vendor smoke is an explicit opt-in using a disposable repository. No browser
 journey is introduced by this increment.
 
-See [ADR-0273](../decisions/0273-coding-github-operations-use-protected-relays-and-native-recovery.md).
+See [ADR-0314](../decisions/0314-coding-github-operations-use-protected-relays-and-native-recovery.md).
 
 Generic repository content/diff/publication operations use the separate existing
 [Git extension capability](git-operations.md); native issue and PR policy stays here.

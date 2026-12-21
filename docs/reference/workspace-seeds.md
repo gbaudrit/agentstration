@@ -202,7 +202,7 @@ retained operation identity, then pulls again. A mismatch fails the handover wit
 shared declarations or local assignments. History retains the publication receipt and verified
 metadata digest; a retry recovers the same publication before continuing. This does not activate,
 allocate or execute a plan, and later sharing pulls never reapply Bootstrap. See
-[ADR-0295](../decisions/0295-workspace-seeds-review-local-service-assignments.md).
+[ADR-0332](../decisions/0332-workspace-seeds-review-local-service-assignments.md).
 
 ## Minimal document and HTTP
 
@@ -242,7 +242,7 @@ A failed sync retains created resources. Repair the prerequisite/connection, rev
 seed and submit a **new application request**. Existing compatible resources and local Project edits
 are preserved; immutable mismatches conflict. Restart interrupts in-flight manual applications;
 it does not automatically replay them. Ordinary Work sharing pulls never apply Bootstrap, activate
-plans or admit work. See [ADR-0281](../decisions/0281-workspace-seeds-reuse-pinned-bootstrap-and-explicit-sharing-handover.md).
+plans or admit work. See [ADR-0322](../decisions/0322-workspace-seeds-reuse-pinned-bootstrap-and-explicit-sharing-handover.md).
 
 The deferred reusable Console journey is #1350. Its maintainer validation/merge gate still applies;
 it is separate from implementation behavior checks and desktop/mobile smoke.
@@ -277,4 +277,4 @@ and retained records, never a second Flow definition.
 Format 1.0 JSON seeds must be regenerated as format 2.0 YAML packages/pointers. Existing receipts and
 historical artifacts remain private retained evidence; the loader does not silently reinterpret an
 old package. Sharing independently uses its format-2.0 YAML contract. See
-[ADR-0285](../decisions/0285-yaml-seeds-select-explicit-bootstrap-compositions.md).
+[ADR-0326](../decisions/0326-yaml-seeds-select-explicit-bootstrap-compositions.md).

@@ -10,6 +10,12 @@ def render(result):
              'Source: `' + result['sourceSha'] + '`; database: `' + result['database'] + '`.',
              'Expiry: ' + (result['expiresAt'] or '(none)'),
              'URL: ' + (result['url'] or 'withheld — Azure ingress is closed until protected access (#1285).')]
+    if result.get('bootstrapCredentialDelivery'):
+        import preview_mail
+        delivery = result['bootstrapCredentialDelivery']
+        if delivery not in preview_mail.DELIVERIES:
+            raise ValueError('Invalid preview email delivery state.')
+        lines.append('Private access notification: ' + delivery)
     lines += [name + ': `' + image['reference'] + '`' for name, image in result['images'].items()]
     if result.get('deletion'):
         deletion = result['deletion']

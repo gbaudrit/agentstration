@@ -107,6 +107,8 @@ The [Agents and Flows actions/Summary POC](agents-summary-poc.md) established th
 
 For destructive row commands, supply the optional `CollectionActions.Destructive` fragment only when applicable and authorized. The shared component places its separator and final group; `ShowDestructiveActions="false"` hides both. Omitting that region never creates a Delete command or an empty separator. The Agents POC exposes the choice through `ShowDeleteAction`; a presentation flag never grants a permission. Existing `Primary`, `Secondary` and unnamed child content remain supported.
 
+Agent Runs displays up to three lines of the outcome in both table and card views. The execution link opens the full run using its exact execution scope and the current Console context.
+
 Future query support belongs to the family API/application boundary. Add an explicit filter declaration only once its evaluation over the declared query is real and tested.
 
 ## Integrated operational list (Extensions POC)

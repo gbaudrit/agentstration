@@ -45,6 +45,8 @@ internal static class ToolsServiceCollectionExtensions
         services.AddSingleton<IToolExecutionHook, ArtifactStagingExecutionGuard>();
         services.AddSingleton<IToolExecutionHook, Agentstration.Infrastructure.Work.WorkToolSecurityAuditHook>();
         services.TryAddSingleton(new ToolExecutionCaptureOptions());
+        services.AddSingleton<ToolResponseCaptures>();
+        services.AddSingleton<IToolExecutionEventSink>(provider => provider.GetRequiredService<ToolResponseCaptures>());
         services.AddSingleton<IToolExecutionEventSink, RuntimeToolExecutionEventSink>();
         services.AddSingleton<IToolExecutionEventSink, FlowToolExecutionEventSink>();
         services.AddSingleton<IToolExecutionHookResolver, ManagementToolExecutionHookResolver>();

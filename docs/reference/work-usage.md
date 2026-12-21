@@ -91,7 +91,7 @@ remain unchanged; the sharing connection (including Project, participant and loc
 publication binding must still match exactly. Corrections can therefore reuse already published
 ancestors without creating another observation. Changing the sharing connection/binding still blocks
 recovery, and other-domain or mixed publications retain their exact reviewed Project-version check.
-See [ADR-0296](../decisions/0296-historical-usage-recovery-retains-its-sharing-authority.md). No automatic Bootstrap,
+See [ADR-0333](../decisions/0333-historical-usage-recovery-retains-its-sharing-authority.md). No automatic Bootstrap,
 plan activation, outcome acceptance, issue closure or pricing operation accompanies usage exchange.
 
 Pull shared state through the ordinary sharing endpoint, then request `source: "Shared"`. A second

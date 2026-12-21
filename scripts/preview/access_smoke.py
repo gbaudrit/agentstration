@@ -54,20 +54,24 @@ def smoke():
     thread = threading.Thread(target=origin.serve_forever, daemon=True)
     thread.start()
     name = 'agentstration-access-smoke-' + uuid.uuid4().hex[:12]
-    user = str(os.getuid()) + ':' + str(os.getgid())
+    user = access_host.credential_host.INFRA_USER
     try:
         with tempfile.TemporaryDirectory(prefix='access-smoke-') as temporary:
             root = Path(temporary)
             preview.private_write(root / 'Caddyfile', access_host.proxy_configuration('dev-smoke.agentstration.cloud'))
+            # These files contain only public smoke fixtures, never a real tunnel token.
+            (root / 'Caddyfile').chmod(0o444)
             lifecycle.docker('run', '--rm', '--user', user, '--mount', 'type=bind,src=' + str(root / 'Caddyfile') + ',dst=/etc/caddy/Caddyfile,readonly',
                              images['proxyImage'], 'caddy', 'validate', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile')
             config = access.ingress({'hostname': 'dev-smoke.agentstration.cloud', 'teamDomain': 'agentstration.cloudflareaccess.com'}, 'a' * 64)
             preview.private_write(root / 'connector.json', json.dumps(config))
+            (root / 'connector.json').chmod(0o444)
             lifecycle.docker('run', '--rm', '--user', user, '--mount', 'type=bind,src=' + str(root / 'connector.json') + ',dst=/etc/cloudflared/config.json,readonly',
                              images['connectorImage'], 'tunnel', '--config', '/etc/cloudflared/config.json', 'ingress', 'validate')
             lifecycle.docker('run', '--detach', '--name', name, '--network', 'host', '--user', user, '--read-only',
                              '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--log-driver', 'none',
-                             '--tmpfs', '/data:rw,nosuid,nodev,noexec,size=1m', '--tmpfs', '/config:rw,nosuid,nodev,noexec,size=1m',
+                             '--tmpfs', '/data:rw,nosuid,nodev,noexec,size=1m,uid=10001,gid=10001,mode=0700',
+                             '--tmpfs', '/config:rw,nosuid,nodev,noexec,size=1m,uid=10001,gid=10001,mode=0700',
                              '--mount', 'type=bind,src=' + str(root / 'Caddyfile') + ',dst=/etc/caddy/Caddyfile,readonly',
                              images['proxyImage'], 'caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile')
             for attempt in range(40):
@@ -106,7 +110,7 @@ def smoke():
             lifecycle.docker('rm', '--force', ids)
         origin.shutdown()
         origin.server_close()
-    print('Pinned access proxy: HTTP and WebSocket passed; Access credentials stripped; application authentication preserved. Connector config parsed.')
+    print('Pinned access proxy: dedicated UID 10001, HTTP and WebSocket passed; Access credentials stripped; application authentication preserved. Connector config parsed as UID 10001.')
 
 
 def check(headers):

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -20,11 +22,37 @@ public sealed record RuntimeGovernedModelRequest(
     WorkspaceId WorkspaceId,
     Guid PrincipalId)
 {
+    public string? RunId { get; init; }
+    public string? StepName { get; init; }
+    public Guid? TurnId { get; init; }
+    public bool AllowToolInputCapture { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
         : TenantId != Guid.Empty
             ? ResourceScopeRef.Tenant(TenantId)
             : ResourceScopeRef.Instance;
+}
+
+public sealed record RuntimeModelCall(
+    Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
+    bool RequestedTools, bool ReceivedToolResults, AgentExecutionUsage Usage,
+    string? Provider = null, string? Model = null)
+{
+    public bool HasToolInput { get; init; }
+    public bool HasPrompt { get; init; }
+    public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
+    public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
+}
+
+public static class RuntimeToolCallIdentity
+{
+    public static Guid FromModelCallId(string value)
+    {
+        if (Guid.TryParse(value, out var parsed) && parsed != Guid.Empty) return parsed;
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(value), hash);
+        return new Guid(hash[..16]);
+    }
 }
 
 public sealed record RuntimeGovernedModelResponse(
@@ -59,6 +87,13 @@ public sealed record RuntimeGovernedToolRequest(
     JsonElement? Arguments,
     bool? PersistArguments)
 {
+    public Guid? InvocationRequestId { get; init; }
+    public Guid? DeferredInvocationId { get; init; }
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public string? StepName { get; init; }
+    public bool? PersistResponse { get; init; }
+    public bool HasSecretInputs { get; init; }
     public bool TransientPayloads { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
@@ -122,9 +157,10 @@ public sealed record RuntimeGovernedChildFlow(
 public sealed record RuntimeProcessUnit(string Key, int Ordinal, string? Descriptor = null, int? TotalUnits = null);
 
 public sealed class RuntimeGovernedOperationException(string code, string message, Exception? innerException = null)
-    : Exception(message, innerException)
+    : Exception(message, innerException), IPublicToolDiagnostic
 {
     public string Code { get; } = code;
+    public bool IsPublicDiagnostic { get; init; }
     public DataContractFailure? ContractFailure { get; init; }
 }
 
@@ -138,6 +174,11 @@ public interface IRuntimeWorkerOperationGateway
     IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
         RuntimeGovernedModelRequest request,
         CancellationToken cancellationToken);
+    void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false) =>
+        throw new RuntimeGovernedOperationException("deferred_tool_unavailable", "Deferred Tool validation is unavailable.");
+    ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(false);
     Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken);
     Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
         ResourceScopeRef executionScopeRef,

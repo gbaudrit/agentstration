@@ -1,9 +1,12 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
+using Agentstration.DataSpaces;
 using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.JsonSchemaToEdm;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Playwright.GovernedInventory;
@@ -18,6 +21,8 @@ internal static class CollectionLayoutSeeds
         var store = services.GetRequiredService<IResourceStore>();
         var owner = ResourceScopeRef.Instance;
         var ns = ResourceNamespace.Default;
+        var logicalSchema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
+        var mapping = new StructuralMapping("", "Records", [new("title", "title", [])], new("Id", KeySupplyKind.GeneratedGuid, null));
         var source = new DataSourceResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -31,7 +36,13 @@ internal static class CollectionLayoutSeeds
                 Description = "Disabled synthetic metadata; no acquisition or query execution is claimed.",
                 Dataset = new(null, new(Write: true), new(new(new(owner, ns, "ConnectedServiceOperation", "layout-unavailable-operation"),
                     Guid.NewGuid(), 1, new string('0', 64)), JsonSerializer.SerializeToElement(new { })))
-                { DocumentCollectionUid = Guid.NewGuid() }
+                {
+                    Structured = new(
+                        new(new(owner, ns, DataSpaceResourceKinds.DataSpace, "layout-unavailable-data-space"), Guid.NewGuid(), Guid.NewGuid()),
+                        Guid.NewGuid(),
+                        new() { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = logicalSchema } },
+                        JsonSerializer.SerializeToElement(mapping, JsonSerializerOptions.Web))
+                }
             }
         };
         source = (await store.PutExactAsync(owner, source, null, true, ct)).Value;

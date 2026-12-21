@@ -458,7 +458,7 @@ class PullRequestTests(unittest.TestCase):
             self.assertFalse(github.admit())
             self.assertFalse(any(path.endswith('/dispatches') for path, _, _ in github.calls))
 
-    def test_pr_uses_own_frozen_head_labels_and_environment_then_preserves_it_when_head_moves(self):
+    def test_pr_uses_frozen_head_and_rejects_drift_before_execution(self):
         github = self.github()
         github.issue['labels'] = [{'name': 'preview:extension:foundry'}]
         self.assertTrue(github.admit())
@@ -467,8 +467,10 @@ class PullRequestTests(unittest.TestCase):
                          (selected['environment_id'], selected['tracking_kind'], selected['revision'], selected['extensions']))
         self.assertFalse(any(path == 'graphql' or '/commits/' in path or '/pulls/123' in path for path, _, _ in github.calls))
         github.head_sha = 'b' * 40
-        self.assertEqual('17', commands.tracking(selected, REPOSITORY, github))
+        with self.assertRaisesRegex(ValueError, 'source changed'):
+            commands.tracking(selected, REPOSITORY, github)
         self.assertEqual(SHA, selected['revision'])
+        github.head_sha = SHA
         github.issue['labels'] = []
         with self.assertRaisesRegex(ValueError, 'labels changed'):
             commands.tracking(selected, REPOSITORY, github)
@@ -580,6 +582,32 @@ class PullRequestTests(unittest.TestCase):
                 self.assertEqual(1, status)
                 self.assertEqual([], github.mutations())
                 self.assertNotIn('PRIVATE PROVIDER RESPONSE', output)
+
+    def test_failed_deployment_artifact_keeps_verified_administration_without_a_deployed_label(self):
+        import azure
+        github = self.github()
+        self.assertTrue(github.admit())
+        request = {**azure_request(), 'environmentId': 'pr-17'}
+        result = azure.azure_result(request, 'unhealthy', [], guest={
+            'administrationReady': True, 'applicationReady': False})
+        result['url'] = 'https://dev-pr-17.agentstration.cloud'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'preview-result.json'
+            path.write_text(json.dumps(result))
+            variables = {'TRACKING_ISSUE': '17', 'OPERATION': 'deploy',
+                'SELECTION_JSON': json.dumps(github.selection()), 'REQUEST_JSON': json.dumps(request),
+                'EXECUTION_RESULT': 'failure', 'RESULT_FILE': str(path)}
+            status, output = self.run_mode('report', variables, github)
+            self.assertEqual(0, status, output)
+            self.assertIn('Administration available', github.card['body'])
+            self.assertIn(result['url'], github.card['body'])
+            self.assertNotIn({'name': 'preview:status:deployed'}, github.labels)
+            self.assertIn({'name': 'preview:status:error'}, github.labels)
+            github.calls = []
+            result['sourceSha'] = 'f' * 40
+            path.write_text(json.dumps(result))
+            self.assertEqual(1, self.run_mode('report', variables, github)[0])
+            self.assertEqual([], github.mutations())
 
     def test_card_ownership_context_and_entire_frozen_selection_are_verified(self):
         for change in ('user', 'other-bot', 'other-issue', 'marker', 'source', 'feedback-id', 'extension'):

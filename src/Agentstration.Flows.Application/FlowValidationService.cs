@@ -537,6 +537,15 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         if (step.InputMapping is { ValueKind: JsonValueKind.String } mapping
             && FlowExpressionParser.TryParse(mapping.GetString()!, out var expression, out _)
             && IsCompleteObjectReference(expression.Body)) return;
+        if (FlowInputValues.IsString(value))
+        {
+            if (step.InputMapping is { ValueKind: not (JsonValueKind.String or JsonValueKind.Object) })
+                issues.Add(Error("flow_input_mapping_type_invalid", "A text input requires text or a serializable object.", step.Name, property: "inputMapping"));
+            return;
+        }
+        if (step.InputMapping is { ValueKind: JsonValueKind.String } scalarMapping
+            && FlowExpressionParser.TryParse(scalarMapping.GetString()!, out _, out _)) return;
+        if (FlowInputValues.IsTypeOnly(value) && step.InputMapping is null) return;
         ValidateMappingAgainstSchema(step.Name, "inputMapping", step.InputMapping, value, "flow_input_mapping", issues);
     }
 

@@ -46,6 +46,7 @@ public static class ConsoleHostServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.AddAgentstrationWebComponents();
         services.Replace(ServiceDescriptor.Scoped<IConsoleContextProvider, ConsoleContextProvider>());
+        services.Replace(ServiceDescriptor.Scoped<IConsoleContextSwitchResolver, ConsoleContextSwitchResolver>());
         services.Replace(ServiceDescriptor.Scoped<IResourceSearchProvider, ConsoleResourceSearchProvider>());
         services.AddAgentstrationFlowDesigner();
         services.AddScoped<PlatformDashboardService>();
@@ -66,6 +67,7 @@ public static class ConsoleHostServiceCollectionExtensions
         services.AddScoped<ICleanupApiClient, CleanupApiClient>();
         services.AddScoped<IAgentstrationEventStream, HttpAgentstrationEventStream>();
         AddClient<WorkApiClient, IWorkApiClient>(services, configured.WorkApi, InternalDelegationAudiences.Work);
+        AddClient<ConsoleNotificationSource, IConsoleNotificationSource>(services, configured.WorkApi, InternalDelegationAudiences.Work);
         AddClient<EntryAdministrationApiClient, IEntryAdministrationApiClient>(services, configured.WorkApi, InternalDelegationAudiences.Work);
         AddClient<FlowApiClient, IFlowApiClient>(services, configured.FlowApi, InternalDelegationAudiences.Flow);
         AddClient<ToolGovernanceAuditApiClient, IToolGovernanceAuditClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);
@@ -96,10 +98,14 @@ public static class ConsoleHostServiceCollectionExtensions
         AddClient<ParametersApiClient, IParametersClient>(services, configured.ManagementApi, resilient: false);
         AddClient<ConnectedServicesApiClient, IConnectedServicesClient>(services, configured.ManagementApi);
         AddClient<ConnectedServiceOperationsApiClient, IConnectedServiceOperationsClient>(services, configured.ManagementApi);
+        services.AddScoped<SourceSampleSelectionState>();
+        AddClient<SourceAuthoringApiClient, ISourceAuthoringClient>(services, configured.ManagementApi);
         AddClient<StoragesApiClient, IStoragesClient>(services, configured.ManagementApi);
         AddClient<TransformationFunctionsApiClient, ITransformationFunctionsClient>(services, configured.ManagementApi);
         AddClient<StoragesApiClient, IStorageTypesClient>(services, configured.ManagementApi);
         AddClient<SchemasApiClient, ISchemasClient>(services, configured.ManagementApi, resilient: false);
+        AddClient<StructuredModelsApiClient, IStructuredModelsClient>(services, configured.ManagementApi, resilient: false);
+        AddClient<DataSpacesApiClient, IDataSpacesClient>(services, configured.ManagementApi, resilient: false);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);
         AddClient<ManagementApiClient, IAgentRunnerManagementClient>(services, configured.ManagementApi);

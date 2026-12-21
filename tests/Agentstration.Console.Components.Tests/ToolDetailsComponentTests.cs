@@ -236,6 +236,30 @@ public sealed class ToolDetailsComponentTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ManagedToolActivationIsAvailableOnlyForExtensionDiscovery(bool extensionManaged)
+    {
+        using var context = CreateContext(new ToolSchema { Input = JsonSerializer.SerializeToElement(new { type = "object" }) });
+        var client = context.Services.GetRequiredService<ToolClient>();
+        client.Resource = client.Resource with
+        {
+            Governance = extensionManaged ? ResourceGovernance.Extension("registration", "fixture", "1.0.0") : ResourceGovernance.Core("fixture")
+        };
+        var cut = context.Render<ToolDetails>(p => p.Add(c => c.Name, "create-notification"));
+        Assert.IsNotNull(cut.Find(".resource-readonly-notice"));
+        var activation = cut.Find("[data-testid=tool-enabled-toggle]");
+        Assert.AreEqual(!extensionManaged, activation.HasAttribute("disabled"));
+        if (extensionManaged)
+        {
+            activation.Change(false);
+            Assert.AreEqual(client.Resource.ScopeRef, client.ActivationScope);
+            Assert.AreEqual("\"etag\"", client.LastEtag);
+            Assert.IsFalse(cut.Find("[data-testid=tool-enabled-toggle]").HasAttribute("checked"));
+        }
+    }
+
+    [TestMethod]
     public async Task CatalogInspectionUsesCommonIdentityStateAndSavedYaml()
     {
         using var context = CreateContext(new ToolSchema { Input = JsonSerializer.SerializeToElement(new { type = "object" }) });
@@ -248,11 +272,12 @@ public sealed class ToolDetailsComponentTests
         Assert.IsTrue(form.ReadOnly); Assert.IsTrue(cut.FindComponent<ResourceIdentityEditor>().Instance.ReadOnly);
         Assert.AreSame(adapter.SectionState, form.SectionState); Assert.AreSame(adapter.SectionPresentations, form.Sections);
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/configuration"));
+        Assert.IsNull(cut.Find("[data-testid=tool-definition-configuration] .collection-view-switch").Closest("fieldset[disabled]"));
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("yaml"));
         Assert.IsNotNull(cut.Find(".resource-yaml-editor textarea[readonly]"));
         Assert.Contains("create-notification", cut.Find(".resource-yaml-editor textarea").GetAttribute("value")!);
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
-        Assert.AreSame(form.EditContext, cut.FindComponent<ResourceDefinitionForm>().Instance.EditContext);
+        Assert.AreSame(form, cut.FindComponent<ResourceDefinitionForm>().Instance);
         Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
     }
 
@@ -376,6 +401,7 @@ public sealed class ToolDetailsComponentTests
     private static BunitContext CreateContext(ToolSchema schema, string? description = "Create one durable notification.")
     {
         var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddSingleton<NotificationState>();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
@@ -414,6 +440,7 @@ public sealed class ToolDetailsComponentTests
         public string ReadEtag { get; set; } = "\"etag\"";
         public Exception? ReadError { get; set; }
         public string? LastEtag { get; private set; }
+        public ResourceScopeRef? ActivationScope { get; private set; }
         public bool? EnabledRequest { get; private set; }
         public Task<ToolOperationalStatus> GetOperationalStateAsync(ToolResource value, CancellationToken token) =>
             Task.FromResult(new ToolOperationalStatus(value.Uid, EnabledRequest ?? value.Definition.Enabled, "\"state-etag\""));
@@ -431,6 +458,12 @@ public sealed class ToolDetailsComponentTests
         {
             LastEtag = etag; EnabledRequest = enabled;
             return Task.FromResult(new ResourceSnapshot<ToolResource>(Resource, ReadEtag));
+        }
+
+        public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken)
+        {
+            ActivationScope = scopeRef;
+            return SetEnabledAsync(name, enabled, etag, cancellationToken);
         }
 
         public Task<IReadOnlyList<ToolResource>> GetToolsAsync(string? provider = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();

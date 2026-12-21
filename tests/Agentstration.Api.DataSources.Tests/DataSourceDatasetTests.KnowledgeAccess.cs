@@ -174,7 +174,7 @@ public sealed partial class DataSourceDatasetTests
         var clock = new NativeAccessClock(TimeProvider.System.GetUtcNow());
         var expiring = ActivatorUtilities.CreateInstance<KnowledgeAccessService>(factory.Services, clock);
         var shortPage = await expiring.ReadAsync(id, new() { SnapshotId = first, MaxCharacters = 1 }, default);
-        clock.Now += KnowledgeAccessService.SessionLifetime + TimeSpan.FromSeconds(1);
+        clock.Now += factory.Services.GetRequiredService<KnowledgeAccessOptions>().SessionLifetime + TimeSpan.FromSeconds(1);
         var expired = await Assert.ThrowsAsync<KnowledgeAccessException>(() => expiring.ReadAsync(id, new() { Cursor = shortPage.NextCursor }, default));
         Assert.AreEqual("knowledge_access_cursor_expired", expired.Code);
 
@@ -193,6 +193,12 @@ public sealed partial class DataSourceDatasetTests
             var definitionName = $"{id.Value}.access.{operation.Route.Replace('_', '-')}";
             var definition = await factory.Services.GetRequiredService<ToolDefinitionService>().GetExactAsync(definitionName, ResourceNamespace.Default, Owner, default);
             Assert.IsInstanceOfType<RelayToolDefinitionProperties>(definition!.Value.Definition);
+            var expected = operation.Operation is KnowledgeSourceOperation.Describe or KnowledgeSourceOperation.GetStatus
+                ? ToolExecutionMode.Immediate : ToolExecutionMode.Deferred;
+            Assert.AreEqual(expected, definition.Value.Definition.Execution.Mode, operation.Route);
+            var tool = await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+                new(operation.Tool.ScopeRef!.Value, operation.Tool.Namespace ?? default, ToolResourceKinds.Tool, operation.Tool.Name), default);
+            Assert.AreEqual(expected, tool!.Value.Definition.Execution.Mode, operation.Route);
         }
     }
 

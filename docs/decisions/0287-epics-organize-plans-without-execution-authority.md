@@ -2,7 +2,7 @@
 
 - Status: Accepted — implementation for #1364
 - Date: 2026-11-25
-- Related: ADR-0275, ADR-0284, ADR-0286, #929, #1346, #1211
+- Related: ADR-0316, ADR-0325, ADR-0286, #929, #1346, #1211
 
 ## Context
 

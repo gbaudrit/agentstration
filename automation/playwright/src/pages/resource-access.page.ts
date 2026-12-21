@@ -155,6 +155,7 @@ export class ResourceAccessPage {
       await this.page.getByTestId(TestIds.resourceAdministration.toolDetails).waitFor({ state: 'visible' });
     }).toPass({ timeout: 30_000 });
     await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeEnabled();
+    await expect(this.page.locator('.resource-readonly-notice')).toBeVisible();
     await selectResourceSection(this.page, 'access');
     await this.panel.waitFor({ state: 'visible' });
     await this.revealTargetedAccess();

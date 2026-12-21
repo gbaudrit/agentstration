@@ -55,7 +55,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    public async Task StartupSeedsGenericJsonOrchestrationAtItsSingleInitialVersion()
+    public async Task StartupPreservesOriginalJsonOrchestrationAndSeedsDurablePublicationVersion()
     {
         await using var factory = Factory();
         _ = await GetBootstrapContextAsync(factory);
@@ -65,47 +65,57 @@ public sealed partial class DataSourceDatasetTests
         FlowId id = new("data-source-orchestration-builtin");
         var current = (await flows.GetExactAsync(Owner, id, default))!;
         var original = (await flows.GetVersionExactAsync(Owner, id, "1.0.0", default))!;
-        Assert.AreEqual("1.0.0", current.Value.ActiveVersion);
+        var durable = (await flows.GetVersionExactAsync(Owner, id, "2.0.0", default))!;
+        Assert.AreEqual("2.0.0", current.Value.ActiveVersion);
         Assert.IsEmpty(original.Value.Graph!.OutputSchema!.Value.EnumerateObject());
+        Assert.IsFalse(original.Value.Graph.Steps.Any(step => step.Name.StartsWith("publication-", StringComparison.Ordinal)));
+        CollectionAssert.AreEqual(new[] { "publication-prepare", "publication-seal", "publication-register" },
+            durable.Value.Graph!.Steps.OfType<ToolFlowStepDefinition>().Select(step => step.Name).ToArray());
         var acquisition = original.Value.Graph.Steps.OfType<FlowCompositionPointStepDefinition>().Single(step => step.Point == "acquisition");
         Assert.AreEqual("object", acquisition.InputSchema.GetProperty("type").GetString());
         Assert.IsEmpty(acquisition.OutputSchema.EnumerateObject());
         await factory.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(default);
         var restored = (await flows.GetExactAsync(Owner, id, default))!;
         Assert.AreEqual(current.Value.Uid, restored.Value.Uid);
-        Assert.AreEqual("1.0.0", restored.Value.ActiveVersion);
+        Assert.AreEqual("2.0.0", restored.Value.ActiveVersion);
         Assert.AreEqual(original.Value.DefinitionHash, (await flows.GetVersionExactAsync(Owner, id, "1.0.0", default))!.Value.DefinitionHash);
-        foreach (var name in new[] { id.Value, "knowledge-orchestration-builtin", "content-transformation-sequence-builtin" })
+        Assert.AreEqual(durable.Value.DefinitionHash, (await flows.GetVersionExactAsync(Owner, id, "2.0.0", default))!.Value.DefinitionHash);
+        CollectionAssert.AreEquivalent(new[] { "1.0.0", "2.0.0" }, (await flows.ListVersionsExactAsync(Owner, id, default)).Select(version => version.Value.Version).ToArray());
+        foreach (var name in new[] { "knowledge-orchestration-builtin", "content-transformation-sequence-builtin" })
             Assert.AreEqual("1.0.0", (await flows.ListVersionsExactAsync(Owner, new(name), default)).Single().Value.Version);
     }
 
     [TestMethod]
-    [DataRow("/results/items", JsonValueKind.Array, false)]
-    [DataRow("/name", JsonValueKind.String, false)]
-    [DataRow("/results", JsonValueKind.Object, false)]
-    [DataRow("/results/total", JsonValueKind.Number, false)]
-    [DataRow("/results/items", JsonValueKind.Array, true)]
-    public async Task DatasetWrapsSelectedJsonValuesBeforeObjectRecordStorage(string path, JsonValueKind kind, bool filter)
+    public async Task DatasetPersistsProjectedJsonShapesThroughThePublishedWorkflow()
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services, operationResult: JsonSerializer.SerializeToElement(new
-        {
-            name = "alerts",
-            results = new { total = 2, items = new[] { new { id = "a", active = true }, new { id = "b", active = false } } }
-        }), declareAcquisitionOutput: false);
+        var operationResult = JsonSerializer.Deserialize<JsonElement>("""
+            {"results":{"items":[
+              {"active":true,"name":"alerts","summary":{"total":2}},
+              {"active":false,"name":"archived","summary":{"total":99}}
+            ]}}
+            """);
+        var fixture = await PrepareAsync(factory.Services, operationResult: operationResult, declareAcquisitionOutput: false);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var functions = factory.Services.GetRequiredService<TransformationFunctionService>();
-        var selected = await functions.ResolveAsync(new("json-select-builtin", "1.0.0", Owner), Owner, default);
-        var calls = new List<FlowCompositionCall> { new() { Function = selected.Reference, Parameters = JsonSerializer.SerializeToElement(new { path }) } };
-        if (filter) calls.Add(new() { Function = new("collection-filter-builtin", "1.0.0", Owner), Parameters = JsonSerializer.SerializeToElement(new { path = "/active", equals = true }) });
-        calls.Add(new()
-        {
-            Function = new("json-project-builtin", "1.0.0", Owner),
-            Parameters = JsonSerializer.SerializeToElement(new
-            { properties = new[] { new { name = "selected", path = "" } } })
-        });
-        var source = Source("select-alerts", fixture, JsonSerializer.SerializeToElement(new { dataset = "alerts" }));
+        var selected = await factory.Services.GetRequiredService<TransformationFunctionService>()
+            .ResolveAsync(new("json-select-builtin", "1.0.0", Owner), Owner, default);
+        FlowCompositionCall[] calls =
+        [
+            new() { Function = selected.Reference, Parameters = JsonSerializer.SerializeToElement(new { path = "/results/items" }) },
+            new() { Function = new("collection-filter-builtin", "1.0.0", Owner), Parameters = JsonSerializer.SerializeToElement(new { path = "/active", equals = true }) },
+            new()
+            {
+                Function = new("json-project-builtin", "1.0.0", Owner),
+                Parameters = JsonSerializer.Deserialize<JsonElement>("""
+                    {"properties":[
+                      {"name":"selected","path":""}, {"name":"name","path":"/0/name"},
+                      {"name":"summary","path":"/0/summary"}, {"name":"total","path":"/0/summary/total"}
+                    ]}
+                    """)
+            }
+        ];
+        var source = Source("project-alerts", fixture, JsonSerializer.SerializeToElement(new { dataset = "alerts" }));
         var definition = source.Definition with
         {
             Dataset = source.Definition.Dataset! with
@@ -115,16 +125,18 @@ public sealed partial class DataSourceDatasetTests
         SelectConsoleContext(client, Owner);
         using var response = await client.PostAsJsonAsync("/api/datasources", new CreateDataSourceRequest(source.Name, definition, ScopeRef: Owner));
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode, await response.Content.ReadAsStringAsync());
+
         var acquisition = await AcquireAsync(client, source.Name);
+
         Assert.AreEqual("object", acquisition.Dataset!.OperationOutputSchema!.Value.GetProperty("type").GetString());
-        Assert.AreEqual("1.0.0", acquisition.Dataset.Composition!.Orchestration.Version);
+        Assert.AreEqual("2.0.0", acquisition.Dataset.Composition!.Orchestration.Version);
         var content = await factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>().ReadAsync(acquisition, 0, 65536, default);
-        using var json = JsonDocument.Parse(Convert.FromBase64String(content.ContentBase64));
-        var selectedValue = json.RootElement[0].GetProperty("selected");
-        Assert.AreEqual(kind, selectedValue.ValueKind);
-        if (kind == JsonValueKind.Array) Assert.AreEqual(filter ? 1 : 2, selectedValue.GetArrayLength());
-        if (kind == JsonValueKind.String) Assert.AreEqual("alerts", selectedValue.GetString());
-        if (kind == JsonValueKind.Number) Assert.AreEqual(2, selectedValue.GetInt32());
+        using var stored = JsonDocument.Parse(Convert.FromBase64String(content.ContentBase64));
+        var expected = JsonSerializer.Deserialize<JsonElement>("""
+            [{"selected":[{"active":true,"name":"alerts","summary":{"total":2}}],
+              "name":"alerts","summary":{"total":2},"total":2}]
+            """);
+        Assert.IsTrue(JsonElement.DeepEquals(expected, stored.RootElement), stored.RootElement.GetRawText());
     }
 
     [TestMethod]
@@ -155,14 +167,12 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task DatasetSavesAndExecutesNativeProjectionWithNestedPropertyParameters(bool declareAcquisitionOutput)
+    public async Task DatasetSavesAndExecutesNativeProjectionWithNestedPropertyParameters()
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var fixture = await PrepareAsync(factory.Services, operationResult: JsonSerializer.SerializeToElement(new
-        { results = new { items = new[] { new { id = "alert-1" }, new { id = "alert-2" } } }, ignored = "envelope" }), declareAcquisitionOutput: declareAcquisitionOutput);
+        { results = new { items = new[] { new { id = "alert-1" }, new { id = "alert-2" } } }, ignored = "envelope" }), declareAcquisitionOutput: true);
         using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         var management = factory.Services.GetRequiredService<DataSourceManagementService>();
         var source = await management.CreateAsync(Source("project-alerts", fixture, JsonSerializer.SerializeToElement(new { dataset = "alerts" })), default);

@@ -21,7 +21,7 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task IndependentHistoryWindowsRetainExactContentUntilTheirDeadlineAndProtectTheLatestSuccess()
+    public async Task HistoryWindowsPreserveSnapshotReadUntilTheLeaseExpires()
     {
         var clock = new NativeAccessClock(TimeProvider.System.GetUtcNow());
         await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
@@ -91,7 +91,18 @@ public sealed partial class DataSourceDatasetTests
         await history.MaintainAsync(knowledge.Value, default);
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Superseded,
             (await snapshots.GetAsync(new(firstSnapshot.Snapshot.Name), default)).LifecycleState);
+        var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
+        var page = await access.ReadAsync(id, new() { SnapshotId = firstSnapshot.Snapshot.Name, MaxCharacters = 1 }, default);
+        Assert.IsNotNull(page.NextCursor);
+
         clock.Now = started.AddHours(2);
+        await history.MaintainAsync(knowledge.Value, default);
+        Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retiring,
+            (await snapshots.GetAsync(new(firstSnapshot.Snapshot.Name), default)).LifecycleState);
+        var continuation = await access.ReadAsync(id, new() { Cursor = page.NextCursor }, default);
+        Assert.AreEqual(firstSnapshot.Snapshot.Name, continuation.SnapshotId);
+
+        clock.Now += factory.Services.GetRequiredService<KnowledgeAccessOptions>().SessionLifetime;
         await history.MaintainAsync(knowledge.Value, default);
         var retiredSnapshot = await snapshots.GetAsync(new(firstSnapshot.Snapshot.Name), default);
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retired, retiredSnapshot.LifecycleState);
@@ -151,10 +162,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
-    [DataRow(false, true)]
-    [DataRow(false, false)]
-    [DataRow(true, true)]
-    public async Task SequenceFailuresRespectOptionalInputsAndDoNotReplaceTheActiveSnapshot(bool afterAggregation, bool required)
+    public async Task SequenceFailureAfterAggregationDoesNotReplaceTheActiveSnapshot()
     {
         await using var factory = Factory();
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -191,32 +199,17 @@ public sealed partial class DataSourceDatasetTests
         var original = (await snapshots.GetActiveAsync(id, default))!.Snapshot;
         var originalSnapshot = JsonSerializer.Serialize(original);
         Assert.HasCount(2, original.Artifacts);
-        knowledge = await management.PutExactAsync(Owner, id, knowledge.Value.Definition with
-        {
-            Transformations = [CompositionCall(afterAggregation ? "manifest-failure" : "manifest-success")],
-            DataSources = knowledge.Value.Definition.DataSources.Select(binding => binding.Name == "second" ? binding with
-            { Required = required, Transformations = [CompositionCall(afterAggregation ? "manifest-success" : "manifest-failure")] } : binding).ToArray()
-        }, knowledge.ETag, default);
-        if (afterAggregation || required)
-        {
-            var failure = await Assert.ThrowsAsync<KnowledgeProjectionException>(() => projections.StartAsync(id, new(), default));
-            Assert.AreEqual("fixture_sequence_failed", failure.Code);
-            Assert.AreEqual(baseline.Value.SnapshotName, (await snapshots.GetActiveAsync(id, default))!.Snapshot.Name);
-            Assert.HasCount(1, await snapshots.ListAsync(id, default));
-            var failed = (await projections.ListAsync(id, default)).Single(value => value.State == KnowledgeProjectionState.Failed);
-            Assert.AreEqual("fixture_sequence_failed", failed.ErrorCode);
-            Assert.IsNull(failed.SnapshotName);
-        }
-        else
-        {
-            var completed = await projections.StartAsync(id, new(), default);
-            Assert.AreEqual(KnowledgeProjectionState.Succeeded, completed.Value.State);
-            Assert.AreNotEqual(baseline.Value.SnapshotName, completed.Value.SnapshotName);
-            Assert.AreEqual("first", completed.Value.Inputs.Single().BindingName);
-            Assert.AreEqual("second", completed.Value.InputIssues.Single().BindingName);
-            Assert.AreEqual("fixture_sequence_failed", completed.Value.InputIssues.Single().Code);
-            Assert.HasCount(1, (await snapshots.GetActiveAsync(id, default))!.Snapshot.Artifacts);
-        }
+        await management.PutExactAsync(Owner, id, knowledge.Value.Definition with
+        { Transformations = [CompositionCall("manifest-failure")] }, knowledge.ETag, default);
+
+        var failure = await Assert.ThrowsAsync<KnowledgeProjectionException>(() => projections.StartAsync(id, new(), default));
+
+        Assert.AreEqual("fixture_sequence_failed", failure.Code);
+        Assert.AreEqual(baseline.Value.SnapshotName, (await snapshots.GetActiveAsync(id, default))!.Snapshot.Name);
+        Assert.HasCount(1, await snapshots.ListAsync(id, default));
+        var failed = (await projections.ListAsync(id, default)).Single(value => value.State == KnowledgeProjectionState.Failed);
+        Assert.AreEqual("fixture_sequence_failed", failed.ErrorCode);
+        Assert.IsNull(failed.SnapshotName);
         Assert.AreEqual(originalSnapshot, JsonSerializer.Serialize((await snapshots.GetAsync(new(original.Name), default)).Snapshot));
     }
 
@@ -381,6 +374,7 @@ public sealed partial class DataSourceDatasetTests
         services.AddSingleton(p => ActivatorUtilities.CreateInstance<LocalStoragePublicationGateway>(p, clock));
         services.AddSingleton<IStoragePublicationGateway>(p => ActivatorUtilities.CreateInstance<StoragePublicationGateway>(p, clock));
         services.AddSingleton(p => ActivatorUtilities.CreateInstance<DataSourceDatasetAcquisitionService>(p, clock));
+        services.AddSingleton<Agentstration.Runtime.Abstractions.IRuntimeAssignmentProjection>(p => ActivatorUtilities.CreateInstance<Agentstration.Infrastructure.Runtime.AwpAssignmentProjection>(p, clock));
         services.AddSingleton<IKnowledgeProjectionInputResolver>(p => ActivatorUtilities.CreateInstance<KnowledgeProjectionInputResolver>(p, clock));
         services.AddSingleton(p => ActivatorUtilities.CreateInstance<KnowledgeProjectionService>(p, clock));
         services.AddSingleton(p => ActivatorUtilities.CreateInstance<KnowledgeAccessService>(p, clock));

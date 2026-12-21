@@ -214,8 +214,12 @@ logging while investigating a credential-bearing request.
 Deployment always verifies guest image/source identity, loopback binding,
 connector readiness, observed Azure NIC/NSG ingress and current Access/ingress
 configuration. The optional `test_profile: none` does not disable these gates.
-It then verifies anonymous and invalid-token denial and authenticated readiness
-over HTTPS. All three probe phases send the descriptive
+The owned protected DNS name is staged during startup; it is not a readiness
+signal. The guest starts the connector as soon as the existing `/startup/ready`
+probe returns 204, independently of `/health/ready`. Application authentication,
+administrator-only startup admission and execution fencing remain unchanged.
+It then verifies anonymous and invalid-token denial and the authenticated
+availability signal over HTTPS. All three probe phases send the descriptive
 `User-Agent: Agentstration-Preview-Probe/1.0`, rather than Python's library default;
 the User-Agent identifies the client and grants no authorization.
 Probe requests never follow redirects or export response bodies,
@@ -226,8 +230,14 @@ alone does not identify whether rejection occurred at Access, the origin JWT
 guard or another edge security control; inspect that distinction before changing
 credentials. Redirect
 locations, response bodies, cookies and authentication headers remain withheld.
-`status` repeats the protection checks before returning it; an unhealthy/stopped
-guest returns no URL. The result exposes public tunnel/DNS IDs, never tokens.
+`status` repeats the protection checks before returning it. A live administrative
+Console can retain its URL while the server is unhealthy or initialization is
+incomplete: the CI probe must receive the exact empty 204 startup response.
+Full deployment success still requires `/health/ready` to return 200, every selected
+enrollment and the ordered GUID Bootstrap receipt. Results distinguish
+`administrationReady` and `applicationReady`; a URL alone never means deployment
+success. Stopped or unverified guests return no URL. The result exposes public
+tunnel/DNS IDs, never tokens. See [ADR-0276](../decisions/0276-preview-administration-access-is-independent-of-execution-readiness.md).
 
 If a 403 has no matching Access log, inspect the zone's **Security Events** for
 the preview hostname, `/health/ready` and the workflow's time window. Browser
@@ -241,7 +251,10 @@ outcome across anonymous, invalid-token and authenticated requests. Successful
 Cloudflare authentication still requires a live deployed check after merge.
 
 Redeploy withdraws the old DNS record before updating the guest. A failed deploy
-withdraws its owned DNS publication, retains ownership metadata and can be retried.
+retains a freshly verified administrative route when sign-in is available; its
+workflow remains failed and its feedback identifies incomplete initialization.
+Otherwise it withdraws its owned DNS publication. Ownership metadata remains
+resumable in both cases.
 Inspect status and the protected state after an interrupted run; the existing
 infinite Azure lease must be recovered before another operation can proceed.
 `destroy` removes DNS, stops/deallocates or deletes the VM, clears stale tunnel

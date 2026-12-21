@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-The maintainer's follow-up to [#1436](https://github.com/gbaudrit/agentstration/issues/1436) requires upper-panel grants to authorize verified features and immediately update the lower panel before saving. Separate Save commands made eligibility and effective rights difficult to predict. ADR-0308 separates the parent's policy from contribution policies; ADR-0311 supplies explicit collection access defaults without altering governed definitions or activation.
+The maintainer's follow-up to [#1436](https://github.com/gbaudrit/agentstration/issues/1436) requires upper-panel grants to authorize verified features and immediately update the lower panel before saving. Separate Save commands made eligibility and effective rights difficult to predict. ADR-0344 separates the parent's policy from contribution policies; ADR-0311 supplies explicit collection access defaults without altering governed definitions or activation.
 
 ## Decision
 
@@ -23,5 +23,5 @@ A resource-local presentation session joins both Access panels, their retained d
 - Global and targeted parent grants have one visible preview/save workflow, with no intermediate parent save.
 - Explicit refusals remain visible and authoritative under grouped grants; authorization and activation remain separate.
 - Existing collection and policy contracts gain bounded draft/transaction operations, with equivalent offline store behavior.
-- This refines the Console workflow in ADR-0308 without replacing the underlying policy precedence or independent Bootstrap administration in ADR-0311.
+- This refines the Console workflow in ADR-0344 without replacing the underlying policy precedence or independent Bootstrap administration in ADR-0311.
 - [#1437](https://github.com/gbaudrit/agentstration/issues/1437) continues to gate the new reusable browser journey on maintainer validation and merge; implementation behavior tests and desktop/mobile smoke checks remain required.

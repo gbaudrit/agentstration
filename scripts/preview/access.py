@@ -139,7 +139,8 @@ class Routes:
                         and not observed.get('originRequest') and not (observed.get('warp-routing') or {}).get('enabled'),
                         'Tunnel ingress or Access JWT guard differs from the protected route.')
 
-    def publish(self):
+    def stage(self):
+        """Reserve the owned protected name; availability is not yet confirmed."""
         self.check_configuration(self.audit())
         item = self.dns_record()
         if not item:
@@ -150,16 +151,20 @@ class Routes:
             self.value['dnsId'] = item['id']
             self.save(self.record)
         preview.require(self.dns_record() is not None, 'Created DNS record is not visible in the bounded inventory.')
-        url = self.verify()
+        return 'https://' + self.value['hostname']
+
+    def publish(self, administration=False):
+        self.stage()
+        url = self.verify(administration)
         self.value['verified'] = True
         self.save(self.record)
         return url
 
-    def verify(self):
+    def verify(self, administration=False):
         self.check_configuration(self.audit())
         preview.require(self.dns_record() is not None, 'The recorded preview DNS route is missing.')
         url = 'https://' + self.value['hostname']
-        probe(url, self.values)
+        probe(url, self.values, **({'administration': True} if administration else {}))
         return url
 
     def destroy(self):
@@ -178,9 +183,9 @@ class NoProbeRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def response(url, headers):
+def response(url, headers, path='/health/ready'):
     opener = urllib.request.build_opener(NoProbeRedirect())
-    request = urllib.request.Request(url + '/health/ready', headers=headers)
+    request = urllib.request.Request(url + path, headers=headers)
     # Identify automation honestly; the urllib default can be blocked before Access.
     request.add_header('User-Agent', 'Agentstration-Preview-Probe/1.0')
     try:
@@ -195,21 +200,21 @@ def response(url, headers):
         return result.code, result.headers.get('Location', ''), result.headers.get('CF-Mitigated') == 'challenge'
 
 
-def probe(url, values, attempts=12, pause=time.sleep):
+def probe(url, values, attempts=12, pause=time.sleep, administration=False):
     preview.require(re.fullmatch(r'https://dev-[a-z][a-z0-9-]{0,39}\.' + re.escape(values['PREVIEW_DOMAIN']), url),
                     'Invalid protected preview URL.')
     for attempt in range(attempts):
         try:
             for phase, headers in (('Anonymous', {}), ('Invalid-token', {
                     'CF-Access-Client-Id': 'invalid.access', 'CF-Access-Client-Secret': 'invalid'})):
-                code, location, challenge = response(url, headers)
+                code, location, challenge = response(url, headers, '/startup/ready') if administration else response(url, headers)
                 preview.require(code in (401, 403) or (code in (302, 303, 307)
                                 and location.startswith('https://' + values['TEAM_DOMAIN'] + '/cdn-cgi/access/login')),
                                 phase + ' probe did not confirm Access denial (HTTP ' + str(code)
                                 + ('; Cloudflare challenge header present' if challenge else '') + ').')
-            code, _, challenge = response(url, {'CF-Access-Client-Id': values['ACCESS_CLIENT_ID'],
-                                     'CF-Access-Client-Secret': values['ACCESS_CLIENT_SECRET']})
-            preview.require(code == 200, 'The dedicated CI token did not reach a ready protected preview (HTTP ' + str(code)
+            headers = {'CF-Access-Client-Id': values['ACCESS_CLIENT_ID'], 'CF-Access-Client-Secret': values['ACCESS_CLIENT_SECRET']}
+            code, _, challenge = response(url, headers, '/startup/ready') if administration else response(url, headers)
+            preview.require(code == (204 if administration else 200), 'The dedicated CI token did not reach the required protected availability signal (HTTP ' + str(code)
                             + ('; Cloudflare challenge header present' if challenge else '') + ').')
             return
         except (ValueError, RuntimeError):

@@ -40,10 +40,11 @@ public sealed class StorageManagementService(
         return stored is null ? null : await ObservedAsync(stored, token);
     }
 
-    public async Task ValidateForCreateAsync(StorageResource resource, CancellationToken token)
+    public async Task ValidateForCreateAsync(StorageResource resource, CancellationToken token,
+        ISchemaBindingResolver? previewSchemaBindings = null)
     {
         var scope = resource.ScopeRef ?? scopeOperations.DefaultScopeRef(StorageResourceKinds.Storage);
-        var desired = await AdoptSchemasAsync(resource with { ScopeRef = scope }, token);
+        var desired = await AdoptSchemasAsync(resource with { ScopeRef = scope }, token, previewSchemaBindings: previewSchemaBindings);
         await ValidateAsync(desired, token);
     }
 
@@ -173,20 +174,22 @@ public sealed class StorageManagementService(
         }, token);
     }
 
-    private async Task<StorageResource> AdoptSchemasAsync(StorageResource resource, CancellationToken token, StorageResource? previous = null)
+    private async Task<StorageResource> AdoptSchemasAsync(StorageResource resource, CancellationToken token, StorageResource? previous = null,
+        ISchemaBindingResolver? previewSchemaBindings = null)
     {
         var collections = new List<StorageDocumentCollection>();
         foreach (var collection in resource.Definition.Collections)
         {
             if (collection.SchemaBinding is not { } binding)
             { collections.Add(collection with { SchemaSnapshot = null }); continue; }
-            if (schemaBindings is null) throw new StorageException("schema_resolver_unavailable", "Schema binding resolution is unavailable.");
+            var resolver = previewSchemaBindings ?? schemaBindings
+                ?? throw new StorageException("schema_resolver_unavailable", "Schema binding resolution is unavailable.");
             try
             {
                 var prior = previous?.Definition.Collections.SingleOrDefault(c => c.Uid == collection.Uid);
                 var unchanged = prior?.SchemaSnapshot is not null && prior.SchemaBinding is not null
                     && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(binding), JsonSerializer.SerializeToElement(prior.SchemaBinding));
-                var snapshot = unchanged ? prior!.SchemaSnapshot! : await schemaBindings.ResolveAsync($"$.collections[{collection.Name}].schema", binding,
+                var snapshot = unchanged ? prior!.SchemaSnapshot! : await resolver.ResolveAsync($"$.collections[{collection.Name}].schema", binding,
                     new(resource.ScopeRef!.Value, resource.Namespace, SchemaFormatIds.JsonSchema), token);
                 if (snapshot.Dialect is { } dialect && dialect != BuiltinJsonSchemaFormatHandler.Draft202012)
                     throw new StorageException("schema_dialect_incompatible", "The document validator does not support the selected dialect.");
@@ -260,8 +263,8 @@ public sealed class StorageManagementService(
             if ((!allowUnresolvedSchemaBindings || collection.SchemaBinding is null) && !(definitionValidators ?? []).Any(v => v.ValidatesDocumentSchemas(version)))
                 await StorageValidation.SchemaAsync(collection.Schema, token);
             var policy = collection.Policy;
-            if (policy.MaximumPageSize is < 1 or > 100 || policy.MaximumDocumentBytes is < 1 or > 65536
-                || policy.MaximumResultBytes is < 65536 or > 196608 || policy.QueryProfiles is not { Count: <= 8 } || policy.Query && policy.QueryProfiles.Count == 0
+            if (policy.MaximumPageSize is < 1 or int.MaxValue || policy.MaximumDocumentBytes < 1
+                || policy.MaximumResultBytes < policy.MaximumDocumentBytes || policy.MaximumResultBytes >= Array.MaxLength || policy.QueryProfiles is not { Count: <= 8 } || policy.Query && policy.QueryProfiles.Count == 0
                 || policy.QueryProfiles.Any(id => !version.Documents!.QueryProfiles.Any(p => p.Id == id)))
                 throw new StorageException("storage_collection_policy_invalid", "The collection requests unsupported query profiles or limits.");
         }
@@ -383,8 +386,10 @@ public sealed class StorageManagementService(
 
     private async Task EnsureUnusedAsync(StorageResource resource, CancellationToken token)
     {
-        if ((await UsagesAsync(Address(resource.ScopeRef!.Value, resource.Namespace, resource.Name), token)).Count != 0)
-            throw new StorageException("storage_in_use", "The Storage has dependencies and cannot be deactivated or rebound.", 409);
+        var address = Address(resource.ScopeRef!.Value, resource.Namespace, resource.Name);
+        foreach (var provider in usageProviders)
+            if (await provider.IsInUseAsync(address, token))
+                throw new StorageException("storage_in_use", "The Storage has dependencies and cannot be deactivated or rebound.", 409);
     }
 
     private async Task<StoredResource<StorageResource>> ObservedAsync(StoredResource<StorageResource> stored, CancellationToken token) =>

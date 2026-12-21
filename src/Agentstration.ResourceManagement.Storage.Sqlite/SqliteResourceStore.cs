@@ -205,7 +205,7 @@ public sealed class SqliteResourceStore(
         return new(document.Uid, ResourceScopeRef.Parse(document.Scope.Ref),
             ResourceNamespace.Parse(document.Namespace), document.Kind, document.Name, generation, version, document.ETag)
         {
-            AccessPolicySource = (await LoadOperationAccessSourcesAsync(context, [document], cancellationToken))
+            AccessPolicySource = (await LoadAccessPolicySourcesAsync(context, [document], cancellationToken))
                 .GetValueOrDefault(document.Uid).Identity
         };
     }
@@ -410,6 +410,8 @@ public sealed class SqliteResourceStore(
             existing.UpdatedAt = now;
         }
         await SaveAsync(context, cancellationToken);
+        if (existing is null && versioned.Governance.AppliedBy is not null)
+            governanceContext.ObserveBootstrapCreation(scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, uid);
         await AuditReconciliationAsync(versioned.Governance, cancellationToken);
         return new StoredResource<T>(versioned, etag, now);
     }
@@ -440,6 +442,8 @@ public sealed class SqliteResourceStore(
         });
         try { await SaveAsync(context, cancellationToken); }
         catch (ResourceConcurrencyException exception) { throw new ResourceConcurrencyException($"Immutable resource '{resource.Kind}/{resource.Metadata.Name}' already exists: {exception.Message}"); }
+        if (versioned.Governance.AppliedBy is not null)
+            governanceContext.ObserveBootstrapCreation(scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, uid);
         await AuditReconciliationAsync(versioned.Governance, cancellationToken);
         return new StoredResource<T>(versioned, etag, now);
     }
@@ -508,7 +512,8 @@ public sealed class SqliteResourceStore(
         try
         {
             var governance = existing is null
-                ? ResourceGovernanceEnforcement.PrepareCreate(resource.Governance, governanceContext.Current)
+                ? ResourceGovernanceEnforcement.PrepareCreate(resource.Governance, governanceContext.Current,
+                    governanceContext.GetBootstrapApplication(resource.Kind, resource.Namespace, resource.Name))
                 : ResourceGovernanceEnforcement.PrepareUpdate(existing.Governance, resource.Governance, governanceContext.Current);
             return (T)resource.WithGovernance(governance);
         }
@@ -830,7 +835,7 @@ public sealed class SqliteResourceStore(
             .Where(value => uids.Contains(value.ResourceUid)).ToDictionaryAsync(value => value.ResourceUid, cancellationToken);
         var collectionRules = await context.Set<ResourceCollectionRuleRow>().AsNoTracking()
             .Where(value => uids.Contains(value.ParentUid)).ToDictionaryAsync(value => value.ParentUid, cancellationToken);
-        var sources = await LoadOperationAccessSourcesAsync(context, documents, cancellationToken);
+        var sources = await LoadAccessPolicySourcesAsync(context, documents, cancellationToken);
         var operationalStates = await context.Set<ResourceOperationalStateRow>().AsNoTracking()
             .Where(value => uids.Contains(value.ResourceUid)).ToDictionaryAsync(value => value.ResourceUid, cancellationToken);
         var nodes = new Dictionary<Guid, ResourceAccessDocument>();
@@ -863,23 +868,37 @@ public sealed class SqliteResourceStore(
     }
 
     private static async Task<Dictionary<Guid, (ControlPlaneDocument Document, ResourceAccessIdentity Identity)>>
-        LoadOperationAccessSourcesAsync(ResourceManagementDbContext context,
+        LoadAccessPolicySourcesAsync(ResourceManagementDbContext context,
             IEnumerable<ControlPlaneDocument> documents, CancellationToken cancellationToken)
     {
-        var operations = documents.Where(value => value.Kind == ConnectedServiceResourceKinds.ConnectedServiceOperation)
+        var candidates = documents.ToArray();
+        var operations = candidates.Where(value => value.Kind == ConnectedServiceResourceKinds.ConnectedServiceOperation)
             .Select(value => Deserialize<ConnectedServiceOperationResource>(value).Value).ToArray();
+        var projections = candidates.Where(value => value.Kind is "Tool" or "ToolDefinition" or "ToolDefinitionVersion")
+            .Select(value => (Document: value, Source: ResourceAccessPolicyLink.Read(value.Payload)))
+            .Where(value => value.Source.HasValue).ToArray();
         var result = new Dictionary<Guid, (ControlPlaneDocument, ResourceAccessIdentity)>();
-        if (operations.Length == 0) return result;
-        var serviceUids = operations.Select(value => value.Definition.Service.ServiceUid).Distinct().ToArray();
-        var services = await context.Documents.AsNoTracking().Include(value => value.Scope)
-            .Where(value => value.Kind == ConnectedServiceResourceKinds.ConnectedService && serviceUids.Contains(value.Uid))
-            .ToDictionaryAsync(value => value.Uid, cancellationToken);
+        if (operations.Length == 0 && projections.Length == 0) return result;
+        var sourceUids = operations.Select(value => value.Definition.Service.ServiceUid)
+            .Concat(projections.Select(value => value.Source!.Value.Uid)).Distinct().ToArray();
+        var sources = await context.Documents.AsNoTracking().Include(value => value.Scope)
+            .Where(value => sourceUids.Contains(value.Uid)).ToDictionaryAsync(value => value.Uid, cancellationToken);
         foreach (var operation in operations)
         {
-            if (services.TryGetValue(operation.Definition.Service.ServiceUid, out var document)
+            if (sources.TryGetValue(operation.Definition.Service.ServiceUid, out var document)
+                && document.Kind == ConnectedServiceResourceKinds.ConnectedService
                 && ConnectedServiceOperationAccessPolicy.GetSource(operation,
                     Deserialize<ConnectedServiceResource>(document).Value) is { } identity)
                 result.Add(operation.Uid, (document, identity));
+        }
+        foreach (var (projection, link) in projections)
+        {
+            var (uid, kind) = link!.Value;
+            if (sources.TryGetValue(uid, out var source) && source.Uid != projection.Uid
+                && source.Kind == kind && source.Kind is not ("Tool" or "ToolDefinition" or "ToolDefinitionVersion")
+                && source.Scope.Ref == projection.Scope.Ref && source.Namespace == projection.Namespace)
+                result.Add(projection.Uid, (source, new(uid, ResourceScopeRef.Parse(source.Scope.Ref),
+                    ResourceNamespace.Parse(source.Namespace), source.Kind)));
         }
         return result;
     }

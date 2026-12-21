@@ -38,12 +38,13 @@ public sealed partial class DeclarativeBootstrapService
 
     private async Task<BootstrapExecutionResult> ExecuteCompositionAsync(BootstrapProfileSelection selection,
         string? expectedDigest, Func<BootstrapExecutionProgress, CancellationToken, Task>? report,
-        bool waitForDependencies, Guid? actor, CancellationToken token)
+        bool waitForDependencies, Guid? actor, Guid? correlationId, Func<bool>? cancellationRequested, CancellationToken token)
     {
         await using var loaded = await LoadAsync(selection, token);
         if (!loaded.Profiles.Any(profile => profile.Resources.Any(source => IsAdministration(source.Resource))))
             return await ExecutePhaseAsync(selection, BootstrapStartupPhase.All, token, expectedDigest: expectedDigest,
-                reportProgress: report, waitForDependencies: waitForDependencies, actorPrincipalId: actor);
+                reportProgress: report, waitForDependencies: waitForDependencies, actorPrincipalId: actor,
+                correlationId: correlationId, cancellationRequested: cancellationRequested);
         if (waitForDependencies) await WaitForAdministrationAsync(selection, token);
         var preview = await PreviewAsync(selection, token);
         if (!preview.CanApply || expectedDigest is not null && expectedDigest != preview.Digest)
@@ -61,7 +62,8 @@ public sealed partial class DeclarativeBootstrapService
                 expectedDigest: phase == BootstrapStartupPhase.Administration ? administration.Digest : null,
                 reportProgress: report is null ? null : (progress, ct) => report(new(preview,
                     previous.Concat(progress.Resources).ToArray(), progress.CurrentResource) { Operation = progress.Operation }, ct),
-                waitForDependencies: waitForDependencies, actorPrincipalId: actor);
+                waitForDependencies: waitForDependencies, actorPrincipalId: actor,
+                correlationId: correlationId, cancellationRequested: cancellationRequested);
             completed.AddRange(result.Resources);
             preview = preview with
             {
@@ -84,9 +86,9 @@ public sealed partial class DeclarativeBootstrapService
         return new(preview, completed, null);
     }
 
-    internal async Task WaitForAdministrationAsync(BootstrapProfileSelection selection, CancellationToken token)
+    internal async Task WaitForAdministrationAsync(BootstrapProfileSelection selection, CancellationToken token, IReadOnlyList<string>? startupPaths = null)
     {
-        await using var loaded = await LoadAsync(selection, token, BootstrapStartupPhase.Administration);
+        await using var loaded = await LoadAsync(selection, token, BootstrapStartupPhase.Administration, startupPaths);
         var pending = loaded.Profiles.SelectMany(profile => profile.Resources.Select(source => (Profile: profile, Source: source))).ToArray();
         if (pending.Length == 0) return;
         var resolver = administrationResources ?? throw new DeclarativeBootstrapException("Bootstrap administration resolution is not configured.");

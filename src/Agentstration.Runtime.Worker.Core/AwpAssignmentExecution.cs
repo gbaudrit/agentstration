@@ -19,7 +19,10 @@ internal class AwpExecutionNotSupportedException(string code, string message) : 
 }
 
 internal sealed class AwpExecutionTimedOutException(string code = "flow_run_timed_out", string message = "The Flow Run exceeded its execution timeout.")
-    : AwpExecutionNotSupportedException(code, message);
+    : AwpExecutionNotSupportedException(code, message)
+{
+    public AwpExecutionTimedOutException(bool direct) : this(direct ? "runtime_run_timed_out" : "flow_run_timed_out", "The Run exceeded its execution timeout.") { }
+}
 
 internal sealed class AwpExecutionCancelledException(string details) : OperationCanceledException("The assigned native execution was cancelled.")
 {
@@ -33,4 +36,7 @@ internal sealed record AwpAssignmentExecutionResult(
     string? ErrorCode = null,
     string? ErrorMessage = null,
     string? ErrorDetails = null,
-    FlowFailureOrigin? ErrorOrigin = null);
+    FlowFailureOrigin? ErrorOrigin = null)
+{
+    public bool SuspendedForTool { get; init; }
+}

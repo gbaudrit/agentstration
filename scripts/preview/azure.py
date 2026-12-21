@@ -3,6 +3,7 @@ import base64
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
+from http import HTTPStatus
 import io
 import json
 import os
@@ -15,11 +16,14 @@ import time
 import uuid
 
 import contract
+import deployment_profiles as profiles
 import extensions
 import lifecycle
 import preview
 import access
 import capacity
+import azure_credentials as credentials
+import preview_mail
 
 OWNER = 'agentstration.preview.owner'
 ENVIRONMENT = 'agentstration.preview.environment'
@@ -40,7 +44,13 @@ def timestamp(value):
 
 
 def validate_automation(request, value):
-    contract.fields(value, ('pullRequest', 'optInEvent', 'optInAt', 'sourceSha', *(['redeployEvent'] if 'redeployEvent' in value else [])))
+    contract.fields(value, ('pullRequest', 'optInEvent', 'optInAt', 'sourceSha', *(['redeployEvent'] if 'redeployEvent' in value else []),
+                            *(['profileGuids'] if 'profileGuids' in value else [])))
+    if 'profileGuids' in value:
+        profiles.identities(value['profileGuids'])
+    if 'deploymentProfiles' in request:
+        preview.require(value.get('profileGuids', []) == [item['guid'] for item in request['deploymentProfiles']],
+                        'Automatic association differs from the frozen deployment profile order.')
     preview.require(type(value['pullRequest']) is int and 1 <= value['pullRequest'] <= 9999999999
                     and request['environmentId'] == 'pr-' + str(value['pullRequest'])
                     and type(value['optInEvent']) is int and 1 <= value['optInEvent'] <= 99999999999999999999
@@ -114,8 +124,19 @@ def error_codes(stderr):
     match = re.search(r'ERROR:\s*\(([A-Za-z][A-Za-z0-9_.]{0,79})\)', stderr)
     if match:
         codes.append(match[1])
+    diagnostic = stderr.partition('ERROR:')[2].lstrip()
+    # `az rest` wraps its JSON body in HTTPError's reason(body), unlike
+    # resource commands. Recognize only standard HTTP failure phrases; never
+    # search arbitrary provider messages for JSON or treat HTTP 404 alone as absence.
+    wrapper = re.match(r'^([A-Za-z][A-Za-z -]{0,79})\(', diagnostic)
+    wrapped = bool(wrapper and wrapper[1] in {status.phrase for status in HTTPStatus if status.value >= 400}
+                   and diagnostic.rstrip().endswith(')'))
+    if wrapped:
+        diagnostic = diagnostic[wrapper.end():].rstrip()[:-1].strip()
     try:
-        value, _ = json.JSONDecoder().raw_decode(stderr.partition('ERROR:')[2].lstrip())
+        value, end = json.JSONDecoder().raw_decode(diagnostic)
+        if wrapped and diagnostic[end:].strip():
+            return codes
         collect(value)
     except ValueError:
         pass
@@ -154,10 +175,17 @@ def resource_ids(request):
         ('virtualNetwork', 'Microsoft.Network/virtualNetworks', '-vnet'), ('networkSecurityGroup', 'Microsoft.Network/networkSecurityGroups', '-nsg'))}
 
 
-def verify_vm(request, instance):
+def verify_identity(instance, record=None):
+    identity = instance.get('identity') or {}
+    principal = (record or {}).get('credential', {}).get('principalId')
+    preview.require(identity.get('type') == 'SystemAssigned' and identity.get('principalId') == principal if principal
+                    else identity.get('type') in (None, 'None'),
+                    'Preview VM identity differs from its host-only credential ownership.')
+
+
+def verify_vm(request, instance, record=None):
     target = request['target']
-    preview.require((instance.get('identity') or {}).get('type') in (None, 'None'),
-                    'Preview VMs must not expose an Azure managed identity to workloads.')
+    verify_identity(instance, record)
     preview.require(instance['location'] == target['region'] and instance['hardwareProfile']['vmSize'] == target['vmSize']
                     and instance['storageProfile']['imageReference']['version'] == target['imageVersion'],
                     'Observed Azure VM location, size or OS version differs from the request.')
@@ -206,10 +234,11 @@ def inspect_owned(request, metadata, resources):
 
 def validate_record(request, record, action):
     contract.fields(record, ('schemaVersion', 'ownerId', 'createdAt', 'expiresAt', 'request', 'destroyed', 'initialized',
-                             *[key for key in ('access', 'deletion', 'automation') if key in record]))
+                             *[key for key in ('access', 'deletion', 'automation', 'credential') if key in record]))
     preview.require(type(record['schemaVersion']) is int and record['schemaVersion'] == 1
                     and type(record['destroyed']) is bool and type(record['initialized']) is bool, 'Invalid Azure ownership metadata.')
     uuid.UUID(record['ownerId'])
+    credentials.validate(request, record)
     timestamp(record['createdAt'])
     timestamp(record['expiresAt'])
     if 'access' in record:
@@ -221,7 +250,7 @@ def validate_record(request, record, action):
             value = record['deletion'][key]
             preview.require(key == 'completedAt' and value is None or timestamp(value) is not None, 'Invalid deletion timestamp.')
     if 'automation' in record:
-        validate_automation(request, record['automation'])
+        validate_automation(record['request'], record['automation'])
     previous = contract.validate(record['request'])
     previous_target, target = contract.azure_target(previous), contract.azure_target(request)
     preview.require(previous['environmentId'] == request['environmentId'] and previous['provider'] == 'azure-vm', 'Azure ownership identity mismatch.')
@@ -233,7 +262,8 @@ def validate_record(request, record, action):
     if not record['destroyed'] and action != 'redeploy':
         preview.require(previous['database'] == request['database'], 'Reset the Azure preview explicitly before changing databases.')
     if action not in ('deploy', 'redeploy'):
-        preview.require(contract.images(previous) == contract.images(request) and previous_target == target,
+        preview.require(contract.images(previous) == contract.images(request) and previous_target == target
+                        and previous.get('deploymentProfiles', []) == request.get('deploymentProfiles', []),
                         'Status/destroy requires the recorded Azure image and target selection.')
 
 
@@ -353,19 +383,22 @@ class Azure:
         key = self.directory / 'unused-ssh-key'
         existing = any(r['id'].lower() == resource_ids(self.request)['virtualMachine'].lower() for r in self.resources(record))
         if existing:
-            public_key = self.az('vm', 'show', '--ids', resource_ids(self.request)['virtualMachine'])['osProfile']['linuxConfiguration']['ssh']['publicKeys'][0]['keyData']
+            previous = self.az('vm', 'show', '--ids', resource_ids(self.request)['virtualMachine'])
+            verify_identity(previous, record)
+            public_key = previous['osProfile']['linuxConfiguration']['ssh']['publicKeys'][0]['keyData']
         else:
             command(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)])
             public_key = key.with_suffix('.pub').read_text().strip()
             key.unlink()
         parameters = {'location': target['region'], 'resourcePrefix': prefix(self.request), 'ownershipTags': tags(self.request, record),
-                      'vmSize': target['vmSize'], 'imageVersion': target['imageVersion'], 'sshPublicKey': public_key}
+                      'vmSize': target['vmSize'], 'imageVersion': target['imageVersion'], 'sshPublicKey': public_key,
+                      'credentialIdentity': bool(record.get('credential', {}).get('principalId'))}
         path = self.directory / 'parameters.json'
         preview.private_write(path, json.dumps({'parameters': {k: {'value': v} for k, v in parameters.items()}}))
         self.az('deployment', 'group', 'create', '--name', prefix(self.request), '--resource-group', target['resourceGroup'],
                 '--template-file', str(preview.ROOT / 'deploy/preview/azure/main.bicep'), '--parameters', '@' + str(path), timeout=1800)
         instance = self.az('vm', 'show', '--ids', resource_ids(self.request)['virtualMachine'])
-        verify_vm(self.request, instance)
+        verify_vm(self.request, instance, record)
         vm_id, disk_id = resource_ids(self.request)['virtualMachine'], resource_ids(self.request)['osDisk']
         preview.require(all((instance.get('tags') or {}).get(key) == tags(self.request, record)[key]
                             for key in (OWNER, ENVIRONMENT, REPOSITORY)), 'Provisioned VM ownership differs from its record.')
@@ -409,7 +442,7 @@ class Azure:
             # Staged application bytes are private, temporary, and never become Actions artifacts.
             self.storage('blob', 'delete', '--name', name, '--delete-snapshots', 'include')
 
-    def run_guest(self, action, *, url=None, checksum=None, expect_existing=False, connector=None, extension_configuration=None):
+    def run_guest(self, action, *, url=None, checksum=None, expect_existing=False, connector=None, extension_configuration=None, script=None):
         record = self.read()
         protected = [{'name': 'BUNDLE_URL', 'value': url}] if url else []
         if connector:
@@ -417,7 +450,10 @@ class Azure:
         if extension_configuration:
             protected.append({'name': 'EXTENSION_CONFIGURATION',
                               'value': base64.b64encode(json.dumps(extension_configuration).encode()).decode()})
-        properties = {'source': {'script': guest_script(action, self.request, checksum, expect_existing)}, 'timeoutInSeconds': 1800, 'asyncExecution': False,
+        if record.get('credential', {}).get('principalId') and script is None:
+            verify_vm(self.request, self.az('vm', 'show', '--ids', resource_ids(self.request)['virtualMachine']), record)
+            protected.append({'name': 'CREDENTIAL_CONTEXT', 'value': json.dumps(credentials.context(self.request, record))})
+        properties = {'source': {'script': script if script is not None else guest_script(action, self.request, checksum, expect_existing)}, 'timeoutInSeconds': 1800, 'asyncExecution': False,
                       'parameters': [], 'protectedParameters': protected}
         if 'access' in record:
             properties['source']['script'] = properties['source']['script'].replace(' --request ', ' --access-owner ' + record['ownerId'] + ' --request ')
@@ -441,7 +477,7 @@ class Azure:
             marker = [line.removeprefix('AGENTSTRATION_RESULT=') for line in lines if line.startswith('AGENTSTRATION_RESULT=')]
             preview.require(len(marker) == 1, 'Guest returned no bounded lifecycle result.')
             value = json.loads(marker[0])
-            if action == 'status':
+            if action == 'status' and script is None:
                 health = [line.removeprefix('AGENTSTRATION_HEALTH=') for line in lines if line.startswith('AGENTSTRATION_HEALTH=')]
                 preview.require(len(health) == 1, 'Guest returned no bounded container health snapshot.')
                 value['health'] = json.loads(health[0])
@@ -452,6 +488,7 @@ class Azure:
             self.az('rest', '--method', 'delete', '--url', endpoint)
 
     def reset(self, record):
+        credentials.revoke(self, self.request, record)
         for kind in ('virtualMachine', 'networkInterface', 'publicIp', 'virtualNetwork', 'networkSecurityGroup', 'dataDisk', 'osDisk'):
             # Re-inspect every time: never delete a resource whose ownership changed.
             resources = self.resources(record)
@@ -464,11 +501,12 @@ class Azure:
         while self.resources(record):
             preview.require(time.monotonic() < deadline, 'Reset deletions submitted but Azure inventory has not converged; run status, then retry explicit reset if needed.')
             time.sleep(5)
+        credentials.remove(self, self.request, record)
 
     def closed_ingress(self):
         ids = resource_ids(self.request)
         vm = self.az('vm', 'show', '--ids', ids['virtualMachine'])
-        verify_vm(self.request, vm)
+        verify_vm(self.request, vm, self.read())
         preview.require([item['id'].lower() for item in vm['networkProfile']['networkInterfaces']] == [ids['networkInterface'].lower()],
                         'The preview VM has an unexpected network interface.')
         nic = self.az('network', 'nic', 'show', '--ids', ids['networkInterface'])
@@ -489,8 +527,8 @@ def bundle_images(request, directory):
     path = Path(directory) / 'bundle'
     path.mkdir(mode=0o700)
     preview.private_write(path / 'request.json', json.dumps(request) + '\n')
-    for name in contract.images(request):
-        if name == 'postgres':
+    for name, image in contract.images(request).items():
+        if 'sourceSha' not in image:
             continue
         auth = os.environ.get('DOCKER_CONFIG')
         credentials = ['--src-authfile', str(Path(auth) / 'config.json')] if auth else []
@@ -514,6 +552,10 @@ def bundle_images(request, directory):
         for file in sorted((preview.ROOT / 'scripts/preview').glob('*.py')):
             if not file.name.startswith('test_'):
                 archive.add(file, arcname='tooling/scripts/preview/' + file.name)
+        for file in sorted((preview.ROOT / 'scripts/preview/extension_deployments').glob('*.py')):
+            archive.add(file, arcname='tooling/scripts/preview/extension_deployments/' + file.name)
+        for file in sorted((preview.ROOT / 'deploy/preview/extensions').glob('*.json')):
+            archive.add(file, arcname='tooling/deploy/preview/extensions/' + file.name)
     with bundle.open('rb') as stream:
         checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
     return bundle, checksum
@@ -572,6 +614,14 @@ unset BUNDLE_URL
 
 def execute(action, request, client_factory=Azure, now=None, route_factory=access.Routes, extension_configuration=None,
             reset_before_deploy=False, deletion_reason='manual', automation_context=None, guard=None):
+    with preview_mail.isolated_settings(os.environ) as mail_settings:
+        value = _execute(action, request, client_factory, now, route_factory, extension_configuration,
+                         reset_before_deploy, deletion_reason, automation_context, guard)
+        return preview_mail.finish(value, request, action, mail_settings)
+
+
+def _execute(action, request, client_factory, now, route_factory, extension_configuration,
+             reset_before_deploy, deletion_reason, automation_context, guard):
     raw_configuration = os.environ.pop("PREVIEW_EXTENSION_CONFIGURATION", "") or "{}"
     contract.operation(action, request)
     preview.require(type(reset_before_deploy) is bool and (not reset_before_deploy or action == 'deploy'),
@@ -589,6 +639,8 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
         client = client_factory(request, temporary)
         with client.capacity() if action == 'deploy' else nullcontext():
             record = client.read()
+            if action == 'deploy' and guard is None:
+                profiles.recheck(request)
             preview.require(record is not None or guard is None or guard(None), 'Preview request no longer authorizes creation.')
             existing_record = record is not None
             resources = client.resources(record)
@@ -601,10 +653,15 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                 client.write(record, initial=True)
             with client.lock():
                 record = client.read()
+                if action == 'deploy' and guard is None:
+                    profiles.recheck(request)
                 validate_record(request, record, 'redeploy' if reset_before_deploy else action)
                 preview.require(guard is None or guard(record), 'Preview changed after reconciliation; no mutation was authorized.')
                 resources = client.resources(record)
                 if action == 'deploy':
+                    if not reset_before_deploy and not record['destroyed']:
+                        import extension_deployments
+                        extension_deployments.require_preserving_change(record['request'], request)
                     if reset_before_deploy and existing_record and not record['destroyed']:
                         # Keep one provider lease across reset and recreation. Never deploy after a partial reset.
                         routes = route_factory(request, record, client.write, os.environ)
@@ -623,21 +680,33 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                         record.pop('access', None)
                         record.pop('deletion', None)
                         record.pop('automation', None)
+                        record.pop('credential', None)
                     if automation_context is not None:
                         record['automation'] = automation_context
                     record['request'] = request
                     record['expiresAt'] = (datetime.fromisoformat(record['createdAt']) + timedelta(hours=request['ttlHours'])).isoformat()
                     client.write(record)
+                    credentials.configure(client, request, record, os.environ)
                     routes = route_factory(request, record, client.write, os.environ)
                     try:
+                        guest = {}
                         connector = routes.prepare() if routes else None
                         client.provision(record)
+                        credentials.prepare(client, request, record)
+                        if routes:
+                            client.closed_ingress()
+                            routes.stage()
                         guest = client.transfer(expect_existing=record['initialized'], **({'connector': connector} if connector else {}),
                                                 **({'extension_configuration': settings} if settings else {}))
                         preview.require(guest['state'] == 'running', 'Azure guest did not confirm healthy exact-digest containers.')
                         if request.get('extensions'):
                             preview.require(guest.get('extensionsVerified') == list(request['extensions']),
                                             'Azure guest did not confirm every selected AEP enrollment.')
+                        if request.get('deploymentProfiles'):
+                            preview.require(guest.get('deploymentProfiles') == [item['guid'] for item in request['deploymentProfiles']]
+                                and guest.get('bootstrapOutcome') == 'ready', 'Azure guest did not confirm the selected Bootstrap initialization.')
+                        if 'credential' in record:
+                            preview.require(guest.get('credentialPublished') is True, 'The guest did not confirm Key Vault password delivery.')
                         record['initialized'] = True
                         client.write(record)
                         url = None
@@ -651,6 +720,18 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                         value['metrics']['provisionAndDeploySeconds'] = round(time.monotonic() - started, 1)
                         return value
                     except Exception:
+                        if routes and administration_available(request, guest):
+                            try:
+                                client.closed_ingress()
+                                url = routes.publish(administration=True)
+                                state = guest.get('state', 'unhealthy')
+                                value = azure_result(request, 'drifted' if state == 'running' else state,
+                                                     client.resources(record), record, guest)
+                                value['url'] = url
+                                return value
+                            except Exception:
+                                routes.withdraw()
+                                raise
                         if routes:
                             routes.withdraw()
                         raise
@@ -676,16 +757,37 @@ def execute(action, request, client_factory=Azure, now=None, route_factory=acces
                 guest = {}
                 if power == 'PowerState/running':
                     guest = client.run_guest(action)
+                    if action == 'status' and 'credential' in record:
+                        slot, assignment = credentials.audit(client, request, record)
+                        guest['credentialPublished'] = bool(guest.get('credentialPublished') is True and slot and assignment
+                            and slot.get('properties', {}).get('attributes', {}).get('enabled') is True)
                 if action == 'destroy':
                     client.az('vm', 'deallocate', '--ids', vm, timeout=900)
                     if routes:
                         routes.destroy()
                     return azure_result(request, 'stopped', resources, record, guest)
                 value = azure_result(request, guest.get('state', 'stopped' if power == 'PowerState/deallocated' else 'provisioning'), resources, record, guest)
-                if routes and record['access']['verified'] and value['state'] == 'running' and guest.get('accessReady'):
+                if value['state'] == 'running' and request.get('deploymentProfiles') and (
+                    value['deploymentProfiles'] != [item['guid'] for item in request['deploymentProfiles']]
+                    or value['bootstrapOutcome'] != 'ready'):
+                    value['state'] = 'drifted'
+                if value['state'] == 'running' and 'credential' in record and guest.get('credentialPublished') is not True:
+                    value['state'] = 'drifted'
+                if routes and record['access']['verified'] and guest.get('accessReady') and (
+                        value['state'] == 'running' or administration_available(request, guest)):
                     client.closed_ingress()
-                    value['url'] = routes.verify()
+                    try:
+                        value['url'] = routes.verify(administration=value['state'] != 'running')
+                    except Exception:
+                        routes.withdraw()
+                        raise
                 return value
+
+
+def administration_available(request, guest):
+    observed = guest.get('observedImages', {}).get('server')
+    return (guest.get('administrationReady') is True and guest.get('accessReady') is True
+            and isinstance(observed, str) and observed.endswith('@' + request['deliveries']['server']['digest']))
 
 
 def azure_result(request, state, resources, record=None, guest=None):
@@ -696,7 +798,15 @@ def azure_result(request, state, resources, record=None, guest=None):
                  providerResourceIds={'subscription': request['target']['subscriptionId'], 'resourceGroup': request['target']['resourceGroup'],
                                       'resources': [r['id'] for r in resources]},
                  metrics={k: guest[k] for k in ('guestOperationSeconds', 'memoryAvailableKiB') if k in guest})
+    value['deploymentProfiles'] = guest.get('deploymentProfiles', [])
+    value['bootstrapOutcome'] = guest.get('bootstrapOutcome', 'not-confirmed')
+    value['administrationReady'] = guest.get('administrationReady') is True
+    value['applicationReady'] = guest.get('applicationReady') is True
     value['deletion'] = (record or {}).get('deletion')
+    if record and 'credential' in record:
+        value['bootstrapCredentialPublished'] = guest.get('credentialPublished') is True
+    if record and 'credential' in record and guest.get('credentialPublished') is True and state not in ('destroyed', 'absent', 'cleanup-pending'):
+        value['bootstrapCredential'] = credentials.public(request, record)
     if record and 'access' in record:
         value['providerResourceIds']['cloudflare'] = {key: record['access'][key] for key in ('accountId', 'zoneId', 'tunnelId', 'dnsId')}
     # Only the caller that completed fresh protection checks may set a public URL.

@@ -4,6 +4,7 @@ using Agentstration.Web.Components.State;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Web.Components.Tests;
 
@@ -53,6 +54,23 @@ public sealed class MainLayoutPlatformStatusTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Could not load notifications. Reopen this menu to try again.")]
+    [DataRow("fr-FR", "Impossible de charger les notifications. Rouvrez ce menu pour réessayer.")]
+    public void NotificationLoadingFailureUsesShellLocalization(string locale, string expectedMessage)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        context.Services.AddSingleton<IConsoleNotificationSource, UnavailableNotificationSource>();
+        var rendered = RenderAgentsRoute(context);
+
+        rendered.Find("[data-testid='console-notifications-trigger']").Click();
+
+        rendered.WaitForAssertion(() => Assert.AreEqual(expectedMessage,
+            rendered.Find("[data-testid='console-notifications-panel'] [role='alert']").TextContent));
+    }
+
+    [TestMethod]
     public void NoActiveDeploymentsRendersAsHealthy()
     {
         using var culture = new CultureScope("fr-FR");
@@ -86,6 +104,39 @@ public sealed class MainLayoutPlatformStatusTests
         StringAssert.Contains(rendered.Find("main").TextContent, "Progress body");
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task APreviousStatusRefreshCannotOverwriteTheCurrentContext(bool previousFails)
+    {
+        var provider = new SequencedStatusProvider();
+        var state = new PlatformStatusState(provider, NullLogger<PlatformStatusState>.Instance);
+        var first = state.RefreshAsync(CancellationToken.None);
+        provider.Loads[0].SetResult(new(UiStatus.Warning, PlatformStatusKind.AttentionRequired));
+        await first;
+        var previous = state.RefreshAsync(CancellationToken.None);
+        Assert.AreEqual(PlatformStatusKind.Connecting, state.Kind);
+        var current = state.RefreshAsync(CancellationToken.None);
+        provider.Loads[2].SetResult(new(UiStatus.Success, PlatformStatusKind.Operational));
+        await current;
+        if (previousFails) provider.Loads[1].SetException(new HttpRequestException("Previous context failed"));
+        else provider.Loads[1].SetResult(new(UiStatus.Warning, PlatformStatusKind.AttentionRequired));
+        await previous;
+        Assert.AreEqual(PlatformStatusKind.Operational, state.Kind);
+        Assert.AreEqual(UiStatus.Success, state.Status);
+    }
+
+    private sealed class SequencedStatusProvider : IPlatformStatusProvider
+    {
+        public List<TaskCompletionSource<PlatformStatusResult>> Loads { get; } = [];
+        public Task<PlatformStatusResult> GetStatusAsync(CancellationToken cancellationToken)
+        {
+            var completion = new TaskCompletionSource<PlatformStatusResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Loads.Add(completion);
+            return completion.Task.WaitAsync(cancellationToken);
+        }
+    }
+
     private static BunitContext CreateContext(out ControlledPlatformStatusProvider provider)
     {
         var context = new BunitContext();
@@ -101,6 +152,21 @@ public sealed class MainLayoutPlatformStatusTests
         context.Render<MainLayout>(parameters => parameters.Add(
             component => component.Body,
             (RenderFragment)(builder => builder.AddMarkupContent(0, "<p>Agents route</p>"))));
+
+    private sealed class NotificationTestContext : IConsoleContextProvider
+    {
+        public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(
+            new ConsoleContextSnapshot(Guid.NewGuid(), "Test user", Guid.NewGuid(), "dev", "Development",
+                Guid.NewGuid(), "default", "Default workspace", new HashSet<string> { "runs/read" }, []));
+    }
+
+    private sealed class UnavailableNotificationSource : IConsoleNotificationSource
+    {
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, CancellationToken cancellationToken) =>
+            Task.FromException<ConsoleNotificationInbox>(new HttpRequestException("Work API unavailable."));
+
+        public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     private sealed class ControlledPlatformStatusProvider : IPlatformStatusProvider
     {

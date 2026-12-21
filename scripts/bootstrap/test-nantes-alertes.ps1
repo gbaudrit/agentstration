@@ -105,9 +105,9 @@ try {
         Agentstration__RuntimeWorker__CredentialStateFile = (Join-Path $root 'worker.json'); Agentstration__RuntimeWorker__PairingCodeFile = $codeFile
     } worker
     function Apply-Catalog {
-        $preview = Api POST '/api/bootstrap/profiles/preview' @{ profiles = @('nantes-alertes') }
+        $preview = Api POST '/api/bootstrap/profiles/preview' @{ profiles = @('nantes-postgresql', 'nantes-alertes') }
         if (-not $preview.canApply) { throw ('Catalog preview invalid: ' + (($preview.resources | Where-Object disposition -EQ 'invalid' | ForEach-Object { $_.kind + '/' + $_.name + ': ' + $_.message }) -join '; ')) }
-        $application = Api POST '/api/bootstrap/applications' @{ profiles = @('nantes-alertes'); expectedDigest = $preview.digest; requestId = [Guid]::NewGuid().ToString('D') }
+        $application = Api POST '/api/bootstrap/applications' @{ profiles = @('nantes-postgresql', 'nantes-alertes'); expectedDigest = $preview.digest; requestId = [Guid]::NewGuid().ToString('D') }
         $applicationId = $application.metadata.name
         Until {
             $script:catalogApplication = Api GET "/api/bootstrap/applications/$applicationId"

@@ -183,6 +183,7 @@ jobs:
           AZURE_PREVIEW_SUBSCRIPTION_ID: ${{ vars.AZURE_PREVIEW_SUBSCRIPTION_ID }}
           AZURE_PREVIEW_RESOURCE_GROUP: ${{ vars.AZURE_PREVIEW_RESOURCE_GROUP }}
           AZURE_PREVIEW_STORAGE_ACCOUNT: ${{ vars.AZURE_PREVIEW_STORAGE_ACCOUNT }}
+          AZURE_PREVIEW_KEY_VAULT: ${{ vars.AZURE_PREVIEW_KEY_VAULT }}
           AZURE_PREVIEW_STORAGE_CONTAINER: ${{ vars.AZURE_PREVIEW_STORAGE_CONTAINER || 'previews' }}
         run: python3 scripts/preview/manual.py
       - uses: actions/upload-artifact@v7
@@ -221,6 +222,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
       id-token: write
     uses: ./.github/workflows/preview-environment.yml
     # Required for the called job to resolve its protected environment secrets.
@@ -244,7 +246,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Read the current attempt's public lifecycle result
-        if: needs.execute.result == 'success'
+        id: public-result
+        if: needs.execute.result == 'success' || needs.execute.result == 'failure'
+        continue-on-error: true
         uses: actions/download-artifact@v8
         with:
           name: preview-result-${{ fromJSON(needs.boundary.outputs.selection || inputs.selection).environment_id }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -260,5 +264,5 @@ jobs:
           SELECTION_FAILURE: ${{ needs.select.outputs.failure }}
           EXECUTION_RESULT: ${{ needs.recorded.outputs.result != '' && 'success' || needs.execute.result }}
           RESULT_JSON: ${{ needs.recorded.outputs.result }}
-          RESULT_FILE: ${{ needs.execute.result == 'success' && format('{0}/preview-feedback/preview-result.json', runner.temp) || '' }}
+          RESULT_FILE: ${{ steps.public-result.outcome == 'success' && format('{0}/preview-feedback/preview-result.json', runner.temp) || '' }}
         run: python3 scripts/preview/issue_commands.py report

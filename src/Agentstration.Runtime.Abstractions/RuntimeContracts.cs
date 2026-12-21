@@ -26,14 +26,20 @@ public sealed record AgentExecutionRequest(
     string? SessionId = null,
     ModelExecutionOptions? Options = null,
     AgentExecutionOptions? Execution = null,
-    ToolExecutionScope? ToolExecution = null);
+    ToolExecutionScope? ToolExecution = null)
+{
+    public AgentDeferredToolSession? DeferredTool { get; init; }
+}
 public sealed record AgentExecutionResult(
     string Output,
     string? SessionId = null,
     string? ProviderType = null,
     string? ModelName = null,
     ModelExecutionOptions? EffectiveOptions = null,
-    AgentExecutionUsage? Usage = null);
+    AgentExecutionUsage? Usage = null)
+{
+    public AgentDeferredToolSuspension? Suspension { get; init; }
+}
 
 public sealed record AgentExecutionUsage(int? InputTokens = null, int? OutputTokens = null, int? TotalTokens = null);
 public sealed record AgentExecutionError(string Code, string Message, bool Retryable = false);
@@ -288,6 +294,7 @@ public interface IAgentTool
     JsonElement InputSchema { get; }
     JsonElement? OutputSchema { get; }
     bool RequiresApproval { get; }
+    RuntimeToolExecutionPolicy? Execution => null;
     ResourceScopeRef? ScopeRef => null;
     Guid? Uid => null;
     long? Generation => null;
@@ -333,10 +340,15 @@ public sealed record ToolExecutionContext
     // Trusted owner-side dependency authorization, never accepted from MCP arguments.
     [System.Text.Json.Serialization.JsonIgnore]
     public ResourceScopeRef? AuthorizationScopeRef { get; init; }
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public bool UsesAuthorityAttemptBudget { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool TransientPayloads { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
     public bool HasSensitiveArguments { get; init; }
+    public bool RedactFailureDetails { get; init; }
     public ToolExecutionOwnerKind OwnerKind { get; init; }
     public required string ToolCallId { get; init; }
     public required string InvocationId { get; init; }
@@ -364,12 +376,15 @@ public sealed record ToolExecutionContext
     public Guid? PrincipalId { get; init; }
     public string? RunId { get; init; }
     public string? FlowStepId { get; init; }
+    public string? FlowStepName { get; init; }
     public string? AgentId { get; init; }
+    public string? AgentName { get; init; }
     public long? AgentVersion { get; init; }
     public long? AgentGeneration { get; init; }
     public string? AgentRevisionId { get; init; }
     public string? CorrelationId { get; init; }
     public bool? PersistArguments { get; init; }
+    public bool? PersistResponse { get; init; }
     public JsonElement? Arguments { get; init; }
 }
 
@@ -379,6 +394,8 @@ public sealed record ToolExecutionCaptureOptions
 
     public bool PersistArguments { get; init; }
     public int MaximumArgumentsLength { get; init; } = DefaultMaximumArgumentsLength;
+    public bool PersistResponses { get; init; }
+    public int MaximumResponseLength { get; init; } = 65_536;
 
     public string? CaptureArguments(JsonElement? arguments, bool? persistArgumentsOverride = null)
     {
@@ -394,6 +411,20 @@ public sealed record ToolExecutionCaptureOptions
     {
         if (MaximumArgumentsLength is < 64 or > 1_048_576)
             throw new InvalidOperationException("ToolExecution MaximumArgumentsLength must be between 64 and 1048576 characters.");
+        if (MaximumResponseLength is < 64 or > 1_048_576)
+            throw new InvalidOperationException("ToolExecution MaximumResponseLength must be between 64 and 1048576 characters.");
+    }
+}
+
+public sealed record ToolResponseCapture(string Content, int OriginalLength)
+{
+    public bool IsTruncated => Content.Length < OriginalLength;
+
+    public static ToolResponseCapture Bounded(string content, int maximumLength)
+    {
+        var length = Math.Min(content.Length, maximumLength);
+        if (length > 0 && char.IsHighSurrogate(content[length - 1])) length--;
+        return new(content[..length], content.Length);
     }
 }
 
@@ -439,7 +470,11 @@ public sealed record ToolExecutionGovernanceEvaluated(
 public sealed record ToolExecutionCompleted(
     ToolExecutionContext Context,
     DateTimeOffset Timestamp,
-    TimeSpan Duration) : ToolExecutionLifecycleEvent(Context, Timestamp);
+    TimeSpan Duration) : ToolExecutionLifecycleEvent(Context, Timestamp)
+{
+    public int? EstimatedResultTokens { get; init; }
+    public ToolResponseCapture? Response { get; init; }
+}
 
 public sealed record ToolExecutionFailed(
     ToolExecutionContext Context,
@@ -544,6 +579,14 @@ public sealed class EmptyToolExecutionHookResolver : IToolExecutionHookResolver
         ToolExecutionContext context,
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult<IReadOnlyList<IToolExecutionHook>>([]);
+}
+
+/// <summary>Marks bounded invocation failures that a caller can use to correct a Tool request.</summary>
+public interface IPublicToolDiagnostic
+{
+    string Code { get; }
+    string Message { get; }
+    bool IsPublicDiagnostic { get; }
 }
 
 public sealed class ToolExecutionDeniedException(string hookId, string code, string message) : Exception(message)

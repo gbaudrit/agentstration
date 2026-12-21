@@ -36,6 +36,7 @@ public sealed record AwpExecutionAgentMaterial(
     string ModelProfileNamespace,
     IReadOnlyList<AwpExecutionToolMaterial> Tools)
 {
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
     public JsonElement? InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public JsonElement? OutputContract { get; init; }
@@ -63,7 +64,16 @@ public sealed record AwpDirectAgentExecutionMaterial(
     string? Context,
     AwpExecutionOptions Execution,
     AwpExecutionAgentMaterial Agent)
-    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId);
+    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId)
+{
+    public DateTimeOffset? RunDeadline { get; init; }
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
+    public AwpDeferredToolResume? DeferredResume { get; init; }
+}
+
+public sealed record AwpDeferredToolResult(string CallId, JsonElement Result);
+
+public sealed record AwpDeferredToolResume(string CheckpointId, IReadOnlyList<AwpDeferredToolResult> Results);
 
 public sealed record AwpRootFlowExecutionMaterial(
     string MaterialId,
@@ -87,7 +97,12 @@ public sealed record AwpRootFlowExecutionMaterial(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? RuntimeConfiguration { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? CompletedGraphSteps { get; init; }
     public string? FlowScopeRef { get; init; }
+    public AwpDeferredToolResume? DeferredResume { get; init; }
+    public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
     public JsonElement? ContractContext { get; init; }
     public JsonElement? ProcessOrigin { get; init; }
 }
@@ -134,7 +149,13 @@ public sealed record AwpStoreCheckpointRequest(
     string CheckpointId,
     string SchemaVersion,
     string CompatibilityKey,
-    JsonElement Payload);
+    JsonElement Payload)
+{
+    public IReadOnlyList<AwpDeferredToolCall> DeferredTools { get; init; } = [];
+}
+
+public sealed record AwpDeferredToolCall(string ToolId, string CallId, AwpTurnId TurnId, AwpTurnAttemptId TurnAttemptId,
+    JsonElement Arguments);
 
 public sealed record AwpCheckpointResponse(
     DateTimeOffset ServerTime,
@@ -260,7 +281,12 @@ public sealed record AwpInvokeToolRequest(
     string ToolId,
     JsonElement? Arguments);
 
-public sealed record AwpInvokeToolResponse(DateTimeOffset ServerTime, JsonElement? Result);
+public sealed record AwpInvokeToolResponse(DateTimeOffset ServerTime, JsonElement? Result)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AwpToolDiagnostic? Diagnostic { get; init; }
+}
+public sealed record AwpToolDiagnostic(string Code, string Message);
 
 public sealed record AwpInvokeFlowToolRequest(
     AwpAssignmentCommandContext Context,

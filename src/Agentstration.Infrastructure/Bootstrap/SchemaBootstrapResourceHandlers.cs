@@ -27,7 +27,7 @@ public sealed class TransformationSchemaExposureBootstrapResourceHandler(
     public async Task<BootstrapResourcePlanResult> PlanAsync(BootstrapResourceDocument document, BootstrapResourceOperationContext operation, BootstrapPlanningContext planning, CancellationToken ct)
     {
         var request = Parse(document, operation);
-        var mapping = await functions.ValidateExposureAsync(request, ct, new PlannedBindings(bindings, planning, operation));
+        var mapping = await functions.ValidateExposureAsync(request, ct, new BootstrapPlannedSchemaBindings(bindings, planning, operation));
         var existing = await functions.GetAsync(request.ScopeRef, request.Namespace, request.Name, ct);
         if (existing?.Value.Definition.Versions.SingleOrDefault(v => v.Version == request.Version) is { } version)
             return new(version.TransformationSnapshot is { } accepted
@@ -45,27 +45,28 @@ public sealed class TransformationSchemaExposureBootstrapResourceHandler(
 
     private sealed record Exposure(string DisplayName, string Version, SchemaVersionReference Schema);
 
-    private sealed class PlannedBindings(ISchemaBindingResolver current, BootstrapPlanningContext planning,
+}
+
+internal sealed class BootstrapPlannedSchemaBindings(ISchemaBindingResolver current, BootstrapPlanningContext planning,
         BootstrapResourceOperationContext operation) : ISchemaBindingResolver
+{
+    public async ValueTask<SchemaBindingSnapshot> ResolveAsync(string path, SchemaBinding binding, SchemaBindingResolutionContext context, CancellationToken ct)
     {
-        public async ValueTask<SchemaBindingSnapshot> ResolveAsync(string path, SchemaBinding binding, SchemaBindingResolutionContext context, CancellationToken ct)
+        try { return await current.ResolveAsync(path, binding, context, ct); }
+        catch (SchemaBindingResolutionException error) when (error.Code is "schema_reference_not_found" or "schema_version_not_found") { }
+        var reference = binding.Reference!;
+        if ((reference.ScopeRef ?? context.ConsumerScopeRef) == DataSourceProfileBootstrapResourceHandler.TargetScope(operation)
+            && planning.TryGetDocument(SchemaResourceKinds.Schema, reference.Name,
+                WorkspaceBootstrapResource.PlanningParent(reference.Namespace ?? context.OwnerNamespace), out var document)
+            && SchemaBootstrapResourceHandler.Publication(document) == reference.Version)
         {
-            try { return await current.ResolveAsync(path, binding, context, ct); }
-            catch (SchemaBindingResolutionException error) when (error.Code is "schema_reference_not_found" or "schema_version_not_found") { }
-            var reference = binding.Reference!;
-            if ((reference.ScopeRef ?? context.ConsumerScopeRef) == DataSourceProfileBootstrapResourceHandler.TargetScope(operation)
-                && planning.TryGetDocument(SchemaResourceKinds.Schema, reference.Name,
-                    WorkspaceBootstrapResource.PlanningParent(reference.Namespace ?? context.OwnerNamespace), out var document)
-                && SchemaBootstrapResourceHandler.Publication(document) == reference.Version)
-            {
-                var value = SchemaBootstrapResourceHandler.Parse(document, operation);
-                if (value.Definition.Format != context.RequiredFormat) throw new SchemaBindingResolutionException("schema_format_incompatible", "The planned Schema format is incompatible.");
-                if (!string.IsNullOrEmpty(reference.SchemaPath)) throw new SchemaBindingResolutionException("schema_selection_format_unsupported", "Bootstrap mapping contracts select whole schemas.");
-                return new(path, value.Definition.Format, value.Definition.Dialect, value.Definition.Content,
-                    JsonSchemaSelection.DefinitionHash(value.Definition.Format, value.Definition.Dialect, value.Definition.Content, published: true),
-                    reference with { ScopeRef = value.ScopeRef, Namespace = value.Namespace });
-            }
-            return await current.ResolveAsync(path, binding, context, ct);
+            var value = SchemaBootstrapResourceHandler.Parse(document, operation);
+            if (value.Definition.Format != context.RequiredFormat) throw new SchemaBindingResolutionException("schema_format_incompatible", "The planned Schema format is incompatible.");
+            if (!string.IsNullOrEmpty(reference.SchemaPath)) throw new SchemaBindingResolutionException("schema_selection_format_unsupported", "Bootstrap mapping contracts select whole schemas.");
+            return new(path, value.Definition.Format, value.Definition.Dialect, value.Definition.Content,
+                JsonSchemaSelection.DefinitionHash(value.Definition.Format, value.Definition.Dialect, value.Definition.Content, published: true),
+                reference with { ScopeRef = value.ScopeRef, Namespace = value.Namespace });
         }
+        return await current.ResolveAsync(path, binding, context, ct);
     }
 }

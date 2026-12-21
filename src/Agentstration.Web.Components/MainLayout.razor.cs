@@ -33,7 +33,7 @@ public partial class MainLayout
         new("Group.Operate", "operate", [new("Nav.Conversations", "/conversations", "message-circle", "work", ["runs/read"]), new("Nav.Tasks", "/tasks", "tasks", "work")]),
         new("Group.Observe", "observe", [new("Nav.AgentInstances", "/agent-instances", "server", "runtime"), new("Nav.AgentRuns", "/agent-runs", "play-circle", "execution"), new("Nav.FlowRuns", "/flow-runs", "flow-run", "flow"), new("Nav.RunEvents", "/run-events", "activity")]),
         new("Group.Workplace", "workplace", [new("Nav.WorkplaceSetup", "/workspaces", "layout-grid", "work")]),
-        new("Group.Resources", "resources", [new("Nav.Packs", "/packs", "package"), new("Nav.DataSources", "/data-sources", "database", "tool", ["resources/read"]), new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "tool", ["resources/read"]), new("Nav.Artifacts", "/artifacts", "file", "flow"), new("Nav.Sources", "/settings/sources", "books"), new("Nav.SourceRegistries", "/settings/source-registries", "database-search")]),
+        new("Group.Resources", "resources", [new("Nav.Packs", "/packs", "package"), new("Nav.DataSources", "/data-sources", "database", "tool", ["resources/read"]), new("Nav.DataSpaces", "/data-spaces", "database-share", "storage", ["resources/read"]), new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "tool", ["resources/read"]), new("Nav.Artifacts", "/artifacts", "file", "flow"), new("Nav.Sources", "/settings/sources", "books"), new("Nav.SourceRegistries", "/settings/source-registries", "database-search")]),
         new("Group.Integrations", "integrations", [new("Nav.Tools", "/tools", "wrench", "tool"), new("Nav.Extensions", "/extensions", "puzzle"), new("Nav.ConnectedServices", "/connected-services", "plug-connected", "source", ["resources/read"]), new("Nav.Storages", "/storages", "database", "storage", ["resources/read"]), new("Nav.StorageTypes", "/storage-types", "database", "storage-type", ["resources/read"]), new("Nav.ModelProviders", "/modelproviders", "cpu", "model"), new("Nav.SourceProviders", "/sourceproviders", "plug-connected", "source")]),
         new("Group.Configuration", "configuration", [new("Nav.RuntimeProfiles", "/runtimeprofiles", "cube", "runtime"), new("Nav.Secrets", "/secrets", "key"), new("Nav.ResourceScopes", "/settings/resource-scopes", "binary-tree", RequiredPermissions: ["resources/read"])]),
         new("Group.System", "system", [new("Nav.RuntimeWorkers", "/settings/runtime-workers", "server"), new("Nav.Organization", "/settings/organization", "building"), new("Nav.Bootstrap", "/settings/bootstrap", "cloud-upload"), new("Nav.Cleanup", "/cleanup", "trash", RequiredPermissions: ["resources/delete", "runs/delete"]), new("Nav.Settings", "/settings", "settings")])
@@ -70,6 +70,8 @@ public partial class MainLayout
         new("Command.CreateSchema", "/schemas/new", "plus", "Command", "new nouveau schema schéma", ["resources/write"]),
         new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "Group.Resources", "knowledge source retrieval ingestion connaissances", ["resources/read"]),
         new("Nav.DataSources", "/data-sources", "database", "Group.Resources", "data sources acquisition origins sources données", ["resources/read"]),
+        new("Nav.DataSpaces", "/data-spaces", "database-share", "Group.Resources", "dataspace data space espace de données", ["resources/read"]),
+        new("Command.CreateDataSpace", "/data-spaces/new", "plus", "Command", "new nouveau dataspace espace de données", ["resources/write"]),
         new("Nav.Artifacts", "/artifacts", "file", "Group.Resources", "staged durable artifacts retention purge artefacts stockage", ["resources/read"]),
         new("Command.CreateModelProvider", "/modelproviders/new", "plus", "Command", "new nouveau provider fournisseur"),
         new("Nav.SourceProviders", "/sourceproviders", "plug-connected", "Group.Integrations", "source providers fournisseurs Git AEP"),
@@ -118,6 +120,8 @@ public partial class MainLayout
     private bool themeReady;
     private bool contextSelectorOpen;
     private bool switchingContext;
+    private (string Source, string Target, string Fallback, ConsoleResourceLocation? Resource, bool ResourceUnavailable)? pendingContextSwitch;
+    private string? unavailableContextReturn;
     private string contextQuery = string.Empty;
     private int selectedCommandIndex;
     private IReadOnlyList<CommandItem> resourceCommands = [];
@@ -202,10 +206,11 @@ public partial class MainLayout
         Navigation.Changed += StateHasChanged;
         Preferences.Changed += StateHasChanged;
         Notifications.Changed += StateHasChanged;
+        Notifications.RefreshRequested += OnNotificationRefreshRequested;
         PlatformStatus.Changed += OnPlatformStatusChanged;
         ContextState.Changed += OnContextChanged;
+        ResourceNavigationState.Changed += OnResourceNavigationChanged;
         NavigationManager.LocationChanged += OnLocationChanged;
-        if (StatusContent is null) platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
         await Task.WhenAll(
             ContextState.LoadAsync(ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri), lifetimeCancellation.Token),
             Preferences.LoadAsync(lifetimeCancellation.Token));
@@ -238,6 +243,9 @@ public partial class MainLayout
             focusCommandInput = false;
             await commandRegistration.InvokeVoidAsync("focus", commandInput);
         }
+
+        if (NotificationScope != loadedNotificationScope)
+            await RefreshNotificationsAsync();
     }
 
     [JSInvokable]
@@ -351,15 +359,51 @@ public partial class MainLayout
 
     private async Task SelectContextAsync(ConsoleContextOption option)
     {
-        if (contextModule is null || option.ScopeRef == ContextState.Current?.SelectedScopeRef) return;
+        if (switchingContext || ContextState.IsLoading || ResourceNavigationState.IsLoading || !ContextMatchesLocation
+            || ContextState.Current is not { } current || option.ScopeRef == current.SelectedScopeRef) return;
+        var navigationSource = NavigationManager.Uri;
         switchingContext = true;
         try
         {
-            _ = await contextModule.InvokeAsync<bool>("selectContext", option.ScopeRef, T("ConfirmContextChange"));
+            // Fragment pushes can update the browser before NavigationManager reports another location.
+            var browserSource = contextModule is null ? null : await contextModule.InvokeAsync<string?>("currentLocation", lifetimeCancellation.Token);
+            if (navigationSource != NavigationManager.Uri) return;
+            var sourceUri = new Uri(browserSource ?? navigationSource);
+            if (!ConsoleResourceNavigationState.SameLocation(sourceUri, new Uri(navigationSource))) return;
+            var source = sourceUri.AbsoluteUri;
+            var resource = ResourceNavigationState.GetCurrent(sourceUri, current.SelectedScopeRef);
+            var path = sourceUri.AbsolutePath;
+            var collection = NavigationGroups.SelectMany(group => group.Items)
+                .Where(item => item.Url == path || item.Url != "/" && path.StartsWith(item.Url + "/", StringComparison.Ordinal))
+                .OrderByDescending(item => item.Url.Length)
+                .FirstOrDefault()?.Url ?? "/";
+            var fallback = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(collection, "context", option.ScopeRef);
+            if (resource?.CollectionLocation is { } declaredCollection)
+            {
+                var location = NavigationManager.ToAbsoluteUri(declaredCollection);
+                if (location.Scheme == sourceUri.Scheme && location.Authority == sourceUri.Authority
+                    && location.AbsolutePath != sourceUri.AbsolutePath)
+                {
+                    var parameters = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(location.Query);
+                    parameters["context"] = option.ScopeRef;
+                    fallback = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(location.GetLeftPart(UriPartial.Path), parameters);
+                }
+            }
+            var destination = await ContextSwitchResolver.ResolveAsync(
+                new(sourceUri, current.SelectedScopeRef, option.ScopeRef, fallback, resource?.OwnerScopeRef, ResourceNavigationState.HasFrame), lifetimeCancellation.Token);
+            if (navigationSource != NavigationManager.Uri) return;
+            var latestBrowserLocation = contextModule is null ? null : await contextModule.InvokeAsync<string?>("currentLocation", lifetimeCancellation.Token);
+            if (navigationSource != NavigationManager.Uri || latestBrowserLocation is not null && new Uri(latestBrowserLocation).AbsoluteUri != source) return;
+            contextSelectorOpen = false;
+            contextQuery = string.Empty;
+            pendingContextSwitch = (source, NavigationManager.ToAbsoluteUri(destination.Location).AbsoluteUri, fallback, resource, destination.ResourceUnavailable);
+            // The existing navigation guard owns all drafts, including Access and hidden editors.
+            NavigationManager.NavigateTo(destination.Location);
         }
-        catch (JSException exception)
+        catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or ArgumentException or OperationCanceledException)
         {
-            Notifications.Add(new NotificationItem(Guid.NewGuid(), T("ContextChangeFailed"), exception.Message,
+            Notifications.Add(new NotificationItem(Guid.NewGuid(), T("ContextChangeFailed"), T("ContextChangeFailedMessage"),
                 DateTimeOffset.Now, UiStatus.Danger));
         }
         finally { switchingContext = false; }
@@ -385,12 +429,20 @@ public partial class MainLayout
     private void OnLocationChanged(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(async () =>
     {
         if (!string.Equals(args.Location, NavigationManager.Uri, StringComparison.Ordinal)) return;
+        unavailableContextReturn = pendingContextSwitch is { } pending && pending.Target == args.Location && pending.ResourceUnavailable
+            ? pending.Source : null;
+        if (pendingContextSwitch is { } accepted && accepted.Target == args.Location)
+            ResourceNavigationState.BeginSwitch(new Uri(accepted.Source), new Uri(accepted.Target), accepted.Fallback, accepted.Resource);
+        else ResourceNavigationState.LocationChanged(new Uri(args.Location));
+        pendingContextSwitch = null;
         var requestedContext = ConsoleNavigationContext.GetScopeRef(args.Location);
         if (requestedContext is not null
-            && (ContextState.IsLoading || ContextState.Current is not { } current
+            && (ContextState.Error is not null || ContextState.IsLoading || ContextState.Current is not { } current
                 || !string.Equals(requestedContext, current.SelectedScopeRef, StringComparison.Ordinal)))
         {
-            await ContextState.LoadAsync(requestedContext, lifetimeCancellation.Token);
+            var load = ContextState.LoadAsync(requestedContext, lifetimeCancellation.Token);
+            StateHasChanged();
+            await load;
         }
         if (!string.Equals(args.Location, NavigationManager.Uri, StringComparison.Ordinal)) return;
         StateHasChanged();
@@ -404,11 +456,17 @@ public partial class MainLayout
         catch (JSDisconnectedException) { }
         catch (InvalidOperationException) { }
     });
+    private bool ContextMatchesLocation => ContextState.Current is { } current
+        && (ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri) is not { } requested || requested == current.SelectedScopeRef);
+    private Task RetryContextAsync() => ContextState.LoadAsync(ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri), lifetimeCancellation.Token);
     private void OnContextChanged()
     {
         NavigationContext.SetSelectedScopeRef(ContextState.Current?.SelectedScopeRef);
+        if (StatusContent is null && ContextState.Current is not null && ContextState.Error is null)
+            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
         _ = InvokeAsync(StateHasChanged);
     }
+    private void OnResourceNavigationChanged() => _ = InvokeAsync(StateHasChanged);
     private void OnPlatformStatusChanged() => _ = InvokeAsync(StateHasChanged);
 
     public async ValueTask DisposeAsync()
@@ -416,8 +474,10 @@ public partial class MainLayout
         Navigation.Changed -= StateHasChanged;
         Preferences.Changed -= StateHasChanged;
         Notifications.Changed -= StateHasChanged;
+        Notifications.RefreshRequested -= OnNotificationRefreshRequested;
         PlatformStatus.Changed -= OnPlatformStatusChanged;
         ContextState.Changed -= OnContextChanged;
+        ResourceNavigationState.Changed -= OnResourceNavigationChanged;
         NavigationManager.LocationChanged -= OnLocationChanged;
         locationChangingRegistration?.Dispose();
         lifetimeCancellation.Cancel();

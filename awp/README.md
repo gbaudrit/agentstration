@@ -47,7 +47,7 @@ The remaining AWP v1 operations are deliberately narrow:
 - `/assignments/model/invoke`, `/assignments/model/stream`, and `/assignments/tools/invoke` keep model credentials, Agent Tool authorization, governance hooks and audit inside Agentstration. Agent Tool calls must reference a server-authorized Turn/TurnAttempt and a Tool declared by that Agent revision. The streaming model operation uses authenticated `POST` plus `text/event-stream`, with one stable stream identity, contiguous sequence numbers, typed text/Tool/usage events, and an explicit completed or failed terminal event. Its transport mechanics intentionally follow the proven OpenAI Responses streaming shape, but the payload remains AWP-native: assignment ownership, Workspace scope, participant, Turn and TurnAttempt stay explicit while model and Tool resolution remain server-side. It is not an OpenAI-compatible `/v1/responses` facade.
 - `/assignments/flow-tools/invoke` executes a direct `Tool` or resolves and executes a `ToolRoute` from the immutable Flow snapshot. Agentstration returns the effective Tool, provider and ToolSet-route identities for durable projection.
 - `/assignments/events` accepts at most 256 ordered events per call. Attempt-local sequences are contiguous, EventIds are stable across replay, identical duplicates are accepted idempotently, and conflicting replays are rejected.
-- `/assignments/checkpoints` persists only explicitly supplied checkpoints with a schema version and compatibility key equal to the assignment material digest. A checkpoint is not an automatic recovery promise after Worker loss.
+- `/assignments/checkpoints` persists only explicitly supplied checkpoints with a schema version and compatibility key equal to the assignment material digest. A checkpoint is not an automatic recovery promise after Worker loss. Invalid deferred Tool arguments return HTTP 422 with an `errorCode` and a structured `contractFailure` before the checkpoint or batch is stored. The diagnostic includes the Tool origin, validation code and bounded JSON path. Argument values are excluded. Sensitive or unsafe paths are reported at the root (`$`).
 - `/assignments/child-flows` accepts only a server-authorized `Flow`, bounded `Repeat`, Artifact-storage child, or an authority-extracted process region for the immutable StepDefinition. The server creates the deterministic durable child Run and returns its pinned v1 material; the owning Worker executes the complete child tree under the root assignment.
 - `/assignments/artifact-processing` opens, prepares, finalizes or aborts one indexed input of an assigned `artifactTransform` step. It uses the ordinary assignment ownership proof and StepExecution coordinates. The authority owns exact input access, draft revisions and final Artifact publication; processing child snapshots and inherited content capabilities cannot be supplied by the Worker. See [Artifact transformations](../docs/reference/artifact-transformations.md).
 - `/assignments/flow-artifacts/capture` resolves the step's declared `artifactOutput` and performs governed staging inside Agentstration. `/assignments/flow-artifacts/cleanup` applies the declared cleanup policy through the same authoritative Artifact service. Generic `/assignments/artifacts` operations continue to use opaque IDs and bound content to 1 MiB.
@@ -115,10 +115,27 @@ the root ends. Derived children remain on the owning Worker; they are not indepe
 placed assignments. See [ADR-0215](../docs/decisions/0215-process-regions-have-derived-flow-identities.md).
 
 New root graphs containing process regions, named/repeated child calls or Artifact
-capture use execution-material schema `1.1`. Current Workers advertise `1.0` and
-`1.1`; a `1.0`-only Worker cannot claim these new assignments. Existing `1.0`
+capture use execution-material schema `1.1`. Current Workers advertise `1.0`, `1.1` and
+`1.2`; a `1.0`-only Worker cannot claim these new assignments. Existing `1.0`
 assignments keep their immutable references and legacy terminal-child response shape.
 Resolving a new generic process or explicitly parallel Artifact process through an
 old assignment fails explicitly instead of silently treating it as an ordinary
 mapping. Start a new run with an updated Worker in that case. Wire protocol and
 Runtime capability versions remain `1.0`; these are separate version dimensions.
+
+
+## Durable graph publication material (1.2)
+
+New standard Storage-backed Data Source roots use material `1.2`. Root and child
+material may include authority-derived `completedGraphSteps`: successful persisted
+Flow steps, including their outputs and selected transition identities. An updated
+Worker restores that evidence without reopening or reinvoking successful source,
+transformation or publication steps. An incomplete step uses the existing governed
+Tool/child boundaries and stable publication/Artifact identities on retry.
+
+This evidence comes from the authoritative Flow store; it is distinct from the
+explicit `/assignments/checkpoints` runtime-state endpoint. Older material omits
+this field and keeps its original behavior. Workers supporting only `1.0`/`1.1`
+cannot claim a `1.2` assignment. Wire protocol and Runtime capability versions are
+unchanged. See [ADR-0279](../docs/decisions/0279-native-acquisition-publication-is-durable-flow-execution.md)
+for publication commits, explicit resume and compatibility.

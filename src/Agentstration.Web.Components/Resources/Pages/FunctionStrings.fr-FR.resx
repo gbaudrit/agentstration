@@ -30,10 +30,10 @@
 <data name="Disable"><value>Désactiver</value></data>
   <data name="FunctionDescription" xml:space="preserve"><value>Description</value></data>
   <data name="Native.json.select.Description" xml:space="preserve"><value>Extrait une valeur JSON au chemin JSON Pointer indiqué. Retourne l’objet, le tableau ou la valeur simple sélectionnée comme une seule valeur. Un chemin vide sélectionne la racine ; un chemin absent provoque un échec.</value></data>
-  <data name="Native.json.project.Description" xml:space="preserve"><value>Construit un objet en sélectionnant et en renommant des propriétés d’une valeur JSON. Chaque paire name/path crée une propriété de sortie. Les tableaux sélectionnés restent des tableaux dans cet objet.</value></data>
+  <data name="Native.json.project.Description" xml:space="preserve"><value>Conserve les chemins de propriétés sélectionnés sur un objet ou sur chaque item d’une collection, en préservant les objets imbriqués, les absences facultatives et l’ordre des items. Les correspondances name/path explicites sont aussi disponibles. Les collections de records conservent leur contrat projeté. Utilisez paths ou properties, sans les combiner. target vaut value par défaut ; choisissez explicitement contents pour les contenus d’Artifacts soumis aux autorisations.</value></data>
   <data name="Native.collection.filter.Description" xml:space="preserve"><value>Conserve les éléments du tableau dont la valeur au chemin JSON Pointer est égale à la valeur JSON fournie. Préserve l’ordre d’entrée. Un chemin vide compare les éléments entiers ; un chemin absent provoque un échec.</value></data>
   <data name="Native.collection.distinct.Description" xml:space="preserve"><value>Supprime les doublons du tableau en utilisant comme clé la valeur au chemin JSON Pointer indiqué. Conserve la première occurrence et l’ordre d’entrée. Un chemin vide compare les éléments entiers.</value></data>
-  <data name="Native.artifact.explode.Description" xml:space="preserve"><value>Lit le contenu JSON des artefacts et prépare un artefact publiable par élément de tableau ou valeur d’objet au chemin JSON Pointer indiqué. Attend un manifeste d’artefacts ou un objet contenant une propriété content. arrayItems conserve l’ordre du tableau ; objectValues trie les noms des propriétés. Le stockage intervient ensuite dans le pipeline de publication. itemSchema valide chaque enfant ; maximumOutputs vaut 100 par défaut.</value></data>
+  <data name="Native.artifact.explode.Description" xml:space="preserve"><value>Lit le contenu JSON des Artifacts ou une collection explicite de records JSON et prépare un Artifact publiable par élément de tableau ou valeur d’objet au chemin JSON Pointer indiqué. Un chemin vide sélectionne la collection racine. Accepte aussi un manifeste d’Artifacts ou un objet contenant une propriété content. arrayItems conserve l’ordre du tableau ; objectValues trie les noms des propriétés. Le stockage intervient ensuite dans le pipeline de publication. itemSchema valide chaque enfant ; maximumOutputs vaut 100 par défaut.</value></data>
   <data name="JsonPointerRootHelp" xml:space="preserve"><value>Un chemin JSON Pointer vide ("") sélectionne la racine JSON. Le bouton « Utiliser un texte vide » permet d’enregistrer explicitement cette valeur.</value></data>
   <data name="SchemaParameter" xml:space="preserve"><value>Schéma pour {0}</value></data>
   <data name="OptionalSchemaParameterHelp" xml:space="preserve"><value>Facultatif. Sans schéma, la structure métier des valeurs produites n’est pas validée. Choisissez un schéma inline ou une version publiée exacte d’un schéma partagé, avec un sous-schéma éventuel. Ce choix est résolu et figé à la sauvegarde de la Source ou à la publication du Flow.</value></data>
@@ -50,4 +50,78 @@
   <data name="Native.xml.to_json.Description" xml:space="preserve"><value>Convertit du XML borné avec des chemins explicites d’éléments et d’attributs, des alias d’espaces de noms et des tableaux stables. Exposez un schéma de transformation pour figer et valider les contrats XSD d’entrée et JSON de sortie.</value></data>
   <data name="TransformationEvidence" xml:space="preserve"><value>Contrats de transformation acceptés</value></data>
   <data name="TransformationPinnedHelp" xml:space="preserve"><value>Cette version expose une déclaration de transformation immuable. Adoptez une nouvelle version depuis la page du schéma ; les versions existantes conservent leurs contrats exacts.</value></data>
+<data name="Projection.Properties" xml:space="preserve"><value>Propriétés à conserver</value></data>
+
+<data name="Projection.Help" xml:space="preserve"><value>Choisissez les propriétés déclarées. Les objets imbriqués gardent leur structure ; les propriétés facultatives absentes restent absentes.</value></data>
+
+<data name="Projection.EachItem" xml:space="preserve"><value>Appliqué à chaque item, en conservant l’ordre de la collection.</value></data>
+
+<data name="Projection.Search" xml:space="preserve"><value>Rechercher une propriété</value></data>
+
+<data name="Projection.All" xml:space="preserve"><value>Tout sélectionner</value></data>
+
+<data name="Projection.Clear" xml:space="preserve"><value>Effacer la sélection</value></data>
+
+<data name="Projection.Required" xml:space="preserve"><value>Sélectionnez au moins une propriété.</value></data>
+
+<data name="Projection.Limit" xml:space="preserve"><value>Sélectionnez au plus 64 chemins de propriété.</value></data>
+
+<data name="Projection.Undetermined" xml:space="preserve"><value>Le contrat déclaré des contenus est indisponible, ambigu ou hétérogène. Adoptez un contrat d’entrée ou utilisez la configuration explicite. Aucun contrat n’est déduit des valeurs de l’échantillon.</value></data>
+
+<data name="Projection.Type.string" xml:space="preserve"><value>Chaîne</value></data>
+
+<data name="Projection.Type.number" xml:space="preserve"><value>Nombre</value></data>
+
+<data name="Projection.Type.integer" xml:space="preserve"><value>Entier</value></data>
+
+<data name="Projection.Type.boolean" xml:space="preserve"><value>Booléen</value></data>
+
+<data name="Projection.Type.object" xml:space="preserve"><value>Objet</value></data>
+
+<data name="Projection.Type.array" xml:space="preserve"><value>Tableau</value></data>
+
+<data name="Projection.Type.null" xml:space="preserve"><value>Null</value></data>
+
+<data name="Projection.Type.unknown" xml:space="preserve"><value>Non déterminé</value></data>
+
+  <data name="ContentEditor.Collection" xml:space="preserve"><value>Collection à extraire</value></data>
+  <data name="ContentEditor.CollectionHelp" xml:space="preserve"><value>Les choix proviennent du contrat déclaré du contenu en entrée.</value></data>
+  <data name="ContentEditor.SelectCollection" xml:space="preserve"><value>Sélectionner une collection déclarée</value></data>
+  <data name="ContentEditor.ObjectArray" xml:space="preserve"><value>tableau d’objets</value></data>
+  <data name="ContentEditor.CollectionRequired" xml:space="preserve"><value>Choisissez une collection. La racine est un choix explicite.</value></data>
+  <data name="ContentEditor.UnknownCollection" xml:space="preserve"><value>Aucune collection ne peut être déterminée. Configurez explicitement le chemin du contenu et le contrat de ses éléments.</value></data>
+  <data name="ContentEditor.SeparateItems" xml:space="preserve"><value>Prépare un résultat distinct pour chaque élément de la collection sélectionnée.</value></data>
+  <data name="ContentEditor.XmlToJsonHelp" xml:space="preserve"><value>Convertit le texte XML en JSON selon les règles de conversion et les contrats du contenu déclarés.</value></data>
+  <data name="ContentEditor.ElementContract" xml:space="preserve"><value>Contrat du contenu des éléments</value></data>
+  <data name="ContentEditor.ElementContractHelp" xml:space="preserve"><value>Sélectionnez un contrat publié exact ou déclarez-le explicitement lorsqu’il ne peut pas être déduit.</value></data>
+  <data name="ContentEditor.Contracts" xml:space="preserve"><value>Contrats du contenu</value></data>
+  <data name="ContentEditor.Input" xml:space="preserve"><value>Entrée</value></data>
+  <data name="ContentEditor.Output" xml:space="preserve"><value>Sortie</value></data>
+  <data name="ContentEditor.Content" xml:space="preserve"><value>Contenu</value></data>
+  <data name="ContentEditor.Derived" xml:space="preserve"><value>Déduit</value></data>
+  <data name="ContentEditor.DerivedFrom" xml:space="preserve"><value>Déduit de {0}</value></data>
+  <data name="ContentEditor.Undetermined" xml:space="preserve"><value>Contrat du contenu non déterminé</value></data>
+  <data name="ContentEditor.Updating" xml:space="preserve"><value>Actualisation des contrats du contenu…</value></data>
+  <data name="ContentEditor.ConfigurationRequired" xml:space="preserve"><value>Complétez la configuration obligatoire de la fonction.</value></data>
+  <data name="ContentEditor.Compatibility.Verified" xml:space="preserve"><value>Compatibilité vérifiée</value></data>
+  <data name="ContentEditor.Compatibility.Incompatible" xml:space="preserve"><value>Contrats du contenu incompatibles</value></data>
+  <data name="ContentEditor.Compatibility.Undetermined" xml:space="preserve"><value>Compatibilité non déterminée</value></data>
+<data name="ContentEditor.Disabled" xml:space="preserve"><value>Désactivé ; le contenu est transmis sans modification</value></data>
+<data name="ContentEditor.Description.xml.to_json" xml:space="preserve"><value>Convertit le texte XML en JSON.</value></data>
+<data name="ContentEditor.Description.json.explode" xml:space="preserve"><value>Extrait une collection et conserve le contrat déclaré de ses éléments.</value></data>
+<data name="ContentEditor.Description.json.project" xml:space="preserve"><value>Conserve les propriétés sélectionnées dans chaque élément.</value></data>
+<data name="ContentEditor.Description.artifact.explode" xml:space="preserve"><value>Crée un résultat distinct pour chaque élément de la collection sélectionnée.</value></data>
+<data name="ContentEditor.Description.json.select" xml:space="preserve"><value>Extrait une valeur JSON au chemin choisi dans le contenu.</value></data>
+<data name="ContentEditor.Description.collection.filter" xml:space="preserve"><value>Conserve les éléments correspondant à la valeur choisie.</value></data>
+<data name="ContentEditor.Description.collection.distinct" xml:space="preserve"><value>Supprime les doublons du tableau selon la propriété choisie.</value></data>
+<data name="ContentEditor.Path" xml:space="preserve"><value>Chemin dans le contenu</value></data>
+<data name="ContentEditor.PathHelp" xml:space="preserve"><value>Sélectionnez le contenu entier ou indiquez un chemin JSON Pointer.</value></data>
+<data name="ContentEditor.Root" xml:space="preserve"><value>Utiliser le contenu entier</value></data>
+<data name="ContentEditor.CompareValue" xml:space="preserve"><value>Valeur recherchée</value></data>
+<data name="ContentEditor.ExactReference" xml:space="preserve"><value>Référence exacte du contrat</value></data>
+<data name="ContentEditor.ContractFingerprint" xml:space="preserve"><value>Empreinte du contrat</value></data>
+<data name="ContentEditor.Unavailable" xml:space="preserve"><value>La fonction est indisponible dans ce contexte. Sa configuration enregistrée est conservée.</value></data>
+<data name="ContentEditor.Json" xml:space="preserve"><value>JSON</value></data>
+<data name="ContentEditor.Xml" xml:space="preserve"><value>XML</value></data>
+<data name="ContentEditor.JsonType" xml:space="preserve"><value>JSON · {0}</value></data>
 </root>

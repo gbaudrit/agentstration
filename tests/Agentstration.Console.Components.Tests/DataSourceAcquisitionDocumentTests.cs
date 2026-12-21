@@ -17,9 +17,9 @@ namespace Agentstration.Web.Tests;
 public sealed class DataSourceAcquisitionDocumentTests
 {
     [TestMethod]
-    [DataRow("en-US", "Save Query draft")]
-    [DataRow("fr-FR", "Enregistrer le brouillon de Query")]
-    public async Task SelectedAcquisitionQueriesItsPublicationAndSavesIndependentQueryDraft(string culture, string label)
+    [DataRow("en-US", "Create a Query")]
+    [DataRow("fr-FR", "Créer une Query")]
+    public async Task SelectedAcquisitionQueriesItsPublicationAndLinksToDedicatedAuthoring(string culture, string label)
     {
         using var currentCulture = new TestCultureScope(culture);
         using var context = new BunitContext();
@@ -31,7 +31,7 @@ public sealed class DataSourceAcquisitionDocumentTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         var page = context.Render<DataSourceAcquisitionDocuments>(p => p.Add(c => c.Acquisition, handler.Acquisition));
-        page.WaitForElement("[data-testid=dataset-query-save]");
+        page.WaitForElement("[data-testid=dataset-query-from-acquisition]");
         Assert.Contains(label, page.Markup);
         Assert.Contains("publication-A", page.Markup);
         await page.Find("[data-testid=dataset-document-query-run]").ClickAsync();
@@ -44,12 +44,10 @@ public sealed class DataSourceAcquisitionDocumentTests
         await page.Find("[data-testid=dataset-document-query-payload]").InputAsync("{\"$select\":\"results\"}");
         Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-result]"));
         Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-query-next]"));
-        await page.Find("[data-testid=dataset-query-display-name]").InputAsync("Results query");
-        Assert.AreEqual("results-query", page.Find("[data-testid=dataset-query-name]").GetAttribute("value"));
-        await page.Find("[data-testid=dataset-query-save]").ClickAsync();
-        Assert.IsNotNull(handler.SavedQuery);
-        Assert.AreEqual("results", handler.SavedQuery.Definition.Query.GetProperty("$select").GetString());
-        Assert.AreEqual(handler.Profile, handler.SavedQuery.Definition.Selection.Contract.Profile);
+        var route = page.Find("[data-testid=dataset-query-from-acquisition]").GetAttribute("href")!;
+        Assert.Contains("/data-source-queries/new?", route);
+        Assert.Contains("acquisition=acquisition-A", route);
+        Assert.IsNull(handler.SavedQuery);
         Assert.IsEmpty(page.FindAll("[data-testid=dataset-document-tool-publish]"));
     }
 

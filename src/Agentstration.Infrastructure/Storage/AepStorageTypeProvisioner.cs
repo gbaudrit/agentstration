@@ -82,6 +82,13 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
             Deprecated = version.Deprecated,
             Documents = version.Documents is { } documents ? new(documents.Get, documents.Put, documents.Delete, documents.Query,
                 documents.ImmutablePublications, documents.QueryProfiles.Select(p => new StorageQueryProfile(p.Id, p.Version, p.Encoding)).ToArray())
-            { DocumentSelection = documents.DocumentSelection } : null
+            {
+                DocumentSelection = documents.DocumentSelection,
+                Structured = documents.Structured?.Select(capability => new StorageStructuredCapability(
+                    capability.ModelFormat, capability.ModelDialect,
+                    new(capability.Ingestion.Id, capability.Ingestion.Version, capability.Ingestion.Encoding),
+                    new(capability.Query.Id, capability.Query.Version, capability.Query.Encoding),
+                    capability.SupportedConstructs.ToArray())).ToArray()
+            } : null
         };
 }

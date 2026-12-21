@@ -115,25 +115,30 @@ public sealed partial class AgentstrationDocumentationEndToEndTests
         KnowledgeSourceToolOperationExposure Operation(KnowledgeSourceOperation operation) =>
             exposure.Value.Operations.Single(member => member.Operation == operation
                 && (operation != KnowledgeSourceOperation.Describe || member.Proposal?.Contribution is null));
-        await AssertKnowledgeToolInputSchemaAsync(resourceStore, Operation(KnowledgeSourceOperation.SearchRegex).Proposal!.DefinitionName, "pattern");
-        await AssertKnowledgeToolInputSchemaAsync(resourceStore, Operation(KnowledgeSourceOperation.GetStatus).Proposal!.DefinitionName, "snapshotId");
-        await AssertKnowledgeToolInputSchemaAsync(resourceStore, Operation(KnowledgeSourceOperation.Read).Proposal!.DefinitionName, "maxCharacters");
-        await AssertKnowledgeToolInputSchemaAsync(resourceStore, Operation(KnowledgeSourceOperation.Describe).Proposal!.DefinitionName, "snapshotId");
+        var search = Operation(KnowledgeSourceOperation.SearchRegex);
+        await AssertKnowledgeToolInputSchemaAsync(resourceStore, search.Proposal!.DefinitionName, "pattern", ToolExecutionMode.Deferred);
+        await AssertKnowledgeToolInputSchemaAsync(resourceStore, Operation(KnowledgeSourceOperation.GetStatus).Proposal!.DefinitionName, "snapshotId", ToolExecutionMode.Immediate);
+        await AssertKnowledgeToolInputSchemaAsync(resourceStore, Operation(KnowledgeSourceOperation.Read).Proposal!.DefinitionName, "maxCharacters", ToolExecutionMode.Deferred);
+        await AssertKnowledgeToolInputSchemaAsync(resourceStore, Operation(KnowledgeSourceOperation.Describe).Proposal!.DefinitionName, "snapshotId", ToolExecutionMode.Immediate);
 
-        var toolExecution = services.GetRequiredService<IToolDefinitionExecutor>().ExecuteAsync(
-            new ToolDefinitionInvocation(
+        var refused = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() =>
+            services.GetRequiredService<IToolDefinitionExecutor>().ExecuteAsync(new ToolDefinitionInvocation(
                 tenant.Id,
                 new WorkspaceId(workspace.Id),
                 principal.Id,
                 ResourceNamespace.Default,
-                Operation(KnowledgeSourceOperation.SearchRegex).CallableName!,
+                search.CallableName!,
                 "documentation-search-call",
                 "documentation-search-correlation",
                 JsonSerializer.SerializeToElement(new { pattern = "Workspace", limit = 5 }),
                 ToolDefinitionCallerKind.Console,
-                "documentation-administrator"), default);
-        var toolResult = await worker.AwaitAsync(toolExecution);
-        StringAssert.Contains(toolResult.Output!.Value.GetRawText(), "governed ownership");
+                "documentation-administrator"), default));
+        Assert.AreEqual("deferred_tool_admission_required", refused.Code);
+        var nativeSearch = services.GetRequiredService<KnowledgeAccessService>().SearchRegexAsync(
+            new("agentstration-documentation"), new() { Contribution = search.Proposal.Contribution, Pattern = "Workspace", Limit = 5 }, default);
+        var matches = await worker.AwaitAsync(nativeSearch);
+        Assert.AreEqual("ready", matches.State);
+        StringAssert.Contains(JsonSerializer.Serialize(matches.Matches), "governed ownership");
 
         var legacyExecution = services.GetRequiredService<AssistantDocumentationMcpTool>().ExecuteAsync(
             new InternalMcpToolInvocation(
@@ -153,11 +158,13 @@ public sealed partial class AgentstrationDocumentationEndToEndTests
     private static async Task AssertKnowledgeToolInputSchemaAsync(
         IResourceStore store,
         string toolName,
-        string expectedInputProperty)
+        string expectedInputProperty,
+        ToolExecutionMode expectedMode)
     {
         var stored = await store.GetAsync<ToolDefinitionResource>(
             new(ToolResourceKinds.ToolDefinition, toolName), default);
         Assert.IsNotNull(stored);
+        Assert.AreEqual(expectedMode, stored.Value.Definition.Execution.Mode);
         var schema = stored.Value.Definition.InputSchema;
         var properties = schema.GetProperty("properties");
         Assert.IsTrue(properties.TryGetProperty(expectedInputProperty, out _));

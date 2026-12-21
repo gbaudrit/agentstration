@@ -1,0 +1,29 @@
+<FormSection Title="@Title" TestId="@TestId">
+    <div class="source-pipeline-container">
+        <ol class="source-pipeline" role="list">
+            @foreach (var stage in Stages)
+            {
+                <li class="source-pipeline-stage">
+                    <span class="source-pipeline-label">@stage.Label</span>
+                    <CollectionIdentity IconName="@stage.Icon" Domain="@stage.Domain" DisplayName="@stage.Name" Href="@stage.Href" data-testid="@stage.TestId">
+                        <Badges>
+                            @if (!string.IsNullOrWhiteSpace(stage.Detail))
+                            {
+                                <span class="source-pipeline-detail" title="@stage.Detail">@stage.Detail</span>
+                            }
+                        </Badges>
+                    </CollectionIdentity>
+                    <span class="source-pipeline-connector" aria-hidden="true"><UiIcon Name="arrow-right" /></span>
+                </li>
+            }
+        </ol>
+    </div>
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<Stage> Stages { get; set; } = [];
+    [Parameter] public string? TestId { get; set; }
+
+    public sealed record Stage(string Icon, string Label, string Name, string? Detail = null, string? Href = null, string? TestId = null, string Domain = "neutral");
+}

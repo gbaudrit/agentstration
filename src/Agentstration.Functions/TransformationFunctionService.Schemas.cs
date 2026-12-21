@@ -9,27 +9,26 @@ namespace Agentstration.Functions;
 
 public sealed partial class TransformationFunctionService
 {
-    private static JsonElement XmlInvocationSchema => FunctionInvocationSchemas.XmlContent;
-
-    private static TransformationSchemaDeclaration ParseDeclaration(JsonElement value) => TransformationSchemaFormatHandler.Parse(value);
+    private static TransformationSchemaDeclaration ParseDeclaration(JsonElement value) => NativeFunctionDeclarations.Parse(value);
 
     private async Task<TransformationSchemaSnapshot> ResolveTransformationAsync(SchemaVersionReference reference,
         ResourceScopeRef owner, ResourceNamespace ns, ResourceScopeRef consumer, CancellationToken ct, ISchemaBindingResolver? resolver = null)
     {
         if (!string.IsNullOrEmpty(reference.SchemaPath)) throw Error("transformation_reference_invalid", "A whole published transformation Schema is required.");
         // Omitted references belong to the declaration's owner, never to a downstream consumer.
-        var declaration = await Bind(reference with { ScopeRef = reference.ScopeRef ?? owner, Namespace = reference.Namespace ?? ns },
-            TransformationSchemaFormatHandler.Format, owner, ns, ct, resolver);
-        _ = await Bind(declaration.Source!, TransformationSchemaFormatHandler.Format, consumer, ns, ct, resolver);
+        SchemaBindingSnapshot? declaration = null;
+        foreach (var format in registry.DeclarationFormats())
+        {
+            try { declaration = await Bind(reference with { ScopeRef = reference.ScopeRef ?? owner, Namespace = reference.Namespace ?? ns }, format, owner, ns, ct, resolver); break; }
+            catch (Agentstration.Functions.Abstractions.TransformationFunctionException error) when (error.Code == "schema_format_incompatible") { }
+        }
+        if (declaration is null) throw Error("schema_format_incompatible", "The declaration format is not supported by a registered native engine.");
+        _ = await Bind(declaration.Source!, declaration.Format, consumer, ns, ct, resolver);
         var parsed = ParseDeclaration(declaration.Content);
         var declarationOwner = declaration.Source!.ScopeRef!.Value;
         var declarationNamespace = declaration.Source.Namespace!.Value;
         var inputReference = parsed.Input with { ScopeRef = parsed.Input.ScopeRef ?? declarationOwner, Namespace = parsed.Input.Namespace ?? declarationNamespace };
         var outputReference = parsed.Output with { ScopeRef = parsed.Output.ScopeRef ?? declarationOwner, Namespace = parsed.Output.Namespace ?? declarationNamespace };
-        var input = await Bind(inputReference, BuiltinXmlSchemaFormatHandler.Format, owner, ns, ct, resolver);
-        var output = await Bind(outputReference, SchemaFormatIds.JsonSchema, owner, ns, ct, resolver);
-        _ = await Bind(inputReference, BuiltinXmlSchemaFormatHandler.Format, consumer, ns, ct, resolver);
-        _ = await Bind(outputReference, SchemaFormatIds.JsonSchema, consumer, ns, ct, resolver);
         var engineReference = parsed.Engine with { ScopeRef = parsed.Engine.ScopeRef ?? declarationOwner, Namespace = parsed.Engine.Namespace ?? declarationNamespace };
         var engineResource = (await GetAsync(engineReference.ScopeRef!.Value, engineReference.Namespace!.Value, engineReference.Name, ct))?.Value;
         var engineVersion = engineResource?.Definition.Versions.SingleOrDefault(v => v.Version == engineReference.Version);
@@ -37,9 +36,41 @@ public sealed partial class TransformationFunctionService
             throw Error("transformation_engine_invalid", "An exact native engine function is required; declaration chains are unsupported.");
         var engine = await ResolveAsync(engineReference, owner, ct);
         _ = await ResolveAsync(engine.Reference, consumer, ct);
-        if (engine.ImplementationId != "xml.to_json" || engine.ImplementationVersion != "1.0.0")
-            throw Error("transformation_engine_invalid", "The supported engine is xml.to_json@1.0.0.");
+        var capability = registry.Capabilities(engine.ImplementationId, engine.ImplementationVersion).Declaration;
+        if (capability is null || capability.Format != declaration.Format)
+            throw Error("transformation_engine_invalid", "The native engine does not accept this declaration format.");
+        var input = await Bind(inputReference, capability.InputFormat, owner, ns, ct, resolver);
+        var output = await Bind(outputReference, capability.OutputFormat, owner, ns, ct, resolver);
+        _ = await Bind(inputReference, capability.InputFormat, consumer, ns, ct, resolver);
+        _ = await Bind(outputReference, capability.OutputFormat, consumer, ns, ct, resolver);
         return new(declaration, input, output, engine.Reference, FunctionDigests.Compute(engine));
+    }
+
+    public Task<TransformationSchemaSnapshot> ResolveContentAdaptationAsync(SchemaVersionReference reference,
+        ResourceScopeRef owner, ResourceNamespace ns, ResourceScopeRef consumer, CancellationToken ct) =>
+        ResolveTransformationAsync(reference, owner, ns, consumer, ct);
+
+    public async Task<JsonElement> AdaptContentAsync(TransformationSchemaSnapshot accepted, JsonElement content,
+        ResourceScopeRef owner, ResourceNamespace ns, ResourceScopeRef consumer, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(accepted);
+        var reference = accepted.Declaration.Source
+            ?? throw Error("transformation_reference_invalid", "An exact published adaptation is required.");
+        var resolved = await ResolveTransformationAsync(reference, owner, ns, consumer, ct);
+        if (FunctionDigests.Compute(resolved) != FunctionDigests.Compute(accepted))
+            throw Error("transformation_contract_changed", "The accepted adaptation contract is unavailable.");
+        var engine = await ResolveAsync(accepted.Engine, consumer, ct);
+        if (FunctionDigests.Compute(engine) != accepted.EngineContractDigest)
+            throw Error("transformation_contract_changed", "The accepted adaptation implementation has changed.");
+        using var invocation = execution.Enter(Guid.NewGuid().ToString("N"), null);
+        var input = JsonSerializer.SerializeToElement(new { value = content });
+        var result = await ExecuteResolvedAsync(engine with { Transformation = accepted }, input, ct);
+        var validator = await schemaFormats.ResolveAsync(accepted.Output.Format, SchemaFormatCapabilities.ValidateInstance,
+            cancellationToken: ct);
+        var validation = await validator.ValidateInstanceAsync(accepted.Output.Content, result, accepted.Output.Dialect, ct);
+        if (!validation.IsValid)
+            throw Error("transformation_output_invalid", "The adapted value does not match the pinned logical schema.");
+        return result;
     }
 
     private async Task<SchemaBindingSnapshot> Bind(SchemaVersionReference reference, string format,

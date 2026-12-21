@@ -78,7 +78,7 @@ public sealed class AepEnrollmentBundleProvisioner(
             var current = await InventoryAsync(bundle, scopeRef, installationReference, allowMissing: true, cancellationToken);
             if (existing is not null)
             {
-                EnsureInventoryMatches(existing.Value.Definition.ManagedResources, current);
+                AepBundleInventory.VerifyRecordedResources(existing.Value.Definition.ManagedResources, current);
             }
             await EnsureDefinitionsMatchAsync(AepDataSourceProfileBundleInstaller.ResolveDocuments(bundle, bindings), scopeRef, cancellationToken);
             if (existing is not null)
@@ -212,14 +212,13 @@ public sealed class AepEnrollmentBundleProvisioner(
                     if (allowMissing) continue;
                     throw Conflict("resource_missing", $"ToolSet '{document.Metadata.Name}' is missing or has another owner.");
                 }
-                result.Add(Evidence(draft, scopeRef, draft.Definition.Version,
-                    Sha256(JsonSerializer.Serialize(draft.Definition, AepProtocol.JsonOptions)), false));
+                result.Add(AepBundleInventory.Describe(draft, scopeRef));
                 if (Publish(document) && version is not null)
                 {
                     var published = (await toolSets.GetVersionExactAsync(scopeRef, document.Metadata.Namespace,
                         document.Metadata.Name, version, cancellationToken))?.Value;
                     if (published is not null && OwnedBy(published.Governance, installationReference))
-                        result.Add(Evidence(published, scopeRef, published.Version, published.DefinitionHash, true));
+                        result.Add(AepBundleInventory.Describe(published, scopeRef, published.Version, published.DefinitionHash, true));
                     else if (!allowMissing) throw Conflict("resource_missing", $"ToolSet version '{document.Metadata.Name}:{version}' is missing or has another owner.");
                 }
             }
@@ -232,14 +231,13 @@ public sealed class AepEnrollmentBundleProvisioner(
                     if (allowMissing) continue;
                     throw Conflict("resource_missing", $"Data Source Profile '{document.Metadata.Name}' is missing or has another owner.");
                 }
-                result.Add(Evidence(draft, scopeRef, draft.Definition.Version,
-                    Sha256(JsonSerializer.Serialize(draft.Definition, AepProtocol.JsonOptions)), false));
+                result.Add(AepBundleInventory.Describe(draft, scopeRef));
                 if (version is not null)
                 {
                     var published = (await profiles.GetRevisionAsync(document.Metadata.Namespace,
                         document.Metadata.Name, version, scopeRef, cancellationToken))?.Value;
                     if (published is not null && OwnedBy(published.Governance, installationReference))
-                        result.Add(Evidence(published, scopeRef, published.Version, published.DefinitionHash, true));
+                        result.Add(AepBundleInventory.Describe(published, scopeRef, published.Version, published.DefinitionHash, true));
                     else if (!allowMissing) throw Conflict("resource_missing", $"Profile revision '{document.Metadata.Name}:{version}' is missing or has another owner.");
                 }
             }
@@ -260,7 +258,7 @@ public sealed class AepEnrollmentBundleProvisioner(
                     ScopeRef = scopeRef,
                     Uid = draft.Uid,
                     Version = draft.Version,
-                    DefinitionHash = Hash(new { Definition = FlowDraftHash(draft), draft.ActiveVersion })
+                    DefinitionHash = AepBundleInventory.DefinitionHash(new { Definition = FlowDraftHash(draft), draft.ActiveVersion })
                 });
                 if (Publish(document) && version is not null)
                 {
@@ -314,12 +312,12 @@ public sealed class AepEnrollmentBundleProvisioner(
             if (document.Kind == ToolResourceKinds.ToolSet)
             {
                 var current = await toolSets.GetExactAsync(scopeRef, document.Metadata.Namespace, document.Metadata.Name, cancellationToken);
-                matches = current is null || Hash(current.Value.Definition) == Hash(WorkspaceBootstrapResource.Parse<ToolSetResource>(document).Definition);
+                matches = current is null || AepBundleInventory.DefinitionHash(current.Value.Definition) == AepBundleInventory.DefinitionHash(WorkspaceBootstrapResource.Parse<ToolSetResource>(document).Definition);
             }
             else if (document.Kind == DataSourceResourceKinds.DataSourceProfile)
             {
                 var current = await profiles.GetAsync(document.Metadata.Namespace, document.Metadata.Name, scopeRef, cancellationToken);
-                matches = current is null || Hash(current.Value.Definition) == Hash(WorkspaceBootstrapResource.Parse<DataSourceProfileResource>(document).Definition);
+                matches = current is null || AepBundleInventory.DefinitionHash(current.Value.Definition) == AepBundleInventory.DefinitionHash(WorkspaceBootstrapResource.Parse<DataSourceProfileResource>(document).Definition);
             }
             else if (document.Kind == FlowResourceKinds.Flow)
             {
@@ -344,7 +342,7 @@ public sealed class AepEnrollmentBundleProvisioner(
         }
     }
 
-    private static string FlowDraftHash(FlowResource value) => Hash(new
+    private static string FlowDraftHash(FlowResource value) => AepBundleInventory.DefinitionHash(new
     {
         value.Definition,
         value.Graph,
@@ -356,43 +354,11 @@ public sealed class AepEnrollmentBundleProvisioner(
         value.DisplayName
     });
 
-    private static string Hash<T>(T value) => Sha256(JsonSerializer.Serialize(value, AepProtocol.JsonOptions));
-
     private bool OwnedBy(ResourceGovernance value, string reference) =>
         value.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
         && value.ManagedBy.Reference == reference && value == governance.Current;
 
-    private static void EnsureInventoryMatches(IReadOnlyList<ExtensionManagedResource> expected,
-        IReadOnlyList<ExtensionManagedResource> actual)
-    {
-        foreach (var resource in expected)
-        {
-            var current = actual.SingleOrDefault(value => value.Kind == resource.Kind && value.Namespace == resource.Namespace
-                && value.Name == resource.Name && value.ScopeRef == resource.ScopeRef && value.Published == resource.Published);
-            if (current != resource)
-                throw Conflict("resource_drift", $"Governed resource '{resource.Kind}/{resource.Namespace}/{resource.Name}' no longer matches its recorded identity, version or definition.");
-        }
-    }
-
     private static AepBundleConflictException Conflict(string reason, string message) => new($"extension_bundle_{reason}", message);
-
-    private static ExtensionManagedResource Evidence(
-        Resource resource,
-        ResourceScopeRef scopeRef,
-        string? version,
-        string? definitionHash,
-        bool published) => new()
-        {
-            Kind = resource.Kind,
-            Namespace = resource.Namespace,
-            Name = resource.Name,
-            ScopeRef = scopeRef,
-            Uid = resource.Uid,
-            Generation = resource.Generation,
-            Version = version,
-            DefinitionHash = definitionHash,
-            Published = published
-        };
 
     private static ExtensionBundleInstallationResource Installation(
         ExtensionRegistrationResource registration,

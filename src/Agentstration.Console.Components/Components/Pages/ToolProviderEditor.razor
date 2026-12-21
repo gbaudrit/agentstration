@@ -161,6 +161,9 @@ else
     private string StatusLabel(string? status) { if (status is null) return "—"; var value = Localizer[$"Status.{status}"]; return value.ResourceNotFound ? status : value.Value; }
     private bool IsNew => string.IsNullOrWhiteSpace(Name);
     private bool CanMutate => IsNew || provider is not null && !provider.Governance.IsManaged && ResourceOwnershipContext.CanManage(provider.ScopeRef, Services);
+    private bool CanChangeToolActivation(ToolResource tool) => tool.ScopeRef is { } owner && tool.SupportsActivation
+        && ResourceOwnershipContext.CanManage(owner, Services)
+        && (Services.GetService<ConsoleContextState>()?.HasPermission(AuthorizationPermissions.ResourcesWrite) ?? true);
     private string Fingerprint => JsonSerializer.Serialize(model);
     private bool IsDirty => !loading && !baselinePending && baseline.Length > 0 && CanMutate && (Fingerprint != baseline || invalidInput);
     private string BackUrl => ResourceOwnershipContext.PreserveNavigation("/tools/providers", Services);
@@ -329,6 +332,7 @@ else
         if (!CanAdministerTools || busy || refreshing || !ResourceOwnershipContext.CanManage(tool.ScopeRef, Services) || provider is null) return;
         var version = loadVersion; var current = provider; busy = true;
         try { await Client.SetEnabledAsync(tool.ScopeRef!.Value, tool.Namespace, tool.Name, value, ToolStateETag(tool), cancellation.Token); var rows = await LoadToolsAsync(current); if (version == loadVersion) tools = rows; }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (version == loadVersion) { failed = true; message = exception.Message; } } finally { if (version == loadVersion) busy = false; }
     }
     private async Task EnableGroupAsync(IReadOnlyList<Guid> uids, bool enabled)

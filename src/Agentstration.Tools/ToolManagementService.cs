@@ -74,22 +74,31 @@ public sealed class ToolManagementService(
     {
         var storedProvider = await GetProviderAsync(providerName, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolProvider, providerName));
-        return await RefreshDiscoveryAsync(storedProvider, cancellationToken);
+        return await RefreshDiscoveryAsync(storedProvider, null, cancellationToken);
     }
+
+    public Task<ToolDiscoveryDiff> RefreshDiscoveryExactAsync(
+        ResourceScopeRef scopeRef,
+        string providerName,
+        ResourceNamespace @namespace,
+        CancellationToken cancellationToken) =>
+        RefreshDiscoveryExactAsync(scopeRef, providerName, @namespace, null, cancellationToken);
 
     public async Task<ToolDiscoveryDiff> RefreshDiscoveryExactAsync(
         ResourceScopeRef scopeRef,
         string providerName,
         ResourceNamespace @namespace,
+        IReadOnlySet<string>? requiredTools,
         CancellationToken cancellationToken)
     {
         var storedProvider = await GetProviderExactAsync(scopeRef, providerName, @namespace, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolProvider, providerName, @namespace));
-        return await RefreshDiscoveryAsync(storedProvider, cancellationToken);
+        return await RefreshDiscoveryAsync(storedProvider, requiredTools, cancellationToken);
     }
 
     private async Task<ToolDiscoveryDiff> RefreshDiscoveryAsync(
         StoredResource<ToolProviderResource> storedProvider,
+        IReadOnlySet<string>? requiredTools,
         CancellationToken cancellationToken)
     {
         var provider = storedProvider.Value;
@@ -118,6 +127,11 @@ public sealed class ToolManagementService(
                     && value.Value.Definition.Provider?.Name == provider.Name
                     && value.Value.Definition.Provider.ScopeRef == providerScope)
                 .ToDictionary(value => value.Value.Definition.ExternalId!, StringComparer.Ordinal);
+            if (requiredTools is not null)
+                foreach (var required in requiredTools)
+                    if (!existing.ContainsKey(required) && !result.Tools.Any(tool => tool.ExternalId == required))
+                        throw new ToolResourceValidationException(
+                            $"Required bundle Tool contribution '{required}' was not materialized by registration '{provider.Name}'.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var newCount = 0;
             var changed = 0;
@@ -157,7 +171,7 @@ public sealed class ToolManagementService(
                             Description = descriptor.Description,
                             Provider = new ResourceReference(provider.Name, providerScope, provider.Namespace),
                             ExternalId = descriptor.ExternalId,
-                            Enabled = false,
+                            Enabled = requiredTools?.Contains(descriptor.ExternalId) == true,
                             Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = now, LastSeenAt = now },
                             Schema = new ToolSchema { Input = descriptor.InputSchema, Output = descriptor.OutputSchema },
                             Metadata = descriptor.Metadata
@@ -239,7 +253,19 @@ public sealed class ToolManagementService(
         if (scopeRef.Kind != ResourceScopeKind.Workspace)
             throw new ToolResourceValidationException("Instance- and Tenant-owned Tools must be materialized by AEP discovery.");
         return await scopeOperations.WriteAsync(resource, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
-            await store.PutExactAsync(scopeRef, resource with { ScopeRef = scopeRef, Generation = Math.Max(1, resource.Generation), Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded } }, ifMatch, ifNoneMatch, token), cancellationToken);
+        {
+            var current = await GetToolExactAsync(scopeRef, resource.Name, resource.Namespace, token);
+            var generation = current is null ? Math.Max(1, resource.Generation) : current.Value.Generation;
+            if (current is not null && current.Value.Definition.Execution != resource.Definition.Execution)
+                generation = checked(generation + 1);
+            return await store.PutExactAsync(scopeRef, resource with
+            {
+                ScopeRef = scopeRef,
+                Uid = current?.Value.Uid ?? resource.Uid,
+                Generation = generation,
+                Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded }
+            }, ifMatch ?? current?.ETag, ifNoneMatch, token);
+        }, cancellationToken);
     }
 
     public static void ValidateProvider(ToolProviderResource resource)
@@ -270,6 +296,7 @@ public sealed class ToolManagementService(
     public static void ValidateTool(ToolResource resource)
     {
         ValidateIdentity(resource, ToolResourceKinds.Tool);
+        ToolExecutionPolicy.Validate(resource.Definition.Execution);
         if (string.IsNullOrWhiteSpace(resource.Definition.DisplayName)) throw new ToolResourceValidationException("Tool displayName is required.");
         if (resource.Definition.Provider is not null)
         {

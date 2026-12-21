@@ -75,8 +75,8 @@ jobs:
             shard: 1
             shards: 1
     runs-on: ubuntu-latest
-    # Cold host preparation exceeded 11 minutes; budget it separately from smoke and evidence upload.
-    timeout-minutes: 35
+    # Budget cold host preparation and evidence separately; a complete smoke shard reached 19.8 minutes.
+    timeout-minutes: 40
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -136,7 +136,7 @@ jobs:
         working-directory: automation/playwright
         run: npm run test:fixtures && npm run test:components
       - name: Run browser UX smoke tests
-        timeout-minutes: 20
+        timeout-minutes: 25
         working-directory: automation/playwright
         env:
           AGENTSTRATION_PLAYWRIGHT_NO_BUILD: true

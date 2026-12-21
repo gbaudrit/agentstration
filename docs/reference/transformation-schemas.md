@@ -48,6 +48,15 @@ The two profiles may also be composed in declaration-first order in one explicit
 application. Tenant and Workspace applications require their explicit target. Reapplying either
 profile preserves the existing identities, published versions and accepted pins.
 
+For the complete reusable content sequence, then apply the optional
+[`rss-2-0-flow` profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/rss-2-0-flow/README.md)
+at Instance scope. It publishes the ordinary editable `rss-2-0-items@1.0.0` Flow:
+RSS XML string → conversion → item extraction → projection of `title`,
+`description`, `publishedAt` and `link` → one Artifact per item. The profile neither
+acquires content nor changes existing Data Sources. Select the Flow explicitly
+instead of the equivalent direct function calls. Preview publishes nothing;
+production Storage publication remains owned by the Data Source.
+
 Ownership and use authorization are separate. A single Instance installation can
 be shared with selected descendants without copying its Schemas or Function.
 Schema `usePolicy.grants` identify authorized Tenant/Workspace scopes and may

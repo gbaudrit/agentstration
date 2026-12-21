@@ -219,10 +219,10 @@ class ManualTests(unittest.TestCase):
 
     def test_worker_protocol_is_from_published_source_and_must_be_supported(self):
         entry = copy.deepcopy(self.metadata.entries['maf-worker'])
-        entry['executionMaterialVersions'] = ['1.0']
+        entry['executionMaterialVersions'] = ['1.0', '1.1', '1.2']
         path = 'deploy/images/workers/maf-worker.json'
         self.metadata.files[path] = json.dumps(entry)
-        self.assertEqual(['1.0'], self.resolve()['deliveries']['worker']['component']['executionMaterialVersions'])
+        self.assertEqual(['1.0', '1.1', '1.2'], self.resolve()['deliveries']['worker']['component']['executionMaterialVersions'])
         entry['awpVersion'] = '2.0'
         self.metadata.files[path] = json.dumps(entry)
         with self.assertRaisesRegex(ValueError, 'protocol metadata'):

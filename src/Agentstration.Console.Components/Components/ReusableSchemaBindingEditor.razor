@@ -2,7 +2,7 @@
 
 <SchemaBindingEditor Title="@Title" TestId="@TestId" Binding="@Binding" LegacySchema="@LegacySchema"
     SchemaVersions="versions" ValueChanged="@ValueChanged" ReadOnly="@ReadOnly"
-    HelpText="@HelpText" ShowSourceControls="@ShowSourceControls"
+    HelpText="@HelpText" ShowSourceControls="@ShowSourceControls" ShowSharedSchemaDocument="@ShowSharedSchemaDocument"
     DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
 
 @code {
@@ -14,6 +14,7 @@
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public string? HelpText { get; set; }
     [Parameter] public bool ShowSourceControls { get; set; } = true;
+    [Parameter] public bool ShowSharedSchemaDocument { get; set; } = true;
 
     private IReadOnlyList<FlowDesignerSchemaVersion> versions = [];
 

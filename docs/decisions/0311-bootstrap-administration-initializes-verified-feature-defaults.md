@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-01
-- Related: [#1436](https://github.com/gbaudrit/agentstration/issues/1436), [ADR-0241](0241-bootstrap-declares-local-descendant-access.md), [ADR-0308](0308-resource-access-composes-descendant-rules-and-verified-contributions.md), [ADR-0309](0309-feature-administration-previews-operational-access.md), [ADR-0310](0310-provider-and-service-type-operational-activation.md)
+- Related: [#1436](https://github.com/gbaudrit/agentstration/issues/1436), [ADR-0241](0241-bootstrap-declares-local-descendant-access.md), [ADR-0344](0344-resource-access-composes-descendant-rules-and-verified-contributions.md), [ADR-0345](0345-feature-administration-previews-operational-access.md), [ADR-0346](0346-provider-and-service-type-operational-activation.md)
 
 ## Context
 

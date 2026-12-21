@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: rss-2-0-complete
+definition:
+  displayName: Nantes - RSS, OpenAPI and Knowledge
+  description: Configures Google News RSS and Nantes Métropole OpenAPI as structured Data Sources, publishes and exposes their default Queries, and connects both sources to one Knowledge Source.
+  targetScope: instance

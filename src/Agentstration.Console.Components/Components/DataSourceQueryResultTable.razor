@@ -1,0 +1,46 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+<div class="query-result" data-testid="query-preview-result">
+    @if (rows.Count == 0)
+    {
+        <p role="status">@Localizer["Queries.NoResults"]</p>
+    }
+    else
+    {
+        <DataGrid TItem="JsonElement" Items="rows" ScrollLabel="@Localizer["Queries.Results"]">
+            <Header><tr>@foreach (var column in columns) { <th scope="col"><span class="query-result-value">@column</span></th> }</tr></Header>
+            <Row Context="row">
+                <tr>
+                    @foreach (var column in columns)
+                    {
+                        var value = Cell(row, column);
+                        <td>
+                            @if (value is { Length: > 80 }) { <ValueDisclosure Value="@value" /> }
+                            else { <span class="query-result-value">@value</span> }
+                        </td>
+                    }
+                </tr>
+            </Row>
+        </DataGrid>
+        <FormSection Title="JSON" Collapsible InitiallyCollapsed>
+            <pre class="runner-json">@JsonSerializer.Serialize(rows, Pretty)</pre>
+        </FormSection>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DataSourceDocumentQueryResult Result { get; set; } = null!;
+    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true };
+    private IReadOnlyList<JsonElement> rows = [];
+    private IReadOnlyList<string> columns = [];
+    protected override void OnParametersSet()
+    {
+        rows = Result.Page.Documents.Select(document => document.Value)
+            .Concat(Result.Page.Groups).Where(value => value.ValueKind == JsonValueKind.Object).ToArray();
+        columns = rows.SelectMany(row => row.EnumerateObject()).Select(property => property.Name).Distinct(StringComparer.Ordinal).ToArray();
+    }
+    private static string? Cell(JsonElement row, string property) => !row.TryGetProperty(property, out var value) ? "—"
+        : value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText();
+}

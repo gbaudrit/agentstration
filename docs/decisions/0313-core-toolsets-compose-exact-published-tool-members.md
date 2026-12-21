@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-The native Staged artifacts and Knowledge ToolSets are composed by platform provisioning components, while their Tools are governed by the internal Tool component. Requiring identical component references excludes their published members from verified access administration and inheritance. The membership requirement in ADR-0308 must retain exact proofs without treating platform component names as resource ownership.
+The native Staged artifacts and Knowledge ToolSets are composed by platform provisioning components, while their Tools are governed by the internal Tool component. Requiring identical component references excludes their published members from verified access administration and inheritance. The membership requirement in ADR-0344 must retain exact proofs without treating platform component names as resource ownership.
 
 ## Decision
 

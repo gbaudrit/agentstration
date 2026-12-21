@@ -15,6 +15,22 @@ test('Tool simulation and real execution preserve their governed contracts @smok
   expect(evidence.afterRealExecution.notifications).toBe(evidence.beforeSimulation.notifications + 1);
 });
 
+test('Instance Tool execution delivers a durable notification to the Console menu @smoke @responsive', async ({ page, product }) => {
+  const pages = new ProductPages(page);
+  await authenticateConsole({ ...product, pages, checkpoint: ignoreCheckpoints }, {});
+  const tool = pages.toolExecution;
+  const title = `Playwright Instance notification ${Date.now()}`;
+  const message = 'Created by the built-in Tool in the Instance context.';
+  await tool.open(product.consoleUrl, 'agentstration.work.notification.create', undefined, '/instance');
+  await tool.openExecution();
+  await tool.selectRealExecution();
+  await tool.fillNotification(title, message);
+  expect((await tool.run()).notificationId).toMatch(/^[0-9a-f-]{36}$/i);
+  await tool.assertNotificationInMenu(title, message);
+  await page.reload();
+  await tool.assertNotificationInMenu(title, message);
+});
+
 test('Tool execution preserves the English and French locale contracts @smoke @locale', async ({ page, product }) => {
   const pages = new ProductPages(page);
   await authenticateConsole({ ...product, pages, checkpoint: ignoreCheckpoints }, {});

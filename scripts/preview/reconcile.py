@@ -14,6 +14,8 @@ import cloudflare
 import capacity
 import contract
 import extensions
+import deployment_profiles as profiles
+import extension_deployments
 import issue_commands as commands
 import manual
 import preview
@@ -72,6 +74,9 @@ class GitHub:
         sha = pull.get('head', {}).get('sha')
         preview.require(isinstance(sha, str) and preview.SHA.fullmatch(sha), 'Invalid automatic PR source SHA.')
         result = {'pullRequest': pull['number'], 'optInEvent': grant['id'], 'optInAt': grant['created_at'], 'sourceSha': sha}
+        selected_profiles = profiles.from_body(pull.get('body'))
+        if selected_profiles:
+            result['profileGuids'] = selected_profiles
         if REDEPLOY in [item.get('name') for item in pull.get('labels', [])]:
             reset = self.label_grant(pull, REDEPLOY)
             preview.require(reset is not None, 'Automatic reset requires current maintainer write access.')
@@ -136,18 +141,21 @@ def removal_reason(record, github, now):
     return None
 
 
-def eligible_change(record, approval, selected):
+def eligible_change(record, approval, selected, extension_options=None, preserve_administration=False):
     if record is None:
         return True
     previous = record.get('automation')
-    changed_intent = not previous or any(previous.get(key) != approval.get(key) for key in ('sourceSha', 'optInEvent', 'redeployEvent'))
+    changed_intent = not previous or any(previous.get(key) != approval.get(key) for key in ('sourceSha', 'optInEvent', 'redeployEvent', 'profileGuids'))
     if record['destroyed']:
         if previous:
             return changed_intent  # TTL/manual removal stays removed until a new head or explicit re-opt-in.
         deleted = (record.get('deletion') or {}).get('completedAt')
         return bool(deleted and datetime.fromisoformat(approval['optInAt']) > datetime.fromisoformat(deleted))
-    return (changed_intent or not record['initialized'] or record.get('access') and not record['access']['verified']
-            or list(record['request'].get('extensions', {})) != selected)
+    return (changed_intent or not record['initialized'] and not preserve_administration
+            or record.get('access') and not record['access']['verified']
+            or list(record['request'].get('extensions', {})) != selected
+            or extension_deployments.intent(record['request'].get('extensionDeployments', {}))
+            != extension_deployments.intent(extension_deployments.freeze(selected, extension_options)))
 
 
 def inventory(variables):
@@ -276,10 +284,14 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
             pull = github.pull(number)
             approval = github.approval(pull)
             selected = extensions.from_labels(pull.get('labels', []))
+            recipe_options = extensions.options_from_labels(pull.get('labels', []))
             previous = current.get(environment)
             if previous and (removal_reason(previous, github, now) or previous.get('deletion', {}).get('completedAt', True) is None):
                 continue
-            if not eligible_change(previous, approval, selected):
+            observed = observed_states.get(environment) or {}
+            preserve_administration = (observed.get('administrationReady') is True
+                and observed.get('applicationReady') is False and bool(observed.get('url')))
+            if not eligible_change(previous, approval, selected, recipe_options, preserve_administration):
                 if not apply or previous['destroyed']:
                     continue
                 try:
@@ -291,6 +303,10 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
                     if not diagnostics.intersection(item.get('name') for item in pull.get('labels', [])):
                         report(environment, feedback.completed(observed, 'status', github.repository, run_url, previous['request']))
                     continue
+                if observed.get('administrationReady') is True and observed.get('applicationReady') is False and observed.get('url'):
+                    # Preserve the diagnostic session; a changed intent or explicit deploy can retry.
+                    report(environment, feedback.completed(observed, 'status', github.repository, run_url, previous['request']))
+                    continue
                 # Restore an owned opted-in preview through ordinary deploy, never through implicit reset.
             stage = 'selection'
             sync(environment, operation='deploy', outcome='pending')
@@ -298,9 +314,13 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
             old_intent = (previous or {}).get('automation') or {}
             reset = bool(approval.get('redeployEvent') and previous and not previous['destroyed'] and (
                 any(old_intent.get(key) != approval.get(key) for key in ('sourceSha', 'optInEvent', 'redeployEvent'))
-                or list(previous['request'].get('extensions', {})) != selected))
+                or list(previous['request'].get('extensions', {})) != selected
+                or extension_deployments.intent(previous['request'].get('extensionDeployments', {}))
+                != extension_deployments.intent(extension_deployments.freeze(selected, recipe_options))))
             options = {**commands.parse('/preview deploy'), 'environment_id': environment,
-                       'revision': approval['sourceSha'], 'extensions': selected, 'preview_pr': number}
+                       'revision': approval['sourceSha'], 'extensions': selected, 'preview_pr': number,
+                       'profile_guids': approval.get('profileGuids', []), 'selection_pull_request': number,
+                       **({'extension_options': recipe_options} if recipe_options else {})}
             if previous and not previous['destroyed']:
                 options['database'] = previous['request']['database']
                 options['ttl_hours'] = previous['request']['ttlHours']
@@ -317,18 +337,22 @@ def reconcile(github, records, resources, variables, apply=False, execute=azure.
                             'sourceSha': approval['sourceSha'], 'extensions': selected})
             if apply:
                 stage = 'deployment'
-                def guard(latest, expected=approval, ids=selected, old=previous, desired=request):
+                def guard(latest, expected=approval, ids=selected, modifiers=recipe_options, old=previous, desired=request):
                     if old and (latest is None or latest['ownerId'] != old['ownerId']):
                         return False
                     if old is None and latest and (latest['initialized'] or latest['request'] != desired):
                         return False
                     fresh = github.pull(expected['pullRequest'])
-                    return github.approval(fresh) == expected and extensions.from_labels(fresh.get('labels', [])) == ids
+                    return (github.approval(fresh) == expected and extensions.from_labels(fresh.get('labels', [])) == ids
+                            and extensions.options_from_labels(fresh.get('labels', [])) == modifiers)
                 report(environment, feedback.planned(request, 'deploy', github.repository, run_url, reset))
                 value = execute('deploy', request, automation_context=approval, guard=guard,
                                 reset_before_deploy=reset,
                                 extension_configuration=variables.get('PREVIEW_EXTENSION_CONFIGURATION') or '{}')
-                sync(environment, value, operation='deploy', outcome='success')
+                ready = value['state'] == 'running'
+                if not ready:
+                    failures.append({'environmentId': environment, 'code': 'deployment-unready', 'stage': stage})
+                sync(environment, value, operation='deploy', outcome='success' if ready else 'error')
                 report(environment, feedback.completed(value, 'deploy', github.repository, run_url, request, reset))
         except manual.SelectionError as error:
             target = pending if error.public['code'] in ('image-unavailable', 'ci-pending') else failures

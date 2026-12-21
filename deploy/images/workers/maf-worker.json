@@ -6,12 +6,12 @@
   "entrypoint": "Agentstration.Runtime.Worker.MicrosoftAgentFramework.dll",
   "dockerfile": "Dockerfile.worker",
   "versionFile": "src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/version.txt",
-  "testProject": "tests/Agentstration.Runtime.Tests/Agentstration.Runtime.Tests.csproj",
+  "testProject": "tests/Agentstration.Runtime.Worker.MicrosoftAgentFramework.slnx",
   "testFilter": "FullyQualifiedName~Awp|FullyQualifiedName~RuntimeWorker",
   "imageName": "worker-maf",
   "platform": "linux/amd64",
   "awpVersion": "1.0",
   "runtimeKind": "microsoft-agent-framework",
   "capabilityVersion": "1.0",
-  "executionMaterialVersions": ["1.0", "1.1"]
+  "executionMaterialVersions": ["1.0", "1.1", "1.2", "1.4", "1.5"]
 }

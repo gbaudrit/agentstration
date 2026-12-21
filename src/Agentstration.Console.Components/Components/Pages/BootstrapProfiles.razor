@@ -26,7 +26,7 @@
         }
     </Metrics>
     <PrimaryActions><button type="button" class="button-primary" disabled="@(!interactive || busy)" @onclick="OpenRemoteBootstrap">@T("Remote.Title")</button></PrimaryActions>
-    <Actions><button type="button" class="button-secondary" @onclick="() => configurationOpen = true">@T("CatalogConfiguration")</button></Actions>
+    <Actions><a class="button-secondary" href="/settings/bootstrap/applied">@T("AppliedProfiles")</a><button type="button" class="button-secondary" @onclick="() => configurationOpen = true">@T("CatalogConfiguration")</button></Actions>
     <Feedback>
         @if (view is not null && !denied && error is not null) { <p class="error-panel" role="alert">@error</p> }
     </Feedback>
@@ -335,6 +335,7 @@ else
         {
             Filters = [new("scope", T("Target"), CollectionFilterKind.Choice) { Options = Enum.GetValues<BootstrapProfileScope>().Select(scope => new CollectionFilterOption(scope.ToString(), ScopeLabel(scope))).ToArray() }]
         },
+        new("version", T("ProfileVersion"), profile => @<span>@profile.Version</span>),
         new("resources", T("Resources"), profile => @<span>@profile.ResourceCount</span>),
         new("description", T("Details"), profile => @<span>@profile.Description</span>)
     ];
@@ -420,6 +421,7 @@ else
                 selectedProfiles.Clear();
                 selectedProfiles.Add(sourceProfile.Name);
                 SyncBindings();
+                await LoadBindingOptionsAsync();
             }
         }
         catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden) { Deny(); }
@@ -434,7 +436,7 @@ else
     }
 
     private bool CanSelect(BootstrapProfileSummary profile) => seedReceipt is null && sourceSelection is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
-    private void ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
+    private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
         if (args.Value is true && !selectedProfiles.Contains(profile.Name)) selectedProfiles.Add(profile.Name);
         else if (args.Value is not true) { selectedProfiles.Remove(profile.Name); targetChoices.Remove(profile.Name); }
@@ -443,13 +445,16 @@ else
         SyncBindings(); bindingOptions.Clear(); preview = null; previewSelection = null;
         foreach (var input in bindingTargets.Values.Where(input => input.TargetProfile is { } producer && !selectedProfiles.Contains(producer)))
         { input.Name = string.Empty; input.ScopeRef = null; input.TargetProfile = null; }
+        await LoadBindingOptionsAsync();
     }
     private bool CanMove(int index, int offset) => index + offset >= 0 && index + offset < selectedProfiles.Count
         && Profile(selectedProfiles[index]).Scope == Profile(selectedProfiles[index + offset]).Scope;
-    private void Move(int index, int offset)
+    private async Task Move(int index, int offset)
     {
         if (!CanMove(index, offset)) return;
         var item = selectedProfiles[index]; selectedProfiles.RemoveAt(index); selectedProfiles.Insert(index + offset, item); preview = null;
+        bindingOptions.Clear();
+        await LoadBindingOptionsAsync();
     }
     private sealed record TargetOption(string Value, string Label, BootstrapApplicationTarget? Target = null, BootstrapPlannedTarget? Planned = null);
     private TargetOption? SelectedTarget(string profile) => TargetOptions(profile).FirstOrDefault(option => option.Value == targetChoices.GetValueOrDefault(profile));
@@ -487,6 +492,10 @@ else
         foreach (var input in bindingTargets.Values.Where(input => input.TargetProfile is not null)) { input.Name = string.Empty; input.ScopeRef = null; input.TargetProfile = null; }
         foreach (var item in SelectedBindings.Where(item => item.Profile == profile))
             bindingTargets[BindingKey(profile, item.Binding.Name)] = new(item.Binding.DefaultTarget?.Name ?? string.Empty, item.Binding.DefaultTarget?.Namespace?.Value ?? "default", item.Binding.DefaultTarget?.ScopeRef);
+        await LoadBindingOptionsAsync();
+    }
+    private async Task LoadBindingOptionsAsync()
+    {
         if (!selectedProfiles.All(name => Profile(name).Scope == BootstrapProfileScope.Instance || SelectedTarget(name) is not null)) return;
         busy = true;
         try
@@ -497,7 +506,7 @@ else
                 var request = sourceSelection is null && selectedProfiles.Count > 1
                     ? new BootstrapBindingTargetsRequest(null, item.TargetKind, [], Applications: Applications(), ConsumerProfile: item.Profile)
                     : new(target, item.TargetKind, sourceSelection is null && seedReceipt is null ? [item.Profile] : [], sourceSelection) { Seed = SeedPin };
-                if (request.Applications is not null || target?.WorkspaceId is not null)
+                if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService)
                     bindingOptions[item.Profile + "\n" + item.TargetKind] = await Client.GetBindingTargetsAsync(request, lifetime.Token);
             }
         }

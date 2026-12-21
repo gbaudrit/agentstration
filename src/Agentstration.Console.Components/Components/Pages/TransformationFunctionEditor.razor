@@ -97,7 +97,7 @@ else
     private NativeFunctionDescriptor? Selected => WithContentContracts(implementations.FirstOrDefault(item => TransformationFunctionEditorModel.ImplementationIdentity(item) == model.ImplementationKey));
     private NativeFunctionDescriptor? SavedImplementation => original is null ? null : WithContentContracts(implementations.FirstOrDefault(item => TransformationFunctionEditorModel.ImplementationIdentity(item) == TransformationFunctionEditorModel.From(original).ImplementationKey));
     private NativeFunctionDescriptor? WithContentContracts(NativeFunctionDescriptor? descriptor) => descriptor is not null && original?.Definition.Versions.LastOrDefault()?.TransformationSnapshot is { } mapping
-        ? descriptor with { InputSchema = FunctionInvocationSchemas.XmlContent, OutputSchema = mapping.Output.Content } : descriptor;
+        ? descriptor with { InputSchema = FunctionInvocationSchemas.TextContent, OutputSchema = mapping.Output.Content } : descriptor;
     private IReadOnlyList<ResourceScopeTargetResponse>? ScopeTargets => model.ScopeRef is { } owner ? [new(owner, owner.Kind, owner.Value, CanEdit)] : null;
     private string T(string key) => Localizer[key];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)

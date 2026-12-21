@@ -102,14 +102,21 @@ internal static class StandaloneHostServiceCollectionExtensions
         return services;
     }
 
-    internal static IServiceCollection AddAgentstrationBackgroundWorkers(this IServiceCollection services, bool enabled)
+    internal static IServiceCollection AddAgentstrationBackgroundWorkers(
+        this IServiceCollection services, IConfiguration configuration, bool enabled)
     {
         if (!enabled) return services;
+        var deferredToolWorkerOptions = configuration
+            .GetSection(RuntimeDeferredToolWorkerOptions.SectionName)
+            .Get<RuntimeDeferredToolWorkerOptions>() ?? new();
+        deferredToolWorkerOptions.Validate();
+        services.AddSingleton(deferredToolWorkerOptions);
         services.AddHostedService<ModelProviderDiscoveryWorker>();
         services.AddHostedService<AepAutomaticEnrollmentWorker>();
         services.AddHostedService<LocalWorkExecutionWorker>();
         services.AddHostedService<WorkPlanExecutionWorker>();
         services.AddHostedService<RuntimeAssignmentLeaseReaper>();
+        services.AddHostedService<RuntimeDeferredToolWorker>();
         services.AddHostedService<FlowRunRecoveryWorker>();
         services.AddHostedService<SourceRefreshWorker>();
         return services;

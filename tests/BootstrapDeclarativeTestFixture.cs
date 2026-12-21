@@ -188,13 +188,14 @@ public sealed partial class DeclarativeBootstrapTests
         definition: {}
         """;
 
-    private static string Profile(string name, string targetScope) => $$"""
+    private static string Profile(string name, string targetScope, string version = "1.0.0") => $$"""
         apiVersion: {{ResourceApiVersions.CoreV1}}
         kind: BootstrapProfile
         metadata:
           name: {{name}}
         definition:
           displayName: {{name}}
+          version: {{version}}
           targetScope: {{targetScope}}
         """;
 

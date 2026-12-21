@@ -95,14 +95,14 @@ public sealed partial class DeclarativeBootstrapTests
         var profile = (await catalog.LoadAsync(["nantes-alertes"], default)).Single();
         Assert.AreEqual("Nantes - Alertes", profile.Summary.DisplayName);
         Assert.AreEqual(BootstrapProfileScope.Instance, profile.Summary.Scope);
-        Assert.HasCount(13, profile.Resources);
+        Assert.HasCount(10, profile.Resources);
         Assert.HasCount(2, profile.Resources.Where(item => item.Resource.Kind == "ConnectedServiceOperationDiscovery").ToArray());
         var text = string.Join('\n', profile.Resources.Select(item => item.Resource.Definition.GetRawText()));
-        var initializer = profile.Resources.Single(item => item.Resource.Kind == "Secret").Resource.Definition.GetProperty("valueFrom");
-        CollectionAssert.AreEqual(new[] { "configuration" }, initializer.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.IsFalse(profile.Resources.Any(item => item.Resource.Kind is "Secret" or "Vault"));
+        Assert.AreEqual(BootstrapBindingTargetKind.ConnectedService, profile.Summary.Bindings.Single().TargetKind);
         Assert.DoesNotContain("operationUid", text, StringComparison.Ordinal);
         Assert.DoesNotContain("storageUid", text, StringComparison.Ordinal);
-        StringAssert.Contains(text, "Agentstration:Bootstrap:Secrets:NantesPostgreSqlPassword");
+        Assert.DoesNotContain("NantesPostgreSqlPassword", text, StringComparison.Ordinal);
         var snapshot = await catalog.GetSnapshotAsync(default);
         Assert.IsFalse(snapshot.InitialBootstrapEnabled, "Discovering a profile must not activate initial bootstrap.");
         Assert.DoesNotContain("nantes-alertes", snapshot.InitialProfiles);
@@ -195,7 +195,7 @@ public sealed partial class DeclarativeBootstrapTests
 
     [TestMethod]
     [Timeout(90_000)]
-    public async Task MissingWrongKindAndCollectionReferencesFailPreviewBeforeAnyDiscovery()
+    public async Task MissingWrongKindAndRetiredCollectionReferencesFailPreviewBeforeAnyDiscovery()
     {
         using var directory = new TemporaryDirectory();
         await WriteCompleteFixtureAsync(directory.Path);
@@ -210,6 +210,7 @@ public sealed partial class DeclarativeBootstrapTests
         foreach (var text in new[] { original.Replace("name: fixture-content", "name: absent", StringComparison.Ordinal),
                      original.Replace("name: fixture-content", "name: fixture-content, kind: ConnectedService", StringComparison.Ordinal),
                      original.Replace("    rule:", "    documentCollection: absent\n    rule:", StringComparison.Ordinal),
+                     original.Replace("    rule:", "    documentCollectionUid: 0280e64c-f4be-421c-b8d5-149f300a1b66\n    rule:", StringComparison.Ordinal),
                      original.Replace("output: data", "output: absent", StringComparison.Ordinal) })
         {
             await File.WriteAllTextAsync(data, text);

@@ -12,6 +12,7 @@ import sys
 import uuid
 
 import contract
+import deployment_profiles as profiles
 import container_health
 import extensions
 import preview
@@ -65,6 +66,9 @@ def locked(root, environment_id):
 
 
 def result(request, state, resources=None, daemon=None, metadata=None):
+    if state == "running" and metadata is not None and "deploymentProfiles" in request and (
+        (metadata or {}).get("appliedDeploymentProfiles") != [item["guid"] for item in request["deploymentProfiles"]]):
+        state = "drifted"
     inspected = resources is not None
     resources = resources or {"containers": [], "volumes": [], "networks": []}
     identifiers = {kind: [item["Name"] if kind == "volumes" else item["Id"] for item in values]
@@ -81,6 +85,8 @@ def result(request, state, resources=None, daemon=None, metadata=None):
             "observedImages": {item["Config"]["Labels"].get("com.docker.compose.service", "unknown"): item["Config"]["Image"]
                                for item in resources["containers"]},
             "state": state, "url": url, "expiresAt": expiry,
+            "deploymentProfiles": (metadata or {}).get("appliedDeploymentProfiles", []),
+            "bootstrapOutcome": "ready" if state == "running" and metadata is not None else "not-confirmed",
             "health": container_health.from_containers(contract.images(request), resources["containers"]) if inspected else {},
             "providerResourceIds": {"dockerDaemon": daemon, "composeProject": "preview-" + request["environmentId"], **identifiers} if daemon else {}}
 
@@ -99,7 +105,8 @@ def observed(request, resources):
                             for item in containers) else "unhealthy"
 
 
-def execute(action, request, state_root, bootstrap=None, now=None, extension_configuration=None, reset_before_deploy=False):
+def execute(action, request, state_root, bootstrap=None, now=None, extension_configuration=None, reset_before_deploy=False,
+            after_start=None):
     preview.require(type(reset_before_deploy) is bool and (not reset_before_deploy or
                     action == 'deploy' and request['provider'] == 'azure-vm'),
                     'Reset-before-deploy requires an Azure deployment.')
@@ -132,11 +139,15 @@ def execute(action, request, state_root, bootstrap=None, now=None, extension_con
         metadata = preview.read_json(path) if path.exists() else None
         resources = inventory(project)
         if metadata:
-            contract.fields(metadata, ("schemaVersion", "environmentId", "dockerDaemon", "ownerId", "createdAt", "request", "expiresAt"))
+            contract.fields(metadata, ("schemaVersion", "environmentId", "dockerDaemon", "ownerId", "createdAt", "request", "expiresAt",
+                                       *(["appliedDeploymentProfiles"] if "appliedDeploymentProfiles" in metadata else [])))
             preview.require(metadata["schemaVersion"] == 1 and metadata["environmentId"] == request["environmentId"]
                             and metadata["dockerDaemon"] == daemon, "Lifecycle state belongs to another environment or Docker daemon.")
             uuid.UUID(metadata["ownerId"])
             previous = contract.validate(metadata["request"])
+            if action == 'deploy' and any(resources.values()):
+                import extension_deployments
+                extension_deployments.require_preserving_change(previous, request)
             state_path = directory / "deployment.json"
             if state_path.exists():
                 preview.require(not state_path.is_symlink() and preview.read_json(state_path).get("deploymentOwnerId") == metadata["ownerId"],
@@ -144,7 +155,8 @@ def execute(action, request, state_root, bootstrap=None, now=None, extension_con
             owned(resources, metadata["ownerId"])
             preview.require(request["database"] == previous["database"], "An existing lifecycle cannot switch databases.")
             if action != "deploy":
-                preview.require(contract.images(request) == contract.images(previous) and request["target"] == previous["target"],
+                preview.require(contract.images(request) == contract.images(previous) and request["target"] == previous["target"]
+                                and request.get("deploymentProfiles", []) == previous.get("deploymentProfiles", []),
                                 "Status/destroy must identify the recorded deployment; stale image or target selections are rejected.")
         else:
             preview.require(not any(resources.values()), "Unmanaged project resources exist; restore their original state or choose another environment ID.")
@@ -156,7 +168,9 @@ def execute(action, request, state_root, bootstrap=None, now=None, extension_con
             state = preview.prepare(directory, request["deliveries"]["server"], request["deliveries"]["worker"],
                                     request["environmentId"], port=request["target"]["port"], registry=request["registry"],
                                     bootstrap=bootstrap, database=request["database"], postgres_image=request.get("postgresImage"),
-                                    extension_deliveries=request.get("extensions", {}), extension_configuration=settings)
+                                    extension_deliveries=request.get("extensions", {}), extension_configuration=settings,
+                                    deployment_profiles=request.get("deploymentProfiles"),
+                                    extension_deployments=request.get('extensionDeployments', {}))
             if metadata is None:
                 created = now or datetime.now(timezone.utc)
                 metadata = {"schemaVersion": 1, "environmentId": request["environmentId"], "dockerDaemon": daemon,
@@ -174,19 +188,29 @@ def execute(action, request, state_root, bootstrap=None, now=None, extension_con
             selected_services = set(contract.images(request))
             for item in resources["containers"]:
                 name = item["Config"]["Labels"].get("com.docker.compose.service", "")
-                if name.startswith("extension-") and name not in selected_services:
-                    preview.require(name[len("extension-"):] in state.get("extensionKeys", {}),
+                if name not in selected_services and name not in ('server', 'worker', 'postgres'):
+                    import extension_deployments
+                    historical = extension_deployments.images(state.get('extensionDeploymentHistory', {}))
+                    preview.require(name.startswith('extension-') and name[len("extension-"):] in state.get("extensionKeys", {}) or name in historical,
                                     "Unexpected extension container; inspect ownership before removal.")
                     docker("stop", "--time", "20", item["Id"])
                     docker("rm", item["Id"])
             preview.compose(directory, "pull", capture=True)
+            if after_start is not None:
+                preview.compose(directory, "up", "--detach", capture=True)
+                started = inventory(project)
+                owned(started, metadata["ownerId"])
+                after_start(result(request, observed(request, started), started, daemon, metadata))
             preview.compose(directory, "up", "--detach", "--wait", "--wait-timeout", "180", capture=True)
-            if request["testProfile"] == "readiness" or request.get("extensions"):
+            if request["testProfile"] == "readiness" or request.get("extensions") or request.get("deploymentProfiles"):
                 preview.verify(directory)
             resources = inventory(project)
             owned(resources, metadata["ownerId"])
             state_name = observed(request, resources)
             preview.require(state_name == "running", "Deployed resources are unhealthy or differ from the request.")
+            if "deploymentProfiles" in request:
+                metadata["appliedDeploymentProfiles"] = [item["guid"] for item in request["deploymentProfiles"]]
+                preview.private_write(path, json.dumps(metadata, indent=2) + "\n")
             return result(request, state_name, resources, daemon, metadata)
         # Only inspected, ownership-checked IDs are removed. The host itself is never removed.
         order = {"worker": 0, "server": 1, "postgres": 2}
@@ -200,6 +224,12 @@ def execute(action, request, state_root, bootstrap=None, now=None, extension_con
         if request["dataMode"] == "reset":
             for volume in resources["volumes"]:
                 docker("volume", "rm", volume["Name"])
+            state_path = directory / 'deployment.json'
+            if state_path.exists():
+                import extension_deployments
+                state = preview.validate_state(preview.read_json(state_path))
+                extension_deployments.reset(directory, state)
+                preview.private_write(state_path, json.dumps(state, indent=2) + '\n')
         return result(request, "destroyed", inventory(project), daemon, metadata)
 
 
@@ -256,6 +286,8 @@ def main():
         preview.private_write(args.output, json.dumps(value, indent=2) + "\n")
     else:
         print(json.dumps(value))
+    if args.operation == 'deploy' and value['state'] != 'running':
+        raise RuntimeError('Deployment readiness was not confirmed; inspect the public result for administrative access and health.')
 
 
 if __name__ == "__main__":

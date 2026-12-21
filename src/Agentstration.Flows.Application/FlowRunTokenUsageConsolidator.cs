@@ -6,7 +6,14 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
 {
     public async Task<FlowRunTokenUsage> FinalizeAsync(FlowRun run, CancellationToken cancellationToken)
     {
-        var direct = AggregateSteps(run.Steps);
+        var events = await repository.ListRunEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, cancellationToken);
+        var callsByStep = events.Select(entry => (entry.StepId, Call: FlowModelCall.Read(entry)))
+            .Where(item => item.Call is not null).DistinctBy(item => item.Call!.Id)
+            .GroupBy(item => item.StepId ?? string.Empty, StringComparer.Ordinal).ToArray();
+        var recordedSteps = callsByStep.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        var direct = FlowRunTokenUsageAggregation.Combine([
+            AggregateSteps(run.Steps.Where(step => !recordedSteps.Contains(step.StepName)).ToArray()),
+            .. callsByStep.Select(group => AggregateCalls(group.Select(item => item.Call!.Usage).ToArray()))]);
         var childTotals = new List<FlowRunTokenUsageTotal>();
         foreach (var childRunId in ChildRunIds(run))
         {
@@ -25,6 +32,10 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
 
         return new(FlowRunTokenUsageState.Final, direct, FlowRunTokenUsageAggregation.Combine([direct, .. childTotals]));
     }
+
+    private static FlowRunTokenUsageTotal AggregateCalls(IReadOnlyList<FlowStepRunUsage> calls) =>
+        FlowRunTokenUsageAggregation.MergeInvocationReports(calls.Select(call =>
+            FlowRunTokenUsageAggregation.Invocation(call.InputTokens, call.OutputTokens, call.TotalTokens)).ToArray());
 
     private static IEnumerable<string> ChildRunIds(FlowRun run) => run.Steps
         .SelectMany(step => step.ChildFlowRunIds.Concat(

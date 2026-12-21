@@ -2,7 +2,7 @@
 
 A HarnessProfile publishes a pinned native configuration and instructions for a developer CLI.
 The first materializer is Codex `1.0.0`. Preview/export work offline and do not run Codex or modify
-a repository. See [ADR-0277](../decisions/0277-harness-profiles-publish-pinned-standalone-native-configuration.md).
+a repository. See [ADR-0318](../decisions/0318-harness-profiles-publish-pinned-standalone-native-configuration.md).
 
 ## Publish and export
 

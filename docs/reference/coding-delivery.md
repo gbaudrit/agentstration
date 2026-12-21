@@ -2,7 +2,7 @@
 
 Delivery connects an existing acknowledged issue and allocated shared WorkPlan to retained native
 Coding output, an authorized code commit, one draft pull request, shared progress and canonical usage.
-See [ADR-0283](../decisions/0283-coding-delivery-retains-frozen-intents-and-recovers-native-effects.md).
+See [ADR-0324](../decisions/0324-coding-delivery-retains-frozen-intents-and-recovers-native-effects.md).
 This API increment adds no Console journey and never accepts a task, merges a PR or closes an issue.
 
 ## Prepare and execute
@@ -85,7 +85,7 @@ Uncertain rather than creating another PR/MR. Durable Missing permits reuse of t
 only inside its declared receipt window. An expired Missing result cannot authorize another create.
 An applied receipt verifies exact base/head, draft state and the qualified Tracking link. Local
 connection edits cannot redirect an uncertain create. See
-[ADR-0297](../decisions/0297-coding-delivery-captures-named-forge-authority.md).
+[ADR-0334](../decisions/0334-coding-delivery-captures-named-forge-authority.md).
 
 A resume is bounded to three minutes and twelve stage steps. Repeat it for Pending/Uncertain operations
 after resolving the reported condition. Do not invent a new ID to bypass uncertainty or lost provider

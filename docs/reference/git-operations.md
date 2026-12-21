@@ -14,7 +14,7 @@ A long name receives a deterministic hash suffix. Provisioning does not enable
 the Tool, publish the set, assign consumers or grant access. The group is created during enrollment on a fresh installation, without old-group
 conversion or a compatibility migration. The `git.repository` Tool
 itself supports both reads and publication; this group does not claim to be
-read-only. See [ADR-0307](../decisions/0307-aep-toolsets-project-governed-drafts.md).
+read-only. See [ADR-0343](../decisions/0343-aep-toolsets-project-governed-drafts.md).
 
 ## Configure an optional connection
 
@@ -146,4 +146,4 @@ public Source workflow. A protected-relay API test exercises actual AEP/MCP and 
 resolution and denies fixed-credential overrides/foreign Workspace context. Live hosted
 Git authentication and permission smoke remains a separate opt-in with a disposable repo.
 
-See [ADR-0274](../decisions/0274-generic-git-publication-uses-protected-connections-and-native-cas.md).
+See [ADR-0315](../decisions/0315-generic-git-publication-uses-protected-connections-and-native-cas.md).

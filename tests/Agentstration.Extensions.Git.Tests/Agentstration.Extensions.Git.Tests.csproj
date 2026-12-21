@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../fixtures/Git/AuthenticatedGitFixture.cs" Link="Fixtures/AuthenticatedGitFixture.cs" />
+    <Compile Include="../ExtensionTestFixtures/GitSourceConfigurationFixture.cs" Link="GitSourceConfigurationFixture.cs" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>

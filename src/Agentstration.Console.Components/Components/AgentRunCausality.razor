@@ -1,0 +1,53 @@
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<AgentRunnerInspectorStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Inspection
+
+<article class="panel agent-causality-source" aria-label="@Localizer["Tab.Causality"]">
+    <h2><TablerIcon Name="git-branch" /> @Localizer["InvocationOrigin"]</h2>
+    <dl class="agent-causality-origin">
+        <div><dt>@Localizer["Origin"]</dt><dd>@Localizer[$"Origin.{Run.Properties.Origin}"]</dd></div>
+        <div><dt>@Localizer["Initiator"]</dt><dd>@Run.Properties.Initiator</dd></div>
+        <div><dt>@Localizer["RunId"]</dt><dd><CopyableValue Value="@Run.Id" /></dd></div>
+        @if (RetrySourceUrl is not null)
+        {
+            <div><dt>@Localizer["RetrySource"]</dt><dd><a class="resource-name-link" href="@RetrySourceUrl">@Run.Properties.RetryOfRunId</a></dd></div>
+        }
+    </dl>
+</article>
+@{
+    var (calls, otherTools) = ExecutionInspectionProjection.RuntimeCausality(Run, Events);
+}
+@foreach (var (call, requested, received) in calls)
+{
+    <article @key="call.Id" class="panel agent-causality-call">
+        <div class="agent-causality-heading">
+            <h2>@Inspection["ModelCall"] · @(call.Model ?? call.AgentName)</h2>
+            <time datetime="@call.StartedAt.ToString("O")">@call.StartedAt.ToLocalTime().ToString("T")</time>
+            <StatusBadge Text="@Localizer[call.Succeeded ? "RunState.Succeeded" : "RunState.Failed"]"
+                Status="@PlatformDashboardService.ToStatus(call.Succeeded ? "Succeeded" : "Failed")" />
+        </div>
+        @if (received.Length > 0)
+        {
+            <h3>@Localizer["ReturnedToModel"]</h3>
+            <ExecutionToolCalls Calls="received" Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="Run.ExecutionScopeRef" RunId="@Run.Id" />
+        }
+        @if (requested.Length > 0)
+        {
+            <h3>@Localizer["RequestedByModel"]</h3>
+            <ExecutionToolCalls Calls="requested" Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="Run.ExecutionScopeRef" RunId="@Run.Id" />
+        }
+    </article>
+}
+@if (otherTools.Length > 0)
+{
+    <article class="panel agent-causality-call">
+        <h2>@Localizer["OtherToolCalls"]</h2>
+        <ExecutionToolCalls Calls="otherTools" Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="Run.ExecutionScopeRef" RunId="@Run.Id" />
+    </article>
+}
+
+@code {
+    [Parameter, EditorRequired] public RuntimeRun Run { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<RuntimeRunEvent> Events { get; set; } = [];
+    [Parameter] public string? RetrySourceUrl { get; set; }
+}

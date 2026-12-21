@@ -1,4 +1,5 @@
 using Agentstration.Functions.Abstractions;
+using Agentstration.Functions.Contracts;
 
 namespace Agentstration.Functions;
 
@@ -21,6 +22,9 @@ public sealed class NativeFunctionRegistry
         this.functions = registered;
     }
 
+    public NativeFunctionCapabilities Capabilities(string id, string version) => Resolve(id, version).Capabilities;
+    public IReadOnlyList<string> DeclarationFormats() => functions.Values.Select(value => value.Capabilities.Declaration?.Format)
+        .Where(value => value is not null).Select(value => value!).Distinct(StringComparer.Ordinal).ToArray();
     public IReadOnlyList<NativeFunctionDescriptor> List() => functions.Values.Select(f => f.Descriptor).OrderBy(d => d.Id, StringComparer.Ordinal).ToArray();
     public INativeTransformationFunction Resolve(string id, string version) => functions.GetValueOrDefault((id, version))
         ?? throw new TransformationFunctionException("function_implementation_unavailable", "The exact native implementation is unavailable.");

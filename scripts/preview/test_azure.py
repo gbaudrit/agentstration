@@ -356,6 +356,25 @@ class AzureTests(unittest.TestCase):
             self.assertTrue(contract.images(guest)[name]['reference'].startswith('localhost:5001/'))
         self.assertNotIn('subscriptionId', json.dumps(guest))
 
+    def test_guest_forwards_observed_bootstrap_receipt_without_claiming_requested_profiles(self):
+        guids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002']
+        value = azure_request(deployment_profiles=[{'guid': guid, 'settingsSha256': 'a' * 64,
+            'contentSha256': 'b' * 64} for guid in guids])
+        for state, applied, outcome in (('running', guids, 'ready'), ('drifted', guids[:1], 'not-confirmed')):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'azure-request.json').write_text(json.dumps(value))
+                observed = {'state': state, 'observedImages': {}, 'expiresAt': None,
+                    'deploymentProfiles': applied, 'bootstrapOutcome': outcome,
+                    'privateConfiguration': 'must-not-be-exported'}
+                with patch.object(lifecycle, 'docker', return_value='actual-daemon'), \
+                        patch.object(lifecycle, 'execute', return_value=observed):
+                    result = azure_host.run('status', value, root=root)
+                self.assertEqual(applied, result['deploymentProfiles'])
+                self.assertEqual(outcome, result['bootstrapOutcome'])
+                self.assertEqual(state, result['state'])
+                self.assertNotIn('must-not-be-exported', json.dumps(result))
+
     def test_run_command_uses_only_protected_url_and_deletes_it_afterwards(self):
         self.execute('deploy')
         with tempfile.TemporaryDirectory() as temporary:
@@ -460,6 +479,27 @@ class AzureTests(unittest.TestCase):
         self.assertEqual([], azure.error_codes('WARNING: {"code":"SensitiveWarningContent"}\nERROR: plain failure'))
         self.assertEqual([], azure.error_codes('ERROR: plain message containing {"code":"SensitiveMessageContent"}'))
         self.assertEqual(['AuthorizationFailed'], azure.error_codes('ERROR: (AuthorizationFailed) {not-json'))
+
+    def test_rest_errors_retain_only_codes_from_a_complete_known_http_wrapper(self):
+        secret = 'https://private.example.test/fixture?sig=disposable-fixture'
+        for reason, code in (('Not Found', 'SecretNotFound'), ('Forbidden', 'AuthorizationFailed'),
+                             ('Bad Request', 'BadParameter'), ('Conflict', 'Conflict')):
+            with self.subTest(reason=reason):
+                payload = {'error': {'code': code, 'message': secret, 'target': secret,
+                                    'details': [{'code': 'NestedFailure', 'message': secret}]}}
+                failure = subprocess.CompletedProcess([], 1, secret, 'ERROR: ' + reason + '(' + json.dumps(payload) + ')')
+                with patch.object(subprocess, 'run', return_value=failure):
+                    with self.assertRaises(RuntimeError) as error:
+                        azure.command(['az', 'rest', '--method', 'get', '--url', secret])
+                self.assertIn('[' + code + ', NestedFailure]', str(error.exception))
+                self.assertNotIn(secret, str(error.exception))
+
+        for diagnostic in ('Not Found({not-json})', 'Not Found({"code":"SecretNotFound"}',
+                           'Not Found({"code":"SecretNotFound"} arbitrary message)',
+                           'plain message({"code":"SensitiveMessageContent"})',
+                           'WARNING: Not Found({"code":"SensitiveWarningContent"})\nERROR: plain failure'):
+            with self.subTest(diagnostic=diagnostic):
+                self.assertEqual([], azure.error_codes('ERROR: ' + diagnostic))
 
     def test_error_code_output_is_bounded_for_large_arm_detail_lists(self):
         payload = {'code': 'InvalidTemplateDeployment',

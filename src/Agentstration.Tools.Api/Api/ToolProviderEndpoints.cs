@@ -28,7 +28,9 @@ internal static class ToolProviderEndpoints
         tools.MapGet("/{toolName}/activation", GetActivationAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         tools.MapPut("/administration/{parentUid:guid}/enabled", SetCollectionEnabledAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         tools.MapGet("/{toolName}", GetToolAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        tools.MapPut("/{toolName}/enabled", SetEnabledAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        tools.MapPut("/{toolName}/enabled", SetEnabledAsync)
+            .WithSummary("Set desired activation for a governed Tool in its owning scope")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         tools.MapPost("/{toolName}/run", RunToolAsync)
             .Produces<RunToolResponse>()
             .WithSummary("Simulate or execute a governed Tool")

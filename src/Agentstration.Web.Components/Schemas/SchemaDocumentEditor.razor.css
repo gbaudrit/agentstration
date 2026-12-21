@@ -125,3 +125,20 @@
     }
 
 }
+
+.schema-instance-preview { display: grid; gap: 1rem; min-width: 0; }
+.schema-source-note { margin: 0; font-size: .85rem; line-height: 1.5; }
+.schema-instance-preview[hidden] { display: none; }
+.schema-instance-preview > h3 { margin: .25rem 0 0; }
+.schema-instance-preview > p { margin: 0; }
+.schema-document-editor ::deep .schema-validation-result {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .5rem;
+    min-width: 0;
+}
+.schema-document-editor ::deep .schema-validation-result p { margin: 0; font-weight: 600; }
+.schema-document-editor ::deep .schema-validation-result ul { margin: 0; padding-inline-start: 1.2rem; }
+.schema-document-editor ::deep .schema-validation-result li { margin: .25rem 0; overflow-wrap: anywhere; }
+.schema-document-editor ::deep .schema-validation-result code { white-space: normal; }

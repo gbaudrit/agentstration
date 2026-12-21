@@ -51,6 +51,8 @@ public sealed record FlowDesignerSchemaVersion(
 
 public interface IFlowDesignerResourceProvider
 {
+    Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct) => Task.FromResult<FlowContentAnalysis?>(null);
+
     Task<IReadOnlyList<FlowDesignerFunction>> GetFunctionsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<FlowDesignerFunction>>([]);
     Task<IReadOnlyList<FlowDesignerAgent>> GetAgentsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken);

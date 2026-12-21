@@ -68,10 +68,11 @@ public sealed partial class AepEnrollmentToolProvisioner(
         if (existing is null || !ConfigurationEquals(existing.Value, provider))
             _ = await tools.PutProviderAsync(provider, existing?.ETag, existing is null, cancellationToken);
 
-        _ = await tools.RefreshDiscoveryExactAsync(scopeRef, provider.Name, provider.Namespace, cancellationToken);
         var requiredTools = (authenticatedManifest?.Contributions.DataSourceProfileBundles ?? [])
             .SelectMany(value => value.RequiredTools ?? [])
             .ToHashSet(StringComparer.Ordinal);
+        _ = await tools.RefreshDiscoveryExactAsync(scopeRef, provider.Name, provider.Namespace, requiredTools, cancellationToken);
+
         if (requiredTools.Count == 0 && (authenticatedManifest?.Contributions.ToolSets?.Count ?? 0) == 0) return;
         var materialized = (await store.ListExactAsync<ToolResource>(scopeRef,
                 ToolResourceKinds.Tool, 0, int.MaxValue, cancellationToken))
@@ -79,27 +80,6 @@ public sealed partial class AepEnrollmentToolProvisioner(
                 && value.Value.Definition.Provider?.Name == provider.Name
                 && value.Value.Definition.Provider.ScopeRef == scopeRef)
             .ToArray();
-        foreach (var externalId in requiredTools)
-        {
-            var tool = materialized.SingleOrDefault(value =>
-                string.Equals(value.Value.Definition.ExternalId, externalId, StringComparison.Ordinal))
-                ?? throw new ToolResourceValidationException(
-                    $"Required bundle Tool contribution '{externalId}' was not materialized by registration '{registration.Name}'.");
-            if (tool.Value.Definition.Enabled) continue;
-            _ = await store.PutExactAsync(scopeRef, tool.Value with
-            {
-                Generation = checked(tool.Value.Generation + 1),
-                Definition = tool.Value.Definition with { Enabled = true }
-            }, tool.ETag, false, cancellationToken);
-        }
-        // Required bundle Tools may have acquired a new generation above. Membership evidence
-        // must describe the saved identity, never the earlier discovery snapshot.
-        if (requiredTools.Count > 0 && authenticatedManifest?.Contributions.ToolSets?.Count > 0)
-            materialized = (await store.ListExactAsync<ToolResource>(scopeRef,
-                    ToolResourceKinds.Tool, 0, int.MaxValue, cancellationToken))
-                .Where(value => value.Value.Namespace == provider.Namespace
-                    && value.Value.Definition.Provider?.Name == provider.Name
-                    && value.Value.Definition.Provider.ScopeRef == scopeRef).ToArray();
         await ProvisionToolSetsAsync(registration, authenticatedManifest, scopeRef, authority, materialized, cancellationToken);
     }
 

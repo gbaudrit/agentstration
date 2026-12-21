@@ -123,6 +123,11 @@ Publication creates a `<source>.access` ToolSet in the selected logical Instance
 Tenant or Workspace scope; content and read sessions stay in the corresponding
 operational Workspace.
 
+Newly published `read`, `search_regex`, and `query_documents` Tools require
+durable dispatch on a compatible Runtime. `describe` and `get_status` execute
+immediately. To adopt the policy for an existing exposure, publish a new ToolSet
+version and select it for the Agent.
+
 Both reading and regex search may come first. Without `snapshotId` or `cursor`,
 they select the active usable Snapshot or prepare one through the existing
 projection and acquisition pipeline. Refresh restrictions in the table above
@@ -149,12 +154,14 @@ Initialization version 12 reconciles the native nullable selector contracts.
 Previously published relay versions keep their accepted schemas and pins.
 Republish the Knowledge Tool exposure under a new version, such as `1.0.1`, and
 select that ToolSet version for the Agent to use the updated contract.
-In the Console, open the Knowledge Source's **Tools** tab. The publication form
-remains available after the first publication, shows the current version and
-suggests the next patch version. Edit the proposed version and approval choice,
-then select **Publish a new Tool version**. Existing publications remain available;
-a failed publication keeps the previous exposure visible. Inherited Sources show
-their published Tools without owner-only publication controls.
+In the Console, open the Knowledge Source's **Tools** section. The header shows
+the current version and links to the ToolSet. **Publish a new Tool version**
+opens the publication dialog with the next patch version prefilled. You can edit
+that version and choose whether each Tool requires approval. Successful
+publication opens **Published Tools** and displays a notification. A failed
+publication keeps the current exposure and the version entered in the dialog.
+Inherited Sources show their published Tools and related links, with publication
+reserved for the owning context.
 
 To read a search hit, pass its result `snapshotId`, match `documentId` and
 `readRange` as the `range` of `read`. Offsets count Unicode scalar characters,
@@ -308,8 +315,15 @@ and [ADR-0228](../decisions/0228-data-source-queries-evolve-independently-from-t
 
 ## Discover and access Knowledge contributions
 
-A Knowledge Source's **Tools** view separates the proposed access surface from
-its published exposure. **Refresh proposed Tools** calculates the list from saved
+On a Knowledge Source, **Proposed Tools** and **Published Tools** are two views
+of the same Tools section. Both views use the standard pager. Search and filters
+apply to the full Tool list before pagination. Use a row’s **Actions** menu to
+preview its contracts or open its published Tool when available. The preview
+shows the proposed contracts for proposals and the saved Tool for published
+rows. Users with execution permission can open the Tool’s execution section.
+Authorized users can navigate back to the source from a generated Tool or
+ToolSet, and a Tool can link to its ToolSet. **Refresh proposed Tools**
+calculates the list from saved
 configuration and authorized metadata, without publishing, acquiring, projecting
 or reading content. Inspect each Tool's description and input/output contract,
 and compare added, modified, removed, unchanged or unavailable operations with
@@ -330,12 +344,13 @@ query profile/model when its provider implements governed document subsets.
 Discovery is part of the same ToolSet assigned to an Agent. Calling `describe`
 with an empty request lists inputs and their business
 purpose with compact assigned Tool references. Each input exposes its `name`,
-`input` identifier and exact `describeTool`/`describeArguments`. Calling that
-input-level Tool with `{ "request": {} }` retrieves its schemas and detailed
-contracts; its input is fixed and cannot be overridden. Older exposures may use
-the source-wide describe with an exact exposed input identifier or unambiguous
-binding name. `request.snapshotId` selects exact retained Snapshot evidence. The
-system prompt lists assigned discovery Tools, guides the Agent through discovery
+`input` identifier and exact `describeTool`/`describeArguments`. Calling a
+newly published contribution Tool with `{}` retrieves its schemas and data
+Tools. The contribution's identity is fixed. Older exposures may use the
+source-wide describe with an exact exposed input identifier or unambiguous
+binding name. The optional `snapshotId` selects exact retained Snapshot
+evidence. The system prompt lists source overviews and contribution describes
+separately, guides the Agent through discovery
 before first data access, and requires consulting every available input before
 synthesis while reporting coverage gaps. Discovery alone is not data consultation.
 It reuses metadata already obtained for the same version/Snapshot. Invocation
@@ -366,3 +381,97 @@ and explicitly adopt a new exposure to use contribution-specific access. Older
 native relay contracts which no longer match their platform source fail
 explicitly and require republication; historical Snapshot content remains intact.
 See [ADR-0237](../decisions/0237-knowledge-toolsets-describe-and-restrict-contributions.md).
+
+## Guided contracts and authoring samples
+
+Source sequence cards expose effective input/output contracts and exact origin.
+Expand a summary on the left to inspect its Schema; select a card to inspect its
+value on the right. Compact disclosures keep full contract names readable across
+multiple lines, with a separate version badge and exact references inside the
+detail. Native content and its JSON transport envelope remain distinct. The right
+panel has no independent step navigation.
+Compatibility is verified, incompatible or undetermined. Matching media types do
+not prove structural compatibility.
+
+`json.explode` offers object-collection paths from the preceding declared JSON
+Schema and derives the exact item binding, parent/version/hash and Schema path.
+Manual configuration remains available for ambiguous or unsupported selections.
+Samples never define authoritative contracts. Correct a stale derived choice
+explicitly after an upstream contract change.
+
+Operation discovery exposes separate transport and adopted content contracts.
+Adopt an exact published Schema version explicitly. XSD validates the matching
+`mediaType` envelope's `content` string; the JSON transport contract remains enforced.
+New Schema publications do not change adoption or accepted consumer pins.
+
+**Acquire a sample** calls only the configured read-only operation and captures
+its response before Data Source transformations. **Recalculate preview** replays
+the supported draft sequence against that same sample without another operation
+call. Neither publishes a production result, changes last success/freshness nor
+activates a Knowledge Snapshot. Unsupported steps stop preview explicitly. Draft
+changes mark results stale; changed operation parameters require explicit sampling.
+
+Samples are principal/context-bound ephemeral evidence, limited to 1 MiB and
+15 minutes within the existing bounded execution payload budgets. They support
+explicit deletion and disappear on restart. Invalid responses remain inspectable
+with failed validation but cannot be replayed as valid input. Display excerpts do
+not truncate engine execution.
+
+Knowledge bindings explicitly select compatible completed retained acquisitions.
+These are already transformed Data Source results, represented by the same Artifact
+manifest consumed in production. They are not raw operation samples. Prepare named
+bindings before the aggregate input. Missing required inputs block preparation;
+optional failures stay explicit. Global transformations run once on the builtin
+projection result. Custom points are compatible only when their input directly maps
+to a supported governed boundary. When no retained result exists, acquire a raw sample explicitly on the Data Source and
+prepare its saved sequence result once by sample ID. This supports direct inputs without
+publishing production content. Historical Profile inputs without an exact native
+consumption boundary remain unavailable; rendering never starts production acquisition.
+
+See [ADR-0295](../decisions/0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+for lifecycle, compatibility and integration boundaries.
+
+### Property projection and inactive draft steps
+
+`json.select` extracts one JSON Pointer value. Use `json.project` with `paths` to keep
+selected properties on an object or on every object in a collection. Selection is
+based on the input contract; nested objects retain their structure, optional absent
+properties stay absent, and collection order and record granularity are preserved.
+The derived output keeps exact input/configuration evidence instead of claiming an
+unchanged published Schema. Explicit `properties` name/path mappings remain available
+in advanced configuration. The two modes cannot be combined.
+
+Cards retain their controls and drafts when collapsed. Collapse does not select the
+preview or change the definition. A disabled call keeps its parameters but produces
+no executable node; the following step receives its unchanged input and contract.
+Required source boundaries cannot be disabled. Changes mark the preview stale;
+replay still uses the same sample, with no operation call or production publication.
+Compatibility appears beside the contracts; missing required configuration is shown
+separately and never presented as a ready-to-run success.
+
+Knowledge property choices use declared consumed-content contracts, after Data Source
+transformations. An optional `inputSchema` uses the existing SchemaBinding parameter
+and validates actual consumed contents. `target: contents` explicitly selects Artifact
+content processing; default `target: value` retains literal JSON selection. A global point offers common properties only
+when the successful named bindings provide the same declared content identity.
+Ambiguous or heterogeneous inputs remain explicit and require manual configuration.
+
+This unreleased increment changes the `json.project` 1.0.0 descriptor. Reseed disposable
+Development state before using the new catalogue; retain or back up existing data.
+A fresh `Data:Directory` exercises the normal Development Bootstrap without modifying
+the prior directory. The change does not automatically reset an instance or rewrite
+immutable versions and accepted executions. See [ADR-0296](../decisions/0296-guided-projections-and-disabled-composition-calls.md).
+
+A Data Source can append `artifact.explode` after collection extraction and property
+projection to produce one Artifact per item. Its declared collection root appears
+as `$`; the saved JSON Pointer is empty. The production pipeline retains the same
+bounded record publication and registers each exact member separately. Plain
+`json.explode` continues to produce one Artifact containing multiple records.
+Both retained Knowledge inputs and their consumed previews preserve this distinction.
+The preview never prepares Storage, registers production Artifacts or activates a
+Snapshot. See ADR-0282 for publication membership and recovery evidence.
+
+Creating a transformation Flow also works at a point without declared input or
+output constraints. The draft inherits available declarations; an absent contract
+initializes an unconstrained boundary. Publishing and explicitly adding the Flow
+remain separate actions, and source drafts stay in the original tab.

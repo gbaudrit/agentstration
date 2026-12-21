@@ -5,7 +5,7 @@ The standalone Agentstration Tracking Contract SDK implements
 identities, capabilities, typed MCP client/server adapters, existing-AEP contribution
 metadata integration and deterministic conformance fixtures. See the
 [SDK README](https://github.com/gbaudrit/agentstration/blob/main/atc/README.md), [normative contract](https://github.com/gbaudrit/agentstration/blob/main/atc/docs/contract.md) and
-[ADR-0280](../decisions/0280-atc-is-an-independent-tracking-contract-over-mcp.md).
+[ADR-0321](../decisions/0321-atc-is-an-independent-tracking-contract-over-mcp.md).
 
 A logical tracker target can represent a repository, project or team. Selecting it
 never grants authority. The host rechecks current target/subject permissions for reads,

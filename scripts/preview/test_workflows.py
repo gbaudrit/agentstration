@@ -117,6 +117,18 @@ class WorkflowSecretTests(unittest.TestCase):
                                          'The caller must permit the nested selector to read PR CI provenance.')
         self.assertIn(('preview-issue-deployment.yml', 'execute'), callers)
 
+    def test_profile_pr_read_permission_reaches_every_provider_caller(self):
+        callers = []
+        for filename, source in self.workflows().items():
+            jobs = re.split(r'(?m)^  ([A-Za-z_][A-Za-z0-9_-]*):[ \t]*\n', source.partition('\njobs:\n')[2])
+            for name, body in zip(jobs[1::2], jobs[2::2]):
+                if re.search(r'(?m)^    uses: \./\.github/workflows/preview-environment\.yml[ \t]*$', body):
+                    callers.append((filename, name))
+                    with self.subTest(workflow=filename, job=name):
+                        self.assertRegex(body, r'(?m)^      pull-requests: (read|write)$',
+                                         'Every caller must permit the provider to recheck the pinned PR selection.')
+        self.assertIn(('preview-azure-validation.yml', 'portable-call'), callers)
+
     def test_pr_comment_write_permission_reaches_writers_and_the_reusable_caller(self):
         admission = self.workflows()['preview-issue.yml']
         relay = self.workflows()['preview-issue-deployment.yml']
@@ -149,7 +161,8 @@ class WorkflowSecretTests(unittest.TestCase):
         self.assertIn('always()', report)
         self.assertIn("EXECUTION_RESULT: ${{ needs.recorded.outputs.result != '' && 'success' || needs.execute.result }}", report)
         self.assertNotIn('RESULT_JSON: ${{ needs.execute.outputs.result }}', report)
-        self.assertIn("RESULT_FILE: ${{ needs.execute.result == 'success' && format('{0}/preview-feedback/preview-result.json', runner.temp) || '' }}", report)
+        self.assertIn("RESULT_FILE: ${{ steps.public-result.outcome == 'success' && format('{0}/preview-feedback/preview-result.json', runner.temp) || '' }}", report)
+        self.assertIn("if: needs.execute.result == 'success' || needs.execute.result == 'failure'", report)
         download = report.split('uses: actions/download-artifact@v8', 1)
         self.assertIn("if: needs.execute.result == 'success'", download[0])
         self.assertIn('name: preview-result-${{ fromJSON(needs.boundary.outputs.selection || inputs.selection).environment_id }}-${{ github.run_id }}-${{ github.run_attempt }}', download[1])

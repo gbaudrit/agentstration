@@ -2,7 +2,7 @@
 
 Coding can associate one repository-qualified issue with one shared realization plan. The shared
 plan owns internal tasks and allocation; the tracker owns native issue hierarchy and cross-plan
-`blocked-by` relationships. See [ADR-0276](../decisions/0276-repository-issue-authority-gates-shared-plan-intake-and-dispatch.md).
+`blocked-by` relationships. See [ADR-0317](../decisions/0317-repository-issue-authority-gates-shared-plan-intake-and-dispatch.md).
 
 ## Configure and acknowledge
 
@@ -23,7 +23,7 @@ GitHub label interpretation and completion predicates belong to the Infrastructu
 The Coding service consumes neutral plan/participant observations and native dependency
 identities. Repository display names are checked against the service policy; portable identity
 uses the actual provider-qualified target and item, independently of those display names.
-See [ADR-0294](../decisions/0294-issue-coordination-consumes-named-tracking-authority.md).
+See [ADR-0331](../decisions/0331-issue-coordination-consumes-named-tracking-authority.md).
 
 Create a local task tree and associated WorkPlan through the canonical services. Then call:
 

@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Agentstration.Identity.Contracts;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Secrets.Abstractions;
@@ -25,7 +26,7 @@ public sealed partial class ToolDefinitionService(
     IParameterResolver? parameters = null,
     ISecretAccessAuthorizer? secretAccess = null,
     IResourceScopeOperations? scopeOperations = null,
-    ToolAccessService? toolAccess = null)
+    ToolAccessService? toolAccess = null, IToolRelayContract? relayContract = null)
 {
     private const string JsonSchemaFormat = "json-schema";
 
@@ -42,6 +43,18 @@ public sealed partial class ToolDefinitionService(
         string name, ResourceNamespace @namespace, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
         store.GetExactAsync<ToolDefinitionResource>(
             ScopedResourceAddress.Create(scopeRef, @namespace, ToolResourceKinds.ToolDefinition, name), cancellationToken);
+
+    private async Task<(JsonElement Input, JsonElement? Output)> RelayContractAsync(
+        RelayToolDefinitionProperties relay, ToolRelaySource source, CancellationToken ct)
+    {
+        var input = ToolRelayArguments.PublicSchema(source.Tool.Definition.Schema!.Input, relay.Bindings, relay.InputEnvelope);
+        var output = source.Tool.Definition.Schema.Output?.Clone();
+        return relayContract is null ? (input, output) : await relayContract.ResolveAsync(relay, input, output, ct);
+    }
+
+    public Task<bool> IsPublishedRelayAvailableAsync(ToolDefinitionProperties definition, CancellationToken ct) =>
+        definition is RelayToolDefinitionProperties relay && relayContract is not null
+            ? relayContract.IsAvailableAsync(relay, ct) : Task.FromResult(true);
 
     public Task<StoredResource<ToolDefinitionResource>> PutAsync(
         ToolDefinitionResource resource,
@@ -74,12 +87,13 @@ public sealed partial class ToolDefinitionService(
         if (resource.Definition is RelayToolDefinitionProperties relay)
         {
             var source = await ResolveRelaySourceAsync(relay.Target, scopeRef, cancellationToken);
+            var (input, output) = await RelayContractAsync(relay, source, cancellationToken);
             resource = resource with
             {
                 Definition = relay with
                 {
-                    InputSchema = ToolRelayArguments.PublicSchema(source.Tool.Definition.Schema!.Input, relay.Bindings, relay.InputEnvelope),
-                    OutputSchema = source.Tool.Definition.Schema.Output?.Clone(),
+                    InputSchema = input,
+                    OutputSchema = output,
                     RequiresApproval = relay.RequiresApproval || source.Tool.Definition.RequiresApproval
                 }
             };
@@ -286,8 +300,7 @@ public sealed partial class ToolDefinitionService(
         ValidateBinding(resource.Definition.OutputSchemaBinding, "output");
         if (resource.Definition.FixedArguments is { ValueKind: not JsonValueKind.Object })
             throw new ToolDefinitionValidationException("tool_definition_fixed_arguments_invalid", "ToolDefinition fixed arguments must be a JSON object.");
-        if (resource.Definition.InvocationTimeoutSeconds is < 1 or > 900)
-            throw new ToolDefinitionValidationException("tool_definition_timeout_invalid", "Tool invocation timeout must be between 1 and 900 seconds.");
+        ToolExecutionPolicy.Validate(resource.Definition.Execution);
         ValidateVersion(resource.Definition.Version);
         if (resource.Definition is RelayToolDefinitionProperties && (resource.Definition.FixedArguments is not null
             || resource.Definition.InputSchemaBinding is not null || resource.Definition.OutputSchemaBinding is not null))
@@ -394,7 +407,13 @@ public sealed partial class ToolDefinitionService(
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.Tool,
-            Metadata = new ResourceMetadata { Name = name, Namespace = definition.Namespace },
+            Metadata = new ResourceMetadata
+            {
+                Name = name,
+                Namespace = definition.Namespace,
+                Annotations = definition.Metadata.Annotations.Where(pair => pair.Key is ResourceAccessPolicyLink.SourceUid
+                    or ResourceAccessPolicyLink.SourceKind).ToDictionary(StringComparer.Ordinal)
+            },
             ScopeRef = definition.ScopeRef,
             Uid = existing?.Value.Uid ?? Guid.Empty,
             Generation = existing is null ? 1 : checked(existing.Value.Generation + 1),
@@ -406,6 +425,7 @@ public sealed partial class ToolDefinitionService(
                 Description = definition.Definition.Description,
                 Enabled = definition.Definition.Enabled,
                 RequiresApproval = definition.Definition.RequiresApproval,
+                Execution = definition.Definition.Execution,
                 Provider = new ResourceReference(AgentstrationToolProvider.Name, definition.ScopeRef, definition.Namespace),
                 ExternalId = definition.Name,
                 Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = firstSeen, LastSeenAt = now },

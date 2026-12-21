@@ -240,4 +240,4 @@ sequenceDiagram
 
 The helper never receives AWP credentials or server database access. Cancellation kills its process
 tree; worker loss remains an explicit failure without automatic replay. See
-[ADR-0279](../../decisions/0279-coding-cli-runs-use-awp-and-an-isolated-native-helper.md).
+[ADR-0320](../../decisions/0320-coding-cli-runs-use-awp-and-an-isolated-native-helper.md).

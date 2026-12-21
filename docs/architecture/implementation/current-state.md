@@ -281,6 +281,13 @@ AEP extensions may expose declarative Data Source Profile bundles. Agentstration
 
 Knowledge Sources project the Artifacts of one to thirty-two visible Data Sources. Each named binding selects an exact or latest successful acquisition and may apply an optional `artifact.transform/v1` Flow; omission is an identity transformation. One `knowledge.projection/v1` Flow receives every prepared input and emits the durable publishable Artifact set for a new immutable Snapshot. The built-in projection performs identity aggregation and intentionally preserves heterogeneous formats. Projection history pins the exact Data Source scopes and generations, acquisition composition, input Artifacts, optional transformation runs, projection run, retrieval Flow, output receipts, storage lineage, and integrity evidence. Input Artifacts remain provenance unless the projection emits them. See ADR-0167.
 
+Structured Knowledge Snapshots retain exact, authorized DataSpace publications
+per contribution, including their adopted revision, entity set, mapping and
+members. A projection that writes new structured content pins a DataSpace
+ingestion design at admission. Native Query and Describe use the appropriate
+retained model. Correctable OData diagnostics cross the existing Tool and AWP
+boundary without losing the error code. See [ADR-0300](../../decisions/0300-knowledge-retains-dataspace-publications.md).
+
 Published Flow contracts use the Flow-owned `flow.contract` metadata key across resource families. Artifacts, Data Sources, and Knowledge retain ownership of their contract values and schema validation, while generic Flow tooling can discover the primary contract without family-specific metadata keys. Family qualifiers such as `knowledge.capabilities` remain separate. See ADR-0166.
 
 The optional Crawl4AI `web.crawl` Tool owns site traversal and produces one bounded normalized corpus reference in addition to diagnostic page references. Data Source acquisition therefore does not require the target site to publish an Agentstration-specific aggregate file: the reusable `crawl4ai-web` Data Source Profile transfers the opaque corpus through StagedArtifact and Storage Flow boundaries. See ADR-0161 and ADR-0167.
@@ -703,7 +710,7 @@ business references; per-consumer credentials use existing Secret relay bindings
 persistent provider journal recovers uncertain native creates without blind resubmission.
 Git acquisition, issue coordination and local harness execution remain separate increments.
 See [Coding GitHub](../../reference/coding-github.md) and
-[ADR-0273](../../decisions/0273-coding-github-operations-use-protected-relays-and-native-recovery.md).
+[ADR-0314](../../decisions/0314-coding-github-operations-use-protected-relays-and-native-recovery.md).
 
 ## Generic Git operations
 
@@ -714,7 +721,7 @@ repository/ref/path policies; provider-owned prepared/sent journals recover the
 original native commit without blind resubmission. It has no Work, Coding, Bootstrap
 or usage semantics and introduces no host storage dependency. See
 [Git operations](../../reference/git-operations.md) and
-[ADR-0274](../../decisions/0274-generic-git-publication-uses-protected-connections-and-native-cas.md).
+[ADR-0315](../../decisions/0315-generic-git-publication-uses-protected-connections-and-native-cas.md).
 
 ## Project sharing
 
@@ -724,7 +731,7 @@ authorization pipeline. Work stores projections, plan mappings and durable publi
 CAS merges disjoint additions and surfaces stale plan/allocation conflicts. Explicit import creates
 local draft Work. Fresh shared allocation evidence gates new attempts; synchronization never applies
 Bootstrap configuration or replaces local execution state. See [Project sharing](../../reference/project-sharing.md)
-and [ADR-0275](../../decisions/0275-project-sharing-preserves-portable-plans-and-local-execution-authority.md).
+and [ADR-0316](../../decisions/0316-project-sharing-preserves-portable-plans-and-local-execution-authority.md).
 
 ## Repository issue authority
 
@@ -734,7 +741,7 @@ retains the confirmed operation reference. Fresh native hierarchy and blocked-by
 new attempts; only confirmed completed upstream issues satisfy cross-plan waits. Native parentage
 does not create a sequencing edge, and active local attempts retain captured authority. See
 [Repository issue coordination](../../reference/repository-issue-coordination.md) and
-[ADR-0276](../../decisions/0276-repository-issue-authority-gates-shared-plan-intake-and-dispatch.md).
+[ADR-0317](../../decisions/0317-repository-issue-authority-gates-shared-plan-intake-and-dispatch.md).
 
 ## Native harness publication
 
@@ -743,7 +750,7 @@ The first Codex materializer validates bounded string bindings and emits determi
 AGENTS/config/provenance files without resolving Secrets or writing Git. Existing generic resource
 stores/governance retain exact source/native pins; owning Workspace Bootstrap handlers resolve
 semantic version references. See [HarnessProfiles](../../reference/harness-profiles.md) and
-[ADR-0277](../../decisions/0277-harness-profiles-publish-pinned-standalone-native-configuration.md).
+[ADR-0318](../../decisions/0318-harness-profiles-publish-pinned-standalone-native-configuration.md).
 
 The standalone native fixture is verified against a real API ZIP, committed and freshly cloned in
 the offline integration scenario. A separate dependency-free process verifies native inventory with
@@ -757,7 +764,7 @@ The Work stores transactionally project attempts into an owned task index for pa
 with SQLite/PostgreSQL backfill. Existing result/artifact tables provide exact task-filtered pages.
 Evidence validates admission pins, current task/plan versions and same-run output references without
 changing functional acceptance. See [Task execution evidence](../../reference/task-execution-evidence.md)
-and [ADR-0278](../../decisions/0278-task-execution-evidence-projects-canonical-plan-attempts.md).
+and [ADR-0319](../../decisions/0319-task-execution-evidence-projects-canonical-plan-attempts.md).
 
 ## Native Coding execution
 
@@ -770,7 +777,7 @@ Codex, checks and post-execution Git inspection from worker credentials and serv
 Diagnostics retain bounded patch/test/result and stable known/partial/unavailable usage observations,
 including failures and cancellation. No implicit code publication, acceptance, worker recovery or
 remote fetch is added. See [worker prerequisites and contracts](../../reference/coding-worker.md) and
-[ADR-0279](../../decisions/0279-coding-cli-runs-use-awp-and-an-isolated-native-helper.md).
+[ADR-0320](../../decisions/0320-coding-cli-runs-use-awp-and-an-isolated-native-helper.md).
 
 ### Workspace seed initialization
 
@@ -785,7 +792,7 @@ retry create-only configuration without replacing operator edits. Sharing never 
 Workspace seed named-connection review (#1347) reuses Bootstrap ConnectedService bindings and Work
 compatibility proofs. Application pins local assignments; first sharing handover publishes or verifies
 portable requirements with retained recovery receipts. Local services, scopes and credentials remain
-private. See [ADR-0295](../../decisions/0295-workspace-seeds-review-local-service-assignments.md).
+private. See [ADR-0332](../../decisions/0332-workspace-seeds-review-local-service-assignments.md).
 
 See [Workspace seeds](../../reference/workspace-seeds.md) and ADR-0281.
 
@@ -817,7 +824,7 @@ and expired recovery windows cannot authorize a new effect; invalid or incomplet
 observations remain uncertain. Local plans remain provider-optional. Offline real-MCP
 and SQLite restart tests exercise this service path without agents or LLMs. Existing
 Coding native consumers await #958/#1346/#1349; this is not vendor adoption.
-See [ADR-0290](../../decisions/0290-work-task-operations-adopt-atc-with-explicit-recovery-guarantees.md).
+See [ADR-0327](../../decisions/0327-work-task-operations-adopt-atc-with-explicit-recovery-guarantees.md).
 
 ### Named Project connection needs and local services (#951)
 
@@ -831,7 +838,7 @@ late MCP guards detect Parameter/configuration changes and revoked access before
 Unconfigured unrelated needs leave local work executable. Independent SQLite fixtures
 exercise different UIDs/scopes with the same portable requirement through real MCP.
 Vendor secured-configuration exchange remains #958/#959. See
-[ADR-0291](../../decisions/0291-projects-separate-portable-connection-needs-from-local-services.md).
+[ADR-0328](../../decisions/0328-projects-separate-portable-connection-needs-from-local-services.md).
 
 ### GitHub service-backed tracking and forge contracts (#958)
 
@@ -843,7 +850,7 @@ enter contract arguments, Work snapshots or journals. Native subject/repository 
 and connection-scoped write-ahead receipts fence recovery. Process recovery never
 authorizes blind replay after missing state. Existing native issue/delivery consumers
 await their typed adoption in #1346/#1349. See
-[ADR-0292](../../decisions/0292-github-contracts-consume-protected-connected-services.md).
+[ADR-0329](../../decisions/0329-github-contracts-consume-protected-connected-services.md).
 
 ### Shared named connection declarations (#1345)
 
@@ -854,7 +861,7 @@ version/digest-pinned application reuses Project validation while retaining loca
 membership and execution. Shared admission compares consumed local declarations, pins metadata
 evidence and lets existing service-backed ATC/AFC resolution validate actual targets and grants.
 Independent resource UIDs/scopes remain local; pull does not configure or provision them.
-See [ADR-0293](../../decisions/0293-sharing-carries-connection-needs-without-local-assignments.md)
+See [ADR-0330](../../decisions/0330-sharing-carries-connection-needs-without-local-assignments.md)
 and [Project sharing](../../reference/project-sharing.md).
 
 ### Named ATC issue authority (#1346)
@@ -867,7 +874,7 @@ and completion interpretation belongs to Infrastructure. A verified route precon
 configuration changes before operation admission; readiness requires a confirmed current local
 receipt and retains opaque route evidence. New explicit acknowledgment can replace a stale local
 assignment receipt while preserving history and active attempts. No new store or migration is
-introduced. See [ADR-0294](../../decisions/0294-issue-coordination-consumes-named-tracking-authority.md).
+introduced. See [ADR-0331](../../decisions/0331-issue-coordination-consumes-named-tracking-authority.md).
 
 ### Historical Work usage recovery (#1348)
 
@@ -877,7 +884,7 @@ can recover their original native attempt and replay ancestor receipts after unr
 ATC/AFC assignments or Project membership change. The original sharing connection and protected
 binding remain mandatory; other-domain and mixed batches retain their reviewed Project version.
 Independent participants reconstruct the same counters without copying local service configuration
-or counting an observation again. See [ADR-0296](../../decisions/0296-historical-usage-recovery-retains-its-sharing-authority.md).
+or counting an observation again. See [ADR-0333](../../decisions/0333-historical-usage-recovery-retains-its-sharing-authority.md).
 
 ### Named Forge delivery (#1349)
 
@@ -891,4 +898,17 @@ and single-winner first-submit reservation retain the original review effect thr
 restart and concurrent recovery. Process-scoped or expired Missing cannot authorize another create.
 Shared YAML contains portable results and qualified review/Tracking identities; local service pins
 remain private. Reviewed YAML draft import and the existing native worker remain the execution path.
-See [ADR-0297](../../decisions/0297-coding-delivery-captures-named-forge-authority.md).
+See [ADR-0334](../../decisions/0334-coding-delivery-captures-named-forge-authority.md).
+
+### Native function analysis boundary
+
+The existing Functions.Builtins module owns compiled function algorithms, dynamic
+content-contract analysis, XML declaration semantics and standard catalog metadata.
+Its idempotent DI extension registers implementations against Functions.Contracts;
+the generic Functions registry and Flow composition do not reference concrete
+builtin identities or implementations. Artifact-aware functions retain their
+existing governed reader and consume the Artifact public use-case boundary.
+The host accepts exact SchemaBinding proposals and validates content independently
+of pure analysis. Preview eligibility is explicit and defaults to unsupported for
+new implementations. No runtime, publication or deployment boundary changes;
+see ADR-0284.

@@ -10,6 +10,7 @@
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj" Aliases="GitExtension" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.GitHub/Agentstration.Extensions.GitHub.csproj" Aliases="GitHubExtension" />
     <Compile Include="../TestHostMetrics.cs" Link="TestHostMetrics.cs" />
+    <ProjectReference Include="../fixtures/McpStdioProbe/McpStdioProbe.csproj" />
     <ProjectReference Include="../../src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj" Aliases="awpworker" />
     <ProjectReference Include="../../aep/src/Agentstration.Aep.Client/Agentstration.Aep.Client.csproj" />
     <ProjectReference Include="../../src/Agentstration.Api/Agentstration.Api.csproj" />

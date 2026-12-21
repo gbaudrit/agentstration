@@ -1,0 +1,108 @@
+@using Microsoft.OData.Edm
+@inject ISchemasClient Schemas
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+@implements IDisposable
+
+<FormGrid>
+    <FormField Label="@Localizer["StructuredModel.SharedSchema"]" Required="true">
+        <ClearableSelect TValue="Guid?" Value="@schemaId" ValueChanged="SelectSchemaAsync" disabled="@(ReadOnly || loading)">
+            <option value="">@Localizer["StructuredModel.Select"]</option>
+            @foreach (var item in schemas)
+            {
+                <option value="@item.Uid">@item.Definition.DisplayName · @item.Namespace/@item.Name · @Localizer[$"ScopeKind.{item.ScopeRef!.Value.Kind}"]</option>
+            }
+        </ClearableSelect>
+    </FormField>
+    <FormField Label="@Localizer["Version"]" Required="true">
+        <ClearableSelect TValue="string" Value="@version" ValueChanged="SelectVersionAsync" disabled="@(ReadOnly || loading || versions.Count == 0)">
+            <option value="">@Localizer["StructuredModel.Select"]</option>
+            @foreach (var item in versions)
+            {
+                <option value="@item.Version">@item.Version</option>
+            }
+        </ClearableSelect>
+    </FormField>
+    <FormField Label="@Localizer["StructuredModel.EntitySet"]" Required="true">
+        <ClearableSelect TValue="string" Value="@Value?.EntitySet" ValueChanged="SelectSetAsync" disabled="@(ReadOnly || sets.Count == 0)">
+            <option value="">@Localizer["StructuredModel.Select"]</option>
+            @foreach (var item in sets)
+            {
+                <option value="@item">@item</option>
+            }
+        </ClearableSelect>
+    </FormField>
+</FormGrid>
+@if (error)
+{
+    <p class="field-error" role="alert">@Localizer["StructuredModel.PreviewFailed"]</p>
+}
+
+@code {
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public StructuredModelSchemaSelection? Value { get; set; }
+    [Parameter] public EventCallback<StructuredModelSchemaSelection?> ValueChanged { get; set; }
+
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<SchemaResource> schemas = [];
+    private IReadOnlyList<SchemaVersionResource> versions = [];
+    private IReadOnlyList<string> sets = [];
+    private Guid? schemaId;
+    private string? version;
+    private bool loading, error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        loading = true;
+        try
+        {
+            schemas = (await Schemas.GetSchemasAsync(cancellation.Token)).Where(item =>
+                item.Definition.Format == SchemaFormatIds.CsdlJson && item.ScopeRef is not null).ToArray();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { error = true; }
+        finally { loading = false; }
+    }
+
+    private async Task SelectSchemaAsync(Guid? selected)
+    {
+        if (ReadOnly || loading) return;
+        schemaId = selected;
+        version = null;
+        sets = [];
+        versions = [];
+        error = false;
+        await ValueChanged.InvokeAsync(null);
+        if (schemas.SingleOrDefault(item => item.Uid == schemaId) is not { ScopeRef: { } scope } schema) return;
+        loading = true;
+        try
+        {
+            versions = await Schemas.GetVersionsAsync(scope, schema.Namespace, schema.Name, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException) { error = true; }
+        finally { loading = false; }
+    }
+
+    private async Task SelectVersionAsync(string? selected)
+    {
+        if (ReadOnly || loading) return;
+        version = selected;
+        await ValueChanged.InvokeAsync(null);
+        sets = [];
+        error = false;
+        if (versions.SingleOrDefault(item => item.Version == version) is not { } schema) return;
+        var result = BuiltinCsdlJsonFormatHandler.Parse(schema.Content, schema.Dialect, cancellation.Token, out var model);
+        if (result.IsValid && model?.EntityContainer is { } container)
+            sets = container.Elements.OfType<IEdmEntitySet>().Select(item => item.Name).Order(StringComparer.Ordinal).ToArray();
+        error = sets.Count == 0;
+        if (sets.Count == 1) await ValueChanged.InvokeAsync(new(schema, sets[0]));
+    }
+
+    private Task SelectSetAsync(string? selected) =>
+        !ReadOnly && selected is not null && sets.Contains(selected, StringComparer.Ordinal)
+            && versions.SingleOrDefault(item => item.Version == version) is { } schema
+            ? ValueChanged.InvokeAsync(new(schema, selected))
+            : ValueChanged.InvokeAsync(null);
+
+    public void Dispose() => cancellation.Cancel();
+}

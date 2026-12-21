@@ -67,7 +67,7 @@ builder.Services.AddSingleton<AwpAssignmentExecutor>();
 builder.Services.AddSingleton<IAwpAssignmentExecutor>(provider => provider.GetRequiredService<AwpAssignmentExecutor>());
 builder.Services.AddSingleton(new AwpWorkerRuntimeDescriptor(
     typeof(Program).Assembly.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown",
-    [new(Agentstration.Awp.Abstractions.AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1"],
+    [new(Agentstration.Awp.Abstractions.AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5"],
         typeof(Agentstration.Runtime.MicrosoftAgentFramework.AgentFrameworkRuntimeFactory).Assembly.GetName().Version?.ToString())]));
 builder.Services.AddSingleton<AwpAssignmentRunner>();
 builder.Services.AddHostedService<AwpRuntimeWorkerService>();

@@ -17,6 +17,10 @@ Agentstration treats `Agentstration:Bootstrap:Path` as the root of a profile cat
 
 Profiles use configuration order; files inside each profile use ordinal lexical filename order. Use profile order for dependencies across profiles and numeric filename prefixes for dependencies inside one profile. A file may contain one YAML resource or several YAML documents separated by `---`. Bootstrap runs after persistence initialization under the fenced instance initialization lifecycle. Handlers only create absent resources and never reconcile existing ones. Legacy endpoint synchronization can run before and after Bootstrap only when `Agentstration:Extensions:DiscoverOnStartup` is explicitly enabled; it is disabled by default. New staged startup accepts extension-initiated announcements instead.
 
+Startup records a successful composition in the control plane after its last phase. On restart it checks the ordered profiles, their file contents (including Pack archives), configured binding selections, and the resolved target identity. A matching success skips manifest processing, extension contribution waits, and progress for that composition. Scoped application history records actual execution attempts. Normal host readiness still applies.
+
+A changed composition or a new target runs through the usual create-only handlers. Changing the content of a registered profile requires a new profile version. Failed, interrupted, and conflicting applications remain eligible for retry. An existing database without a completion record runs the composition once to establish one. Referenced deployment values and credentials are resolved when the composition runs. Operators can use **System > Bootstrap profiles** to explicitly restore resources removed after a successful startup.
+
 For example:
 
 ```text
@@ -98,7 +102,7 @@ A Platform administrator has instance-wide access to every active Tenant and Wor
 
 After initialization, a Platform administrator can open **System → Bootstrap profiles** to compose profiles in lexical dependency order, choose an explicit Tenant or Workspace target, resolve profile bindings, preview the complete application, and apply it. Preview is side-effect free and its digest covers the ordered profile contents, scope, target, and binding selections. The retained application history records the actor, target, selections, outcomes, and partial failures.
 
-Workspace profiles can declare ordinary interactive bindings. Automatic extension contribution bindings are also supported in Instance and Tenant profiles. Each declaration is typed and may provide a default target for non-interactive application:
+Workspace profiles can declare ordinary interactive bindings. The `connectedService` binding is also supported in Instance and Tenant profiles; other ordinary binding kinds retain their existing restrictions. Automatic extension contribution bindings remain supported in all profile scopes. Each declaration is typed and may provide a default target for non-interactive application:
 
 ```yaml
 apiVersion: agentstration.io/v1
@@ -127,6 +131,23 @@ definition:
 ```
 
 The resolver replaces only an object containing the single `binding` property with the selected `ResourceReference`; it does not perform string interpolation. A selection cannot cross Workspace boundaries. It may reference existing state or a compatible resource planned earlier in the same composed application. Required unresolved bindings, unknown names, malformed placeholders, and unavailable or type-incompatible targets invalidate preview. Secret bindings carry only a resource reference, never the secret value.
+
+### Connected Service consumers
+
+Declare `targetKind: connectedService` and use `connectedService: {binding: documents-database}`
+in a Storage. The selected resource is resolved through the same native service
+revision/export validation as `resourceRef`; its values and Secret remain owned by
+the service. Use an explicit scope for an ancestor; unrelated scopes and stale,
+unavailable or incompatible dependencies are refused. A manual plan may select a
+connection created by an earlier producer profile. Preview stays read-only and
+marks unavailable predecessor validation as deferred.
+
+The Nantes catalogue now separates `nantes-postgresql` (optional local connection)
+from `nantes-alertes` (consumer). Fresh local installations select them in that
+order; an existing `nantes-alertes-postgresql` connection remains the default.
+Managed previews select `preview-postgresql-documents` and explicitly bind its
+connection. No second Nantes password is needed. Existing installed resources are
+retained on replay.
 
 ## Credentials and deployment
 
@@ -1029,6 +1050,27 @@ is a complete Instance example applicable from `/settings/bootstrap`. ConnectedS
 Vault, Secret and Schema handlers compose with Storage, DataSource and KnowledgeSource.
 A Schema may declare `definition.publishVersion`; publication delegates to the normal
 immutable Schema service.
+
+The [Nantes RSS, OpenAPI and Knowledge profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/rss-2-0-complete/README.md)
+materializes both sources in separate Data Spaces backed by PostgreSQL JSONB and
+projects their acquisitions into one Knowledge Source.
+
+A `DataSourceQueryExposure` declares the initial exposure of the default `get`
+Query as a Tool. Its metadata name and namespace identify the Data Source in
+the application target. Declare it after the enabled, queryable Data Source.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: DataSourceQueryExposure
+metadata:
+  name: nantes-metropole-alertes
+definition: {}
+```
+
+Bootstrap uses the source's adopted contract to create and publish the default
+Query if needed. It exposes the published Query through the normal Tool service,
+which manages the source's ToolSet. An enabled exposure in the published
+ToolSet is skipped on subsequent applications.
 
 `resourceRef` is accepted only at typed Bootstrap revision fields:
 

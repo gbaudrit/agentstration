@@ -9,6 +9,7 @@
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Inspection
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentRunnerStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentsStrings> AgentLabels
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentRunnerInspectorStrings> InspectorLocalizer
@@ -17,18 +18,22 @@
 <PageTitle>@T("PageTitle")</PageTitle>
 <div data-testid="flow-observability-agent-runner" data-interactive="@(interactive ? "true" : "false")">
     <ResourceDetailsTemplate Name="@(state.Run?.Name ?? agent?.Definition.DisplayName ?? T("PageTitle"))" TechnicalName="@(state.Run?.Id ?? agent?.Name)" Namespace="@(state.Run is null ? agent?.Namespace.Value : null)"
-                             ScopeRef="@(state.Run is null ? agent?.ScopeRef : null)" ResourceType="@(state.Run is null ? T("Agent") : I("Run"))" Domain="agent" IconName="robot" CollectionHref="@(agent is null ? BackUrl : null)" CollectionLabel="@AgentLabels["Agents"]"
+                             ScopeRef="@(state.Run?.Scope.AccessScopeRef ?? agent?.ScopeRef)" ResourceType="@(state.Run is null ? T("Agent") : I("Run"))" Domain="agent" IconName="robot" CollectionHref="@(agent is null ? BackUrl : null)" CollectionLabel="@AgentLabels["Agents"]"
                              Description="@(state.Run is null ? agent?.Definition.Description : state.Run.Id)"
                              StatusText="@(state.Run is null ? null : I($"RunState.{state.State}"))" Status="@(state.Run is null ? UiStatus.Neutral : PlatformDashboardService.ToStatus(state.State.ToString()))"
                              LoadState="loadState" OnRetry="RetryLoadAsync" OnRefresh="RefreshAsync" Busy="@(loading || creating || preparing)" SectionTestIdPrefix="agent-runner"
                              Sections="Sections" ResourceIdentity="@loadedKey" DefaultSection="@(string.IsNullOrWhiteSpace(RunId) ? "run" : "execution/response")" SelectionChanged="SelectSection">
         <Metadata>@if (agent is not null) { <span>@T("Generation", state.Run?.Properties.Agent.Version ?? agent.Generation)</span> }@if (section == "run") { <span class="required-fields-note"><span aria-hidden="true">*</span> @Shared["RequiredFields"]</span> }</Metadata>
-        <Actions><button class="button-secondary" type="button" @onclick="PrepareRuntimeAsync" disabled="@(preparing || creating || agent?.ScopeRef is null || !ContextState.HasPermission("resources/write"))">@(preparing ? T("Reconciling") : T("ReconcileRuntime"))</button>@if (agent is not null) { <a class="button-secondary" href="@BackUrl">@T("BackToAgent")</a> }</Actions>
+        <Actions>@if (state.Run is not null && !state.State.IsTerminal()) { <button class="button-danger" type="button" @onclick="CancelAsync" disabled="@(!CanCancel)">@T("Stop")</button> }<button class="button-secondary" type="button" @onclick="PrepareRuntimeAsync" disabled="@(preparing || creating || agent?.ScopeRef is null || !ContextState.HasPermission("resources/write"))">@(preparing ? T("Reconciling") : T("ReconcileRuntime"))</button>@if (agent is not null) { <a class="button-secondary" href="@BackUrl">@T("BackToAgent")</a> }</Actions>
         <Feedback>
     @if (newerAgent is not null) { <div class="form-alert form-alert-warning" role="status">@T("NewerDefinition") <button type="button" class="button-secondary" disabled="@(loading || creating || preparing)" @onclick="DiscardRunDraftAsync">@Shared["Discard"]</button></div> }
     @if (!string.IsNullOrWhiteSpace(errorMessage))
     {
         <div class="form-alert form-alert-danger" role="alert"><strong>@T("RuntimeError")</strong><span>@errorMessage</span></div>
+    }
+    @if (state.Run?.Status.ContractFailure is { } contractFailure)
+    {
+        <ContractFailurePanel Diagnostic="@contractFailure" Compact="true" Collapsible="true" />
     }
     @if (connectionLost)
     {
@@ -51,7 +56,7 @@
             @if (state.Run is { } saved)
             {
                 <section class="metric-grid runner-metrics"><MetricCard Label="@I("Status")" Value="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /><MetricCard Label="@I("Duration")" Value="@Duration(saved)" Status="UiStatus.Neutral" /></section>
-                <ResourceIdentitySummary DisplayName="@saved.Name" TechnicalName="@saved.Id"><AdditionalDetails><dt>@T("RecordedAgent")</dt><dd><a href="@BackUrl"><code>@saved.Properties.Agent.Namespace.Value/@saved.Properties.Agent.ResourceId</code></a></dd><dt>@T("DefinitionScope")</dt><dd>@(saved.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</dd><dt>@T("ExecutionScope")</dt><dd><code>@saved.ExecutionScopeRef.Value</code></dd></AdditionalDetails></ResourceIdentitySummary>
+                <ResourceIdentitySummary DisplayName="@saved.Name" TechnicalName="@saved.Id"><AdditionalDetails><dt>@T("RecordedAgent")</dt><dd><a href="@BackUrl"><code>@saved.Properties.Agent.Namespace.Value/@saved.Properties.Agent.ResourceId</code></a></dd><dt>@T("DefinitionScope")</dt><dd>@(saved.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</dd><dt>@T("ExecutionScope")</dt><dd><ResourceScopeBadge ScopeRef="saved.Scope.AccessScopeRef" /></dd></AdditionalDetails></ResourceIdentitySummary>
             }
             else
             {
@@ -60,21 +65,21 @@
             <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary"><CollectionView TItem="SavedSetting" Items="SavedConfiguration" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })"><Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity><Information Context="setting"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@setting.Value</span></CollectionValue></Information></CollectionView></FormSection>
         </div>
         <div hidden="@(section != "run")">    <ResourceDefinitionForm @key="formContext" EditContext="formContext" Id="agent-runner-form" FieldLabels="RunFieldLabels" OnValidSubmit="RunAsync" FormName="agent-runner" Busy="@(loading || creating)" InvalidInputChanged="value => invalidInput = value">
-        <div data-testid="agent-definition-scope"><ResourceScopeBadge ScopeRef="agent.ScopeRef" /></div>
         <FormSection Title="@T("UserInput")" Description="@T("NewRunGeneration", agent.Generation)"><Actions><button class="text-button" type="button" @onclick="() => advanced = !advanced">@(advanced ? T("HideAdvanced") : T("AdvancedRun"))</button></Actions><ChildContent>
             <FormGrid>
-                <FormField Label="@T("Prompt")" Class="form-span-2"><Validation><ValidationMessage For="() => model.Prompt" /></Validation><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.Prompt" rows="7" placeholder="@T("PromptPlaceholder")" data-testid="agent-run-prompt" /></ChildContent></FormField>
+                <FormField Label="@T("Prompt")" Class="form-span-2"><Validation><ValidationMessage For="() => model.Prompt" /></Validation><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.Prompt" rows="12" placeholder="@T("PromptPlaceholder")" data-testid="agent-run-prompt" /></ChildContent></FormField>
                 <div hidden="@(!advanced)" class="form-span-2"><FormGrid>
                     <FormField Label="@T("Context")"><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.Context" rows="7" /></ChildContent></FormField>
                     <FormField Label="@T("RuntimeParameterOverrides")"><HelpContent>@T("RuntimeParameterOverridesHelp")</HelpContent><ChildContent><ClearableText UpdateOnInput="true" Multiline="true" @bind-Value="model.RuntimeParameters" rows="7" placeholder="{ &quot;temperature&quot;: 0.2 }" /></ChildContent></FormField>
                     <FormField Label="@T("TimeoutSeconds")"><Validation><ValidationMessage For="() => model.TimeoutSeconds" /></Validation><ChildContent><ClearableNumber @bind-Value="model.TimeoutSeconds" /></ChildContent></FormField>
                     <FormField Label="@T("Streaming")"><HelpContent>@T("StreamingHelp")</HelpContent><ChildContent><ClearableSelect @bind-Value="model.Streaming">@foreach (var value in Enum.GetValues<StreamingMode>()) { <option value="@value">@T($"Streaming.{value}")</option> }</ClearableSelect></ChildContent></FormField>
-                    <FormField Label="@T("ToolArguments")"><HelpContent>@T("ToolArgumentsHelp")</HelpContent><ChildContent><ClearableSelect @bind-Value="model.ToolArgumentRetention"><option value="@ToolArgumentRetentionMode.Inherit">@T("ToolArguments.Inherit")</option><option value="@ToolArgumentRetentionMode.Retain">@T("ToolArguments.Retain")</option><option value="@ToolArgumentRetentionMode.DoNotRetain">@T("ToolArguments.DoNotRetain")</option></ClearableSelect></ChildContent></FormField>
+                    <div class="form-span-2">
+                        <ToolCaptureFields @bind-Arguments="retainToolArguments" @bind-Responses="model.PersistToolResponses" @bind-Prompt="model.PersistModelPrompt" Disabled="@(IsBusy || creating)" />
+                    </div>
                 </FormGrid></div>
             </FormGrid>
             <div class="runner-actions">
                 <button class="button-primary" type="submit" disabled="@(IsBusy || creating || !CanRun || invalidInput)" data-testid="agent-run-submit">@(IsBusy ? T("Running") : T("Run"))</button>
-                <button class="button-danger" type="button" @onclick="CancelAsync" disabled="@(!CanCancel)">@T("Stop")</button>
                 <button class="button-secondary" type="button" @onclick="RetryAsync" disabled="@(state.Run is null || IsBusy || creating || !ContextState.HasPermission("runs/execute"))">@T("Retry")</button>
             </div>
         </ChildContent></FormSection>
@@ -87,7 +92,7 @@
         <section class="runner-inspector" hidden="@(!Tabs.Any(tab => RunSection(tab) == section))" data-testid="agent-run-details" data-run-id="@state.Run.Id" data-run-state="@state.State">
             @foreach (var tab in Tabs)
             {
-            <div class="runner-tab-content" hidden="@(section != RunSection(tab))">
+            <div class="@(tab is "Activity" or "Causality" ? null : "runner-tab-content")" hidden="@(section != RunSection(tab))">
                 @if (tab == "Response")
                 {
                     <div class="runner-response"><pre>@(string.IsNullOrWhiteSpace(state.Response) ? I("WaitingResponse") : state.Response)</pre></div>
@@ -105,7 +110,7 @@
                         <dt>@I("Temperature")</dt><dd>@(state.Run.Status.EffectiveTemperature?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? I("ProfileDefault"))</dd>
                         <dt>@I("MaximumOutputTokens")</dt><dd>@(state.Run.Status.EffectiveMaxOutputTokens?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? I("ProviderDefault"))</dd>
                         <dt>@I("ToolArguments")</dt><dd>@ToolArgumentRetentionLabel(state.Run.Properties.Execution.PersistToolArguments)</dd>
-                        <dt>@I("Tokens")</dt><dd>@(state.Run.Status.InputTokens?.ToString() ?? "—") @I("Input") · @(state.Run.Status.OutputTokens?.ToString() ?? "—") @I("Output")</dd>
+                        <dt>@I("Tokens")</dt><dd>@(state.Run.Status.InputTokens?.ToString() ?? "—") @I("Input") · @(state.Run.Status.OutputTokens?.ToString() ?? "—") @I("Output") · @(state.Run.Status.TotalTokens?.ToString() ?? "—") @I("Total")</dd>
                         <dt>@I("Started")</dt><dd>@(state.Run.Status.StartedAt?.LocalDateTime.ToString("G") ?? I("Pending"))</dd>
                         <dt>@I("Completed")</dt><dd>@(state.Run.Status.CompletedAt?.LocalDateTime.ToString("G") ?? "—")</dd>
                         <dt>@I("Initiator")</dt><dd>@state.Run.Properties.Initiator</dd>
@@ -121,14 +126,30 @@
                 }
                 else if (tab == "Tools")
                 {
-                    var tools = state.ToolCalls;
-                    @if (tools.Count == 0) { <EmptyState Title="@I("NoToolCalls")" Message="@I("NoToolCallsMessage")" /> }
-                    else { @foreach (var tool in tools) { <details><summary>@tool.Name · @tool.State</summary><p><a class="text-button" href="@GovernanceUrl(state.Run.Id, tool)">@I("InspectGovernanceDecision")</a></p><pre>@tool.Arguments</pre><pre>@(tool.Error ?? tool.Result)</pre></details> } }
+                    <ExecutionToolCalls @key="state.Run.Id" Calls="@ExecutionInspectionProjection.RuntimeTools(state.Run, state.Events)"
+                        Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="state.Run.ExecutionScopeRef" RunId="@state.Run.Id" />
                 }
-                else if (tab == "Trace")
+                else if (tab == "Tokens")
                 {
-                    @if (state.Events.Count == 0) { <EmptyState Title="@I("NoTraceEvents")" Message="@I("NoTraceEventsMessage")" /> }
-                    else { <ol class="runner-trace">@foreach (var item in state.Events) { <li><time>@item.Timestamp.LocalDateTime.ToString("T")</time><strong>@(item.Step ?? item.Kind.ToString())</strong><span>@item.Message</span></li> }</ol> }
+                    var rows = ExecutionInspectionProjection.RuntimeRows(state.Run, state.Events, ExecutionInspectionProjection.RuntimeTools(state.Run, state.Events));
+                    var measured = rows.Where(row => row.ExpectsUsage).ToArray();
+                    var totals = measured.Length > 0 ? InspectionTokens.Sum(measured.Select(row => row.Tokens))
+                        : new InspectionTokens(state.Run.Status.InputTokens, state.Run.Status.OutputTokens, state.Run.Status.TotalTokens);
+                    <ExecutionTokenDetails @key="state.Run.Id" Rows="rows" Totals="totals" Collecting="@(!state.State.IsTerminal())"
+                        Partial="@(measured.Any(row => !row.Tokens.IsComplete) || (totals.HasCounts && !totals.IsComplete))"
+                        Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="state.Run.ExecutionScopeRef" RunId="@state.Run.Id" />
+                }
+                else if (tab == "Activity" && section == RunSection(tab))
+                {
+                    var deferredLabels = state.Events.Where(item => item.DeferredTool is not null).ToDictionary(item => item.Sequence,
+                        item => (DeferredTraceLabel(item, item.DeferredTool!),
+                            string.Join(" · ", new[] { item.DeferredTool!.ToolId, item.DeferredTool.ErrorCode }.OfType<string>())));
+                    <FlowRunTimeline ActivityLabels="deferredLabels" Events="ExecutionInspectionProjection.RuntimeActivity(state.Run, state.Events)" IsLive="@(!state.State.IsTerminal())"
+                        View="FlowRunTimeline.TimelineView.Activity" ShowHeader="false" ShowNavigation="false" Owner="ToolExecutionOwnerKind.RuntimeRun" />
+                }
+                else if (tab == "Causality" && section == RunSection(tab))
+                {
+                    <AgentRunCausality Run="state.Run" Events="state.Events" RetrySourceUrl="@RetrySourceUrl" />
                 }
                 else if (tab == "Raw")
                 {
@@ -160,7 +181,7 @@
             <CollectionValue Label="@T("GenerationLabel")">@run.Properties.Agent.Version</CollectionValue>
             <CollectionValue Label="@I("Prompt")">@PromptPreview(run)</CollectionValue>
             <CollectionValue Label="@I("Origin")">@run.Properties.Origin</CollectionValue>
-            <CollectionValue Label="@T("ExecutionScope")"><code>@run.ExecutionScopeRef.Value</code></CollectionValue>
+            <CollectionValue Label="@T("ExecutionScope")"><ResourceScopeBadge ScopeRef="run.Scope.AccessScopeRef" /></CollectionValue>
             <CollectionValue Label="@T("RecordedAgent")"><code>@run.Properties.Agent.Namespace.Value/@run.Properties.Agent.ResourceId</code><span>@(run.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</span></CollectionValue>
         </Information>
     </CollectionView>
@@ -178,10 +199,10 @@
     [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceValue { get; set; }
     private ResourceNamespace RequestedNamespace => ResourceNamespace.Parse(NamespaceValue);
 
-    private static readonly string[] Tabs = ["Response", "Execution", "Messages", "Tools", "Trace", "Raw"];
+    private static readonly string[] Tabs = ["Response", "Execution", "Messages", "Tools", "Tokens", "Activity", "Causality", "Raw"];
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
-    private string I(string key) => InspectorLocalizer[key];
-    private string TabLabel(string tab) => InspectorLocalizer[$"Tab.{tab}"];
+    private string I(string key, params object[] arguments) => InspectorLocalizer[key, arguments];
+    private string TabLabel(string tab) => tab == "Tokens" ? Inspection["Tokens"] : InspectorLocalizer[$"Tab.{tab}"];
     private readonly CancellationTokenSource cancellation = new();
     private AgentRunnerState state = new();
     private CancellationTokenSource? observation;
@@ -193,7 +214,7 @@
     private bool invalidInput, creating, workerVisited, disposed;
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private AgentResource? newerAgent;
-    private IReadOnlyDictionary<string, string> RunFieldLabels => new Dictionary<string, string> { [nameof(model.Prompt)] = T("Prompt"), [nameof(model.Context)] = T("Context"), [nameof(model.RuntimeParameters)] = T("RuntimeParameterOverrides"), [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"), [nameof(model.Streaming)] = T("Streaming"), [nameof(model.ToolArgumentRetention)] = T("ToolArguments") };
+    private IReadOnlyDictionary<string, string> RunFieldLabels => new Dictionary<string, string> { [nameof(model.Prompt)] = T("Prompt"), [nameof(model.Context)] = T("Context"), [nameof(model.RuntimeParameters)] = T("RuntimeParameterOverrides"), [nameof(model.TimeoutSeconds)] = T("TimeoutSeconds"), [nameof(model.Streaming)] = T("Streaming"), [nameof(model.ToolArgumentRetention)] = T("ToolArguments"), [nameof(model.PersistToolResponses)] = Inspection["ToolResponses"], [nameof(model.PersistModelPrompt)] = Inspection["ModelPrompt"] };
     private string? loadedKey, baseline;
     private long loadVersion;
     private string Fingerprint => JsonSerializer.Serialize(model);
@@ -201,9 +222,19 @@
     private static string RunSection(string tab) => tab == "Raw" ? "raw" : tab == "Execution" ? "execution/details" : "execution/" + tab.ToLowerInvariant();
     private void SelectSection(string? value) { section = value ?? "overview"; workerVisited |= section == "execution/worker"; }
     private IReadOnlyList<ResourceNavigationItem> Sections => [
-        new("overview", Shared["Overview"], "home"), new("run", T("UserInput"), "player-play"),
-        new("execution", I("Tab.Execution"), "activity") { Navigable = false, Visible = state.Run is not null },
-        .. Tabs.Where(tab => tab != "Raw").Select(tab => new ResourceNavigationItem(RunSection(tab), TabLabel(tab), tab == "Tools" ? "tools" : "list") { Visible = state.Run is not null }),
+        new("overview", Shared["Overview"], "home"), new("run", T("UserInput"), "edit"),
+        new("execution", I("Tab.Execution"), "player-play") { Navigable = false, Visible = state.Run is not null },
+        .. Tabs.Where(tab => tab != "Raw").Select(tab => new ResourceNavigationItem(RunSection(tab), TabLabel(tab), tab switch
+        {
+            "Response" => "file-text",
+            "Execution" => "list-details",
+            "Messages" => "messages",
+            "Tools" => "tools",
+            "Tokens" => "hash",
+            "Activity" => "activity",
+            "Causality" => "sitemap",
+            _ => "list"
+        }) { Visible = state.Run is not null }),
         new("execution/worker", T("Worker"), "server") { Visible = state.Run is not null },
         new("history", I("History"), "history"), new("raw", I("Tab.Raw"), "code") { Visible = state.Run is not null }
     ];
@@ -237,7 +268,14 @@
     private bool IsBusy => state.Run is not null && !state.State.IsTerminal();
     private bool CanRun => !disposed && !loading && ContextState.HasPermission("runs/execute") && modelResolution is not null
         && modelResolution.Status is not ("providerUnavailable" or "modelUnavailable" or "invalidConfiguration");
-    private bool CanCancel => !disposed && !loading && ContextState.HasPermission("runs/execute") && state.Run is not null && state.State is RuntimeRunState.Pending or RuntimeRunState.Running;
+    private string DeferredTraceLabel(RuntimeRunEvent item, RuntimeDeferredToolObservation deferred) => item.State switch
+    {
+        RuntimeRunState.WaitingForTool => I("DeferredBatchWaiting", deferred.CallCount),
+        RuntimeRunState.Running => I("DeferredBatchResumed", deferred.AssignmentAttempt),
+        _ => I(deferred.ErrorCode is null ? "DeferredCallSucceeded" : "DeferredCallFailed", deferred.CallNumber ?? 0, deferred.CallCount)
+    };
+
+    private bool CanCancel => !disposed && !loading && ContextState.HasPermission("runs/execute") && state.Run is not null && state.State is RuntimeRunState.Pending or RuntimeRunState.Running or RuntimeRunState.WaitingForTool;
     private ResourceScopeRef SelectedExecutionScope => state.Run?.ExecutionScopeRef ?? throw new InvalidOperationException(T("ScopeUnavailable"));
     private ResourceScopeRef AgentDefinitionScope => agent?.ScopeRef ?? throw new InvalidOperationException(T("ScopeUnavailable"));
     private string? EffectiveNavigationScope => ResourceOwnershipContext.TryGetCurrent(Services)?.Value ?? ContextState.Current?.SelectedScopeRef;
@@ -272,7 +310,7 @@
                 var id = RunId;
                 var loaded = requestedOwner is { } scope ? await RuntimeClient.GetRunAsync(id, scope, cancellation.Token) : await RuntimeClient.GetRunAsync(id, cancellation.Token);
                 if (revision != loadVersion) return;
-                if (loaded.Id != id || requestedOwner is { } expected && loaded.ExecutionScopeRef != expected) throw new InvalidOperationException(T("IdentityMismatch"));
+                if (loaded.Id != id || requestedOwner is { } expected && loaded.ExecutionScopeRef != expected && loaded.Scope.AccessScopeRef != expected) throw new InvalidOperationException(T("IdentityMismatch"));
                 state.Reset(loaded);
                 var reference = loaded.Properties.Agent;
                 var definition = reference.ScopeRef is { } owner
@@ -508,7 +546,11 @@
         catch (AgentstrationApiException exception) { if (revision == loadVersion) errorMessage = exception.Message; }
         finally { if (revision == loadVersion) preparing = false; }
     }
-    private string RunUrl(RuntimeRun run) => ResourceOwnershipContext.PreserveNavigation($"/runs/{Uri.EscapeDataString(run.Id)}?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}{(run.Scope.LogicalScopeRef is { } logical ? "&context=" + Uri.EscapeDataString(logical.Value) : string.Empty)}", Services);
+    private string? RetrySourceUrl => state.Run is { Properties.RetryOfRunId: { } source } run
+        ? ScopedRunUrl(run, source)
+        : null;
+    private string RunUrl(RuntimeRun run) => ScopedRunUrl(run, run.Id);
+    private string ScopedRunUrl(RuntimeRun run, string runId) => ResourceOwnershipContext.PreserveNavigation($"/runs/{Uri.EscapeDataString(runId)}?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}{(run.Scope.LogicalScopeRef is { } logical ? "&context=" + Uri.EscapeDataString(logical.Value) : string.Empty)}", Services);
 
     private ValueTask CopyAsync(string value) => JavaScript.InvokeVoidAsync("navigator.clipboard.writeText", value);
     private static string ResourceName(string id) => id;
@@ -516,8 +558,13 @@
     private static string ShortId(string id) => id.Length > 13 ? id[..13] : id;
     private static string PromptPreview(RuntimeRun run) { var value = run.Properties.Input.Messages.LastOrDefault(message => message.Role == RuntimeMessageRole.User)?.Content ?? "—"; return value.Length > 60 ? $"{value[..60]}…" : value; }
     private string Duration(RuntimeRun run) { var start = run.Status.StartedAt ?? run.Status.CreatedAt; var end = run.Status.CompletedAt; return end is null ? I("Live") : (end.Value - start).ToString("g"); }
+    private bool retainToolArguments
+    {
+        get => model.ToolArgumentRetention == ToolArgumentRetentionMode.Retain;
+        set => model.ToolArgumentRetention = value ? ToolArgumentRetentionMode.Retain : ToolArgumentRetentionMode.DoNotRetain;
+    }
+
     private string ToolArgumentRetentionLabel(bool? value) => value switch { true => T("ToolArguments.Retain"), false => T("ToolArguments.DoNotRetain"), null => T("ToolArguments.Inherit") };
-    private string GovernanceUrl(string runId, RuntimeToolCall tool) => ResourceOwnershipContext.PreserveNavigation($"/tool-governance/runtime/{Uri.EscapeDataString(runId)}?scopeRef={Uri.EscapeDataString(SelectedExecutionScope.Value)}&toolCallId={Uri.EscapeDataString(tool.Id)}&invocationId={Uri.EscapeDataString(tool.InvocationId)}", Services);
     private static CreateRuntimeRunRequest ToRequest(RuntimeRun run) => new() { Agent = run.Properties.Agent, Input = run.Properties.Input, Execution = run.Properties.Execution, Origin = run.Properties.Origin };
 
     public void Dispose()

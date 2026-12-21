@@ -68,7 +68,7 @@ Inspect the catalogue and run the offline packaging contracts:
 ```sh
 python3 scripts/packaging/images.py describe --extension foundry
 python3 -m unittest discover -s scripts/packaging -p 'test_*.py' -v
-dotnet test --project tests/Agentstration.Extensions.Foundry.Tests --configuration Release --filter 'FullyQualifiedName!~FoundryLiveTests' --minimum-expected-tests 1
+dotnet test --solution tests/Agentstration.Extensions.Foundry.slnx --configuration Release --filter 'FullyQualifiedName!~FoundryLiveTests' --minimum-expected-tests 1
 ```
 
 ## Build once and validate
@@ -82,12 +82,7 @@ extension inputs select only their image, while common packaging and global
 `build-and-test` gate waits for the selected validations. See the
 [selection matrix](testing.md#catalogue-driven-extension-selection).
 
-The default source directory comes from `project`. A dedicated test project
-named `<extension project>.Tests` owns its entire directory, including its project
-file. Foundry now uses `Agentstration.Extensions.Foundry.Tests` and owns that
-directory. Its offline filter includes Provider, Chat and Streaming tests; live
-checks remain explicit opt-ins. See the [isolation inventory](extension-test-isolation.md)
-for the other packaging PRs' project/filter handoff.
+The default source directory comes from `project`. A dedicated `.Tests` project owns its directory. A family test solution owns both the `.Tests` and `.Integration.Tests` directories, including their project files. For example, the Foundry image runs its provider, chat, streaming and hosted contracts. Live checks require explicit configuration. [Isolation inventory](extension-test-isolation.md)
 
 Shared test projects still require explicit file ownership, for example:
 
@@ -338,7 +333,9 @@ Required and optional runtime settings use standard .NET environment syntax:
 
 | Setting | Behavior |
 | --- | --- |
-| `OpenApi__AllowedDomains__0` (and subsequent indexes) | Required explicit destination allowlist; no default external destination. |
+| `OpenApi__AllowedDomains__0` (and subsequent indexes) | Optional startup allowlist. An empty list denies outbound destinations; Instance operational configuration can supply it after enrollment. |
+| `OpenApi__DomainCeiling__0` (and subsequent indexes) | Optional deployment ceiling restricting operational allowlists. |
+| `OpenApi__ConfigurationStateFile` | Optional private writable state path; defaults beside the configured enrollment state file. |
 | `OpenApi__AllowedPorts__0` (and subsequent indexes) | Defaults to `80`, `443`. |
 | `OpenApi__AllowPrivateAddresses` | Defaults to `false`; loopback/link-local remain denied. |
 | `OpenApi__MaximumCandidatePaths` / `MaximumOperations` | Defaults to `8` / `1000`. |
@@ -358,9 +355,11 @@ recreation. Match host ownership/permissions to the container user. No server
 database, downstream credential, contract payload or generated state belongs in
 the image. Prefer the existing product-managed protected value/Secret bindings
 for API credentials; do not place credential values in Docker arguments, catalogue
-settings, logs or artifacts. The catalogue's `smokeEnvironment` contains only the
-public `fixture.example.test` startup allowlist and does not enable private access
-or perform an outbound request. Both generic smokes consume those public settings.
+settings, logs or artifacts. Generic image smokes start OpenAPI without a startup
+allowlist, exercising enrollment before Instance operational configuration is
+supplied. No destination is implicitly authorized and no outbound request is made.
+The Nantes GUID composition supplies its explicit policy through Bootstrap's
+`ExtensionConfiguration` resource after enrollment.
 
 Linux amd64 is the supported image platform. A delivery qualifies only the source,
 extension digest, same-source SQLite authority and AEP combination recorded by its
@@ -411,11 +410,11 @@ Linux amd64 is the supported image platform.
 python3 scripts/packaging/images.py describe --extension ollama
 python3 scripts/packaging/images.py build --extension ollama \
   --repository gbaudrit/agentstration --directory artifacts/ollama
-dotnet test --project tests/Agentstration.Extensions.Ollama.Tests --configuration Release \
+dotnet test --solution tests/Agentstration.Extensions.Ollama.slnx --configuration Release \
   --filter 'FullyQualifiedName~Agentstration.ModelProviders.Tests' --minimum-expected-tests 1
 ```
 
-Ollama-only source, catalogue and dedicated `Agentstration.Extensions.Ollama.Tests`
+Ollama-only source, catalogue and dedicated Ollama test project
 changes select its targeted OCI validation. Changes to
 `tests/OllamaInferenceTestFixture.cs`, shared with product tests, select Ollama
 and retain transverse product validation. Shared AEP/enrollment fixtures select every implemented AEP image;
@@ -496,6 +495,11 @@ current tag path also invokes Docker Hub.
 `dotnet` entrypoint. The independent initial version is `0.1.0`; AWP `1.0`, workload
 authentication `1`, capability `microsoft-agent-framework/1.0`, and execution
 material versions `1.0`/`1.1` remain separate. See [ADR-0254](../decisions/0254-maf-worker-images-have-independent-awp-releases.md).
+
+Preview request validation accepts delivered Workers advertising execution material
+`1.2` for durable graph recovery or `1.4` for deferred Tool calls driven by a published policy.
+Both use AWP `1.0`. Each image's catalogue and runtime registration must advertise
+the same execution material versions.
 
 ```sh
 python3 scripts/packaging/images.py describe --image maf-worker
@@ -697,7 +701,7 @@ contains only the AEP extension, with no inference server or model. The separate
 `deploy/compose/localai.yml` source-build topology uses `localai/localai:v4.9.0`
 and an explicit model volume; its empty model catalogue does not trigger downloads.
 Deterministic HTTP fixtures and protected-discovery packaging tests run in the
-dedicated `Agentstration.Extensions.LocalAI.Tests` project. The OCI filter excludes
+dedicated `tests/Agentstration.Extensions.LocalAI.slnx` project. The OCI filter excludes
 `LocalAiIntegrationTests`, which requires an explicit live LocalAI/model opt-in.
 Shared product inference-timeout tests remain outside this extension validation;
 packaging smokes do not claim live-provider qualification.
@@ -839,7 +843,7 @@ topology using `ghcr.io/ggml-org/llama.cpp:server-b10830`; supply the GGUF file 
 model volume explicitly. No model is downloaded implicitly. Container packaging
 qualification does not qualify that companion or real GGUF inference. The affected
 provider and protected-discovery packaging tests run in the dedicated
-`Agentstration.Extensions.LlamaCpp.Tests` project with deterministic fixtures.
+`tests/Agentstration.Extensions.LlamaCpp.slnx` project with deterministic fixtures.
 The OCI filter excludes the opt-in `LlamaCppIntegrationTests`; shared product
 inference-timeout tests remain outside this extension validation.
 
@@ -903,11 +907,11 @@ The image has no provider endpoint, credential, model or external-service
 requirement. It exposes `hash.compute`, `json.compact`, `text.upper` and the existing
 `json-schema.validation` contribution through MCP server `utilities` at `/mcp`.
 The extension version is independent from schema contribution version `1.0`.
-The dedicated `Agentstration.Extensions.Utilities.Tests` project runs native
-MCP discovery/invocation, schema contracts and protected-discovery packaging tests
-without the product composition. The OCI filter selects this project namespace.
-`Agentstration.Api.Tests/McpToolCatalogTests.cs` remains product integration coverage
-and retains transverse validation; it is not claimed as extension-owned input.
+The Utilities image catalogue selects `tests/Agentstration.Extensions.Utilities.slnx`.
+The SDK runs the tool behavior tests and the MCP, AEP and protected-discovery
+integration tests in their respective projects. The common namespace filter includes
+both. `Agentstration.Api.Tests/McpToolCatalogTests.cs` covers the product consumer
+and retains transverse validation.
 
 ### Authentication, state and publication
 
@@ -1006,6 +1010,7 @@ Environment variables use .NET's `__` separator:
 | `PostgreSqlDocuments__AllowPairedClient` | Optional paired-client authorization; requires `Aep__EnrollmentMode=PairingCode`. |
 | `PostgreSqlDocuments__ProvisionSchema` | Defaults to `false`; schema creation is an explicit operator action. |
 | `PostgreSqlDocuments__AllowLoopbackWithoutTls` | Defaults to `false`; allows non-TLS only for explicitly loopback-bound local development. |
+| `PostgreSqlDocuments__AllowedHostsWithoutTls__0` (and subsequent indices) | Defaults to an empty list. At most 32 exact DNS/IP hostnames may explicitly bypass TLS for an isolated deployment network; no wildcard, URL or port is accepted. Other hosts retain VerifyFull. |
 | `PostgreSqlDocuments__Enabled` | Defaults to `true`; disabling denies document callers. |
 
 Do not configure a database connection string in the image or catalogue. Host,
@@ -1018,6 +1023,14 @@ to its process user. Never mount server SQLite databases into the extension.
 Preserve the existing 100,000-byte HTTP limit, bounded document/payload policies,
 10-second database timeouts, four-connection pools and default VerifyFull TLS.
 
+The trusted preview deployment recipe can manage a separate internal document
+database or use an external one; it does not change the image's default behavior.
+Catalogue metadata `deploymentRecipeVersion: 1` identifies compatibility with the
+internal recipe's exact-host TLS opt-in. Existing images without that metadata
+remain usable for external databases. Publish a newly validated private image
+before selecting internal mode. See
+[preview database configuration](preview-automation.md#postgresql-document-database).
+
 ### PostgreSQL validation and qualification
 
 The shared generic smokes check exact digest/version/source labels, authenticated
@@ -1028,7 +1041,7 @@ containers are recreated. The authority fixture uses the same source, pinned
 base images, SQLite and deterministic AI. These checks require no PostgreSQL
 server or LLM. `PackagingTests` additionally starts the actual extension host and
 lists its ASC MCP tools without a database. The catalogue selects the whole
-`Agentstration.Extensions.PostgreSql.Tests` offline project; real PostgreSQL rows
+`tests/Agentstration.Extensions.PostgreSql.slnx` family solution; real PostgreSQL rows
 are explicitly inconclusive unless `AGENTSTRATION_TEST_ASC_POSTGRES` is supplied.
 
 The existing **Structured documents conformance** workflow remains the real local
@@ -1070,7 +1083,7 @@ normal policy; repository credentials/private repositories are unsupported.
 boundary smoke explicitly enables it for a disposable read-only local repository,
 limits scratch to a 32 MiB tmpfs and repository materialization to 1 MiB, and checks
 AEP resolve/materialize before and after restart without internet.
-The catalogue selects `Agentstration.Extensions.Git.Tests`, including the existing
+The catalogue selects `tests/Agentstration.Extensions.Git.slnx`, including the existing
 provider tests and protected-discovery packaging test. Their preserved
 `Agentstration.SourceProviders.Git.Tests` namespace remains the offline filter.
 

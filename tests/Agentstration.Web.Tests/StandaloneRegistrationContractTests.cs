@@ -2,6 +2,7 @@ using Agentstration.Agents;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Bootstrap;
@@ -132,15 +133,16 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Application.Work.IWorkPlanAdmissionGate)] = 3,
             [typeof(Agentstration.Flows.Application.IFlowRuntimeDefinitionResolver)] = 1,
             [typeof(Agentstration.Runtime.Abstractions.IRuntimeCapabilityMaterialProvider)] = 1,
-            [typeof(IBootstrapResourceHandler)] = 38,
-            [typeof(Agentstration.Functions.Abstractions.INativeTransformationFunction)] = 7,
-            [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 3,
-            [typeof(IPackResourceHandler)] = 11,
-            [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionHook)] = 2,
-            [typeof(IToolExecutionEventSink)] = 2,
-            [typeof(IInternalMcpToolDefinitionProvider)] = 72,
-            [typeof(IInternalMcpToolHandler)] = 72,
+            [typeof(IBootstrapResourceHandler)] = 41,
+            [typeof(NativeFunctionCatalogEntry)] = 7,
+            [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
+            [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
+            [typeof(IPackResourceHandler)] = 12,
+            [typeof(IAepEnrollmentResourceProvisioner)] = 5,
+            [typeof(IToolExecutionEventSink)] = 3,
+            [typeof(IInternalMcpToolDefinitionProvider)] = 73,
+            [typeof(IInternalMcpToolHandler)] = 73,
             [typeof(IFlowVersionActivationGuard)] = 4,
             [typeof(IFlowDeletionGuard)] = 3,
             [typeof(IWorkExecutionScopeAccessor)] = 2

@@ -8,7 +8,9 @@ Deployment never builds or republishes an application image.
 
 The manual lifecycle has been qualified with SQLite and PostgreSQL, including
 protected HTTPS, preserve/restart and reset. Its [protected route](preview-access.md)
-returns an HTTPS URL only after fresh protection and readiness checks. The
+returns an HTTPS URL only after fresh protection and availability checks. Startup
+administration can be reachable before complete initialization; this does not
+make deployment successful. The
 remaining same-tenant non-member check is tracked in
 [#1285](https://github.com/gbaudrit/agentstration/issues/1285).
 Issue/PR commands and [scheduled reconciliation](preview-automation.md) implement
@@ -121,6 +123,15 @@ when that database profile is wanted; SQLite remains the default. Another PR,
 branch or SHA cannot be selected from a PR comment: use an ordinary issue or the
 manual form for that purpose. Fork PR deployment is refused.
 
+PR image publication and deployment selection require the latest `build-and-test`
+job from the exact head's CI run to succeed. This explicitly named aggregate owns
+the required build/test policy; admission does not discover branch-protection or
+ruleset requirements dynamically. Optional diagnostics and parallel workflows do
+not block an otherwise successful aggregate, even if they cancel the overall CI
+run. Each affected OCI image still needs its successful validation and exact
+immutable archive. A missing, pending, skipped, failed or cancelled aggregate
+never authorizes publication or deployment.
+
 On an ordinary issue, without `ref`, discovery uses GitHub's native linked **open** PRs that close the
 issue (the Development relationship), through `closedByPullRequestsReferences`.
 A plain mention in an issue body/comment does not select code. Exactly one linked
@@ -188,8 +199,10 @@ comments, another bot's comment or another command's card.
 
 The card shows the requested/checked/ready or failed state, linked server commit,
 database, selected extensions, known VM/region and workflow link. Full image
-versions/digests are collapsed. A successful readiness check adds the protected
-application URL and recorded expiry; the card describes scheduled full cleanup
+versions/digests are collapsed. A verified administrative or fully ready endpoint
+adds the protected application URL and recorded expiry. An incomplete deployment
+keeps its failed outcome and uses **Administration available — initialization
+incomplete**; ordinary execution remains fenced. The card describes scheduled full cleanup
 and offers `/preview destroy` for earlier removal. An active VM without
 confirmed protected access does not get an access link.
 
@@ -205,7 +218,8 @@ messages and private settings are never exported. Access remains verified before
 publishing a URL; the redundant provider-identification sentence is omitted.
 
 Result reporting downloads the existing public lifecycle-result artifact from
-the same workflow run and attempt, then checks its environment, frozen images,
+the same workflow run and attempt, including a failed deployment with verified
+administrative access, then checks its environment, frozen images,
 revision and protected URL before updating the card. It does not depend on the
 full JSON job output: Azure login masks subscription IDs, and GitHub can suppress
 an output containing those IDs even after a successful deployment. Private
@@ -427,3 +441,7 @@ environment. Its target is a contract fixture, not a deployable operator request
 
 These actual GitHub/Azure checks are pending until trusted-main merge; offline
 unit tests do not establish event delivery or cloud readiness.
+
+## GUID configuration selected by a PR
+
+Use the visible ordered **Preview configuration** subsection documented in [Additional settings and GUID deployment profiles](../reference/additional-settings.md). Selection is frozen with source/image identities and saved for status/destroy. Metadata-only changes preserve data; explicit redeploy retains its reset contract.

@@ -342,52 +342,151 @@ Use **Proposed** when implementation or repository evidence does not establish a
 270. [ADR-0270 — Instance extension options use a separate operational AEP contract](0270-instance-extension-options-use-an-operational-aep-contract.md)
 271. [ADR-0271 — Opted-in PRs publish server images through main](0271-opted-in-prs-publish-server-images-through-main.md)
 272. [ADR-0272 — Preview publication promotes selective CI archives](0272-preview-publication-promotes-selective-ci-archives.md)
-273. [ADR-0273 — Coding GitHub operations use protected relays and native recovery](0273-coding-github-operations-use-protected-relays-and-native-recovery.md)
-274. [ADR-0274 — Generic Git publication uses protected connections and native CAS](0274-generic-git-publication-uses-protected-connections-and-native-cas.md)
-275. [ADR-0275 — Project sharing preserves portable plans and local execution authority](0275-project-sharing-preserves-portable-plans-and-local-execution-authority.md)
-276. [ADR-0276 — Repository issue authority gates shared-plan intake and dispatch](0276-repository-issue-authority-gates-shared-plan-intake-and-dispatch.md)
-277. [ADR-0277 — HarnessProfiles publish pinned standalone native configuration](0277-harness-profiles-publish-pinned-standalone-native-configuration.md)
-278. [ADR-0278 — Task execution evidence projects canonical plan attempts](0278-task-execution-evidence-projects-canonical-plan-attempts.md)
-279. [ADR-0279 — Coding CLI Runs use AWP and an isolated native helper](0279-coding-cli-runs-use-awp-and-an-isolated-native-helper.md)
-280. [ADR-0280 — ATC is an independent tracking contract over MCP](0280-atc-is-an-independent-tracking-contract-over-mcp.md)
-281. [ADR-0281 — Workspace seeds reuse pinned Bootstrap and explicit sharing handover](0281-workspace-seeds-reuse-pinned-bootstrap-and-explicit-sharing-handover.md)
-282. [ADR-0282 — Terminal Work usage retains immutable corrections and portable accounting](0282-terminal-work-usage-retains-immutable-corrections-and-portable-accounting.md)
-283. [ADR-0283 — Coding delivery retains frozen intents and recovers native effects](0283-coding-delivery-retains-frozen-intents-and-recovers-native-effects.md)
-284. [ADR-0284 — Tracking documents use strict versioned YAML](0284-tracking-documents-use-strict-versioned-yaml.md)
-285. [ADR-0285 — YAML seeds select explicit Bootstrap compositions](0285-yaml-seeds-select-explicit-bootstrap-compositions.md)
+
+273. [ADR-0273 — Preview extension recipes own optional dependencies](0273-preview-extension-recipes-own-optional-dependencies.md)
+
+274. [ADR-0274 — Additional settings compose independent startup Bootstrap](0274-additional-settings-compose-independent-startup-bootstrap.md)
+
+275. [ADR-0275 — Bootstrap binds Connected Services at the consumer scope](0275-bootstrap-binds-connected-services-at-the-consumer-scope.md)
+
+276. [ADR-0276 — Preview administration access is independent of execution readiness](0276-preview-administration-access-is-independent-of-execution-readiness.md)
+
+277. [ADR-0277 — Preview Bootstrap passwords use host-scoped Key Vault delivery](0277-preview-bootstrap-passwords-use-host-scoped-key-vault-delivery.md)
+
+278. [ADR-0278 — Preview access references can use private SMTP notifications](0278-preview-access-references-can-use-private-smtp-notifications.md)
+
+279. [ADR-0279 — Native acquisition publication is durable Flow execution](0279-native-acquisition-publication-is-durable-flow-execution.md)
+
+280. [ADR-0280 — Execution inspection records model calls and bounded Tool responses](0280-execution-inspection-records-model-calls-and-bounded-tool-responses.md)
+
+281. [ADR-0281 — Execution traces can retain Tool results passed to model clients](0281-execution-traces-retain-tool-results-passed-to-model-clients.md)
+
+282. [ADR-0282 — Data Source Artifact expansion preserves publication membership](0282-data-source-artifact-expansion-preserves-publication-membership.md)
+
+283. [ADR-0283 — Content transformations share function editors and contract resolution](0283-content-transformations-share-function-editors-and-contract-resolution.md)
+
+284. [ADR-0284 — Native functions own analysis and builtin registration](0284-native-functions-own-analysis-and-registration.md)
+
+285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
+
+290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
+
+291. [ADR-0291 — Defer DuckLake until an embedded workload is validated](0291-defer-ducklake-until-an-embedded-workload-is-validated.md)
+
+292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
+
+293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+
+294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
+
+295. [ADR-0295 — Source authoring keeps contracts and raw samples separate](0295-source-authoring-keeps-contracts-and-raw-samples-separate.md)
+
+296. [ADR-0296 — Guided projections and disabled composition calls](0296-guided-projections-and-disabled-composition-calls.md)
+
+297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
+
+298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
+
+299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
+
+300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
+
+301. [ADR-0301 — Tool execution policy is part of publication](0301-tool-execution-policy-is-part-of-publication.md)
+
+302. [ADR-0302 — Deferred Tools suspend direct Runtime Runs](0302-deferred-tools-suspend-direct-runtime-runs.md)
+
+303. [ADR-0303 — Suspended Tool batches resume in call order](0303-suspended-tool-batches-resume-in-call-order.md)
+
+304. [ADR-0304 — Deferred Tool replay requires an explicit guarantee](0304-deferred-tool-replay-requires-an-explicit-guarantee.md)
+
+305. [ADR-0305 — Durable Tool batches gate protected calls on approval](0305-durable-tool-batches-gate-protected-calls-on-approval.md)
+
+306. [ADR-0306 — Sequential workflows resume a whole assignment](0306-sequential-workflows-resume-a-whole-assignment.md)
+
+307. [ADR-0307 — Durable Tool dispatch preserves Run authority](0307-durable-tool-dispatch-preserves-run-authority.md)
+
+308. [ADR-0308 — Experimental deferred Knowledge suspends an AWP assignment (proposed)](0308-experimental-awp-deferred-knowledge-suspends-an-assignment.md)
+
+309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
+
+310. [ADR-0310 — Startup Bootstrap remembers completed compositions](0310-startup-bootstrap-remembers-completed-compositions.md)
+
 286. [ADR-0286 — YAML Work imports prepare reviewed drafts](0286-yaml-work-imports-prepare-reviewed-drafts.md)
+
 287. [ADR-0287 — Epics organize plans without execution authority](0287-epics-organize-plans-without-execution-authority.md)
+
 288. [ADR-0288 — Forge operations are an independent contract over MCP](0288-forge-operations-are-an-independent-contract-over-mcp.md)
+
 289. [ADR-0289 — Project connections pin tracking and forge contract evidence](0289-project-connections-pin-tracking-and-forge-contract-evidence.md)
-290. [ADR-0290 — Work task operations adopt ATC with explicit recovery guarantees](0290-work-task-operations-adopt-atc-with-explicit-recovery-guarantees.md)
-291. [ADR-0291 — Projects separate portable connection needs from local services](0291-projects-separate-portable-connection-needs-from-local-services.md)
-292. [ADR-0292 — GitHub contracts consume protected Connected Services](0292-github-contracts-consume-protected-connected-services.md)
-293. [ADR-0293 — Sharing carries connection needs without local assignments](0293-sharing-carries-connection-needs-without-local-assignments.md)
-294. [ADR-0294 — Issue coordination consumes named tracking authority](0294-issue-coordination-consumes-named-tracking-authority.md)
-295. [ADR-0295 — Workspace seeds review local service assignments](0295-workspace-seeds-review-local-service-assignments.md)
-296. [ADR-0296 — Historical usage recovery retains its sharing authority](0296-historical-usage-recovery-retains-its-sharing-authority.md)
-297. [ADR-0297 — Coding delivery captures named Forge authority](0297-coding-delivery-captures-named-forge-authority.md)
-298. [ADR-0298 — Functional task trees extend existing Work Items](0298-functional-task-trees-extend-work-items.md)
-299. [ADR-0299 — Functional acceptance consolidates independently of runtime completion](0299-functional-acceptance-is-independent-of-runtime-completion.md)
-300. [ADR-0300 — WorkPlans pin revisions and coordinate readiness](0300-workplans-pin-revisions-and-coordinate-readiness.md)
-301. [ADR-0301 — WorkPlan dispatch persists admission before root Flow submission](0301-workplan-dispatch-persists-admission-before-root-flow-submission.md)
-302. [ADR-0302 — Projects group private work without changing Workspace ownership](0302-projects-group-private-work-without-changing-workspace-ownership.md)
-303. [ADR-0303 — Project context is authorized and captured at task admission](0303-project-context-is-authorized-and-captured-at-task-admission.md)
-304. [ADR-0304 — Governed Work planning Tools reuse Work services](0304-governed-work-planning-tools-reuse-work-services.md)
-305. [ADR-0305 — Task providers use Project bindings and durable operation receipts](0305-task-providers-use-project-bindings-and-durable-operation-receipts.md)
-
-308. [ADR-0308 — Resource access composes descendant rules and verified contributions](0308-resource-access-composes-descendant-rules-and-verified-contributions.md)
-
-309. [ADR-0309 — Feature administration previews access independently of activation](0309-feature-administration-previews-operational-access.md)
-
-Integration note: the Work ADRs originally numbered 0265–0272 on `codex/946-durable-task-trees` were renumbered 0298–0305 when merging main to resolve identifier collisions. Their decisions are unchanged; main retains its existing ADR identifiers.
-
-307. [ADR-0307 — AEP ToolSets project governed drafts without enabling their Tools](0307-aep-toolsets-project-governed-drafts.md)
-
-310. [ADR-0310 — Provider and service type activation uses the operational overlay](0310-provider-and-service-type-operational-activation.md)
 
 311. [ADR-0311 — Bootstrap administration initializes verified feature defaults](0311-bootstrap-administration-initializes-verified-feature-defaults.md)
 
 312. [ADR-0312 — Resource access drafts compose parent and feature grants](0312-resource-access-drafts-compose-parent-and-feature-grants.md)
 
 313. [ADR-0313 — Core ToolSets compose exact published Tool members](0313-core-toolsets-compose-exact-published-tool-members.md)
+
+314. [ADR-0314 — Coding GitHub operations use protected relays and native recovery](0314-coding-github-operations-use-protected-relays-and-native-recovery.md)
+
+315. [ADR-0315 — Generic Git publication uses protected connections and native CAS](0315-generic-git-publication-uses-protected-connections-and-native-cas.md)
+
+316. [ADR-0316 — Project sharing preserves portable plans and local execution authority](0316-project-sharing-preserves-portable-plans-and-local-execution-authority.md)
+
+317. [ADR-0317 — Repository issue authority gates shared-plan intake and dispatch](0317-repository-issue-authority-gates-shared-plan-intake-and-dispatch.md)
+
+318. [ADR-0318 — HarnessProfiles publish pinned standalone native configuration](0318-harness-profiles-publish-pinned-standalone-native-configuration.md)
+
+319. [ADR-0319 — Task execution evidence projects canonical plan attempts](0319-task-execution-evidence-projects-canonical-plan-attempts.md)
+
+320. [ADR-0320 — Coding CLI Runs use AWP and an isolated native helper](0320-coding-cli-runs-use-awp-and-an-isolated-native-helper.md)
+
+321. [ADR-0321 — ATC is an independent tracking contract over MCP](0321-atc-is-an-independent-tracking-contract-over-mcp.md)
+
+322. [ADR-0322 — Workspace seeds reuse pinned Bootstrap and explicit sharing handover](0322-workspace-seeds-reuse-pinned-bootstrap-and-explicit-sharing-handover.md)
+
+323. [ADR-0323 — Terminal Work usage retains immutable corrections and portable accounting](0323-terminal-work-usage-retains-immutable-corrections-and-portable-accounting.md)
+
+324. [ADR-0324 — Coding delivery retains frozen intents and recovers native effects](0324-coding-delivery-retains-frozen-intents-and-recovers-native-effects.md)
+
+325. [ADR-0325 — Tracking documents use strict versioned YAML](0325-tracking-documents-use-strict-versioned-yaml.md)
+
+326. [ADR-0326 — YAML seeds select explicit Bootstrap compositions](0326-yaml-seeds-select-explicit-bootstrap-compositions.md)
+
+327. [ADR-0327 — Work task operations adopt ATC with explicit recovery guarantees](0327-work-task-operations-adopt-atc-with-explicit-recovery-guarantees.md)
+
+328. [ADR-0328 — Projects separate portable connection needs from local services](0328-projects-separate-portable-connection-needs-from-local-services.md)
+
+329. [ADR-0329 — GitHub contracts consume protected Connected Services](0329-github-contracts-consume-protected-connected-services.md)
+
+330. [ADR-0330 — Sharing carries connection needs without local assignments](0330-sharing-carries-connection-needs-without-local-assignments.md)
+
+331. [ADR-0331 — Issue coordination consumes named tracking authority](0331-issue-coordination-consumes-named-tracking-authority.md)
+
+332. [ADR-0332 — Workspace seeds review local service assignments](0332-workspace-seeds-review-local-service-assignments.md)
+
+333. [ADR-0333 — Historical usage recovery retains its sharing authority](0333-historical-usage-recovery-retains-its-sharing-authority.md)
+
+334. [ADR-0334 — Coding delivery captures named Forge authority](0334-coding-delivery-captures-named-forge-authority.md)
+
+335. [ADR-0335 — Functional task trees extend existing Work Items](0335-functional-task-trees-extend-work-items.md)
+
+336. [ADR-0336 — Functional acceptance consolidates independently of runtime completion](0336-functional-acceptance-is-independent-of-runtime-completion.md)
+
+337. [ADR-0337 — WorkPlans pin revisions and coordinate readiness](0337-workplans-pin-revisions-and-coordinate-readiness.md)
+
+338. [ADR-0338 — WorkPlan dispatch persists admission before root Flow submission](0338-workplan-dispatch-persists-admission-before-root-flow-submission.md)
+
+339. [ADR-0339 — Projects group private work without changing Workspace ownership](0339-projects-group-private-work-without-changing-workspace-ownership.md)
+
+340. [ADR-0340 — Project context is authorized and captured at task admission](0340-project-context-is-authorized-and-captured-at-task-admission.md)
+
+341. [ADR-0341 — Governed Work planning Tools reuse Work services](0341-governed-work-planning-tools-reuse-work-services.md)
+
+342. [ADR-0342 — Task providers use Project bindings and durable operation receipts](0342-task-providers-use-project-bindings-and-durable-operation-receipts.md)
+
+343. [ADR-0343 — AEP ToolSets project governed drafts without enabling their Tools](0343-aep-toolsets-project-governed-drafts.md)
+
+344. [ADR-0344 — Resource access composes descendant rules and verified contributions](0344-resource-access-composes-descendant-rules-and-verified-contributions.md)
+
+345. [ADR-0345 — Feature administration previews access independently of activation](0345-feature-administration-previews-operational-access.md)
+
+346. [ADR-0346 — Provider and service type activation uses the operational overlay](0346-provider-and-service-type-operational-activation.md)

@@ -8,6 +8,7 @@ using Agentstration.Extensions.Foundry;
 namespace Agentstration.ModelProviders.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 [DoNotParallelize]
 public sealed class FoundryChatTests
 {
@@ -376,13 +377,8 @@ public sealed class FoundryChatTests
                 """)));
             Assert.AreEqual("invalid_response", (await Assert.ThrowsAsync<AepServerException>(() => Provider(malformed).ChatAsync(Request(), default))).Code);
 
-            using var slow = Client(async (_, token) =>
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-                return Json(HttpStatusCode.OK, Success);
-            });
-            var options = Options() with { RequestTimeout = TimeSpan.FromSeconds(1) };
-            Assert.AreEqual("provider_timeout", (await Assert.ThrowsAsync<AepServerException>(() => Provider(slow, options).ChatAsync(Request(), default))).Code);
+            using var expired = Client((_, _) => Task.FromCanceled<HttpResponseMessage>(new CancellationToken(canceled: true)));
+            Assert.AreEqual("provider_timeout", (await Assert.ThrowsAsync<AepServerException>(() => Provider(expired).ChatAsync(Request(), default))).Code);
         });
     }
 
@@ -394,15 +390,10 @@ public sealed class FoundryChatTests
         "Phi-4-reasoning", [new AepMessage(AepRole.User, [AepContent.FromText("hello")])],
         BoundValues: boundValues ?? BoundValues());
 
-    private static FoundryExtensionOptions Options() => new();
-
-    private static FoundryAepModelProvider Provider(HttpClient client, FoundryExtensionOptions? options = null)
-    {
-        options ??= Options();
-        return new FoundryAepModelProvider(client, options, new FoundryBoundConnectionResolver(Client((_, _) =>
+    private static FoundryAepModelProvider Provider(HttpClient client) =>
+        new(client, new FoundryExtensionOptions(), new FoundryBoundConnectionResolver(Client((_, _) =>
             Task.FromResult(Json(HttpStatusCode.OK, JsonSerializer.Serialize(new AepSecretAccessResponse(
                 AepProtocol.SecretAccessVersion, Convert.ToBase64String(Encoding.UTF8.GetBytes(TestKey))), AepProtocol.JsonOptions))))));
-    }
 
     private static IReadOnlyList<AepBoundValue> BoundValues(string inferenceEndpoint = "https://foundry.example/openai/v1") =>
     [

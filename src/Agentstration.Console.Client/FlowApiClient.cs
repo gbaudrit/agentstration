@@ -20,6 +20,13 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
         ResourceActivationApi.GetAsync(httpClient, new(flow.Uid ?? throw new InvalidOperationException("The Flow has no saved UID."), flow.ScopeRef!.Value, flow.Namespace, FlowResourceKinds.Flow), token);
     public Task<ResourceActivationResponse> SetActivationAsync(FlowResponse flow, bool enabled, string? etag, CancellationToken token) =>
         ResourceActivationApi.PutAsync(httpClient, new(flow.Uid ?? throw new InvalidOperationException("The Flow has no saved UID."), flow.ScopeRef!.Value, flow.Namespace, FlowResourceKinds.Flow), enabled, etag, token);
+    public async Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/flows/content-contracts", request, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<FlowContentAnalysis>(ct);
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken)

@@ -5,15 +5,25 @@ using Agentstration.Schemas.Contracts;
 namespace Agentstration.Storage.Contracts;
 
 public sealed record StorageQueryProfile(string Id, string Version, string Encoding);
+public sealed record StorageStructuredCapability(string ModelFormat, string ModelDialect,
+    StorageQueryProfile Ingestion, StorageQueryProfile Query, IReadOnlyList<string> SupportedConstructs);
+
 public sealed record StorageDocumentCapabilities(bool Get, bool Put, bool Delete, bool Query,
     bool ImmutablePublications, IReadOnlyList<StorageQueryProfile> QueryProfiles)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DocumentSelection { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StorageStructuredCapability>? Structured { get; init; }
 }
 public sealed record StorageDocumentPolicy(bool Get = true, bool Put = false, bool Delete = false,
     bool Query = true, bool Publish = false, int MaximumPageSize = 50, int MaximumDocumentBytes = 65536,
-    int MaximumResultBytes = 196608, IReadOnlyList<string>? QueryProfiles = null);
+    int MaximumResultBytes = 196608, IReadOnlyList<string>? QueryProfiles = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? WriteModes { get; init; }
+}
 public sealed record StorageDocumentCollection
 {
     public Guid Uid { get; init; }
@@ -52,6 +62,14 @@ public sealed record StorageDocumentDescription(StorageDocumentCapabilities Capa
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SchemaBindingSnapshot? SchemaSnapshot { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EntitySet { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? QueryOptions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? QueryOperations { get; init; }
 }
 
 /// <summary>Shared API/Flow/Tool boundary. Metadata inspection performs no physical I/O or Secret resolution.</summary>
@@ -64,6 +82,10 @@ public interface IStorageDocumentGateway
     Task<StorageDocumentPage> QueryAsync(StorageDocumentTarget target, StorageDocumentQuery request, CancellationToken ct);
     Task<StorageDocumentPublicationReference> PrepareAsync(StorageDocumentTarget target, string publicationId,
         IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter, CancellationToken ct);
+    Task<StorageDocumentPublicationReference> PrepareWithProgressAsync(StorageDocumentTarget target, string publicationId,
+        IReadOnlyList<StorageDocumentValue> documents, string requestId, DateTimeOffset notAfter,
+        IProgress<(int Processed, int Total)> progress, CancellationToken ct) =>
+        PrepareAsync(target, publicationId, documents, requestId, notAfter, ct);
     Task SealAsync(StorageDocumentPublicationReference reference, CancellationToken ct);
     Task ValidatePublicationAsync(StorageDocumentPublicationReference reference, CancellationToken ct);
     Task RetireAsync(StorageDocumentPublicationReference reference, CancellationToken ct);

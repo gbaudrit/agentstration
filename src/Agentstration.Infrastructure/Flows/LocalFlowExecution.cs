@@ -546,6 +546,8 @@ public sealed class ManagedFlowToolExecutor(
             throw Error("tool_disabled", $"Tool resource '{tool.Address}' is disabled.");
         if (tool.Definition.Discovery?.Available != true)
             throw Error("tool_unavailable", $"Tool resource '{tool.Address}' is no longer available from its provider.");
+        if (tool.Definition.Execution.Mode == ToolExecutionMode.Deferred)
+            throw Error("deferred_flow_step_unsupported", $"Tool resource '{tool.Address}' requires durable dispatch, which this Flow step does not support.");
         if (tool.Definition.RequiresApproval)
             throw Error("tool_approval_required", $"Tool resource '{tool.Address}' requires approval and cannot be invoked without an approval response.");
         var providerId = tool.Definition.Provider?.Name
@@ -623,11 +625,13 @@ public sealed class ManagedFlowToolExecutor(
                 PrincipalId = request.Scope.PrincipalId,
                 RunId = request.RunId,
                 FlowStepId = request.StepName,
+                ScopeRef = request.Scope.ScopeRef,
+                PersistResponse = request.PersistToolResponses,
                 CorrelationId = request.CorrelationId,
                 SecretInputs = request.SecretInputs,
                 TransientPayloads = request.TransientPayloads,
                 HasSensitiveArguments = request.TransientPayloads || request.SecretInputs.Count > 0,
-                PersistArguments = request.TransientPayloads || request.SecretInputs.Count > 0 ? false : null,
+                PersistArguments = request.TransientPayloads || request.SecretInputs.Count > 0 ? false : request.PersistToolArguments,
                 Arguments = effectiveArguments.Clone()
             }, cancellationToken);
             Agentstration.Schemas.DataContracts.Validate(outputContract, result ?? JsonSerializer.SerializeToElement<object?>(null), "tool-output", request.RunId, request.StepName);

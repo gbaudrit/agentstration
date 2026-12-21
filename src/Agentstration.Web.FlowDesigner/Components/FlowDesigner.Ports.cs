@@ -6,13 +6,18 @@ namespace Agentstration.Web.FlowDesigner.Components;
 
 public partial class FlowDesigner
 {
-    private sealed record PortInspection(string Step, string Port, string State, string Details);
+    private sealed record PortInspection(string Step, string Port, string State, string Details)
+    {
+        public Agentstration.Schemas.Contracts.SchemaBindingSnapshot? Content { get; init; }
+    }
     private PortInspection? portInspection;
     private static readonly JsonSerializerOptions PortJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private string DescribePort(string name, string port)
     {
         var step = Editor.State.Resource?.Definition.Steps.FirstOrDefault(value => value.Name == name);
-        var schema = PortSchema(step, port);
+        var schema = step is TransformFlowStepDefinition { Mode: "Content" } transform && ContentContractFor(transform.Name) is { } content
+            ? Agentstration.Functions.Contracts.FunctionContentContractView.Schema(port == "input" ? content.Input : content.Output)
+            : PortSchema(step, port);
         var mode = PortMode(step, port, schema);
         var summary = schema?.GetRawText() ?? T("PortContractUnresolved");
         if (summary.Length > 320) summary = summary[..320] + "…";
@@ -53,6 +58,7 @@ public partial class FlowDesigner
         return port == "input" ? step switch
         {
             InputFlowStepDefinition => EffectiveInputSchema,
+            TransformFlowStepDefinition { Mode: "Content" } transform => ContentContractFor(transform.Name)?.Input?.Content,
             TransformFlowStepDefinition transform => transform.FunctionInputSchema,
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Input,
             AgentFlowStepDefinition agent => agent.Agent.InputSchema ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.InputSchema),
@@ -76,6 +82,13 @@ public partial class FlowDesigner
             schema = port == "input" ? version?.InputSchema : named is not null ? named.Schema : port is "completed" or "success" or "output" ? version?.OutputSchema : null;
         }
         else schema = PortSchema(step, port);
+        if (step is TransformFlowStepDefinition { Mode: "Content" } contentStep && ContentContractFor(contentStep.Name) is { } contract)
+        {
+            portInspection = new(name, port, T("DataContractMode.Fixed"), string.Empty)
+            { Content = port == "input" ? contract.Input : contract.Output };
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
         var artifact = step as ForeachArtifactsFlowStepDefinition;
         var mode = PortMode(step, port, schema);
         portInspection = new(name, port, T($"DataContractMode.{mode}"), JsonSerializer.Serialize(new

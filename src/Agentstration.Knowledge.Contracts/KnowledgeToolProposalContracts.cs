@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
 
@@ -55,10 +56,12 @@ public sealed record KnowledgeContributionDescription(KnowledgeContributionSelec
 {
     public string Name => Selection.BindingName;
     public string Input { get; init; } = Selection.BindingName;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DescribeTool { get; init; }
     public bool InputFixed { get; init; }
     public bool FlatArguments { get; init; }
-    public JsonElement DescribeArguments => FlatArguments
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? DescribeArguments => DescribeTool is null ? null : FlatArguments
         ? InputFixed ? JsonSerializer.SerializeToElement(new { }) : JsonSerializer.SerializeToElement(new { input = Input })
         : InputFixed ? JsonSerializer.SerializeToElement(new { request = new { } })
             : JsonSerializer.SerializeToElement(new { request = new { input = Input } });
@@ -66,6 +69,13 @@ public sealed record KnowledgeContributionDescription(KnowledgeContributionSelec
     public string DescriptionSource { get; init; } = "published";
     public IReadOnlyList<string> MediaTypes { get; init; } = [];
     public IReadOnlyList<JsonElement> RecordSchemas { get; init; } = [];
+    public IReadOnlyList<KnowledgeQueryablePublication> Publications { get; init; } = [];
+}
+public sealed record KnowledgeQueryablePublication(Guid DataSpaceUid, Guid ModelRevisionUid, Guid EntitySetUid,
+    string? PublicationId, string? PublicationDigest, string? MappingDigest, int? MemberCount,
+    StorageDocumentDescription Contract)
+{
+    public string? SchemaDefinitionHash { get; init; }
 }
 public sealed record KnowledgeToolSummary(string Route, KnowledgeSourceOperation Operation, string DisplayName,
     string? Description, KnowledgeContributionSelection? Contribution);

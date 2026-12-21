@@ -1,7 +1,9 @@
 using Agentstration.Agents;
+using Agentstration.DataSpaces;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Functions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Agents;
@@ -45,16 +47,17 @@ public sealed class RegistrationContractTests
             [typeof(Agentstration.Application.Work.IWorkPlanAdmissionGate)] = (3, ServiceLifetime.Singleton),
             [typeof(Agentstration.Flows.Application.IFlowRuntimeDefinitionResolver)] = (1, ServiceLifetime.Singleton),
             [typeof(Agentstration.Runtime.Abstractions.IRuntimeCapabilityMaterialProvider)] = (1, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (37, ServiceLifetime.Scoped),
-            [typeof(Agentstration.Functions.Abstractions.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
-            [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (3, ServiceLifetime.Singleton),
-            [typeof(IPackResourceHandler)] = (11, ServiceLifetime.Singleton),
+            [typeof(IToolExecutionHook)] = (2, ServiceLifetime.Singleton),
+            [typeof(IBootstrapResourceHandler)] = (40, ServiceLifetime.Scoped),
+            [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
+            [typeof(IPackResourceHandler)] = (12, ServiceLifetime.Singleton),
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
-            [typeof(IToolExecutionHook)] = (2, ServiceLifetime.Singleton),
-            [typeof(IToolExecutionEventSink)] = (2, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolDefinitionProvider)] = (72, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolHandler)] = (72, ServiceLifetime.Singleton),
+            [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolDefinitionProvider)] = (73, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolHandler)] = (73, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton)
@@ -84,6 +87,9 @@ public sealed class RegistrationContractTests
         AssertSingleton<IRuntimeRunExecutionScope>(services, typeof(WorkspaceRuntimeRunExecutionScope));
         AssertSingleton<Agentstration.Infrastructure.Work.AtcWorkTaskProviderGateway>(services);
         AssertSingleton<ConnectedServiceAcquisitionExecutor>(services);
+        AssertSingleton<DataMaterializationService>(services);
+        AssertSingleton<DataMaterializationBindingService>(services);
+        AssertSingleton<IDataMaterializationSamples>(services);
         AssertSingleton<ConnectedServiceBoundValues>(services);
         AssertSingleton<ICurrentRequestContext>(services);
         AssertSingleton<IRequestContextScopeFactory>(services);

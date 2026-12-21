@@ -1,11 +1,12 @@
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
 
 namespace Agentstration.AppHost;
 
 internal static class StorageResourceExtensions
 {
-    public static IResourceBuilder<ProjectResource> WithSqliteStorage(
-        this IResourceBuilder<ProjectResource> console,
+    public static IResourceBuilder<DotnetProjectResource> WithSqliteStorage(
+        this IResourceBuilder<DotnetProjectResource> console,
         string dataPath) => console
             .WithEnvironment("Agentstration__Storage__Provider", "Sqlite")
             .WithEnvironment("Data__ControlPlanePath", Path.Combine(dataPath, "control-plane.db"))
@@ -13,8 +14,8 @@ internal static class StorageResourceExtensions
             .WithEnvironment("Data__FlowPath", Path.Combine(dataPath, "flow-plane.db"))
             .WithEnvironment("Data__RuntimePath", Path.Combine(dataPath, "runtime-plane.db"));
 
-    public static IResourceBuilder<ProjectResource> WithPostgreSqlStorage(
-        this IResourceBuilder<ProjectResource> console,
+    public static IResourceBuilder<DotnetProjectResource> WithPostgreSqlStorage(
+        this IResourceBuilder<DotnetProjectResource> console,
         IDistributedApplicationBuilder builder,
         string slot,
         string instanceId)

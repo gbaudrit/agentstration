@@ -5,6 +5,10 @@ export const RemoteBootstrapTextByLocale = {
   'en-US': { title: 'Remote bootstrapping', document: 'Raw seed document (YAML)', archive: 'Complete seed package (.zip)', cancel: 'Cancel' },
   'fr-FR': { title: 'Bootstraping distant', document: 'Document de bootstrap (YAML)', archive: 'Paquet de bootstrap (.zip)', cancel: 'Annuler' },
 } as const;
+export const ExecutionInspectionTextByLocale = {
+  'en-US': { tokens: 'Tokens', toolCalls: 'Tool calls', openInGraph: 'Open in the graph', runDraft: 'Run draft', retainToolArguments: 'Retain tool arguments', retainToolResponse: 'Retain tool responses', retainModelPrompt: 'Retain model prompts' },
+  'fr-FR': { tokens: 'Tokens', toolCalls: 'Appels d’outils', openInGraph: 'Ouvrir dans le graphe', runDraft: 'Exécuter le brouillon', retainToolArguments: 'Conserver les arguments des outils', retainToolResponse: 'Conserver les réponses des outils', retainModelPrompt: 'Conserver les prompts du modèle' },
+} satisfies Record<SupportedTestLocale, { tokens: string; toolCalls: string; openInGraph: string; runDraft: string; retainToolArguments: string; retainToolResponse: string; retainModelPrompt: string }>;
 
 export const AgentOverviewMetricsByLocale = {
   'en-US': ['Desired generation', 'Active generation', 'Deployment'],
@@ -26,6 +30,7 @@ export const GovernedInventoryTextByLocale = {
     resources: 'Managed resources', contributions: 'Contributions', installed: 'Installed', degraded: 'Degraded',
     managed: 'Managed · read-only', managedBadge: 'Managed / read-only', technical: 'Technical details', publications: 'Published versions',
     available: 'Available', unavailable: 'Unavailable', missing: 'Not materialized', conflict: 'Conflict',
+    enabled: 'Enabled', disabled: 'Disabled',
     definition: 'Definition', revisions: 'Revisions', yaml: 'YAML', deployments: 'Deployments',
     kinds: ['ToolSet', 'Flow', 'Data Source Profile'], scope: 'Instance',
     bundleVersion: 'Bundle version', extensionVersion: 'Extension version',
@@ -37,6 +42,7 @@ export const GovernedInventoryTextByLocale = {
     resources: 'Ressources gérées', contributions: 'Contributions', installed: 'Installée', degraded: 'Dégradée',
     managed: 'Gérée · lecture seule', managedBadge: 'Géré / lecture seule', technical: 'Détails techniques', publications: 'Versions publiées',
     available: 'Disponible', unavailable: 'Indisponible', missing: 'Non matérialisée', conflict: 'En conflit',
+    enabled: 'Activé', disabled: 'Désactivé',
     definition: 'Définition', revisions: 'Révisions', yaml: 'YAML', deployments: 'Déploiements',
     kinds: ['ToolSet', 'Flow', 'Profil de source de données'], scope: 'Instance',
     bundleVersion: 'Version du bundle', extensionVersion: 'Version de l’extension',
@@ -93,7 +99,7 @@ export interface ExpectedText {
   governedKnowledge: {
     accessDenied: string; resourceForbidden: string;
     notReadyHelp: string;
-    deleteToolSet: string; confirmToolSetDelete: string; draftSaved: string; publishExposure: string; openToolSet: string; pinnedHelp: string; activeHelp: string;
+    deleteToolSet: string; confirmToolSetDelete: string; draftSaved: string; publishExposure: string; publishedTools: string; openToolSet: string; pinnedHelp: string; activeHelp: string;
     newExpiration: string; extendRetention: string; cancel: string; confirmDelete: string;
   };
   sourceLifecycle: {
@@ -116,7 +122,11 @@ export interface ExpectedText {
     workspace: string;
     globalAdministration: string;
     tenantAdministration: string;
+    unavailableTitle: string;
+    resourceList: string;
     confirmDiscard: string;
+    cancel: string;
+    discard: string;
   };
   inheritedResource: {
     title: string;
@@ -145,7 +155,7 @@ export const ExpectedTextByLocale = {
         { heading: 'Operate', links: [{ label: 'Conversations', url: '/conversations' }, { label: 'Tasks', url: '/tasks' }] },
         { heading: 'Observe', links: [{ label: 'Agent instances', url: '/agent-instances' }, { label: 'Agent runs', url: '/agent-runs' }, { label: 'Flow runs', url: '/flow-runs' }, { label: 'Run events', url: '/run-events' }] },
         { heading: 'Workplace', links: [{ label: 'Configuration', url: '/workspaces' }] },
-        { heading: 'Resources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Data Sources', url: '/data-sources' }, { label: 'Knowledge Sources', url: '/knowledge-sources' }, { label: 'Artifacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Source registries', url: '/settings/source-registries' }] },
+        { heading: 'Resources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Data Sources', url: '/data-sources' }, { label: 'Data Spaces', url: '/data-spaces' }, { label: 'Knowledge Sources', url: '/knowledge-sources' }, { label: 'Artifacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Source registries', url: '/settings/source-registries' }] },
         { heading: 'Integrations', links: [{ label: 'MCP & Tools', url: '/tools' }, { label: 'Extensions', url: '/extensions' }, { label: 'Connected Services', url: '/connected-services' }, { label: 'Storages', url: '/storages' }, { label: 'Storage types', url: '/storage-types' }, { label: 'Model providers', url: '/modelproviders' }, { label: 'Source providers', url: '/sourceproviders' }] },
         { heading: 'Configuration', links: [{ label: 'Runtime profiles', url: '/runtimeprofiles' }, { label: 'Secrets', url: '/secrets' }, { label: 'Resource scopes', url: '/settings/resource-scopes' }] },
         { heading: 'System', links: [{ label: 'Workers', url: '/settings/runtime-workers' }, { label: 'Organization', url: '/settings/organization' }, { label: 'Bootstrap', url: '/settings/bootstrap' }, { label: 'Cleanup', url: '/cleanup' }, { label: 'Settings', url: '/settings' }] },
@@ -184,7 +194,7 @@ export const ExpectedTextByLocale = {
       input: 'Input',
     },
     acquisitionFailure: { errorLegend: 'Error', showErrorDetails: 'Show error details' },
-    governedKnowledge: { accessDenied: 'Access denied', resourceForbidden: 'You do not have permission to view this resource in the selected context.', notReadyHelp: 'The source requires a compatible published projection Flow and valid input dependencies before its Tools can be exposed.', deleteToolSet: 'Delete', confirmToolSetDelete: 'Delete ToolSet', draftSaved: 'saved without changing the active deployment.', publishExposure: 'Publish Tool exposure', openToolSet: 'Open ToolSet', pinnedHelp: 'Version 1.0.0 will be pinned; later additions do not extend a published Agent revision.', activeHelp: 'This immutable evidence controls the Tools available to the active Agent revision.', newExpiration: 'New expiration', extendRetention: 'Extend retention', cancel: 'Cancel', confirmDelete: 'Delete permanently' },
+    governedKnowledge: { accessDenied: 'Access denied', resourceForbidden: 'You do not have permission to view this resource in the selected context.', notReadyHelp: 'The source requires a compatible published projection Flow and valid input dependencies before its Tools can be exposed.', deleteToolSet: 'Delete', confirmToolSetDelete: 'Delete ToolSet', draftSaved: 'saved without changing the active deployment.', publishExposure: 'Publish Tool exposure', publishedTools: 'Published Tools (6)', openToolSet: 'Open ToolSet', pinnedHelp: 'Version 1.0.0 will be pinned; later additions do not extend a published Agent revision.', activeHelp: 'This immutable evidence controls the Tools available to the active Agent revision.', newExpiration: 'New expiration', extendRetention: 'Extend retention', cancel: 'Cancel', confirmDelete: 'Delete permanently' },
     sourceLifecycle: { displayName: 'Display name', technicalName: 'Technical name', acquisitionFlow: 'Acquisition Flow', configurationSchema: 'Configuration schema (JSON)', save: 'Save', yaml: 'YAML', revisions: 'Revisions', definition: 'Definition', version: 'Version', publish: 'Publish', activate: 'Activate', enabled: 'Enabled', requiredInput: 'Required input', addDataSource: 'Add a Data Source', notReady: 'Not ready', updateDependencies: 'Update dependencies', confirmDependencyUpdate: 'Save and update', dependencyUpdateHelp: 'Published Snapshots keep their original references.', cancel: 'Cancel' },
     schemaDrivenSources: {
       formMode: 'Form',
@@ -200,7 +210,11 @@ export const ExpectedTextByLocale = {
       workspace: 'Workspace',
       globalAdministration: 'Global administration',
       tenantAdministration: 'Tenant administration',
-      confirmDiscard: 'You have unsaved changes. Discard them and change context?',
+      unavailableTitle: 'Resource unavailable in this context',
+      resourceList: 'Go to the resource list',
+      confirmDiscard: 'Your unsaved changes will be lost.',
+      cancel: 'Cancel',
+      discard: 'Discard',
     },
     inheritedResource: {
       title: 'View only',
@@ -227,7 +241,7 @@ export const ExpectedTextByLocale = {
         { heading: 'Exploiter', links: [{ label: 'Conversations', url: '/conversations' }, { label: 'Tâches', url: '/tasks' }] },
         { heading: 'Observer', links: [{ label: 'Instances d’agent', url: '/agent-instances' }, { label: 'Exécutions d’agents', url: '/agent-runs' }, { label: 'Exécutions de Flows', url: '/flow-runs' }, { label: 'Événements d’exécution', url: '/run-events' }] },
         { heading: 'Workplace', links: [{ label: 'Configuration', url: '/workspaces' }] },
-        { heading: 'Ressources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Sources de données', url: '/data-sources' }, { label: 'Sources de connaissances', url: '/knowledge-sources' }, { label: 'Artefacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Registres de Sources', url: '/settings/source-registries' }] },
+        { heading: 'Ressources', links: [{ label: 'Packs', url: '/packs' }, { label: 'Sources de données', url: '/data-sources' }, { label: 'Espaces de données', url: '/data-spaces' }, { label: 'Sources de connaissances', url: '/knowledge-sources' }, { label: 'Artefacts', url: '/artifacts' }, { label: 'Sources', url: '/settings/sources' }, { label: 'Registres de Sources', url: '/settings/source-registries' }] },
         { heading: 'Intégrations', links: [{ label: 'MCP & Outils', url: '/tools' }, { label: 'Extensions', url: '/extensions' }, { label: 'Services connectés', url: '/connected-services' }, { label: 'Stockages', url: '/storages' }, { label: 'Types de stockage', url: '/storage-types' }, { label: 'Fournisseurs de modèles', url: '/modelproviders' }, { label: 'Fournisseurs de Sources', url: '/sourceproviders' }] },
         { heading: 'Configuration', links: [{ label: 'Profils d’exécution', url: '/runtimeprofiles' }, { label: 'Secrets', url: '/secrets' }, { label: 'Périmètres', url: '/settings/resource-scopes' }] },
         { heading: 'Système', links: [{ label: 'Workers', url: '/settings/runtime-workers' }, { label: 'Organisation', url: '/settings/organization' }, { label: 'Bootstrap', url: '/settings/bootstrap' }, { label: 'Nettoyage', url: '/cleanup' }, { label: 'Paramètres', url: '/settings' }] },
@@ -266,7 +280,7 @@ export const ExpectedTextByLocale = {
       input: 'Entrées',
     },
     acquisitionFailure: { errorLegend: 'Erreur', showErrorDetails: 'Afficher les détails de l’erreur' },
-    governedKnowledge: { accessDenied: 'Accès refusé', resourceForbidden: 'Vous n’avez pas l’autorisation de consulter cette ressource dans le contexte sélectionné.', notReadyHelp: 'La source doit disposer d’un Flow de projection publié compatible et de dépendances d’entrée valides avant la publication de ses Tools.', deleteToolSet: 'Supprimer', confirmToolSetDelete: 'Supprimer le ToolSet', draftSaved: 'enregistrée sans modifier le déploiement actif.', publishExposure: 'Publier l’exposition des Tools', openToolSet: 'Ouvrir le ToolSet', pinnedHelp: 'La version 1.0.0 sera figée ; les ajouts ultérieurs n’étendent pas une révision d’Agent déjà publiée.', activeHelp: 'Cette preuve immuable contrôle les outils disponibles pour la révision active de l’Agent.', newExpiration: 'Nouvelle expiration', extendRetention: 'Prolonger la rétention', cancel: 'Annuler', confirmDelete: 'Supprimer définitivement' },
+    governedKnowledge: { accessDenied: 'Accès refusé', resourceForbidden: 'Vous n’avez pas l’autorisation de consulter cette ressource dans le contexte sélectionné.', notReadyHelp: 'La source doit disposer d’un Flow de projection publié compatible et de dépendances d’entrée valides avant la publication de ses Tools.', deleteToolSet: 'Supprimer', confirmToolSetDelete: 'Supprimer le ToolSet', draftSaved: 'enregistrée sans modifier le déploiement actif.', publishExposure: 'Publier l’exposition des Tools', publishedTools: 'Tools publiés (6)', openToolSet: 'Ouvrir le ToolSet', pinnedHelp: 'La version 1.0.0 sera figée ; les ajouts ultérieurs n’étendent pas une révision d’Agent déjà publiée.', activeHelp: 'Cette preuve immuable contrôle les outils disponibles pour la révision active de l’Agent.', newExpiration: 'Nouvelle expiration', extendRetention: 'Prolonger la rétention', cancel: 'Annuler', confirmDelete: 'Supprimer définitivement' },
     sourceLifecycle: { displayName: 'Nom d’affichage', technicalName: 'Nom technique', acquisitionFlow: 'Flow d’acquisition', configurationSchema: 'Schéma de configuration (JSON)', save: 'Enregistrer', yaml: 'YAML', revisions: 'Révisions', definition: 'Définition', version: 'Version', publish: 'Publier', activate: 'Activer', enabled: 'Activée', requiredInput: 'Entrée requise', addDataSource: 'Ajouter une source de données', notReady: 'Non prête', updateDependencies: 'Mettre à jour les dépendances', confirmDependencyUpdate: 'Enregistrer et mettre à jour', dependencyUpdateHelp: 'Les Snapshots déjà publiés conservent leurs références d’origine.', cancel: 'Annuler' },
     schemaDrivenSources: {
       formMode: 'Formulaire',
@@ -282,7 +296,11 @@ export const ExpectedTextByLocale = {
       workspace: 'Workspace',
       globalAdministration: 'Administration globale',
       tenantAdministration: 'Administration du Tenant',
-      confirmDiscard: 'Des modifications ne sont pas enregistrées. Les abandonner et changer de contexte ?',
+      unavailableTitle: 'Ressource indisponible dans ce périmètre',
+      resourceList: 'Allez à la liste des ressources',
+      confirmDiscard: 'Vos modifications non enregistrées seront perdues.',
+      cancel: 'Annuler',
+      discard: 'Abandonner',
     },
     inheritedResource: {
       title: 'Consultation uniquement',
@@ -356,10 +374,10 @@ export const FlowCollectionTextByLocale = {
 
 /** Independent acceptance text for the #1116/#1118 lifecycle/composition delta. */
 export const SourcePolicyTextByLocale = {
-  'en-US': { wizardIdentityRequired: 'Enter a display name, technical name, valid namespace and owner scope.', wizardIncomplete: 'Incomplete', wizardComplete: 'Complete', datasetStorageRequired: 'Freshness and acquisition history require an input Storage.', wizardEditAcquisition: 'Edit acquisition', wizardStorageRequired: 'Select a Storage or explicitly allow direct acquisition.', createTransformation: 'Create a transformation Flow', createdTransformation: 'Draft created.', ttl: 'Freshness duration (hh:mm:ss)', history: 'Keep previous successful versions',
+  'en-US': { wizardIdentityRequired: 'Enter a display name, technical name, valid namespace and owner scope.', wizardIncomplete: 'Incomplete', wizardComplete: 'Complete', datasetStorageRequired: 'Freshness and acquisition history require an input Storage.', wizardEditAcquisition: 'Edit acquisition', wizardStorageRequired: 'Configure a DataSpace or select a Content Storage. You can also explicitly allow direct acquisition.', createTransformation: 'Create a transformation Flow', createdTransformation: 'Draft created.', ttl: 'Freshness duration (hh:mm:ss)', history: 'Keep previous successful versions',
     direct: 'Direct result', composition: 'Flow composition', failed: 'Failed', retired: 'Retired',
     storageRequired: 'Freshness and history require an input Storage.', fallback: 'Allow an older acquisition after a failed refresh' },
-  'fr-FR': { wizardIdentityRequired: 'Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.', wizardIncomplete: 'À compléter', wizardComplete: 'Complète', datasetStorageRequired: 'La fraîcheur et l’historique des acquisitions nécessitent un Storage d’entrée.', wizardEditAcquisition: 'Modifier : acquisition', wizardStorageRequired: 'Sélectionnez un Storage ou autorisez explicitement l’acquisition directe.', createTransformation: 'Créer un flow de transformation', createdTransformation: 'Brouillon créé.', ttl: 'Durée de fraîcheur (hh:mm:ss)', history: 'Conserver les versions précédentes réussies',
+  'fr-FR': { wizardIdentityRequired: 'Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.', wizardIncomplete: 'À compléter', wizardComplete: 'Complète', datasetStorageRequired: 'La fraîcheur et l’historique des acquisitions nécessitent un Storage d’entrée.', wizardEditAcquisition: 'Modifier : acquisition', wizardStorageRequired: 'Configurez un DataSpace ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.', createTransformation: 'Créer un flow de transformation', createdTransformation: 'Brouillon créé.', ttl: 'Durée de fraîcheur (hh:mm:ss)', history: 'Conserver les versions précédentes réussies',
     direct: 'Résultat direct', composition: 'Composition des Flows', failed: 'Échec', retired: 'Retiré',
     storageRequired: 'La fraîcheur et la conservation nécessitent un Storage d’entrée.', fallback: 'Autoriser une ancienne acquisition après un échec de rafraîchissement' },
 } as const;

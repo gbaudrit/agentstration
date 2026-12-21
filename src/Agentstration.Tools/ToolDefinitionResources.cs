@@ -82,7 +82,7 @@ public abstract record ToolDefinitionProperties
     public JsonElement? FixedArguments { get; init; }
     public JsonElement? OutputSchema { get; init; }
     public SchemaBinding? OutputSchemaBinding { get; init; }
-    public int InvocationTimeoutSeconds { get; init; } = 90;
+    public ToolExecutionPolicy Execution { get; init; } = new();
     public string Version { get; init; } = "1.0.0";
     public bool Publish { get; init; }
     public IReadOnlyDictionary<string, JsonElement> Metadata { get; init; } = new Dictionary<string, JsonElement>();
@@ -224,6 +224,8 @@ public sealed record ToolDefinitionInvocationContext(
     long? AgentGeneration = null,
     bool HasSensitiveArguments = false)
 {
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public DateTimeOffset? ExecutionDeadline { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool TransientPayloads { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
@@ -277,9 +279,10 @@ public interface IToolDefinitionExecutor
 }
 
 public sealed class ToolDefinitionInvocationException(string code, string message, Exception? innerException = null)
-    : Exception(message, innerException)
+    : Exception(message, innerException), Agentstration.Runtime.Abstractions.IPublicToolDiagnostic
 {
     public string Code { get; } = code;
+    public bool IsPublicDiagnostic { get; init; }
 }
 
 public sealed record InternalMcpToolDefinition(
@@ -310,6 +313,7 @@ public sealed record InternalMcpToolInvocation(
     string? FlowStepId = null)
 {
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
+    public bool Simulation { get; init; }
 }
 
 public interface IInternalMcpToolDefinitionProvider

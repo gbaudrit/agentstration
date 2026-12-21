@@ -58,6 +58,7 @@ jobs:
         id: contract
         env:
           REQUEST_JSON: ${{ inputs.request }}
+          GH_TOKEN: ${{ github.token }}
           OPERATION: ${{ inputs.operation }}
           RESET_BEFORE_DEPLOY: ${{ inputs.reset_before_deploy || false }}
           SOURCE_REPOSITORY: ${{ github.repository }}
@@ -144,6 +145,7 @@ jobs:
       - name: Execute the owned Docker lifecycle operation
         id: lifecycle
         env:
+          GH_TOKEN: ${{ github.token }}
           OPERATION: ${{ inputs.operation }}
           PREVIEW_EXTENSION_CONFIGURATION: ${{ secrets.PREVIEW_EXTENSION_CONFIGURATION }}
           STATE_ROOT: ${{ vars.PREVIEW_STATE_ROOT }}
@@ -185,10 +187,12 @@ jobs:
     permissions:
       contents: read
       packages: read
+      pull-requests: read
       id-token: write
     env:
       DOCKER_CONFIG: /tmp/agentstration-preview-auth-${{ github.run_id }}-${{ github.run_attempt }}
       AZURE_PREVIEW_STORAGE_ACCOUNT: ${{ vars.AZURE_PREVIEW_STORAGE_ACCOUNT }}
+      AZURE_PREVIEW_KEY_VAULT: ${{ vars.AZURE_PREVIEW_KEY_VAULT }}
       AZURE_PREVIEW_STORAGE_CONTAINER: ${{ vars.AZURE_PREVIEW_STORAGE_CONTAINER || 'previews' }}
       AZURE_PREVIEW_MAX_ENVIRONMENTS: ${{ vars.AZURE_PREVIEW_MAX_ENVIRONMENTS || '2' }}
       AZURE_PREVIEW_MAX_VCPUS: ${{ vars.AZURE_PREVIEW_MAX_VCPUS || '4' }}
@@ -243,8 +247,17 @@ jobs:
       - name: Execute the owned Azure VM lifecycle operation
         id: lifecycle
         env:
+          GH_TOKEN: ${{ github.token }}
           OPERATION: ${{ inputs.operation }}
           RESET_BEFORE_DEPLOY: ${{ inputs.reset_before_deploy || false }}
+          PREVIEW_EMAIL_ENABLED: ${{ vars.PREVIEW_EMAIL_ENABLED }}
+          PREVIEW_SMTP_HOST: ${{ vars.PREVIEW_SMTP_HOST }}
+          PREVIEW_SMTP_PORT: ${{ vars.PREVIEW_SMTP_PORT }}
+          PREVIEW_SMTP_TLS: ${{ vars.PREVIEW_SMTP_TLS }}
+          PREVIEW_SMTP_FROM: ${{ vars.PREVIEW_SMTP_FROM }}
+          PREVIEW_SMTP_USERNAME: ${{ secrets.PREVIEW_SMTP_USERNAME }}
+          PREVIEW_SMTP_PASSWORD: ${{ secrets.PREVIEW_SMTP_PASSWORD }}
+          PREVIEW_EMAIL_RECIPIENTS: ${{ secrets.PREVIEW_EMAIL_RECIPIENTS }}
           PREVIEW_EXTENSION_CONFIGURATION: ${{ secrets.PREVIEW_EXTENSION_CONFIGURATION }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -257,8 +270,12 @@ jobs:
         run: |
           arguments=("$OPERATION" --request "$RUNNER_TEMP/preview-request/preview-request.json" --output "$RUNNER_TEMP/preview-result.json")
           if [[ "$RESET_BEFORE_DEPLOY" == true ]]; then arguments+=(--reset-before-deploy); fi
-          python3 scripts/preview/lifecycle.py "${arguments[@]}"
-          python3 scripts/preview/workflow_result.py "$RUNNER_TEMP/preview-result.json"
+          lifecycle_status=0
+          python3 scripts/preview/lifecycle.py "${arguments[@]}" || lifecycle_status=$?
+          if [[ -f "$RUNNER_TEMP/preview-result.json" ]]; then
+            python3 scripts/preview/workflow_result.py "$RUNNER_TEMP/preview-result.json"
+          fi
+          exit "$lifecycle_status"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -75,14 +75,6 @@ public sealed class ToolsApiClient(HttpClient httpClient) : IToolsClient
         await ApiResponse.EnsureSuccessAsync(response, token);
         return await response.Content.ReadFromJsonAsync<Agentstration.ResourceManagement.Contracts.ResourceRelatedAccessResult[]>(token) ?? [];
     }
-    public async Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, bool enabled, string? etag, CancellationToken token)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Put, $"api/tools/{Uri.EscapeDataString(name)}/enabled?namespace={Uri.EscapeDataString(ns.Value)}&scopeRef={Uri.EscapeDataString(scope.Value)}") { Content = JsonContent.Create(new SetToolEnabledRequest(enabled)) };
-        if (etag is not null) request.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
-        using var response = await httpClient.SendAsync(request, token);
-        await ApiResponse.EnsureSuccessAsync(response, token);
-        return await ReadToolAsync(response, token);
-    }
 
     public async Task<IReadOnlyList<ToolProviderResource>> GetProvidersAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ToolProviderResource>>(httpClient, "api/toolproviders", cancellationToken)).Value;
@@ -156,9 +148,15 @@ public sealed class ToolsApiClient(HttpClient httpClient) : IToolsClient
     public async Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(string name, bool enabled, string? etag, CancellationToken cancellationToken)
         => await SetEnabledAsync(ResourceNamespace.Default, name, enabled, etag, cancellationToken);
 
-    public async Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken)
+    public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken) =>
+        SetEnabledCoreAsync(@namespace, name, enabled, etag, null, cancellationToken);
+
+    public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken) =>
+        SetEnabledCoreAsync(@namespace, name, enabled, etag, scopeRef, cancellationToken);
+
+    private async Task<ResourceSnapshot<ToolResource>> SetEnabledCoreAsync(ResourceNamespace @namespace, string name, bool enabled, string? etag, ResourceScopeRef? scopeRef, CancellationToken cancellationToken)
     {
-        using var message = new HttpRequestMessage(HttpMethod.Put, ToolPath(@namespace, name, child: "enabled")) { Content = JsonContent.Create(new SetToolEnabledRequest(enabled)) };
+        using var message = new HttpRequestMessage(HttpMethod.Put, ToolPath(@namespace, name, scopeRef, "enabled")) { Content = JsonContent.Create(new SetToolEnabledRequest(enabled)) };
         if (!string.IsNullOrWhiteSpace(etag)) message.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
         using var response = await httpClient.SendAsync(message, cancellationToken);
         return await ReadToolAsync(response, cancellationToken);

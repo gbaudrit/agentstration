@@ -12,8 +12,11 @@ public sealed class RuntimeToolExecutionEventSink(RuntimeRunStateManager runs) :
         var context = executionEvent.Context;
         if (context.OwnerKind != ToolExecutionOwnerKind.RuntimeRun)
             return;
-        if (context.WorkspaceId is not { } workspaceId || string.IsNullOrWhiteSpace(context.RunId))
+        var scope = context.ScopeRef ?? (context.WorkspaceId is { } workspaceId
+            ? Agentstration.Resources.ResourceScopeRef.Workspace(workspaceId.Value)
+            : (Agentstration.Resources.ResourceScopeRef?)null);
+        if (scope is null || string.IsNullOrWhiteSpace(context.RunId))
             throw new InvalidOperationException("A Runtime Run tool execution requires its Workspace and Run identities.");
-        await runs.ProjectToolCallAsync(workspaceId, context.RunId, executionEvent, cancellationToken);
+        await runs.ProjectToolCallAsync(scope.Value, context.RunId, executionEvent, cancellationToken);
     }
 }

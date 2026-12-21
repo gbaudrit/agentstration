@@ -10,6 +10,8 @@
     <InternalsVisibleTo Include="Agentstration.Runtime.Worker.MicrosoftAgentFramework" />
     <InternalsVisibleTo Include="Agentstration.Runtime.Worker.Coding" />
     <InternalsVisibleTo Include="Agentstration.Runtime.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Awp.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Runtime.Integration.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Scenarios.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Tests" />

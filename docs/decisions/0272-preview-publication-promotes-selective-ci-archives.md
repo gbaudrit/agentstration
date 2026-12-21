@@ -25,10 +25,13 @@ authority/Worker fixtures used by integration smokes are retained; they are test
 infrastructure, not additional OCI delivery artifacts.
 
 Admit automatic publication from trusted main after PR workflow completions,
-late opt-in/extension labels or explicit retry. Inventory the latest attempt of
-each workflow for the same repository, PR and exact head. Require successful CI
-and completed successful or intentionally skipped parallel PR workflows. A test
-keeps the completion-listener names aligned with independent PR workflows.
+late opt-in/extension labels or explicit retry. Inventory the latest CI run for
+the same repository, PR and exact head. Require its latest `build-and-test` job
+to succeed; this aggregate owns the selected build/test policy. Optional jobs
+and parallel workflows do not gate publication, including when they cancel the
+overall CI run. Missing, pending, skipped, failed or cancelled aggregate checks
+cannot authorize publication. A test keeps the completion-listener names aligned
+with independent PR workflows.
 Forks, drafts, closed PRs, obsolete heads and unverified human opt-ins cannot
 publish. Per-component `preview/publication/<id>` commit statuses expose waiting,
 reuse and publication directly in the PR without granting deployment permission.

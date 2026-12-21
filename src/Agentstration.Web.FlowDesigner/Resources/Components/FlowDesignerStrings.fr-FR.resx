@@ -252,4 +252,16 @@
     <value>Le brouillon a changé pendant la sauvegarde. Vos modifications locales sont conservées. Rechargez le Flow avant de réessayer.</value>
   </data>
   <data name="IdentityMismatch"><value>Le Flow reçu ne correspond pas à l’espace de noms, au propriétaire, au nom ou à la version publiée demandés.</value></data>
+  <data name="Publication.publication-prepare" xml:space="preserve"><value>Préparer la publication Storage</value></data>
+  <data name="Publication.publication-seal" xml:space="preserve"><value>Confirmer la publication Storage</value></data>
+  <data name="Publication.publication-register" xml:space="preserve"><value>Enregistrer l’artefact</value></data>
+  <data name="InputType" xml:space="preserve"><value>Type d’entrée</value></data>
+  <data name="InputType.String" xml:space="preserve"><value>Chaîne</value></data>
+  <data name="InputType.Object" xml:space="preserve"><value>Objet JSON</value></data>
+  <data name="InputType.StringHelp" xml:space="preserve"><value>Le Flow reçoit directement le texte. Collez le contenu sans guillemets ni échappement JSON.</value></data>
+  <data name="InputObjectContract" xml:space="preserve"><value>Contrat de l’objet (facultatif)</value></data>
+  <data name="InputText" xml:space="preserve"><value>Texte d’entrée</value></data>
+  <data name="InputTextInvalid" xml:space="preserve"><value>Le texte ne respecte pas les contraintes d’entrée déclarées.</value></data>
+  <data name="InputTextCallHelp" xml:space="preserve"><value>Un objet JSON entrant est sérialisé en texte JSON. Sélectionnez explicitement une propriété texte pour transmettre seulement son contenu.</value></data>
+  <data name="InputValue" xml:space="preserve"><value>Entrée</value></data>
 </root>

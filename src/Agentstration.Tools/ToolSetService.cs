@@ -127,9 +127,9 @@ public sealed class ToolSetService(
         return await PutCoreAsync(existing, definition, ifMatch, cancellationToken);
     }
 
-    public async Task<StoredResource<ToolSetResource>> PutExactAsync(ResourceScopeRef scopeRef,
-        ResourceNamespace @namespace, string name, ToolSetProperties definition, string? ifMatch,
-        CancellationToken cancellationToken)
+    public async Task<StoredResource<ToolSetResource>> PutExactAsync(
+        ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, ToolSetProperties definition,
+        string? ifMatch, CancellationToken cancellationToken)
     {
         var existing = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
@@ -402,7 +402,8 @@ public sealed class ToolSetService(
         if (resource.Definition.Description?.Length > 2_000)
             throw new ToolSetValidationException("tool_set_description_too_long", "ToolSet descriptions cannot exceed 2000 characters.");
         ValidateVersion(resource.Definition.Version);
-        if (resource.Definition.Members.Count == 0)
+        if (resource.Definition.Members.Count == 0
+            && (resource.Definition.Enabled || resource.Definition.Publish || !resource.Governance.IsManaged))
             throw new ToolSetValidationException("tool_set_members_required", "A ToolSet requires at least one Tool member.");
         var identities = new HashSet<string>(StringComparer.Ordinal);
         var routes = new HashSet<string>(StringComparer.Ordinal);

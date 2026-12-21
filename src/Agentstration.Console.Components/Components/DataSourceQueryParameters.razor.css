@@ -1,0 +1,39 @@
+.query-parameters {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    display: grid;
+    gap: var(--form-section-gap);
+}
+
+.query-parameter-group {
+    display: grid;
+    gap: var(--form-gap);
+    padding-block-start: var(--form-gap);
+    border-block-start: 1px solid var(--border);
+}
+
+.query-parameter-heading, .query-parameter-actions, .query-parameter-add {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.query-parameter-heading { justify-content: space-between; flex-wrap: wrap; }
+.query-parameter-heading h3, .query-parameter-group p { margin: 0; }
+.query-parameter-heading h3 { font-size: .95rem; }
+.query-parameter-actions { margin-block-start: 1.4rem; align-self: start; }
+.query-filter-value { min-width: 0; }
+.query-parameters ::deep .clearable-field > select { padding-inline-end: 2rem; }
+.query-parameters ::deep .query-filter-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) auto; }
+.query-parameters ::deep .query-sort-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+
+@media (max-width: 820px) {
+    .query-parameters ::deep :is(.query-filter-row, .query-sort-row) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .query-parameters ::deep .query-filter-row { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+    .query-parameters ::deep .query-filter-row > .form-field:nth-child(2),
+    .query-filter-value { grid-column: span 2; }
+    .query-sort-row .query-parameter-actions { grid-column: 1 / -1; margin-block-start: 0; justify-self: end; }
+    .query-filter-row .query-parameter-actions { justify-self: end; }
+}

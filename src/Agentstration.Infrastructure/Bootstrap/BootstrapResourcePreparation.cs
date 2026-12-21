@@ -134,6 +134,22 @@ public sealed partial class BootstrapResourcePreparation(
             }
             await InitializeAsync(root);
         }
+        if (resource.Kind == "ConnectedServiceOperationDiscovery" && Selector(root["connectedService"]) is { } discoveryService)
+        {
+            var address = Address(discoveryService, "ConnectedService");
+            if ((await services.GetExactAsync(address.ScopeRef, address.Namespace, address.Name, cancellationToken))?.Value is { } service)
+            {
+                var revision = new ConnectedServiceRevisionReference
+                {
+                    Service = new(service.Address, address.ScopeRef),
+                    ServiceUid = service.Uid,
+                    Generation = service.Generation
+                };
+                _ = await services.InspectAsync(revision, new(scope, new(resource.Metadata.Namespace, resource.Kind, resource.Metadata.Name)), cancellationToken);
+                fingerprints.Add(JsonSerializer.Serialize(revision, Json));
+                fingerprints.Add(JsonSerializer.Serialize(service.Definition.Type, Json));
+            }
+        }
         if (resource.Kind == "Storage" && Selector(root["connectedService"]) is { } serviceSelector)
         {
             var address = Address(serviceSelector, "ConnectedService");
@@ -169,6 +185,7 @@ public sealed partial class BootstrapResourcePreparation(
                 selectedExports = exports.Exports;
                 ResolveExports(selectedExports);
                 fingerprints.Add(root["connectedService"]!.ToJsonString());
+                fingerprints.Add(root["connectedServiceType"]!.ToJsonString());
             }
         }
         if (resource.Kind is "DataSource" or "KnowledgeSource")
@@ -178,26 +195,11 @@ public sealed partial class BootstrapResourcePreparation(
             {
                 var address = Address(storageSelector, "Storage");
                 var storage = (await storages.GetExactAsync(address.ScopeRef, address.Namespace, address.Name, cancellationToken))?.Value;
-                if (storage is null)
-                {
-                    Defer("Storage", address);
-                    if (output["documentCollection"] is JsonValue name
-                        && planning.TryGetDocument("Storage", address.Name, address.Namespace.Value, out var plannedStorage)
-                        && (!plannedStorage.Definition.TryGetProperty("collections", out var collections)
-                            || collections.EnumerateArray().Count(item => item.GetProperty("name").GetString() == name.GetValue<string>()) != 1))
-                        throw new InvalidOperationException("bootstrap_collection_not_unique");
-                }
+                if (storage is null) Defer("Storage", address);
                 else
                 {
                     output["storage"] = Node(new StorageRevisionReference(new(address.ScopeRef, storage.Namespace, storage.Kind, storage.Name), storage.Uid,
                         storage.Generation, StorageDigests.Binding(storage.Definition)));
-                    if (output["documentCollection"] is JsonValue collection)
-                    {
-                        var matches = storage.Definition.Collections.Where(item => item.Name == collection.GetValue<string>()).ToArray();
-                        if (matches.Length != 1) throw new InvalidOperationException("bootstrap_collection_not_unique");
-                        output.Remove("documentCollection");
-                        output["documentCollectionUid"] = JsonValue.Create(matches[0].Uid);
-                    }
                     fingerprints.Add(output["storage"]!.ToJsonString());
                 }
             }
@@ -448,11 +450,13 @@ public sealed partial class BootstrapResourcePreparation(
         }
         if (kind == "DataSource" && definition["dataset"] is JsonObject dataset)
         {
-            if (dataset["storage"] is not JsonObject || dataset["acquisition"] is not JsonObject acquisition
+            if (dataset.ContainsKey("documentCollection") || dataset.ContainsKey("documentCollectionUid"))
+                throw new InvalidOperationException("bootstrap_dataset_collection_retired");
+            if (definition["materializationBinding"] is JsonObject ? dataset["storage"] is not null : dataset["storage"] is not JsonObject)
+                throw new InvalidOperationException("bootstrap_dataset_invalid");
+            if (dataset["acquisition"] is not JsonObject acquisition
                 || acquisition["operation"] is not JsonObject || acquisition["parameters"] is not JsonObject)
                 throw new InvalidOperationException("bootstrap_dataset_invalid");
-            if (dataset["documentCollection"] is JsonNode collection && string.IsNullOrWhiteSpace(collection.GetValue<string>()))
-                throw new InvalidOperationException("bootstrap_collection_invalid");
         }
         if (kind == "Storage" && (definition["configuration"] is not JsonObject || definition["envelope"] is not JsonObject))
             throw new InvalidOperationException("bootstrap_storage_invalid");
