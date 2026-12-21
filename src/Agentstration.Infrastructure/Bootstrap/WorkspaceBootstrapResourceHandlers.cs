@@ -8,12 +8,14 @@ using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Declarative;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Models;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
@@ -410,7 +412,9 @@ public sealed class FlowBootstrapResourceHandler(
     FlowService service,
     IFlowDefinitionValidator graphValidator,
     TimeProvider timeProvider,
-    FlowCollectionSourceCatalog? collections = null) : IBootstrapResourceHandler
+    FlowCollectionSourceCatalog? collections = null,
+    IOperationalTopologyProvisioner? topology = null,
+    IRequestContextScopeFactory? requestScopes = null) : IBootstrapResourceHandler
 {
     public string Kind => FlowResourceKinds.Flow;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -472,6 +476,12 @@ public sealed class FlowBootstrapResourceHandler(
         if (await service.GetExactAsync(scopeRef, flowId, cancellationToken) is not null)
             return BootstrapResourceApplyResult.Skipped;
         var definition = value.Definition;
+        // The application Worker can run in system scope. Collection contracts are resolved for the actor in the target scope.
+        using var execution = definition.Graph?.Steps.OfType<ForeachFlowStepDefinition>().Any(step => step.Source is not null) == true
+            && operation.ActorPrincipalId is { } actor && topology is not null && requestScopes is not null
+            ? BootstrapOperationalScope.Push(requestScopes, operation.ProfileScope,
+                await BootstrapOperationalScope.ResolveAsync(operation, actor, topology, cancellationToken))
+            : null;
         if (definition.Graph is { } graph && collections is not null)
             await collections.DemandValidAsync(graph, scopeRef, flowId.Namespace, cancellationToken);
         _ = await service.CreateExactAsync(scopeRef, new(
