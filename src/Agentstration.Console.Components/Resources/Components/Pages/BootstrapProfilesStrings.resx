@@ -164,7 +164,7 @@
   <data name="Seed.PlannedImports" xml:space="preserve"><value>{0} plans to import as drafts (identities and SHA-256)</value></data>
   <data name="Seed.ResourceInvalid" xml:space="preserve"><value>Check the resource declaration, installed source, access grants and protected bindings.</value></data>
   <data name="Disposition.Invalid" xml:space="preserve"><value>Invalid</value></data>
-  <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Connected service</value></data>
+  <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Connected Service</value></data>
   <data name="Connection.Name" xml:space="preserve"><value>Connection need</value></data>
   <data name="Connection.Contract" xml:space="preserve"><value>Required contract</value></data>
   <data name="Connection.Target" xml:space="preserve"><value>External target</value></data>
