@@ -119,7 +119,8 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
 
     private async Task MaintainAsync(KnowledgeProjectionResource projection, long round, CancellationToken ct)
     {
-        if (KnowledgeProjectionService.HistoryAddress(projection) is not { } key || projection.Projection is not { } source
+        if (KnowledgeProjectionService.HistoryAddress(projection) is not { } key
+            || (projection.KnowledgeSourceScopeRef ?? projection.Projection?.Address.ScopeRef) is not { } owner
             || projection.State != KnowledgeProjectionState.Succeeded || projection.SnapshotName is null) return;
         var context = Context();
         if (projection.WorkspaceId != context.WorkspaceId || projection.TenantId != context.TenantId
@@ -131,8 +132,9 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
             var token = budget.Token;
             ProjectionResource? definition;
             using (scopes.PushSystem())
-                definition = (await resources.GetExactAsync<ProjectionResource>(source.Address, token))?.Value;
-            if (definition?.Uid != source.Uid || !definition.Definition.Enabled || definition.Definition.Lifecycle is not { } currentPolicy)
+                definition = (await resources.GetExactAsync<ProjectionResource>(new(owner, projection.KnowledgeSourceNamespace,
+                    ProjectionKinds.Projection, projection.KnowledgeSourceName), token))?.Value;
+            if (definition?.Uid != projection.KnowledgeSourceUid || !definition.Definition.Enabled || definition.Definition.Lifecycle is not { } currentPolicy)
                 return;
             var runs = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, token);
             var members = runs.Where(item => item.Value.State == KnowledgeProjectionState.Succeeded
@@ -299,7 +301,8 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
             using var actor = Enter(RequestContext.Resume(item.CreatedBy, item.TenantId, item.WorkspaceId, item.VerifiedOrigin), item.LogicalScopeRef);
             await MaintainAsync(item, datasetRound, ct);
         }
-        var sources = projections.Where(value => value.Value.State == KnowledgeProjectionState.Succeeded && value.Value.Projection is null)
+        var sources = projections.Where(value => value.Value.State == KnowledgeProjectionState.Succeeded
+            && KnowledgeProjectionService.HistoryAddress(value.Value) is null)
             .GroupBy(value => (value.Value.WorkspaceId, value.Value.KnowledgeSourceUid)).OrderBy(group => group.Key);
         foreach (var group in Batch(sources, pass, 32, out var sourceRound))
         {

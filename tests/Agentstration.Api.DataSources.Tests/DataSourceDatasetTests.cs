@@ -210,13 +210,8 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 disposition = "publishable", mediaType = "application/json", contentBase64 = Convert.ToBase64String(transformedBytes) } }
             }));
         var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
-        var created = await sources.CreateAsync(new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.Projection,
-            Metadata = new() { Name = "native-retained" },
-            ScopeRef = Owner,
-            Definition = new()
+        var created = await factory.Services.GetRequiredService<ProjectionManagementService>().CreateAsync(
+            new("native-retained", new()
             {
                 DisplayName = "Native retained Knowledge",
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
@@ -227,8 +222,10 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                     TransformationFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner, Version = transform.Version, UseActiveVersion = false } },
                     new() { Name = "beta", DataSource = new(second.Value.Name, Owner),
                         RefreshIfNecessary = false, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds) }]
-            }
-        }, default);
+            }, Owner), default);
+        var missingOutput = await Assert.ThrowsExactlyAsync<KnowledgeSourceValidationException>(() => sources.PutAsync(
+            new(created.Value.Name, ScopeRef: Owner), created.Value.Definition with { Output = null }, created.ETag, default));
+        Assert.AreEqual("knowledge_projection_dataset_input_unsupported", missingOutput.Code);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         var initialAcquisition = await AcquireAsync(client, first.Value.Name);

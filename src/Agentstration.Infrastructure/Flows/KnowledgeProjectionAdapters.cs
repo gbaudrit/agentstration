@@ -229,7 +229,7 @@ public sealed class KnowledgeProjectionInputResolver(
             try
             {
                 StoredResource<DataSourceAcquisitionResource> started;
-                var refreshParameters = acquisitionParameters ?? JsonSerializer.SerializeToElement(new { });
+                var refreshParameters = KnowledgeDefinitionSemantics.AcquisitionParameters(acquisitionParameters);
                 try
                 {
                     started = await acquisitions.StartAsync(source.Value.Namespace, source.Value.Name, source.Value.ScopeRef,
@@ -365,7 +365,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 ? (parameters is null || !parameters.Value.EnumerateObject().Any())
                     && JsonElement.DeepEquals(value.Parameters, dataset.Acquisition.Parameters)
                     && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(value.Dataset.Definition), JsonSerializer.SerializeToElement(dataset))
-                : (parameters is null || JsonElement.DeepEquals(value.Parameters, parameters.Value))
+                : JsonElement.DeepEquals(value.Parameters, KnowledgeDefinitionSemantics.AcquisitionParameters(parameters))
                     && JsonElement.DeepEquals(value.SourceConfiguration, source.Definition.Configuration)
                     && value.Composition?.Profile is { } profile
                     && profile.Uid == dependency.ProfileUid && profile.Version == dependency.ProfileVersion

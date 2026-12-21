@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -283,6 +284,13 @@ public sealed record KnowledgePublicationLimitWarning(int ReceivedDocuments, int
     [JsonIgnore] public int OmittedDocuments => ReceivedDocuments - PublishedDocuments;
 }
 
+public sealed record ProjectionInputAccessEvidence(ScopedResourceAddress Source, Guid SourceUid, string AcquisitionId, Guid AcquisitionUid)
+{
+    public static ProjectionInputAccessEvidence From(KnowledgeProjectionInputEvidence input) =>
+        new(new(input.DataSourceScopeRef, input.DataSourceNamespace, DataSourceResourceKinds.DataSource, input.DataSourceName),
+            input.DataSourceUid, input.AcquisitionId, input.AcquisitionUid);
+}
+
 public sealed record KnowledgeProjectionResource : Resource, IExecutionOriginRecord
 {
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
@@ -314,6 +322,8 @@ public sealed record KnowledgeProjectionResource : Resource, IExecutionOriginRec
     public ResolvedFlowComposition? ProjectionComposition { get; init; }
     public ResolvedKnowledgeFlowBinding? RetrievalFlow { get; init; }
     public IReadOnlyList<KnowledgeProjectionInputEvidence> Inputs { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, ProjectionInputAccessEvidence>? TransformationInputAccess { get; init; }
     public IReadOnlyList<KnowledgeProjectionInputIssue> InputIssues { get; init; } = [];
     public required string ProjectionFlowRunId { get; init; }
     public required KnowledgeProjectionState State { get; init; }
@@ -401,6 +411,10 @@ public sealed record KnowledgeSnapshotArtifact
 
 public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScopedResourceAddress? PublicationPartition { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceScopeRef? LogicalScopeRef { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public KnowledgePublicationLimitWarning? PublicationWarning { get; init; }
     public string? OrchestrationFlowRunId { get; init; }

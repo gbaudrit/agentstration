@@ -11,8 +11,6 @@ namespace Agentstration.Knowledge;
 public sealed class ProjectionManagementService(IResourceStore resources, IResourceScopeOperations scopes,
     IResourceAccessPolicyService access, ProjectionCompositionService validation)
 {
-    private static readonly JsonElement EmptyParameters = JsonSerializer.SerializeToElement(new { });
-
     public Task<IReadOnlyList<StoredResource<ProjectionResource>>> ListAsync(int skip, int take, CancellationToken ct) =>
         resources.ListVisibleAsync<ProjectionResource>(scopes.DefaultScopeRef(ProjectionKinds.Projection),
             ProjectionKinds.Projection, skip, take, ct);
@@ -20,6 +18,9 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
     public async Task<StoredResource<ProjectionResource>> GetAsync(ScopedResourceAddress address, CancellationToken ct) =>
         await resources.GetExactAsync<ProjectionResource>(address, ct)
         ?? throw new KnowledgeProjectionException("projection_definition_not_found", "The exact Projection is unavailable.");
+
+    public Task DeleteAsync(ScopedResourceAddress address, string etag, CancellationToken ct) =>
+        validation.DeleteExactAsync(address.ScopeRef, new(address.Name, address.Namespace), etag, ct);
 
     public Task<StoredResource<ProjectionResource>> CreateAsync(CreateProjectionRequest request, CancellationToken ct) =>
         CreateAsync(request, new ResourceMetadata(), ct);
@@ -68,6 +69,8 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
         var latest = await GetAsync(address, ct);
         if (etag is null || latest.ETag != etag)
             throw new ResourceConcurrencyException("Refresh the Projection before editing it.");
+        if (KnowledgeDefinitionSemantics.ExecutionEquals(latest.Value.Definition, definition))
+            return await validation.PutExactAsync(address.ScopeRef, new(address.Name, address.Namespace), definition, etag, ct);
         return await scopes.WriteAsync(latest.Value, address.ScopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var compiled = await CompileAsync(latest.Value with
@@ -93,21 +96,12 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
     private async Task<ProjectionResource> CompileAsync(ProjectionResource resource, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(resource.Definition);
-        if (resource.Definition.Output is not null || resource.Definition.StructuredOutput is { Materialization: null })
-            throw new KnowledgeProjectionException("projection_destination_invalid",
-                "A Projection destination requires an exact Store and a published producer mapping.");
-        var (readiness, composition) = await validation.ValidateAsync(resource, allowDirectResult: true, ct);
+        var (readiness, composition) = await validation.ValidateAsync(resource, ct);
         if (composition is null)
             throw new KnowledgeProjectionException("projection_dependencies_unavailable", "The Projection requires exact executable dependencies.");
         var compiled = resource with
         {
-            Definition = resource.Definition with
-            {
-                DataSources = resource.Definition.DataSources.Select(binding => binding with
-                {
-                    AcquisitionParameters = binding.AcquisitionParameters ?? EmptyParameters
-                }).ToArray()
-            },
+            Definition = KnowledgeDefinitionSemantics.Normalize(resource.Definition),
             Composition = composition,
             Status = validation.Status(readiness)
         };
@@ -118,6 +112,12 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
         new(new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name), resource.Uid, resource.Generation, resource.Digest);
 
     internal static string Digest(ProjectionResource resource) => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(
-        JsonSerializer.SerializeToUtf8Bytes(new { resource.ScopeRef, resource.Address, resource.Generation, resource.Definition, resource.Composition },
-            JsonSerializerOptions.Web)));
+        JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            resource.ScopeRef,
+            resource.Address,
+            resource.Generation,
+            Definition = KnowledgeDefinitionSemantics.ExecutionDefinition(resource.Definition),
+            resource.Composition
+        }, JsonSerializerOptions.Web)));
 }

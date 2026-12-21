@@ -5,6 +5,16 @@ metadata:
   namespace: default
 definition:
   displayName: Nantes - Alertes
+  output:
+    rule:
+      read: true
+      prefix: ""
+      write: true
+      list: true
+      stat: true
+    storage:
+      resourceRef:
+        name: nantes-alertes-content
   projectionFlow:
     scopeRef: /instance
     name: knowledge-projection-builtin

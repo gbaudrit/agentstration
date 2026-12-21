@@ -429,15 +429,22 @@ internal static class OpenApiSuccessResponseCatalog
                     : Json<ValueResponse<SchemaResource>>(200, "List Schema drafts");
             return Json<SchemaResource>(200, method == "PUT" ? "Update a Schema draft" : "Get a Schema draft");
         }
-        if (path.StartsWith("/api/projections", StringComparison.OrdinalIgnoreCase))
+        if (path == "/api/projections" || path.StartsWith("/api/projections/", StringComparison.OrdinalIgnoreCase))
         {
+            if (method == "POST" && path.EndsWith("/runs", StringComparison.OrdinalIgnoreCase))
+                return Json<KnowledgeProjectionResource>(202, "Start a Projection run against exact inputs");
+            if (method == "POST" && path.EndsWith("/tool-exposure", StringComparison.OrdinalIgnoreCase))
+                return Json<KnowledgeSourceToolExposureResource>(201, "Publish source-specific Tools and a ToolSet for a Projection");
             if (path.EndsWith("/readiness", StringComparison.OrdinalIgnoreCase))
                 return Json<KnowledgeSourceReadiness>(200, "Inspect Projection readiness");
             if (path == "/api/projections")
                 return method == "POST"
                     ? Json<ProjectionResource>(201, "Create a Projection")
                     : Json<PagedResponse<ProjectionResource>>(200, "List Projections");
-            return Json<ProjectionResource>(200, method == "PUT" ? "Update a Projection" : "Get a Projection");
+            if (path.Count(character => character == '/') == 3 && (method is "GET" or "PUT")
+                || method == "PUT" && path.EndsWith("/enabled", StringComparison.OrdinalIgnoreCase))
+                return Json<ProjectionResource>(200, method == "PUT" ? "Update a Projection" : "Get a Projection");
+            return null;
         }
         if (path.StartsWith("/api/secrets", StringComparison.OrdinalIgnoreCase))
         {

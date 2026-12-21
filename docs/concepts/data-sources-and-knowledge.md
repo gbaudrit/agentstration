@@ -79,6 +79,16 @@ the selected Storage envelope; Knowledge does not configure the connection or
 manual export mapping. A disabled native preparation can still be saved before
 an output Storage is selected.
 
+A Projection binding that omits acquisition parameters uses the empty object.
+Selection, explicit acquisition references, and refresh check the same effective
+parameters. For native datasets the saved acquisition parameters remain authoritative.
+
+Structured Snapshot publication, selection, and retention share the same state
+for the caller, execution scope, and Store destination. On-demand producer
+refresh requires an exact published mapping. A freshness policy edit preserves
+the last publication receipt while the producer, destination partition, and
+mapping stay the same.
+
 The initial retained-publication implementation supports builtin local Storages.
 It stores sealed content separately from mutable ASC objects and never overwrites
 a sealed publication. A provider supporting ordinary object reads and writes is

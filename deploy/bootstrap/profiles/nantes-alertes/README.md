@@ -57,7 +57,8 @@ Content is unchanged: Nantes retains `{total_count, results}`; RSS retains the
 builtin `{mediaType, content}` envelope and original XML.
 
 Nantes responses and RSS use local Storage with a 10 MiB bound. The Projection
-references the retained acquisition Artifacts. The JSONB Storage is available
+publishes a retained Snapshot to `nantes-alertes-content` for the retrieval Flow.
+The JSONB Storage is available
 as infrastructure for a Store.
 Structured ingestion requires a Store with an adopted model and a mapping
 confirmed in the Data Source. The HTTP/Data Source

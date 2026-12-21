@@ -1,5 +1,8 @@
 using System.Text.Json;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
@@ -17,6 +20,138 @@ namespace Agentstration.Infrastructure.Tests;
 
 public sealed partial class KnowledgeMetadataTests
 {
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task EachProjectionFlowUsesTheInputEvidenceForItsOwnPayload()
+    {
+        var fixture = new Fixture(structured: true);
+        using var request = fixture.Push();
+        var (_, run) = CreateAutonomousProjection(fixture, new HistoryClock());
+        var scope = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
+        var retained = Input("retained", "first-acquisition", scope);
+        var transformed = Input("optional", "second-acquisition", scope);
+        AddInput(retained, enabled: true);
+        AddInput(transformed, enabled: true);
+        fixture.Store.Add(run with
+        {
+            Inputs = [retained],
+            OrchestrationFlowRunId = "orchestration",
+            TransformationInputAccess = new Dictionary<string, ProjectionInputAccessEvidence>
+            {
+                ["transform-optional"] = ProjectionInputAccessEvidence.From(transformed)
+            }
+        });
+        var policy = new Mock<IResourceAccessPolicyService>();
+        policy.Setup(service => service.EvaluateAsync(It.IsAny<ResourceAccessIdentity>(), scope, ResourceAccessAction.Use, default))
+            .ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
+        var access = new ProjectionFlowPayloadAccess(fixture.Store, fixture.Context, policy.Object);
+        var reader = new FlowRunScope(fixture.Caller.TenantId, new(fixture.Caller.WorkspaceId), fixture.Caller.PrincipalId);
+
+        Assert.IsTrue(await access.CanReadAsync(run.Address, "transform-optional", reader, default));
+        AddInput(transformed, enabled: false);
+        Assert.IsFalse(await access.CanReadAsync(run.Address, "transform-optional", reader, default));
+        Assert.IsFalse(await access.CanReadAsync(run.Address, "orchestration", reader, default));
+        Assert.IsTrue(await access.CanReadAsync(run.Address, run.ProjectionFlowRunId, reader, default));
+
+        void AddInput(KnowledgeProjectionInputEvidence input, bool enabled)
+        {
+            fixture.Store.Add(new DataSourceResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataSourceResourceKinds.DataSource,
+                Metadata = new() { Name = input.DataSourceName, Namespace = input.DataSourceNamespace },
+                ScopeRef = scope,
+                Uid = input.DataSourceUid,
+                Generation = input.DataSourceGeneration,
+                Definition = new() { DisplayName = input.BindingName, Enabled = enabled }
+            });
+            fixture.Store.Add(new DataSourceAcquisitionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataSourceResourceKinds.DataSourceAcquisition,
+                Metadata = new() { Name = input.AcquisitionId, Namespace = input.DataSourceNamespace },
+                ScopeRef = scope,
+                Uid = input.AcquisitionUid,
+                DataSourceUid = input.DataSourceUid,
+                DataSourceScopeRef = scope,
+                DataSourceName = input.DataSourceName,
+                DataSourceNamespace = input.DataSourceNamespace,
+                DataSourceGeneration = input.DataSourceGeneration,
+                FlowRunId = input.AcquisitionFlowRunId,
+                State = DataSourceAcquisitionState.Succeeded,
+                RequestHash = "sample",
+                CorrelationId = "sample",
+                CreatedBy = fixture.Caller.PrincipalId,
+                TenantId = fixture.Caller.TenantId,
+                WorkspaceId = fixture.Caller.WorkspaceId,
+                CreatedAt = input.AcquiredAt
+            });
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task StructuredSnapshotReadsAndActivationUseItsPublicationPartition()
+    {
+        var fixture = new Fixture(structured: true);
+        using var request = fixture.Push();
+        var clock = new HistoryClock();
+        var (definition, initial) = CreateAutonomousProjection(fixture, clock);
+        var scope = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
+        var plan = StructuredPlan(initial);
+        fixture.Store.Add(definition with
+        {
+            Definition = definition.Definition with { StructuredOutput = new(plan.Destination, plan.EntitySetUid) }
+        });
+        var partition = KnowledgeProjectionService.HistoryAddress(initial with { StructuredOutput = plan })!.Value;
+        var first = fixture.Snapshot with
+        {
+            Metadata = new() { Name = "partition-first" },
+            KnowledgeSourceUid = definition.Uid,
+            PublicationPartition = partition,
+            Artifacts = []
+        };
+        var latest = first with { Metadata = new() { Name = "partition-latest" }, Uid = Guid.NewGuid(), PublishedAt = first.PublishedAt.AddMinutes(1) };
+        fixture.Store.Add(first);
+        fixture.Store.Add(latest);
+        fixture.Store.Add(fixture.Observed with
+        {
+            Metadata = new() { Name = partition.Name },
+            KnowledgeSourceUid = definition.Uid,
+            ActiveSnapshotName = latest.Name,
+            ActiveSnapshotUid = latest.Uid
+        });
+        var id = new ProjectionId(definition.Name, ScopeRef: scope);
+
+        Assert.AreEqual(latest.Uid, (await fixture.Snapshots.GetActiveAsync(id, default))?.Snapshot.Uid);
+        Assert.AreEqual(KnowledgeSnapshotLifecycleState.Superseded, (await fixture.Snapshots.GetAsync(new(first.Name), default)).LifecycleState);
+        await fixture.Snapshots.SelectActiveAsync(id, first.Name, default);
+        Assert.AreEqual(first.Uid, (await fixture.Snapshots.GetActiveAsync(id, default))?.Snapshot.Uid);
+
+        using var other = fixture.Context.Push(fixture.Caller with { PrincipalId = Guid.NewGuid() });
+        Assert.IsNull(await fixture.Snapshots.GetActiveAsync(id, default));
+        Assert.IsEmpty(await fixture.Snapshots.ListAsync(id, default));
+    }
+
+    [TestMethod]
+    [TestCategory("Unit")]
+    public void EditorialChangesAndOmittedAcquisitionParametersKeepTheExecutionDefinition()
+    {
+        var original = new ProjectionDefinition
+        {
+            DisplayName = "Feed",
+            DataSources = [new() { Name = "feed", DataSource = new("feed") }]
+        };
+        var editorial = KnowledgeDefinitionSemantics.Normalize(original) with { Description = "Updated description" };
+        var changed = original with
+        {
+            DataSources = [original.DataSources[0] with { AcquisitionParameters = JsonSerializer.SerializeToElement(new { region = "north" }) }]
+        };
+
+        Assert.IsTrue(KnowledgeDefinitionSemantics.ExecutionEquals(original, editorial));
+        Assert.IsFalse(KnowledgeDefinitionSemantics.ExecutionEquals(original, changed));
+    }
+
     [TestMethod]
     [TestCategory("Component")]
     [DataRow(KnowledgeProjectionState.Running, true)]

@@ -45,7 +45,7 @@ public sealed class StoreProducerRegistry(StoreService stores, IResourceStore re
         {
             var previous = await ValidateConfigurationAsync(store, id, input, applying: true, token);
             var other = store.Producers.Where(value => value.Uid != id);
-            var binding = previous?.Configuration == input ? previous with { AutomaticallyReserved = false } : new(id, input);
+            var binding = StoreProducerPolicy.Configure(id, input, previous);
             return await resources.PutExactAsync(address.ScopeRef, store with { Producers = [.. other, binding] }, etag, false, token);
         }, ct);
     }
@@ -65,6 +65,7 @@ public sealed class StoreProducerRegistry(StoreService stores, IResourceStore re
         bool applying, CancellationToken ct)
     {
         ValidateFreshness(input.Freshness);
+        if (input.Freshness.RefreshOnDemand) RequirePublishedMapping(input);
         RequireReady(store);
         var scope = store.ScopeRef!.Value;
         var other = store.Producers.Where(value => value.Uid != id).ToArray();
@@ -88,7 +89,15 @@ public sealed class StoreProducerRegistry(StoreService stores, IResourceStore re
                 throw new StoreException("store_producer_mapping_incompatible", "The published mapping targets a different model or EntitySet.");
             await provider.CheckAsync(new(store, model, set), new(scope, store.Address), ct);
         }
+        else if (input.Freshness.RefreshOnDemand && input.Materialization is { } mapping)
+            _ = await materializations.ResolveAsync(mapping, scope, ct);
         return previous;
+    }
+
+    internal static void RequirePublishedMapping(StoreProducerBindingInput input)
+    {
+        if (input.Materialization is null)
+            throw new StoreException("store_producer_mapping_required", "On-demand refresh requires an exact published mapping.", 409);
     }
 
     public async Task<StoredResource<StoreResource>> DetachAsync(ScopedResourceAddress address, Guid id, string? etag, CancellationToken ct)

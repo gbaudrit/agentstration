@@ -29,9 +29,11 @@ internal static class ProjectionDefinitionEndpoints
         sources.MapGet("/{name}/tool-proposal", (string name, string? @namespace, string? scopeRef,
             KnowledgeSourceToolExposureService service, CancellationToken ct) => ExecuteAsync(async () =>
                 Results.Ok(await service.ProposeAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), ct))))
+            .Produces<KnowledgeSourceToolProposal>()
             .WithSummary("Inspect current Tool proposals without publishing or reading content")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         sources.MapGet("/{name}/tool-exposure", GetToolExposureAsync)
+            .Produces<KnowledgeSourceToolExposureResource>()
             .WithSummary("Get a Projection Tool exposure")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         sources.MapPost("/", CreateAsync)
@@ -44,6 +46,7 @@ internal static class ProjectionDefinitionEndpoints
             .WithSummary("Enable or disable a Projection")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         sources.MapPost("/{name}/tool-exposure", PublishToolExposureAsync)
+            .Produces<KnowledgeSourceToolExposureResource>(StatusCodes.Status201Created)
             .WithSummary("Publish source-specific Tools and a ToolSet for a Projection")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         sources.MapDelete("/{name}", DeleteAsync)

@@ -108,7 +108,7 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
         (await resources.GetExactAsync<ProjectionResource>(Address(ns, name), ct))?.ETag;
 
     public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken ct) =>
-        resources.DeleteExactAsync(Address(resource.Namespace, resource.Name), resource.VersionToken, ct);
+        projections.DeleteAsync(Address(resource.Namespace, resource.Name), resource.VersionToken, ct);
 
     private static ManagedPackResource Managed(PackResourceDocument resource, ResourceNamespace ns, string etag) =>
         new() { Name = resource.Name, Namespace = ns, Kind = resource.Kind, Path = resource.Path, VersionToken = etag };

@@ -200,7 +200,17 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     pending = true;
                 }
                 else if (local is not null)
+                {
+                    if (planned is not null && local.Status.ProvisioningState == ProvisioningState.Succeeded)
+                    {
+                        if (local.Definition.ProfileVersion is not { } exact) throw Invalid("profile_version_missing");
+                        var adopted = await profiles.ResolveAsync(exact, new(owner.ScopeRef, owner.Address), ct);
+                        ValidateBorrowOperations(selection,
+                            declaration.ToolOffers?.Where(offer => offer.Unit == selection.Unit).Select(offer => offer.Operation).ToArray() ?? [],
+                            adopted.Snapshot.Implementation.Operations, adopted.Snapshot.Implementation.Extension is null);
+                    }
                     selected.Add(new(unitUid, selection.Operations, ExistingStore: new(target, local.Uid), StorePolicy: selection.StorePolicy));
+                }
             }
             else
             {
@@ -294,6 +304,12 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                         && StoreProfileBootstrapResourceHandler.IsPlannedLocalStorage(storage.Definition);
             }
         }
+        ValidateBorrowOperations(selection, offered, operations, local);
+    }
+
+    private static void ValidateBorrowOperations(UnitDeclaration selection, IReadOnlyList<StoreOperationRequirement> offered,
+        IReadOnlyList<StoreOperationRequirement> operations, bool local)
+    {
         if (!selection.Operations.All(operations.Contains)) throw Invalid("profile_capability_unavailable");
         if (local && offered.Any(operation => StoreReadTool.LocalDefinition(operation, operations) is null))
             throw Invalid("offered_operation_unavailable");

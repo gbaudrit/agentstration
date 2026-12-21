@@ -185,6 +185,8 @@ public sealed record FlowRun : IExecutionOriginRecord
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ResourceAddress? ProtectedPayloadOwner { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProtectedPayloadFlowRunId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PayloadRedacted { get; init; }
     public ToolInvocationOwner? ToolInvocationOwner { get; init; }

@@ -303,9 +303,10 @@ public sealed class OfflineKnowledgeBootstrapTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task BootstrapPreviewChecksTheOperationsOfAnEarlierStoreProfile(bool inline)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task BootstrapPreviewChecksTheOperationsOfAnEarlierStoreProfile(bool inline, bool alreadyProvisioned)
     {
         var directory = Directory.CreateTempSubdirectory("knowledge-bootstrap-plan-");
         const string profile = "knowledge-memory-offline";
@@ -334,6 +335,16 @@ public sealed class OfflineKnowledgeBootstrapTests
                       storeType: { id: local-content, version: 1.0.0 }
                     """, ct);
             }
+            const string storeProfile = "borrowed-store-only";
+            if (alreadyProvisioned)
+            {
+                var storeDirectory = Directory.CreateDirectory(Path.Combine(directory.FullName, storeProfile));
+                foreach (var name in new[] { "05-storage.yaml", "10-store-profile.yaml", "20-common-store.yaml" })
+                    File.Move(Path.Combine(directory.FullName, profile, name), Path.Combine(storeDirectory.FullName, name));
+                var profileDefinition = await File.ReadAllTextAsync(Path.Combine(directory.FullName, profile, "profile.yaml"), ct);
+                await File.WriteAllTextAsync(Path.Combine(storeDirectory.FullName, "profile.yaml"),
+                    profileDefinition.Replace(profile, storeProfile, StringComparison.Ordinal), ct);
+            }
             await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Testing");
@@ -345,11 +356,20 @@ public sealed class OfflineKnowledgeBootstrapTests
             if (!await identities.IsPlatformAdministratorAsync(actor.PrincipalId, ct))
                 await identities.AddPlatformAdministratorAsync(new(actor.PrincipalId, scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow()), ct);
             var bootstrap = scope.ServiceProvider.GetRequiredService<IBootstrapProfileApiService>();
+            if (alreadyProvisioned)
+            {
+                var selection = new BootstrapProfileSelection([storeProfile]);
+                var initial = await bootstrap.PreviewAsync(selection, actor.PrincipalId, ct);
+                Assert.IsTrue(initial.CanApply, string.Join("\n", initial.Resources.Select(item => item.Message)));
+                var applied = await bootstrap.ApplyAsync(selection, initial.Digest, actor.PrincipalId, ct);
+                Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Definition.Status, applied.Definition.Error);
+            }
 
             var preview = await bootstrap.PreviewAsync(new([profile]), actor.PrincipalId, ct);
 
             Assert.IsFalse(preview.CanApply);
-            Assert.AreEqual(BootstrapResourceDisposition.Create, preview.Resources.Single(item => item.Kind == "Store").Disposition);
+            if (!alreadyProvisioned)
+                Assert.AreEqual(BootstrapResourceDisposition.Create, preview.Resources.Single(item => item.Kind == "Store").Disposition);
             Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == "KnowledgeBinding").Disposition);
         }
         finally { directory.Delete(recursive: true); }

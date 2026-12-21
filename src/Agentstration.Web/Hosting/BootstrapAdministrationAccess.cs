@@ -25,7 +25,7 @@ internal static class BootstrapAdministrationAccess
     internal static bool IsInspectionRead(HttpRequest request) =>
         (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method))
         && new[] { "/api/agents", "/api/deployments", "/api/flows", "/api/flowRuns", "/api/schemas", "/api/runtimeprofiles", "/api/tools", "/api/data-sources",
-            "/api/data-source-profiles", "/api/data-projections", "/api/storages", "/api/storage-types", "/api/connected-services",
+            "/api/data-source-profiles", "/api/projections", "/api/storages", "/api/storage-types", "/api/connected-services",
             "/api/packs", "/api/resource-plans", "/api/entries", "/api/transformation-functions" }
             .Any(prefix => request.Path.StartsWithSegments(prefix));
     // This allowlist only bypasses the startup fence. Normal endpoint authentication,

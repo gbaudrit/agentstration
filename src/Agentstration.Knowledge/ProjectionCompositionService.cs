@@ -101,6 +101,7 @@ public sealed class ProjectionCompositionService(
             var (readiness, composition) = await ValidateAsync(scoped, token);
             var compiled = scoped with
             {
+                Definition = KnowledgeDefinitionSemantics.Normalize(scoped.Definition),
                 Generation = 1,
                 Composition = composition,
                 Status = Status(readiness)
@@ -192,7 +193,7 @@ public sealed class ProjectionCompositionService(
         bool rebindDependencies = false)
     {
         var scopeRef = RequireScope(existing.Value);
-        var changed = existing.Value with { Definition = definition };
+        var changed = existing.Value with { Definition = KnowledgeDefinitionSemantics.Normalize(definition) };
         if (!rebindDependencies && KnowledgeDefinitionSemantics.ExecutionEquals(existing.Value.Definition, definition))
         {
             ValidateStructure(changed);
@@ -268,6 +269,8 @@ public sealed class ProjectionCompositionService(
         {
             value.ProjectionFlow,
             value.RetrievalFlow,
+            value.Output,
+            value.StructuredOutput,
             value.Orchestration,
             value.Transformations,
             value.Compositions,
@@ -307,7 +310,7 @@ public sealed class ProjectionCompositionService(
                 && value.Value.KnowledgeSourceScopeRef == sourceScopeRef);
     }
 
-    private Task<(KnowledgeSourceReadiness Readiness, ResolvedProjectionComposition? Composition)> ValidateAsync(
+    internal Task<(KnowledgeSourceReadiness Readiness, ResolvedProjectionComposition? Composition)> ValidateAsync(
         ProjectionResource resource, CancellationToken cancellationToken) => ValidateAsync(resource,
         resource.Definition is { Output: null, RetrievalFlow: null }, cancellationToken);
 

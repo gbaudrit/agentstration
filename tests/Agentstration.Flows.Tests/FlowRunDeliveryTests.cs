@@ -16,7 +16,7 @@ public sealed class FlowRunDeliveryTests
         var scope = new FlowRunScope(Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
         var owner = new ResourceAddress(ResourceNamespace.Default, "ProjectionRun", "projection-example");
         var policy = new Mock<IFlowRunPayloadAccess>(MockBehavior.Strict);
-        policy.Setup(access => access.CanReadAsync(owner, scope, default)).ReturnsAsync(allowed);
+        policy.Setup(access => access.CanReadAsync(owner, "flowrun-parent", scope, default)).ReturnsAsync(allowed);
         var service = new FlowRunService(null!, null!, null!, null!, TimeProvider.System, payloadAccess: policy.Object);
         var timestamp = DateTimeOffset.UnixEpoch;
         var content = JsonSerializer.SerializeToElement(new { displayName = "Sample" });
@@ -28,6 +28,7 @@ public sealed class FlowRunDeliveryTests
             FlowVersion = "1.0.0",
             Scope = scope,
             ProtectedPayloadOwner = owner,
+            ProtectedPayloadFlowRunId = "flowrun-parent",
             Status = FlowRunStatus.Running,
             Input = content,
             Output = content,

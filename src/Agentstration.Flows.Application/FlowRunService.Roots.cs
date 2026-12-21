@@ -88,6 +88,7 @@ public sealed partial class FlowRunService
         {
             VerifiedOrigin = verified.WithCurrentContext(LogicalContextKind.FlowRun, command.RunId),
             ProtectedPayloadOwner = command.ProtectedPayloadOwner,
+            ProtectedPayloadFlowRunId = command.ProtectedPayloadOwner is null ? null : command.RunId,
             CompositionDefinitionUseScopes = command.CompositionDefinitionUseScopes.Count == 0 ? null
                 : command.CompositionDefinitionUseScopes.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
             Composition = composed.Receipt,

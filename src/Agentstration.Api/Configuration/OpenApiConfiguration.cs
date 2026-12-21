@@ -175,11 +175,11 @@ public static class OpenApiConfiguration
         operation.Description ??= contract.Description;
         operation.Responses ??= new OpenApiResponses();
 
-        if (HasContent(operation, contract.StatusCode)) return;
         if (contract.StatusCode != StatusCodes.Status200OK
             && operation.Responses.TryGetValue("200", out var inferred)
             && inferred is OpenApiResponse { Content.Count: 0 })
             operation.Responses.Remove("200");
+        if (HasContent(operation, contract.StatusCode)) return;
 
         var statusCode = contract.StatusCode.ToString(CultureInfo.InvariantCulture);
         if (contract.BodyType is null)

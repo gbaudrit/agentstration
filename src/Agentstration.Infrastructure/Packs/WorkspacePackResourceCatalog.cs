@@ -440,10 +440,11 @@ public sealed class WorkspacePackResourceCatalog(
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ProjectionKinds.Projection,
-            Metadata = new() { Name = stored.Value.Name },
+            Metadata = CleanMetadata(stored.Value.Metadata),
             Definition = definition with
             {
                 ProjectionFlow = Relative(definition.ProjectionFlow),
+                RetrievalFlow = Relative(definition.RetrievalFlow),
                 DataSources = definition.DataSources.Select(source => source with { TransformationFlow = Relative(source.TransformationFlow) }).ToArray()
             }
         };

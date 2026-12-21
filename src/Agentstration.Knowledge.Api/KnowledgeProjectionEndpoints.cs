@@ -38,7 +38,7 @@ internal static class KnowledgeProjectionEndpoints
             var stored = await service.AdmitAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), body, cancellationToken);
             response.Headers.Location = Location(stored.Value);
             response.Headers.ETag = stored.ETag;
-            return Results.Json(stored.Value, statusCode: StatusCodes.Status202Accepted);
+            return Results.Json(stored.Value with { TransformationInputAccess = null }, statusCode: StatusCodes.Status202Accepted);
         });
 
     private static Task<IResult> ListAsync(
@@ -47,7 +47,8 @@ internal static class KnowledgeProjectionEndpoints
         string? scopeRef,
         KnowledgeProjectionService service,
         CancellationToken cancellationToken) => ExecuteAsync(async () => Results.Ok(
-            await service.ListAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), cancellationToken)));
+            (await service.ListAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), cancellationToken))
+                .Select(run => run with { TransformationInputAccess = null })));
 
     private static Task<IResult> GetAsync(
         string id,
@@ -58,7 +59,7 @@ internal static class KnowledgeProjectionEndpoints
         {
             var stored = await service.GetAsync(id, ResourceNamespace.Parse(@namespace), cancellationToken);
             response.Headers.ETag = stored.ETag;
-            return Results.Ok(stored.Value);
+            return Results.Ok(stored.Value with { TransformationInputAccess = null });
         });
 
     private static string Location(KnowledgeProjectionResource value) =>

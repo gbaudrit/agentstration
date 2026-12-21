@@ -311,6 +311,13 @@ public sealed class PackInformationResourceTests
         Assert.AreEqual(global.Name, selectors[0].GetProperty("dataSource").GetProperty("binding").GetString());
         Assert.AreEqual(team.Name, selectors[1].GetProperty("dataSource").GetProperty("binding").GetString());
         Assert.DoesNotContain(workspace.ToString(), manifest.GetRawText());
+        var metadata = manifest.GetProperty("metadata");
+        Assert.AreEqual("documentation", metadata.GetProperty("tags").GetProperty("category").GetString());
+        Assert.DoesNotContain(PackProvenanceAnnotations.Name, metadata.GetRawText());
+        var retrieval = manifest.GetProperty("definition").GetProperty("retrievalFlow");
+        Assert.AreEqual("retrieve", retrieval.GetProperty("name").GetString());
+        Assert.IsTrue(!retrieval.TryGetProperty("scopeRef", out var flowScope) || flowScope.ValueKind == JsonValueKind.Null);
+        Assert.IsTrue(!retrieval.TryGetProperty("namespace", out var flowNamespace) || flowNamespace.ValueKind == JsonValueKind.Null);
 
         var imported = Archive(combined.Kind, combined.Name, manifest, preview.Bindings.Select(item =>
             new PackBindingRequirement { Name = item.Name, TargetKind = item.TargetKind }).ToArray());
@@ -318,7 +325,9 @@ public sealed class PackInformationResourceTests
         scopes.Setup(value => value.DefaultScopeRef(ProjectionKinds.Projection)).Returns(owner);
         var flows = new Mock<IKnowledgeFlowResolver>();
         flows.Setup(value => value.ResolveAsync(owner, Identity.Namespace, It.IsAny<KnowledgeFlowTarget>(), default))
-            .ReturnsAsync(new ResolvedKnowledgeFlowBinding("format", Identity.Namespace, "1.0.0", true, null, null, KnowledgeFlowContracts.Projection));
+            .ReturnsAsync((ResourceScopeRef _, ResourceNamespace ns, KnowledgeFlowTarget target, CancellationToken _) =>
+                new ResolvedKnowledgeFlowBinding(target.Name, ns, "1.0.0", true, null, null,
+                    target.Name == "retrieve" ? KnowledgeFlowContracts.Retrieval : KnowledgeFlowContracts.Projection));
         var inputs = new Mock<IKnowledgeProjectionInputResolver>();
         var selected = new Dictionary<string, ResourceScopeRef>();
         inputs.Setup(value => value.ResolveDependencyAsync(owner, Identity.Namespace, It.IsAny<KnowledgeDataSourceBinding>(), default))
@@ -353,13 +362,19 @@ public sealed class PackInformationResourceTests
                 ScopeRef = owner,
                 Kind = ProjectionKinds.Projection,
                 Uid = Guid.NewGuid(),
-                Metadata = new() { Name = name },
+                Metadata = new()
+                {
+                    Name = name,
+                    Tags = new Dictionary<string, string> { ["category"] = "documentation" },
+                    Annotations = new Dictionary<string, string> { [PackProvenanceAnnotations.Name] = "origin" }
+                },
                 Digest = "digest",
                 Composition = null!,
                 Definition = new ProjectionDefinition
                 {
                     DisplayName = name,
                     ProjectionFlow = new() { Name = "format" },
+                    RetrievalFlow = new() { Name = "retrieve", ScopeRef = owner, Namespace = ResourceNamespace.Default },
                     DataSources = scopes.Select((scope, index) => new KnowledgeDataSourceBinding
                     {
                         Name = $"source-{index}",

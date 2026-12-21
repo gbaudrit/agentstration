@@ -216,6 +216,7 @@ public sealed partial class FlowRunService
         {
             VerifiedOrigin = parent.VerifiedOrigin?.WithCurrentContext(LogicalContextKind.FlowRun, childRunId),
             ProtectedPayloadOwner = parent.ProtectedPayloadOwner,
+            ProtectedPayloadFlowRunId = parent.ProtectedPayloadFlowRunId ?? (parent.ProtectedPayloadOwner is null ? null : parent.Id),
             WorkspaceId = parent.WorkspaceId,
             Id = childRunId,
             FlowId = targetId,

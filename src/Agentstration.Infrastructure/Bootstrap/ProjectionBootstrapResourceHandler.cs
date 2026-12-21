@@ -131,7 +131,7 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         var json = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
         json.Remove("materializationBinding");
         var definition = ResourceManifestSerializer.FromJson<ProjectionDefinition>(json.ToJsonString());
-        if (definition.Output is not null || definition.StructuredOutput is not null)
+        if (definition.StructuredOutput is not null)
             throw new InvalidOperationException("bootstrap_projection_use_named_materialization");
         return definition;
     }

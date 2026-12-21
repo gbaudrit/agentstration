@@ -6,7 +6,7 @@ namespace Agentstration.Flows.Application;
 
 public interface IFlowRunPayloadAccess
 {
-    Task<bool> CanReadAsync(ResourceAddress owner, FlowRunScope reader, CancellationToken cancellationToken);
+    Task<bool> CanReadAsync(ResourceAddress owner, string flowRunId, FlowRunScope reader, CancellationToken cancellationToken);
 }
 
 public sealed partial class FlowRunService
@@ -45,7 +45,8 @@ public sealed partial class FlowRunService
         for (var depth = 0; depth <= executionOptions.MaximumNestingDepth; depth++)
         {
             if (current.ProtectedPayloadOwner is { } owner)
-                return payloadAccess is not null && await payloadAccess.CanReadAsync(owner, reader, cancellationToken);
+                return payloadAccess is not null && await payloadAccess.CanReadAsync(owner,
+                    current.ProtectedPayloadFlowRunId ?? current.Id, reader, cancellationToken);
             if (IsUnattributedProjection(current)) return false;
             if (current.ParentFlowRunId is not { } parent) return true;
             var stored = await repository.GetRunExactAsync(reader.ScopeRef, parent, cancellationToken);
