@@ -221,7 +221,6 @@ public sealed class AgentFrameworkRuntimeFactory(
             while (true)
             {
                 var candidate = await agent.RunAsync([new ChatMessage(ChatRole.User, prompt)], session, options, ct);
-                if (string.IsNullOrWhiteSpace(candidate.Text)) return candidate.Text;
                 var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: ct);
                 verdict = await review.Review(candidate.Text, checkpoint, ct);
                 if (verdict.Accepted) return verdict.Candidate!;

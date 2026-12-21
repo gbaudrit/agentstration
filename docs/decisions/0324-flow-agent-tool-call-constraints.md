@@ -19,7 +19,11 @@ sources. Core records logical Tool calls by Flow run and step occurrence. A
 new call reserves a slot atomically after Tool validation and before dispatch.
 Successful-count rules reserve pending slots and release slots on failure.
 A replay returns the stored Tool result for the same exposure and arguments.
-The authority verifies the recorded outcome before accepting step completion.
+Core records each provider response before delivering it to the Worker.
+On reassignment it replays that response at the same position in the correction
+round, preserving the original Tool call identities. The authority verifies
+the recorded outcomes before accepting step completion, including when the
+model returns no text.
 
 Core spends one retry from the violated rule and records the correction
 with its invocation session. A replacement Worker restores that session

@@ -81,6 +81,16 @@ public sealed partial class RuntimeWorkerOperationGateway(
         RuntimeGovernedModelRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.RunId is { } run && request.StepName is { } step
+            && await ConstraintRulesAsync(request.ExecutionScopeRef, run, step, cancellationToken) is not null)
+            return await constraints.InvokeModelAsync(request, run, step,
+                () => InvokeProviderAsync(request, cancellationToken), cancellationToken);
+        return await InvokeProviderAsync(request, cancellationToken);
+    }
+
+    private async Task<RuntimeGovernedModelResponse> InvokeProviderAsync(
+        RuntimeGovernedModelRequest request, CancellationToken cancellationToken)
+    {
         var profileScopeRef = request.Agent.ModelProfileScopeRef ?? request.ExecutionScopeRef;
         using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId, request.Delegation);
         var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,

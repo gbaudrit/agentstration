@@ -29,17 +29,20 @@ namespace Agentstration.Api.Tests;
 public sealed class FlowAgentConstraintExecutionTests
 {
     [TestMethod]
-    [DataRow(1, null, false, FlowRunStatus.Succeeded)]
-    [DataRow(1, null, true, FlowRunStatus.Succeeded)]
-    [DataRow(1, "Use the fixture twice before answering.", false, FlowRunStatus.Succeeded)]
-    [DataRow(0, null, false, FlowRunStatus.Failed)]
-    public async Task BootstrapRunsAnAgentWithAReviewableToolCount(int retries, string? correction, bool interrupt, FlowRunStatus expected)
+    [DataRow(1, null, null, false, FlowRunStatus.Succeeded)]
+    [DataRow(1, null, "review", false, FlowRunStatus.Succeeded)]
+    [DataRow(1, null, "tool", false, FlowRunStatus.Succeeded)]
+    [DataRow(1, null, null, true, FlowRunStatus.Succeeded)]
+    [DataRow(1, "Use the fixture twice before answering.", null, false, FlowRunStatus.Succeeded)]
+    [DataRow(0, null, null, false, FlowRunStatus.Failed)]
+    public async Task BootstrapRunsAnAgentWithAReviewableToolCount(int retries, string? correction, string? interruption,
+        bool emptyFirstAnswer, FlowRunStatus expected)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var ct = limit.Token;
         const string operation = "test.classify";
         var tool = new CountingTool(operation);
-        var model = new CorrectionModel(correction, operation);
+        var model = new CorrectionModel(correction, operation, emptyFirstAnswer);
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -108,15 +111,15 @@ public sealed class FlowAgentConstraintExecutionTests
         Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(resource, profile, ct));
 
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var worker = await AwpTestWorker.StartAsync(factory, configureTransport: interrupt
-            ? transport => new HoldCorrection(transport, paused) : null);
+        await using var worker = await AwpTestWorker.StartAsync(factory, configureTransport: interruption is not null
+            ? transport => new HoldAcknowledgement(transport, paused, interruption) : null);
         using var started = await client.PostAsJsonAsync($"/api/flows/{flow}/runs",
             new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { text = "sample" })) { ExecutionScopeRef = owner }, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
         var id = (await started.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
         var runs = services.GetRequiredService<FlowRunService>();
         var execution = new FlowRunScope(workspace.TenantId, new(workspace.Id), bootstrap.PrincipalId) { LogicalScopeRef = owner };
-        if (interrupt)
+        if (interruption is not null)
         {
             await paused.Task.WaitAsync(ct);
             Assert.AreEqual(1, tool.Calls);
@@ -127,7 +130,7 @@ public sealed class FlowAgentConstraintExecutionTests
             using var resumed = await client.PostAsync($"/api/flowRuns/{id}/resume?scopeRef=%2Finstance", null, ct);
             Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(ct));
         }
-        await using var replacement = interrupt ? await AwpTestWorker.StartAsync(factory) : null;
+        await using var replacement = interruption is not null ? await AwpTestWorker.StartAsync(factory) : null;
         FlowRun result;
         do
         {
@@ -138,19 +141,24 @@ public sealed class FlowAgentConstraintExecutionTests
         Assert.AreEqual(expected, result.Status, $"Calls: {tool.Calls}, Corrected: {model.Corrected}. {JsonSerializer.Serialize(result.Error)}");
         Assert.AreEqual(retries == 0 ? 1 : 2, tool.Calls);
         Assert.AreEqual(retries != 0, model.Corrected);
+        Assert.AreEqual(retries == 0 ? 1 : 2, model.ToolRequests,
+            "The resumed Worker must replay the first provider response and dispatch each logical call once.");
     }
 
-    private sealed class HoldCorrection(HttpMessageHandler inner, TaskCompletionSource paused) : DelegatingHandler(inner)
+    private sealed class HoldAcknowledgement(HttpMessageHandler inner, TaskCompletionSource paused, string interruption) : DelegatingHandler(inner)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            if (request.RequestUri?.AbsolutePath != AwpProtocol.ReviewAgentConstraintsPath || request.Content is null)
-                return await base.SendAsync(request, ct);
-            using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(ct));
+            var path = request.RequestUri?.AbsolutePath;
+            var hold = interruption == "tool" && path == AwpProtocol.InvokeToolPath;
+            if (interruption == "review" && path == AwpProtocol.ReviewAgentConstraintsPath && request.Content is not null)
+            {
+                using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(ct));
+                hold = body.RootElement.GetProperty("payload").TryGetProperty("candidate", out var candidate)
+                    && candidate.ValueKind == JsonValueKind.String;
+            }
             var response = await base.SendAsync(request, ct);
-            if (!response.IsSuccessStatusCode || !body.RootElement.GetProperty("payload").TryGetProperty("candidate", out var candidate)
-                || candidate.ValueKind != JsonValueKind.String)
-                return response;
+            if (!hold || !response.IsSuccessStatusCode) return response;
             response.Dispose();
             paused.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
@@ -169,8 +177,10 @@ public sealed class FlowAgentConstraintExecutionTests
             Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { call = Interlocked.Increment(ref calls) }));
     }
 
-    private sealed class CorrectionModel(string? custom, string operation) : IChatClientResolver, IChatClient
+    private sealed class CorrectionModel(string? custom, string operation, bool emptyFirstAnswer) : IChatClientResolver, IChatClient
     {
+        private int toolRequests;
+        public int ToolRequests => Volatile.Read(ref toolRequests);
         public bool Corrected { get; private set; }
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken ct = default) =>
             ValueTask.FromResult<IChatClient>(this);
@@ -181,10 +191,11 @@ public sealed class FlowAgentConstraintExecutionTests
                 ? message.Text.Contains("Complete the required Tool calls", StringComparison.Ordinal) : message.Text == custom));
             var count = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Count();
             if (!Corrected && count > 0 || count >= 2)
-                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "classified")) { FinishReason = ChatFinishReason.Stop });
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    emptyFirstAnswer && !Corrected ? "" : "classified")) { FinishReason = ChatFinishReason.Stop });
             var tool = options!.Tools!.OfType<AIFunctionDeclaration>().Single(option => option.Name == operation);
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent($"call-{count}", tool.Name, new Dictionary<string, object?>())])) { FinishReason = ChatFinishReason.ToolCalls });
+                [new FunctionCallContent($"call-{Interlocked.Increment(ref toolRequests)}", tool.Name, new Dictionary<string, object?>())])) { FinishReason = ChatFinishReason.ToolCalls });
         }
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, CancellationToken ct = default) => throw new NotSupportedException();

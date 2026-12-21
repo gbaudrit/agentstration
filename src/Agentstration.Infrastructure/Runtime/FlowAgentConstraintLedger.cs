@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Flows;
@@ -15,6 +16,39 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
     private const int MaximumCalls = 128;
     private const int MaximumPayloadBytes = 384 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    internal async Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request,
+        string run, string step, Func<Task<RuntimeGovernedModelResponse>> invoke, CancellationToken ct)
+    {
+        var scope = request.ExecutionScopeRef;
+        var (_, state) = await LoadAsync(scope, run, step, ct);
+        if (state.Review is { Accepted: true } || state.Review?.ErrorCode is not null)
+            throw Error("agent_constraint_occurrence_closed");
+
+        // A constrained MAF turn begins with a user message. Each subsequent model request
+        // contains the full Tool results received since that message, including parallel batches.
+        var position = request.Messages.Reverse().TakeWhile(message => message.Role != RuntimeMessageRole.User)
+            .SelectMany(message => message.Contents).Count(content => content is RuntimeGovernedModelToolResult);
+        var round = state.Corrections.Values.Sum();
+        var key = FormattableString.Invariant($"{step}/model/{round}/{position}");
+        var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { request.Messages, request.Tools, request.PreparedContext }, Json)));
+
+        var previous = await states.GetExactAsync(scope, run, RuntimeType, key, ct);
+        if (previous is null)
+        {
+            var response = await invoke();
+            var payload = JsonSerializer.SerializeToElement(new ModelResponse(digest, response), Json);
+            DemandBounded(payload.GetRawText());
+            if (await states.TryCreateAsync(new(scope, run, RuntimeType, key, payload, clock.GetUtcNow(), step), ct))
+                return response;
+            previous = await states.GetExactAsync(scope, run, RuntimeType, key, ct);
+        }
+        var recorded = previous?.Payload.Deserialize<ModelResponse>(Json);
+        if (recorded is null || recorded.RequestDigest != digest)
+            throw Error("agent_constraint_model_request_changed");
+        return recorded.Response;
+    }
 
     public async Task<ToolInvocationResult> DispatchAsync(ResourceScopeRef scope, string run, string step,
         IReadOnlyList<FlowToolCallsConstraint> constraints, string tool, string callId, string argumentDigest,
@@ -175,10 +209,12 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             "agent_constraint_tool_limit" => "The Agent step has reached its Tool call limit.",
             "agent_constraint_call_pending" => "A Tool call is still pending for this Agent step.",
             "agent_constraint_call_changed" => "The same logical Tool call must keep its exposure and arguments.",
+            "agent_constraint_model_request_changed" => "The Agent model request differs from the recorded turn.",
             "agent_constraint_state_limit" => "The Agent constraint state exceeds its durable payload limit.",
             _ => "The Agent constraint operation could not complete."
         }) { IsPublicDiagnostic = true };
 
+    private sealed record ModelResponse(string RequestDigest, RuntimeGovernedModelResponse Response);
     private sealed record Call(string Tool, string ArgumentDigest, bool Finished, bool Refused, string? Failure);
     private sealed record Ledger(Dictionary<string, Call> Calls, Dictionary<string, int> Corrections,
         Guid? ReviewId, FlowAgentConstraintReview? Review);

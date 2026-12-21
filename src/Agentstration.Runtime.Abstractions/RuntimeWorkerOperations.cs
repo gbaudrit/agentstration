@@ -1,11 +1,16 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
+[JsonPolymorphic]
+[JsonDerivedType(typeof(RuntimeGovernedModelText), "text")]
+[JsonDerivedType(typeof(RuntimeGovernedModelToolCall), "toolCall")]
+[JsonDerivedType(typeof(RuntimeGovernedModelToolResult), "toolResult")]
 public abstract record RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelText(string Text) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelToolCall(string CallId, string Name, JsonElement Arguments) : RuntimeGovernedModelContent;
