@@ -8,6 +8,7 @@ using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -21,6 +22,7 @@ using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -320,6 +322,8 @@ public sealed class RuntimeRunTests
         {
             builder.UseEnvironment("Testing");
             builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.ConfigureTestServices(services => services.Replace(
+                ServiceDescriptor.Singleton<IRuntimeKnowledgeAdmission, ReadOnlyObservationAdmission>()));
         });
         using var client = factory.CreateClient();
         const string agentPath = "/api/agents/sql-expert";
@@ -523,6 +527,16 @@ public sealed class RuntimeRunTests
         Assert.AreEqual(HttpStatusCode.NotFound, foreignCapture.StatusCode);
         Assert.AreEqual(new AgentExecutionUsage(12, 4, 16), call.Usage);
         Assert.IsTrue(call.Succeeded);
+    }
+
+    private sealed class ReadOnlyObservationAdmission : IRuntimeKnowledgeAdmission
+    {
+        public Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId,
+            ResourceScopeRef consumer, RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Agent instance observation must not admit information bindings.");
+
+        public Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
     }
 
     private sealed class UsageReportingModel : IChatClientResolver, IChatClient

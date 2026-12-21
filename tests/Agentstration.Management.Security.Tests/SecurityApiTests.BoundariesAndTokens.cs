@@ -5,7 +5,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Resources;
 using Agentstration.Security.AspNetCoreIdentity;
+using Agentstration.Work.Contracts;
+using Agentstration.Work.Storage.Abstractions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -132,6 +135,41 @@ public sealed partial class SecurityApiTests
         Assert.AreEqual(HttpStatusCode.NoContent, revoked.StatusCode);
         using var deniedAfterRevocation = await tokenClient.GetAsync("/api/agents");
         Assert.AreEqual(HttpStatusCode.Unauthorized, deniedAfterRevocation.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task WorkSubmissionPersistsTheAuthenticatedExecutionDelegation()
+    {
+        await using var factory = Factory("Local");
+        using var browser = UnredirectedClient(factory);
+        await BootstrapAsync(browser, "pat-work-owner");
+        var caller = (await browser.GetFromJsonAsync<ConsoleContextView>("/api/identity/context"))!.Context;
+        var permissions = new[] { AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute };
+        using var issuedResponse = await browser.PostAsJsonAsync("/api/identity/pat", new
+        {
+            name = "Work automation",
+            workspaceId = caller.WorkspaceId,
+            permissions,
+            expiresAt = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddDays(1)
+        });
+        Assert.AreEqual(HttpStatusCode.Created, issuedResponse.StatusCode);
+        using var issued = JsonDocument.Parse(await issuedResponse.Content.ReadAsStringAsync());
+        var tokenId = issued.RootElement.GetProperty("metadata").GetProperty("id").GetGuid();
+        using var automation = UnredirectedClient(factory);
+        automation.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", issued.RootElement.GetProperty("token").GetString());
+        automation.DefaultRequestHeaders.Add("X-Agentstration-Workspace", caller.WorkspaceId.ToString("D"));
+
+        using var submitted = await automation.PostAsJsonAsync("/api/work/workitems", new CreateWorkItemRequest("task", "Prepare a summary."));
+        Assert.AreEqual(HttpStatusCode.Created, submitted.StatusCode);
+        var work = await submitted.Content.ReadFromJsonAsync<WorkItemResponse>();
+        Assert.IsNotNull(work);
+        var repository = factory.Services.GetRequiredService<IWorkItemRepository>();
+        var persisted = await repository.GetExactAsync(ResourceScopeRef.Workspace(caller.WorkspaceId), caller.PrincipalId, new(work.Id), default);
+        var delegation = persisted?.Value.VerifiedOrigin?.Delegation;
+        Assert.IsNotNull(delegation);
+        Assert.AreEqual(tokenId, delegation.TokenUid);
+        Assert.AreEqual(caller.WorkspaceId, delegation.WorkspaceUid);
+        CollectionAssert.AreEquivalent(permissions, delegation.PermissionCeiling.ToArray());
     }
 
     [TestMethod]

@@ -696,11 +696,10 @@ public sealed partial class KnowledgeProjectionService(
         if (projection.Projection is null) return stored;
         if (projection.CreatedBy != context.PrincipalId || projection.LogicalScopeRef != callerScope)
             throw Error("projection_access_denied", "The Projection run is unavailable to this caller.");
-        if (projection.State != KnowledgeProjectionState.Succeeded) return stored;
-
         foreach (var evidence in projection.Inputs)
             await inputs.AuthorizeDeliveryAsync(callerScope ?? ResourceScopeRef.Workspace(context.WorkspaceId), evidence, ct);
-        if (HistoryAddress(projection) is not { } address || projection.SnapshotName is not { } name) return stored;
+        if (projection.State != KnowledgeProjectionState.Succeeded
+            || HistoryAddress(projection) is not { } address || projection.SnapshotName is not { } name) return stored;
         using var workspace = requestScopes.Push(context);
         var observed = (await store.GetExactAsync<KnowledgeSnapshotObservedResource>(address, ct))?.Value;
         var snapshot = (await store.GetExactAsync<KnowledgeSnapshotResource>(

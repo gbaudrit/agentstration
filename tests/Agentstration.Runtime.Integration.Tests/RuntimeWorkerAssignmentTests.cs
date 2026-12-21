@@ -635,6 +635,20 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
+    public async Task CancelledAssignmentStopsBeforeMaterialResolution()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        await fixture.CreateAssignmentAsync();
+        var claim = await fixture.ClaimRequiredAsync();
+        _ = await fixture.Service.RequestCancellationAsync(Workspace, claim.Assignment.Id, default);
+
+        var refused = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() =>
+            fixture.Execution.GetMaterialAsync(claim.Ownership, default));
+
+        Assert.AreEqual(RuntimeAssignmentErrorCodes.LeaseTooShort, refused.Code);
+    }
+
+    [TestMethod]
     public async Task RootFlowAssignmentCanBeClaimedWithoutARuntimeRunMirror()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();

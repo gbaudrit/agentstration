@@ -50,6 +50,32 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             _ => throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.")
         };
 
+    internal async Task<IReadOnlyDictionary<string, ResolvedRuntimeAgent>> ReadObservedAgentsAsync(
+        RuntimeWorkerAssignment assignment, string runId, IReadOnlySet<string> participants, CancellationToken cancellationToken)
+    {
+        var observed = new Dictionary<string, ResolvedRuntimeAgent>(StringComparer.Ordinal);
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            if (runId != assignment.TargetRunId || !participants.Contains("agent")) return observed;
+            var (stored, operating) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+            using var scope = runtimeScopes.Enter(operating);
+            observed.Add("agent", await ResolveRuntimeAgentAsync(stored.Value.Properties.Agent, cancellationToken));
+            return observed;
+        }
+
+        var (run, flowScope) = await AuthorizeFlowRunAsync(assignment, runId, cancellationToken);
+        using var activeScope = flowScopes.Enter(flowScope);
+        foreach (var reference in ExecutionAgentReferences(run.DefinitionSnapshot).Where(reference => participants.Contains(reference.ParticipantId)))
+        {
+            var binding = run.RuntimeBindings.SingleOrDefault(value => value.ParticipantId == reference.ParticipantId);
+            var resolved = binding is null
+                ? await ResolveAgentAsync(reference.Target, cancellationToken, ensureRevision: false)
+                : await ResolveRuntimeAgentAsync(AgentReference(binding), cancellationToken);
+            observed.Add(reference.ParticipantId, resolved);
+        }
+        return observed;
+    }
+
     public async Task<RuntimeFlowStepMaterial> ResolveStepAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,
@@ -215,16 +241,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                 string.Equals(value.ParticipantId, reference.ParticipantId, StringComparison.Ordinal));
             var resolved = binding is null
                 ? await ResolveAgentAsync(reference.Target, cancellationToken)
-                : await ResolveAgentAsync(
-                    new RuntimeAgentReference(binding.AgentResourceId, binding.AgentGeneration)
-                    {
-                        Namespace = binding.AgentNamespace,
-                        ScopeRef = binding.AgentScopeRef,
-                        ResourceUid = binding.AgentUid,
-                        RevisionUid = binding.RevisionUid,
-                        DefinitionHash = binding.DefinitionHash
-                    },
-                    cancellationToken);
+                : await ResolveAgentAsync(AgentReference(binding), cancellationToken);
             if (resolved.Definition.KnowledgeRequirements.Any(requirement => requirement.ContextProviders is { Count: > 0 }))
                 RequireResumableContext(assignment, run);
             var material = await CreateAgentMaterialAsync(reference.ParticipantId, resolved, cancellationToken);
@@ -411,7 +428,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
 
     private async Task<ResolvedRuntimeAgent> ResolveAgentAsync(
         FlowTargetReference reference,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool ensureRevision = true)
     {
         var @namespace = reference.Namespace ?? ResourceNamespace.Default;
         var agent = await agentManagement.GetAgentAsync(@namespace, reference.Id, reference.ScopeRef, cancellationToken)
@@ -422,14 +440,17 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             && (!long.TryParse(reference.Version, out generation) || generation < 1))
             throw new RuntimeExecutionMaterialException("agent_version_invalid",
                 $"Agent version '{reference.Version}' is not a positive generation number.");
-        var revision = await agentManagement.EnsureExecutionRevisionAsync(
-            @namespace, agent.Value.Metadata.Name, agent.Value.ScopeRef, generation, cancellationToken);
-        if (reference.ResourceUid is { } resourceUid && agent.Value.Uid != resourceUid
-            || reference.RevisionUid is { } revisionUid && revision.Value.Uid != revisionUid
-            || reference.DefinitionHash is { } definitionHash
-                && !string.Equals(revision.Value.DefinitionHash, definitionHash, StringComparison.Ordinal))
-            throw new RuntimeExecutionMaterialException("agent_reference_stale",
-                $"Agent reference '{@namespace}/{reference.Id}' no longer matches its published identity.");
+        if (ensureRevision)
+        {
+            var revision = await agentManagement.EnsureExecutionRevisionAsync(
+                @namespace, agent.Value.Metadata.Name, agent.Value.ScopeRef, generation, cancellationToken);
+            if (reference.ResourceUid is { } resourceUid && agent.Value.Uid != resourceUid
+                || reference.RevisionUid is { } revisionUid && revision.Value.Uid != revisionUid
+                || reference.DefinitionHash is { } definitionHash
+                    && !string.Equals(revision.Value.DefinitionHash, definitionHash, StringComparison.Ordinal))
+                throw new RuntimeExecutionMaterialException("agent_reference_stale",
+                    $"Agent reference '{@namespace}/{reference.Id}' no longer matches its published identity.");
+        }
         return await ResolveRuntimeAgentAsync(new RuntimeAgentReference(reference.Id, generation)
         {
             Namespace = @namespace,
@@ -439,6 +460,16 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             DefinitionHash = reference.DefinitionHash
         }, cancellationToken);
     }
+
+    private static RuntimeAgentReference AgentReference(RuntimeExecutionBinding binding) =>
+        new(binding.AgentResourceId, binding.AgentGeneration)
+        {
+            Namespace = binding.AgentNamespace,
+            ScopeRef = binding.AgentScopeRef,
+            ResourceUid = binding.AgentUid,
+            RevisionUid = binding.RevisionUid,
+            DefinitionHash = binding.DefinitionHash
+        };
 
     private async Task<ResolvedRuntimeAgent> ResolveRuntimeAgentAsync(
         RuntimeAgentReference reference,

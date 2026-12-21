@@ -19,6 +19,31 @@ public sealed partial class KnowledgeMetadataTests
 {
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow(KnowledgeProjectionState.Running)]
+    [DataRow(KnowledgeProjectionState.Failed)]
+    public async Task ProjectionStatusReadsAuthorizeEveryRetainedInput(KnowledgeProjectionState state)
+    {
+        var fixture = new Fixture(structured: true);
+        using var requestScope = fixture.Push();
+        var scope = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
+        var (_, initial) = CreateAutonomousProjection(fixture, new HistoryClock());
+        var input = Input("inventory", "part-a", scope);
+        var projection = initial with { State = state, Inputs = [input], SnapshotName = null, Manifest = null };
+        fixture.Store.Add(projection);
+        var inputs = new Mock<IKnowledgeProjectionInputResolver>(MockBehavior.Strict);
+        inputs.Setup(resolver => resolver.AuthorizeDeliveryAsync(scope, input, default)).Returns(Task.CompletedTask);
+        var projections = new KnowledgeProjectionService(fixture.Store, null!, fixture.Context, fixture.Context,
+            fixture.Authorization, fixture.Sources, null!, inputs.Object, null!, null!, fixture.Resolver, new Audit(), fixture.Clock, null!);
+
+        var delivered = await projections.GetAsync(projection.Name, projection.Namespace, default);
+
+        Assert.AreEqual(state, delivered.Value.State);
+        Assert.AreEqual(input, delivered.Value.Inputs.Single());
+        inputs.Verify(resolver => resolver.AuthorizeDeliveryAsync(scope, input, default), Times.Once);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task FailedRetentionAfterSealCannotPublishAPartialProjection()
     {
         var fixture = new Fixture(structured: true);
