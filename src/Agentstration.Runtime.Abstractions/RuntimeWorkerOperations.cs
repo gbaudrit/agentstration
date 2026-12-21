@@ -169,8 +169,14 @@ public sealed class RuntimeGovernedOperationException(string code, string messag
     public DataContractFailure? ContractFailure { get; init; }
 }
 
+public sealed record FlowAgentConstraintReview(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session);
+
 public interface IRuntimeWorkerOperationGateway
 {
+    Task<FlowAgentConstraintReview?> ReviewAgentConstraintsAsync(ResourceScopeRef scope, string runId, string step, Guid reviewId,
+        string? candidate, JsonElement? session, CancellationToken ct) =>
+        throw new RuntimeGovernedOperationException("agent_constraint_unavailable", "Agent constraints are unavailable.");
+
     Task<JsonElement> ProcessArtifactAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,
         string flowRunId, string stepDefinitionId, int index, string action, JsonElement arguments,
         CancellationToken cancellationToken) => Task.FromException<JsonElement>(

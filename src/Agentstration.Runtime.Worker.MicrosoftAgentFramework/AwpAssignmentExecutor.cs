@@ -153,7 +153,7 @@ internal sealed partial class AwpAssignmentExecutor(
         var version = material.Definition.Deserialize<FlowVersion>(JsonOptions)
             ?? throw new AwpExecutionNotSupportedException("flow_material_invalid", "The assigned Flow definition is invalid.");
         if (version.Graph.HasCollectionSources()
-            && material.SchemaVersion != RuntimeExecutionMaterialVersions.CollectionSources)
+            && !RuntimeExecutionMaterialVersions.SupportsCollections(material.SchemaVersion))
             throw new AwpExecutionNotSupportedException("foreach_source_material_unsupported",
                 "The assigned Flow contains a collection source that requires a compatible Worker.");
         if (material.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
@@ -392,7 +392,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             {
                                 var expected = ExpectedAgentOutput(graph, agentStep, material, executedAgent);
                                 executedAgentResult = await ExecuteFlowAgentAsync(session, material, executedAgent, step,
-                                    agentInput, cancellationToken, expected);
+                                    agentInput, cancellationToken, expected, reviewConstraints: agentStep.Constraints is { Count: > 0 });
                                 output = AgentResultValue(executedAgent, executedAgentResult.Output, expected, material.RunId, stepDefinition.Name);
                                 eventName = "success";
                             }
@@ -400,7 +400,14 @@ internal sealed partial class AwpAssignmentExecutor(
                             {
                                 output = JsonSerializer.SerializeToElement(new { error = exception.Message });
                                 eventName = "error";
-                                errorCode = exception switch { DataContractException contract => contract.Code, AwpExecutionNotSupportedException unsupported => unsupported.Code, _ => "agent_step_failed" };
+                                errorCode = exception switch
+                                {
+                                    DataContractException contract => contract.Code,
+                                    AwpExecutionNotSupportedException unsupported => unsupported.Code,
+                                    AwpClientException authority => authority.Code,
+                                    RuntimeGovernedOperationException governed => governed.Code,
+                                    _ => "agent_step_failed"
+                                };
                                 errorDetails = FailureDetails(exception);
                                 errorMessage = exception.Message;
                             }
@@ -1019,8 +1026,21 @@ internal sealed partial class AwpAssignmentExecutor(
     private async Task<AgentExecutionResult> ExecuteFlowAgentAsync(AwpAssignmentSession session,
         AwpRootFlowExecutionMaterial material, AwpExecutionAgentMaterial agent,
         AwpFlowStepLocation step, JsonElement input, CancellationToken cancellationToken, ResolvedDataContract? expected = null,
-        AgentDeferredToolSession? deferred = null, SequentialDeferredWorkflowState? workflowCheckpoint = null)
+        AgentDeferredToolSession? deferred = null, SequentialDeferredWorkflowState? workflowCheckpoint = null,
+        bool reviewConstraints = false)
     {
+        AgentConstraintSession? constraintSession = null;
+        if (reviewConstraints)
+        {
+            async Task<FlowAgentConstraintReview> Review(string? output, JsonElement? checkpoint, CancellationToken token)
+            {
+                var state = await session.Client.ReviewAgentConstraintsAsync(new(session.Context, step.StepExecutionId, output, checkpoint), token);
+                return new(state.Accepted, state.Correction, state.ErrorCode, state.Candidate, state.Session);
+            }
+
+            var restored = await Review(null, null, cancellationToken);
+            constraintSession = new(restored, (output, checkpoint, token) => Review(output, checkpoint, token));
+        }
         var turn = (await session.Client.OpenTurnAsync(new(session.Context, material.RunId, step, agent.ParticipantId),
             Guid.NewGuid(), cancellationToken)).Turn;
         var location = new AwpExecutionLocation(material.RunId, step, turn);
@@ -1048,7 +1068,7 @@ internal sealed partial class AwpAssignmentExecutor(
                 FlowStepId = step.StepExecutionId.Value.ToString("D"),
                 AgentGeneration = agent.Generation
             })
-        { DeferredTool = deferred }, cancellationToken);
+        { DeferredTool = deferred, ConstraintSession = constraintSession }, cancellationToken);
         if (result.Suspension is { } suspension && workflowCheckpoint is not null)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);

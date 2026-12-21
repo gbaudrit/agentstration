@@ -4,6 +4,8 @@ using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.Flows;
 
@@ -11,8 +13,37 @@ public sealed class FlowAgentReferenceResolver(
     IResourceReferenceResolver references,
     IResourceAccessPolicyService accessPolicies,
     AgentManagementService agents,
-    IRequestContextScopeFactory requestScopes) : IFlowAgentReferenceResolver
+    IRequestContextScopeFactory requestScopes, IToolCatalog toolCatalog) : IFlowAgentReferenceResolver
 {
+    public async Task<IReadOnlyList<FlowAgentConstraint>> PinConstraintsAsync(FlowResourceReference agent,
+        IReadOnlyList<FlowAgentConstraint> constraints, CancellationToken ct)
+    {
+        if (agent.Version is not { } generation || agent.ScopeRef is not { } scope || agent.RevisionUid is null)
+            throw new FlowValidationException("agent_constraint_revision_required", "Agent constraints require an exact Agent revision.");
+        StoredResource<AgentRevision> revision;
+        using (requestScopes.PushSystem())
+            revision = await agents.EnsureExecutionRevisionAsync(agent.Namespace ?? default, agent.ResourceId, scope, generation, ct);
+        if (revision.Value.Uid != agent.RevisionUid)
+            throw new FlowValidationException("agent_constraint_revision_required", "The pinned Agent revision could not be verified.");
+        var definition = revision.Value.Definition;
+        var exposures = definition.ToolPins.Count > 0
+            ? await toolCatalog.ResolveAsync(definition.ToolPins.Select(pin => new RuntimeToolReference(
+                ToolResourceIdentity.CatalogId(pin.Namespace, pin.Name), pin.Namespace, pin.ScopeRef, pin.Uid, pin.Generation)), ct)
+            : await toolCatalog.ResolveAsync(definition.EffectiveToolNames, ct);
+
+        return constraints.Cast<FlowToolCallsConstraint>().Select(rule =>
+        {
+            var tool = exposures.Where(tool => (tool.Id == rule.Tool || tool.Name == rule.Tool)
+                && tool.Uid is not null && tool.Generation is not null
+                && (rule.ToolUid is null || rule.ToolUid == tool.Uid)
+                && (rule.ToolGeneration is null || rule.ToolGeneration == tool.Generation)).Take(2).ToArray();
+            if (tool is not [var selected] || selected.RequiresApproval || selected.Execution?.Deferred == true)
+                throw new FlowValidationException("agent_constraint_tool_unavailable",
+                    $"Constraint '{rule.Id}' requires one available synchronous Tool exposure of the pinned Agent.");
+            return (FlowAgentConstraint)(rule with { Tool = selected.Id, ToolUid = selected.Uid, ToolGeneration = selected.Generation });
+        }).ToArray();
+    }
+
     public async Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef,
         ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken)
     {

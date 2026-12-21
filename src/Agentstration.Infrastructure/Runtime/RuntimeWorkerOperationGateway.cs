@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Agentstration.Infrastructure.Runtime;
 
-public sealed class RuntimeWorkerOperationGateway(
+public sealed partial class RuntimeWorkerOperationGateway(
     IChatClientResolver chatClients,
     IToolExecutionPipeline toolExecution,
     IArtifactStore artifacts,
@@ -43,6 +43,7 @@ public sealed class RuntimeWorkerOperationGateway(
     IFlowRunExecutionScope? flowScopes = null,
     RuntimeFlowCollectionTraversal? collectionTraversal = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
+    private readonly FlowAgentConstraintLedger constraints = new(executionStates, timeProvider);
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
@@ -346,6 +347,7 @@ public sealed class RuntimeWorkerOperationGateway(
                 invocationId = $"{invocationId}:{requestId:D}";
             var execution = new ToolExecutionContext
             {
+                DispatchGate = await ResolveConstraintDispatchGateAsync(request, cancellationToken),
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
                 InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,

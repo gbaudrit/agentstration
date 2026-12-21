@@ -29,6 +29,7 @@ public static class AwpProtocol
     public const string StoreArtifactPath = BasePath + "/assignments/artifacts";
     public const string GetArtifactPath = BasePath + "/assignments/artifacts/get";
     public const string ReadCollectionPagePath = BasePath + "/assignments/process/page";
+    public const string ReviewAgentConstraintsPath = BasePath + "/assignments/agent-constraints/review";
     public const string CloseProcessPath = BasePath + "/assignments/process/close";
     public const string CreateChildFlowPath = BasePath + "/assignments/child-flows";
 

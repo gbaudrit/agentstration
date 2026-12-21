@@ -79,6 +79,9 @@ public static class AwpRuntimeWorkerEndpoints
         awp.MapPost("/assignments/artifacts/get", GetArtifactAsync)
             .Produces<AwpEnvelope<AwpArtifactResponse>>()
             .WithSummary("Read an assignment Artifact through its opaque identity");
+        awp.MapPost("/assignments/agent-constraints/review", ReviewAgentConstraintsAsync)
+            .Produces<AwpEnvelope<AwpReviewAgentConstraintsResponse>>()
+            .WithSummary("Restore or review the Agent step's durable constraint state");
         awp.MapPost("/assignments/process/page", ReadCollectionPageAsync)
             .Produces<AwpEnvelope<AwpReadCollectionPageResponse>>()
             .WithSummary("Admit or replay a collection page for an assigned Flow step");
@@ -550,6 +553,19 @@ public static class AwpRuntimeWorkerEndpoints
             ?? throw new RuntimeExecutionMaterialException("artifact_not_found", "The assignment Artifact was not found.");
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, ToContract(now, artifact));
+    }, principal);
+
+    private static async Task<IResult> ReviewAgentConstraintsAsync(AwpEnvelope<AwpReviewAgentConstraintsRequest> envelope,
+        ClaimsPrincipal principal, RuntimeWorkerDispatchService dispatch, RuntimeWorkerExecutionService execution,
+        TimeProvider timeProvider, CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
+    {
+        ValidateEnvelope(envelope.ProtocolVersion, envelope.MessageId);
+        var request = envelope.Payload ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "An Agent constraint review request is required.");
+        ValidateCommand(identity, request.Context, dispatch);
+        var state = await execution.ReviewAgentConstraintsAsync(ToProof(request.Context), request.StepExecutionId.Value,
+            envelope.MessageId, request.Candidate, request.Session, cancellationToken);
+        return Envelope(envelope.MessageId, timeProvider.GetUtcNow(),
+            new AwpReviewAgentConstraintsResponse(state.Accepted, state.Correction, state.ErrorCode, state.Candidate, state.Session));
     }, principal);
 
     private static async Task<IResult> ReadCollectionPageAsync(AwpEnvelope<AwpReadCollectionPageRequest> envelope,

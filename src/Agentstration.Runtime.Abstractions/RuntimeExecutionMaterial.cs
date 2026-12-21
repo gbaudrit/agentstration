@@ -12,7 +12,10 @@ public static class RuntimeExecutionMaterialVersions
     public const string DeferredSequentialFlow = "1.5";
     public const string CollectionSources = "1.6";
 
-    public static bool SupportsGraphRecovery(string version) => version is DurableGraph or CollectionSources;
+    public const string AgentConstraints = "1.7";
+
+    public static bool SupportsCollections(string version) => version is CollectionSources or AgentConstraints;
+    public static bool SupportsGraphRecovery(string version) => version == DurableGraph || SupportsCollections(version);
 }
 
 public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);

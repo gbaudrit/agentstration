@@ -1,0 +1,93 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Agentstration.Flows;
+using Agentstration.Infrastructure.Runtime;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Moq;
+
+namespace Agentstration.Infrastructure.Tests;
+
+[TestClass]
+[TestCategory("Component")]
+public sealed class FlowAgentConstraintLedgerTests
+{
+    private static readonly ResourceScopeRef Scope = ResourceScopeRef.Instance;
+    private static readonly JsonElement EmptySession = JsonSerializer.SerializeToElement(new { });
+
+    [TestMethod]
+    public async Task MaximumReservesCapacityBeforeDispatchAndAReplayReturnsThePersistedResult()
+    {
+        var store = CreateStore();
+        var authority = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rule = Rule(FlowToolCallOperator.AtMost, FlowToolCallCountMode.Successful, 1);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var active = authority.DispatchAsync(Scope, "run", "classify", [rule], "fixture", "first", "arguments",
+            async ct =>
+            {
+                started.TrySetResult();
+                await finish.Task.WaitAsync(ct);
+                return new(JsonSerializer.SerializeToElement(4), null);
+            }, limit.Token);
+        await started.Task.WaitAsync(limit.Token);
+        var replacement = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var refused = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => replacement.DispatchAsync(
+            Scope, "run", "classify", [rule], "fixture", "second", "arguments", UnexpectedDispatch, limit.Token));
+        Assert.AreEqual("agent_constraint_tool_limit", refused.Code);
+        finish.TrySetResult();
+        await active;
+        var replay = await replacement.DispatchAsync(Scope, "run", "classify", [rule], "fixture", "first",
+            "arguments", UnexpectedDispatch, limit.Token);
+        Assert.AreEqual(4, replay.Output!.Value.GetInt32());
+    }
+
+    [TestMethod]
+    [DataRow(FlowToolCallCountMode.Dispatched, true)]
+    [DataRow(FlowToolCallCountMode.Successful, false)]
+    public async Task FailedDispatchUsesCountModeAndCorrectionIsLimitedToItsOccurrence(FlowToolCallCountMode mode, bool accepted)
+    {
+        var store = CreateStore();
+        var authority = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var rule = Rule(FlowToolCallOperator.AtLeast, mode, 1);
+        await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => authority.DispatchAsync(
+            Scope, "run", "classify", [rule], "fixture", "first", "arguments",
+            _ => ValueTask.FromException<ToolInvocationResult>(new RuntimeGovernedOperationException("fixture_error", "Failed.")), default));
+        var command = Guid.NewGuid();
+        var reviewed = await authority.ReviewAsync(Scope, "run", "classify", command, [rule], "candidate", EmptySession, default);
+        Assert.AreEqual(accepted, reviewed.Accepted);
+        if (!accepted)
+        {
+            var replacement = new FlowAgentConstraintLedger(store, TimeProvider.System);
+            Assert.AreEqual("Correct this result.", (await replacement.ReadAsync(Scope, "run", "classify", default))?.Correction);
+            Assert.AreEqual(reviewed.Correction, (await replacement.ReviewAsync(
+                Scope, "run", "classify", command, [rule], "candidate", EmptySession, default)).Correction);
+            var exhausted = await replacement.ReviewAsync(Scope, "run", "classify", Guid.NewGuid(), [rule], "candidate", EmptySession, default);
+            Assert.AreEqual("agent_constraint_tool_count_unsatisfied", exhausted.ErrorCode);
+            var independent = await replacement.ReviewAsync(Scope, "next-item", "classify", Guid.NewGuid(), [rule], "candidate", EmptySession, default);
+            Assert.AreEqual("Correct this result.", independent.Correction);
+        }
+    }
+
+    private static FlowToolCallsConstraint Rule(FlowToolCallOperator op, FlowToolCallCountMode mode, int count) =>
+        new() { Id = "uses-fixture", Tool = "fixture", Operator = op, CountMode = mode, Count = count, Retries = 1, Correction = "Correct this result." };
+
+    private static ValueTask<ToolInvocationResult> UnexpectedDispatch(CancellationToken ct) =>
+        throw new AssertFailedException("A repeated or refused call must not dispatch the Tool.");
+
+    private static IRuntimeExecutionStateStore CreateStore()
+    {
+        var records = new ConcurrentDictionary<(ResourceScopeRef Scope, string Run, string Type, string Id), RuntimeExecutionState>();
+        var store = new Mock<IRuntimeExecutionStateStore>();
+        store.Setup(target => target.TryCreateAsync(It.IsAny<RuntimeExecutionState>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RuntimeExecutionState state, CancellationToken _) => records.TryAdd((state.ScopeRef, state.RunId, state.RuntimeType, state.StateId), state));
+        store.Setup(target => target.GetExactAsync(It.IsAny<ResourceScopeRef>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ResourceScopeRef scope, string run, string type, string id, CancellationToken _) => records.GetValueOrDefault((scope, run, type, id)));
+        store.Setup(target => target.ListExactAsync(It.IsAny<ResourceScopeRef>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ResourceScopeRef scope, string run, string type, string parent, CancellationToken _) =>
+                (IReadOnlyList<RuntimeExecutionState>)records.Values.Where(state =>
+                    state.ScopeRef == scope && state.RunId == run && state.RuntimeType == type && state.ParentStateId == parent).ToArray());
+        return store.Object;
+    }
+}

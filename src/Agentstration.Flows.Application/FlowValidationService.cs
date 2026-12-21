@@ -135,6 +135,8 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             if (!NamePattern().IsMatch(step.Name)) issues.Add(Error("step_name_invalid", "Step names must contain letters, digits, '-' or '_'.", step.Name, property: "name"));
             if (!steps.TryAdd(step.Name, step)) issues.Add(Error("step_name_duplicate", $"Step '{step.Name}' is duplicated.", step.Name));
             await ValidateStepAsync(step, definition.Transitions, context, issues, cancellationToken);
+            if (step is AgentFlowStepDefinition agent && !agent.AreValid())
+                issues.Add(Error("agent_constraint_invalid", "Agent constraints require unique IDs, a supported count and a bounded correction budget.", agent.Name, property: "constraints"));
             if (context.ResolveResources && context.OwnerScopeRef is { } owner && context.OwnerFlowId is { } flow
                 && collections is not null && step is ForeachFlowStepDefinition iteration
                 && await collections.ValidateAsync(iteration, owner, flow.Namespace, cancellationToken) is { } issue)

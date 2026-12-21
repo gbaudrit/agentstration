@@ -443,3 +443,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 322. [ADR-0322 — ForEach admits collection pages before processing](0322-foreach-admits-collection-pages-before-processing.md)
 
 323. [ADR-0323 — Knowledge collection reads retain the exact acquisition](0323-knowledge-collection-reads-retain-the-exact-acquisition.md)
+
+- [ADR-0324 — Tool call constraints on Flow Agent steps](0324-flow-agent-tool-call-constraints.md)

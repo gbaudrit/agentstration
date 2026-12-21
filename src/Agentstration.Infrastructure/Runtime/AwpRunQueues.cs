@@ -87,7 +87,9 @@ public sealed class AwpFlowRunQueue(
             return;
         }
 
-        var materialVersion = run.Value.DefinitionSnapshot.Graph.HasCollectionSources()
+        var materialVersion = run.Value.DefinitionSnapshot.Graph.HasAgentConstraints()
+            ? RuntimeExecutionMaterialVersions.AgentConstraints
+            : run.Value.DefinitionSnapshot.Graph.HasCollectionSources()
             ? RuntimeExecutionMaterialVersions.CollectionSources
             : run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
             ? RuntimeExecutionMaterialVersions.DeferredSequentialFlow

@@ -122,6 +122,7 @@ public sealed record AgentFlowStepDefinition : FlowStepDefinition
     public FlowResourceReference? ModelProfileOverride { get; init; }
     public string? AdditionalInstructions { get; init; }
     public int? TimeoutSeconds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<FlowAgentConstraint>? Constraints { get; init; }
 }
 
 public sealed record FlowRouterCandidate(string Route, FlowResourceReference Agent, string? Description = null, IReadOnlyList<string>? Examples = null);

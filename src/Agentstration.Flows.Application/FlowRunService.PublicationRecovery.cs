@@ -18,17 +18,20 @@ public sealed partial class FlowRunService
         return await RecoverGraphAsync(stored, "publicationRetry", false, token);
     }
 
-    /// <summary>Resume an interrupted collection traversal under its original initiator.</summary>
+    /// <summary>Resume an interrupted checkpointed Flow under its original initiator.</summary>
     public async Task<StoredFlowRun> ResumeCollectionAsync(string runId, FlowRunScope scope, CancellationToken token)
     {
         var stored = await RequiredAsync(runId, scope, token);
         var run = stored.Value;
         if (run.Scope.PrincipalId != scope.PrincipalId || run.Scope.AccessScopeRef != scope.AccessScopeRef)
             throw new FlowRunNotFoundException(runId);
+        var graph = run.DefinitionSnapshot.Graph;
+        var hasCollection = graph.HasCollectionSources();
+        var hasConstraints = graph?.Steps.OfType<AgentFlowStepDefinition>().Any(step => step.Constraints is { Count: > 0 }) ?? false;
         if (run.ParentFlowRunId is not null || run.Status != FlowRunStatus.Failed
-            || !run.DefinitionSnapshot.Graph.HasCollectionSources() || !WasInterrupted(run))
-            throw new FlowValidationException("foreach_source_resume_refused", "Only an interrupted root Flow with a collection source can resume.");
-        return await RecoverGraphAsync(stored, "collectionResume", true, token);
+            || !(hasCollection || hasConstraints) || !WasInterrupted(run))
+            throw new FlowValidationException("flow_checkpoint_resume_refused", "Only an interrupted root Flow with durable collection or Agent checkpoints can resume.");
+        return await RecoverGraphAsync(stored, hasCollection ? "collectionResume" : "agentConstraintResume", true, token);
     }
 
     private async Task<StoredFlowRun> RecoverGraphAsync(StoredFlowRun stored, string reason, bool interruptedOnly, CancellationToken token)

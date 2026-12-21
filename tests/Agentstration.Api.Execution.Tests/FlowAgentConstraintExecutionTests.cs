@@ -1,0 +1,194 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Agentstration.Agents;
+using Agentstration.Agents.Contracts;
+using Agentstration.Awp.Abstractions;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Contracts;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Infrastructure.Declarative;
+using Agentstration.ModelProviders;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
+using Agentstration.Tools;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Agentstration.Api.Tests;
+
+[TestClass]
+public sealed class FlowAgentConstraintExecutionTests
+{
+    [TestMethod]
+    [DataRow(1, null, false, FlowRunStatus.Succeeded)]
+    [DataRow(1, null, true, FlowRunStatus.Succeeded)]
+    [DataRow(1, "Use the fixture twice before answering.", false, FlowRunStatus.Succeeded)]
+    [DataRow(0, null, false, FlowRunStatus.Failed)]
+    public async Task BootstrapRunsAnAgentWithAReviewableToolCount(int retries, string? correction, bool interrupt, FlowRunStatus expected)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var ct = limit.Token;
+        const string operation = "test.classify";
+        var tool = new CountingTool(operation);
+        var model = new CorrectionModel(correction, operation);
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            AwpTestWorker.Configure(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IChatClientResolver>();
+                services.AddSingleton<IChatClientResolver>(model);
+                services.AddSingleton<IInternalMcpToolDefinitionProvider>(tool);
+                services.AddSingleton<IInternalMcpToolHandler>(tool);
+            });
+        });
+        using var client = factory.CreateClient();
+        var template = (await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert", ct))!;
+        var services = factory.Services;
+        var owner = ResourceScopeRef.Instance;
+        client.DefaultRequestHeaders.Add("X-Agentstration-Context", owner.Value);
+        var bootstrap = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        var workspace = await services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(ct);
+        using var scope = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(new(bootstrap.PrincipalId, workspace.TenantId, workspace.Id));
+        var toolName = AgentstrationToolProvider.ToolResourceName(operation);
+        using var authored = await client.PutAsJsonAsync("/api/agents/constrained-classifier", new AgentResourceRequest
+        {
+            ApiVersion = template.ApiVersion, Kind = template.Kind, Metadata = new() { Name = "constrained-classifier" },
+            ScopeRef = owner, Definition = template.Definition with
+            { DisplayName = "Constrained classifier", Tools = [new(toolName, owner)] }
+        }, ct);
+        Assert.AreEqual(HttpStatusCode.OK, authored.StatusCode, await authored.Content.ReadAsStringAsync(ct));
+
+        const string flow = "tool-constraint-witness";
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps = [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition
+                {
+                    Name = "classify", Agent = new("constrained-classifier", ScopeRef: owner),
+                    Constraints = [new FlowToolCallsConstraint
+                    {
+                        Id = "uses-tool", Tool = toolName, Operator = FlowToolCallOperator.Exactly,
+                        CountMode = FlowToolCallCountMode.Successful, Count = 2, Correction = correction, Retries = retries
+                    }]
+                },
+                new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success },
+                new OutputFlowStepDefinition { Name = "error", Outcome = FlowOutputOutcome.Error }],
+            Transitions = [
+                new("start", "input", "completed", "classify"),
+                new("success", "classify", "success", "done"),
+                new("failure", "classify", "error", "error")]
+        };
+        var resource = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = FlowResourceKinds.Flow, Metadata = new() { Name = flow },
+            Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
+            {
+                DisplayName = "Tool constraint witness", Version = "1.0.0", Publish = true, Activate = true,
+                Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []), Graph = graph
+            }, JsonSerializerOptions.Web)
+        };
+        var handler = new FlowBootstrapResourceHandler(services.GetRequiredService<FlowService>(),
+            services.GetRequiredService<IFlowDefinitionValidator>(), TimeProvider.System);
+        var profile = new BootstrapResourceOperationContext("tool-constraint", AppContext.BaseDirectory, BootstrapProfileScope.Instance, null);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(resource, profile, ct));
+
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var worker = await AwpTestWorker.StartAsync(factory, configureTransport: interrupt
+            ? transport => new HoldCorrection(transport, paused) : null);
+        using var started = await client.PostAsJsonAsync($"/api/flows/{flow}/runs",
+            new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { text = "sample" })) { ExecutionScopeRef = owner }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
+        var id = (await started.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
+        var runs = services.GetRequiredService<FlowRunService>();
+        var execution = new FlowRunScope(workspace.TenantId, new(workspace.Id), bootstrap.PrincipalId) { LogicalScopeRef = owner };
+        if (interrupt)
+        {
+            await paused.Task.WaitAsync(ct);
+            Assert.AreEqual(1, tool.Calls);
+            var assignments = services.GetRequiredService<RuntimeWorkerAssignmentService>();
+            var assignment = (await assignments.GetByTargetExactAsync(execution.ScopeRef, RuntimeAssignmentTargetKind.FlowRun, id, ct))!.Value;
+            await assignments.InterruptSupersededSessionsAsync(assignment.CurrentAttempt!.WorkerId, new(Guid.NewGuid()), ct);
+            await worker.DisposeAsync();
+            using var resumed = await client.PostAsync($"/api/flowRuns/{id}/resume?scopeRef=%2Finstance", null, ct);
+            Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(ct));
+        }
+        await using var replacement = interrupt ? await AwpTestWorker.StartAsync(factory) : null;
+        FlowRun result;
+        do
+        {
+            await Task.Delay(30, ct);
+            result = (await runs.GetAsync(id, execution, ct))!.Value;
+        }
+        while (!result.Status.IsTerminal());
+        Assert.AreEqual(expected, result.Status, $"Calls: {tool.Calls}, Corrected: {model.Corrected}. {JsonSerializer.Serialize(result.Error)}");
+        Assert.AreEqual(retries == 0 ? 1 : 2, tool.Calls);
+        Assert.AreEqual(retries != 0, model.Corrected);
+    }
+
+    private sealed class HoldCorrection(HttpMessageHandler inner, TaskCompletionSource paused) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.AbsolutePath != AwpProtocol.ReviewAgentConstraintsPath || request.Content is null)
+                return await base.SendAsync(request, ct);
+            using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(ct));
+            var response = await base.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode || !body.RootElement.GetProperty("payload").TryGetProperty("candidate", out var candidate)
+                || candidate.ValueKind != JsonValueKind.String)
+                return response;
+            response.Dispose();
+            paused.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            throw new InvalidOperationException("The interrupted Worker cannot receive this acknowledgement.");
+        }
+    }
+
+    private sealed class CountingTool(string operation) : IInternalMcpToolHandler
+    {
+        private int calls;
+        public int Calls => Volatile.Read(ref calls);
+        public InternalMcpToolDefinition Definition { get; } = new(operation, "Fixture classifier", null,
+            JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}"""),
+            JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}"""));
+        public Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken ct) =>
+            Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { call = Interlocked.Increment(ref calls) }));
+    }
+
+    private sealed class CorrectionModel(string? custom, string operation) : IChatClientResolver, IChatClient
+    {
+        public bool Corrected { get; private set; }
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken ct = default) =>
+            ValueTask.FromResult<IChatClient>(this);
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default)
+        {
+            var history = messages.ToArray();
+            Corrected |= history.Any(message => message.Role == ChatRole.User && (custom is null
+                ? message.Text.Contains("Complete the required Tool calls", StringComparison.Ordinal) : message.Text == custom));
+            var count = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Count();
+            if (!Corrected && count > 0 || count >= 2)
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "classified")) { FinishReason = ChatFinishReason.Stop });
+            var tool = options!.Tools!.OfType<AIFunctionDeclaration>().Single(option => option.Name == operation);
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [new FunctionCallContent($"call-{count}", tool.Name, new Dictionary<string, object?>())])) { FinishReason = ChatFinishReason.ToolCalls });
+        }
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public object? GetService(Type type, object? key = null) => type.IsInstanceOfType(this) ? this : null;
+        public void Dispose() { }
+    }
+}

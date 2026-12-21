@@ -75,3 +75,26 @@ Input tab also offers the same controls for keyboard use. The Designer saves
 the reviewed offer revision when selected. A declarative binding may use the
 active offer by leaving `outputRevision` absent. Publication validates the
 selection and arguments against the offer contract in both authoring paths.
+
+## Agent Tool call constraints
+
+An Agent step can require a count of calls to one Tool exposure in its
+pinned Agent revision. Each rule has an ID, a count operator, and a mode
+that counts logical dispatches or successful outcomes.
+
+```yaml
+constraints:
+  - type: toolCalls
+    id: verify-evidence
+    tool: verify-source
+    operator: exactly
+    countMode: successful
+    count: 2
+    retries: 1
+    correction: Verify the two sources before answering.
+```
+
+Core enforces a maximum before dispatch. When a minimum is missing, Core
+uses the configured correction or supplies a default. The retry budget and
+recorded calls are durable for each step invocation. Tool access continues
+to come from the Agent revision and its existing authorization.
