@@ -447,7 +447,7 @@ public sealed class FlowBootstrapResourceHandler(
             var error = validation.Issues.FirstOrDefault(issue => issue.Severity == FlowValidationSeverity.Error);
             if (error is not null) throw new FlowValidationException(error.Code, error.Message);
         }
-        var result = WorkspaceBootstrapResource.Created(planning, Kind, value.Metadata.Name, value.Metadata.Namespace);
+        var result = WorkspaceBootstrapResource.Created(planning, Kind, value.Metadata.Name, value.Metadata.Namespace, resource);
         if (value.Definition.Publish && value.Definition.Activate)
             planning.Register(
                 WorkspaceBootstrapResource.ActiveFlowPlanningKind,

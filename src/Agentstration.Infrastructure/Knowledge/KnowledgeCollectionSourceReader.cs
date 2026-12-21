@@ -6,6 +6,7 @@ using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -26,6 +27,7 @@ internal sealed class KnowledgeCollectionSourceReader(
     ToolDefinitionService definitions,
     IResourceAccessPolicyService access,
     IResourceStore resources,
+    IFlowRepository flows,
     IRequestContextScopeFactory requestScopes) : IFlowCollectionSourceReader, IFlowCollectionSourceCatalog
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -169,23 +171,25 @@ internal sealed class KnowledgeCollectionSourceReader(
     private async Task<DataSourceQueryAcquisitionPin?> ProjectionAcquisitionAsync(FlowRun run, KnowledgeDataSourceReference source,
         string? acquisitionId, CancellationToken ct)
     {
-        if (run.ParentFlowRunId is null || run.CausalParentStepName != "projection" || run.Input.ValueKind != JsonValueKind.Object
-            || !run.Input.TryGetProperty("projectionId", out var projectionId) || projectionId.ValueKind != JsonValueKind.String
-            || !run.Input.TryGetProperty("knowledgeSourceId", out var sourceId) || sourceId.ValueKind != JsonValueKind.String)
-            return null;
+        var projectionRun = await FindProjectionAncestorAsync(run, ct);
+        if (projectionRun is null) return null;
+        if (projectionRun.Input.ValueKind != JsonValueKind.Object
+            || !projectionRun.Input.TryGetProperty("projectionId", out var projectionId) || projectionId.ValueKind != JsonValueKind.String
+            || !projectionRun.Input.TryGetProperty("knowledgeSourceId", out var sourceId) || sourceId.ValueKind != JsonValueKind.String)
+            throw InvalidProjectionInput();
 
         var sourcePath = sourceId.GetString()!.Split('/');
         if (sourcePath.Length != 2 || string.IsNullOrWhiteSpace(projectionId.GetString()))
-            throw Error("knowledge_collection_projection_input_mismatch", "The Projection's admitted input could not be verified.");
+            throw InvalidProjectionInput();
         KnowledgeProjectionResource? projection;
         using (requestScopes.Push(RequestContext.Resume(run.Scope.PrincipalId, run.Scope.TenantId,
             run.Scope.WorkspaceId.Value, run.VerifiedOrigin)))
             projection = (await resources.GetExactAsync<KnowledgeProjectionResource>(new(run.Scope.ScopeRef, new(sourcePath[0]),
                 KnowledgeResourceKinds.KnowledgeProjection, projectionId.GetString()!), ct))?.Value;
-        if (projection is null || projection.ProjectionFlowRunId != run.Id || projection.OrchestrationFlowRunId != run.ParentFlowRunId
+        if (projection is null || projection.ProjectionFlowRunId != projectionRun.Id || projection.OrchestrationFlowRunId != projectionRun.ParentFlowRunId
             || projection.CreatedBy != run.Scope.PrincipalId || projection.TenantId != run.Scope.TenantId
             || projection.WorkspaceId != run.Scope.WorkspaceId.Value)
-            throw Error("knowledge_collection_projection_input_mismatch", "The Projection's admitted input could not be verified.");
+            throw InvalidProjectionInput();
 
         var admitted = projection.Inputs.Where(input => input.DataSourceScopeRef == source.Address.ScopeRef
             && input.DataSourceNamespace == source.Address.Namespace && input.DataSourceName == source.Address.Name
@@ -196,6 +200,27 @@ internal sealed class KnowledgeCollectionSourceReader(
             throw Error("knowledge_collection_projection_input_mismatch", "Select one acquisition admitted for this Data Source by the Projection.");
         return admitted[0];
     }
+
+    private async Task<FlowRun?> FindProjectionAncestorAsync(FlowRun run, CancellationToken ct)
+    {
+        var candidate = run;
+        while (candidate.ParentFlowRunId is { } parentId)
+        {
+            if (candidate.CausalParentStepName == "projection"
+                && candidate.DefinitionSnapshot.Metadata.GetValueOrDefault("flow.contract") == "knowledge.projection/v1")
+                return candidate;
+            if (candidate.NestingDepth == 0) return null;
+            var parent = (await flows.GetRunExactAsync(run.Scope.ScopeRef, parentId, ct))?.Value;
+            if (parent is null || parent.Scope != run.Scope || parent.NestingDepth != candidate.NestingDepth - 1
+                || (parent.RootFlowRunId ?? parent.Id) != candidate.RootFlowRunId)
+                throw InvalidProjectionInput();
+            candidate = parent;
+        }
+        return null;
+    }
+
+    private static RuntimeGovernedOperationException InvalidProjectionInput() =>
+        Error("knowledge_collection_projection_input_mismatch", "The Projection's admitted input could not be verified.");
 
     private async Task RequireUseAsync(ScopedResourceAddress address, Guid uid, long generation, ResourceScopeRef consumer, CancellationToken ct)
     {

@@ -1,0 +1,131 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Stores;
+using Agentstration.Tools.Mcp;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Agentstration.Management.Tests;
+
+public sealed partial class DataSourceDatasetTests
+{
+    private static async Task VerifyNantesCorpusPublicationAsync(IServiceProvider services, HttpClient client,
+        RequestContext context, NantesClassifierFixture model, DataSourceAcquisitionResource news,
+        DataSourceAcquisitionResource alerts, int count, CancellationToken ct)
+    {
+        const string name = "nantes-classified-records";
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
+        var projections = services.GetRequiredService<KnowledgeProjectionService>();
+        var stores = services.GetRequiredService<StoreService>();
+        var interrupted = services.GetRequiredService<SealedOutputInterruption>();
+        using var admission = await client.PostAsJsonAsync($"/api/projections/{name}/runs?scopeRef=%2Finstance",
+            new StartKnowledgeProjectionRequest
+            {
+                IdempotencyKey = "nantes-publication-replay",
+                AcquisitionIds = new Dictionary<string, string> { ["news"] = news.Name, ["alerts"] = alerts.Name }
+            }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, admission.StatusCode, await admission.Content.ReadAsStringAsync(ct));
+        var accepted = (await admission.Content.ReadFromJsonAsync<KnowledgeProjectionResource>(ct))!;
+        var projectionUrl = admission.Headers.Location!;
+        var newer = await AcquireAsync(client, news.DataSourceName);
+        Assert.AreNotEqual(news.Uid, newer.Uid);
+        var previousCalls = model.Inputs.Count;
+        using (scopes.PushSystem()) await projections.RecoverPendingAsync(ct);
+        var checkpoint = (await client.GetFromJsonAsync<KnowledgeProjectionResource>(projectionUrl, ct))!;
+        if (interrupted.SealedContent is null)
+        {
+            var runs = services.GetRequiredService<IFlowRepository>();
+            var flow = await runs.GetRunExactAsync(accepted.ScopeRef!.Value, checkpoint.ProjectionFlowRunId, ct);
+            var childId = flow?.Value.Steps.SingleOrDefault(step => step.StepName == "classify")?.ChildFlowRunId;
+            var child = childId is null ? null : await runs.GetRunExactAsync(accepted.ScopeRef.Value, childId, ct);
+            Assert.Fail($"{checkpoint.State}: {checkpoint.ErrorCode} {checkpoint.ErrorMessage} "
+                + JsonSerializer.Serialize(new
+                {
+                    Steps = flow?.Value.Steps.Select(step => new { step.StepName, step.Status, step.Error }),
+                    Child = child?.Value.Steps.Select(step => new { step.StepName, step.Status, step.Error })
+                }));
+        }
+        Assert.AreEqual(previousCalls + count, model.Inputs.Count, "Every record must be classified before sealing.");
+        var unpublished = await stores.GetAsync(Owner, ResourceNamespace.Default, name, ct);
+        Assert.IsNull(unpublished.Value.Producers.Single().Publication);
+
+        using (scopes.PushSystem()) await projections.RecoverPendingAsync(ct);
+        var completed = (await client.GetFromJsonAsync<KnowledgeProjectionResource>(projectionUrl, ct))!;
+        Assert.AreEqual(KnowledgeProjectionState.Succeeded, completed.State, $"{completed.ErrorCode} {completed.ErrorMessage}");
+        Assert.AreEqual(accepted.Uid, completed.Uid);
+        Assert.IsNotNull(checkpoint.WriteNotAfter);
+        Assert.AreEqual(checkpoint.WriteNotAfter, completed.WriteNotAfter);
+        Assert.IsFalse(completed.ProducerPublicationPending);
+        Assert.AreEqual(previousCalls + count, model.Inputs.Count, "Publication recovery must not rerun Agent invocations.");
+        CollectionAssert.AreEquivalent(new[] { news.Uid, alerts.Uid }, completed.Inputs.Select(input => input.AcquisitionUid).ToArray());
+
+        var stored = (await stores.GetAsync(Owner, ResourceNamespace.Default, name, ct)).Value;
+        var receipt = stored.Producers.Single().Publication;
+        Assert.IsNotNull(receipt);
+        Assert.AreEqual(completed.Uid, receipt.ExecutionUid);
+        Assert.IsEmpty(receipt.AdditionalReceipts);
+        var sealedArtifact = interrupted.SealedContent.Single(artifact => !artifact.BorrowedPublication).Content!.Store!;
+        Assert.AreEqual(sealedArtifact.PublicationId, receipt.Reference);
+        Assert.AreEqual(sealedArtifact.PublicationDigest, receipt.Digest);
+
+        var bindingService = services.GetRequiredService<KnowledgeBindingService>();
+        var binding = (await bindingService.GetAsync(new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, name), ct)).Value;
+        var offer = binding.ToolOfferPublications.Single(item => item.Digest == binding.ActiveToolOffer).Operations.Single();
+        var operation = offer.Operation;
+        var source = offer.Contract.Source;
+        var profile = stored.Definition.ProfileVersion!;
+        var address = new ScopedResourceAddress(Owner, ResourceNamespace.Default, StoreResourceKinds.Store, name);
+        var exposure = new RuntimeBoundToolExposure(StoreResourceKinds.Store, Owner, "projection-witness", "query", "reader",
+            binding.Uid, offer.Name, operation.Operation, operation.Profile, operation.ProfileVersion, offer.Contract.MappingDigest,
+            new(profile.Address, profile.Uid, profile.Digest),
+            new Dictionary<string, RuntimeBoundResourceReference> { ["target"] = new(address, stored.Uid) });
+        var call = new ToolExecutionContext
+        {
+            ScopeRef = Owner, RunId = exposure.RunId, InvocationId = exposure.InvocationId,
+            BoundInvocationId = exposure.InvocationId, BoundParticipantId = exposure.ParticipantId, BoundExposure = exposure,
+            ToolId = source.Address.Name, ToolName = exposure.Alias, ToolCallId = "query",
+            ToolScopeRef = source.Address.ScopeRef, ToolNamespace = source.Address.Namespace, ToolUid = source.Uid,
+            ToolGeneration = source.Generation, ToolProviderId = source.Provider.Name, ToolProviderScopeRef = source.Provider.ScopeRef,
+            ToolProviderNamespace = source.Provider.Namespace, ToolProviderUid = source.ProviderUid,
+            ToolProviderGeneration = source.ProviderGeneration, ExternalToolId = source.ExternalId,
+            Arguments = JsonSerializer.SerializeToElement(new { query = Empty, limit = count })
+        };
+        var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
+        var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
+        var read = await invoker.InvokeAsync(call, deadline, ct);
+        var published = completed.Manifest!.Artifacts.Single(artifact => artifact.Kind == KnowledgeArtifactKind.Inline);
+        using var manifest = JsonDocument.Parse(Convert.FromBase64String(published.ContentBase64!));
+        var returned = read.GetProperty("documents").EnumerateArray().ToArray();
+        Assert.HasCount(count, returned);
+        Assert.AreEqual(count, returned.Select(row => row.GetProperty("Id").GetGuid()).Distinct().Count());
+        var key = (JsonElement row) => row.GetProperty("provenance").GetProperty("classifierRunId").GetString();
+        var expected = manifest.RootElement.EnumerateArray().OrderBy(key, StringComparer.Ordinal).ToArray();
+        foreach (var (left, right) in expected.Zip(returned.OrderBy(key, StringComparer.Ordinal)))
+        {
+            var businessRecord = JsonSerializer.SerializeToElement(right.EnumerateObject()
+                .Where(field => field.Name != "Id").ToDictionary(field => field.Name, field => field.Value, StringComparer.Ordinal));
+            Assert.IsTrue(JsonElement.DeepEquals(left, businessRecord), $"Validated record {key(left)} differs from the governed read.");
+            var acquisition = right.GetProperty("source").GetString() == "actualites" ? news : alerts;
+            var provenance = right.GetProperty("provenance");
+            Assert.AreEqual(acquisition.Uid, provenance.GetProperty("acquisitionUid").GetGuid());
+            Assert.AreEqual(acquisition.StructuredReceipt!.PublicationId, provenance.GetProperty("publicationId").GetString());
+        }
+
+        var otherWorkspace = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        Assert.AreNotEqual(context.WorkspaceId, otherWorkspace.WorkspaceId);
+        using var isolated = scopes.Push(otherWorkspace);
+        var hidden = await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+            projections.GetAsync(completed.Name, completed.Namespace, ct));
+        Assert.AreEqual("knowledge_projection_not_found", hidden.Code);
+        var replay = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() =>
+            invoker.InvokeAsync(call with { ScopeRef = ResourceScopeRef.Workspace(otherWorkspace.WorkspaceId) }, deadline, ct));
+        Assert.AreEqual("store_tool_binding_invalid", replay.Code);
+    }
+}

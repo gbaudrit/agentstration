@@ -104,3 +104,19 @@ document ID, revision and classified item run.
 The local Ollama model is an optional live qualification. The deterministic
 Tool-count witness is separate from the classifier to keep its inputs and
 outputs limited to the business classification.
+
+## Publish and query the classified corpus
+
+Run the `nantes-classified-records` Projection to publish the classified corpus.
+It calls the published version of `nantes-classification` with the exact
+acquisitions admitted by the Projection. The destination Store retains each
+original record alongside its classification and provenance. The `query`
+offer on the `nantes-classified-records` Knowledge binding reads the corpus.
+
+The governed document query requires a Store profile pinned to the expected
+model and one receipt for the selected producer and entity set. Bootstrap pins
+the materialization model when it creates the Store profile. Publishing an artifact per input unit would produce
+multiple receipts. The Projection Flow joins the validated arrays into one
+JSON artifact before materialization, within the `artifact.explode` size limit.
+Publication recovery reuses the admitted write deadline and the same Store
+receipt while the write window remains open.

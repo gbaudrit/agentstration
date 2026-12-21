@@ -93,7 +93,11 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 }
                 using var stream = new MemoryStream(bytes.ToArray(), writable: false);
                 var identity = StorageRecordSets.Digest(Encoding.UTF8.GetBytes(item.ArtifactId));
-                var deadline = (clock ?? TimeProvider.System).GetUtcNow().Add((knowledgeOptions ?? new()).PublicationWriteTimeout);
+                var now = (clock ?? TimeProvider.System).GetUtcNow();
+                var deadline = projection.WriteNotAfter ?? now.Add((knowledgeOptions ?? new()).PublicationWriteTimeout);
+                if (deadline <= now)
+                    throw new KnowledgeProjectionException("knowledge_publication_write_expired",
+                        "The admitted publication write window expired before confirmation.");
                 try
                 {
                     var publicationId = $"knowledge-{projection.Uid:N}-{identity}";

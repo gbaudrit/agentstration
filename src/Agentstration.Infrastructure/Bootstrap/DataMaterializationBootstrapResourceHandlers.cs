@@ -150,10 +150,14 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
             var reference = new StorageRevisionReference(storage, configured.Uid, configured.Generation,
                 StorageDigests.Binding(configured.Definition));
             var selected = await ChooseTypeAsync(reference, scope, ns, declared.StoreType!, ct);
-            if (previous is not null && (previous.Definition.Storage != reference
-                || previous.Definition.ProfileVersion is not { } exact
-                || (await profiles.ResolveAsync(exact, new(scope, previous.Address), ct)).Snapshot.StoreType != selected.Type))
-                throw new InvalidOperationException("bootstrap_store_binding_conflict");
+            if (previous is not null)
+            {
+                if (previous.Definition.Storage != reference || previous.Definition.ProfileVersion is not { } exact)
+                    throw new InvalidOperationException("bootstrap_store_binding_conflict");
+                var published = (await profiles.ResolveAsync(exact, new(scope, previous.Address), ct)).Snapshot;
+                if (published.StoreType != selected.Type || declared.PinMaterializationModel && published.ExpectedModel is null)
+                    throw new InvalidOperationException("bootstrap_store_binding_conflict");
+            }
         }
         if (declared.Materialization is null)
         {
@@ -231,6 +235,11 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
             return BootstrapResourceApplyResult.Created;
         }
         var materialization = await ResolveReferenceAsync(materializations, declared.Materialization, scope, ns, ct);
+        if (declared.PinMaterializationModel)
+        {
+            var version = await materializations.ResolveAsync(materialization, scope, ct);
+            create = create with { NewProfile = create.NewProfile! with { ExpectedModel = DataMaterializationService.Binding(version.Target) } };
+        }
         await bindings.BindAsync(new(materialization, NewSpace: create, ModelVersion: declared.ModelVersion!,
             SharedSchema: declared.SharedSchema), ct);
         return previous?.ModelRevisions.Any(version => version.Version == declared.ModelVersion) == true
@@ -283,6 +292,8 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
     private static Declaration Parse(BootstrapResourceDocument resource)
     {
         var definition = ResourceManifestSerializer.FromJson<Declaration>(resource.Definition.GetRawText());
+        if (definition.PinMaterializationModel && (definition.Materialization is null || definition.SharedSchema is not null))
+            throw new InvalidOperationException("bootstrap_store_pin_requires_materialization_model");
         if (definition is { StoreProfile: not null, Storage: null, StoreType: null, Materialization: null })
         {
             SchemaManagementService.ValidatePublicationVersion(definition.StoreProfile.Version);
@@ -310,5 +321,5 @@ internal sealed class StoreBootstrapResourceHandler(StoreService spaces, DataMat
 
     private sealed record Declaration(string DisplayName, BootstrapResourceName? Storage, StoreTypeSelection? StoreType, BootstrapMaterializationName? Materialization = null,
         string? ModelVersion = null, string? Description = null, CreateMaterializationSchema? SharedSchema = null,
-        IReadOnlyList<StoreDocumentCollection>? Collections = null, ProfileSelection? StoreProfile = null);
+        IReadOnlyList<StoreDocumentCollection>? Collections = null, ProfileSelection? StoreProfile = null, bool PinMaterializationModel = false);
 }

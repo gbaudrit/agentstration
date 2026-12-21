@@ -93,6 +93,32 @@ public sealed class ArtifactExplosionSchemaTests
         Assert.AreEqual("function_artifact_invalid", error.Code);
     }
 
+    [TestMethod]
+    public async Task JoinedCollectionsProduceOneOrderedPublishableArtifact()
+    {
+        var execution = new NativeFunctionExecutionContext();
+        using var invocation = execution.Enter("reconcile-measurements", new Dictionary<string, SchemaBindingSnapshot>());
+        var current = new CurrentRequestContext();
+        using var scope = current.Push(Caller);
+        var function = new ArtifactExplodeFunction(null!, null!, current, current, execution);
+        var input = JsonSerializer.Deserialize<JsonElement>("""
+            {"value":{"content":[[{"temperature":17}],[],[{"temperature":12},{"temperature":15}]]},
+             "path":"","mode":"concatenateArrays","maximumOutputs":1}
+            """);
+        var manifest = await function.ExecuteAsync(input, default);
+
+        var child = manifest.GetProperty("artifacts").EnumerateArray().Single();
+        Assert.AreEqual("publishable", child.GetProperty("disposition").GetString());
+        using var content = JsonDocument.Parse(Convert.FromBase64String(child.GetProperty("contentBase64").GetString()!));
+        CollectionAssert.AreEqual(new[] { 17, 12, 15 }, content.RootElement.EnumerateArray()
+            .Select(record => record.GetProperty("temperature").GetInt32()).ToArray());
+        var invalid = JsonSerializer.Deserialize<JsonElement>("""
+            {"value":{"content":[[],{"temperature":17}]},"path":"","mode":"concatenateArrays"}
+            """);
+        var error = await Assert.ThrowsExactlyAsync<TransformationFunctionException>(() => function.ExecuteAsync(invalid, default).AsTask());
+        Assert.AreEqual("function_explode_collection_required", error.Code);
+    }
+
     private static async Task<DataSourceConsumedArtifact> ConsumedAcquisitionAsync()
     {
         var source = PublishedItem("source-envelope", "1.0.0", Guid.Parse("40000000-0000-0000-0000-000000000004"));

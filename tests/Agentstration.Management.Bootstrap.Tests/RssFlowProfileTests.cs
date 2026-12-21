@@ -23,7 +23,8 @@ public sealed partial class DeclarativeBootstrapTests
             "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
             "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "Knowledge",
-            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent", "Agent", "Flow" },
+            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent", "Agent", "Flow", "Schema",
+            "DataMaterialization", "Store", "Flow", "Projection", "StoreProducerBinding", "Knowledge", "KnowledgeBinding" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var storage = Named("Storage", "rss-2-0-postgresql");
@@ -109,6 +110,15 @@ public sealed partial class DeclarativeBootstrapTests
             && step.GetProperty("agent").GetProperty("version").GetInt64() == 1));
         Assert.IsTrue(Array.IndexOf(resources, knowledgeBinding) < Array.IndexOf(resources, classification));
         Assert.IsTrue(Array.IndexOf(resources, classifier) < Array.IndexOf(resources, classification));
+
+        var projection = Named("Projection", "nantes-classified-records");
+        var projectionFlow = Named("Flow", "nantes-classification-projection");
+        var corpus = Named("KnowledgeBinding", "nantes-classified-records");
+        Assert.IsTrue(Array.IndexOf(resources, classification) < Array.IndexOf(resources, projectionFlow));
+        Assert.IsTrue(Array.IndexOf(resources, projectionFlow) < Array.IndexOf(resources, projection));
+        Assert.IsTrue(Array.IndexOf(resources, projection) < Array.IndexOf(resources, corpus));
+        Assert.AreEqual("nantes-classified-records", corpus.Definition.GetProperty("units")[0]
+            .GetProperty("existingStore").GetProperty("name").GetString());
 
         BootstrapResourceDocument Named(string kind, string name) =>
             resources.Single(resource => resource.Kind == kind && resource.Metadata.Name == name);

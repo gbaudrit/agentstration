@@ -17,7 +17,7 @@ public sealed partial class ArtifactExplodeFunction(ArtifactManagementService ar
     ICurrentRequestContext current, IRequestContextScopeFactory scopes, INativeFunctionExecutionContext execution) : INativeTransformationFunction
 {
     public NativeFunctionDescriptor Descriptor { get; } = FunctionSchemas.Descriptor("artifact.explode", """
-        {"value":{"anyOf":[{"type":"object","properties":{"$agentstration":{"type":"string","enum":["json.records/v1"]},"value":{"type":"array","minItems":1,"maxItems":100},"recordContract":{"type":"object"},"selectionPath":{"type":"string"}},"required":["$agentstration","value","recordContract","selectionPath"]},{"type":"object","properties":{"artifacts":{"type":"array","maxItems":128}},"required":["artifacts"]},{"type":"object","properties":{"content":{}},"required":["content"],"additionalProperties":false}]},"path":{"type":"string","maxLength":1024},"mode":{"type":"string","enum":["arrayItems","objectValues"],"default":"arrayItems"},"itemSchema":{"type":"object","x-agentstration-schema-binding":true,"properties":{"inline":{"type":["object","null"],"properties":{"format":{"type":"string"},"dialect":{"type":["string","null"]},"content":{}},"required":["format","content"],"additionalProperties":false},"reference":{"type":["object","null"],"properties":{"name":{"type":"string","minLength":1},"version":{"type":"string","minLength":1},"scopeRef":{"type":["string","null"]},"namespace":{"type":["string","null"]},"schemaPath":{"type":["string","null"],"maxLength":1024}},"required":["name","version"],"additionalProperties":false}},"additionalProperties":false},"maximumOutputs":{"type":"integer","minimum":1,"maximum":100,"default":100}}
+        {"value":{"anyOf":[{"type":"object","properties":{"$agentstration":{"type":"string","enum":["json.records/v1"]},"value":{"type":"array","minItems":1,"maxItems":100},"recordContract":{"type":"object"},"selectionPath":{"type":"string"}},"required":["$agentstration","value","recordContract","selectionPath"]},{"type":"object","properties":{"artifacts":{"type":"array","maxItems":128}},"required":["artifacts"]},{"type":"object","properties":{"content":{}},"required":["content"],"additionalProperties":false}]},"path":{"type":"string","maxLength":1024},"mode":{"type":"string","enum":["arrayItems","objectValues","concatenateArrays"],"default":"arrayItems"},"itemSchema":{"type":"object","x-agentstration-schema-binding":true,"properties":{"inline":{"type":["object","null"],"properties":{"format":{"type":"string"},"dialect":{"type":["string","null"]},"content":{}},"required":["format","content"],"additionalProperties":false},"reference":{"type":["object","null"],"properties":{"name":{"type":"string","minLength":1},"version":{"type":"string","minLength":1},"scopeRef":{"type":["string","null"]},"namespace":{"type":["string","null"]},"schemaPath":{"type":["string","null"],"maxLength":1024}},"required":["name","version"],"additionalProperties":false}},"additionalProperties":false},"maximumOutputs":{"type":"integer","minimum":1,"maximum":100,"default":100}}
         """, ["value", "path"], """{"type":"object","properties":{"artifacts":{"type":"array","items":{"type":"object","properties":{"artifactId":{"type":"string"}},"required":["artifactId"]}}},"required":["artifacts"],"additionalProperties":false}""");
 
     public async ValueTask<JsonElement> ExecuteAsync(JsonElement input, CancellationToken cancellationToken)
@@ -55,11 +55,17 @@ public sealed partial class ArtifactExplodeFunction(ArtifactManagementService ar
                 throw Error("function_artifact_integrity");
             using var json = JsonDocument.Parse(bytes);
             var selected = FunctionJsonPointer.Select(json.RootElement, path);
-            if (mode == "arrayItems" && selected.ValueKind != JsonValueKind.Array
-                || mode == "objectValues" && selected.ValueKind != JsonValueKind.Object) throw Error("function_explode_collection_required");
-            var values = mode == "arrayItems"
-                ? selected.EnumerateArray().Select((value, index) => (Key: index.ToString(System.Globalization.CultureInfo.InvariantCulture), Value: value)).ToArray()
-                : selected.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal).Select(property => (Key: property.Name, Value: property.Value)).ToArray();
+            var values = (mode, selected.ValueKind) switch
+            {
+                ("arrayItems", JsonValueKind.Array) => selected.EnumerateArray().Select((value, index) =>
+                    (Key: index.ToString(System.Globalization.CultureInfo.InvariantCulture), Value: value)).ToArray(),
+                ("objectValues", JsonValueKind.Object) => selected.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal)
+                    .Select(property => (Key: property.Name, Value: property.Value)).ToArray(),
+                ("concatenateArrays", JsonValueKind.Array) when sources.Length == 1
+                    && selected.EnumerateArray().All(value => value.ValueKind == JsonValueKind.Array) =>
+                    [(Key: "0", Value: JsonSerializer.SerializeToElement(selected.EnumerateArray().SelectMany(value => value.EnumerateArray())))],
+                _ => throw Error("function_explode_collection_required")
+            };
             if (values.Select(value => value.Key).Distinct(StringComparer.Ordinal).Count() != values.Length) throw Error("function_explode_duplicate_key");
             foreach (var (key, value) in values)
             {

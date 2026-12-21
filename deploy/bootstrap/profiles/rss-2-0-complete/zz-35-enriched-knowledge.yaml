@@ -1,0 +1,28 @@
+apiVersion: agentstration.io/v1
+kind: Knowledge
+metadata: { name: nantes-classified-records }
+definition:
+  publish: 1.0.0
+  content:
+    displayName: Nantes — Corpus classé
+    units:
+      - key: corpus
+        description: Actualités et alertes classées avec leurs données originales et leur provenance.
+        required: true
+        requirements:
+          operations: [{ operation: query, profile: asc.documents/1, profileVersion: 1.0.0 }]
+---
+apiVersion: agentstration.io/v1
+kind: KnowledgeBinding
+metadata: { name: nantes-classified-records }
+definition:
+  knowledge: { name: nantes-classified-records }
+  version: 1.0.0
+  policy: { visibility: shared, lifetime: durable, isolation: none }
+  units:
+    - unit: corpus
+      operations: [{ operation: query, profile: asc.documents/1, profileVersion: 1.0.0 }]
+      existingStore: { name: nantes-classified-records }
+      storePolicy: { visibility: shared, lifetime: durable, isolation: none }
+  toolOffers:
+    - { unit: corpus, operation: { operation: query, profile: asc.documents/1, profileVersion: 1.0.0 }, name: query }

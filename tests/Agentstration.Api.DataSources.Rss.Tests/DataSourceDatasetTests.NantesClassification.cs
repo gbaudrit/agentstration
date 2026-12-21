@@ -9,6 +9,8 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement.Contracts;
@@ -28,7 +30,16 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task NantesBootstrapClassifiesNativeNewsAndAlertsIndependently(bool postgres)
+    public Task NantesBootstrapClassifiesNativeNewsAndAlertsIndependently(bool postgres) =>
+        RunNantesProfileAsync(postgres, publishCorpus: false);
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public Task NantesProjectionPublishesAndResumesItsGovernedCorpus(bool postgres) =>
+        RunNantesProfileAsync(postgres, publishCorpus: true);
+
+    private static async Task RunNantesProfileAsync(bool postgres, bool publishCorpus)
     {
         if (postgres) StructuredStorageFixture.RequirePostgreSql();
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
@@ -41,13 +52,19 @@ public sealed partial class DataSourceDatasetTests
                 ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost",
                 ["Agentstration:Bootstrap:Path"] = RssTransformationTestData.ProfilesPath
             }));
-            builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model)));
+            builder.ConfigureTestServices(services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model));
+                if (!publishCorpus) return;
+                services.AddSingleton(provider => new SealedOutputInterruption(ActivatorUtilities.CreateInstance<KnowledgeOutputPublisher>(provider)));
+                services.Replace(ServiceDescriptor.Singleton<IKnowledgeOutputPublisher>(provider => provider.GetRequiredService<SealedOutputInterruption>()));
+            });
         });
         var services = factory.Services;
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var profile = RssTransformationTestData.Read("rss-2-0-complete")
-            .Where(resource => !resource.Metadata.Name.StartsWith("nantes-classified-records", StringComparison.Ordinal)
-                && resource.Metadata.Name != "nantes-classification-projection").ToArray();
+            .Where(resource => publishCorpus || (!resource.Metadata.Name.StartsWith("nantes-classified-records", StringComparison.Ordinal)
+                && resource.Metadata.Name != "nantes-classification-projection")).ToArray();
         const int newsCount = 6;
         const int alertCount = 7;
         var alerts = JsonSerializer.SerializeToElement(new
@@ -81,7 +98,8 @@ public sealed partial class DataSourceDatasetTests
         var handlers = catalogScope.ServiceProvider.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
         var declarations = profile.Where(resource => resource.Kind
             is "Schema" or "DataMaterialization" or "Store" or "DataSource" or "DataSourceQueryExposure" or "Knowledge" or "KnowledgeBinding" or "Flow"
-            || resource.Metadata.Name == "nantes-item-classifier").Select(SubstituteFixture).ToArray();
+            || resource.Metadata.Name == "nantes-item-classifier"
+            || publishCorpus && resource.Kind is "Projection" or "StoreProducerBinding").Select(SubstituteFixture).ToArray();
         var plan = new BootstrapPlanningContext();
         var operation = new BootstrapResourceOperationContext("nantes-classification", RssTransformationTestData.ProfilesPath, BootstrapProfileScope.Instance)
         { ActorPrincipalId = rss.Context.PrincipalId };
@@ -101,6 +119,12 @@ public sealed partial class DataSourceDatasetTests
 
         var newsAcquisition = await AcquireAsync(client, "rss-2-0-actualites");
         var alertAcquisition = await AcquireAsync(client, "nantes-metropole-alertes");
+        if (publishCorpus)
+        {
+            await VerifyNantesCorpusPublicationAsync(services, client, rss.Context, model, newsAcquisition, alertAcquisition, newsCount + alertCount, ct);
+            return;
+        }
+
         using var started = await client.PostAsJsonAsync($"/api/flows/{flow}/runs",
             new CreateFlowRunRequest(Empty) { ExecutionScopeRef = Owner }, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));

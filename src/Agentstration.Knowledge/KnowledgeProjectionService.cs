@@ -120,7 +120,7 @@ public sealed partial class KnowledgeProjectionService(
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
     IKnowledgeOutputPublisher outputPublisher, IKnowledgeHistoryMaintenance? history = null, IStructuredIngestion? ingestion = null,
-    ProjectionManagementService? projectionDefinitions = null, StoreService? stores = null)
+    ProjectionManagementService? projectionDefinitions = null, StoreService? stores = null, KnowledgeAccessOptions? publicationOptions = null)
 {
     public const string OrchestrationFlowName = "knowledge-snapshot-orchestration-builtin";
     public const string OrchestrationVersion = "1.0.0";
@@ -444,6 +444,14 @@ public sealed partial class KnowledgeProjectionService(
                         CompletedAt = timeProvider.GetUtcNow(),
                         Manifest = manifest,
                         Status = new() { ProvisioningState = ProvisioningState.Succeeded }
+                    }, stored.ETag, false, cancellationToken));
+                }
+                if (stored.Value is { StructuredOutput: not null, WriteNotAfter: null } writing)
+                {
+                    stored = await InWorkspaceAsync(() => store.PutExactAsync(scopeRef, writing with
+                    {
+                        Generation = checked(writing.Generation + 1),
+                        WriteNotAfter = timeProvider.GetUtcNow().Add((publicationOptions ?? new()).PublicationWriteTimeout)
                     }, stored.ETag, false, cancellationToken));
                 }
                 var snapshot = await PublishWithProgressAsync(source.Value, stored.Value with { Inputs = prepared },
