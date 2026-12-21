@@ -46,21 +46,18 @@ internal sealed class DataSourcePublicationTool(string phase, DataSourceDatasetA
                 await acquisitions.ExecutePublicationStepAsync(id, invocation.RunId, phase, token);
                 return JsonSerializer.SerializeToElement(new { acquisitionId = id, phase });
             }
-            catch (StorageException error) when (attempt < options.MaximumPublicationAttempts && error.StatusCode is 503 or 504)
+            catch (StorageException error)
             {
-                lastProviderCode = error.Code;
-                lastProviderMessage = error.IsPublicDiagnostic ? error.Message : null;
+                var failure = PublicationStorageFailure.Classify(error, attempt, options.MaximumPublicationAttempts);
+                if (!failure.CanRetry) throw new ToolDefinitionInvocationException(failure.Code, failure.TerminalMessage);
+                lastProviderCode = failure.Code;
+                lastProviderMessage = failure.PublicProviderMessage;
                 await SetProgressAsync(scope, invocation.RunId, invocation.FlowStepId, "WaitingForProvider", attempt, lastProviderCode, lastProviderMessage, token);
             }
             catch (Agentstration.ResourceManagement.ResourceConcurrencyException) when (attempt < options.MaximumPublicationAttempts)
             {
                 // Re-read the committed receipt. A competing recovery can never change publication identity.
                 await SetProgressAsync(scope, invocation.RunId, invocation.FlowStepId, "WaitingForPublication", attempt, lastProviderCode, lastProviderMessage, token);
-            }
-            catch (StorageException error)
-            {
-                var message = error.IsPublicDiagnostic ? error.Message : DataSpaceProviderDiagnostics.Message(error.Code) ?? "Storage publication failed.";
-                throw new ToolDefinitionInvocationException(error.Code, message);
             }
             catch (DataSourceAcquisitionException error)
             {

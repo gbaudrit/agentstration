@@ -42,6 +42,27 @@ public sealed class AgentRunCollectionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LongOutcomesUseThePreviewInBothViewsWithAccessToTheRun(bool failed)
+    {
+        var outcome = "Outcome preview\n" + new string('x', 4000);
+        var operationalWorkspace = new WorkspaceId(Guid.NewGuid());
+        var scope = RuntimeRunScope.Workspace(Guid.NewGuid(), operationalWorkspace, Guid.NewGuid()) with { LogicalScopeRef = ResourceScopeRef.Instance };
+        var href = $"/runs/long?scopeRef={Uri.EscapeDataString(scope.ScopeRef.Value)}";
+        using var handler = new Handler((_, _) => Task.FromResult(Response("long", false, outcome, failed, scope)));
+        using var context = Context(handler);
+        var cut = context.Render<AgentRuns>();
+        Assert.AreEqual(outcome, cut.Find("td .agent-run-outcome").TextContent);
+        Assert.AreEqual(href, cut.Find(".resource-name-link").GetAttribute("href"));
+
+        await cut.FindAll(".collection-view-switch button")[1].ClickAsync(new());
+        Assert.AreEqual(outcome, cut.Find(".collection-card dd .agent-run-outcome").TextContent);
+        Assert.AreEqual(href, cut.Find(".resource-name-link").GetAttribute("href"));
+        Assert.HasCount(1, handler.Requests);
+    }
+
+    [TestMethod]
     public async Task FailedPageKeepsPreviousSuccessfulFactsAndRetriesTheActualRequest()
     {
         using var handler = new Handler((call, _) => call == 2 ? throw new HttpRequestException("Offline") : Task.FromResult(Response(call == 1 ? "first" : "second", true)));
@@ -114,15 +135,23 @@ public sealed class AgentRunCollectionTests
         Assert.IsEmpty(list.FindAll(".collection-actions"));
     }
 
-    private static HttpResponseMessage Response(string name, bool more) => new(HttpStatusCode.OK)
+    private static HttpResponseMessage Response(string name, bool more, string outcome = "Deterministic output", bool failed = false, RuntimeRunScope? scope = null) => new(HttpStatusCode.OK)
     {
         Content = JsonContent.Create(new RuntimeRunPageResponse([new()
         {
             Id = name,
             Name = name,
-            Scope = RuntimeRunScope.Instance(Guid.Empty),
+            Scope = scope ?? RuntimeRunScope.Instance(Guid.Empty),
             Properties = new() { Agent = new("agent", 2), Input = new() { Messages = [] }, Execution = new() },
-            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = DateTimeOffset.UnixEpoch, StartedAt = DateTimeOffset.UnixEpoch, CompletedAt = DateTimeOffset.UnixEpoch.AddSeconds(3), Response = "Deterministic output" }
+            Status = new()
+            {
+                State = failed ? RuntimeRunState.Failed : RuntimeRunState.Succeeded,
+                CreatedAt = DateTimeOffset.UnixEpoch,
+                StartedAt = DateTimeOffset.UnixEpoch,
+                CompletedAt = DateTimeOffset.UnixEpoch.AddSeconds(3),
+                Response = failed ? null : outcome,
+                Error = failed ? outcome : null
+            }
         }], more ? "https://untrusted.invalid/never-follow" : null))
     };
     private static BunitContext Context(Handler handler, ResourceListContextProvider? provider = null)

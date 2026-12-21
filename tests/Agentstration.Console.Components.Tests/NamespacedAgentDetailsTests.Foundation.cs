@@ -222,7 +222,7 @@ public sealed partial class NamespacedAgentDetailsTests
         Assert.AreEqual(FakeManagementClient.PackNamespace, summary.Resource.Namespace);
         Assert.IsNotNull(summary.Identity);
         Assert.IsFalse(summary.ShowModelResolution);
-        Assert.IsEmpty(cut.FindAll("[data-testid=agent-summary-run], [data-testid=agent-summary-reconcile]"));
+        Assert.IsEmpty(cut.FindAll("[data-testid=agent-quick-actions], [data-testid=agent-header-run], [data-testid=agent-header-reconcile]"));
     }
 
     private static BunitContext ManagedContext(out FakeManagementClient client, ResourceListContextProvider? provider = null)

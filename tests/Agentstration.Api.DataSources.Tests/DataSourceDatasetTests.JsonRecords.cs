@@ -21,20 +21,18 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow("data-source", false)]
-    [DataRow("binding", false)]
-    [DataRow("postAggregate", false)]
-    public Task JsonExplodeKeepsOneArtifactWithIndependentRecords(string point, bool documentStorage) =>
-        VerifyJsonRecordProjectionAsync(point, documentStorage, false);
+    public Task JsonExplodeKeepsOneArtifactWithIndependentRecords() =>
+        VerifyJsonRecordProjectionsAsync(["data-source", "binding", "postAggregate"], postgres: false);
 
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public Task PostgreSqlJsonExplodePublishesIndependentRecords(bool knowledgeBinding) =>
-        VerifyJsonRecordProjectionAsync(knowledgeBinding ? "binding" : "data-source", true, true);
+        VerifyJsonRecordProjectionsAsync([knowledgeBinding ? "binding" : "data-source"], postgres: true);
 
-    private async Task VerifyJsonRecordProjectionAsync(string point, bool documentStorage, bool postgres)
+    private async Task VerifyJsonRecordProjectionsAsync(IReadOnlyList<string> points, bool postgres)
     {
+        if (postgres) StructuredStorageFixture.RequirePostgreSql();
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
             new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
         await using var worker = await AwpTestWorker.StartAsync(factory);
@@ -43,7 +41,15 @@ public sealed partial class DataSourceDatasetTests
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
-        await using var structured = documentStorage ? await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres, legacyCollections: false) : null;
+        await using var structured = postgres ? await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false) : null;
+        foreach (var point in points)
+            await VerifyJsonRecordProjectionAsync(point, factory.Services, fixture, client, structured);
+    }
+
+    private static async Task VerifyJsonRecordProjectionAsync(string point, IServiceProvider services, Fixture fixture, HttpClient client,
+        StructuredStorageFixture? structured)
+    {
+        var suffix = point.ToLowerInvariant();
         var storage = structured?.Reference ?? fixture.Storage;
         var explode = new FlowCompositionCall
         {
@@ -55,7 +61,7 @@ public sealed partial class DataSourceDatasetTests
                 { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = StructuredStorageFixture.Schema } }
             }, JsonSerializerOptions.Web)
         };
-        var desired = Source("record-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "alerts" }));
+        var desired = Source("record-input-" + suffix, fixture, JsonSerializer.SerializeToElement(new { dataset = "alerts" }));
         desired = desired with
         {
             Definition = desired.Definition with
@@ -66,21 +72,21 @@ public sealed partial class DataSourceDatasetTests
                 }
             }
         };
-        var source = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired, default);
+        var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired, default);
         var acquired = await AcquireAsync(client, source.Value.Name);
         Assert.HasCount(1, acquired.Manifest!.Artifacts);
         Assert.HasCount(point == "data-source" ? 2 : 1, acquired.Publication!.Records!.Members);
         Assert.AreEqual("object", acquired.Dataset!.OperationOutputSchema!.Value.GetProperty("type").GetString());
-        var design = structured is null ? null : await structured.AdoptAsync(factory.Services, Owner, "record-space",
+        var design = structured is null ? null : await structured.AdoptAsync(services, Owner, "record-space",
             StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
                 {"type":"array","items":{"type":"object","properties":{"status":{"type":"string"},"value":{"type":"number"}}}}
                 """)), ["status", "value"]);
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = KnowledgeResourceKinds.KnowledgeSource,
             ScopeRef = Owner,
-            Metadata = new() { Name = "record-knowledge" },
+            Metadata = new() { Name = "record-knowledge-" + suffix },
             Definition = new()
             {
                 DisplayName = "Record knowledge",
@@ -92,14 +98,14 @@ public sealed partial class DataSourceDatasetTests
             }
         }, default);
         var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
-        await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
-        var snapshot = (await factory.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
+        await services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
+        var snapshot = (await services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
         Assert.HasCount(1, snapshot.Artifacts);
         var artifact = snapshot.Artifacts.Single();
         if (structured is not null)
         {
             Assert.HasCount(2, artifact.Content!.DataSpace!.Members);
-            var result = await factory.Services.GetRequiredService<KnowledgeAccessService>().QueryDocumentsAsync(id, new()
+            var result = await services.GetRequiredService<KnowledgeAccessService>().QueryDocumentsAsync(id, new()
             {
                 SnapshotId = snapshot.Name,
                 Query = StructuredStorageFixture.Json("""{"$filter":"value eq 2","$select":"value"}""")
@@ -123,7 +129,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(2, json.RootElement.GetProperty("value").GetInt32());
         using var forged = await client.GetAsync($"/api/artifacts/flow-run-artifacts/{artifactId}/records/foreign/content");
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, forged.StatusCode);
-        var directory = Path.Combine(factory.Services.GetRequiredService<LocalStoragePaths>().DirectoryFor(storage),
+        var directory = Path.Combine(services.GetRequiredService<LocalStoragePaths>().DirectoryFor(storage),
             "publications", fixture.Context.WorkspaceId.ToString("N"));
         var files = artifact.Content.Records.Members.Select(record => Path.Combine(directory, record.Id + ".json")).ToArray();
         foreach (var file in files)
@@ -134,26 +140,26 @@ public sealed partial class DataSourceDatasetTests
             Assert.IsTrue(physical.RootElement.TryGetProperty("value", out _));
         }
         Assert.IsFalse(File.Exists(Path.Combine(directory, artifact.Content.Key.Split('/')[^1] + ".json")), "No aggregate physical file is created.");
-        await Assert.ThrowsAsync<KnowledgeAccessException>(() => factory.Services.GetRequiredService<KnowledgeAccessService>()
+        await Assert.ThrowsAsync<KnowledgeAccessException>(() => services.GetRequiredService<KnowledgeAccessService>()
             .DescribeDocumentsAsync(id, snapshot.Name, default));
-        var whole = await factory.Services.GetRequiredService<IStoragePublicationGateway>().ReadAsync(artifact.Content, 0, 65536, default);
+        var whole = await services.GetRequiredService<IStoragePublicationGateway>().ReadAsync(artifact.Content, 0, 65536, default);
         using var collection = JsonDocument.Parse(whole);
         Assert.AreEqual(2, collection.RootElement.GetArrayLength());
-        using var operational = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context);
-        var stored = await factory.Services.GetRequiredService<ArtifactManagementService>().GetFlowRunArtifactAsync(artifactId, default);
+        using var operational = services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context);
+        var stored = await services.GetRequiredService<ArtifactManagementService>().GetFlowRunArtifactAsync(artifactId, default);
         Assert.AreEqual(2, stored!.Value.Receipt.Materialization!.Publication!.Records!.Members.Count);
-        if (point == "data-source" && !documentStorage)
+        if (point == "data-source")
         {
-            var records = factory.Services.GetRequiredService<ArtifactRecordService>();
-            using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context with
+            var records = services.GetRequiredService<ArtifactRecordService>();
+            using (services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context with
             { Restriction = new(Guid.NewGuid(), fixture.Context.WorkspaceId, new HashSet<string> { AuthorizationPermissions.ArtifactsInspect }) }))
             {
                 Assert.HasCount(2, (await records.GetAsync(artifactId, default)).Members);
                 await Assert.ThrowsAsync<AuthorizationDeniedException>(() => records.ReadAsync(artifactId, member.Id, 0, 65536, default));
             }
-            var otherContext = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+            var otherContext = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
             Assert.AreNotEqual(fixture.Context.WorkspaceId, otherContext.WorkspaceId);
-            using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(otherContext))
+            using (services.GetRequiredService<IRequestContextScopeFactory>().Push(otherContext))
             {
                 await Assert.ThrowsAsync<ArtifactValidationException>(() => records.GetAsync(artifactId, default));
             }

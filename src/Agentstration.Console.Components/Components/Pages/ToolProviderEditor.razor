@@ -83,10 +83,10 @@ else
         <Identity Context="tool">
 <CollectionIdentity DisplayName="@tool.Definition.DisplayName" Namespace="@tool.Namespace.Value" Name="@tool.Name" Href="@(ToolUrl(tool) + "#overview")" IconName="wrench"><IconBadges><ResourceScopeBadge ScopeRef="tool.ScopeRef" ShowName IconOnly /><StatusBadge Text="@AvailabilityLabel(tool.Definition.Discovery?.Available == true)" Status="@(tool.Definition.Discovery?.Available == true ? UiStatus.Success : UiStatus.Warning)" IconOnly /><ManagedResourceBadge IsManaged="@tool.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity></Identity>
         <Information Context="tool">
-            <CollectionValue Label="@T("Enabled")">@BooleanLabel(tool.Definition.Enabled)</CollectionValue>
+            <CollectionValue Label="@T("Enabled")"><ResourceActivationToggle Enabled="tool.Definition.Enabled" EnabledChanged="value => EnableAsync(tool, value)" Disabled="@(!CanChangeToolActivation(tool) || busy || refreshing)" ShowStateLabel /></CollectionValue>
         </Information>
         <Actions Context="tool">
-<CollectionActions ResourceName="@($"{tool.Definition.DisplayName} ({tool.Namespace}/{tool.Name}, {tool.ScopeRef})")"><ResourceActivationToggle Enabled="tool.Definition.Enabled" EnabledChanged="value => EnableAsync(tool, value)" Disabled="@(!CanMutate || busy || refreshing || tool.Governance.IsManaged || !ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" /><a href="@(ToolUrl(tool) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a><button type="button" data-testid="provider-tool-preview" disabled="@(tool.ScopeRef is null)" @onclick="() => OpenToolPreview(tool)"><UiIcon Name="eye" />@Shared["Preview"]</button></CollectionActions></Actions>
+<CollectionActions ResourceName="@($"{tool.Definition.DisplayName} ({tool.Namespace}/{tool.Name}, {tool.ScopeRef})")"><a href="@(ToolUrl(tool) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a><button type="button" data-testid="provider-tool-preview" disabled="@(tool.ScopeRef is null)" @onclick="() => OpenToolPreview(tool)"><UiIcon Name="eye" />@Shared["Preview"]</button></CollectionActions></Actions>
     </CollectionView> }
     </section> }</div>;
     private RenderFragment Ownership => @<div>        @if (provider?.Definition.Aep?.Extension is { } extension)
@@ -140,6 +140,9 @@ else
     private string StatusLabel(string? status) { if (status is null) return "—"; var value = Localizer[$"Status.{status}"]; return value.ResourceNotFound ? status : value.Value; }
     private bool IsNew => string.IsNullOrWhiteSpace(Name);
     private bool CanMutate => IsNew || provider is not null && !provider.Governance.IsManaged && ResourceOwnershipContext.CanManage(provider.ScopeRef, Services);
+    private bool CanChangeToolActivation(ToolResource tool) => tool.ScopeRef is { } owner && tool.SupportsActivation
+        && ResourceOwnershipContext.CanManage(owner, Services)
+        && (Services.GetService<ConsoleContextState>()?.HasPermission(AuthorizationPermissions.ResourcesWrite) ?? true);
     private string Fingerprint => JsonSerializer.Serialize(model);
     private bool IsDirty => !loading && !baselinePending && baseline.Length > 0 && CanMutate && (Fingerprint != baseline || invalidInput);
     private string BackUrl => ResourceOwnershipContext.PreserveNavigation("/tools/providers", Services);
@@ -288,9 +291,17 @@ else
     }
     private async Task EnableAsync(ToolResource tool, bool value)
     {
-        if (!CanMutate || busy || refreshing || tool.Governance.IsManaged || !ResourceOwnershipContext.CanManage(tool.ScopeRef, Services) || provider is null) return;
-        var version = loadVersion; var current = provider; busy = true;
-        try { await Client.SetEnabledAsync(tool.Namespace, tool.Name, value, null, cancellation.Token); var rows = await LoadToolsAsync(current); if (version == loadVersion) tools = rows; }
+        if (!CanChangeToolActivation(tool) || busy || refreshing || tool.ScopeRef is not { } owner) return;
+        var version = loadVersion; busy = true; failed = false; message = null;
+        try
+        {
+            var saved = await Client.SetEnabledAsync(owner, tool.Namespace, tool.Name, value, tool.ETag, cancellation.Token);
+            if (version != loadVersion) return;
+            if (saved.Value.Uid != tool.Uid || saved.Value.ScopeRef != owner || saved.Value.Address != tool.Address)
+                throw new InvalidOperationException(T("ResourceIdentityMismatch"));
+            tools = tools.Select(row => row == tool ? saved.Value : row).ToArray();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (version == loadVersion) { failed = true; message = exception.Message; } } finally { if (version == loadVersion) busy = false; }
     }
     private static UiStatus ProviderStatus(string? status) => status switch { "connected" => UiStatus.Success, "error" => UiStatus.Danger, _ => UiStatus.Neutral };

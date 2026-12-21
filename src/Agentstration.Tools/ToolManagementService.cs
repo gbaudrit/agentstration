@@ -17,7 +17,8 @@ public sealed class ToolManagementService(
     IResourceReferenceResolver references,
     IResourceScopeOperations scopeOperations,
     IEnumerable<IToolProviderDiscovery> discoveries,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IResourceGovernanceContext governance)
 {
     public static string ToolProviderId(string name) => name;
     public static string ToolId(string name) => name;
@@ -73,22 +74,31 @@ public sealed class ToolManagementService(
     {
         var storedProvider = await GetProviderAsync(providerName, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolProvider, providerName));
-        return await RefreshDiscoveryAsync(storedProvider, cancellationToken);
+        return await RefreshDiscoveryAsync(storedProvider, null, cancellationToken);
     }
+
+    public Task<ToolDiscoveryDiff> RefreshDiscoveryExactAsync(
+        ResourceScopeRef scopeRef,
+        string providerName,
+        ResourceNamespace @namespace,
+        CancellationToken cancellationToken) =>
+        RefreshDiscoveryExactAsync(scopeRef, providerName, @namespace, null, cancellationToken);
 
     public async Task<ToolDiscoveryDiff> RefreshDiscoveryExactAsync(
         ResourceScopeRef scopeRef,
         string providerName,
         ResourceNamespace @namespace,
+        IReadOnlySet<string>? requiredTools,
         CancellationToken cancellationToken)
     {
         var storedProvider = await GetProviderExactAsync(scopeRef, providerName, @namespace, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolProvider, providerName, @namespace));
-        return await RefreshDiscoveryAsync(storedProvider, cancellationToken);
+        return await RefreshDiscoveryAsync(storedProvider, requiredTools, cancellationToken);
     }
 
     private async Task<ToolDiscoveryDiff> RefreshDiscoveryAsync(
         StoredResource<ToolProviderResource> storedProvider,
+        IReadOnlySet<string>? requiredTools,
         CancellationToken cancellationToken)
     {
         var provider = storedProvider.Value;
@@ -117,6 +127,11 @@ public sealed class ToolManagementService(
                     && value.Value.Definition.Provider?.Name == provider.Name
                     && value.Value.Definition.Provider.ScopeRef == providerScope)
                 .ToDictionary(value => value.Value.Definition.ExternalId!, StringComparer.Ordinal);
+            if (requiredTools is not null)
+                foreach (var required in requiredTools)
+                    if (!existing.ContainsKey(required) && !result.Tools.Any(tool => tool.ExternalId == required))
+                        throw new ToolResourceValidationException(
+                            $"Required bundle Tool contribution '{required}' was not materialized by registration '{provider.Name}'.");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var newCount = 0;
             var changed = 0;
@@ -156,7 +171,7 @@ public sealed class ToolManagementService(
                             Description = descriptor.Description,
                             Provider = new ResourceReference(provider.Name, providerScope, provider.Namespace),
                             ExternalId = descriptor.ExternalId,
-                            Enabled = false,
+                            Enabled = requiredTools?.Contains(descriptor.ExternalId) == true,
                             Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = now, LastSeenAt = now },
                             Schema = new ToolSchema { Input = descriptor.InputSchema, Output = descriptor.OutputSchema },
                             Metadata = descriptor.Metadata
@@ -210,13 +225,28 @@ public sealed class ToolManagementService(
     public async Task<StoredResource<ToolResource>> SetToolEnabledAsync(string name, bool enabled, string? ifMatch, CancellationToken cancellationToken)
         => await SetToolEnabledAsync(name, default, enabled, ifMatch, cancellationToken);
 
-    public async Task<StoredResource<ToolResource>> SetToolEnabledAsync(string name, ResourceNamespace @namespace, bool enabled, string? ifMatch, CancellationToken cancellationToken)
+    public async Task<StoredResource<ToolResource>> SetToolEnabledAsync(string name, ResourceNamespace @namespace, bool enabled, string? ifMatch, CancellationToken cancellationToken, ResourceScopeRef? owner = null)
     {
-        var stored = await GetToolAsync(name, @namespace, cancellationToken) ?? throw new ResourceNotFoundException(new(ToolResourceKinds.Tool, name, @namespace));
-        var scopeRef = stored.Value.ScopeRef
+        var stored = await (owner is { } exact
+            ? GetToolExactAsync(exact, name, @namespace, cancellationToken)
+            : GetToolAsync(name, @namespace, cancellationToken))
+            ?? throw new ResourceNotFoundException(new(ToolResourceKinds.Tool, name, @namespace));
+        var tool = stored.Value;
+        var scopeRef = tool.ScopeRef
             ?? throw new ToolResourceValidationException("The Tool has no ownership scope.");
         return await scopeOperations.WriteAsync(stored.Value, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
-            await store.PutExactAsync(scopeRef, stored.Value with { Generation = checked(stored.Value.Generation + 1), Definition = stored.Value.Definition with { Enabled = enabled } }, ifMatch ?? stored.ETag, false, token), cancellationToken);
+        {
+            if (ifMatch is not null && !string.Equals(ifMatch, stored.ETag, StringComparison.Ordinal))
+                throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
+
+            // The management authority is borrowed only for this exact, authorized activation write.
+            using var activation = tool.Governance.IsManaged && tool.SupportsActivation ? governance.Push(tool.Governance) : null;
+            return await store.PutExactAsync(scopeRef, tool with
+            {
+                Generation = checked(tool.Generation + 1),
+                Definition = tool.Definition with { Enabled = enabled }
+            }, stored.ETag, false, token);
+        }, cancellationToken);
     }
 
     public async Task<StoredResource<ToolResource>> PutToolAsync(ToolResource resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)

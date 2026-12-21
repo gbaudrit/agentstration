@@ -15,6 +15,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Tools;
@@ -396,7 +397,7 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             Graph: RelayConsumerGraph(firstTool.Name)), default);
         await flows.PublishVersionAsync(workspaceId, flow.Value.Id, "3.0.0", true, default);
         var toolSets = factory.Services.GetRequiredService<ToolSetService>();
-        await toolSets.CreateAsync(new ToolSetResource
+        var toolSet = await toolSets.CreateAsync(new ToolSetResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.ToolSet,
@@ -410,6 +411,25 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
                 Members = [new() { Tool = new(firstTool.Name, scope), Capability = "read", Route = "default" }]
             }
         }, default);
+        SelectConsoleContext(client, scope);
+        var toolSetAgent = await agents.PutAgentAsync(new AgentResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = AgentResourceKinds.Agent,
+            Metadata = new() { Name = "toolset-relay-consumer" },
+            ScopeRef = scope,
+            Definition = agent.Value.Definition with
+            {
+                Tools = [],
+                ToolSets = [new() { ToolSet = new(toolSet.Value.Name, scope), Version = "4.0.0", Members = [firstTool.Name] }]
+            }
+        }, null, true, default);
+        var runUnderA = await AdmitRunAsync(client, toolSetAgent.Value, scope);
+        var materialA = await ResolveRunMaterialAsync(factory.Services, runUnderA);
+        Assert.AreEqual(firstTool.Uid, materialA.Agent.Tools.Single().Uid);
+        Assert.AreEqual(new RuntimeToolExecutionPolicy(false, policy.AttemptTimeout, policy.TotalTimeout),
+            materialA.Agent.Tools.Single().Execution);
+
         var definitionService = factory.Services.GetRequiredService<ToolDefinitionService>();
         var draft = (await definitionService.GetAsync("relay-test", default, default))!;
         var revisedPolicy = policy with { Mode = ToolExecutionMode.Deferred, TotalTimeout = TimeSpan.FromMinutes(30) };
@@ -438,6 +458,32 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         var secondTool = (await store.GetExactAsync<ToolResource>(new ResourceKey(ToolResourceKinds.Tool,
             "agentstration.relay-test.v1.1.0").AtScope(scope), default))!.Value;
         Assert.AreEqual(revisedPolicy, secondTool.Definition.Execution);
+        await toolSets.PutExactAsync(scope, toolSet.Value.Namespace, toolSet.Value.Name, toolSet.Value.Definition with
+        {
+            Version = "4.1.0",
+            Members = [new() { Tool = new(secondTool.Name, scope), Capability = "read", Route = "default" }]
+        }, toolSet.ETag, default);
+        var stillUnderA = await ResolveRunMaterialAsync(factory.Services, await AdmitRunAsync(client, toolSetAgent.Value, scope));
+        Assert.AreEqual(firstTool.Uid, stillUnderA.Agent.Tools.Single().Uid);
+        Assert.AreEqual(materialA.Agent.Tools.Single().Execution, stillUnderA.Agent.Tools.Single().Execution);
+        var updatedToolSetAgent = await agents.PutAgentAsync(toolSetAgent.Value with
+        {
+            Definition = toolSetAgent.Value.Definition with
+            {
+                ToolSets = [new() { ToolSet = new(toolSet.Value.Name, scope), Version = "4.1.0", Members = [secondTool.Name] }]
+            }
+        }, toolSetAgent.ETag, false, default);
+        var materialB = await ResolveRunMaterialAsync(factory.Services, await AdmitRunAsync(client, updatedToolSetAgent.Value, scope));
+        Assert.AreNotEqual(materialA.Agent.RevisionUid, materialB.Agent.RevisionUid);
+        Assert.AreEqual(secondTool.Uid, materialB.Agent.Tools.Single().Uid);
+        Assert.AreEqual(new RuntimeToolExecutionPolicy(true, revisedPolicy.AttemptTimeout, revisedPolicy.TotalTimeout),
+            materialB.Agent.Tools.Single().Execution);
+        Assert.AreEqual(secondTool.Name, materialB.DeferredToolIds.Single());
+        var retainedMaterialA = await ResolveRunMaterialAsync(factory.Services, runUnderA);
+        Assert.AreEqual(materialA.Digest, retainedMaterialA.Digest);
+        Assert.AreEqual(materialA.Agent.RevisionUid, retainedMaterialA.Agent.RevisionUid);
+        Assert.AreEqual(materialA.Agent.Tools.Single().Execution, retainedMaterialA.Agent.Tools.Single().Execution);
+
         await agents.PutAgentAsync(agent.Value with { Definition = agent.Value.Definition with { Tools = [new(secondTool.Name, scope)] } }, agent.ETag, false, default);
         var adoptedRevision = await agents.CreateRevisionAsync(agent.Value.Name, deployment, default);
         Assert.AreNotEqual(firstRevision.Value.Uid, adoptedRevision.Value.Uid);
@@ -492,6 +538,27 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         Assert.AreEqual("1.0.0", execution?.Receipt?.Relay?.RelayVersion);
         Assert.AreEqual(source.Uid, execution?.Receipt?.Relay?.SourceToolUid);
         Assert.IsNull(execution?.Receipt?.FlowRunId);
+    }
+
+    private static async Task<RuntimeRun> AdmitRunAsync(HttpClient client, AgentResource agent, ResourceScopeRef scope)
+    {
+        using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+        {
+            Agent = new(agent.Name, agent.Generation) { Namespace = agent.Namespace, ScopeRef = scope, ResourceUid = agent.Uid },
+            ExecutionScopeRef = scope,
+            Input = new() { Messages = [new(RuntimeMessageRole.User, "Read the assigned relay.")] }
+        });
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<RuntimeRun>())!;
+    }
+
+    private static async Task<RuntimeDirectAgentExecutionMaterial> ResolveRunMaterialAsync(IServiceProvider services, RuntimeRun run)
+    {
+        var assignment = await services.GetRequiredService<IRuntimeWorkerAssignmentStore>()
+            .GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, default);
+        Assert.IsNotNull(assignment);
+        return Assert.IsInstanceOfType<RuntimeDirectAgentExecutionMaterial>(
+            await services.GetRequiredService<IRuntimeExecutionMaterialResolver>().ResolveAsync(assignment.Value, default));
     }
 
     private static FlowGraphDefinition RelayConsumerGraph(string toolName) => new()

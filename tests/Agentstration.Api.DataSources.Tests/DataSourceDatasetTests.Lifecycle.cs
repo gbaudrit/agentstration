@@ -116,13 +116,6 @@ public sealed partial class DataSourceDatasetTests
         var refused = await Assert.ThrowsAsync<KnowledgeProjectionException>(() => projections.StartAsync(id, new(), default));
         Assert.AreEqual("fixture_write_failed", refused.Code);
         Assert.AreEqual(third.Value.SnapshotName, (await access.GetStatusAsync(id, new(), default)).ActiveSnapshotId);
-        var invalid = knowledge.Value.Definition with
-        {
-            DataSources = [knowledge.Value.Definition.DataSources.Single() with
-        { AllowStaleOnRefreshFailure = true, MaximumFallbackAge = TimeSpan.FromMinutes(30) }]
-        };
-        Assert.AreEqual("knowledge_source_fallback_invalid", (await Assert.ThrowsAsync<KnowledgeSourceValidationException>(() =>
-            management.PutExactAsync(Owner, id, invalid, knowledge.ETag, default))).Code);
         knowledge = await management.PutExactAsync(Owner, id, knowledge.Value.Definition with
         { DataSources = [knowledge.Value.Definition.DataSources.Single() with { AllowStaleOnRefreshFailure = true, MaximumFallbackAge = TimeSpan.FromHours(4) }] }, knowledge.ETag, default);
         var fallback = await projections.StartAsync(id, new(), default);
@@ -144,101 +137,6 @@ public sealed partial class DataSourceDatasetTests
         var permitted = await AwaitNativeAsync(await access.ReadAsync(id, new(), default), result => access.ReadAsync(id,
             new() { PreparationId = result.PreparationId }, default));
         Assert.AreEqual(fallback.Value.SnapshotName, permitted.SnapshotId);
-    }
-
-    [TestMethod]
-    public async Task ReplacementRetiresOldContentOnlyAfterTheSnapshotReadLeaseExpires()
-    {
-        var clock = new NativeAccessClock(TimeProvider.System.GetUtcNow());
-        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-        {
-            services.AddSingleton(p => ActivatorUtilities.CreateInstance<LocalStorageObjectProvider>(p, clock));
-            services.AddSingleton<IStorageContentGateway>(p => ActivatorUtilities.CreateInstance<StorageContentGateway>(p, clock));
-            services.AddSingleton(p => ActivatorUtilities.CreateInstance<LocalStoragePublicationGateway>(p, clock));
-            services.AddSingleton<IStoragePublicationGateway>(p => ActivatorUtilities.CreateInstance<StoragePublicationGateway>(p, clock));
-            services.AddSingleton(p => ActivatorUtilities.CreateInstance<DataSourceDatasetAcquisitionService>(p, clock));
-            services.AddSingleton<Agentstration.Runtime.Abstractions.IRuntimeAssignmentProjection>(p => ActivatorUtilities.CreateInstance<Agentstration.Infrastructure.Runtime.AwpAssignmentProjection>(p, clock));
-            services.AddSingleton<IKnowledgeProjectionInputResolver>(p => ActivatorUtilities.CreateInstance<KnowledgeProjectionInputResolver>(p, clock));
-            services.AddSingleton(p => ActivatorUtilities.CreateInstance<KnowledgeProjectionService>(p, clock));
-            services.AddSingleton(p => ActivatorUtilities.CreateInstance<KnowledgeAccessService>(p, clock));
-            services.AddSingleton(p => ActivatorUtilities.CreateInstance<SourceHistoryMaintenance>(p, clock));
-        }));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
-        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        var definition = Source("retention-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "retention" }));
-        var source = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(definition with
-        { Definition = definition.Definition with { Dataset = definition.Definition.Dataset! with { Lifecycle = new() { TimeToLive = TimeSpan.FromMinutes(1) } } } }, default);
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
-            Metadata = new() { Name = "retention-knowledge" },
-            ScopeRef = Owner,
-            Definition = new()
-            {
-                DisplayName = "Retention",
-                Output = new(fixture.Storage, new(Write: true)),
-                Lifecycle = new(),
-                ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
-                DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
-            }
-        }, default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
-        var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
-        var first = await projections.StartAsync(id, new(), default);
-        var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
-        var page = await access.ReadAsync(id, new() { MaxCharacters = 1 }, default);
-        Assert.IsNotNull(page.NextCursor);
-        clock.Now += TimeSpan.FromMinutes(2);
-        var second = await projections.StartAsync(id, new(), default);
-        Assert.AreNotEqual(first.Value.Inputs.Single().AcquisitionId, second.Value.Inputs.Single().AcquisitionId);
-        var history = factory.Services.GetRequiredService<SourceHistoryMaintenance>();
-        await history.MaintainAsync(knowledge.Value, default);
-        var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
-        var protectedSnapshot = await snapshots.GetAsync(new(first.Value.SnapshotName!), default);
-        Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retiring, protectedSnapshot.LifecycleState);
-        var continuation = await access.ReadAsync(id, new() { Cursor = page.NextCursor }, default);
-        Assert.AreEqual(first.Value.SnapshotName, continuation.SnapshotId);
-        // Retired metadata at the head of a bounded cleanup batch must not starve later publications (#1137).
-        using (factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(fixture.Context))
-        {
-            var resources = factory.Services.GetRequiredService<IResourceStore>();
-            var retiredHead = new Dictionary<Guid, DateTimeOffset>();
-            for (var index = 0; index < 16; index++)
-            {
-                var old = await resources.CreateImmutableAsync(protectedSnapshot.Snapshot with
-                {
-                    Uid = Guid.NewGuid(),
-                    Generation = 1,
-                    Metadata = new() { Name = "retired-fixture-" + index },
-                    PublishedAt = protectedSnapshot.Snapshot.PublishedAt.AddDays(-1 - index),
-                    Artifacts = []
-                }, default);
-                retiredHead.Add(old.Value.Uid, clock.Now);
-            }
-            var address = new ScopedResourceAddress(ResourceScopeRef.Workspace(fixture.Context.WorkspaceId), knowledge.Value.Namespace,
-                KnowledgeResourceKinds.KnowledgeSnapshotObservedState, "snapshot-state-" + knowledge.Value.Uid.ToString("N"));
-            var state = (await resources.GetExactAsync<KnowledgeSnapshotObservedResource>(address, default))!;
-            await resources.PutExactAsync(address.ScopeRef, state.Value with
-            {
-                Generation = state.Value.Generation + 1,
-                RetiredSnapshots = state.Value.RetiredSnapshots.Concat(retiredHead).ToDictionary(pair => pair.Key, pair => pair.Value)
-            }, state.ETag, false, default);
-        }
-        clock.Now += factory.Services.GetRequiredService<KnowledgeAccessOptions>().SessionLifetime;
-        await history.MaintainAsync(knowledge.Value, default);
-        Assert.AreEqual(KnowledgeSnapshotLifecycleState.Retired, (await snapshots.GetAsync(new(first.Value.SnapshotName!), default)).LifecycleState);
-        Assert.AreEqual(second.Value.SnapshotName, (await snapshots.GetActiveAsync(id, default))!.Snapshot.Name);
-        await Assert.ThrowsAsync<StorageException>(() => factory.Services.GetRequiredService<IStoragePublicationGateway>()
-            .ReadAsync(protectedSnapshot.Snapshot.Artifacts.Single().Content!, 0, 1, default));
-        var acquisitions = factory.Services.GetRequiredService<DataSourceAcquisitionService>();
-        var latest = (await acquisitions.GetAsync(source.Value.Namespace, second.Value.Inputs.Single().AcquisitionId, default)).Value;
-        await history.MaintainAsync(latest, default);
-        var retired = (await acquisitions.GetAsync(source.Value.Namespace, first.Value.Inputs.Single().AcquisitionId, default)).Value;
-        Assert.IsNotNull(retired.ContentRetiredAt);
-        Assert.IsNotNull(retired.Content); // Exact provenance remains after the bytes are retired.
-        Assert.IsNull((await acquisitions.GetAsync(source.Value.Namespace, latest.Name, default)).Value.ContentRetiredAt);
     }
 
     [TestMethod]
@@ -391,16 +289,5 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreNotEqual(directEvidence.AcquisitionId, second.Value.Inputs.Single(value => value.BindingName == "direct").AcquisitionId);
         Assert.AreEqual(first.Value.Inputs.Single(value => value.BindingName == "stored").AcquisitionId,
             second.Value.Inputs.Single(value => value.BindingName == "stored").AcquisitionId);
-    }
-
-    [TestMethod]
-    public void DirectAcquisitionRequiresPermissionAndRetainedPoliciesRequireStorage()
-    {
-        var native = new DataSourceDatasetProperties(null, new(Write: true), null!);
-        Assert.AreEqual("data_source_direct_permission_required", Assert.ThrowsExactly<DataSourceValidationException>(() => DataSourceDatasetCompositionService.ValidateLifecycle(native)).Code);
-        DataSourceDatasetCompositionService.ValidateLifecycle(native with { Lifecycle = new() { AllowDirect = true } });
-        foreach (var policy in new DataSourceAcquisitionPolicy[]
-        { new() { AllowDirect = true, TimeToLive = TimeSpan.FromHours(1) }, new() { AllowDirect = true, KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) } })
-            Assert.AreEqual("data_source_retained_storage_required", Assert.ThrowsExactly<DataSourceValidationException>(() => DataSourceDatasetCompositionService.ValidateLifecycle(native with { Lifecycle = policy })).Code);
     }
 }

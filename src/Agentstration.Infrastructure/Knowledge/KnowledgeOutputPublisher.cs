@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSpaces;
@@ -46,7 +45,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
         var prepared = new List<(KnowledgeProjectionArtifact Artifact, StructuredIngestionReceipt Receipt)>();
         var maximumRecords = StorageRecordSets.MaximumRecords;
         var structuredLimit = (ingestionLimits ?? new()).MaximumRecordsPerPublication;
-        var received = 0;
+        var documentLimit = plan is { Adaptation: null } ? new KnowledgeDocumentPublicationLimit(structuredLimit) : null;
         var accepted = 0;
         var result = new List<KnowledgeSnapshotArtifact>();
         foreach (var item in manifest.Artifacts)
@@ -86,10 +85,9 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 throw new KnowledgeProjectionException("knowledge_output_integrity", "The output digest differs from the declared content.");
             if (plan is not null)
             {
-                if (plan.Adaptation is null && mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
+                if (documentLimit is not null && mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (count, admitted) = LimitJsonInput(bytes, plan.Mapping.GetProperty("sourcePointer").GetString()!, structuredLimit - accepted);
-                    received = checked(received + count);
+                    var admitted = documentLimit.Select(bytes, plan.Mapping.GetProperty("sourcePointer").GetString()!, accepted);
                     if (admitted is null) continue;
                     bytes = admitted.Value;
                 }
@@ -104,11 +102,8 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                         : await ingestion!.PrepareWithProgressAsync(plan, publicationId, mediaType, stream, deadline,
                             new PublicationProgress(progress, accepted), cancellationToken);
                     accepted = checked(accepted + receipt.Count);
-                    if (plan.Adaptation is not null)
-                    {
-                        received = accepted;
-                        if (accepted > structuredLimit) throw DocumentLimit(accepted, structuredLimit);
-                    }
+                    if (plan.Adaptation is not null && accepted > structuredLimit)
+                        throw DocumentLimit(accepted, structuredLimit);
                     prepared.Add((item, receipt));
                 }
                 catch (DataSpaceException exception) { throw PublicationError(exception); }
@@ -250,8 +245,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             throw new KnowledgeProjectionException("knowledge_projection_publication_pending",
                 "Sealed output will resume Artifact registration with its original publication identities.", exception);
         }
-        var warning = received > accepted ? new KnowledgePublicationLimitWarning(received, accepted, structuredLimit) : null;
-        return new(catalogued, warning);
+        return new(catalogued, documentLimit?.GetWarning(accepted));
     }
 
     private static ArtifactStorageMaterialization Materialization(Guid workspaceId, StoragePublicationReference reference) =>
@@ -262,32 +256,6 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
     {
         public void Report((int Processed, int Total) value) =>
             progress.Report((completed + value.Processed, completed + value.Total));
-    }
-
-    private static (int Count, ReadOnlyMemory<byte>? Content) LimitJsonInput(
-        ReadOnlyMemory<byte> content, string pointer, int remaining)
-    {
-        JsonNode? root;
-        try { root = JsonNode.Parse(content.Span); }
-        catch (JsonException) { return (0, content); } // The admitted ingestion reports the format failure.
-        var selected = root;
-        foreach (var segment in pointer.Split('/').Skip(1))
-        {
-            var name = segment.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
-            selected = selected switch
-            {
-                JsonObject item when item.TryGetPropertyValue(name, out var value) => value,
-                JsonArray array when int.TryParse(name, out var index) && index >= 0 && index < array.Count => array[index],
-                _ => null
-            };
-        }
-        if (selected is JsonObject) return (1, remaining == 0 ? null : content);
-        if (selected is not JsonArray records) return (0, content);
-        var count = records.Count;
-        if (count <= remaining) return (count, content);
-        if (remaining == 0) return (count, null);
-        while (records.Count > remaining) records.RemoveAt(records.Count - 1);
-        return (count, JsonSerializer.SerializeToUtf8Bytes(root));
     }
 
     private static KnowledgeProjectionException PublicationError(DataSpaceException error) => error.Status is 503 or 504

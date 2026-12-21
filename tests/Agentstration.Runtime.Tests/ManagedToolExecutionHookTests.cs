@@ -9,6 +9,7 @@ using Agentstration.Tools;
 namespace Agentstration.Runtime.Tests;
 
 [TestClass]
+[TestCategory("Component")]
 public sealed class ManagedToolExecutionHookTests
 {
     private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");

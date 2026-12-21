@@ -26,6 +26,7 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task MixedContributionToolsetPreviewsWithoutPublicationDescribesAndEnforcesIndependentAccess()
     {
+        StructuredStorageFixture.RequirePostgreSql();
         var model = new KnowledgeToolsetProbeModel();
         await using var factory = Factory().WithWebHostBuilder(b =>
         {
@@ -144,6 +145,12 @@ public sealed partial class DataSourceDatasetTests
                 }
                 var input = "Invoke the assigned Tool.\n" + KnowledgeToolsetProbeModel.ContentProbePrefix + JsonSerializer.Serialize(request);
                 var run = await RunKnowledgeAgentAsync(factory, agent, input, Owner);
+                var assignment = (await factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>()
+                    .GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, default))!.Value;
+                Assert.HasCount(2, assignment.Attempts);
+                Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, assignment.Attempts[0].State);
+                Assert.IsNotNull(assignment.DeferredBatch);
+                Assert.AreEqual("content-probe", assignment.DeferredBatch.Calls.Single().CallId);
                 return JsonSerializer.Deserialize<JsonElement>(run.Status.Response!);
             }
             using var response = await client.PostAsJsonAsync($"/api/tools/{tool.Name}/run?scopeRef=/instance",
@@ -188,9 +195,33 @@ public sealed partial class DataSourceDatasetTests
         var contracts = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.SearchRegex && t.Proposal!.Contribution!.BindingName == "contracts");
         var matches = await Run(contracts.Tool, new { snapshotId = a, pattern = "contracts" });
         Assert.AreEqual(1, matches.GetProperty("matches").GetArrayLength());
+        var match = matches.GetProperty("matches")[0];
+        var read = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.Read && t.Proposal!.Contribution!.BindingName == "contracts");
+        var readRequest = new
+        {
+            snapshotId = a,
+            documentId = match.GetProperty("documentId").GetString(),
+            range = match.GetProperty("readRange")
+        };
+        using (var refusedRead = await client.PostAsJsonAsync($"/api/tools/{read.Tool.Name}/run?scopeRef=/instance",
+            new RunToolRequest(JsonSerializer.SerializeToElement(readRequest), ToolRunMode.Execute)))
+        {
+            Assert.AreEqual(HttpStatusCode.Conflict, refusedRead.StatusCode, await refusedRead.Content.ReadAsStringAsync());
+            var problem = await refusedRead.Content.ReadFromJsonAsync<JsonElement>();
+            StringAssert.EndsWith(problem.GetProperty("type").GetString(), "deferred_tool_admission_required");
+        }
+        var retainedText = await Run(read.Tool, readRequest);
+        Assert.AreEqual(a, retainedText.GetProperty("snapshotId").GetString());
+        var chunk = retainedText.GetProperty("chunks").EnumerateArray().Single();
+        Assert.AreEqual(readRequest.documentId, chunk.GetProperty("documentId").GetString());
+        StringAssert.Contains(chunk.GetProperty("content").GetString(), "contracts");
+
         var described = await Run(describedTool, new { snapshotId = a });
         Assert.AreEqual(a, described.GetProperty("snapshotId").GetString());
         Assert.AreEqual(3, described.GetProperty("contributions").GetArrayLength());
+        var statusTool = exposure.Value.Operations.Single(t => t.Operation == KnowledgeSourceOperation.GetStatus && t.Proposal!.Contribution is null).Tool;
+        var status = await Run(statusTool, new { snapshotId = a });
+        Assert.AreEqual(a, status.GetProperty("comparedSnapshotId").GetString());
         Assert.IsTrue((await exposures.ProposeAsync(id, default)).Tools.All(t => t.Change == "unchanged"));
         var queryPin = selected.Proposal!.Contribution!;
         var page = await access.QueryDocumentsAsync(id, query with { SnapshotId = a, Contribution = queryPin, PageSize = 1 }, default);

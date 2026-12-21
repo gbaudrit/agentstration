@@ -26,6 +26,7 @@ export const GovernedInventoryTextByLocale = {
     resources: 'Managed resources', contributions: 'Contributions', installed: 'Installed', degraded: 'Degraded',
     managed: 'Managed · read-only', managedBadge: 'Managed / read-only', technical: 'Technical details', publications: 'Published versions',
     available: 'Available', unavailable: 'Unavailable', missing: 'Not materialized', conflict: 'Conflict',
+    enabled: 'Enabled', disabled: 'Disabled',
     definition: 'Definition', revisions: 'Revisions', yaml: 'YAML', deployments: 'Deployments',
     kinds: ['ToolSet', 'Flow', 'Data Source Profile'], scope: 'Instance',
     bundleVersion: 'Bundle version', extensionVersion: 'Extension version',
@@ -37,6 +38,7 @@ export const GovernedInventoryTextByLocale = {
     resources: 'Ressources gérées', contributions: 'Contributions', installed: 'Installée', degraded: 'Dégradée',
     managed: 'Gérée · lecture seule', managedBadge: 'Géré / lecture seule', technical: 'Détails techniques', publications: 'Versions publiées',
     available: 'Disponible', unavailable: 'Indisponible', missing: 'Non matérialisée', conflict: 'En conflit',
+    enabled: 'Activé', disabled: 'Désactivé',
     definition: 'Définition', revisions: 'Révisions', yaml: 'YAML', deployments: 'Déploiements',
     kinds: ['ToolSet', 'Flow', 'Profil de source de données'], scope: 'Instance',
     bundleVersion: 'Version du bundle', extensionVersion: 'Version de l’extension',
@@ -93,7 +95,7 @@ export interface ExpectedText {
   governedKnowledge: {
     accessDenied: string; resourceForbidden: string;
     notReadyHelp: string;
-    deleteToolSet: string; confirmToolSetDelete: string; draftSaved: string; publishExposure: string; openToolSet: string; pinnedHelp: string; activeHelp: string;
+    deleteToolSet: string; confirmToolSetDelete: string; draftSaved: string; publishExposure: string; publishedTools: string; openToolSet: string; pinnedHelp: string; activeHelp: string;
     newExpiration: string; extendRetention: string; cancel: string; confirmDelete: string;
   };
   sourceLifecycle: {
@@ -188,7 +190,7 @@ export const ExpectedTextByLocale = {
       input: 'Input',
     },
     acquisitionFailure: { errorLegend: 'Error', showErrorDetails: 'Show error details' },
-    governedKnowledge: { accessDenied: 'Access denied', resourceForbidden: 'You do not have permission to view this resource in the selected context.', notReadyHelp: 'The source requires a compatible published projection Flow and valid input dependencies before its Tools can be exposed.', deleteToolSet: 'Delete', confirmToolSetDelete: 'Delete ToolSet', draftSaved: 'saved without changing the active deployment.', publishExposure: 'Publish Tool exposure', openToolSet: 'Open ToolSet', pinnedHelp: 'Version 1.0.0 will be pinned; later additions do not extend a published Agent revision.', activeHelp: 'This immutable evidence controls the Tools available to the active Agent revision.', newExpiration: 'New expiration', extendRetention: 'Extend retention', cancel: 'Cancel', confirmDelete: 'Delete permanently' },
+    governedKnowledge: { accessDenied: 'Access denied', resourceForbidden: 'You do not have permission to view this resource in the selected context.', notReadyHelp: 'The source requires a compatible published projection Flow and valid input dependencies before its Tools can be exposed.', deleteToolSet: 'Delete', confirmToolSetDelete: 'Delete ToolSet', draftSaved: 'saved without changing the active deployment.', publishExposure: 'Publish Tool exposure', publishedTools: 'Published Tools (6)', openToolSet: 'Open ToolSet', pinnedHelp: 'Version 1.0.0 will be pinned; later additions do not extend a published Agent revision.', activeHelp: 'This immutable evidence controls the Tools available to the active Agent revision.', newExpiration: 'New expiration', extendRetention: 'Extend retention', cancel: 'Cancel', confirmDelete: 'Delete permanently' },
     sourceLifecycle: { displayName: 'Display name', technicalName: 'Technical name', acquisitionFlow: 'Acquisition Flow', configurationSchema: 'Configuration schema (JSON)', save: 'Save', yaml: 'YAML', revisions: 'Revisions', definition: 'Definition', version: 'Version', publish: 'Publish', activate: 'Activate', enabled: 'Enabled', requiredInput: 'Required input', addDataSource: 'Add a Data Source', notReady: 'Not ready', updateDependencies: 'Update dependencies', confirmDependencyUpdate: 'Save and update', dependencyUpdateHelp: 'Published Snapshots keep their original references.', cancel: 'Cancel' },
     schemaDrivenSources: {
       formMode: 'Form',
@@ -274,7 +276,7 @@ export const ExpectedTextByLocale = {
       input: 'Entrées',
     },
     acquisitionFailure: { errorLegend: 'Erreur', showErrorDetails: 'Afficher les détails de l’erreur' },
-    governedKnowledge: { accessDenied: 'Accès refusé', resourceForbidden: 'Vous n’avez pas l’autorisation de consulter cette ressource dans le contexte sélectionné.', notReadyHelp: 'La source doit disposer d’un Flow de projection publié compatible et de dépendances d’entrée valides avant la publication de ses Tools.', deleteToolSet: 'Supprimer', confirmToolSetDelete: 'Supprimer le ToolSet', draftSaved: 'enregistrée sans modifier le déploiement actif.', publishExposure: 'Publier l’exposition des Tools', openToolSet: 'Ouvrir le ToolSet', pinnedHelp: 'La version 1.0.0 sera figée ; les ajouts ultérieurs n’étendent pas une révision d’Agent déjà publiée.', activeHelp: 'Cette preuve immuable contrôle les outils disponibles pour la révision active de l’Agent.', newExpiration: 'Nouvelle expiration', extendRetention: 'Prolonger la rétention', cancel: 'Annuler', confirmDelete: 'Supprimer définitivement' },
+    governedKnowledge: { accessDenied: 'Accès refusé', resourceForbidden: 'Vous n’avez pas l’autorisation de consulter cette ressource dans le contexte sélectionné.', notReadyHelp: 'La source doit disposer d’un Flow de projection publié compatible et de dépendances d’entrée valides avant la publication de ses Tools.', deleteToolSet: 'Supprimer', confirmToolSetDelete: 'Supprimer le ToolSet', draftSaved: 'enregistrée sans modifier le déploiement actif.', publishExposure: 'Publier l’exposition des Tools', publishedTools: 'Tools publiés (6)', openToolSet: 'Ouvrir le ToolSet', pinnedHelp: 'La version 1.0.0 sera figée ; les ajouts ultérieurs n’étendent pas une révision d’Agent déjà publiée.', activeHelp: 'Cette preuve immuable contrôle les outils disponibles pour la révision active de l’Agent.', newExpiration: 'Nouvelle expiration', extendRetention: 'Prolonger la rétention', cancel: 'Annuler', confirmDelete: 'Supprimer définitivement' },
     sourceLifecycle: { displayName: 'Nom d’affichage', technicalName: 'Nom technique', acquisitionFlow: 'Flow d’acquisition', configurationSchema: 'Schéma de configuration (JSON)', save: 'Enregistrer', yaml: 'YAML', revisions: 'Révisions', definition: 'Définition', version: 'Version', publish: 'Publier', activate: 'Activer', enabled: 'Activée', requiredInput: 'Entrée requise', addDataSource: 'Ajouter une source de données', notReady: 'Non prête', updateDependencies: 'Mettre à jour les dépendances', confirmDependencyUpdate: 'Enregistrer et mettre à jour', dependencyUpdateHelp: 'Les Snapshots déjà publiés conservent leurs références d’origine.', cancel: 'Annuler' },
     schemaDrivenSources: {
       formMode: 'Formulaire',

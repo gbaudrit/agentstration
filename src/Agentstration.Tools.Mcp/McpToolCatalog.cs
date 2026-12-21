@@ -223,8 +223,17 @@ public sealed class ToolProviderAdapter(
             var values = arguments is { ValueKind: JsonValueKind.Object }
                 ? arguments.Value.EnumerateObject().ToDictionary(value => value.Name, value => (object?)value.Value.Clone(), StringComparer.Ordinal)
                 : new Dictionary<string, object?>();
-            var result = JsonSerializer.SerializeToElement(
-                await native.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(values), cancellationToken));
+            JsonElement result;
+            try
+            {
+                result = JsonSerializer.SerializeToElement(
+                    await native.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(values), cancellationToken));
+            }
+            catch (HttpRequestException exception) when ((int?)exception.StatusCode == 499 && cancellationToken.IsCancellationRequested)
+            {
+                // Streamable HTTP can return the server's cancellation response before the client observes its cancelled token.
+                throw new OperationCanceledException("The governed Tool invocation was cancelled.", exception, cancellationToken);
+            }
             if (result.ValueKind == JsonValueKind.Object
                 && result.TryGetProperty("isError", out var isError)
                 && isError.ValueKind == JsonValueKind.True)
