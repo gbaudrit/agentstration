@@ -497,17 +497,20 @@ public sealed partial class AepEnrollmentTests
                 [new(workspaceScope, [ResourceAccessAction.Discover])]), null, default);
             using var workspace = PushOwnerScope(factory, context, workspaceScope);
             await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() =>
-                tools.SetToolEnabledAsync(firstTool.Value.Name, firstTool.Value.Namespace, true, firstTool.ETag, default, target));
+                tools.SetToolEnabledExactAsync(target, firstTool.Value.Name, firstTool.Value.Namespace, true, null, default));
         }
 
-        var activated = await tools.SetToolEnabledAsync(firstTool.Value.Name, firstTool.Value.Namespace,
-            true, firstTool.ETag, default, target);
-        Assert.AreEqual(JsonSerializer.Serialize(firstTool.Value.Definition with { Enabled = true }),
-            JsonSerializer.Serialize(activated.Value.Definition));
+        var activated = await tools.SetToolEnabledExactAsync(target, firstTool.Value.Name, firstTool.Value.Namespace,
+            true, null, default);
+        var activation = await tools.GetToolOperationalStateAsync(activated.Value, default);
+        Assert.IsNotNull(activation);
+        Assert.IsTrue(activation.Enabled);
+        Assert.AreEqual(JsonSerializer.Serialize(firstTool.Value.Definition), JsonSerializer.Serialize(activated.Value.Definition));
+        Assert.AreEqual(firstTool.ETag, activated.ETag);
         Assert.AreEqual(firstTool.Value.Uid, activated.Value.Uid);
         Assert.AreEqual(firstTool.Value.Governance, activated.Value.Governance);
         await Assert.ThrowsExactlyAsync<ResourceConcurrencyException>(() =>
-            tools.SetToolEnabledAsync(firstTool.Value.Name, firstTool.Value.Namespace, false, firstTool.ETag, default, target));
+            tools.SetToolEnabledExactAsync(target, firstTool.Value.Name, firstTool.Value.Namespace, false, null, default));
 
         var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>()
             .GetExactAsync(target, ResourceNamespace.Default, registrationName, default);
@@ -522,10 +525,12 @@ public sealed partial class AepEnrollmentTests
         Assert.AreEqual(firstProvider.Value.Generation, secondProvider.Value.Generation);
         Assert.AreEqual(activated.Value.Uid, secondTool.Value.Uid);
         Assert.AreEqual(activated.Value.Generation, secondTool.Value.Generation);
-        Assert.IsTrue(secondTool.Value.Definition.Enabled);
-        var deactivated = await tools.SetToolEnabledAsync(secondTool.Value.Name, secondTool.Value.Namespace,
-            false, secondTool.ETag, default, target);
-        Assert.IsFalse(deactivated.Value.Definition.Enabled);
+        Assert.AreEqual(activation, await tools.GetToolOperationalStateAsync(secondTool.Value, default));
+        var deactivated = await tools.SetToolEnabledExactAsync(target, secondTool.Value.Name, secondTool.Value.Namespace,
+            false, activation.ETag, default);
+        var deactivation = await tools.GetToolOperationalStateAsync(deactivated.Value, default);
+        Assert.IsNotNull(deactivation);
+        Assert.IsFalse(deactivation.Enabled);
         Assert.IsTrue(deactivated.Value.Definition.Discovery!.Available);
     }
 
@@ -672,13 +677,17 @@ public sealed partial class AepEnrollmentTests
             var requiredTool = await tools.GetToolExactAsync(target, binding.Name, binding.Namespace ?? ResourceNamespace.Default, default);
             Assert.IsNotNull(requiredTool);
             Assert.IsTrue(requiredTool.Value.Definition.Enabled);
-            var disabled = await tools.SetToolEnabledAsync(requiredTool.Value.Name, requiredTool.Value.Namespace,
-                false, requiredTool.ETag, default, target);
+            var previousState = await tools.GetToolOperationalStateAsync(requiredTool.Value, default);
+            var disabled = await tools.SetToolEnabledExactAsync(target, requiredTool.Value.Name, requiredTool.Value.Namespace,
+                false, previousState?.ETag, default);
+            var disabledState = await tools.GetToolOperationalStateAsync(disabled.Value, default);
+            Assert.IsNotNull(disabledState);
+            Assert.IsFalse(disabledState.Enabled);
             await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepEnrollmentToolProvisioner>()
                 .Single().ProvisionAsync(registration.Value, handler.Manifest(), default);
             var reconciled = await tools.GetToolExactAsync(target, disabled.Value.Name, disabled.Value.Namespace, default);
             Assert.IsNotNull(reconciled);
-            Assert.IsFalse(reconciled.Value.Definition.Enabled);
+            Assert.AreEqual(disabledState, await tools.GetToolOperationalStateAsync(reconciled.Value, default));
             Assert.AreEqual(disabled.ETag, reconciled.ETag);
         }
         await factory.Services.GetServices<IAepEnrollmentResourceProvisioner>()

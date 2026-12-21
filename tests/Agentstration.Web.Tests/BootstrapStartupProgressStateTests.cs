@@ -1,3 +1,4 @@
+using Agentstration.Infrastructure;
 using Agentstration.Web.Console;
 
 namespace Agentstration.Web.Tests;
