@@ -1789,6 +1789,16 @@ public sealed class DependencyTests
     }
 
     [TestMethod]
+    public void AspireDashboardProductReportingIsOptIn()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(repositoryRoot, "src", "Agentstration.AppHost", "appsettings.json")));
+
+        Assert.IsTrue(settings.RootElement.GetProperty("ASPIRE_DASHBOARD_TELEMETRY_OPTOUT").GetBoolean());
+    }
+
+    [TestMethod]
     public void AspireLanProfilesKeepDashboardLocalAndNetworkExposureOptIn()
     {
         var repositoryRoot = FindRepositoryRoot();
