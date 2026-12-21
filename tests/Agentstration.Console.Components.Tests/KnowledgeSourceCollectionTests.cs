@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Agentstration.Api.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
@@ -121,7 +122,7 @@ public sealed class KnowledgeSourceCollectionTests
 
     private static HttpResponseMessage Response(int count) => new(HttpStatusCode.OK)
     {
-        Content = JsonContent.Create(Enumerable.Range(0, count).Select(index => new ProjectionResource
+        Content = JsonContent.Create(new PagedResponse<ProjectionResource>(Enumerable.Range(0, count).Select(index => new ProjectionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = KnowledgeResourceKinds.Projection,
@@ -135,7 +136,7 @@ public sealed class KnowledgeSourceCollectionTests
                 ProjectionFlow = new() { Name = "project", Namespace = new("projections"), ScopeRef = ResourceScopeRef.Workspace(Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")), Version = "1.0.0", UseActiveVersion = false },
                 RetrievalFlow = new() { Name = "retrieve", Namespace = new("retrieval"), ScopeRef = ResourceScopeRef.Instance, Version = "2.0.0", UseActiveVersion = false }
             }
-        }).ToArray())
+        }).ToArray(), null))
     };
     private static BunitContext Context(Handler handler, ResourceListContextProvider? provider = null)
     {
