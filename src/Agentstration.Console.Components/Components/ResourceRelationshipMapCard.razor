@@ -21,7 +21,13 @@
     private RenderFragment Workspace => @<section class="relationship-map @(maximized ? "is-fullscreen" : null)" aria-labelledby="@headingId"
         aria-busy="@loading.ToString().ToLowerInvariant()" data-testid="resource-relationship-map">
         <header class="relationship-map-toolbar">
-            <h2 id="@headingId"><TablerIcon Name="hierarchy" />@T("OverviewMap.Title")</h2>
+            <div class="relationship-map-heading">
+                <h2 id="@headingId"><TablerIcon Name="hierarchy" />@T("OverviewMap.Title")</h2>
+                @if (HeaderContent is not null)
+                {
+                    <div class="relationship-map-header-content">@HeaderContent</div>
+                }
+            </div>
             <div class="relationship-map-actions">
                 @if (map is { Links.Count: > 0 } && !diagramFailed)
                 {
@@ -30,11 +36,14 @@
                         <TablerIcon Name="layout-sidebar" />@T("WorkspaceLinks")
                     </button>
                 }
-                <button @ref="fullscreenButton" class="icon-button" type="button" aria-label="@T(maximized ? "RelationsRestore" : "RelationsMaximize")"
-                    title="@T(maximized ? "RelationsRestore" : "RelationsMaximize")" @onclick="ToggleMaximized">
-                    <TablerIcon Name="@(maximized ? "arrows-minimize" : "arrows-maximize")" />
-                </button>
-                <a class="button-secondary" href="@RelationsHref">@T("OverviewMap.Open") <TablerIcon Name="arrow-up-right" /></a>
+                @if (Root.Length > 0 || maximized)
+                {
+                    <button @ref="fullscreenButton" class="icon-button" type="button" aria-label="@T(maximized ? "RelationsRestore" : "RelationsMaximize")"
+                        title="@T(maximized ? "RelationsRestore" : "RelationsMaximize")" @onclick="ToggleMaximized">
+                        <TablerIcon Name="@(maximized ? "arrows-minimize" : "arrows-maximize")" />
+                    </button>
+                    <a class="button-secondary" href="@RelationsHref">@T("OverviewMap.Open") <TablerIcon Name="arrow-up-right" /></a>
+                }
             </div>
         </header>
         @if (map is { Links.Count: > 0 } current)
@@ -101,17 +110,19 @@
                         <header><h3>@T("WorkspacePreview")</h3><button class="icon-button" type="button" aria-label="@T("RelationsCloseDetails")" @onclick="CloseInspectorAsync"><TablerIcon Name="x" /></button></header>
                         <div class="map-detail-content">
                             <h4>@Name(node)</h4>
+                            @if (current.ExternalOrigins.TryGetValue(node.Id, out var origins))
+                            {
+                                <dl class="resource-details">
+                                    <dt>@T("WorkspaceExternalOrigin")</dt>
+                                    <dd>
+                                        @foreach (var origin in origins) { <div><code>@origin</code></div> }
+                                    </dd>
+                                </dl>
+                            }
                             <CascadingValue Value="quickActionPreview" IsFixed="true">
                                 <ConsoleGraphResourcePreview Node="node" Context="Context" RepresentedNodes="current.RepresentedNodes[node.Id]"
                                     OverviewHref="@(ConsoleResourceQuickActions.Supports(node.Identity.Kind) ? options?.OverviewCards?.GetValueOrDefault(node.Id)?.DetailsHref : null)">
-                                    @if (node.ExternalService is { } external)
-                                    {
-                                        <p>@external.Origin</p>
-                                    }
-                                    else
-                                    {
-                                        <p>@Kind(node.DisplayKind) @node.Evidence?.Publication</p>
-                                    }
+                                    <p>@Kind(node.DisplayKind) @node.Evidence?.Publication</p>
                                 </ConsoleGraphResourcePreview>
                             </CascadingValue>
                         </div>
@@ -130,7 +141,7 @@
                 <button class="button-secondary" type="button" @onclick="LoadAsync">@T("OverviewMap.Retry")</button>
             </div>
         }
-        else if (!truncated)
+        else if (!truncated && Root.Length > 0)
         {
             <div class="relationship-map-state"><p role="status">@T("OverviewMap.Empty")</p></div>
         }
@@ -155,6 +166,7 @@
     [Parameter, EditorRequired] public ResourceNamespace Namespace { get; set; }
     [Parameter, EditorRequired] public string Root { get; set; } = string.Empty;
     [Parameter] public string? RootDisplayName { get; set; }
+    [Parameter] public RenderFragment? HeaderContent { get; set; }
     [Parameter, EditorRequired] public string RelationsHref { get; set; } = string.Empty;
 
     private readonly string headingId = $"relationship-map-{Guid.NewGuid():N}";
@@ -194,12 +206,16 @@
     {
         var next = (Context, Namespace, Root);
         if (next == parameters) return;
+        if (parameters is not { } previous || previous.Context != Context || previous.Namespace != Namespace)
+        {
+            maximized = false;
+            linksOpen = false;
+        }
         parameters = next;
         cancellation?.Cancel();
-        maximized = false;
-        linksOpen = false;
         Reset();
-        reload = true;
+        reload = Root.Length > 0;
+        loading = reload;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -284,10 +300,17 @@
         var cards = nodes.Where(node => node.ExternalService is null).ToDictionary(node => node.Id, node =>
         {
             var scope = node.Identity.OwnerScope.Kind;
+            var origins = next.ExternalOrigins.GetValueOrDefault(node.Id);
+            var authorities = origins?.Select(origin => Uri.TryCreate(origin, UriKind.Absolute, out var uri) ? uri.Authority : origin)
+                .Distinct(StringComparer.Ordinal).ToArray();
             return new SystemGraphOverviewCard(ResourceScopeBadge.Marker(scope), Forms[$"ResourceScope.{scope}"].Value,
                 SystemGraphResourceUrls.Details(node, Context, photo),
                 ConsoleResourceQuickActions.Supports(node.Identity.Kind) &&
-                    ConsoleGraphResourcePreview.ResolveDefinition(node, next.RepresentedNodes[node.Id]) is not null);
+                    ConsoleGraphResourcePreview.ResolveDefinition(node, next.RepresentedNodes[node.Id]) is not null)
+            {
+                Subtitle = authorities is { Length: > 1 } ? $"{authorities[0]} +{authorities.Length - 1}" : authorities?.FirstOrDefault(),
+                SubtitleTooltip = origins is null ? null : string.Join(Environment.NewLine, origins)
+            };
         }, StringComparer.Ordinal);
         var graph = map is { } previous && nodes.SequenceEqual(previous.Graph.Nodes) &&
             next.Graph.Relations.SequenceEqual(previous.Graph.Relations) && nextLabels.Count == labels.Count &&

@@ -138,15 +138,10 @@
         : Resource is { } saved ? SystemGraphIds.Definition(saved.Uid) : null;
     private RenderFragment? OverviewRelationshipMap => Resource is { Kind: "Agent" or "DataSource" or "Knowledge" } saved && HasRelations
         && Services.GetService(typeof(ISystemGraphStreamClient)) is ISystemGraphStreamClient client
-        ? @<text>
-            @RelationshipSelector
-            @if (RelationshipRoot is { } root)
-            {
-                <ResourceRelationshipMapCard @key="@((EffectiveIdentity, RelationsContext, saved.Generation, saved.ETag, root))"
-                    Client="client" Context="RelationsContext!.Value" Namespace="saved.Namespace" Root="@root" RootDisplayName="@(RelationshipSelector is null ? Name : null)"
-                    RelationsHref="@(Navigation.Uri.Split('#')[0] + "#relations")" />
-            }
-        </text>
+        ? @<ResourceRelationshipMapCard @key="@((EffectiveIdentity, RelationsContext, saved.Generation, saved.ETag))"
+            Client="client" Context="RelationsContext!.Value" Namespace="saved.Namespace" Root="@(RelationshipRoot ?? string.Empty)"
+            RootDisplayName="@(RelationshipSelector is null ? Name : null)" HeaderContent="RelationshipSelector"
+            RelationsHref="@(Navigation.Uri.Split('#')[0] + "#relations")" />
         : null;
     private RenderFragment RenderAdditionalSection(string path) => path == "relations"
         ? @<text>

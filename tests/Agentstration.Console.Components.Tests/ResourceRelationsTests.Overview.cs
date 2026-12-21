@@ -13,6 +13,7 @@ using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Agentstration.Web.SystemExplorer;
 using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -68,6 +69,7 @@ public sealed partial class ResourceRelationsTests
     [DataRow("missing", null)]
     public async Task KnowledgeUsesTheSelectedPublicationAsTheRootAcrossSections(string? requested, string? initial)
     {
+        using var locale = new TestCultureScope("fr-FR");
         var owner = ResourceScopeRef.Instance;
         var knowledge = new KnowledgeResource
         {
@@ -93,18 +95,26 @@ public sealed partial class ResourceRelationsTests
         var navigation = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         navigation.Setup<string>("navigate", call => Equals(call.Arguments[0], url + "#relations")).SetResult(url + "#relations");
         var page = context.Render<KnowledgeDefinitionDetails>(p => p.Add(c => c.Name, knowledge.Name));
-        var picker = page.Find("select[data-testid=knowledge-relationship-version]");
+        const string pickerSelector = ".relationship-map-toolbar select[data-testid=knowledge-relationship-version]";
+        var picker = page.Find(pickerSelector);
         Assert.AreEqual(initial ?? "", picker.GetAttribute("value") ?? "");
         if (initial is not null)
             page.WaitForAssertion(() => Assert.AreEqual(Root(initial), client.Calls.Single().Query.Root));
         else
         {
             Assert.IsEmpty(client.Calls);
-            Assert.IsEmpty(page.FindComponents<ResourceRelationshipMapCard>());
+            Assert.AreEqual(string.Empty, page.FindComponent<ResourceRelationshipMapCard>().Instance.Root);
         }
         var next = initial == "1.0.0" ? "2.0.0" : "1.0.0";
-        await picker.ChangeAsync(new() { Value = next });
+        await page.InvokeAsync(() => page.Find(pickerSelector).ChangeAsync(new() { Value = next }));
         page.WaitForAssertion(() => Assert.AreEqual(Root(next), client.Calls.Last().Query.Root));
+        await page.InvokeAsync(() => page.Find("button[aria-label='Plein écran']").ClickAsync());
+        var alternate = next == "1.0.0" ? "2.0.0" : "1.0.0";
+        await page.InvokeAsync(() => page.Find("dialog " + pickerSelector).ChangeAsync(new() { Value = alternate }));
+        page.WaitForAssertion(() => Assert.AreEqual(Root(alternate), client.Calls.Last().Query.Root));
+        Assert.IsNotNull(page.Find("dialog " + pickerSelector));
+        await page.InvokeAsync(() => page.Find("dialog .relationship-map-toolbar button[aria-label='Quitter le plein écran']").ClickAsync());
+        await page.InvokeAsync(() => page.Find(pickerSelector).ChangeAsync(new() { Value = next }));
         await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("relations"));
         var detail = page.FindComponent<ConsoleResourceRelations>().Instance;
         Assert.AreEqual(Root(next), detail.Root);
@@ -213,6 +223,37 @@ public sealed partial class ResourceRelationsTests
             response.Headers.ETag = new("\"saved\"");
             return Task.FromResult(response);
         }
+    }
+
+    [TestMethod]
+    public async Task OverviewShowsDeclaredOriginsOnTheConnectedServiceAndInItsPreview()
+    {
+        using var locale = new TestCultureScope("fr-FR");
+        var storage = Node("rss-storage");
+        storage = storage with { Identity = storage.Identity with { Kind = "Storage" } };
+        var service = Node("rss-google-news");
+        service = service with { DisplayName = "RSS 2.0 - Google News", Identity = service.Identity with { Kind = "ConnectedService" } };
+        var endpoint = service with
+        {
+            Id = "external-service:news", State = "declared-external-service", Evidence = null,
+            ExternalService = new("https://news.google.com", "base-url")
+        };
+        var client = new Client([storage, service, endpoint],
+            [new(storage.Id, service.Id, "exact-dependency", "definition.connectedService"), new(service.Id, endpoint.Id, "declared-external-service")]);
+        using var context = Context(client);
+        context.ComponentFactories.AddStub<ConsoleResourcePreview>();
+        var page = context.Render<ResourceRelationshipMapCard>(p => p.Add(c => c.Client, client)
+            .Add(c => c.Root, storage.Id).Add(c => c.Context, ResourceScopeRef.Instance).Add(c => c.Namespace, ResourceNamespace.Default));
+        page.WaitForAssertion(() => Assert.AreEqual("false", page.Find("[data-testid=resource-relationship-map]").GetAttribute("aria-busy")));
+        var diagram = page.FindComponent<SystemGraphDiagram>().Instance;
+        Assert.HasCount(2, diagram.Page.Nodes);
+        Assert.HasCount(1, diagram.Page.Relations);
+        var card = diagram.Options!.OverviewCards![service.Id];
+        Assert.AreEqual("news.google.com", card.Subtitle);
+        Assert.AreEqual("https://news.google.com", card.SubtitleTooltip);
+        Assert.Contains("/connected-services/", card.DetailsHref!);
+        await page.InvokeAsync(() => diagram.SelectNode(service.Id));
+        Assert.Contains("https://news.google.com", page.Find(".map-detail-content dd").TextContent);
     }
 
     [TestMethod]

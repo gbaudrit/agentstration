@@ -26,6 +26,12 @@
     border-block-end: 1px solid var(--map-border);
 }
 .relationship-map-toolbar { flex-wrap: wrap; }
+.relationship-map-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem 1rem; min-width: 0; }
+.relationship-map-header-content { min-width: min(10rem, 100%); }
+.relationship-map-header-content ::deep .form-grid { display: block; margin: 0; }
+.relationship-map-header-content ::deep .form-field-heading { font-size: .75rem; }
+.relationship-map-header-content ::deep select { margin: 0; }
+.relationship-map-header-content > p { margin: 0; }
 .relationship-map-toolbar h2, .relationship-map-list h3, .relationship-map-detail h3 {
     display: flex;
     align-items: center;

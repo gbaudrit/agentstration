@@ -145,15 +145,29 @@
   overflow: hidden;
 }
 
+.overview-node-caption {
+  align-self: center;
+  min-width: 0;
+  text-align: center;
+}
+
 .overview-node-title {
   -webkit-line-clamp: 2;
-  align-self: center;
   font-size: 14px;
   font-weight: 650;
   line-height: 1.2;
   text-align: center;
   text-wrap: pretty;
   overflow-wrap: anywhere;
+}
+
+.overview-node-subtitle {
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--overview-muted);
+  font-size: 12px;
 }
 
 .overview-node-type {

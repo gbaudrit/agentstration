@@ -77,24 +77,32 @@ public sealed class ResourceRelationshipMapTests
             State = "declared-external-service",
             ExternalService = new("https://hindsight.invalid", "endpoint")
         };
+        var duplicate = endpoint with { Id = "external-service:hindsight:duplicate" };
+        var alternate = endpoint with
+        {
+            Id = "external-service:hindsight:alternate",
+            ExternalService = new("https://other.invalid:8443", "alternate")
+        };
         var otherStore = Node("Store", "Unrelated");
         var observation = new SystemGraphPage(
-            [agent, profile, storage, storageType, extension, extensionPin, service, pinned, endpoint, otherStore],
+            [agent, profile, storage, storageType, extension, extensionPin, service, pinned, endpoint, duplicate, alternate, otherStore],
             [
                 new(agent.Id, profile.Id, "agent-private-store-profile") { Label = "memoire" },
                 new(profile.Id, storage.Id, "exact-dependency", "snapshot.storage"),
                 new(storage.Id, storageType.Id, "exact-dependency", "definition.type") { Role = SystemGraphRelationRoles.ImplementationType },
                 new(storageType.Id, extensionPin.Id, "exact-dependency", "versions.contribution.provider") { Role = SystemGraphRelationRoles.ExtensionProvider },
                 new(storage.Id, pinned.Id, "exact-dependency", "definition.connectedService"),
-                new(service.Id, endpoint.Id, "declared-external-service")
+                new(service.Id, endpoint.Id, "declared-external-service"),
+                new(service.Id, duplicate.Id, "declared-external-service"),
+                new(service.Id, alternate.Id, "declared-external-service")
             ], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
 
         var map = ResourceRelationshipMaps.Create(observation, agent.Id);
-        var expected = new List<string> { agent.Id, profile.Id, storage.Id, service.Id };
-        if (current) expected.Add(endpoint.Id);
-        CollectionAssert.AreEquivalent(expected, map.Graph.Nodes.Select(node => node.Id).ToArray());
+        CollectionAssert.AreEquivalent(new[] { agent.Id, profile.Id, storage.Id, service.Id }, map.Graph.Nodes.Select(node => node.Id).ToArray());
         Assert.AreEqual("memoire", map.Links.Single(link => link.Caption == "PrivateMemory").Evidence.Paths.Single().Steps.Single().Label);
-        Assert.HasCount(current ? 4 : 3, map.Links);
+        Assert.HasCount(3, map.Links);
+        if (current) CollectionAssert.AreEqual(new[] { "https://hindsight.invalid", "https://other.invalid:8443" }, map.ExternalOrigins[service.Id].ToArray());
+        else Assert.IsEmpty(map.ExternalOrigins);
     }
 
     [TestMethod]
@@ -122,6 +130,28 @@ public sealed class ResourceRelationshipMapTests
             Assert.AreEqual(2, link.Paths.Single().Steps.Count);
         }
         else Assert.IsEmpty(map.Links);
+    }
+
+    [TestMethod]
+    public void KnowledgeOverviewGroupsRevisionConsumersUnderTheirAuthorizedAgent()
+    {
+        var knowledge = Node("KnowledgeVersion", "Nantes", version: "1.0.0");
+        var agent = Node("Agent", "Veille");
+        var first = Node("AgentRevision", "veille-1", version: "1");
+        var second = Node("AgentRevision", "veille-2", version: "2");
+        var unknown = Node("AgentRevision", "unresolved-owner", version: "1");
+        var access = new SystemGraphRelation(first.Id, knowledge.Id, SystemGraphRelationKinds.AgentKnowledgeExploitation);
+        var access2 = access with { Source = second.Id };
+        var observation = new SystemGraphPage([knowledge, agent, first, second, unknown],
+            [new(agent.Id, first.Id, "publication"), new(agent.Id, second.Id, "publication"), access, access2,
+                access with { Source = unknown.Id }], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+
+        var map = ResourceRelationshipMaps.Create(observation, knowledge.Id);
+        CollectionAssert.AreEquivalent(new[] { knowledge.Id, agent.Id }, map.Graph.Nodes.Select(node => node.Id).ToArray());
+        var link = map.Links.Single();
+        Assert.AreEqual(agent.Id, link.Evidence.Source.Id);
+        Assert.AreEqual(knowledge.Id, link.Evidence.Target.Id);
+        CollectionAssert.AreEquivalent(new[] { access, access2 }, link.Evidence.Paths.Select(path => path.Steps.Single()).ToArray());
     }
 
     [TestMethod]

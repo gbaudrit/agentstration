@@ -5,7 +5,11 @@ namespace Agentstration.Web.Console;
 
 public sealed record ResourceRelationshipMapLink(SystemExplorerLink Evidence, string Caption);
 public sealed record ResourceRelationshipMap(SystemGraphPage Graph, IReadOnlyList<ResourceRelationshipMapLink> Links,
-    IReadOnlyDictionary<string, IReadOnlyList<SystemGraphNode>> RepresentedNodes, bool Limited);
+    IReadOnlyDictionary<string, IReadOnlyList<SystemGraphNode>> RepresentedNodes, bool Limited)
+{
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> ExternalOrigins { get; init; } =
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+}
 
 /// <summary>Projects the same authorized relationships for any overview root; it does not resolve references.</summary>
 public static class ResourceRelationshipMaps
@@ -28,7 +32,7 @@ public static class ResourceRelationshipMaps
 
     private static readonly HashSet<string> CardKinds = new(StringComparer.Ordinal)
     {
-        "Flow", "Agent", "AgentRevision", "KnowledgeVersion", "DataSource", "Store", "StoreProfileVersion",
+        "Flow", "Agent", "KnowledgeVersion", "DataSource", "Store", "StoreProfileVersion",
         "DataSourceProfile", "Storage", "ConnectedService", "ExternalService"
     };
     private static readonly HashSet<string> IntermediateKinds = new(StringComparer.Ordinal)
@@ -38,7 +42,7 @@ public static class ResourceRelationshipMaps
     {
         var window = observation with
         {
-            Nodes = observation.Nodes.Where(node => CardKinds.Contains(node.DisplayKind) || IntermediateKinds.Contains(node.DisplayKind)).ToArray()
+            Nodes = observation.Nodes.Where(node => CardKinds.Contains(node.DisplayKind) || IntermediateKinds.Contains(node.DisplayKind) || node.DisplayKind == "AgentRevision").ToArray()
         };
         var summary = SystemExplorerSummaries.Create(observation, window, root,
             restrictAgentAccess: false, mergeKnowledgeUnits: false, preferDefinitions: true);
@@ -49,8 +53,10 @@ public static class ResourceRelationshipMaps
             observed.TryGetValue(first, out var left) && observed.TryGetValue(second, out var right) && SameRecordedGeneration(left, right);
 
         var rootLinks = summary.Links.Where(link => link.Source.Id == root).SelectMany(link => link.Paths).SelectMany(path => path.Steps).ToArray();
-        var revisions = rootLinks.Where(edge => edge.Kind == "publication" && nodes.GetValueOrDefault(edge.Target)?.DisplayKind == "AgentRevision")
-            .Select(edge => edge.Target).ToHashSet(StringComparer.Ordinal);
+        var revisionOwners = summary.Links.Where(link => link.Source.DisplayKind == "Agent" && link.Target.DisplayKind == "AgentRevision"
+                && link.Paths.Any(path => path.Steps is [{ Kind: "publication" }]))
+            .GroupBy(link => link.Target.Id, StringComparer.Ordinal).Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.Single().Source, StringComparer.Ordinal);
         // Keep only the exact local binding selected by this consumer of the publication.
         var selectedBindings = rootLinks.Where(edge => edge.ViaNodeId is not null &&
                 edge.Kind is (SystemGraphRelationKinds.AgentKnowledgeExploitation or "agent-knowledge-version"))
@@ -62,12 +68,17 @@ public static class ResourceRelationshipMaps
             {
                 if (path.Steps.Count != 1) continue;
                 var step = path.Steps[0];
-                var target = revisions.Contains(link.Target.Id) && link.Source.DisplayKind == "Flow" ? focus : link.Target;
-                var caption = Caption(link.Source, target, step);
+                // Revision edges remain inspectable as evidence on a single logical Agent card.
+                // The Agent's own overview still follows its saved selection for outgoing links.
+                if (focus.DisplayKind == "Agent" && link.Source.DisplayKind == "AgentRevision") continue;
+                var source = link.Source.DisplayKind == "AgentRevision" ? revisionOwners.GetValueOrDefault(link.Source.Id) : link.Source;
+                var target = link.Target.DisplayKind == "AgentRevision" ? revisionOwners.GetValueOrDefault(link.Target.Id) : link.Target;
+                if (source is null || target is null || source.Id == target.Id) continue;
+                var caption = Caption(source, target, step);
                 if (caption is null) continue;
                 if (step.Kind == "knowledge-local-binding" && focus.DisplayKind is ("Agent" or "AgentRevision")
                     && !selectedBindings.Contains((step.Source, step.Target))) continue;
-                transitions.Add((link.Source, target, caption, path));
+                transitions.Add((source, target, caption, path));
             }
 
         var outgoing = transitions.ToLookup(item => item.From.Id, StringComparer.Ordinal);
@@ -123,22 +134,27 @@ public static class ResourceRelationshipMaps
             ids.Contains(item.Evidence.Source.Id) && ids.Contains(item.Evidence.Target.Id)).ToList();
         var servicePins = links.Where(item => item.Evidence.Target.DisplayKind == "ConnectedService" && expanded.Contains(item.Evidence.Source.Id))
             .ToLookup(item => item.Evidence.Target.Id, item => item.Evidence.Paths, StringComparer.Ordinal);
-        foreach (var endpoint in grouped.Where(item => item.Evidence.Target.DisplayKind == "ExternalService" && expanded.Contains(item.Evidence.Source.Id)))
+        var externalOrigins = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var endpoint in grouped.Where(item => item.Evidence.Target.ExternalService is not null && expanded.Contains(item.Evidence.Source.Id)))
         {
-            // The currently declared origin only completes a path that reaches this service generation.
+            // Enrich the connected service only with declarations matching a generation reached by the map.
             var service = endpoint.Evidence.Source;
             var declaringNode = endpoint.Evidence.Paths[0].Steps[0].Source;
-            if ((service.Id == root && SameGeneration(root, declaringNode) ||
-                 servicePins[service.Id].SelectMany(paths => paths).Any(path => SameGeneration(path.Steps[^1].Target, declaringNode))) &&
-                Add(endpoint.Evidence.Target.Id))
-                links.Add(endpoint);
+            if (!(service.Id == root && SameGeneration(root, declaringNode)) &&
+                !servicePins[service.Id].SelectMany(paths => paths).Any(path => SameGeneration(path.Steps[^1].Target, declaringNode))) continue;
+            if (!externalOrigins.TryGetValue(service.Id, out var origins))
+                externalOrigins[service.Id] = origins = new(StringComparer.Ordinal);
+            origins.Add(endpoint.Evidence.Target.ExternalService!.Origin);
         }
         var graph = window with
         {
             Nodes = ids.Select(id => nodes[id]).ToArray(),
             Relations = links.Select(item => new SystemGraphRelation(item.Evidence.Source.Id, item.Evidence.Target.Id, item.Evidence.Id)).ToArray()
         };
-        return new(graph, links, summary.RepresentedNodes, limited);
+        return new(graph, links, summary.RepresentedNodes, limited)
+        {
+            ExternalOrigins = externalOrigins.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value.ToArray(), StringComparer.Ordinal)
+        };
 
         bool Add(string id)
         {
@@ -155,11 +171,11 @@ public static class ResourceRelationshipMaps
     private static string? Caption(SystemGraphNode source, SystemGraphNode target, SystemGraphRelation relation) =>
         (source.DisplayKind, target.DisplayKind, relation.Kind) switch
         {
-            ("Flow", "Agent" or "AgentRevision" or "Flow", "exact-dependency") when source.State == "publication" => "Calls",
+            ("Flow", "Agent" or "Flow", "exact-dependency") when source.State == "publication" => "Calls",
             ("Flow", "Flow", "publication") => "Publishes",
-            ("Agent" or "AgentRevision", "KnowledgeVersion", SystemGraphRelationKinds.AgentKnowledgeExploitation or "agent-knowledge-version") => "Knowledge",
-            ("Agent" or "AgentRevision", "Store", "agent-private-store") => "PrivateMemory",
-            ("Agent" or "AgentRevision", "StoreProfileVersion", "agent-private-store-profile") => "PrivateMemory",
+            ("Agent", "KnowledgeVersion", SystemGraphRelationKinds.AgentKnowledgeExploitation or "agent-knowledge-version") => "Knowledge",
+            ("Agent", "Store", "agent-private-store") => "PrivateMemory",
+            ("Agent", "StoreProfileVersion", "agent-private-store-profile") => "PrivateMemory",
             ("KnowledgeVersion", "KnowledgeBinding", "knowledge-local-binding") => "UsesData",
             ("KnowledgeBinding", "KnowledgeBoundUnit", "knowledge-unit") => "UsesData",
             ("KnowledgeBoundUnit", "DataSource" or "Store", "exact-dependency") => "UsesData",

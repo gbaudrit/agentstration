@@ -11,6 +11,8 @@ export interface OverviewCard {
   scopeLabel: string;
   detailsHref: string | null;
   hasQuickActions?: boolean;
+  subtitle?: string | null;
+  subtitleTooltip?: string | null;
 }
 export interface OverviewAction {
   id: string;
@@ -62,7 +64,10 @@ export const overviewNodes: NodeRenderers = {
             {icon && <span className="overview-node-icon" aria-hidden="true" style={{ maskImage: `url("${icon}")` }} />}
             {typeLabel && <div className="overview-node-type" title={typeLabel}>{typeLabel}</div>}
           </div>
-          <div className="overview-node-title" title={title}>{title}</div>
+          <div className="overview-node-caption">
+            <div className="overview-node-title" title={title}>{title}</div>
+            {card?.subtitle && <div className="overview-node-subtitle" title={card.subtitleTooltip ?? card.subtitle}>{card.subtitle}</div>}
+          </div>
           <div className="overview-node-footer">
             <div className="overview-node-actions">
               {actions.map(action => <a key={action.id}
