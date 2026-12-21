@@ -45,6 +45,7 @@ public sealed partial class DataSourceDatasetTests
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
         var model = new NantesClassifierFixture();
+        var clock = new PublicationClock();
         await using var factory = Factory().WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -56,12 +57,13 @@ public sealed partial class DataSourceDatasetTests
             {
                 services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model));
                 if (!publishCorpus) return;
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
                 services.AddSingleton(provider => new SealedOutputInterruption(ActivatorUtilities.CreateInstance<KnowledgeOutputPublisher>(provider)));
                 services.Replace(ServiceDescriptor.Singleton<IKnowledgeOutputPublisher>(provider => provider.GetRequiredService<SealedOutputInterruption>()));
             });
         });
         var services = factory.Services;
-        await using var worker = await AwpTestWorker.StartAsync(factory);
+        await using var worker = await AwpTestWorker.StartAsync(factory, clock: publishCorpus ? clock : null);
         var profile = RssTransformationTestData.Read("rss-2-0-complete")
             .Where(resource => publishCorpus || (!resource.Metadata.Name.StartsWith("nantes-classified-records", StringComparison.Ordinal)
                 && resource.Metadata.Name != "nantes-classification-projection")).ToArray();
@@ -93,7 +95,8 @@ public sealed partial class DataSourceDatasetTests
         var agentTemplate = (await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert", ct))!;
         SelectConsoleContext(client, Owner);
         using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(rss.Context);
-        await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres, legacyCollections: false);
+        await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres, legacyCollections: false,
+            clock: publishCorpus ? clock : null);
         using var catalogScope = services.CreateScope();
         var handlers = catalogScope.ServiceProvider.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
         var declarations = profile.Where(resource => resource.Kind
@@ -121,7 +124,7 @@ public sealed partial class DataSourceDatasetTests
         var alertAcquisition = await AcquireAsync(client, "nantes-metropole-alertes");
         if (publishCorpus)
         {
-            await VerifyNantesCorpusPublicationAsync(services, client, rss.Context, model, newsAcquisition, alertAcquisition, newsCount + alertCount, ct);
+            await VerifyNantesCorpusPublicationAsync(services, client, rss.Context, model, newsAcquisition, alertAcquisition, newsCount + alertCount, clock, ct);
             return;
         }
 

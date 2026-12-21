@@ -18,7 +18,7 @@ public sealed partial class DataSourceDatasetTests
 {
     private static async Task VerifyNantesCorpusPublicationAsync(IServiceProvider services, HttpClient client,
         RequestContext context, NantesClassifierFixture model, DataSourceAcquisitionResource news,
-        DataSourceAcquisitionResource alerts, int count, CancellationToken ct)
+        DataSourceAcquisitionResource alerts, int count, PublicationClock clock, CancellationToken ct)
     {
         const string name = "nantes-classified-records";
         var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
@@ -55,12 +55,14 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(previousCalls + count, model.Inputs.Count, "Every record must be classified before sealing.");
         var unpublished = await stores.GetAsync(Owner, ResourceNamespace.Default, name, ct);
         Assert.IsNull(unpublished.Value.Producers.Single().Publication);
+        Assert.IsNotNull(checkpoint.WriteNotAfter);
+        clock.Advance(checkpoint.WriteNotAfter.Value - clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        Assert.IsTrue(clock.GetUtcNow() > checkpoint.WriteNotAfter);
 
         using (scopes.PushSystem()) await projections.RecoverPendingAsync(ct);
         var completed = (await client.GetFromJsonAsync<KnowledgeProjectionResource>(projectionUrl, ct))!;
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, completed.State, $"{completed.ErrorCode} {completed.ErrorMessage}");
         Assert.AreEqual(accepted.Uid, completed.Uid);
-        Assert.IsNotNull(checkpoint.WriteNotAfter);
         Assert.AreEqual(checkpoint.WriteNotAfter, completed.WriteNotAfter);
         Assert.IsFalse(completed.ProducerPublicationPending);
         Assert.AreEqual(previousCalls + count, model.Inputs.Count, "Publication recovery must not rerun Agent invocations.");
@@ -127,5 +129,11 @@ public sealed partial class DataSourceDatasetTests
         var replay = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() =>
             invoker.InvokeAsync(call with { ScopeRef = ResourceScopeRef.Workspace(otherWorkspace.WorkspaceId) }, deadline, ct));
         Assert.AreEqual("store_tool_binding_invalid", replay.Code);
+    }
+    private sealed class PublicationClock : TimeProvider
+    {
+        private long ticks;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + TimeSpan.FromTicks(Interlocked.Read(ref ticks));
+        public void Advance(TimeSpan value) => Interlocked.Add(ref ticks, value.Ticks);
     }
 }
