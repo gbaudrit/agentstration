@@ -15,3 +15,25 @@ List the Tools in the Console once before importing the Flow so the workspace-sc
 To move delivery to Slack, Teams, email, or another MCP provider, create a new `notification-delivery` draft version, replace the Tool card with that provider's ordinary Tool, explicitly map the stable input to its schema, publish, and activate the version. The parent Flow and `notification.send` ToolDefinition keep their active Flow reference and do not change. Ordinary Condition, Transform, Tool, and Failure cards can implement fan-out and fallback.
 
 This is explicit delivery requested by a Workflow. Event-driven rules that observe run outcomes and decide whether to notify belong to #251; they can invoke the same delivery Flow.
+
+For a notification with expandable details, add optional `category`, `severity`, and `details` to the atomic Tool call:
+
+```json
+{
+  "title": "Low disk space",
+  "message": "5% of disk space remains.",
+  "category": "storage",
+  "severity": "warning",
+  "details": {
+    "description": "The backup completed. The next backup may run out of space.",
+    "infos": [
+      { "key": "Volume", "value": "/data" },
+      { "key": "Free space", "value": "12 GB of 240 GB" }
+    ]
+  }
+}
+```
+
+Categories are lowercase identifiers such as `storage`; severity accepts `info`, `success`, `warning`, or `error` and defaults to `info`. Supply a plain-text description, ordered information rows, or both. The Console displays the short message before expansion. When passing these fields through a reusable delivery Flow, declare them in its input contract and map them into the atomic Tool step.
+
+The category filter selects the 50 newest matching notifications in the active context. The unread count and **Mark all as read** always apply to the entire context. The sender and initiator come from authenticated execution context. For nested delivery Flows, the sender is the business Flow that started the chain, and the initiator is the principal or scheduled trigger. The Console links to the source Flow Run and step when the viewer has access to that run.

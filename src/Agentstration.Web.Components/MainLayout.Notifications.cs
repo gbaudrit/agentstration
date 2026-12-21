@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Components;
 using Agentstration.Web.Components.Models;
 using Agentstration.Web.Components.State;
 
@@ -11,6 +12,7 @@ public partial class MainLayout
     private bool refreshingNotifications;
     private bool markingNotificationsRead;
     private string? notificationError;
+    private string? notificationCategory;
 
     private string? NotificationScope => !ContextState.IsLoading && ContextState.Error is null
         && ContextMatchesLocation && ContextState.HasPermission("runs/read")
@@ -24,6 +26,7 @@ public partial class MainLayout
 
     private IEnumerable<NotificationItem> VisibleNotifications => Notifications.Items
         .Concat(CurrentInbox?.Items ?? [])
+        .Where(item => notificationCategory is null || item.Category == notificationCategory)
         .OrderByDescending(item => item.Timestamp);
 
     private int UnreadNotifications => Notifications.UnreadCount + (CurrentInbox?.UnreadCount ?? 0);
@@ -37,6 +40,12 @@ public partial class MainLayout
         return Notifications.IsPanelOpen ? RefreshNotificationsAsync() : Task.CompletedTask;
     }
 
+    private Task FilterNotificationsAsync(ChangeEventArgs args)
+    {
+        notificationCategory = args.Value is string { Length: > 0 } category ? category : null;
+        return RefreshNotificationsAsync();
+    }
+
     private void OnNotificationRefreshRequested() => _ = InvokeAsync(RefreshNotificationsAsync);
 
     private async Task RefreshNotificationsAsync()
@@ -44,7 +53,10 @@ public partial class MainLayout
         var scope = NotificationScope;
         var version = ++notificationRefreshVersion;
         if (scope != loadedNotificationScope)
+        {
             inbox = null;
+            notificationCategory = null;
+        }
         loadedNotificationScope = scope;
         notificationError = null;
         refreshingNotifications = scope is not null;
@@ -55,7 +67,7 @@ public partial class MainLayout
         var token = lifetimeCancellation.Token;
         try
         {
-            var result = await NotificationSource.GetAsync(scope, token);
+            var result = await NotificationSource.GetAsync(scope, notificationCategory, token);
             if (!token.IsCancellationRequested && version == notificationRefreshVersion && scope == NotificationScope)
                 inbox = result;
         }

@@ -60,4 +60,12 @@
   <data name="ReturnToPreviousContext" xml:space="preserve"><value>Return to the previous context</value></data>
   <data name="ContextResourceUnavailableTitle" xml:space="preserve"><value>Resource unavailable in this context</value></data>
   <data name="ContextResourceUnavailableMessage" xml:space="preserve"><value>This resource is not accessible in the selected context. You can browse the available resources or return to the previous context.</value></data>
+<data name="NotificationCategory" xml:space="preserve"><value>Category</value></data>
+<data name="AllNotificationCategories" xml:space="preserve"><value>All categories</value></data>
+<data name="NotificationCategory.storage" xml:space="preserve"><value>Storage</value></data>
+<data name="NoNotificationsInCategory" xml:space="preserve"><value>No notifications in this category.</value></data>
+<data name="NotificationSender" xml:space="preserve"><value>Sent by {0}</value></data>
+<data name="NotificationInitiator" xml:space="preserve"><value>Started by {0}</value></data>
+<data name="NotificationViewRun" xml:space="preserve"><value>View run</value></data>
+<data name="NotificationScheduledTrigger" xml:space="preserve"><value>Scheduled trigger</value></data>
 </root>

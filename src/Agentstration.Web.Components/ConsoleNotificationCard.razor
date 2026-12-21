@@ -1,0 +1,74 @@
+@using Agentstration.Web.Components.Localization
+@using Microsoft.Extensions.Localization
+@inject IStringLocalizer<MainLayoutStrings> Localizer
+
+<article class="console-notice @(Item.IsRead ? null : "console-notice-unread")">
+    <details>
+        <summary>
+            <span class="notice-heading">
+                <strong>@Item.Title</strong>
+                <span class="notice-chevron" aria-hidden="true"><UiIcon Name="chevron-down" /></span>
+            </span>
+            <span class="notice-tags">
+                <StatusBadge Text="@Localizer[$"NotificationTone.{Item.Status}"]" Status="@Item.Status" />
+                @if (Item.Category is { } category)
+                {
+                    <span class="notice-category">@CategoryLabel(Localizer, category)</span>
+                }
+            </span>
+            <span class="notice-preview @(Item.Description is null ? "notice-preview-wrappable" : null)">@Item.Message</span>
+            <span class="notice-meta">
+                @if (ActorLabel(Item.Sender) is { } sender)
+                {
+                    <span class="notice-sender">@Localizer["NotificationSender", sender]</span>
+                }
+                <time datetime="@Item.Timestamp.ToString("O")">@Item.Timestamp.LocalDateTime.ToString("g")</time>
+            </span>
+        </summary>
+        @{ var initiator = ActorLabel(Item.InitiatedBy); }
+        @if (Item.Infos.Count > 0 || Item.Description is not null || initiator is not null || Item.ExecutionUrl is not null)
+        {
+            <div class="notice-body">
+                @if (Item.Infos.Count > 0)
+                {
+                    <dl class="notice-facts">
+                        @foreach (var (key, value) in Item.Infos)
+                        {
+                            <div><dt>@key</dt><dd>@value</dd></div>
+                        }
+                    </dl>
+                }
+                @if (Item.Description is { } description)
+                {
+                    <p class="notice-description">@description</p>
+                }
+                @if (initiator is not null || Item.ExecutionUrl is not null)
+                {
+                    <div class="notice-footer">
+                        @if (initiator is not null)
+                        {
+                            <span>@Localizer["NotificationInitiator", initiator]</span>
+                        }
+                        @if (Item.ExecutionUrl is { } url)
+                        {
+                            <a href="@url">@Localizer["NotificationViewRun"] <UiIcon Name="arrow-right" /></a>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </details>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public NotificationItem Item { get; set; } = default!;
+
+    internal static string CategoryLabel(IStringLocalizer<MainLayoutStrings> localizer, string category)
+    {
+        var label = localizer[$"NotificationCategory.{category}"];
+        return label.ResourceNotFound ? category : label.Value;
+    }
+
+    private string? ActorLabel(NotificationActor? actor) => actor?.DisplayName ??
+        (actor?.Kind == "trigger" ? Localizer["NotificationScheduledTrigger"].Value : null);
+}

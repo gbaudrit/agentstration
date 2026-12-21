@@ -311,6 +311,7 @@ public sealed record InternalMcpToolInvocation(
     string? RunId = null,
     string? FlowStepId = null)
 {
+    public string? CallerDisplayName { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool Simulation { get; init; }
 }

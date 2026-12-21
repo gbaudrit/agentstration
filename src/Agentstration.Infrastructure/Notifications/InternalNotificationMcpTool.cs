@@ -1,25 +1,75 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Application.Work;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Agentstration.Work;
+using Agentstration.Work.Storage.Abstractions;
 
 namespace Agentstration.Infrastructure.Notifications;
 
 public sealed class WorkNotificationMcpToolDefinitionProvider : IInternalMcpToolDefinitionProvider
 {
+    private static readonly object Category = new
+    {
+        type = "string",
+        maxLength = WorkplaceService.MaximumNotificationCategoryLength,
+        pattern = WorkplaceService.NotificationCategoryPattern,
+        description = "Optional category identifier, such as storage."
+    };
+
+    private static readonly object Severity = new
+    {
+        type = "string",
+        @enum = new[] { "info", "success", "warning", "error" },
+        description = "Optional notification severity. Defaults to info."
+    };
+
+    private static readonly object Details = new
+    {
+        type = "object",
+        description = "Optional plain-text description and ordered information rows.",
+        properties = new
+        {
+            description = new { type = "string", maxLength = WorkplaceService.MaximumNotificationDescriptionLength, pattern = @"\S" },
+            infos = new
+            {
+                type = "array",
+                maxItems = WorkplaceService.MaximumNotificationInfoCount,
+                items = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        key = new { type = "string", maxLength = WorkplaceService.MaximumNotificationInfoKeyLength, pattern = @"\S", description = "Display label." },
+                        value = new { type = "string", maxLength = WorkplaceService.MaximumNotificationInfoValueLength, pattern = @"\S", description = "Display-ready text." }
+                    },
+                    required = new[] { "key", "value" },
+                    additionalProperties = false
+                }
+            }
+        },
+        additionalProperties = false
+    };
+
     public InternalMcpToolDefinition Definition { get; } = new(
         AgentstrationInternalTools.NotificationCreate,
         "Create in-product notification",
-        "Creates a durable in-product notification for the current Workspace. Use it to notify the user about a relevant event or result. Agentstration generates a unique notification identity for every creation. Optional actions can target only local Agentstration paths, not external URLs.",
+        "Creates a durable in-product notification for the current context. Use it to notify the user about a relevant event or result. Agentstration generates a unique notification identity and derives provenance from execution context. Optional actions can target only local Agentstration paths, not external URLs.",
         JsonSerializer.SerializeToElement(new
         {
             type = "object",
             properties = new
             {
                 title = new { type = "string", maxLength = 200, pattern = @"\S", description = "Short user-visible notification heading." },
-                message = new { type = "string", maxLength = 4000, pattern = @"\S", description = "User-visible notification body." },
+                message = new { type = "string", maxLength = 4000, pattern = @"\S", description = "Short user-visible notification preview." },
+                category = Category,
+                severity = Severity,
+                details = Details,
                 actionUrl = new { type = "string", maxLength = 2048, pattern = @"^/(?!/)[^\\]*$", description = "Optional local absolute Agentstration path beginning with one slash. External URLs and backslashes are not supported." },
                 dryRun = new { type = "boolean", description = "Returns a notification preview without creating it." }
             },
@@ -36,6 +86,9 @@ public sealed class WorkNotificationMcpToolDefinitionProvider : IInternalMcpTool
                 dryRun = new { type = "boolean" },
                 title = new { type = "string" },
                 message = new { type = "string" },
+                category = Category,
+                severity = Severity,
+                details = Details,
                 actionUrl = new { type = "string" }
             },
             oneOf = new object[]
@@ -49,47 +102,139 @@ public sealed class WorkNotificationMcpToolDefinitionProvider : IInternalMcpTool
 
 public sealed class WorkNotificationMcpTool(
     WorkplaceService workplace,
-    WorkNotificationMcpToolDefinitionProvider definitionProvider) : IInternalMcpToolHandler
+    WorkNotificationMcpToolDefinitionProvider definitionProvider,
+    FlowRunService flowRuns,
+    FlowService flows,
+    IIdentityStore identities,
+    IWorkItemRepository workItems) : IInternalMcpToolHandler
 {
+    private static readonly JsonSerializerOptions PreviewJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
     public InternalMcpToolDefinition Definition => definitionProvider.Definition;
 
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken cancellationToken)
     {
-        if (invocation.Arguments.ValueKind != JsonValueKind.Object)
+        var arguments = invocation.Arguments;
+        if (arguments.ValueKind != JsonValueKind.Object)
             throw new ToolDefinitionInvocationException("notification_arguments_invalid", "Notification arguments must be a JSON object.");
-        var allowed = new HashSet<string>(["title", "message", "actionUrl", ToolDryRunContract.ParameterName], StringComparer.Ordinal);
-        var unknown = invocation.Arguments.EnumerateObject().Select(value => value.Name).FirstOrDefault(value => !allowed.Contains(value));
+        var properties = Definition.InputSchema.GetProperty("properties");
+        var unknown = arguments.EnumerateObject().Select(value => value.Name).FirstOrDefault(name => !properties.TryGetProperty(name, out _));
         if (unknown is not null)
             throw new ToolDefinitionInvocationException("notification_argument_unknown", $"Notification argument '{unknown}' is not declared by the Tool schema.");
-        var title = Required(invocation.Arguments, "title");
-        var message = Required(invocation.Arguments, "message");
-        var actionUrl = Optional(invocation.Arguments, "actionUrl");
-        if (ToolDryRunContract.IsEnabled(invocation.Arguments))
-            return JsonSerializer.SerializeToElement(new { dryRun = true, title, message, actionUrl });
 
-        WorkplaceService.NotificationDelivery delivery;
         try
         {
-            delivery = await workplace.DeliverNotificationAsync(new WorkplaceService.DeliverNotificationCommand(
+            var command = WorkplaceService.ValidateNotification(new WorkplaceService.DeliverNotificationCommand(
                 invocation.WorkspaceId,
-                title,
-                message,
-                actionUrl,
+                Required(arguments, "title"),
+                Required(arguments, "message"),
+                Optional(arguments, "actionUrl"),
                 invocation.CorrelationId,
                 invocation.RunId,
                 invocation.FlowStepId,
-                invocation.CallId), cancellationToken);
+                invocation.CallId)
+            {
+                Category = Optional(arguments, "category"),
+                Severity = Optional(arguments, "severity"),
+                Details = arguments.TryGetProperty("details", out var details)
+                    ? details.Deserialize<WorkNotificationDetails>(JsonSerializerOptions.Web) : null
+            });
+            ToolInputSchemaValidator.Validate(Definition.InputSchema, arguments);
+            if (invocation.Simulation || ToolDryRunContract.IsEnabled(arguments))
+                return JsonSerializer.SerializeToElement(new
+                {
+                    dryRun = true,
+                    command.Title,
+                    command.Message,
+                    command.ActionUrl,
+                    command.Category,
+                    severity = command.Severity ?? "info",
+                    command.Details
+                }, PreviewJson);
+
+            var (sender, initiatedBy) = await ResolveActorsAsync(invocation, cancellationToken);
+            var delivery = await workplace.DeliverNotificationAsync(
+                command with { Sender = sender, InitiatedBy = initiatedBy }, cancellationToken);
+            return JsonSerializer.SerializeToElement(new
+            {
+                dryRun = false,
+                notificationId = delivery.Notification.Id.Value,
+                createdAt = delivery.Notification.CreatedAt
+            });
         }
         catch (WorkValidationException exception)
         {
             throw new ToolDefinitionInvocationException(exception.Code, exception.Message, exception);
         }
-        return JsonSerializer.SerializeToElement(new
+        catch (ToolInputValidationException exception)
         {
-            dryRun = false,
-            notificationId = delivery.Notification.Id.Value,
-            createdAt = delivery.Notification.CreatedAt
-        });
+            throw new ToolDefinitionInvocationException(exception.Code, exception.Message, exception);
+        }
+        catch (JsonException exception)
+        {
+            throw new ToolDefinitionInvocationException("notification_details_invalid", "Notification details must contain plain text and ordered key/value rows.", exception);
+        }
+    }
+
+    private async Task<(WorkNotificationActor Sender, WorkNotificationActor Initiator)> ResolveActorsAsync(
+        InternalMcpToolInvocation invocation, CancellationToken token)
+    {
+        var scope = new FlowRunScope(invocation.TenantId, invocation.WorkspaceId, invocation.PrincipalId);
+        if (invocation.RunId is { } runId && await flowRuns.GetAsync(runId, scope, token) is { } source)
+        {
+            var root = await FindBusinessRunAsync(source.Value, token);
+            var address = ScopedResourceAddress.Create(root.DefinitionSnapshot.ScopeRef,
+                root.FlowId.Namespace, FlowResourceKinds.Flow, root.FlowId.Value);
+            var flow = await flows.GetExactAsync(address.ScopeRef, root.FlowId, token);
+            var sender = new WorkNotificationActor("flow", address.ToString(), flow?.Value.DisplayName ?? flow?.Value.Name ?? root.FlowId.Value);
+            var initiator = root.InvocationOrigin == FlowInvocationOrigin.Trigger
+                ? await TriggerActorAsync(root, token)
+                : await PrincipalActorAsync(root.Scope.PrincipalId, token);
+            return (sender, initiator);
+        }
+
+        var principal = await PrincipalActorAsync(invocation.PrincipalId, token);
+        var directSender = invocation.CallerKind == ToolDefinitionCallerKind.Agent
+            && invocation.CallerId is { } agent && agent.StartsWith("agent:", StringComparison.Ordinal)
+            ? new WorkNotificationActor("agent", agent, invocation.CallerDisplayName ?? agent[6..])
+            : principal;
+        return (directSender, principal);
+    }
+
+    private async Task<FlowRun> FindBusinessRunAsync(FlowRun source, CancellationToken token)
+    {
+        var run = source;
+        var visited = new HashSet<string>(StringComparer.Ordinal) { source.Id };
+        while (run.ParentFlowRunId is { } parentId && visited.Count <= 64 && visited.Add(parentId))
+        {
+            var parent = await flowRuns.GetAsync(parentId, source.Scope, token);
+            if (parent is null || parent.Value.Scope != source.Scope)
+                break;
+            run = parent.Value;
+        }
+
+        return run;
+    }
+
+    private async Task<WorkNotificationActor> TriggerActorAsync(FlowRun run, CancellationToken token)
+    {
+        if (Guid.TryParse(run.WorkItemResourceId, out var workItemId))
+        {
+            var work = await workItems.GetExactAsync(run.ExecutionScopeRef, run.Scope.PrincipalId, new WorkItemId(workItemId), token);
+            if (work?.Value.Metadata.TryGetValue("triggerUid", out var uid) == true)
+                return new("trigger", uid, work.Value.Title ?? work.Value.Metadata.GetValueOrDefault("triggerName"));
+        }
+
+        return new("trigger", run.CausationId ?? run.Id, null);
+    }
+
+    private async Task<WorkNotificationActor> PrincipalActorAsync(Guid principalId, CancellationToken token)
+    {
+        var principal = await identities.GetPrincipalAsync(principalId, token);
+        return new("principal", principalId.ToString("D"), principal?.DisplayName);
     }
 
     private static string Required(JsonElement arguments, string name) =>

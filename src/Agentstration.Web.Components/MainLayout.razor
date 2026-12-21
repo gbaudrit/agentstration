@@ -188,19 +188,40 @@
             {
                 <p class="error-panel" role="alert">@T(error)</p>
             }
-            @if (CanMarkNotificationsRead)
-            {
-                <button class="text-button" disabled="@markingNotificationsRead" @onclick="MarkNotificationsReadAsync">@T("MarkAllRead")</button>
-            }
-            @foreach (var item in VisibleNotifications)
-            {
-                <article class="notification-item" @key="item.Id"><strong>@item.Title</strong><StatusBadge Text="@T($"NotificationTone.{item.Status}")" Status="@item.Status" /><p>@item.Message</p><time datetime="@item.Timestamp.ToString("O")">@item.Timestamp.LocalDateTime.ToString("g")</time></article>
-            }
-            @if (Notifications.Items.Count == 0 && CurrentInbox is not { Items.Count: > 0 } && CurrentNotificationError is null)
+            <div class="notification-toolbar">
+                @if (CurrentInbox is { Categories.Count: > 0 } currentInbox)
+                {
+                    <label class="notification-filter">
+                        <span>@T("NotificationCategory")</span>
+                        <select value="@notificationCategory" @onchange="FilterNotificationsAsync">
+                            <option value="">@T("AllNotificationCategories")</option>
+                            @foreach (var category in currentInbox.Categories.OrderBy(category => ConsoleNotificationCard.CategoryLabel(Localizer, category), StringComparer.CurrentCulture))
+                            {
+                                <option value="@category">@ConsoleNotificationCard.CategoryLabel(Localizer, category)</option>
+                            }
+                        </select>
+                    </label>
+                }
+                @if (CanMarkNotificationsRead)
+                {
+                    <button class="text-button" disabled="@markingNotificationsRead" @onclick="MarkNotificationsReadAsync">@T("MarkAllRead")</button>
+                }
+            </div>
+            <div class="notification-list" aria-busy="@(refreshingNotifications ? "true" : "false")">
+                @foreach (var item in VisibleNotifications)
+                {
+                    <ConsoleNotificationCard @key="item.Id" Item="item" />
+                }
+            </div>
+            @if (!VisibleNotifications.Any() && CurrentNotificationError is null)
             {
                 @if (NotificationScope is not null && refreshingNotifications)
                 {
                     <p class="muted" role="status">@T("NotificationsLoading")</p>
+                }
+                else if (notificationCategory is not null)
+                {
+                    <p class="muted" role="status">@T("NoNotificationsInCategory")</p>
                 }
                 else
                 {

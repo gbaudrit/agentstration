@@ -71,6 +71,42 @@ public sealed class MainLayoutPlatformStatusTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Category", "Storage", "Sent by Daily backup", "Started by Alice", "View run")]
+    [DataRow("fr-FR", "Catégorie", "Stockage", "Émis par Daily backup", "Lancé par Alice", "Voir l’exécution")]
+    public void CategorizedNotificationsHaveACompactSummaryAndOrderedDetails(
+        string locale, string categoryLabel, string storage, string sender, string initiator, string execution)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        context.Services.AddSingleton<IConsoleNotificationSource, CategorizedNotificationSource>();
+        var rendered = RenderAgentsRoute(context);
+
+        rendered.Find("[data-testid='console-notifications-trigger']").Click();
+
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual(categoryLabel, rendered.Find(".notification-filter span").TextContent);
+            Assert.AreEqual(storage, rendered.Find("option[value='storage']").TextContent);
+            var card = rendered.FindAll(".console-notice").Single(notice => notice.TextContent.Contains("Low disk space", StringComparison.Ordinal));
+            var summary = card.QuerySelector("summary")!;
+            StringAssert.Contains(summary.TextContent, "5% remaining.");
+            StringAssert.Contains(summary.TextContent, sender);
+            Assert.IsFalse(summary.TextContent.Contains(initiator, StringComparison.Ordinal));
+            Assert.IsFalse(card.QuerySelector("details")!.HasAttribute("open"));
+            Assert.AreEqual("The next backup may run out of space.", card.QuerySelector(".notice-description")!.TextContent);
+            CollectionAssert.AreEqual(new[] { "Volume", "Free space" }, card.QuerySelectorAll("dt").Select(label => label.TextContent).ToArray());
+            Assert.AreEqual(initiator, card.QuerySelector(".notice-footer span")!.TextContent);
+            Assert.AreEqual(execution, card.QuerySelector(".notice-footer a")!.TextContent.Trim());
+        });
+
+        rendered.Find(".notification-filter select").Change("storage");
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".console-notice")));
+        rendered.Find(".notification-filter select").Change(string.Empty);
+        rendered.WaitForAssertion(() => Assert.HasCount(2, rendered.FindAll(".console-notice")));
+    }
+
+    [TestMethod]
     public void NoActiveDeploymentsRendersAsHealthy()
     {
         using var culture = new CultureScope("fr-FR");
@@ -160,9 +196,32 @@ public sealed class MainLayoutPlatformStatusTests
                 Guid.NewGuid(), "default", "Default workspace", new HashSet<string> { "runs/read" }, []));
     }
 
+    private sealed class CategorizedNotificationSource : IConsoleNotificationSource
+    {
+        private readonly NotificationItem storage = new(Guid.NewGuid(), "Low disk space", "5% remaining.", DateTimeOffset.UnixEpoch, UiStatus.Warning)
+        {
+            Category = "storage",
+            Sender = new("flow", "Daily backup"),
+            InitiatedBy = new("principal", "Alice"),
+            Description = "The next backup may run out of space.",
+            Infos = [KeyValuePair.Create("Volume", "/data"), KeyValuePair.Create("Free space", "12 GB")],
+            ExecutionUrl = "/flow-runs/daily-backup"
+        };
+
+        private readonly NotificationItem other = new(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch, UiStatus.Info);
+
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
+            Task.FromResult(new ConsoleNotificationInbox(category == "storage" ? [storage] : [storage, other], 2)
+            {
+                Categories = ["storage"]
+            });
+
+        public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     private sealed class UnavailableNotificationSource : IConsoleNotificationSource
     {
-        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, CancellationToken cancellationToken) =>
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
             Task.FromException<ConsoleNotificationInbox>(new HttpRequestException("Work API unavailable."));
 
         public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
