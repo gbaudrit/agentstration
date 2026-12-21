@@ -134,7 +134,7 @@ which the selected version does not support. Component fixtures cover an
 extension-provided type and typed standard/protected exports independently of a
 live provider.
 
-Links into `/data-sources` and `/knowledge-sources` preserve their existing
+Links into `/data-sources` and `/data-projections` preserve their existing
 administration journeys. Their actual Storage selectors, dataset rules and
 independent Snapshot output behavior remain #1041/#1042, which own those contracts.
 There is no inline connection form or consumer override of a Storage envelope.

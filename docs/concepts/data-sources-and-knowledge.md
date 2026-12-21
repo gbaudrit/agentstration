@@ -204,9 +204,9 @@ The Console **Consultation** tab uses the same three operations. The editor's
 Data Source and Flow dependencies after confirmation. Ordinary saving preserves
 unchanged pins.
 
-An optional custom `knowledge.retrieval/v1` Flow can still serve the historical
-`/search`, `/query` and `/read` REST endpoints. Native endpoints under
-`/api/knowledgesources/{name}/content/` are `read`, `search-regex` and `status`
+An optional custom `knowledge.retrieval/v1` Flow can serve the Projection's
+`/search`, `/query` and `/read` operations. Native endpoints under
+`/api/projections/{name}/content/` are `read`, `search-regex` and `status`
 (all POST; preparation returns HTTP 202). Native access invokes no retrieval Flow
 and creates no synthetic Flow Run. See [ADR-0210](../decisions/0210-knowledge-exposes-native-snapshot-access-tools.md).
 
