@@ -8,6 +8,7 @@
   <ItemDefinitionGroup>
     <ProjectReference>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Private>false</Private>
     </ProjectReference>
   </ItemDefinitionGroup>
   <!-- Keep the service projects in the standalone AppHost build graph. -->
