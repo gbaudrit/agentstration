@@ -101,7 +101,8 @@ export class ResourceAccessPage {
       expect(response?.status(), `Managed Tool route '${route.toString()}'`).toBe(200);
       await this.page.getByTestId(TestIds.resourceAdministration.toolDetails).waitFor({ state: 'visible' });
     }).toPass({ timeout: 30_000 });
-    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeDisabled();
+    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeEnabled();
+    await expect(this.page.locator('.resource-readonly-notice')).toBeVisible();
     await selectResourceSection(this.page, 'access');
     await this.panel.waitFor({ state: 'visible' });
     await expect(this.panel).toHaveAttribute('data-resource-managed', 'true');

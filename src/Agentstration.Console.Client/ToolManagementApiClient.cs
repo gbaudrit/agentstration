@@ -34,6 +34,8 @@ public interface IToolsClient
         GetToolAsync(@namespace, name, cancellationToken);
     Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken) =>
         @namespace.IsDefault ? SetEnabledAsync(name, enabled, etag, cancellationToken) : throw new NotSupportedException("This client does not support namespaced Tools.");
+    Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Exact-scope Tool activation is not implemented by this client.");
     Task<RunToolResponse> RunToolAsync(ResourceNamespace @namespace, string name, RunToolRequest request, CancellationToken cancellationToken) =>
         throw new NotSupportedException("This client does not support Tool execution.");
     Task<RunToolResponse> RunToolAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, RunToolRequest request, CancellationToken cancellationToken) =>
@@ -117,9 +119,15 @@ public sealed class ToolsApiClient(HttpClient httpClient) : IToolsClient
     public async Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(string name, bool enabled, string? etag, CancellationToken cancellationToken)
         => await SetEnabledAsync(ResourceNamespace.Default, name, enabled, etag, cancellationToken);
 
-    public async Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken)
+    public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken) =>
+        SetEnabledCoreAsync(@namespace, name, enabled, etag, null, cancellationToken);
+
+    public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken) =>
+        SetEnabledCoreAsync(@namespace, name, enabled, etag, scopeRef, cancellationToken);
+
+    private async Task<ResourceSnapshot<ToolResource>> SetEnabledCoreAsync(ResourceNamespace @namespace, string name, bool enabled, string? etag, ResourceScopeRef? scopeRef, CancellationToken cancellationToken)
     {
-        using var message = new HttpRequestMessage(HttpMethod.Put, ToolPath(@namespace, name, child: "enabled")) { Content = JsonContent.Create(new SetToolEnabledRequest(enabled)) };
+        using var message = new HttpRequestMessage(HttpMethod.Put, ToolPath(@namespace, name, scopeRef, "enabled")) { Content = JsonContent.Create(new SetToolEnabledRequest(enabled)) };
         if (!string.IsNullOrWhiteSpace(etag)) message.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
         using var response = await httpClient.SendAsync(message, cancellationToken);
         return await ReadToolAsync(response, cancellationToken);

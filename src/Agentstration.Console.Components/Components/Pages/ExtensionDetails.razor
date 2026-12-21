@@ -188,7 +188,7 @@ else
     @if (path == "contributions")
     {
         <section class="panel resource-section">
-            <div class="panel-header"><div><p class="eyebrow">@T("Contributions")</p><h2>@T("Contributions")</h2><p>@T("Contributions.Description")</p></div><span>@(item.Extension is { } discovered ? T("ContributionCount", discovered.Contributions.Count) : "—")</span></div>
+            <div class="panel-header extension-contributions-header"><div><h2>@T("Contributions")</h2><p>@T("Contributions.Description")</p></div><span>@(item.Extension is { } discovered ? T("ContributionCount", discovered.Contributions.Count) : "—")</span></div>
             @if (item.Extension?.Contributions.Count > 0)
             {
                 <div class="extension-contribution-list" data-testid="extension-contribution-list">
@@ -216,14 +216,24 @@ else
                             @if (tools.Count > 0 || resources.Count > 0)
                             {
                                 <div class="extension-materialized-resources">
-                                    <p class="extension-materialized-label">@T("MaterializedResources", tools.Count + resources.Count)</p>
-                                    <ul class="resource-links">
+                                    <ul class="extension-materialized-list" aria-label="@T("MaterializedResources", tools.Count + resources.Count)">
                                         @foreach (var tool in tools)
                                         {
-                                            <li><CollectionIdentity DisplayName="@tool.Definition.DisplayName" Namespace="@tool.Namespace.Value" Name="@tool.Name" Href="@(toolState != "Conflict" ? ToolUrl(tool) : null)" IconName="wrench">
-                                                <IconBadges><ResourceScopeBadge ScopeRef="tool.ScopeRef" IconOnly /><ManagedResourceBadge IsManaged="@tool.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" IconOnly /></IconBadges>
-                                                <Badges><small>@T("ContributionKind.tool") · @tool.Definition.ExternalId</small></Badges>
-                                            </CollectionIdentity>@if (toolState != "Conflict" && tool.ScopeRef is { } owner) { <CollectionActions ResourceName="@tool.Name"><a href="@ToolUrl(tool)"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a><button type="button" data-testid="extension-tool-preview" disabled="@(contextState?.HasPermission(AuthorizationPermissions.ResourcesRead) != true)" @onclick="() => toolPreview?.Open(ScopedResourceAddress.Create(owner, tool.Namespace, tool.Kind, tool.Name))"><UiIcon Name="eye" />@Shared["Preview"]</button></CollectionActions> }</li>
+                                            <li @key="(tool.ScopeRef, tool.Address)">
+                                                <CollectionIdentity DisplayName="@tool.Definition.DisplayName" Namespace="@tool.Namespace.Value" Name="@tool.Name" Href="@(toolState != "Conflict" ? ToolUrl(tool) : null)" IconName="wrench">
+                                                    <IconBadges><ResourceScopeBadge ScopeRef="tool.ScopeRef" IconOnly /><ManagedResourceBadge IsManaged="@tool.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" IconOnly /></IconBadges>
+                                                </CollectionIdentity>
+                                                @if (toolState != "Conflict" && tool.ScopeRef is { } owner)
+                                                {
+                                                    <CollectionActions ResourceName="@tool.Definition.DisplayName">
+                                                        <Primary><ResourceActivationToggle Enabled="tool.Definition.Enabled" EnabledChanged="value => SetToolEnabledAsync(tool, value)" Disabled="@(!CanChangeToolActivation(tool) || Busy)" ShowStateLabel /></Primary>
+                                                        <Secondary>
+                                                            <a href="@ToolUrl(tool)"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
+                                                            <button type="button" data-testid="extension-tool-preview" disabled="@(contextState?.HasPermission(AuthorizationPermissions.ResourcesRead) != true)" @onclick="() => toolPreview?.Open(ScopedResourceAddress.Create(owner, tool.Namespace, tool.Kind, tool.Name))"><UiIcon Name="eye" />@Shared["Preview"]</button>
+                                                        </Secondary>
+                                                    </CollectionActions>
+                                                }
+                                            </li>
                                         }
                                         @foreach (var resource in resources)
                                         {
