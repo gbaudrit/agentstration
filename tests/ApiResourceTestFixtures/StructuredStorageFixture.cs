@@ -102,7 +102,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     internal static async Task<StructuredStorageFixture> StartAsync(IServiceProvider services, HttpClient secretClient,
         ResourceScopeRef owner, bool postgres, JsonElement? documentSchema = null,
         Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null, bool legacyCollections = true,
-        IReadOnlyDictionary<string, string?>? extensionSettings = null)
+        IReadOnlyDictionary<string, string?>? extensionSettings = null, TimeProvider? clock = null)
     {
         var connectionText = postgres ? RequirePostgreSql() : Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
         var connection = new NpgsqlConnectionStringBuilder(connectionText ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;SslMode=Disable");
@@ -117,6 +117,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         if (extensionSettings is not null)
             builder.Configuration.AddInMemoryCollection(extensionSettings);
         builder.Services.AddPostgreSqlDocuments(builder.Configuration);
+        if (clock is not null) builder.Services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
         builder.Services.AddAepStaticBearerAuthentication(o => o.AddToken("fixture", "product", Credential));
         var factory = new BindingFactory(postgres, secretClient,
             builder.Configuration.GetSection(AscStructuredIngestionLimits.SectionName).Get<AscStructuredIngestionLimits>());

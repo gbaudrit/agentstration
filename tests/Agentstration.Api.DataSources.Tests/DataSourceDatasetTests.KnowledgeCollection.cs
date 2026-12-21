@@ -1,0 +1,299 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Agentstration.Awp.Abstractions;
+using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Contracts;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
+using Agentstration.Infrastructure.Declarative;
+using Agentstration.Knowledge;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
+using Agentstration.Stores;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Agentstration.Management.Tests;
+
+public sealed partial class DataSourceDatasetTests
+{
+    [TestMethod]
+    [DataRow("replacement")]
+    [DataRow("expired")]
+    [DataRow("withdrawn")]
+    public async Task RetainedKnowledgeCollectionReopensItsExactAcquisition(string scenario)
+    {
+        StructuredStorageFixture.RequirePostgreSql();
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var ct = limit.Token;
+        var clock = new CollectionClock();
+        await using var factory = Factory().WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }));
+            builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock)));
+        });
+        var services = factory.Services;
+        var fixture = await PrepareInputsAsync();
+        using var context = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, Owner);
+        await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, true, legacyCollections: false, clock: clock);
+        var itemSchema = StructuredStorageFixture.Json("""
+            {"type":"object","properties":{"label":{"type":"string"},"edition":{"type":"string"}},"required":["label","edition"]}
+            """);
+        var arraySchema = JsonSerializer.SerializeToElement(new { type = "array", items = itemSchema });
+        var sourceSchema = JsonSerializer.SerializeToElement(new
+        {
+            type = "object", properties = new { specimens = arraySchema }, required = new[] { "specimens" }
+        });
+        var destination = await storage.AdoptAsync(services, Owner, "colored-specimens",
+            StructuredStorageFixture.InlineSchema(sourceSchema), ["label", "edition"], "/specimens", pinProfileModel: true);
+        var prepared = Source("colored-specimens", fixture, JsonSerializer.SerializeToElement(new { dataset = "colors" }));
+        var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(prepared with
+        {
+            Definition = prepared.Definition with
+            {
+                Dataset = prepared.Definition.Dataset! with
+                {
+                    Storage = null, Structured = destination,
+                    Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) }
+                }
+            }
+        }, ct);
+
+        DataSourceAcquisitionResource a;
+        await using (var worker = await AwpTestWorker.StartAsync(factory))
+            a = await AcquireAsync(client, source.Value.Name);
+        var documents = services.GetRequiredService<DataSourceDocumentAccessService>();
+        var description = await documents.DescribeAsync(a.Namespace, a.Name, ct);
+        var ordinary = await documents.QueryAsync(description.Selection,
+            new() { Profile = description.Selection.Contract.Profile, PageSize = 1, Query = Empty }, ct);
+        Assert.IsNotNull(ordinary.NextCursor);
+        var aEdition = ordinary.Page.Documents.Single().Value.GetProperty("edition").GetString();
+
+        var queryService = services.GetRequiredService<DataSourceQueryService>();
+        var query = await queryService.EnsureDefaultAsync(Owner, new(source.Value.Name, Owner, source.Value.Namespace), source.Value.Uid, ct);
+        Assert.IsNotNull(query);
+        var queryTools = services.GetRequiredService<DataSourceQueryToolService>();
+        var exposure = await queryTools.SetExposureAsync(query, true, null, ct);
+        Assert.IsNotNull(exposure.Tool);
+        var operation = new StoreOperationRequirement("query");
+        var knowledge = services.GetRequiredService<KnowledgeDefinitionService>();
+        var defined = await knowledge.CreateAsync(new("specimen-catalog",
+            new("Specimen catalog", [new("specimens", "Specimens", true, new([operation]))]), Owner), ct);
+        var address = new ScopedResourceAddress(Owner, defined.Value.Namespace, defined.Value.Kind, defined.Value.Name);
+        var version = await knowledge.PublishAsync(address, "1.0.0", defined.ETag, ct);
+        var unit = version.Value.Units.Single();
+        var bindingService = services.GetRequiredService<KnowledgeBindingService>();
+        var binding = await bindingService.CreateAsync(new("specimen-local", new(
+            KnowledgeDefinitionService.Reference(version.Value), new(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None),
+            [new(unit.Uid, [operation], DataSource: new(new(Owner, source.Value.Namespace, source.Value.Kind, source.Value.Name),
+                source.Value.Uid, source.Value.Generation), PublishedQueryTool: exposure.Tool)]), Owner), ct);
+        var bindingAddress = new ScopedResourceAddress(Owner, binding.Value.Namespace, binding.Value.Kind, binding.Value.Name);
+        var offerService = services.GetRequiredService<KnowledgeToolOfferService>();
+        var proposal = await offerService.PreviewAsync(bindingAddress, ct);
+        var reviewed = await offerService.PublishAsync(bindingAddress, new(proposal.Digest, [new(unit.Uid, operation)]), binding.ETag, ct);
+        const string flowName = "read-specimen-collection";
+        var graph = CollectionGraph(binding.Value.Name, reviewed);
+        var resource = new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = FlowResourceKinds.Flow,
+            Metadata = new() { Name = flowName },
+            Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
+            {
+                DisplayName = "Read specimens", Version = "1.0.0", Publish = true, Activate = true,
+                Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []),
+                Graph = graph
+            }, JsonSerializerOptions.Web)
+        };
+        var flowHandler = new FlowBootstrapResourceHandler(services.GetRequiredService<FlowService>(),
+            services.GetRequiredService<IFlowDefinitionValidator>(), clock);
+        var bootstrap = new BootstrapResourceOperationContext("retained-collection", AppContext.BaseDirectory, BootstrapProfileScope.Instance, null);
+        var plan = await flowHandler.PlanAsync(resource, bootstrap, new BootstrapPlanningContext(), ct);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, plan.Disposition);
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await flowHandler.ApplyAsync(resource, bootstrap, ct));
+
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runs = services.GetRequiredService<FlowRunService>();
+        var assignments = services.GetRequiredService<RuntimeWorkerAssignmentService>();
+        var scope = new FlowRunScope(fixture.Context.TenantId, new(fixture.Context.WorkspaceId), fixture.Context.PrincipalId)
+        { LogicalScopeRef = Owner };
+        string runId;
+        string firstChild;
+        DateTimeOffset? firstCompletedAt;
+        await using (var first = await AwpTestWorker.StartAsync(factory, inner => new HoldCollectionPage(inner, paused)))
+        {
+            using var started = await client.PostAsJsonAsync($"/api/flows/{flowName}/runs",
+                new CreateFlowRunRequest(Empty) { ExecutionScopeRef = Owner }, ct);
+            Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
+            runId = (await started.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
+            await paused.Task.WaitAsync(ct);
+            var prior = (await runs.GetAsync(runId, scope, ct))!.Value;
+            firstChild = prior.Steps.Single(step => step.StepName == "read").Process!.Units.Single().RunId;
+            var completed = (await runs.GetAsync(firstChild, scope, ct))!.Value;
+            Assert.AreEqual(FlowRunStatus.Succeeded, completed.Status);
+            firstCompletedAt = completed.CompletedAt;
+            var assignment = (await assignments.GetByTargetExactAsync(scope.ScopeRef, RuntimeAssignmentTargetKind.FlowRun, runId, ct))!.Value;
+            await assignments.InterruptSupersededSessionsAsync(assignment.CurrentAttempt!.WorkerId, new(Guid.NewGuid()), ct);
+        }
+
+        if (scenario == "replacement")
+        {
+            await using var publisher = await AwpTestWorker.StartAsync(factory);
+            var b = await AcquireAsync(client, source.Value.Name);
+            Assert.AreNotEqual(a.Uid, b.Uid);
+            var head = await documents.ResolveAsync(description.Selection with
+            { Mode = DataSourceDocumentSelectionModes.Latest, AcquisitionId = null, AcquisitionUid = null }, ct);
+            Assert.AreEqual(b.Uid, head.AcquisitionUid);
+        }
+        else if (scenario == "withdrawn")
+            await queryTools.SetExposureAsync(query, false, null, ct);
+        clock.Advance(TimeSpan.FromMinutes(scenario == "expired" ? 21 : 5));
+
+        var elapsed = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => documents.QueryAsync(description.Selection,
+            new() { Profile = description.Selection.Contract.Profile, Cursor = ordinary.NextCursor }, ct));
+        Assert.AreEqual("data_source_document_cursor_expired", elapsed.Code);
+
+        using var resumed = await client.PostAsync($"/api/flowRuns/{runId}/resume?scopeRef=%2Finstance", null, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(ct));
+        await using var replacement = await AwpTestWorker.StartAsync(factory, clock: clock);
+        FlowRun result;
+        do
+        {
+            await Task.Delay(25, ct);
+            result = (await runs.GetAsync(runId, scope, ct))!.Value;
+        }
+        while (!result.Status.IsTerminal());
+        if (scenario != "replacement")
+        {
+            Assert.AreEqual(FlowRunStatus.Failed, result.Status, JsonSerializer.Serialize(result.Error));
+            Assert.AreEqual(scenario == "expired" ? "foreach_source_lease_expired" : "knowledge_collection_offer_unavailable", result.Error!.Code);
+            return;
+        }
+        Assert.AreEqual(FlowRunStatus.Succeeded, result.Status, JsonSerializer.Serialize(result.Error));
+        var values = result.Output!.Value.EnumerateArray().ToArray();
+        Assert.HasCount(3, values);
+        Assert.IsTrue(values.All(value => value.GetProperty("edition").GetString() == aEdition));
+        var replay = (await runs.GetAsync(firstChild, scope, ct))!.Value;
+        Assert.AreEqual(firstCompletedAt, replay.CompletedAt);
+
+        var inputSchema = StructuredStorageFixture.Json("""
+            {"type":"object","properties":{"knowledgeSourceId":{"type":"string"},"knowledgeSourceUid":{"type":"string"},
+            "knowledgeSourceGeneration":{"type":"integer"},"inputs":{"type":"array"},"artifacts":{"type":"array"},
+            "parameters":{"type":"object"},"caller":{"type":"object"},"correlationId":{"type":"string"},"projectionId":{"type":"string"}},
+            "required":["knowledgeSourceId","knowledgeSourceUid","knowledgeSourceGeneration","inputs","artifacts","parameters","caller","correlationId","projectionId"]}
+            """);
+        var projectionGraph = graph with
+        {
+            InputSchema = inputSchema,
+            OutputSchema = StructuredStorageFixture.Json("""{"type":"object","properties":{"artifacts":{"type":"array"}},"required":["artifacts"]}"""),
+            Steps = graph.Steps.Select(step => step switch
+            {
+                InputFlowStepDefinition input => input with { Schema = inputSchema },
+                OutputFlowStepDefinition output => output with
+                {
+                    OutputMapping = StructuredStorageFixture.Json("""
+                        {"artifacts":[{"artifactId":"selection-evidence","kind":"inline","disposition":"publishable",
+                        "mediaType":"application/json","contentBase64":"e30="}],"selection":"${transition.output}"}
+                        """)
+                },
+                _ => step
+            }).ToArray()
+        };
+        var flows = services.GetRequiredService<FlowService>();
+        const string projectionFlow = "inspect-admitted-specimens";
+        await flows.CreateExactAsync(Owner, new CreateFlowCommand(projectionFlow, null, "1.0.0", true,
+            new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []),
+            new Dictionary<string, string> { [FlowMetadataKeys.Contract] = KnowledgeFlowContracts.Projection }, projectionGraph), default, ct);
+        await flows.PublishVersionExactAsync(Owner, new(projectionFlow), "1.0.0", true, ct);
+        using var created = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest("project-specimens", new()
+        {
+            DisplayName = "Project specimens",
+            ProjectionFlow = new() { Name = projectionFlow, ScopeRef = Owner },
+            DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
+        }, Owner), ct);
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync(ct));
+        using var projected = await client.PostAsJsonAsync("/api/projections/project-specimens/runs?scopeRef=%2Finstance",
+            new StartKnowledgeProjectionRequest { AcquisitionIds = new Dictionary<string, string> { ["input"] = a.Name } }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, projected.StatusCode, await projected.Content.ReadAsStringAsync(ct));
+        using (services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+            await services.GetRequiredService<KnowledgeProjectionService>().RecoverPendingAsync(ct);
+        var projection = (await client.GetFromJsonAsync<KnowledgeProjectionResource>(projected.Headers.Location, ct))!;
+        var projectedRun = (await runs.GetExactAsync(ResourceScopeRef.Workspace(projection.WorkspaceId), projection.ProjectionFlowRunId, ct))?.Value;
+        Assert.AreEqual(KnowledgeProjectionState.Succeeded, projection.State,
+            $"{projection.ErrorCode}: {projection.ErrorMessage} | {JsonSerializer.Serialize(projectedRun?.Error)}");
+        Assert.IsNotNull(projectedRun);
+        Assert.AreEqual(a.Uid, projection.Inputs.Single().AcquisitionUid);
+        var selected = projectedRun.Output!.Value.GetProperty("selection").EnumerateArray().ToArray();
+        Assert.HasCount(3, selected);
+        Assert.IsTrue(selected.All(value => value.GetProperty("edition").GetString() == aEdition));
+
+        async Task<Fixture> PrepareInputsAsync()
+        {
+            await using var worker = await AwpTestWorker.StartAsync(factory);
+            return await PrepareAsync(services, declareAcquisitionOutput: false, operationResult: JsonSerializer.SerializeToElement(new
+            {
+                specimens = new[] { "red", "green", "blue" }.Select(label => new { label, edition = "${execution.flowRunId}" }).ToArray()
+            }));
+        }
+    }
+
+    private static FlowGraphDefinition CollectionGraph(string binding, KnowledgeToolOfferPublication reviewed) => new()
+    {
+        EntryStep = "input",
+        Steps = [new InputFlowStepDefinition { Name = "input" },
+            new ForeachFlowStepDefinition
+            {
+                Name = "read",
+                Source = new()
+                {
+                    Kind = "knowledge", Resource = new(binding, Owner, ResourceNamespace.Default),
+                    Output = "specimens", Operation = reviewed.Operations.Single().Name, OutputRevision = reviewed.Digest,
+                    Mode = FlowCollectionReadMode.Paged, Arguments = JsonSerializer.SerializeToElement(new { request = new { pageSize = 1 } }),
+                    ArrayPath = ["result", "page", "documents"]
+                }
+            },
+            new TransformFlowStepDefinition { Name = "inspect", Mapping = JsonSerializer.SerializeToElement("${input.value}") },
+            new OutputFlowStepDefinition { Name = "completed", Outcome = FlowOutputOutcome.Success }],
+        Transitions = [
+            new("start", "input", "completed", "read") { TargetInput = "input" },
+            new("process", "read", "process", "inspect") { TargetInput = "input" },
+            new("return", "inspect", "completed", "read") { TargetInput = "result" },
+            new("finish", "read", "completed", "completed")]
+    };
+
+    private sealed class HoldCollectionPage(HttpMessageHandler transport, TaskCompletionSource paused) : DelegatingHandler(transport)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var response = await base.SendAsync(request, token);
+            if (request.RequestUri?.AbsolutePath != AwpProtocol.ReadCollectionPagePath || !response.IsSuccessStatusCode
+                || request.Content is null)
+                return response;
+            using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token));
+            if (body.RootElement.GetProperty("payload").GetProperty("pageIndex").GetInt32() != 1) return response;
+            response.Dispose();
+            paused.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new InvalidOperationException("The interrupted Worker cannot receive this acknowledgement.");
+        }
+    }
+
+    private sealed class CollectionClock : TimeProvider
+    {
+        private long ticks;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + TimeSpan.FromTicks(Interlocked.Read(ref ticks));
+        public void Advance(TimeSpan value) => Interlocked.Add(ref ticks, value.Ticks);
+    }
+}

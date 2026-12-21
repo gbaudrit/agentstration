@@ -23,7 +23,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     private readonly Task processing;
     private int disposed;
 
-    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client)
+    private AwpTestWorker(AwpWorker.AwpClientCredential credential, AwpWorker.AwpClient client, TimeProvider clock)
     {
         this.credential = credential;
         this.client = client;
@@ -31,7 +31,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             new AwpWorker.AwpAssignmentExecutor(
                 NullLoggerFactory.Instance,
                 NullLogger<AwpWorker.AwpAssignmentExecutor>.Instance),
-            TimeProvider.System,
+            clock,
             NullLogger<AwpWorker.AwpRuntimeWorkerService>.Instance);
         processing = Task.Run(ProcessAsync, CancellationToken.None);
     }
@@ -48,7 +48,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     }
 
     public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory,
-        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null)
+        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null, TimeProvider? clock = null)
     {
         _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
             .EnsureInitializedAsync(default);
@@ -63,20 +63,21 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             issued.CredentialId,
             issued.InstanceId,
             Encoding.UTF8.GetBytes(issued.Secret));
+        clock ??= TimeProvider.System;
         var transport = factory.Server.CreateHandler();
         var client = new AwpWorker.AwpClient(
             new Uri("https://localhost"),
             credential,
             new(Guid.NewGuid()),
-            TimeProvider.System,
+            clock,
             0,
             configureTransport?.Invoke(transport) ?? transport);
         await client.ActivateSessionAsync(default);
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5"])])), default);
-        return new AwpTestWorker(credential, client);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6"])])), default);
+        return new AwpTestWorker(credential, client, clock);
     }
 
     private async Task ProcessAsync()

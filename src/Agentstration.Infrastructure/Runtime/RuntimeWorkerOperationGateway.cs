@@ -714,7 +714,8 @@ public sealed class RuntimeWorkerOperationGateway(
         if (definition is not ForeachFlowStepDefinition { Source: not null } iteration)
             throw new RuntimeGovernedOperationException("foreach_source_not_declared", "The assigned step does not declare a collection source.");
         var scope = await ValidateFlowScopeAsync(run, workspaceId, token);
-        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
+        using var executionScopeLease = flowScopes?.Enter(scope);
+        using var requestScope = EnterScope(scope, run.VerifiedOrigin);
         try { return await CollectionTraversal().ReadAsync(run, iteration, pageIndex, arguments, token); }
         catch (FlowValidationException exception) { throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception); }
         catch (DataContractException exception)

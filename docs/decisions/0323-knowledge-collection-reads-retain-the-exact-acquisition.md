@@ -1,0 +1,42 @@
+# ADR-0323 — Knowledge collection reads retain the exact acquisition
+
+## Status
+
+Proposed, [#1649](https://github.com/gbaudrit/agentstration/issues/1649).
+
+## Decision
+
+A Knowledge collection source resolves a local binding, a unit, and a reviewed
+Query offer. The authority verifies the binding and offer generation, the exact
+Tool and its provider, the caller schema, and current Use permissions. It pins
+the Query version and contract produced by the published relay and applies the
+saved Query configuration and caller arguments before the first read. An
+explicit retained acquisition selects that acquisition. A latest selection must
+satisfy the source freshness policy when admitted.
+
+A Projection Flow reads the acquisition admitted for the selected Data Source.
+Core verifies the Flow run and its orchestration parent against the persisted
+Projection before using the recorded acquisition ID and UID. The request can
+disambiguate multiple admitted acquisitions of the same source. A conflicting
+Query pin, a different source generation, or an unadmitted request is rejected.
+
+The document access service acquires a twenty-minute durable lease on the
+selected acquisition and records its exact retained Store publication.
+It reuses the acquisition's existing read lease limit and retirement check.
+The lease is independent of the Worker assignment and the four-minute cursor.
+A durable position identifies a bounded page in the frozen Query. The authority
+seeks that position in a freshly authorized query against the exact retained
+publication using ordinary ASC continuation semantics. The Worker receives
+neither provider coordinates nor a cursor.
+
+The authority checks the same execution initiator, delegated permissions, Tool
+offer, Query, acquisition and Store Use rights during replay. An expired lease
+or withdrawn offer produces an execution failure even for an already admitted
+page. Replacement acquisitions do not change the selected publication.
+
+## Consequences
+
+The existing Query API, publication and cursor contracts still apply to
+interactive and Agent-driven calls. This traversal uses the retained
+Data Source Query path and the existing Runtime state store. Its bounded seek
+can reread provider pages while completed Flow units retain their results.

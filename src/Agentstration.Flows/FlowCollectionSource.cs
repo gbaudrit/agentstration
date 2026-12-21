@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -25,6 +26,8 @@ public sealed record FlowCollectionSource
     public required ResourceReference Resource { get; init; }
     public required string Output { get; init; }
     public string? Operation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OutputRevision { get; init; }
     public JsonElement? Arguments { get; init; }
     public IReadOnlyList<string> ArrayPath { get; init; } = [];
     public FlowCollectionReadMode Mode { get; init; }
@@ -33,6 +36,7 @@ public sealed record FlowCollectionSource
     public bool IsValid() =>
         IsIdentifier(Kind, 64) && Resource is not null && IsIdentifier(Resource.Name, 128)
         && IsIdentifier(Output, 128) && (Operation is null || IsIdentifier(Operation, 128))
+        && (OutputRevision is null || IsIdentifier(OutputRevision, 128))
         && Enum.IsDefined(Mode) && MaximumPages is >= 1 and <= MaximumPageCount
         && ArrayPath is { Count: <= 16 } && ArrayPath.All(segment => IsIdentifier(segment, 128))
         && (Arguments is null || Encoding.UTF8.GetByteCount(Arguments.Value.GetRawText()) <= MaximumArgumentBytes);
@@ -41,8 +45,12 @@ public sealed record FlowCollectionSource
     {
         foreach (var segment in ArrayPath)
         {
-            if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty(segment, out var property)) return null;
-            value = property;
+            if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(segment, out var property))
+                value = property;
+            else if (value.ValueKind == JsonValueKind.Array
+                && int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index < value.GetArrayLength())
+                value = value[index];
+            else return null;
         }
         return value.ValueKind == JsonValueKind.Array ? value : null;
     }

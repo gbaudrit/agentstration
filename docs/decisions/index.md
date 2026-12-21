@@ -441,3 +441,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 321. [ADR-0321 — Flow transitions name the target input](0321-flow-transitions-name-the-target-input.md)
 
 322. [ADR-0322 — ForEach admits collection pages before processing](0322-foreach-admits-collection-pages-before-processing.md)
+
+323. [ADR-0323 — Knowledge collection reads retain the exact acquisition](0323-knowledge-collection-reads-retain-the-exact-acquisition.md)
