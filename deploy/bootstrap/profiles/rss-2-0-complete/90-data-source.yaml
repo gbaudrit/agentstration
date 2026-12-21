@@ -22,7 +22,7 @@ definition:
           valueFrom:
             configuration: Agentstration:Bootstrap:Parameters:RssNewsQuery
             type: string
-            default: Nantes when:1d
+            default: Nantes when:1h
         hl: fr
         gl: FR
         ceid: FR:fr

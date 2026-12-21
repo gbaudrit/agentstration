@@ -93,6 +93,11 @@ public sealed partial class DeclarativeBootstrapTests
                 selectedOperations.Single(item => item.GetProperty("unit").GetString() == unit).GetProperty("name").GetString());
         }
 
+        var newsQuery = Named("DataSource", "rss-2-0-actualites").Definition.GetProperty("dataset")
+            .GetProperty("acquisition").GetProperty("parameters").GetProperty("q").GetProperty("valueFrom");
+        Assert.AreEqual("Agentstration:Bootstrap:Parameters:RssNewsQuery", newsQuery.GetProperty("configuration").GetString());
+        Assert.AreEqual("Nantes when:1h", newsQuery.GetProperty("default").GetString());
+
         var classifier = Named("Agent", "nantes-item-classifier");
         var classifierModel = Named("ModelProfile", "nantes-ollama-classifier");
         Assert.AreEqual(classifierModel.Metadata.Name, classifier.Definition.GetProperty("modelProfile").GetProperty("name").GetString());

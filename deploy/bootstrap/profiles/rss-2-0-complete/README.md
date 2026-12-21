@@ -84,7 +84,7 @@ these defaults before the first application.
 | `PostgreSqlDocumentsPort` | `5432` |
 | `PostgreSqlDocumentsDatabase` | `agentstration_documents` |
 | `PostgreSqlDocumentsUsername` | `agentstration` |
-| `RssNewsQuery` | `Nantes when:1d` |
+| `RssNewsQuery` | `Nantes when:1h` |
 | `NantesOpenApiUrl` | `https://data.nantesmetropole.fr` |
 | `NantesAlertsLimit` | `20` |
 | `NantesOllamaModel` | `qwen3:1.7b` |
