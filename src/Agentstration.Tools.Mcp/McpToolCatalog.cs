@@ -519,7 +519,11 @@ public sealed class McpToolInvoker(
                     callerId,
                     context.RunId,
                     context.FlowStepId)
-                { ExposedTools = context.ExposedTools, ContextPreparationId = context.ContextPreparationId }, cancellationToken)), null);
+                {
+                    ExposedTools = context.ExposedTools,
+                    ContextPreparationId = context.ContextPreparationId,
+                    VerifiedOrigin = context.VerifiedOrigin
+                }, cancellationToken)), null);
             if (internalTools is null) throw new ToolResolutionException("internal_tool_executor_unavailable", "The Agentstration ToolDefinition executor is unavailable.");
             var result = await internalTools.Value.ExecuteAsync(new ToolDefinitionInvocation(
                 tenantId,
@@ -573,7 +577,7 @@ public sealed class McpToolInvoker(
         var callerId = context.AgentId is not null ? $"agent:{context.AgentId}" : context.RunId is not null ? $"flow:{context.RunId}" : context.OwnerKind == ToolExecutionOwnerKind.Console ? $"console:{principalId:D}" : null;
         var invocation = new InternalMcpToolInvocation(tenantId, workspaceId, principalId, context.ToolCallId, context.CorrelationId,
             resolved.Value, callerKind, callerId, context.RunId, context.FlowStepId)
-        { ExposedTools = context.ExposedTools, Simulation = true };
+        { ExposedTools = context.ExposedTools, Simulation = true, VerifiedOrigin = context.VerifiedOrigin };
         var builtIn = builtInTools?.Value.SingleOrDefault(value => string.Equals(value.Definition.Name, externalId, StringComparison.Ordinal));
         if (builtIn is not null)
             return new ToolInvocationResult(resolved.Protect(await builtIn.ExecuteAsync(invocation, cancellationToken)), null);

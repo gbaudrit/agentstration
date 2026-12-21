@@ -158,9 +158,12 @@ public sealed class AssistantDocumentationMcpTool(
                         CorrelationId = invocation.CorrelationId
                     },
                     cancellationToken,
-                    invocation.CallerKind == ToolDefinitionCallerKind.Agent
-                        ? KnowledgeRetrievalInvocationOrigin.Agent
-                        : KnowledgeRetrievalInvocationOrigin.Mcp,
+                    invocation.CallerKind switch
+                    {
+                        ToolDefinitionCallerKind.Agent => KnowledgeRetrievalInvocationOrigin.Agent,
+                        ToolDefinitionCallerKind.Flow => KnowledgeRetrievalInvocationOrigin.Flow,
+                        _ => KnowledgeRetrievalInvocationOrigin.Mcp
+                    },
                     invocation.CallerId,
                     new KnowledgeRetrievalExecutionContext(
                         invocation.CallerKind == ToolDefinitionCallerKind.Agent ? invocation.CallerId : null,
@@ -169,7 +172,8 @@ public sealed class AssistantDocumentationMcpTool(
                         invocation.CallerKind == ToolDefinitionCallerKind.Flow ? invocation.RunId : null,
                         invocation.FlowStepId,
                         invocation.CallId,
-                        null));
+                        null)
+                    { VerifiedOrigin = invocation.VerifiedOrigin });
                 var matches = result.Items.Select((item, index) => new AssistantDocumentationMatch(
                     item.Metadata.GetValueOrDefault("sourceUrl") ?? item.ArtifactId,
                     item.Metadata.GetValueOrDefault("title") ?? "Agentstration documentation",
