@@ -155,7 +155,8 @@ public sealed class DependencyTests
 
         Assert.Contains("OpenApi:Enabled", appHost, StringComparison.Ordinal);
         Assert.Contains("if (openApiEnabled)", appHost, StringComparison.Ordinal);
-        Assert.Contains("AddProject<Projects.Agentstration_Extensions_OpenApi>(\"openapi-extension\")", appHost, StringComparison.Ordinal);
+        Assert.Contains("\"openapi-extension\", \"../extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj\"",
+            appHost, StringComparison.Ordinal);
         Assert.DoesNotContain("openApiEnabled && openApiAllowedDomains.Length == 0", appHost, StringComparison.Ordinal);
         Assert.Contains("OpenApi__AllowedDomains__{index}", appHost, StringComparison.Ordinal);
         Assert.Contains("Agentstration.Extensions.OpenApi\", \"openapi-extension", appHost, StringComparison.Ordinal);
@@ -774,7 +775,8 @@ public sealed class DependencyTests
         var appHost = File.ReadAllText(Path.Combine(root, "src", "Agentstration.AppHost", "Program.cs"));
         var compose = File.ReadAllText(Path.Combine(root, "deploy", "compose", "base.yml"));
         Assert.Contains("Agentstration:RuntimeWorkers:Count", appHost, StringComparison.Ordinal);
-        Assert.Contains("AddProject<Projects.Agentstration_Runtime_Worker_MicrosoftAgentFramework>", appHost, StringComparison.Ordinal);
+        Assert.Contains("../Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj",
+            appHost, StringComparison.Ordinal);
         Assert.Contains("runtime-worker-1:", compose, StringComparison.Ordinal);
         Assert.Contains("dockerfile: Dockerfile.worker", compose, StringComparison.Ordinal);
         Assert.DoesNotContain("Agentstration.Runtime.Worker.MicrosoftAgentFramework",
@@ -1790,6 +1792,16 @@ public sealed class DependencyTests
         using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
             Path.Combine(repositoryRoot, "src", "Agentstration.Web", "appsettings.json")));
         Assert.AreEqual("Managed", settings.RootElement.GetProperty("AI").GetProperty("Provider").GetString());
+    }
+
+    [TestMethod]
+    public void AspireDashboardProductReportingIsOptIn()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(repositoryRoot, "src", "Agentstration.AppHost", "appsettings.json")));
+
+        Assert.IsTrue(settings.RootElement.GetProperty("ASPIRE_DASHBOARD_TELEMETRY_OPTOUT").GetBoolean());
     }
 
     [TestMethod]

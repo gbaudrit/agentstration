@@ -54,6 +54,23 @@ public sealed class MainLayoutPlatformStatusTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Could not load notifications. Reopen this menu to try again.")]
+    [DataRow("fr-FR", "Impossible de charger les notifications. Rouvrez ce menu pour réessayer.")]
+    public void NotificationLoadingFailureUsesShellLocalization(string locale, string expectedMessage)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        context.Services.AddSingleton<IConsoleNotificationSource, UnavailableNotificationSource>();
+        var rendered = RenderAgentsRoute(context);
+
+        rendered.Find("[data-testid='console-notifications-trigger']").Click();
+
+        rendered.WaitForAssertion(() => Assert.AreEqual(expectedMessage,
+            rendered.Find("[data-testid='console-notifications-panel'] [role='alert']").TextContent));
+    }
+
+    [TestMethod]
     public void NoActiveDeploymentsRendersAsHealthy()
     {
         using var culture = new CultureScope("fr-FR");
@@ -135,6 +152,21 @@ public sealed class MainLayoutPlatformStatusTests
         context.Render<MainLayout>(parameters => parameters.Add(
             component => component.Body,
             (RenderFragment)(builder => builder.AddMarkupContent(0, "<p>Agents route</p>"))));
+
+    private sealed class NotificationTestContext : IConsoleContextProvider
+    {
+        public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(
+            new ConsoleContextSnapshot(Guid.NewGuid(), "Test user", Guid.NewGuid(), "dev", "Development",
+                Guid.NewGuid(), "default", "Default workspace", new HashSet<string> { "runs/read" }, []));
+    }
+
+    private sealed class UnavailableNotificationSource : IConsoleNotificationSource
+    {
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, CancellationToken cancellationToken) =>
+            Task.FromException<ConsoleNotificationInbox>(new HttpRequestException("Work API unavailable."));
+
+        public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
 
     private sealed class ControlledPlatformStatusProvider : IPlatformStatusProvider
     {

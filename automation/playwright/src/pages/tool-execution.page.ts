@@ -24,18 +24,22 @@ export class ToolExecutionPage {
   public get runner(): Locator { return this.page.getByTestId(TestIds.toolExecution.runner); }
   public get result(): Locator { return this.page.getByTestId(TestIds.toolExecution.result); }
 
-  public async open(consoleUrl: string, name: string, namespace?: string): Promise<void> {
-    const catalogResponse = await this.page.request.get(`${consoleUrl}/api/tools`);
+  public async open(consoleUrl: string, name: string, namespace?: string, scope?: string): Promise<void> {
+    const requestOptions = scope ? { headers: { 'X-Agentstration-Context': scope } } : {};
+    const catalogResponse = await this.page.request.get(`${consoleUrl}/api/tools`, requestOptions);
     await expectApi(catalogResponse, 200, 'list Tools');
     const catalog = await catalogResponse.json() as { value?: Array<{ metadata?: { name?: string; namespace?: string }; scopeRef?: string }> };
     const candidates = (catalog.value ?? []).filter(tool => tool.metadata?.name === name && (tool.metadata.namespace ?? 'default') === (namespace ?? 'default'));
-    const selected = candidates.find(tool => tool.scopeRef?.startsWith('/workspaces/')) ?? candidates[0];
+    const selected = scope
+      ? candidates.find(tool => tool.scopeRef === scope)
+      : candidates.find(tool => tool.scopeRef?.startsWith('/workspaces/')) ?? candidates[0];
     if (!selected?.scopeRef) throw new Error(`Tool '${name}' did not expose an ownership scope.`);
     const queryValues = new URLSearchParams();
     if (namespace) queryValues.set('namespace', namespace);
     queryValues.set('scopeRef', selected.scopeRef);
+    if (scope) queryValues.set('context', scope);
     const query = `?${queryValues.toString()}`;
-    const resource = await this.page.request.get(`${consoleUrl}/api/tools/${encodeURIComponent(name)}${query}`);
+    const resource = await this.page.request.get(`${consoleUrl}/api/tools/${encodeURIComponent(name)}${query}`, requestOptions);
     await expectApi(resource, 200, `read Tool '${name}'`);
     const body = await resource.json() as { definition?: { displayName?: string } };
     const displayName = body.definition?.displayName;
@@ -100,6 +104,16 @@ export class ToolExecutionPage {
     const dryRun = this.field('dryRun').locator('input');
     await expect(dryRun).not.toBeChecked();
     await expect(dryRun).toBeEnabled();
+  }
+
+  public async assertNotificationInMenu(title: string, message: string, omittedTitle?: string): Promise<void> {
+    const trigger = this.page.getByTestId(TestIds.console.notificationsTrigger);
+    const panel = this.page.getByTestId(TestIds.console.notificationsPanel);
+    await trigger.click();
+    const notification = panel.getByRole('article').filter({ hasText: title });
+    await expect(notification.getByText(message, { exact: true })).toBeVisible();
+    if (omittedTitle) await expect(panel.getByText(omittedTitle, { exact: true })).toHaveCount(0);
+    await panel.getByTestId(TestIds.console.notificationsClose).click();
   }
 
   public async assertSimulationUnavailable(): Promise<void> {

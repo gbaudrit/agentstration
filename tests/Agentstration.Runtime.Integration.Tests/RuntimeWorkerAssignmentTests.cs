@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
@@ -296,6 +297,58 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var exception = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() =>
             fixture.Service.HeartbeatAsync(claim.Ownership, default));
         Assert.AreEqual(RuntimeAssignmentErrorCodes.NotOwned, exception.Code);
+    }
+
+    [TestMethod]
+    public async Task AvailabilityWaitExpiresWithoutThrowing()
+    {
+        var clock = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var signal = new RuntimeAssignmentAvailabilitySignal(clock);
+        var interval = TimeSpan.FromSeconds(3);
+        var observing = new AsyncLocal<bool> { Value = true };
+        var timeouts = 0;
+
+        void OnFirstChanceException(object? sender, FirstChanceExceptionEventArgs args)
+        {
+            if (observing.Value && args.Exception is TimeoutException)
+                Interlocked.Increment(ref timeouts);
+        }
+
+        AppDomain.CurrentDomain.FirstChanceException += OnFirstChanceException;
+        try
+        {
+            var waiting = signal.WaitForChangeAsync(signal.Capture(), interval, default);
+            clock.Advance(interval - TimeSpan.FromMilliseconds(1));
+            Assert.IsFalse(waiting.IsCompleted);
+
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+            await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= OnFirstChanceException;
+        }
+
+        Assert.AreEqual(0, timeouts);
+    }
+
+    [TestMethod]
+    public async Task AvailabilityWaitWakesOnSignalAndHonorsCancellation()
+    {
+        var clock = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
+        var signal = new RuntimeAssignmentAvailabilitySignal(clock);
+        var interval = TimeSpan.FromSeconds(3);
+        var observed = signal.Capture();
+
+        var waiting = signal.WaitForChangeAsync(observed, interval, default);
+        signal.Pulse();
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsTrue(signal.WaitForChangeAsync(observed, interval, default).IsCompletedSuccessfully);
+
+        using var cancellation = new CancellationTokenSource();
+        var next = signal.WaitForChangeAsync(signal.Capture(), interval, cancellation.Token);
+        cancellation.Cancel();
+        await Assert.ThrowsExactlyAsync<TaskCanceledException>(() => next.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [TestMethod]

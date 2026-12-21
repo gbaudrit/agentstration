@@ -4,6 +4,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
+using Agentstration.Web.Security;
 using Agentstration.Work;
 using Agentstration.Work.Contracts;
 using Agentstration.Work.Storage.Abstractions;
@@ -24,7 +25,41 @@ public static class WorkEndpoints
         group.MapPost("/{workItemId:guid}/approval", SubmitApprovalAsync).RequireAuthorization(Agentstration.Web.Security.AgentstrationPolicies.CanExecuteRuns);
         group.MapGet("/{workItemId:guid}/events", GetEventsAsync).RequireAuthorization(Agentstration.Web.Security.AgentstrationPolicies.CanReadRuns);
         group.MapGet("/{workItemId:guid}/result", GetResultAsync).RequireAuthorization(Agentstration.Web.Security.AgentstrationPolicies.CanReadRuns);
+        var notifications = endpoints.MapGroup("/api/work/notifications");
+        notifications.MapGet("", GetNotificationInboxAsync)
+            .WithSummary("Get the latest notifications and unread count for the current context")
+            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        notifications.MapPost("/read-all", MarkNotificationsReadAsync)
+            .WithSummary("Mark notifications in the current context as read")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         return endpoints;
+    }
+
+    private static async Task<WorkNotificationInboxResponse> GetNotificationInboxAsync(
+        WorkplaceService service, ICurrentRequestContext requestContext, CancellationToken token)
+    {
+        var notifications = await service.ListNotificationsAsync(CurrentWorkspace(requestContext), null, token);
+        return new(
+            notifications.Take(50).Select(item => new WorkNotificationInboxItem(
+                item.Id.Value, item.Kind, item.Title, item.Message, item.CreatedAt, item.ReadAt is not null)).ToArray(),
+            notifications.Count(item => item.ReadAt is null));
+    }
+
+    private static async Task<IResult> MarkNotificationsReadAsync(
+        WorkplaceService service, ICurrentRequestContext requestContext, CancellationToken token)
+    {
+        try
+        {
+            await service.MarkAllNotificationsReadAsync(CurrentWorkspace(requestContext), token);
+            return Results.NoContent();
+        }
+        catch (WorkplaceConcurrencyException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "work_notification_conflict",
+                detail: "The notifications changed while they were being marked as read.");
+        }
     }
 
     private static Task<IResult> CreateAsync(CreateWorkItemRequest request, HttpResponse response, WorkItemService service, IFlowRunExecutionScope executionScopes, ICurrentRequestContext requestContext, CancellationToken token) =>

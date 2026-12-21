@@ -45,6 +45,9 @@
 <data name="NotificationTone.Danger" xml:space="preserve"><value>Erreur</value></data>
 <data name="NotificationTone.Info" xml:space="preserve"><value>Information</value></data>
 <data name="NotificationTone.Neutral" xml:space="preserve"><value>Notification</value></data>
+<data name="NotificationsLoading" xml:space="preserve"><value>Chargement des notifications…</value></data>
+<data name="NotificationsLoadFailed" xml:space="preserve"><value>Impossible de charger les notifications. Rouvrez ce menu pour réessayer.</value></data>
+<data name="NotificationsMarkReadFailed" xml:space="preserve"><value>Impossible de marquer toutes les notifications comme lues. Réessayez.</value></data>
   <data name="Nav.Storages" xml:space="preserve"><value>Stockages</value></data>
   <data name="Command.CreateStorage" xml:space="preserve"><value>Créer un stockage</value></data>
   <data name="Nav.StorageTypes" xml:space="preserve"><value>Types de stockage</value></data>
