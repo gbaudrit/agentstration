@@ -53,6 +53,36 @@ public sealed class RuntimeFlowCollectionTraversalTests
     }
 
     [TestMethod]
+    public async Task PageContextIsAdmittedWithAnIndependentMeasurement()
+    {
+        var clock = new TraversalClock();
+        var reader = Reader(clock);
+        var (run, iteration) = Fixture();
+        iteration = iteration with
+        {
+            Source = iteration.Source! with
+            {
+                ArrayPath = ["measurements"],
+                PageContext = new Dictionary<string, IReadOnlyList<string>> { ["station"] = ["metadata", "station"] }
+            }
+        };
+        var body = JsonSerializer.SerializeToElement(new { metadata = new { station = "north" }, measurements = new[] { -3, 5 } });
+        reader.Setup(value => value.ReadAsync(It.IsAny<FlowCollectionSourceContext>(), It.IsAny<FlowCollectionSourceLease>(),
+            null, It.IsAny<CancellationToken>())).ReturnsAsync(new FlowCollectionSourcePage(body, null));
+        var state = StateStore();
+
+        var admitted = await new RuntimeFlowCollectionTraversal(state, [reader.Object], clock)
+            .ReadAsync(run, iteration, 0, EmptyArguments, default);
+        var replacement = new RuntimeFlowCollectionTraversal(state, [reader.Object], clock);
+        var replay = await replacement.ReadAsync(run, iteration, 0, EmptyArguments, default);
+
+        CollectionAssert.AreEqual(new[] { -3, 5 }, replay.Items.Select(value => value.GetProperty("item").GetInt32()).ToArray());
+        Assert.IsTrue(replay.Items.All(value => value.GetProperty("context").GetProperty("station").GetString() == "north"));
+        Assert.IsTrue(JsonElement.DeepEquals(admitted.Items[0], replay.Items[0]));
+        await replacement.VerifyItemAsync(run, iteration.Name, 0, replay.Items[0], default);
+    }
+
+    [TestMethod]
     [DataRow("continuation", "foreach_source_continuation_unsupported")]
     [DataRow("no-progress", "foreach_source_no_progress")]
     [DataRow("items", "foreach_source_item_limit")]

@@ -57,8 +57,9 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     }
 
     private static async Task<Fixture> PrepareAsync(IServiceProvider services, bool emptyInput = false, JsonElement? operationResult = null, bool declareAcquisitionOutput = true,
-        JsonElement? operationOutputSchema = null, bool discoverOperation = true)
+        JsonElement? operationOutputSchema = null, bool discoverOperation = true, string? resourceSuffix = null)
     {
+        string Name(string stem) => resourceSuffix is null ? stem : $"{stem}-{resourceSuffix}";
         var bootstrap = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         await services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(default);
         var workspace = await services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(default);
@@ -66,14 +67,14 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         using var scope = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(context);
         var input = emptyInput ? JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false })
             : JsonSerializer.SerializeToElement(new { type = "object", properties = new { dataset = new { type = "string", minLength = 1 } }, required = new[] { "dataset" }, additionalProperties = false });
-        var flow = await PublishAsync(services, "fixture-acquire", DataSourceDatasetCompositionService.FlowContract,
+        var flow = await PublishAsync(services, Name("fixture-acquire"), DataSourceDatasetCompositionService.FlowContract,
             operationResult ?? (emptyInput ? Empty : JsonSerializer.SerializeToElement(new { dataset = "${input.parameters.dataset}" })), declareAcquisitionOutput);
         var definitionSchema = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = true });
         var type = await services.GetRequiredService<ConnectedServiceOperationTypeManagementService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ConnectedServiceResourceKinds.ConnectedServiceOperationType,
-            Metadata = new() { Name = "fixture-operation" },
+            Metadata = new() { Name = Name("fixture-operation") },
             ScopeRef = Owner,
             Definition = new()
             {
@@ -101,7 +102,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var version = new ConnectedServiceTypeVersionDescriptor("1.0.0", AepSchemaDigest.Compute(definitionSchema), definitionSchema, [], []);
         if (discoverOperation)
         {
-            var discoveryFlow = await PublishAsync(services, "fixture-discover", ConnectedServiceOperationDiscoveryContracts.V1,
+            var discoveryFlow = await PublishAsync(services, Name("fixture-discover"), ConnectedServiceOperationDiscoveryContracts.V1,
                 JsonSerializer.SerializeToElement(new ConnectedServiceOperationDiscoveryManifest
                 {
                     Operations = [new() { ExternalId = "fixture.read", DisplayName = "Read fixture", Type = typeRef, Definition = operationDefinition }]
@@ -112,7 +113,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ConnectedServiceResourceKinds.ConnectedServiceType,
-            Metadata = new() { Name = "fixture-service" },
+            Metadata = new() { Name = Name("fixture-service") },
             ScopeRef = Owner,
             Definition = new() { DisplayName = "Fixture service", PreferredVersion = "1.0.0", Versions = [version] }
         }, default);
@@ -120,7 +121,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ConnectedServiceResourceKinds.ConnectedService,
-            Metadata = new() { Name = "fixture" },
+            Metadata = new() { Name = Name("fixture") },
             ScopeRef = Owner,
             Definition = new()
             {
@@ -141,7 +142,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = ConnectedServiceResourceKinds.ConnectedServiceOperation,
-                Metadata = new() { Name = "fixture-read" },
+                Metadata = new() { Name = Name("fixture-read") },
                 ScopeRef = Owner,
                 Generation = 1,
                 Enabled = true,
@@ -156,7 +157,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                     DefinitionDigest = AepSchemaDigest.Compute(operationDefinition),
                     Provenance = new()
                     {
-                        Discovery = new(Owner, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery, "fixture-discovery"),
+                        Discovery = new(Owner, ResourceNamespace.Default, ConnectedServiceResourceKinds.ConnectedServiceOperationDiscovery, Name("fixture-discovery")),
                         DiscoveryUid = Guid.NewGuid(),
                         ManifestDigest = "fixture-manifest",
                         DiscoveredAt = DateTimeOffset.UnixEpoch

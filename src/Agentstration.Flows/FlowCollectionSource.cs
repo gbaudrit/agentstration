@@ -30,6 +30,8 @@ public sealed record FlowCollectionSource
     public string? OutputRevision { get; init; }
     public JsonElement? Arguments { get; init; }
     public IReadOnlyList<string> ArrayPath { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? PageContext { get; init; }
     public FlowCollectionReadMode Mode { get; init; }
     public int MaximumPages { get; init; } = 32;
 
@@ -38,12 +40,17 @@ public sealed record FlowCollectionSource
         && IsIdentifier(Output, 128) && (Operation is null || IsIdentifier(Operation, 128))
         && (OutputRevision is null || IsIdentifier(OutputRevision, 128))
         && Enum.IsDefined(Mode) && MaximumPages is >= 1 and <= MaximumPageCount
-        && ArrayPath is { Count: <= 16 } && ArrayPath.All(segment => IsIdentifier(segment, 128))
+        && ValidPath(ArrayPath)
+        && (PageContext is null || PageContext.Count <= 16
+            && PageContext.All(field => IsIdentifier(field.Key, 128) && ValidPath(field.Value)))
         && (Arguments is null || Encoding.UTF8.GetByteCount(Arguments.Value.GetRawText()) <= MaximumArgumentBytes);
 
-    public JsonElement? FindArray(JsonElement value)
+    public JsonElement? FindArray(JsonElement value) =>
+        Select(value, ArrayPath) is { ValueKind: JsonValueKind.Array } array ? array : null;
+
+    public static JsonElement? Select(JsonElement value, IReadOnlyList<string> path)
     {
-        foreach (var segment in ArrayPath)
+        foreach (var segment in path)
         {
             if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(segment, out var property))
                 value = property;
@@ -52,8 +59,11 @@ public sealed record FlowCollectionSource
                 value = value[index];
             else return null;
         }
-        return value.ValueKind == JsonValueKind.Array ? value : null;
+        return value;
     }
+
+    private static bool ValidPath(IReadOnlyList<string>? path) =>
+        path is { Count: <= 16 } && path.All(segment => IsIdentifier(segment, 128));
 
     private static bool IsIdentifier(string? value, int maximum) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= maximum && !value.Any(char.IsControl);

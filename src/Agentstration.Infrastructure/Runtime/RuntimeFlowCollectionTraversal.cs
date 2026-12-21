@@ -116,17 +116,50 @@ public sealed class RuntimeFlowCollectionTraversal(
         if (source.FindArray(page.Value) is not { } array)
             throw Error("foreach_source_array_missing", "The collection response has no array at the declared path.");
 
-        var bytes = SizeOf(array);
         var first = pages.Sum(prior => prior.Items.Length);
         if (first + array.GetArrayLength() > step.MaximumItems)
             throw Error("foreach_source_item_limit", "The collection exceeds the declared item limit.");
+
+        var items = SelectItems(source, page.Value, array, out var bytes);
         if (bytes + pages.Sum(prior => prior.Bytes) > FlowCollectionSource.MaximumTraversalBytes)
-            throw Error("foreach_source_collection_size", "The collection exceeds the traversal byte limit.");
+            throw Error("foreach_source_collection_size", "The collection exceeds the admitted item byte limit.");
 
         var contract = DataContracts.Declared(step.ItemSchema, "foreach-item");
-        foreach (var item in array.EnumerateArray())
+        foreach (var item in items)
             DataContracts.Validate(contract, item, "foreach-item", run.Id, step.Name);
-        return new(index, first, array.EnumerateArray().Select(item => item.Clone()).ToArray(), bytes, next);
+        return new(index, first, items, bytes, next);
+    }
+
+    private static JsonElement[] SelectItems(FlowCollectionSource source, JsonElement page, JsonElement array, out int bytes)
+    {
+        if (source.PageContext is not { Count: > 0 } mapping)
+        {
+            bytes = SizeOf(array);
+            return array.EnumerateArray().Select(item => item.Clone()).ToArray();
+        }
+
+        var context = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        var contextBytes = 0;
+        foreach (var field in mapping)
+        {
+            context[field.Key] = FlowCollectionSource.Select(page, field.Value)
+                ?? throw Error("foreach_source_context_missing", "The collection response does not contain a declared page context field.");
+            contextBytes += SizeOf(context[field.Key]);
+            if (contextBytes > FlowCollectionSource.MaximumPageBytes)
+                throw Error("foreach_source_page_size", "The collection page context exceeds the page byte limit.");
+        }
+
+        var items = new List<JsonElement>(array.GetArrayLength());
+        bytes = 2;
+        foreach (var item in array.EnumerateArray())
+        {
+            var envelope = JsonSerializer.SerializeToElement(new { item, context }, JsonOptions);
+            bytes += SizeOf(envelope) + (items.Count == 0 ? 0 : 1);
+            if (bytes > FlowCollectionSource.MaximumPageBytes)
+                throw Error("foreach_source_page_size", "The admitted collection items exceed the page byte limit.");
+            items.Add(envelope);
+        }
+        return items.ToArray();
     }
 
     private void ValidateLease(FlowCollectionSourceLease lease)

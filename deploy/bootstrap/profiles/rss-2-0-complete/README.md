@@ -88,3 +88,19 @@ these defaults before the first application.
 | `NantesOpenApiUrl` | `https://data.nantesmetropole.fr` |
 | `NantesAlertsLimit` | `20` |
 | `NantesOllamaModel` | `qwen3:1.7b` |
+
+
+## Classifier Flow
+
+The same profile publishes `nantes-classification@1.0.0`. Run each Data Source
+acquisition once before the first classification. The Flow reads both retained
+collections through their governed Query offers and classifies each document
+with an independent invocation of `nantes-item-classifier` generation 1.
+The classifier receives the source name and the native document. It has no
+Tools or memory bindings. The Flow keeps the original document beside its
+classification and records the admitted acquisition, retained publication,
+document ID, revision and classified item run.
+
+The local Ollama model is an optional live qualification. The deterministic
+Tool-count witness is separate from the classifier to keep its inputs and
+outputs limited to the business classification.

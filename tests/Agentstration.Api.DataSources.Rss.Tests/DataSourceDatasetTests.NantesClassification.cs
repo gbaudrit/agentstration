@@ -1,0 +1,179 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Agentstration.Agents;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
+using Agentstration.Flows.Contracts;
+using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge.Contracts;
+using Agentstration.ModelProviders;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Stores;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Agentstration.Management.Tests;
+
+public sealed partial class DataSourceDatasetTests
+{
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task NantesBootstrapClassifiesNativeNewsAndAlertsIndependently(bool postgres)
+    {
+        if (postgres) StructuredStorageFixture.RequirePostgreSql();
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var ct = limit.Token;
+        var model = new NantesClassifierFixture();
+        await using var factory = Factory().WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost",
+                ["Agentstration:Bootstrap:Path"] = RssTransformationTestData.ProfilesPath
+            }));
+            builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model)));
+        });
+        var services = factory.Services;
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var profile = RssTransformationTestData.Read("rss-2-0-complete")
+            .Where(resource => !resource.Metadata.Name.StartsWith("nantes-classified-records", StringComparison.Ordinal)
+                && resource.Metadata.Name != "nantes-classification-projection").ToArray();
+        const int newsCount = 6;
+        const int alertCount = 7;
+        var alerts = JsonSerializer.SerializeToElement(new
+        {
+            total_count = alertCount,
+            results = Enumerable.Range(0, alertCount).Select(index => new
+            {
+                id = $"alerte-{index}", titre = $"Alerte {index}", detail = "<p>Message d'alerte</p>", importance = "information",
+                debut = "2026-11-17T10:00:00Z", fin = "2026-11-17T12:00:00Z", status = "active",
+                lieu_nom_complet = (string?)null, lieu_adresse = (string?)null, lieu_ville = "Nantes", lieu_codepostal = (int?)44000,
+                lieu_quartier = (string?)null, lieu_theme = (string?)null, lieu_categorie = (string?)null,
+                lieu_type = (string?)null, lieu_site_web = (string?)null, geolocalisation = new { lon = -1.55, lat = 47.21 }
+            }).ToArray()
+        });
+        var rss = await PrepareAsync(services, declareAcquisitionOutput: false, resourceSuffix: "news",
+            operationResult: JsonSerializer.SerializeToElement(new { mediaType = "application/rss+xml", content = RssTransformationTestData.Feed(newsCount) }),
+            operationOutputSchema: RssTransformationTestData.Json("""
+                {"type":"object","properties":{"mediaType":{"type":"string"},"content":{"type":"string"}},"required":["mediaType","content"]}
+                """));
+        var alert = await PrepareAsync(services, declareAcquisitionOutput: false, resourceSuffix: "alerts", operationResult: alerts,
+            operationOutputSchema: RssTransformationTestData.Json("""
+                {"type":"object","properties":{"total_count":{"type":"integer"},"results":{"type":"array","items":{"type":"object"}}},"required":["total_count","results"]}
+                """));
+
+        using var client = factory.CreateClient();
+        var agentTemplate = (await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert", ct))!;
+        SelectConsoleContext(client, Owner);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(rss.Context);
+        await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres, legacyCollections: false);
+        using var catalogScope = services.CreateScope();
+        var handlers = catalogScope.ServiceProvider.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
+        var declarations = profile.Where(resource => resource.Kind
+            is "Schema" or "DataMaterialization" or "Store" or "DataSource" or "DataSourceQueryExposure" or "Knowledge" or "KnowledgeBinding" or "Flow"
+            || resource.Metadata.Name == "nantes-item-classifier").Select(SubstituteFixture).ToArray();
+        var plan = new BootstrapPlanningContext();
+        var operation = new BootstrapResourceOperationContext("nantes-classification", RssTransformationTestData.ProfilesPath, BootstrapProfileScope.Instance)
+        { ActorPrincipalId = rss.Context.PrincipalId };
+        foreach (var resource in declarations)
+            Assert.AreEqual(BootstrapResourceDisposition.Create, (await handlers[resource.Kind].PlanAsync(resource, operation, plan, ct)).Disposition, resource.Metadata.Name);
+        foreach (var resource in declarations)
+            Assert.AreEqual(BootstrapResourceApplyResult.Created, await handlers[resource.Kind].ApplyAsync(resource, operation, ct), resource.Metadata.Name);
+
+        const string flow = "nantes-classification";
+        const string versionUrl = "/api/flows/nantes-classification/versions/1.0.0?scopeRef=%2Finstance";
+        var first = (await client.GetFromJsonAsync<FlowVersionResponse>(versionUrl, ct))!;
+        foreach (var resource in declarations)
+            Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await handlers[resource.Kind].ApplyAsync(resource, operation, ct), resource.Metadata.Name);
+        var replay = (await client.GetFromJsonAsync<FlowVersionResponse>(versionUrl, ct))!;
+        Assert.AreEqual(first.DefinitionHash, replay.DefinitionHash);
+        Assert.HasCount(2, replay.Graph!.Steps.OfType<ForeachFlowStepDefinition>());
+
+        var newsAcquisition = await AcquireAsync(client, "rss-2-0-actualites");
+        var alertAcquisition = await AcquireAsync(client, "nantes-metropole-alertes");
+        using var started = await client.PostAsJsonAsync($"/api/flows/{flow}/runs",
+            new CreateFlowRunRequest(Empty) { ExecutionScopeRef = Owner }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
+        var id = (await started.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
+        var runs = services.GetRequiredService<FlowRunService>();
+        var execution = new FlowRunScope(rss.Context.TenantId, new(rss.Context.WorkspaceId), rss.Context.PrincipalId) { LogicalScopeRef = Owner };
+        FlowRun result;
+        do
+        {
+            await Task.Delay(30, ct);
+            result = (await runs.GetAsync(id, execution, ct))!.Value;
+        }
+        while (!result.Status.IsTerminal());
+        Assert.AreEqual(FlowRunStatus.Succeeded, result.Status, JsonSerializer.Serialize(result.Error));
+        VerifyOutput("actualites", "title", newsCount, newsAcquisition);
+        VerifyOutput("alertes", "titre", alertCount, alertAcquisition);
+        Assert.AreEqual(newsCount + alertCount, model.Inputs.Count);
+
+        void VerifyOutput(string unit, string field, int count, DataSourceAcquisitionResource acquisition)
+        {
+            var rows = result.Output!.Value.GetProperty(unit).EnumerateArray().ToArray();
+            Assert.HasCount(count, rows);
+            Assert.AreEqual(count, model.Inputs.Count(item => item.GetProperty("source").GetString() == unit));
+            Assert.AreEqual(count, rows.Select(row => row.GetProperty("provenance").GetProperty("classifierRunId").GetString()).Distinct().Count());
+            foreach (var row in rows)
+            {
+                var original = row.GetProperty("original");
+                Assert.IsTrue(original.TryGetProperty(field, out _));
+                var provenance = row.GetProperty("provenance");
+                Assert.AreEqual(acquisition.Uid, provenance.GetProperty("acquisitionUid").GetGuid());
+                Assert.AreEqual(acquisition.StructuredReceipt!.PublicationId, provenance.GetProperty("publicationId").GetString());
+                Assert.AreEqual(unit == "actualites" ? "vie-locale" : "mobilite", row.GetProperty("classification").GetProperty("categorie").GetString());
+            }
+        }
+
+        BootstrapResourceDocument SubstituteFixture(BootstrapResourceDocument resource)
+        {
+            var document = JsonNode.Parse(resource.Definition.GetRawText())!.AsObject();
+            if (resource.Kind == "Store")
+            {
+                var type = storage.Profile(resource.Metadata.Name).StoreType;
+                document["storage"] = new JsonObject { ["name"] = storage.Reference.Storage.Name };
+                document.Remove("storeType");
+                document["storeType"] = new JsonObject { ["id"] = type.ContributionId, ["version"] = type.Version };
+            }
+            if (resource.Kind == "DataSource")
+            {
+                var fixture = resource.Metadata.Name == "rss-2-0-actualites" ? rss : alert;
+                var acquisition = Source(resource.Metadata.Name, fixture, JsonSerializer.SerializeToElement(new { dataset = resource.Metadata.Name }));
+                document["dataset"]!["acquisition"] = JsonSerializer.SerializeToNode(acquisition.Definition.Dataset!.Acquisition, JsonSerializerOptions.Web);
+            }
+            if (resource.Kind == "Agent")
+                document["modelProfile"] = JsonSerializer.SerializeToNode(agentTemplate.Definition.ModelProfile, JsonSerializerOptions.Web);
+            return resource with { Definition = JsonSerializer.SerializeToElement(document) };
+        }
+    }
+
+    private sealed class NantesClassifierFixture : IChatClientResolver, IChatClient
+    {
+        public ConcurrentQueue<JsonElement> Inputs { get; } = new();
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken ct = default) => ValueTask.FromResult<IChatClient>(this);
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default)
+        {
+            Assert.IsFalse(options?.Tools?.Any() ?? false);
+            var input = RssTransformationTestData.Json(messages.Single(message => message.Role == ChatRole.User).Text);
+            Inputs.Enqueue(input);
+            var category = input.GetProperty("source").GetString() == "actualites" ? "vie-locale" : "mobilite";
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                JsonSerializer.Serialize(new { categorie = category, attentionImmediate = false }))) { FinishReason = ChatFinishReason.Stop });
+        }
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public object? GetService(Type type, object? key = null) => type.IsInstanceOfType(this) ? this : null;
+        public void Dispose() { }
+    }
+}

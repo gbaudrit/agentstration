@@ -23,7 +23,7 @@ public sealed partial class DeclarativeBootstrapTests
             "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
             "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "Knowledge",
-            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent" },
+            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent", "Agent", "Flow" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var storage = Named("Storage", "rss-2-0-postgresql");
@@ -91,6 +91,24 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.AreEqual(offer.GetProperty("name").GetString(),
                 selectedOperations.Single(item => item.GetProperty("unit").GetString() == unit).GetProperty("name").GetString());
         }
+
+        var classifier = Named("Agent", "nantes-item-classifier");
+        Assert.IsFalse(classifier.Definition.TryGetProperty("knowledgeRequirements", out _));
+        Assert.IsFalse(classifier.Definition.TryGetProperty("privateStoreRequirements", out _));
+        Assert.IsFalse(classifier.Definition.TryGetProperty("tools", out _));
+        Assert.AreEqual("object", classifier.Definition.GetProperty("outputSchema").GetProperty("type").GetString());
+        var classification = Named("Flow", "nantes-classification");
+        Assert.IsTrue(classification.Definition.GetProperty("publish").GetBoolean());
+        var graph = classification.Definition.GetProperty("graph");
+        var steps = graph.GetProperty("steps").EnumerateArray().ToArray();
+        CollectionAssert.AreEquivalent(new[] { "actualites", "alertes" }, steps.Where(step => step.GetProperty("type").GetString() == "foreach")
+            .Select(step => step.GetProperty("source").GetProperty("output").GetString()).ToArray());
+        var classifiers = steps.Where(step => step.GetProperty("type").GetString() == "agent").ToArray();
+        Assert.HasCount(2, classifiers);
+        Assert.IsTrue(classifiers.All(step => step.GetProperty("agent").GetProperty("resourceId").GetString() == classifier.Metadata.Name
+            && step.GetProperty("agent").GetProperty("version").GetInt64() == 1));
+        Assert.IsTrue(Array.IndexOf(resources, knowledgeBinding) < Array.IndexOf(resources, classification));
+        Assert.IsTrue(Array.IndexOf(resources, classifier) < Array.IndexOf(resources, classification));
 
         BootstrapResourceDocument Named(string kind, string name) =>
             resources.Single(resource => resource.Kind == kind && resource.Metadata.Name == name);

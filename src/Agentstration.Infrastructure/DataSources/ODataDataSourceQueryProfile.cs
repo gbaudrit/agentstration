@@ -218,16 +218,13 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
         {
             type = "array",
             maxItems = limits.MaximumODataFilterClauses,
-            items = new
+            items = ExclusiveUnion(filters.Select(field => JsonSerializer.SerializeToElement(new
             {
-                oneOf = filters.Select(field => new
-                {
-                    type = "object",
-                    additionalProperties = false,
-                    required = new[] { "field", "operator", "value" },
-                    properties = new { field = new { type = "string", @enum = new[] { field.Name } }, @operator = new { type = "string", @enum = field.FilterOperators }, value = field.Schema }
-                }).ToArray()
-            }
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "field", "operator", "value" },
+                properties = new { field = new { type = "string", @enum = new[] { field.Name } }, @operator = new { type = "string", @enum = field.FilterOperators }, value = field.Schema }
+            }, Json)).ToArray())
         }, Json);
         if (sort.Length > 0) properties["orderby"] = JsonSerializer.SerializeToNode(new
         {
@@ -246,6 +243,15 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
             }
         }, Json);
         return schema;
+    }
+
+    private static JsonElement ExclusiveUnion(JsonElement[] branches)
+    {
+        const int maximumBranches = 8;
+        // The field names make the branches disjoint. A bounded tree preserves the exact contract for wide models.
+        while (branches.Length > maximumBranches)
+            branches = branches.Chunk(maximumBranches).Select(chunk => JsonSerializer.SerializeToElement(new { oneOf = chunk }, Json)).ToArray();
+        return JsonSerializer.SerializeToElement(new { oneOf = branches }, Json);
     }
 
     private string Literal(JsonElement value, JsonElement schema, bool direct)
