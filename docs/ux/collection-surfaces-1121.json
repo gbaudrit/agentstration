@@ -18471,6 +18471,11 @@
       "reason": "Functional collections are mapped above; surrounding fixed form/enum/navigation options retain native semantics."
     },
     {
+      "source": "src/Agentstration.Web.Components/ConsoleNotificationCard.razor",
+      "classification": "non-collection-control",
+      "reason": "The ordered key/value rows describe one notification inside its disclosure. MainLayout owns the notification list and category filter under main-layout-console-notifications."
+    },
+    {
       "source": "src/Agentstration.Web.Components/IconPicker.razor",
       "classification": "inventoried",
       "reason": "Functional collections are mapped above; surrounding fixed form/enum/navigation options retain native semantics."
