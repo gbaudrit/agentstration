@@ -18,6 +18,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Stores;
+using Agentstration.Web.Console;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.AI;
@@ -120,6 +121,18 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(first.DefinitionHash, replay.DefinitionHash);
         Assert.AreEqual(first.PublishedAt, replay.PublishedAt);
         Assert.HasCount(2, replay.Graph!.Steps.OfType<ForeachFlowStepDefinition>());
+
+        var flowClient = new FlowApiClient(client);
+        var snapshot = await flowClient.GetFlowSnapshotAsync(ResourceNamespace.Default, flow, Owner, ct);
+        Assert.AreEqual(Owner, snapshot.Value.ScopeRef);
+        Assert.AreEqual("1.0.0", snapshot.Value.ActiveVersion);
+        Assert.HasCount(2, snapshot.Value.Graph!.Steps.OfType<ForeachFlowStepDefinition>());
+        var versions = await flowClient.GetFlowVersionsAsync(ResourceNamespace.Default, flow, Owner, ct);
+        Assert.HasCount(1, versions);
+        Assert.AreEqual(snapshot.Value.Id, versions[0].FlowId);
+        Assert.AreEqual(snapshot.Value.Namespace, versions[0].Namespace);
+        Assert.AreEqual(snapshot.Value.ScopeRef, versions[0].ScopeRef);
+        Assert.AreEqual(first.DefinitionHash, versions[0].DefinitionHash);
 
         var newsAcquisition = await AcquireAsync(client, "rss-2-0-actualites");
         var alertAcquisition = await AcquireAsync(client, "nantes-metropole-alertes");
