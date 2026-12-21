@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Pinned official bundle for the AppHost SDK. This script targets Linux x64 CI.
+# Pinned official Aspire CLI bundle for Linux x64 CI.
 test "$(uname -s)-$(uname -m)" = "Linux-x86_64"
 aspire_install_dir="${1:?Provide an absolute installation directory}"
 case "$aspire_install_dir" in /*) ;; *) exit 2 ;; esac

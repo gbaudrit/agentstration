@@ -347,7 +347,7 @@ See [Structured documents](../reference/structured-documents.md) for commands an
 known bounded semantics. The separate reusable browser journey #1158 must wait
 for explicit maintainer UX approval and implementation merge.
 
-The Aspire AppHost SDK uses the official Aspire CLI bundle 17.0.2. Install
+The AppHost uses the official Aspire CLI bundle 17.0.2. Install
 that version and put `aspire` on PATH before building the complete solution. Linux
 x64 CI uses `scripts/ci/install-aspire-cli-linux.sh` with a pinned archive SHA-512;
 Windows/macOS installations can use the same version's official release asset.
