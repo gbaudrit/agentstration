@@ -16,13 +16,16 @@ namespace Agentstration.Infrastructure.Knowledge;
 internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeTools, DataSourceQueryToolService queries,
     IResourceStore resources, IResourceAccessPolicyService access) : IKnowledgeUnitOperationTools
 {
+    internal static bool SupportsDirectTool(StoreOperationRequirement operation) =>
+        operation is { Operation: "query", Profile: null };
+
     public async Task<KnowledgeUnitToolContract?> DescribeAsync(KnowledgeBindingResource binding, KnowledgeUnitBinding unit,
         StoreOperationRequirement operation, CancellationToken ct)
     {
         var scope = binding.ScopeRef!.Value;
         if (unit.DataSource is { } source)
         {
-            if (operation is not { Operation: "query", Profile: null }
+            if (!SupportsDirectTool(operation)
                 || unit.PublishedQueryTool is not { ScopeRef: { } toolScope, Namespace: { } toolNamespace } selection)
                 return null;
             var available = await queries.ListAsync(source.Address.ScopeRef, source.Uid, ct);

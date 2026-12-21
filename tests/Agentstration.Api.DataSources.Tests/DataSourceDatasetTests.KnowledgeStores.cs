@@ -7,6 +7,7 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
@@ -158,7 +159,7 @@ public sealed partial class DataSourceDatasetTests
         var design = await storage.AdoptAsync(factory.Services, Owner, "large-knowledge-space", StructuredStorageFixture.InlineSchema(
             StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
         var ingestion = factory.Services.GetRequiredService<Agentstration.Stores.IStructuredIngestion>();
-        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "Projection", "large"), default);
+        var plan = await AdmitFixtureProducerAsync(factory.Services, ingestion, design, "large");
         using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(Enumerable.Range(0, count).Select(value => new { value })));
         var receipt = await ingestion.PrepareAsync(plan, "large-" + Guid.NewGuid().ToString("N"), "application/json", input,
             DateTimeOffset.UtcNow.AddMinutes(2), default);
@@ -198,7 +199,7 @@ public sealed partial class DataSourceDatasetTests
         var design = await storage.AdoptAsync(factory.Services, Owner, "configurable-bounds-space", schema, ["index", "value"]);
         var ingestion = factory.Services.GetRequiredService<IStructuredIngestion>();
         var resource = new ScopedResourceAddress(Owner, ResourceNamespace.Default, "Projection", "configurable-bounds");
-        var plan = await ingestion.AdmitAsync(design, resource, default);
+        var plan = await AdmitFixtureProducerAsync(factory.Services, ingestion, design, resource.Name);
         var identity = "configurable-bounds-" + Guid.NewGuid().ToString("N");
 
         async Task<StructuredIngestionReceipt> PrepareBatchAsync(int count, int largeDocumentSize)
@@ -250,7 +251,7 @@ public sealed partial class DataSourceDatasetTests
         var design = await storage.AdoptAsync(factory.Services, Owner, "receipt-budget-space", StructuredStorageFixture.InlineSchema(
             StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
         var ingestion = factory.Services.GetRequiredService<IStructuredIngestion>();
-        var plan = await ingestion.AdmitAsync(design, new(Owner, ResourceNamespace.Default, "Projection", "receipt-budget"), default);
+        var plan = await AdmitFixtureProducerAsync(factory.Services, ingestion, design, "receipt-budget");
         var identity = "receipt-budget-" + Guid.NewGuid().ToString("N");
         var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
 
@@ -273,5 +274,22 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(accepted.Digest, acceptedReplay.Digest);
         await ingestion.SealAsync(plan, acceptedReplay, default);
         Assert.HasCount(1, (await ingestion.RetainAsync(plan, accepted, default)).Store!.Members);
+    }
+
+    private static async Task<AcceptedStructuredIngestion> AdmitFixtureProducerAsync(IServiceProvider services,
+        IStructuredIngestion ingestion, StructuredIngestionDesign design, string name)
+    {
+        var producer = new ScopedResourceAddress(Owner, ResourceNamespace.Default, ProjectionKinds.Projection, name);
+        await services.GetRequiredService<IResourceStore>().PutExactAsync(Owner, new ProjectionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = producer.Kind,
+            ScopeRef = Owner,
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Metadata = new() { Name = producer.Name },
+            Definition = new() { DisplayName = name, StructuredOutput = design }
+        }, null, true, default);
+        return await ingestion.AdmitAsync(design, producer, default);
     }
 }

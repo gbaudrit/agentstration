@@ -528,6 +528,27 @@ public sealed partial class KnowledgeSourceEditorTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Active in previous destination")]
+    [DataRow("fr-FR", "Actif dans la destination précédente")]
+    public void DetailsDistinguishesActiveSnapshotsInAPreviousDestination(string cultureName, string label)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        var snapshot = ExistingSnapshot() with
+        {
+            LifecycleState = KnowledgeSnapshotLifecycleState.Active,
+            IsCurrentDestination = false
+        };
+        using var context = CreateContext(new KnowledgeClientStub(ProjectedSource(), snapshots: [snapshot]));
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
+            .NavigateTo("/data-projections/agentstration-documentation#snapshots");
+        var page = context.Render<KnowledgeSourceDetails>(parameters => parameters
+            .Add(component => component.Name, "agentstration-documentation"));
+
+        page.WaitForAssertion(() =>
+            Assert.Contains(label, page.Find("[data-testid='knowledge-snapshot-row']").TextContent));
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Not checked")]
     [DataRow("fr-FR", "Non vérifiée")]
     public void DetailsExposesSnapshotArtifactsForConsultation(string cultureName, string availability)

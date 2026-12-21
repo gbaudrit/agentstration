@@ -124,7 +124,7 @@
             .Select(input => new KnowledgeContributionSelection(input.BindingName, input.DataSourceUid)).ToArray() ?? [];
     private KnowledgeSnapshotResource? SelectedSnapshotEvidence => Snapshots
         .FirstOrDefault(view => SelectedSnapshot is not null ? view.Snapshot.Name == SelectedSnapshot
-            : view.LifecycleState == KnowledgeSnapshotLifecycleState.Active)?.Snapshot;
+            : view.IsCurrentDestination != false && view.LifecycleState == KnowledgeSnapshotLifecycleState.Active)?.Snapshot;
     private string SelectedContributionName => SelectedContribution?.BindingName ?? string.Empty;
     private KnowledgeContributionSelection? SelectedContribution =>
         Contributions.FirstOrDefault(input => input.BindingName == contributionName) ?? Contributions.FirstOrDefault();

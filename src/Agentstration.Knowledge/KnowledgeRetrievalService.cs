@@ -30,6 +30,8 @@ public sealed record KnowledgeRetrievalExecutionContext(
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
     public JsonElement? SymbolicRequest { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public Func<JsonElement, JsonElement>? ProtectState { get; init; }
 }
 

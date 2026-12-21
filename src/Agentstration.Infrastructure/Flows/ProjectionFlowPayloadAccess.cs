@@ -2,6 +2,7 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -22,6 +23,8 @@ internal sealed class ProjectionFlowPayloadAccess(IResourceStore resources, IReq
         if (projection is null
             || (projection.LogicalScopeRef ?? projection.ScopeRef) != reader.AccessScopeRef
             || (projection.Projection is not null || projection.StructuredOutput is not null) && projection.CreatedBy != reader.PrincipalId)
+            return false;
+        if (await KnowledgeProjectionService.ReadOutputLifecycleAsync(resources, projection, cancellationToken) is not null)
             return false;
 
         IReadOnlyList<ProjectionInputAccessEvidence> evidence;

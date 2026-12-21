@@ -43,7 +43,7 @@ public sealed partial class PackCompositionService(
         if (selected.Length == 0)
             issues.Add(new("pack_composition_empty", "Select at least one resource for the Pack.", PackCompositionIssueSeverity.Error));
 
-        foreach (var resource in selected)
+        foreach (var resource in selected.OrderBy(resource => resource.Kind != ProjectionKinds.Projection))
             await IncludeAsync(resource, true, selectedAddresses, included, bindingUsages, visiting, issues, cancellationToken);
 
         var bindingNames = CreateBindingNames(bindingUsages);
@@ -179,6 +179,11 @@ public sealed partial class PackCompositionService(
         }
         if (included.TryGetValue(resource.Address, out var existing))
         {
+            var admitted = existing.Snapshot.Resource.Resource;
+            if (resource.PublishedFlowVersion is not null && (admitted.PublishedFlowVersion != resource.PublishedFlowVersion
+                || admitted.PublishedFlowHash != resource.PublishedFlowHash))
+                issues.Add(new("pack_composition_flow_version_conflict", "The Pack requires incompatible publications of the same Flow.",
+                    PackCompositionIssueSeverity.Error, resource));
             if (explicitlySelected && !existing.Explicit) included[resource.Address] = (existing.Snapshot, true);
             return;
         }

@@ -78,7 +78,12 @@ public sealed class KnowledgeRetrievalFlowGateway(FlowRunService runs) : IKnowle
         KnowledgeRetrievalFlowRequest request,
         CancellationToken cancellationToken)
     {
-        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId) { LogicalScopeRef = request.LogicalScopeRef };
+        var evidence = request.ExecutionContext?.VerifiedOrigin;
+        if (request.Origin is KnowledgeRetrievalInvocationOrigin.Agent or KnowledgeRetrievalInvocationOrigin.Flow
+            && evidence is not { IsValid: true })
+            throw new KnowledgeRetrievalException("knowledge_retrieval_origin_missing", "The calling execution has no verified origin.");
+        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId)
+        { LogicalScopeRef = request.LogicalScopeRef, Delegation = evidence?.Delegation };
         var origin = request.Origin switch
         {
             KnowledgeRetrievalInvocationOrigin.Tool => FlowInvocationOrigin.Mcp,
@@ -110,9 +115,13 @@ public sealed class KnowledgeRetrievalFlowGateway(FlowRunService runs) : IKnowle
                 scope)
             {
                 DefinitionScopeRef = request.Flow.ScopeRef,
+                VerifiedOrigin = evidence,
                 SecretInputs = request.ExecutionContext?.SecretInputs ?? [],
                 TransientPayloads = request.ExecutionContext?.TransientPayloads == true
             }, cancellationToken);
+            if (evidence is not null && !ExecutionOriginEvidence.SameInvocation(
+                stored.Value.VerifiedOrigin, evidence.WithCurrentContext(LogicalContextKind.FlowRun, stored.Value.Id)))
+                throw new KnowledgeRetrievalException("knowledge_retrieval_origin_changed", "The accepted retrieval execution has different origin or delegation evidence.");
             var completed = await AwaitCompletionAsync(stored.Value.Id, scope, cancellationToken);
             if (completed.Value.Status != FlowRunStatus.Succeeded)
                 throw new KnowledgeRetrievalException(

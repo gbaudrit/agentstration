@@ -16,6 +16,37 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
+    public async Task RetrievalFlowReplayKeepsTheCallingTriggersOccurrence()
+    {
+        await using var factory = Factory();
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        var published = await PublishAsync(factory.Services, "origin-retrieval", "test.retrieval",
+            JsonSerializer.SerializeToElement(new { answer = "document" }));
+        var origin = new ExecutionOriginEvidence(new(InitiatorKind.Trigger, Guid.NewGuid()),
+            new(InitiatorKind.Trigger, Guid.NewGuid()), [new(LogicalContextKind.RuntimeRun, Guid.NewGuid())]);
+        var request = new KnowledgeRetrievalFlowRequest(fixture.Context.TenantId, fixture.Context.WorkspaceId,
+            fixture.Context.PrincipalId, new(published.Flow.Name, ResourceNamespace.Default, published.Version, false, null, null)
+            { ScopeRef = Owner }, "origin-retrieval-run", fixture.Context.PrincipalId.ToString("D"), "origin-retrieval",
+            KnowledgeRetrievalInvocationOrigin.Agent, JsonSerializer.SerializeToElement(new { }),
+            new(RuntimeRunId: "parent-runtime", ToolInvocationId: "lookup") { VerifiedOrigin = origin })
+        { LogicalScopeRef = Owner };
+
+        var gateway = factory.Services.GetRequiredService<IKnowledgeRetrievalFlowGateway>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var first = await gateway.ExecuteAsync(request, deadline.Token);
+        var replay = await gateway.ExecuteAsync(request, deadline.Token);
+        Assert.AreEqual(first.RunId, replay.RunId);
+        var stored = await factory.Services.GetRequiredService<IFlowRepository>().GetRunExactAsync(
+            ResourceScopeRef.Workspace(fixture.Context.WorkspaceId), replay.RunId, deadline.Token);
+        Assert.IsNotNull(stored);
+        Assert.AreEqual(origin.Identity, stored.Value.VerifiedOrigin?.Identity);
+        Assert.AreEqual(origin.Occurrence, stored.Value.VerifiedOrigin?.Occurrence);
+        CollectionAssert.Contains(stored.Value.VerifiedOrigin!.Contexts.ToArray(), origin.Contexts.Single());
+    }
+
+    [TestMethod]
     public async Task ReusableProjectionProducesDirectResultThroughThePersistedExecutionPath()
     {
         await using var factory = Factory();
@@ -31,6 +62,7 @@ public sealed partial class DataSourceDatasetTests
         using var created = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest("project-dataset", new()
         {
             DisplayName = "Project dataset",
+            ProjectionParameters = JsonSerializer.SerializeToElement(new { region = "north", limit = 15 }),
             ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
             DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
         }, Owner));
@@ -48,6 +80,18 @@ public sealed partial class DataSourceDatasetTests
         var accepted = (await response.Content.ReadFromJsonAsync<KnowledgeProjectionResource>())!;
         Assert.AreEqual(ProjectionKinds.Run, accepted.Kind);
         Assert.AreEqual(ProjectionManagementService.Reference(definition), accepted.Projection);
+
+        using var invalid = await UpdateAsync(definition.Definition with { Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(7) } });
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, invalid.StatusCode, await invalid.Content.ReadAsStringAsync());
+        using var editorial = await UpdateAsync(definition.Definition with
+        {
+            Description = "Edited while execution is pending",
+            ProjectionParameters = JsonSerializer.SerializeToElement(new { limit = 15, region = "north" })
+        });
+        Assert.AreEqual(HttpStatusCode.OK, editorial.StatusCode, await editorial.Content.ReadAsStringAsync());
+        var edited = (await editorial.Content.ReadFromJsonAsync<ProjectionResource>())!;
+        Assert.AreEqual(accepted.Projection, ProjectionManagementService.Reference(edited));
+
         using (requestScopes.PushSystem())
             await factory.Services.GetRequiredService<KnowledgeProjectionService>().RecoverPendingAsync(default);
         var result = await client.GetFromJsonAsync<KnowledgeProjectionResource>(response.Headers.Location);
@@ -98,6 +142,14 @@ public sealed partial class DataSourceDatasetTests
                 AcquisitionIds = new Dictionary<string, string> { ["input"] = acquired.Name }
             });
         Assert.AreEqual(HttpStatusCode.Forbidden, repeated.StatusCode);
+
+        async Task<HttpResponseMessage> UpdateAsync(ProjectionDefinition body)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, "/api/projections/project-dataset?scopeRef=%2Finstance")
+            { Content = JsonContent.Create(body) };
+            request.Headers.IfMatch.Add(created.Headers.ETag!);
+            return await client.SendAsync(request);
+        }
     }
 
     private static string? ReadProjectionPayload(KnowledgeProjectionArtifact item)
@@ -144,6 +196,11 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsTrue(run.Input.GetRawText().Length > 65_536, "The retained content is repeated in the projection evidence and input manifest.");
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, projected.Value.State, projected.Value.ErrorMessage);
         Assert.IsNotNull(projected.Value.SnapshotName);
+        Assert.IsTrue(projected.Value.VerifiedOrigin is { IsValid: true });
+        Assert.AreEqual(projected.Value.VerifiedOrigin!.Identity, run.VerifiedOrigin?.Identity);
+        Assert.AreEqual(projected.Value.VerifiedOrigin.Occurrence, run.VerifiedOrigin?.Occurrence);
+        var coordinator = (await repository.GetRunExactAsync(run.ExecutionScopeRef, projected.Value.OrchestrationFlowRunId!, default))!.Value;
+        Assert.AreEqual(coordinator.VerifiedOrigin?.Occurrence, run.VerifiedOrigin?.Occurrence);
         var outputArtifact = run.Output!.Value.GetProperty("artifacts")[0];
         using var content = JsonDocument.Parse(Convert.FromBase64String(outputArtifact.GetProperty("contentBase64").GetString()!));
         Assert.AreEqual(payload, content.RootElement[0].GetProperty("dataset").GetString());

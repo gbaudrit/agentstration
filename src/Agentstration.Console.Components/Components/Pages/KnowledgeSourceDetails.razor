@@ -151,7 +151,8 @@
     private bool CanStartProjection => interactive && readiness?.Ready == true && projectionParametersValid && !busy && !HasActiveProjection;
     private JsonElement? ProjectionParametersSchema => JsonSchemaInputSchema.ObjectProperty(
         readiness?.Projection?.InputSchema, "parameters");
-    private KnowledgeSnapshotView? ActiveSnapshot => snapshots.FirstOrDefault(value => value.LifecycleState == KnowledgeSnapshotLifecycleState.Active);
+    private KnowledgeSnapshotView? ActiveSnapshot => snapshots.FirstOrDefault(value =>
+        value.IsCurrentDestination != false && value.LifecycleState == KnowledgeSnapshotLifecycleState.Active);
     private string SnapshotsUrl => SectionUrl("snapshots");
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     protected override void OnInitialized() => polling = PollProjectionsAsync();
@@ -834,13 +835,16 @@
         <Identity Context="view">
 <button class="text-button knowledge-snapshot-link" type="button" title="@view.Snapshot.Name" aria-expanded="@(selectedSnapshot?.Snapshot.Name == view.Snapshot.Name ? "true" : "false")" @onclick="() => selectedSnapshot = view"><code>@view.Snapshot.Name</code></button></Identity>
         <State Context="view">
-<StatusBadge Text="@T($"SnapshotState.{view.LifecycleState}")" Status="@(view.LifecycleState == KnowledgeSnapshotLifecycleState.Active ? UiStatus.Success : UiStatus.Neutral)" /></State>
+            <StatusBadge Text="@T(view.LifecycleState == KnowledgeSnapshotLifecycleState.Active && view.IsCurrentDestination == false
+                ? "SnapshotState.PreviousDestinationActive" : $"SnapshotState.{view.LifecycleState}")"
+                Status="@(view.IsCurrentDestination != false && view.LifecycleState == KnowledgeSnapshotLifecycleState.Active ? UiStatus.Success : UiStatus.Neutral)" />
+        </State>
         <Information Context="view">
             <CollectionValue Label="@T("Published")">@view.Snapshot.PublishedAt.ToLocalTime().ToString("g")</CollectionValue>
             <CollectionValue Label="@T("Artifacts")"><button class="text-button" type="button" @onclick="() => selectedSnapshot = view">@view.Snapshot.Artifacts.Count</button></CollectionValue>
         </Information>
         <Actions Context="view">
-@if (CanManage && view.LifecycleState == KnowledgeSnapshotLifecycleState.Superseded) { <CollectionActions ResourceName="@(view.Snapshot.Name)"> <button class="text-button" type="button" @onclick="() => SelectSnapshotAsync(view)">@T("MakeActive")</button> </CollectionActions> }</Actions>
+@if (CanManage && view.IsCurrentDestination != false && view.LifecycleState == KnowledgeSnapshotLifecycleState.Superseded) { <CollectionActions ResourceName="@(view.Snapshot.Name)"> <button class="text-button" type="button" @onclick="() => SelectSnapshotAsync(view)">@T("MakeActive")</button> </CollectionActions> }</Actions>
     </CollectionView>
             @if (selectedSnapshot is { } selectedSnapshotView)
             {

@@ -128,11 +128,28 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             return;
         }
 
-        var (run, operating) = await AuthorizeFlowRunAsync(assignment, assignment.TargetRunId, cancellationToken);
-        using var scope = flowScopes.Enter(operating);
-        await ValidateDatasetAsync(run, cancellationToken);
-        foreach (var binding in run.RuntimeBindings)
-            _ = await ResolveAdmittedAgentAsync(AgentReference(binding), operating.AccessScopeRef, cancellationToken);
+        var pending = new Queue<(string RunId, string? ParentId)>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        pending.Enqueue((assignment.TargetRunId, null));
+        while (pending.TryDequeue(out var coordinate))
+        {
+            var (run, operating) = await AuthorizeFlowRunAsync(assignment, coordinate.RunId, cancellationToken);
+            if (coordinate.ParentId is { } parent && run.ParentFlowRunId != parent)
+                throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this parent.");
+            if (!visited.Add(run.Id)) continue;
+            using var scope = flowScopes.Enter(operating);
+            await ValidateDatasetAsync(run, cancellationToken);
+            foreach (var binding in run.RuntimeBindings)
+                _ = await ResolveAdmittedAgentAsync(AgentReference(binding), operating.AccessScopeRef, cancellationToken);
+            foreach (var reference in ExecutionAgentReferences(run.DefinitionSnapshot)
+                         .Where(reference => run.RuntimeBindings.All(binding => binding.ParticipantId != reference.ParticipantId)))
+            {
+                var resolved = await ResolveAgentAsync(reference.Target, cancellationToken, ensureRevision: false);
+                await ValidateAgentUseAsync(resolved, operating.AccessScopeRef, cancellationToken);
+            }
+            foreach (var child in run.Steps.SelectMany(step => step.ChildFlowRunIds).Distinct(StringComparer.Ordinal))
+                pending.Enqueue((child, run.Id));
+        }
     }
 
     private async Task<(StoredRuntimeRun Stored, RuntimeRunScope Scope)> AuthorizeRuntimeRunAsync(

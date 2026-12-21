@@ -328,4 +328,5 @@
   <data name="Definitions.CloseDetails" xml:space="preserve"><value>Fermer les détails</value></data>
   <data name="Definitions.ReadBinding" xml:space="preserve"><value>Consulter la liaison</value></data>
   <data name="Definitions.AddBinding" xml:space="preserve"><value>Ajouter une liaison</value></data>
+  <data name="SnapshotState.PreviousDestinationActive" xml:space="preserve"><value>Actif dans la destination précédente</value></data>
 </root>

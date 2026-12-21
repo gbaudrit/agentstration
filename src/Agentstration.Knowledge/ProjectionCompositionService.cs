@@ -196,6 +196,17 @@ public sealed class ProjectionCompositionService(
         var changed = existing.Value with { Definition = KnowledgeDefinitionSemantics.Normalize(definition) };
         if (!rebindDependencies && KnowledgeDefinitionSemantics.ExecutionEquals(existing.Value.Definition, definition))
         {
+            // Preserve the serialized execution contract of already admitted Runs.
+            changed = changed with
+            {
+                Definition = existing.Value.Definition with
+                {
+                    DisplayName = definition.DisplayName,
+                    Description = definition.Description,
+                    DataSources = existing.Value.Definition.DataSources.Select((binding, index) =>
+                        binding with { Description = definition.DataSources[index].Description }).ToArray()
+                }
+            };
             ValidateStructure(changed);
             var editorial = await scopeOperations.WriteAsync(changed, scopeRef, AuthorizationPermissions.ResourcesWrite,
                 token => store.PutExactAsync(scopeRef, changed with { Digest = ProjectionManagementService.Digest(changed) }, etag, false, token), cancellationToken);
@@ -210,6 +221,7 @@ public sealed class ProjectionCompositionService(
             {
                 ValidateStructure(changed);
                 composition = existing.Value.Composition;
+                ValidateLifecycle(changed.Definition, composition.DataSources.Any(input => input.Store is not null));
                 readiness = await EvaluateReadinessAsync(changed, scopeRef, includeOperationalState: false,
                     rejectInvalidBindings: true, token);
             }
@@ -312,7 +324,9 @@ public sealed class ProjectionCompositionService(
 
     internal Task<(KnowledgeSourceReadiness Readiness, ResolvedProjectionComposition? Composition)> ValidateAsync(
         ProjectionResource resource, CancellationToken cancellationToken) => ValidateAsync(resource,
-        resource.Definition is { Output: null, RetrievalFlow: null }, cancellationToken);
+        AllowsDirectResult(resource.Definition), cancellationToken);
+
+    public static bool AllowsDirectResult(ProjectionDefinition definition) => definition is { Output: null, RetrievalFlow: null };
 
     internal async Task<(KnowledgeSourceReadiness Readiness, ResolvedProjectionComposition? Composition)> ValidateAsync(
         ProjectionResource resource, bool allowDirectResult, CancellationToken cancellationToken)
@@ -501,6 +515,20 @@ public sealed class ProjectionCompositionService(
         }
     }
 
+    public static void ValidateLifecycle(ProjectionDefinition definition, bool hasStoreInput)
+    {
+        if (definition.Lifecycle is not null && definition.Output is null
+            && definition.StructuredOutput is null && !hasStoreInput)
+            throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a Store input.");
+    }
+
+    public static void ValidateNativeInput(ProjectionDefinition definition, bool allowDirectResult, bool hasStoreInput)
+    {
+        if (!allowDirectResult && !hasStoreInput && definition.Output is null && definition.StructuredOutput is null)
+            throw new KnowledgeSourceValidationException("knowledge_projection_dataset_input_unsupported",
+                "Native inputs require a retained output Storage before activation.");
+    }
+
     private async Task<ResolvedProjectionComposition?> ResolveCompositionAsync(
         ProjectionResource resource,
         bool allowDirectResult, CancellationToken cancellationToken)
@@ -527,10 +555,8 @@ public sealed class ProjectionCompositionService(
                 {
                     var dependency = await projectionInputs.ResolveDependencyAsync(ownerScope, resource.Namespace,
                         binding, cancellationToken);
-                    if (!allowDirectResult && dependency.DatasetDependencyHash is not null && dependency.Store is null
-                        && resource.Definition.Output is null && resource.Definition.StructuredOutput is null)
-                        throw new KnowledgeSourceValidationException("knowledge_projection_dataset_input_unsupported",
-                            "Native inputs require a retained output Storage before activation.");
+                    if (dependency.DatasetDependencyHash is not null)
+                        ValidateNativeInput(resource.Definition, allowDirectResult, dependency.Store is not null);
                     dependencies.Add(dependency);
                 }
                 catch (KnowledgeSourceValidationException exception) when (!resource.Definition.Enabled
@@ -558,9 +584,7 @@ public sealed class ProjectionCompositionService(
             transformations.Add(binding.Name, transformation);
         }
         if (unsupportedDataset) return null;
-        if (resource.Definition.Lifecycle is not null && resource.Definition.Output is null
-            && resource.Definition.StructuredOutput is null && dependencies.All(input => input.Store is null))
-            throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a Store input.");
+        ValidateLifecycle(resource.Definition, dependencies.Any(input => input.Store is not null));
         ResolvedFlowComposition? projectionComposition = null;
         if (resource.Definition.Orchestration is not null || resource.Definition.Transformations.Count > 0 || resource.Definition.Compositions.Count > 0)
         {

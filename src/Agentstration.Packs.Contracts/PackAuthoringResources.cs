@@ -128,6 +128,12 @@ public sealed record PackCompositionResourceKey
     public ResourceScopeRef? BindingScope { get; init; }
 
     [JsonIgnore]
+    public string? PublishedFlowVersion { get; init; }
+
+    [JsonIgnore]
+    public string? PublishedFlowHash { get; init; }
+
+    [JsonIgnore]
     public ResourceNamespace NamespaceValue => new(Namespace);
 
     [JsonIgnore]

@@ -10,9 +10,11 @@ using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.Tools;
 using Agentstration.Tools.Mcp;
 using Moq;
 
@@ -20,6 +22,65 @@ namespace Agentstration.Infrastructure.Tests;
 
 public sealed partial class KnowledgeMetadataTests
 {
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task APreparedDirectContributionRequiresTheExactToolProviderAndDataSourceInTheConsumingWorkspace()
+    {
+        var fixture = new Fixture();
+        using var request = fixture.Push();
+        var owner = ResourceScopeRef.Instance;
+        var consumer = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
+        var provider = new ToolProviderResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolProvider,
+            ScopeRef = owner,
+            Generation = 1,
+            Metadata = new() { Name = "context-provider" },
+            Definition = new() { DisplayName = "Provider", ProviderType = ToolProviderType.Mcp, Mcp = new() { Internal = true } }
+        };
+        var tool = new ToolResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.Tool,
+            ScopeRef = owner,
+            Generation = 1,
+            Metadata = new() { Name = "context-query" },
+            Definition = new() { DisplayName = "Query", Provider = new(provider.Name, owner, provider.Namespace) }
+        };
+        var source = new DataSourceResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSource,
+            ScopeRef = owner,
+            Generation = 1,
+            Metadata = new() { Name = "context-data" },
+            Definition = new() { DisplayName = "Source" }
+        };
+        fixture.Store.Add(provider);
+        fixture.Store.Add(tool);
+        fixture.Store.Add(source);
+        var policy = new Mock<IResourceAccessPolicyService>();
+        Guid? revoked = null;
+        policy.Setup(service => service.EvaluateAsync(It.IsAny<ResourceAccessIdentity>(), consumer, ResourceAccessAction.Use, default))
+            .ReturnsAsync((ResourceAccessIdentity target, ResourceScopeRef _, ResourceAccessAction _, CancellationToken _) =>
+                new ResourceAccessDecision(target.Uid != revoked, ResourceAccessDecisionReasons.SameScope));
+        var admission = new RuntimeKnowledgeAdmission(null!, null!, null!, null!, null!, null!, null!, null!, null!,
+            fixture.Clock, null!, null!, null!, null!, null!, fixture.Store, fixture.Context, policy.Object);
+        var contract = KnowledgeUnitOperationTools.Contract(tool, provider, "reviewed-definition", JsonSerializer.SerializeToElement(new { }), null, null);
+        var admitted = RuntimeKnowledgeAdmission.Admit("context_query", new("query"), contract,
+            new(new(owner, source.Namespace, source.Kind, source.Name), source.Uid),
+            consumer, "run", "invocation", "agent", Guid.NewGuid(), targetGeneration: source.Generation);
+
+        Assert.IsNull(await admission.ReauthorizeToolAsync(admitted, consumer, default));
+        foreach (var target in new[] { tool.Uid, provider.Uid, source.Uid })
+        {
+            revoked = target;
+            var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => admission.ReauthorizeToolAsync(admitted, consumer, default));
+            Assert.AreEqual("knowledge_target_denied", denied.Code);
+        }
+    }
+
     [TestMethod]
     [TestCategory("Component")]
     public async Task EachProjectionFlowUsesTheInputEvidenceForItsOwnPayload()
@@ -32,6 +93,22 @@ public sealed partial class KnowledgeMetadataTests
         var transformed = Input("optional", "second-acquisition", scope);
         AddInput(retained, enabled: true);
         AddInput(transformed, enabled: true);
+        var partition = KnowledgeProjectionService.HistoryAddress(run)!.Value;
+        var snapshot = fixture.Snapshot with
+        {
+            Metadata = new() { Name = run.SnapshotName! },
+            ProjectionUid = run.Uid,
+            KnowledgeSourceUid = run.KnowledgeSourceUid,
+            PublicationPartition = partition
+        };
+        var history = fixture.Observed with
+        {
+            Metadata = new() { Name = partition.Name },
+            KnowledgeSourceUid = run.KnowledgeSourceUid,
+            ActiveSnapshotUid = snapshot.Uid
+        };
+        fixture.Store.Add(snapshot);
+        fixture.Store.Add(history);
         fixture.Store.Add(run with
         {
             Inputs = [retained],
@@ -52,6 +129,17 @@ public sealed partial class KnowledgeMetadataTests
         Assert.IsFalse(await access.CanReadAsync(run.Address, "transform-optional", reader, default));
         Assert.IsFalse(await access.CanReadAsync(run.Address, "orchestration", reader, default));
         Assert.IsTrue(await access.CanReadAsync(run.Address, run.ProjectionFlowRunId, reader, default));
+        AddInput(transformed, enabled: true);
+        fixture.Store.Add(history with { ActiveSnapshotUid = null, RetiringSnapshots = [snapshot.Uid] });
+        Assert.IsFalse(await access.CanReadAsync(run.Address, "orchestration", reader, default));
+        Assert.IsFalse(await access.CanReadAsync(run.Address, "transform-optional", reader, default));
+        fixture.Store.Add(history with
+        {
+            ActiveSnapshotUid = null,
+            RetiredSnapshots = new Dictionary<Guid, DateTimeOffset>
+            { [snapshot.Uid] = DateTimeOffset.UnixEpoch }
+        });
+        Assert.IsFalse(await access.CanReadAsync(run.Address, run.ProjectionFlowRunId, reader, default));
 
         void AddInput(KnowledgeProjectionInputEvidence input, bool enabled)
         {
@@ -263,6 +351,7 @@ public sealed partial class KnowledgeMetadataTests
             ProjectionId = projection.Name,
             PublishedAt = clock.Now,
             KnowledgeSourceUid = definition.Uid,
+            PublicationPartition = KnowledgeProjectionService.HistoryAddress(projection),
             Artifacts = multiple ? [first, second] : [first]
         };
         fixture.Store.Add(completed);

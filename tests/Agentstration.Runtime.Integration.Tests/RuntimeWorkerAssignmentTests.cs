@@ -871,10 +871,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public int ToolInvocations => Volatile.Read(ref toolInvocations);
             public bool AllowDeferredValidation { get; set; }
+            public Func<RuntimeGovernedModelRequest, RuntimeGovernedModelResponse>? ModelResponse { get; set; }
             public Func<RuntimeGovernedToolRequest, System.Text.Json.JsonElement>? DeferredResponse { get; set; }
             public RuntimeGovernedChildFlow? Child { get; set; }
 
-            public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) => Unexpected<RuntimeGovernedModelResponse>();
+            public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) =>
+                ModelResponse is { } respond ? Task.FromResult(respond(request)) : Unexpected<RuntimeGovernedModelResponse>();
             public IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
                 RuntimeGovernedModelRequest request,
                 CancellationToken cancellationToken) => throw new AssertFailedException("Unexpected operation.");

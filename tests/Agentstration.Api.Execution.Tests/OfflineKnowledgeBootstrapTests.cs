@@ -4,6 +4,7 @@ using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -84,6 +85,85 @@ public sealed class OfflineKnowledgeBootstrapTests
         Assert.AreEqual("1.0.0", acquired.Composition?.Flow.Version);
         Assert.IsNull(acquired.Dataset);
         Assert.IsNull(acquired.Content);
+    }
+
+    [TestMethod]
+    public async Task RebindingAnOfflineKnowledgeUnitPreservesTheStoreAdmittedForAnExistingRun()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.UseSetting("Agentstration:Bootstrap:Path", FindCatalog());
+            AwpTestWorker.Configure(builder);
+        });
+        using var client = factory.CreateClient();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        var ct = timeout.Token;
+        var owner = ResourceScopeRef.Instance;
+        var ns = ResourceNamespace.Default;
+        var actor = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        await using var serviceScope = factory.Services.CreateAsyncScope();
+        var services = serviceScope.ServiceProvider;
+        var identities = services.GetRequiredService<IIdentityStore>();
+        if (!await identities.IsPlatformAdministratorAsync(actor.PrincipalId, ct))
+            await identities.AddPlatformAdministratorAsync(new(actor.PrincipalId, services.GetRequiredService<TimeProvider>().GetUtcNow()), ct);
+        var bootstrap = services.GetRequiredService<IBootstrapProfileApiService>();
+        var selection = new BootstrapProfileSelection(["knowledge-memory-offline", "knowledge-memory-agent"]);
+        var plan = await bootstrap.PreviewAsync(selection, actor.PrincipalId, ct);
+        Assert.IsTrue(plan.CanApply, string.Join("\n", plan.Resources.Select(item => item.Message)));
+        var application = await bootstrap.ApplyAsync(selection, plan.Digest, actor.PrincipalId, ct);
+        Assert.AreEqual(BootstrapApplicationStatus.Succeeded, application.Definition.Status, application.Definition.Error);
+
+        client.DefaultRequestHeaders.Add("X-Agentstration-Context", owner.Value);
+        var agent = await client.GetFromJsonAsync<AgentResource>("/api/agents/investigation-assistant?scopeRef=%2Finstance", ct);
+        Assert.IsNotNull(agent);
+        using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+        {
+            Agent = new(agent.Name, agent.Generation) { ScopeRef = owner, ResourceUid = agent.Uid },
+            ExecutionScopeRef = owner,
+            Input = new() { Messages = [new(RuntimeMessageRole.User, "Read the documentation.")] },
+            Origin = RuntimeRunOrigin.Api
+        }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+        var assignment = await services.GetRequiredService<IRuntimeWorkerAssignmentStore>().GetByTargetExactAsync(
+            run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct);
+        Assert.IsNotNull(assignment);
+        var resolver = services.GetRequiredService<IRuntimeExecutionMaterialResolver>();
+        var original = await ResolveDocumentationToolAsync();
+        var target = original.BoundExposure!.Resources["target"];
+
+        using (services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor))
+        {
+            var bindings = services.GetRequiredService<KnowledgeBindingService>();
+            var address = new ScopedResourceAddress(owner, ns, KnowledgeKinds.Binding, "investigations-local");
+            var binding = await bindings.GetAsync(address, ct);
+            var stores = services.GetRequiredService<StoreService>();
+            var admittedStore = await stores.GetAsync(owner, ns, target.Address.Name, ct);
+            var replacement = await stores.CreateAsync(new("replacement-documentation", "Replacement documentation",
+                owner, ns, ProfileVersion: admittedStore.Value.Definition.ProfileVersion), ct);
+            var ready = await services.GetRequiredService<StoreBindingService>().ReconcileManualAsync(replacement, ct);
+            Assert.AreEqual(ProvisioningState.Succeeded, ready.Value.Status.ProvisioningState);
+            var revised = await bindings.UpdateAsync(address, binding.Value.Definition with
+            {
+                Units = binding.Value.Definition.Units.Select(unit => unit.ExistingStore?.Uid != target.Uid ? unit
+                    : unit with { ExistingStore = new(new(owner, ns, StoreResourceKinds.Store, ready.Value.Name), ready.Value.Uid) }).ToArray()
+            }, binding.ETag, ct);
+            Assert.AreEqual(binding.Value.Generation + 1, revised.Value.Generation);
+            Assert.AreNotEqual(target.Uid, revised.Value.Definition.Units.Single(unit => unit.ExistingStore is not null).ExistingStore!.Uid);
+        }
+
+        var resumed = await ResolveDocumentationToolAsync();
+        Assert.AreEqual(original.Id, resumed.Id);
+        Assert.AreEqual(target, resumed.BoundExposure!.Resources["target"]);
+
+        async Task<RuntimeExecutionToolMaterial> ResolveDocumentationToolAsync()
+        {
+            var material = (RuntimeDirectAgentExecutionMaterial)await resolver.ResolveAsync(assignment.Value, ct);
+            return material.Agent.Tools.Single(tool => tool.Name == "investigation_documentation_list");
+        }
     }
 
     [TestMethod]
@@ -303,10 +383,13 @@ public sealed class OfflineKnowledgeBootstrapTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    public async Task BootstrapPreviewChecksTheOperationsOfAnEarlierStoreProfile(bool inline, bool alreadyProvisioned)
+    [DataRow(false, false, "borrow-capability")]
+    [DataRow(true, false, "borrow-capability")]
+    [DataRow(false, true, "borrow-capability")]
+    [DataRow(false, true, "profile-capability")]
+    [DataRow(false, true, "borrow-isolation")]
+    [DataRow(false, true, "direct-offer")]
+    public async Task BootstrapPreviewChecksKnownBindingsBeforePublishingTheKnowledge(bool inline, bool alreadyProvisioned, string fault)
     {
         var directory = Directory.CreateTempSubdirectory("knowledge-bootstrap-plan-");
         const string profile = "knowledge-memory-offline";
@@ -315,10 +398,31 @@ public sealed class OfflineKnowledgeBootstrapTests
         {
             CopyProfile(FindCatalog(), directory.FullName, profile);
             var manifest = Path.Combine(directory.FullName, profile, "10-store-profile.yaml");
-            var lines = await File.ReadAllLinesAsync(manifest, ct);
-            var operation = Array.IndexOf(lines, "    - operation: list");
-            Assert.IsGreaterThanOrEqualTo(0, operation);
-            await File.WriteAllLinesAsync(manifest, lines.Take(operation).Concat(lines.Skip(operation + 3)), ct);
+            if (fault == "borrow-capability")
+            {
+                var lines = await File.ReadAllLinesAsync(manifest, ct);
+                var operation = Array.IndexOf(lines, "    - operation: list");
+                Assert.IsGreaterThanOrEqualTo(0, operation);
+                await File.WriteAllLinesAsync(manifest, lines.Take(operation).Concat(lines.Skip(operation + 3)), ct);
+            }
+            else
+            {
+                var knowledgePath = Path.Combine(directory.FullName, profile, "30-knowledge.yaml");
+                var bindingPath = Path.Combine(directory.FullName, profile, "40-knowledge-binding.yaml");
+                var binding = await File.ReadAllTextAsync(bindingPath, ct);
+                if (fault == "profile-capability")
+                {
+                    const string operation = "operations: [{ operation: read_blob, profile: asc.content/1, profileVersion: 1.0.0 }]";
+                    var knowledge = await File.ReadAllTextAsync(knowledgePath, ct);
+                    await File.WriteAllTextAsync(knowledgePath, knowledge.Replace("operations: []", operation, StringComparison.Ordinal), ct);
+                    binding = binding.Replace("operations: []", operation, StringComparison.Ordinal);
+                }
+                else if (fault == "borrow-isolation")
+                    binding = binding.Replace("isolation: none", "isolation: perInitiatorRun", StringComparison.Ordinal);
+                else
+                    binding = binding.Replace("  toolOffers:", "  toolOffers:\n    - unit: reference-feed\n      operation: { operation: acquire }", StringComparison.Ordinal);
+                await File.WriteAllTextAsync(bindingPath, binding, ct);
+            }
             if (inline)
             {
                 var storage = Path.Combine(directory.FullName, profile, "05-storage.yaml");

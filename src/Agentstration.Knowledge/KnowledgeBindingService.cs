@@ -122,12 +122,9 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         {
             var store = existing.Address.Kind == StoreResourceKinds.Store
                 ? (await resources.GetExactAsync<StoreResource>(existing.Address, ct))?.Value : null;
-            var adoptedPolicy = store?.Provisioning?.Policy;
-            if (policy.MinimumRemoval != StoreDeletionGuarantee.None || policy.RetireOnExpiry || store is null
+            if (store is null
                 || store.Uid != existing.Uid || !store.Definition.Enabled || store.Status.ProvisioningState != ProvisioningState.Succeeded
-                || store.Definition.ProfileVersion is not { } exact || adoptedPolicy?.Visibility == StoreVisibility.Private
-                || (adoptedPolicy?.Isolation ?? InitiatorIsolationMode.None) != policy.Isolation
-                || (adoptedPolicy?.Lifetime ?? StoreLifetime.Durable) != policy.Lifetime || adoptedPolicy?.ContextScope != policy.ContextScope)
+                || store.Definition.ProfileVersion is not { } exact || !CanBorrow(policy, store.Provisioning?.Policy))
                 throw Error("knowledge_borrow_incompatible", "The exact Store does not satisfy the unit ownership, isolation or lifetime.");
             await RequireUseAsync(store, scope, ct);
             var adopted = await profiles.ResolveAsync(exact, consumer, ct);
@@ -142,6 +139,13 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
             throw Error("knowledge_store_lifecycle_unavailable", "The selected profile cannot ensure or remove a Store with the requested guarantees.");
         return KnowledgeUnitReadiness.NeedsProvisioning;
     }
+
+    public static bool CanBorrow(StoreBindingPolicy policy, StoreBindingPolicy? adoptedPolicy) =>
+        policy.MinimumRemoval == StoreDeletionGuarantee.None && !policy.RetireOnExpiry
+        && adoptedPolicy?.Visibility != StoreVisibility.Private
+        && (adoptedPolicy?.Isolation ?? InitiatorIsolationMode.None) == policy.Isolation
+        && (adoptedPolicy?.Lifetime ?? StoreLifetime.Durable) == policy.Lifetime
+        && adoptedPolicy?.ContextScope == policy.ContextScope;
 
     private async Task RequireUseAsync(Resource resource, ResourceScopeRef consumer, CancellationToken ct)
     {

@@ -33,6 +33,7 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
             await ValidateFlowAsync(retrieval, KnowledgeFlowContracts.Retrieval);
         var hasStoreInput = false;
         var pending = false;
+        var allowDirectResult = ProjectionCompositionService.AllowsDirectResult(definition);
         foreach (var binding in definition.DataSources)
         {
             if (binding.TransformationFlow is { } transformation)
@@ -50,16 +51,20 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
             {
                 var dataset = DataSourcePackResourceHandler.Parse(planned).Definition.Dataset;
                 KnowledgeInputFreshness.ValidateFallback(binding, dataset);
+                if (dataset is not null)
+                    ProjectionCompositionService.ValidateNativeInput(definition, allowDirectResult, dataset.Structured?.Destination is not null);
                 hasStoreInput |= dataset?.Structured?.Destination is not null;
             }
             else
             {
                 var resolved = await inputs.ResolveDependencyAsync(address.ScopeRef, plan.Namespace, binding, ct);
+                if (resolved.DatasetDependencyHash is not null)
+                    ProjectionCompositionService.ValidateNativeInput(definition, allowDirectResult, resolved.Store is not null);
                 hasStoreInput |= resolved.Store is not null;
             }
         }
-        if (!pending && definition.Lifecycle is not null && !hasStoreInput)
-            throw Invalid();
+        if (!pending)
+            ProjectionCompositionService.ValidateLifecycle(definition, hasStoreInput);
 
         PackResourceDocument? Planned(string kind, string name, ResourceScopeRef? scope, ResourceNamespace? ns) =>
             (scope ?? address.ScopeRef) == address.ScopeRef && (ns ?? plan.Namespace) == plan.Namespace

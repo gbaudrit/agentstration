@@ -335,6 +335,7 @@ public sealed class ToolDefinitionExecutor(
                 SecretInputs = invocation.ExecutionContext?.SecretInputs ?? [],
                 TransientPayloads = invocation.ExecutionContext?.TransientPayloads == true,
                 SymbolicRequest = symbolicRequest,
+                VerifiedOrigin = invocation.ExecutionContext?.VerifiedOrigin,
                 ProtectState = value => resolvedInputs?.Protect(value) ?? value
             };
             var result = operation switch

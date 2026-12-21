@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -157,6 +158,9 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             var unitUid = version?.Units.Single(value => value.Definition.Key == selection.Unit).Uid ?? Guid.Empty;
             if (selection.DataSource is { } dataSource)
             {
+                if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
+                    && !KnowledgeUnitOperationTools.SupportsDirectTool(offer.Operation)) == true)
+                    throw Invalid("offered_operation_unavailable");
                 var target = Address(owner, dataSource, DataSourceResourceKinds.DataSource);
                 var local = (await resources.GetExactAsync<DataSourceResource>(target, ct))?.Value;
                 pending |= MissingDependency(local, target, owner, planned);
@@ -203,6 +207,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                 {
                     if (planned is not null && local.Status.ProvisioningState == ProvisioningState.Succeeded)
                     {
+                        if (!local.Definition.Enabled || !KnowledgeBindingService.CanBorrow(selection.StorePolicy!, local.Provisioning?.Policy))
+                            throw Invalid("store_policy_incompatible");
                         if (local.Definition.ProfileVersion is not { } exact) throw Invalid("profile_version_missing");
                         var adopted = await profiles.ResolveAsync(exact, new(owner.ScopeRef, owner.Address), ct);
                         ValidateBorrowOperations(selection,
@@ -251,7 +257,9 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     continue;
                 }
                 if (local is null) throw Invalid("profile_version_missing");
-                if (local.Snapshot.Implementation.DeletionGuarantee < selection.StorePolicy!.MinimumRemoval)
+                if (!selection.Operations.All(local.Snapshot.Implementation.Operations.Contains)
+                    || !local.Snapshot.Implementation.Operations.Any(operation => operation is { Profile: "asc.store/1", Operation: "store.ensure" })
+                    || local.Snapshot.Implementation.DeletionGuarantee < selection.StorePolicy!.MinimumRemoval)
                     throw Invalid("profile_capability_unavailable");
                 if (local.Snapshot.Implementation.Extension is null
                     && declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
@@ -266,11 +274,7 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     private async Task ValidatePlannedBorrowAsync(BootstrapResourceDocument store, ResourceScopeRef scope, UnitDeclaration selection,
         IReadOnlyList<StoreOperationRequirement> offered, BootstrapPlanningContext planned, CancellationToken ct)
     {
-        if (selection.StorePolicy is not
-            {
-                Lifetime: StoreLifetime.Durable, Isolation: InitiatorIsolationMode.None,
-                ContextScope: null, MinimumRemoval: StoreDeletionGuarantee.None, RetireOnExpiry: false
-            })
+        if (!KnowledgeBindingService.CanBorrow(selection.StorePolicy!, null))
             throw Invalid("store_policy_incompatible");
         IReadOnlyList<StoreOperationRequirement> operations;
         bool local;

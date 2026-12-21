@@ -456,6 +456,7 @@ public sealed record KnowledgeSnapshotView(
     KnowledgeSnapshotLifecycleState LifecycleState)
 {
     public KnowledgeContentAvailability ContentAvailability { get; init; } = KnowledgeContentAvailability.Unknown;
+    public bool? IsCurrentDestination { get; init; }
 }
 
 public sealed record SelectActiveKnowledgeSnapshotRequest(string SnapshotName);

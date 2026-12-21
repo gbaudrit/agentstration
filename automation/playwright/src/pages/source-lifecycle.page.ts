@@ -7,6 +7,8 @@ import type { ExecutionScopeFixture } from './execution-scopes.page.js';
 import type { ExpectedText } from '../locales/expected-text.js';
 import { LoginPage } from './login.page.js';
 
+const lifecycleAcquisitionParameters = { query: 'lifecycle', limit: 2 };
+
 interface ResourceWire {
   uid: string;
   generation: number;
@@ -178,7 +180,7 @@ export class SourceLifecyclePage {
     await this.editKnowledge(consoleUrl);
     await this.page.getByRole('button', { name: text.addDataSource, exact: true }).click();
     await this.configureBinding(1, f.sources[1], 'secondary');
-    await this.saveKnowledge();
+    await this.saveKnowledge(consoleUrl);
     const readiness = await this.read<{ ready: boolean; dataSources: { name: string; ready: boolean }[] }>(consoleUrl, this.knowledgeApi() + '/readiness');
     expect(readiness.ready).toBe(false);
     expect(readiness.dataSources.find(item => item.name === 'secondary')?.ready).toBe(false);
@@ -190,7 +192,7 @@ export class SourceLifecyclePage {
     // Optional input failure is visible in provenance while the valid input publishes.
     await this.editKnowledge(consoleUrl);
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceBinding).nth(1).getByRole('switch', { name: text.requiredInput }).uncheck();
-    await this.saveKnowledge();
+    await this.saveKnowledge(consoleUrl);
     const partial = await this.runProjection(consoleUrl);
     expect(partial.inputIssues).toEqual([expect.objectContaining({ bindingName: 'secondary', code: 'knowledge_projection_acquisition_missing' })]);
     await expect(this.page.getByTestId(TestIds.sourceLifecycle.projectionProvenance)).toContainText('secondary');
@@ -200,7 +202,7 @@ export class SourceLifecyclePage {
     const second = await this.acquire(consoleUrl, f.sources[1]);
     await this.editKnowledge(consoleUrl);
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceBinding).nth(1).getByRole('switch', { name: text.requiredInput }).check();
-    await this.saveKnowledge();
+    await this.saveKnowledge(consoleUrl);
     const aggregate = await this.runProjection(consoleUrl);
     expect(aggregate.inputIssues).toEqual([]);
     await this.assertProjection(consoleUrl, aggregate, [first, second]);
@@ -256,7 +258,7 @@ export class SourceLifecyclePage {
     await expect(fileStorage).toBeVisible();
     await outputMode.selectOption('retain');
     await expect(fileStorage).toBeHidden();
-    await this.saveKnowledge();
+    await this.saveKnowledge(consoleUrl);
     await this.updateKnowledgeDependencies(consoleUrl, text);
     const simple = await this.runProjection(consoleUrl);
     await this.assertProjection(consoleUrl, simple, [first]);
@@ -409,7 +411,7 @@ export class SourceLifecyclePage {
   private async acquire(consoleUrl: string, name: string): Promise<Acquisition> {
     const before = await this.read<Acquisition[]>(consoleUrl, this.sourceApi(name) + '/acquisitions');
     await this.openSource(consoleUrl, name, 'acquisitions');
-    await this.fillParameters(TestIds.schemaDrivenSources.dataSourceAcquisitionParameters, { query: 'lifecycle', limit: 2 });
+    await this.fillParameters(TestIds.schemaDrivenSources.dataSourceAcquisitionParameters, lifecycleAcquisitionParameters);
     await this.page.getByTestId(TestIds.schemaDrivenSources.dataSourceStartAcquisition).click();
     let result!: Acquisition;
     await expect.poll(async () => {
@@ -443,12 +445,21 @@ export class SourceLifecyclePage {
     await binding.getByRole('textbox').first().fill(name);
     await choose(binding.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceBindingDataSource), source);
   }
-  private async saveKnowledge(): Promise<void> {
+  private async saveKnowledge(consoleUrl: string): Promise<void> {
     await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceFields)).toBeEnabled();
     await expect(this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceSave)).toBeEnabled();
     await this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceSave).click();
     await expect(this.page).toHaveURL(new RegExp(`/data-projections/${this.fixture.knowledge}(?:\\?|$)`));
     await expect(this.page.getByTestId(TestIds.sourceLifecycle.knowledgeDetails)).toBeVisible();
+    // The form preserves an existing acquisition contract. Seed it for each new test binding.
+    const path = this.knowledgeApi();
+    const response = await this.get(consoleUrl, path);
+    const { definition } = await response.json() as ResourceWire;
+    const dataSources = (definition.dataSources as Record<string, unknown>[]).map(binding => ({
+      ...binding,
+      acquisitionParameters: lifecycleAcquisitionParameters,
+    }));
+    await this.put(consoleUrl, path, { ...definition, dataSources }, response.headers()['etag']);
   }
   private async updateKnowledgeDependencies(consoleUrl: string, text: ExpectedText['sourceLifecycle']): Promise<void> {
     const before = await this.read<ResourceWire>(consoleUrl, this.knowledgeApi());

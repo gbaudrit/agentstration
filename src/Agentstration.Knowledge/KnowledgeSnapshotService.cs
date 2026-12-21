@@ -77,10 +77,14 @@ public sealed class KnowledgeSnapshotService(
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
         var values = await InWorkspaceAsync(() => store.ListExactAsync<KnowledgeSnapshotResource>(scopeRef,
             KnowledgeResourceKinds.KnowledgeSnapshot, 0, 1000, cancellationToken));
+        var current = CurrentHistoryAddress(scopeRef, source.Value, context);
         var result = new List<KnowledgeSnapshotView>();
         foreach (var snapshot in values.Where(value => value.Value.KnowledgeSourceUid == source.Value.Uid && IsVisible(value.Value, context))
                      .OrderByDescending(value => value.Value.PublishedAt))
-            result.Add(await ViewAsync(snapshot.Value, scopeRef, cancellationToken));
+        {
+            var view = await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
+            result.Add(view with { IsCurrentDestination = SnapshotHistoryAddress(snapshot.Value, scopeRef) == current });
+        }
         return result;
     }
 
@@ -99,7 +103,7 @@ public sealed class KnowledgeSnapshotService(
         var snapshot = await RequireSnapshotAsync(scopeRef, observed.Value.ActiveSnapshotName, sourceId.Namespace, cancellationToken);
         if (snapshot.Value.Uid != observed.Value.ActiveSnapshotUid || SnapshotHistoryAddress(snapshot.Value, scopeRef) != address)
             throw Error("knowledge_snapshot_active_unavailable", "The active Knowledge Snapshot record is unavailable.");
-        return await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
+        return (await ViewAsync(snapshot.Value, scopeRef, cancellationToken)) with { IsCurrentDestination = true };
     }
 
     public async Task<KnowledgeSnapshotResource> ResolveForRetrievalAsync(
@@ -166,7 +170,7 @@ public sealed class KnowledgeSnapshotService(
         await audit.WriteAsync(new(SecurityAuditActions.KnowledgeSnapshotActivated,
             ActorPrincipalId: context.PrincipalId, TenantId: context.TenantId,
             WorkspaceId: context.WorkspaceId, ReasonCode: snapshotName), cancellationToken);
-        return new(snapshot.Value, KnowledgeSnapshotLifecycleState.Active);
+        return new(snapshot.Value, KnowledgeSnapshotLifecycleState.Active) { IsCurrentDestination = true };
     }
 
     public async Task EnsureNewReadAllowedAsync(ProjectionResource source, KnowledgeSnapshotResource snapshot, CancellationToken cancellationToken)

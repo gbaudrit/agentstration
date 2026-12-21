@@ -57,16 +57,25 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task ApprovedFlowPreparationSurvivesReassignmentAndStepReopening(bool requiresApproval)
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(true, true)]
+    public async Task ApprovedFlowPreparationSurvivesReassignmentOnlyWithCurrentAuthority(bool requiresApproval, bool revoke)
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
         var (firstWorker, material) = await CreateContextFlowAsync(fixture, requiresApproval);
         var scope = firstWorker.Ownership.ExecutionScopeRef;
         var runId = material.RunId;
         var principal = material.PrincipalId;
-        var execution = new RuntimeWorkerExecutionService(fixture.Service, new ContextFlowResolver(material),
+        var revoked = false;
+        var resolver = new ContextFlowResolver(material)
+        {
+            Authorize = () =>
+            {
+                if (revoked) throw new RuntimeExecutionMaterialException("required_context_unavailable", "The context is no longer authorized.");
+            }
+        };
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, resolver,
             fixture.Operations, new(), fixture.LeaseGuards, new FixturePayloads(), fixture.Clock,
             executionStates: fixture.ExecutionStates);
         var run = PreparedGraph(firstWorker.Assignment, principal);
@@ -94,6 +103,20 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         var secondWorker = await fixture.ClaimRequiredAsync();
         Assert.AreNotEqual(firstWorker.Ownership.WorkerId, secondWorker.Ownership.WorkerId);
+        if (revoke)
+        {
+            // The replacement Worker cannot open a turn on the strength of the saved contribution.
+            var step = await execution.OpenStepExecutionAsync(secondWorker.Ownership, Guid.NewGuid(), runId, material.FlowVersion,
+                material.FlowDefinitionHash, "review", default);
+            revoked = true;
+            var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => execution.OpenTurnAsync(
+                secondWorker.Ownership, Guid.NewGuid(), runId, step.Id, "review", default));
+            Assert.AreEqual("required_context_unavailable", denied.Code);
+            var retained = (await fixture.Assignments.GetExactAsync(scope, secondWorker.Assignment.Id, default))!.Value;
+            Assert.IsEmpty(retained.Turns);
+            Assert.AreEqual(0, fixture.Operations.ToolInvocations);
+            return;
+        }
         var steps = first.Events.Where(item => item.Kind == AwpExecutionEventKind.StepCompleted)
             .Select(item => new FlowStepRun
             {
@@ -202,6 +225,102 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual("required_context_unavailable", unavailable.Code);
     }
 
+    [TestMethod]
+    public async Task RequiredContextSurvivesRestartBeforeTheSecondProvidersApproval()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"agentstration-context-preparation-{Guid.NewGuid():N}.db");
+        try
+        {
+            ClaimedRuntimeWorkerAssignment original;
+            RuntimeRootFlowExecutionMaterial material;
+            ContextFlowResolver resolver;
+            RuntimeToolApprovalInput approval;
+            var providerCalls = new List<string>();
+
+            await using (var before = await AssignmentFixture.CreateAsync(path))
+            {
+                (original, material) = await CreateContextFlowAsync(before, false);
+                var agent = material.Agents[0];
+                var first = agent.ContextPreparations.Single();
+                var second = first with
+                {
+                    Name = "refresh",
+                    Digest = "refresh-digest",
+                    Tool = first.Tool with { Id = "refresh", Uid = Guid.NewGuid(), RequiresApproval = true }
+                };
+                material = material with { Agents = [agent with { ContextPreparations = [first, second] }] };
+                resolver = new ContextFlowResolver(material);
+                var execution = Execution(before, resolver);
+                var step = await OpenStepAsync(execution, original.Ownership, material);
+                var suspended = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => execution.OpenTurnAsync(
+                    original.Ownership, Guid.NewGuid(), material.RunId, step.Id, "review", default));
+                Assert.AreEqual(RuntimeAssignmentErrorCodes.ExecutionSuspended, suspended.Code);
+                var dispatcher = Dispatcher(before, resolver);
+                await dispatcher.DrainAsync(default);
+                await dispatcher.DrainAsync(default);
+                approval = (await before.Service.ListToolInputsAsync(original.Ownership.ExecutionScopeRef, material.RunId,
+                    default, RuntimeAssignmentTargetKind.FlowRun)).Single();
+                Assert.AreEqual(second.Tool.Id, approval.ToolId);
+                CollectionAssert.AreEqual(new[] { "reference" }, providerCalls);
+                Assert.IsEmpty((await before.Assignments.GetExactAsync(original.Ownership.ExecutionScopeRef,
+                    original.Assignment.Id, default))!.Value.Turns);
+            }
+
+            await using var after = await AssignmentFixture.CreateAsync(path);
+            var scope = original.Ownership.ExecutionScopeRef;
+            Assert.AreEqual(approval.Id, (await after.Service.ListToolInputsAsync(scope, material.RunId, default,
+                RuntimeAssignmentTargetKind.FlowRun)).Single().Id);
+            await after.Service.RespondToToolInputAsync(scope, material.RunId, approval.Id, material.PrincipalId, true,
+                default, RuntimeAssignmentTargetKind.FlowRun);
+            var resumedDispatcher = Dispatcher(after, resolver);
+            await resumedDispatcher.DrainAsync(default);
+            var replacement = await after.ClaimRequiredAsync();
+            Assert.AreNotEqual(original.Ownership.WorkerId, replacement.Ownership.WorkerId);
+            var modelRequests = new List<RuntimeGovernedModelRequest>();
+            after.Operations.ModelResponse = request =>
+            {
+                modelRequests.Add(request);
+                return new([], null, null, null, null);
+            };
+            var resumed = Execution(after, resolver);
+            var resumedStep = await OpenStepAsync(resumed, replacement.Ownership, material);
+            var messages = new RuntimeGovernedModelMessage[] { new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Summarize")]) };
+            var turn = await resumed.OpenTurnAsync(replacement.Ownership, Guid.NewGuid(), material.RunId, resumedStep.Id, "review", default);
+            await resumed.InvokeModelAsync(replacement.Ownership, "review", turn.Id, turn.AttemptId, messages, [], default);
+            await resumed.InvokeModelAsync(replacement.Ownership, "review", turn.Id, turn.AttemptId, messages, [], default);
+            Assert.HasCount(2, modelRequests);
+            foreach (var request in modelRequests)
+                CollectionAssert.AreEqual(new[] { "reference ready", "refresh ready" }, request.PreparedContext.ToArray());
+            await resumedDispatcher.DrainAsync(default);
+            CollectionAssert.AreEqual(new[] { "reference", "refresh" }, providerCalls);
+
+            RuntimeDeferredToolExecutor Dispatcher(AssignmentFixture fixture, ContextFlowResolver materials)
+            {
+                fixture.Operations.DeferredResponse = request =>
+                {
+                    var name = request.ContextPreparation!.Name;
+                    providerCalls.Add(name);
+                    return JsonSerializer.SerializeToElement(name + " ready");
+                };
+                return new(fixture.Assignments, materials, fixture.Operations, new FixturePayloads(), fixture.Availability,
+                    fixture.LeaseGuards, new ControlledExecutionScope((_, _) => ValueTask.CompletedTask), fixture.Clock,
+                    NullLogger<RuntimeDeferredToolExecutor>.Instance);
+            }
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+
+        static RuntimeWorkerExecutionService Execution(AssignmentFixture fixture, ContextFlowResolver materials) =>
+            new(fixture.Service, materials, fixture.Operations, new(), fixture.LeaseGuards,
+                new FixturePayloads(), fixture.Clock, executionStates: fixture.ExecutionStates);
+
+        static Task<RuntimeAssignmentStepExecution> OpenStepAsync(RuntimeWorkerExecutionService execution, RuntimeAssignmentOwnershipProof ownership,
+            RuntimeRootFlowExecutionMaterial material) => execution.OpenStepExecutionAsync(ownership, Guid.NewGuid(), material.RunId,
+                material.FlowVersion, material.FlowDefinitionHash, "review", default);
+    }
+
     private static async Task<(ClaimedRuntimeWorkerAssignment Worker, RuntimeRootFlowExecutionMaterial Material)>
         CreateContextFlowAsync(AssignmentFixture fixture, bool requiresApproval)
     {
@@ -272,11 +391,17 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
     private sealed class ContextFlowResolver(RuntimeRootFlowExecutionMaterial material) : IRuntimeExecutionMaterialResolver
     {
-        public Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
-            Task.FromResult<RuntimeExecutionMaterial>(material);
+        public Action? Authorize { get; init; }
+
+        public async Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+            await ResolveFlowRunAsync(assignment, material.RunId, cancellationToken);
 
         public Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(RuntimeWorkerAssignment assignment,
-            string flowRunId, CancellationToken cancellationToken) => Task.FromResult(material);
+            string flowRunId, CancellationToken cancellationToken)
+        {
+            Authorize?.Invoke();
+            return Task.FromResult(material);
+        }
 
         public Task<RuntimeFlowStepMaterial> ResolveStepAsync(RuntimeWorkerAssignment assignment,
             string flowRunId, string flowVersion, string flowDefinitionHash, string stepDefinitionId, CancellationToken cancellationToken) =>
