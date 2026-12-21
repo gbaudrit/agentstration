@@ -25,7 +25,9 @@ internal static class ToolProviderEndpoints
         var tools = endpoints.MapGroup("/api/tools");
         tools.MapGet("/", ListToolsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         tools.MapGet("/{toolName}", GetToolAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
-        tools.MapPut("/{toolName}/enabled", SetEnabledAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        tools.MapPut("/{toolName}/enabled", SetEnabledAsync)
+            .WithSummary("Set desired activation for a governed Tool in its owning scope")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         tools.MapPost("/{toolName}/run", RunToolAsync)
             .Produces<RunToolResponse>()
             .WithSummary("Simulate or execute a governed Tool")
@@ -147,9 +149,10 @@ internal static class ToolProviderEndpoints
             return ToolsApiHttp.ResourceResult(stored, response, 200);
         });
 
-    private static Task<IResult> SetEnabledAsync(string toolName, string? @namespace, SetToolEnabledRequest body, HttpRequest request, HttpResponse response, ToolManagementService service, CancellationToken cancellationToken) =>
+    private static Task<IResult> SetEnabledAsync(string toolName, string? @namespace, string? scopeRef, SetToolEnabledRequest body, HttpRequest request, HttpResponse response, ToolManagementService service, CancellationToken cancellationToken) =>
         ToolsApiHttp.ExecuteAsync(async () => ToolsApiHttp.ResourceResult(
-            await service.SetToolEnabledAsync(ToolManagementService.ToolId(toolName), ResourceNamespace.Parse(@namespace), body.Enabled, ToolsApiHttp.IfMatch(request), cancellationToken), response, 200));
+            await service.SetToolEnabledAsync(ToolManagementService.ToolId(toolName), ResourceNamespace.Parse(@namespace), body.Enabled, ToolsApiHttp.IfMatch(request), cancellationToken,
+                string.IsNullOrWhiteSpace(scopeRef) ? null : ResourceScopeRef.Parse(scopeRef)), response, 200));
 
     private static Task<IResult> RunToolAsync(
         string toolName,

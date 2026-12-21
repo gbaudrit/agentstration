@@ -216,6 +216,30 @@ public sealed class ToolDetailsComponentTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ManagedToolActivationIsAvailableOnlyForExtensionDiscovery(bool extensionManaged)
+    {
+        using var context = CreateContext(new ToolSchema { Input = JsonSerializer.SerializeToElement(new { type = "object" }) });
+        var client = context.Services.GetRequiredService<ToolClient>();
+        client.Resource = client.Resource with
+        {
+            Governance = extensionManaged ? ResourceGovernance.Extension("registration", "fixture", "1.0.0") : ResourceGovernance.Core("fixture")
+        };
+        var cut = context.Render<ToolDetails>(p => p.Add(c => c.Name, "create-notification"));
+        Assert.IsNotNull(cut.Find(".resource-readonly-notice"));
+        var activation = cut.Find("[data-testid=tool-enabled-toggle]");
+        Assert.AreEqual(!extensionManaged, activation.HasAttribute("disabled"));
+        if (extensionManaged)
+        {
+            activation.Change(false);
+            Assert.AreEqual(client.Resource.ScopeRef, client.ActivationScope);
+            Assert.AreEqual("\"etag\"", client.LastEtag);
+            Assert.IsFalse(cut.Find("[data-testid=tool-enabled-toggle]").HasAttribute("checked"));
+        }
+    }
+
+    [TestMethod]
     public async Task CatalogInspectionUsesCommonIdentityStateAndSavedYaml()
     {
         using var context = CreateContext(new ToolSchema { Input = JsonSerializer.SerializeToElement(new { type = "object" }) });
@@ -395,6 +419,7 @@ public sealed class ToolDetailsComponentTests
         public string ReadEtag { get; set; } = "\"etag\"";
         public Exception? ReadError { get; set; }
         public string? LastEtag { get; private set; }
+        public ResourceScopeRef? ActivationScope { get; private set; }
         public bool? EnabledRequest { get; private set; }
         public List<RunToolRequest> RunRequests { get; } = [];
         public ResourceScopeRef? ExecutionScope { get; private set; }
@@ -411,6 +436,12 @@ public sealed class ToolDetailsComponentTests
             LastEtag = etag; EnabledRequest = enabled;
             Resource = Resource with { Definition = Resource.Definition with { Enabled = enabled } };
             return Task.FromResult(new ResourceSnapshot<ToolResource>(Resource, "\"etag-2\""));
+        }
+
+        public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken)
+        {
+            ActivationScope = scopeRef;
+            return SetEnabledAsync(name, enabled, etag, cancellationToken);
         }
 
         public Task<IReadOnlyList<ToolResource>> GetToolsAsync(string? provider = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();

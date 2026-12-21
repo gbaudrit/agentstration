@@ -172,7 +172,7 @@ export class GovernedExtensionInventoryPage {
     }
     const ready = this.contributions.locator("[data-contribution-id='fixture.ready']");
     await ready.locator('.extension-materialized-resources a.resource-name-link').click();
-    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeDisabled();
+    await expect(this.page.getByTestId(TestIds.toolExecution.enabledToggle)).toBeEnabled();
     const provider = this.page.locator("a[href^='/tools/providers/qa-managed?']");
     this.assertScopedLink(await provider.getAttribute('href'));
     await expect(this.page.locator('main')).toContainText('Governed inventory fixture');
@@ -196,6 +196,40 @@ export class GovernedExtensionInventoryPage {
     }
     await owners.first().click();
     await selectResourceSection(this.page, 'contributions');
+  }
+
+  public async verifyToolActivation(consoleUrl: string, locale: SupportedTestLocale): Promise<void> {
+    const text = GovernedInventoryTextByLocale[locale];
+    const extensionUrl = `${consoleUrl}/extensions/qa-managed?${query}#contributions`;
+    await this.navigate(extensionUrl);
+    const card = this.contributions.locator("[data-contribution-id='fixture.disabled']");
+    await expect(card).toContainText(text.unavailable);
+    const contributionToggle = card.getByRole('switch');
+    await expect(contributionToggle).not.toBeChecked();
+    await contributionToggle.click();
+    await expect(card).toContainText(text.available);
+    expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+
+    await card.locator('a.resource-name-link').click();
+    const detailToggle = this.page.getByTestId(TestIds.toolExecution.enabledToggle);
+    await expect(detailToggle).toBeChecked();
+    await detailToggle.click();
+    await expect(detailToggle.locator('xpath=..')).toHaveText(text.disabled);
+    await expect(detailToggle).not.toBeChecked();
+
+    await this.navigate(`${consoleUrl}/tools/providers/qa-managed?${query}#tools`);
+    const providerTools = this.page.getByTestId(TestIds.resourceAdministration.toolProviderTools);
+    const toolRow = providerTools.locator(':is(tr, .collection-card)').filter({ hasText: 'Fixture disabled' }).filter({ visible: true });
+    const providerToggle = toolRow.getByRole('switch');
+    await expect(providerToggle).not.toBeChecked();
+    await providerToggle.click();
+    await expect(providerToggle.locator('xpath=..')).toHaveText(text.enabled);
+    await expect(providerToggle).toBeChecked();
+
+    await this.navigate(extensionUrl);
+    await expect(contributionToggle).toBeChecked();
+    await contributionToggle.click();
+    await expect(card).toContainText(text.unavailable);
   }
 
   public async inspectOrdinaryResources(consoleUrl: string, locale: SupportedTestLocale): Promise<void> {
