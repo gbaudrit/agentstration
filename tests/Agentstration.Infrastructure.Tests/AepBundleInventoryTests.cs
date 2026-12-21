@@ -24,7 +24,7 @@ public sealed class AepBundleInventoryTests
             Uid = ToolSetId,
             Generation = 7,
             Version = "1.0.0",
-            DefinitionHash = "b41126bcbe205e2710be7498c9c988caff4339f4e01f2c5e1edb342ab2fff159",
+            DefinitionHash = "6fb34e98671f15a7546ceb47e94c1b80ed57e55e5a4fd949aeb7a91f0373122c",
             Published = false
         };
 

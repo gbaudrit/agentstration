@@ -496,10 +496,11 @@ public sealed partial class AepEnrollmentTests
                 new(firstTool.Value.Uid, target, firstTool.Value.Namespace, ToolResourceKinds.Tool, firstTool.Value.Generation),
                 [new(workspaceScope, [ResourceAccessAction.Discover])]), null, default);
             using var workspace = PushOwnerScope(factory, context, workspaceScope);
-            await Assert.ThrowsExactlyAsync<ResourceScopeAccessDeniedException>(() =>
+            await Assert.ThrowsExactlyAsync<ResourceNotFoundException>(() =>
                 tools.SetToolEnabledExactAsync(target, firstTool.Value.Name, firstTool.Value.Namespace, true, null, default));
         }
 
+        Assert.IsNull(await tools.GetToolOperationalStateAsync(firstTool.Value, default));
         var activated = await tools.SetToolEnabledExactAsync(target, firstTool.Value.Name, firstTool.Value.Namespace,
             true, null, default);
         var activation = await tools.GetToolOperationalStateAsync(activated.Value, default);
