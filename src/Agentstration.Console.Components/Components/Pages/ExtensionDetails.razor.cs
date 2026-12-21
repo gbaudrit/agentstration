@@ -57,6 +57,7 @@ public partial class ExtensionDetails
         && registration.Value.Definition.Source == ExtensionRegistrationSource.Manual && !registration.Value.Governance.IsManaged
         && ResourceOwnershipContext.CanManage(registration.Value.ScopeRef, Services);
     private ToolOperationalStatus? ToolActivation(ToolResource tool) => extensionToolStates.SingleOrDefault(state => state.ToolUid == tool.Uid);
+    private bool IsToolEnabled(ToolResource tool) => ToolActivation(tool)?.Enabled ?? tool.Definition.Enabled;
     private bool CanChangeToolActivation(ToolResource tool) => CanAdminister && tool.SupportsActivation && ToolActivation(tool) is not null
         && tool.ScopeRef is { } owner && ResourceOwnershipContext.CanManage(owner, Services);
     private bool CanDeleteRegistration => CanEditRegistration && contextState?.HasPermission(AuthorizationPermissions.ResourcesDelete) == true;
@@ -454,7 +455,7 @@ public partial class ExtensionDetails
         0 => "NotMaterialized",
         > 1 => "Conflict",
         _ => item?.AvailabilityStatus == "available" && item.RegistrationEnabled
-            && tools[0].Definition.Enabled && tools[0].Definition.Discovery?.Available == true ? "Available" : "Unavailable"
+            && IsToolEnabled(tools[0]) && tools[0].Definition.Discovery?.Available == true ? "Available" : "Unavailable"
     };
     private IReadOnlyList<ExtensionManagedResourceResponse> MaterializedResources(ExtensionContributionResponse contribution) =>
         string.Equals(contribution.Kind, "data-source-profile-bundle", StringComparison.Ordinal)
@@ -482,7 +483,7 @@ public partial class ExtensionDetails
                 if (tools.Length == 0 || tools[0].Name != binding.Value.Name
                     || tools[0].Namespace != (binding.Value.Namespace ?? ResourceNamespace.Default)
                     || tools[0].ScopeRef != (binding.Value.ScopeRef ?? installation.ScopeRef)
-                    || !tools[0].Definition.Enabled || tools[0].Definition.Discovery?.Available != true) return "Unavailable";
+                    || !IsToolEnabled(tools[0]) || tools[0].Definition.Discovery?.Available != true) return "Unavailable";
             }
         return installations.All(value => value.State == ExtensionBundleInstallationState.Installed)
             && item?.AvailabilityStatus == "available" && item.RegistrationEnabled ? "Available" : "Unavailable";
