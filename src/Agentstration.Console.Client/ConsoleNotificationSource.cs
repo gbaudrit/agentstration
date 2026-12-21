@@ -27,7 +27,10 @@ public sealed class ConsoleNotificationSource(HttpClient httpClient) : IConsoleN
                 ? $"/flow-runs/{Uri.EscapeDataString(runId)}?context={Uri.EscapeDataString(scopeRef)}"
                     + (item.FlowStepName is { } step ? $"&step={Uri.EscapeDataString(step)}" : string.Empty)
                 : null
-        }).ToArray(), response.UnreadCount) { Categories = response.Categories };
+        }).ToArray(), response.UnreadCount)
+        {
+            Categories = response.Categories
+        };
     }
 
     private static UiStatus Status(WorkNotificationInboxItem item) => item.Severity switch

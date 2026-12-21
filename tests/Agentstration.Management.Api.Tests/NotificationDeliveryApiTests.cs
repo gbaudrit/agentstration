@@ -165,18 +165,25 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         {
             var content = JsonSerializer.SerializeToElement(new
             {
-                title = "Title", message = "Message", details = JsonSerializer.Deserialize<JsonElement>(details)
+                title = "Title",
+                message = "Message",
+                details = JsonSerializer.Deserialize<JsonElement>(details)
             });
             var simulated = await handler.ExecuteAsync(new(
                 context.TenantId, new WorkspaceId(context.WorkspaceId), context.PrincipalId, "partial-detail", null,
-                content, ToolDefinitionCallerKind.Console) { Simulation = true }, default);
+                content, ToolDefinitionCallerKind.Console)
+            {
+                Simulation = true
+            }, default);
             Assert.IsTrue(JsonElement.DeepEquals(content.GetProperty("details"), simulated!.Value.GetProperty("details")));
         }
         foreach (var details in new[] { """{}""", """{"infos":[]}""", """{"infos":[{"key":" ","value":"value"}]}""", """{"description":"Details","unknown":"extra"}""" })
         {
             var content = JsonSerializer.SerializeToElement(new
             {
-                title = "Title", message = "Message", details = JsonSerializer.Deserialize<JsonElement>(details)
+                title = "Title",
+                message = "Message",
+                details = JsonSerializer.Deserialize<JsonElement>(details)
             });
             await Assert.ThrowsAsync<ToolDefinitionInvocationException>(async () => await handler.ExecuteAsync(new(
                 context.TenantId, new WorkspaceId(context.WorkspaceId), context.PrincipalId, "invalid-detail", null,

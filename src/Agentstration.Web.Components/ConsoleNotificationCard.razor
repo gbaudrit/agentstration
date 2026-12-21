@@ -51,7 +51,7 @@
                         }
                         @if (Item.ExecutionUrl is { } url)
                         {
-                            <a href="@url">@Localizer["NotificationViewRun"] <UiIcon Name="arrow-right" /></a>
+                            <a href="@url" @onclick="OnExecutionLinkClicked">@Localizer["NotificationViewRun"] <UiIcon Name="arrow-right" /></a>
                         }
                     </div>
                 }
@@ -62,6 +62,7 @@
 
 @code {
     [Parameter, EditorRequired] public NotificationItem Item { get; set; } = default!;
+    [Parameter] public EventCallback OnExecutionLinkClicked { get; set; }
 
     internal static string CategoryLabel(IStringLocalizer<MainLayoutStrings> localizer, string category)
     {

@@ -104,6 +104,9 @@ public sealed class MainLayoutPlatformStatusTests
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".console-notice")));
         rendered.Find(".notification-filter select").Change(string.Empty);
         rendered.WaitForAssertion(() => Assert.HasCount(2, rendered.FindAll(".console-notice")));
+
+        rendered.Find(".notice-footer a").Click();
+        rendered.WaitForAssertion(() => Assert.IsEmpty(rendered.FindAll("[data-testid='console-notifications-panel']")));
     }
 
     [TestMethod]
