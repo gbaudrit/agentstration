@@ -1,10 +1,17 @@
-<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsAspireHost>true</IsAspireHost>
     <AspireUseCliBundle>true</AspireUseCliBundle>
     <UserSecretsId>Agentstration.AppHost</UserSecretsId>
   </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ProjectReference>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <Private>false</Private>
+    </ProjectReference>
+  </ItemDefinitionGroup>
+  <!-- Keep the service projects in the standalone AppHost build graph. -->
   <ItemGroup>
     <ProjectReference Include="../Agentstration.Web/Agentstration.Web.csproj" />
     <ProjectReference Include="../Agentstration.Workplace.Web/Agentstration.Workplace.Web.csproj" />
@@ -21,6 +28,8 @@
     <ProjectReference Include="../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
   </ItemGroup>
 </Project>
