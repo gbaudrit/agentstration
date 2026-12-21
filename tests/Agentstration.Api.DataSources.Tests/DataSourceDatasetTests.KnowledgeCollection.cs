@@ -30,6 +30,10 @@ public sealed partial class DataSourceDatasetTests
     [DataRow("replacement")]
     [DataRow("expired")]
     [DataRow("withdrawn")]
+    [DataRow("steady")]
+    [DataRow("initial")]
+    [DataRow("refresh")]
+    [DataRow("refresh-disabled")]
     public async Task RetainedKnowledgeCollectionReopensItsExactAcquisition(string scenario)
     {
         StructuredStorageFixture.RequirePostgreSql();
@@ -40,9 +44,15 @@ public sealed partial class DataSourceDatasetTests
         {
             builder.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
                 new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" }));
-            builder.ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock)));
+            builder.ConfigureTestServices(services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
+                UsePagedStoreQueries(services);
+            });
         });
         var services = factory.Services;
+        var gateway = (PagedAcquisitionGateway)services.GetRequiredService<IStorePublicationQuery>();
+        gateway.PreserveCursors = true;
         var fixture = await PrepareInputsAsync();
         using var context = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient();
@@ -71,15 +81,21 @@ public sealed partial class DataSourceDatasetTests
             }
         }, ct);
 
-        DataSourceAcquisitionResource a;
-        await using (var worker = await AwpTestWorker.StartAsync(factory))
-            a = await AcquireAsync(client, source.Value.Name);
-        var documents = services.GetRequiredService<DataSourceDocumentAccessService>();
-        var description = await documents.DescribeAsync(a.Namespace, a.Name, ct);
-        var ordinary = await documents.QueryAsync(description.Selection,
-            new() { Profile = description.Selection.Contract.Profile, PageSize = 1, Query = Empty }, ct);
-        Assert.IsNotNull(ordinary.NextCursor);
-        var aEdition = ordinary.Page.Documents.Single().Value.GetProperty("edition").GetString();
+        var freshness = scenario is "initial" or "refresh" or "refresh-disabled";
+        if (freshness)
+        {
+            var destinationAddress = destination.Destination.Address;
+            var store = await services.GetRequiredService<StoreService>().GetAsync(Owner, destinationAddress.Namespace, destinationAddress.Name, ct);
+            await services.GetRequiredService<StoreProducerRegistry>().ConfigureAsync(destinationAddress, Guid.NewGuid(),
+                new(new(new(Owner, source.Value.Namespace, source.Value.Kind, source.Value.Name), source.Value.Uid, source.Value.Generation),
+                    new(), new(TimeSpan.FromMinutes(1), scenario != "refresh-disabled")), store.ETag, ct);
+        }
+        DataSourceAcquisitionResource? initial = null;
+        if (scenario != "initial")
+        {
+            await using var worker = await AwpTestWorker.StartAsync(factory);
+            initial = await AcquireAsync(client, source.Value.Name);
+        }
 
         var queryService = services.GetRequiredService<DataSourceQueryService>();
         var query = await queryService.EnsureDefaultAsync(Owner, new(source.Value.Name, Owner, source.Value.Namespace), source.Value.Uid, ct);
@@ -163,6 +179,48 @@ public sealed partial class DataSourceDatasetTests
             Assert.IsNull(await flowService.GetExactAsync(Owner, new(malformed.Metadata.Name), ct));
         }
 
+        if (freshness || scenario == "steady")
+        {
+            if (initial is not null && freshness) clock.Advance(TimeSpan.FromMinutes(2));
+            await using var worker = await AwpTestWorker.StartAsync(factory, clock: clock);
+            await using var acquisitionWorker = freshness ? await AwpTestWorker.StartAsync(factory, clock: clock) : null;
+            var before = gateway.Queries;
+            var completed = await RunCollectionAsync();
+            var acquisitions = await services.GetRequiredService<DataSourceAcquisitionService>()
+                .ListAsync(source.Value.Namespace, source.Value.Name, Owner, ct);
+            if (scenario == "refresh-disabled")
+            {
+                Assert.AreEqual(FlowRunStatus.Failed, completed.Status);
+                Assert.AreEqual("knowledge_acquisition_disabled", completed.Error!.Code);
+                Assert.HasCount(1, acquisitions);
+                Assert.AreEqual(before, gateway.Queries);
+                return;
+            }
+            Assert.AreEqual(FlowRunStatus.Succeeded, completed.Status, JsonSerializer.Serialize(completed.Error));
+            var acquisition = acquisitions.OrderByDescending(item => item.CreatedAt).First();
+            Assert.HasCount(scenario == "refresh" ? 2 : 1, acquisitions);
+            if (scenario == "refresh") Assert.AreNotEqual(initial!.Uid, acquisition.Uid);
+            Assert.AreEqual(DataSourceAcquisitionState.Succeeded, acquisition.State);
+            var records = completed.Output!.Value.EnumerateArray().ToArray();
+            Assert.HasCount(3, records);
+            Assert.AreEqual(3, gateway.Queries - before, "Each page should make one provider query.");
+            var documentService = services.GetRequiredService<DataSourceDocumentAccessService>();
+            var admitted = await documentService.DescribeAsync(acquisition.Namespace, acquisition.Name, ct);
+            var expected = await documentService.QueryAsync(admitted.Selection,
+                new() { Profile = admitted.Selection.Contract.Profile, PageSize = 3, Query = Empty }, ct);
+            CollectionAssert.AreEqual(expected.Page.Documents.Select(document => document.Value.GetRawText()).ToArray(),
+                records.Select(record => record.GetRawText()).ToArray());
+            return;
+        }
+
+        var a = initial!;
+        var documents = services.GetRequiredService<DataSourceDocumentAccessService>();
+        var description = await documents.DescribeAsync(a.Namespace, a.Name, ct);
+        var ordinary = await documents.QueryAsync(description.Selection,
+            new() { Profile = description.Selection.Contract.Profile, PageSize = 1, Query = Empty }, ct);
+        Assert.IsNotNull(ordinary.NextCursor);
+        var aEdition = ordinary.Page.Documents.Single().Value.GetProperty("edition").GetString();
+
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runs = services.GetRequiredService<FlowRunService>();
         var assignments = services.GetRequiredService<RuntimeWorkerAssignmentService>();
@@ -171,14 +229,22 @@ public sealed partial class DataSourceDatasetTests
         string runId;
         string firstChild;
         DateTimeOffset? firstCompletedAt;
+        var queriesBefore = gateway.Queries;
         await using (var first = await AwpTestWorker.StartAsync(factory, inner => new HoldCollectionPage(inner, paused)))
         {
             using var started = await client.PostAsJsonAsync($"/api/flows/{flowName}/runs",
                 new CreateFlowRunRequest(Empty) { ExecutionScopeRef = Owner }, ct);
             Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
             runId = (await started.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
-            await paused.Task.WaitAsync(ct);
-            var prior = (await runs.GetAsync(runId, scope, ct))!.Value;
+            FlowRun prior;
+            do
+            {
+                await Task.WhenAny(paused.Task, Task.Delay(25, ct));
+                prior = (await runs.GetAsync(runId, scope, ct))!.Value;
+                Assert.IsFalse(prior.Status.IsTerminal(), JsonSerializer.Serialize(prior.Error));
+            }
+            while (!paused.Task.IsCompleted);
+            Assert.AreEqual(2, gateway.Queries - queriesBefore, "The second page must use its saved provider continuation.");
             firstChild = prior.Steps.Single(step => step.StepName == "read").Process!.Units.Single().RunId;
             var completed = (await runs.GetAsync(firstChild, scope, ct))!.Value;
             Assert.AreEqual(FlowRunStatus.Succeeded, completed.Status);
@@ -204,6 +270,7 @@ public sealed partial class DataSourceDatasetTests
             new() { Profile = description.Selection.Contract.Profile, Cursor = ordinary.NextCursor }, ct));
         Assert.AreEqual("data_source_document_cursor_expired", elapsed.Code);
 
+        queriesBefore = gateway.Queries;
         using var resumed = await client.PostAsync($"/api/flowRuns/{runId}/resume?scopeRef=%2Finstance", null, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(ct));
         await using var replacement = await AwpTestWorker.StartAsync(factory, clock: clock);
@@ -221,6 +288,7 @@ public sealed partial class DataSourceDatasetTests
             return;
         }
         Assert.AreEqual(FlowRunStatus.Succeeded, result.Status, JsonSerializer.Serialize(result.Error));
+        Assert.AreEqual(3, gateway.Queries - queriesBefore, "Reopen the third page after the cursor expires without rereading admitted pages.");
         var values = result.Output!.Value.EnumerateArray().ToArray();
         Assert.HasCount(3, values);
         Assert.IsTrue(values.All(value => value.GetProperty("edition").GetString() == aEdition));
@@ -277,6 +345,25 @@ public sealed partial class DataSourceDatasetTests
         var selected = projectedRun.Output!.Value.GetProperty("selection").EnumerateArray().ToArray();
         Assert.HasCount(3, selected);
         Assert.IsTrue(selected.All(value => value.GetProperty("edition").GetString() == aEdition));
+
+        async Task<FlowRun> RunCollectionAsync()
+        {
+            using var started = await client.PostAsJsonAsync($"/api/flows/{flowName}/runs",
+                new CreateFlowRunRequest(Empty) { ExecutionScopeRef = Owner }, ct);
+            Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(ct));
+            var id = (await started.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
+            var runService = services.GetRequiredService<FlowRunService>();
+            var executionScope = new FlowRunScope(fixture.Context.TenantId, new(fixture.Context.WorkspaceId), fixture.Context.PrincipalId)
+            { LogicalScopeRef = Owner };
+            FlowRun run;
+            do
+            {
+                await Task.Delay(25, ct);
+                run = (await runService.GetAsync(id, executionScope, ct))!.Value;
+            }
+            while (!run.Status.IsTerminal());
+            return run;
+        }
 
         async Task<Fixture> PrepareInputsAsync()
         {

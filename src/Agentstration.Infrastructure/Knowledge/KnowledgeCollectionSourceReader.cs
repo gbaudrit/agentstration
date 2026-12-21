@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -28,7 +27,8 @@ internal sealed class KnowledgeCollectionSourceReader(
     IResourceAccessPolicyService access,
     IResourceStore resources,
     IFlowRepository flows,
-    IRequestContextScopeFactory requestScopes) : IFlowCollectionSourceReader, IFlowCollectionSourceCatalog
+    IRequestContextScopeFactory requestScopes,
+    KnowledgeToolAcquisition acquisition) : IFlowCollectionSourceReader, IFlowCollectionSourceCatalog
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public string Kind => "knowledge";
@@ -94,9 +94,21 @@ internal sealed class KnowledgeCollectionSourceReader(
         if (upstream is not null && selected.Acquisition is not null && upstream != selected.Acquisition)
             throw Error("knowledge_collection_projection_input_mismatch", "The Query offer pins a different acquisition from the Projection input.");
         var admitted = await queries.AdmitTraversalAsync(selected.Query, request, selected.ExpectedContract, selected.FollowCompatible,
-            upstream ?? selected.Acquisition, admissionId, token);
+            upstream ?? selected.Acquisition, admissionId, PrepareLatestAsync, token);
         var identity = $"{admitted.Documents.Selection.AcquisitionUid:N}/{admitted.Documents.PublicationId}";
         return new FlowCollectionSourceLease(identity, JsonSerializer.SerializeToElement(new Receipt(selected.Fingerprint, admitted), Json), admitted.Documents.ExpiresAt);
+
+        async Task<DataSourceQueryAcquisitionPin> PrepareLatestAsync(DataSourceResource source, DataSourceDocumentSelection selection,
+            Guid tenantId, Guid workspaceId, CancellationToken ct)
+        {
+            var target = selected.Source;
+            if (source.ScopeRef != target.Address.ScopeRef || source.Address != target.Address.Address || source.Uid != target.Uid || source.Generation != target.Generation)
+                throw InvalidOffer();
+            var fresh = await acquisition.PrepareLatestAsync(source, selection.AcquisitionScope, tenantId, workspaceId,
+                $"knowledge-collection-{admissionId:N}", null, ct,
+                selection.PreferCompatibleModel && selection.ReadModelRevisionUid is null ? selection.Contract.Profile.ModelDigest : null);
+            return new(fresh.Name, fresh.Uid);
+        }
     });
 
     public Task AuthorizeAsync(FlowCollectionSourceContext context, FlowCollectionSourceLease lease, CancellationToken token) =>
@@ -113,13 +125,12 @@ internal sealed class KnowledgeCollectionSourceReader(
     public Task<FlowCollectionSourcePage> ReadAsync(FlowCollectionSourceContext context, FlowCollectionSourceLease lease,
         string? position, CancellationToken token) => GovernedAsync(async () =>
     {
-        var index = 0;
-        if (position is not null && (!int.TryParse(position, NumberStyles.None, CultureInfo.InvariantCulture, out index)
-            || index <= 0 || index >= context.Binding.MaximumPages))
+        var current = position is null ? new RetainedQueryPosition(0) : JsonSerializer.Deserialize<RetainedQueryPosition>(position, Json);
+        if (current is null || current.Ordinal < 0 || current.Ordinal >= context.Binding.MaximumPages)
             throw Error("knowledge_collection_position_unavailable", "The Knowledge Query position is invalid.");
-        var (result, hasNext) = await queries.ReadTraversalAsync(GetReceipt(lease).Traversal, index, token);
+        var (result, next) = await queries.ReadTraversalAsync(GetReceipt(lease).Traversal, current, token);
         return new FlowCollectionSourcePage(JsonSerializer.SerializeToElement(result, Json),
-            hasNext ? (index + 1).ToString(CultureInfo.InvariantCulture) : null);
+            next is null ? null : JsonSerializer.Serialize(next, Json));
     });
 
     private Task<ResolvedOffer> ResolveAsync(FlowCollectionSourceContext context, CancellationToken ct) =>

@@ -12,7 +12,10 @@ Tool and its provider, the caller schema, and current Use permissions. It pins
 the Query version and contract produced by the published relay and applies the
 saved Query configuration and caller arguments before the first read. An
 explicit retained acquisition selects that acquisition. A latest selection must
-satisfy the source freshness policy when admitted.
+satisfy the Dataset lifetime and producer freshness policy when admitted.
+When on-demand refresh is allowed, Core prepares the acquisition in the
+authorized acquisition stream before pinning it. The scheduled acquisition
+needs available Worker capacity while the collection Flow waits.
 
 A Projection Flow reads the acquisition admitted for the selected Data Source.
 Core verifies the Flow run and its orchestration parent against the persisted
@@ -24,9 +27,9 @@ The document access service acquires a twenty-minute durable lease on the
 selected acquisition and records its exact retained Store publication.
 It reuses the acquisition's existing read lease limit and retirement check.
 The lease is independent of the Worker assignment and the four-minute cursor.
-A durable position identifies a bounded page in the frozen Query. The authority
-seeks that position in a freshly authorized query against the exact retained
-publication using ordinary ASC continuation semantics. The Worker receives
+A durable position identifies a bounded page in the frozen Query. Core keeps
+the provider continuation with that position and uses it until expiry. It then
+seeks the same page in a fresh query against the exact retained publication. The Worker receives
 neither provider coordinates nor a cursor.
 
 The authority checks the same execution initiator, delegated permissions, Tool
