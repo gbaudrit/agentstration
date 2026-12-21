@@ -1,0 +1,50 @@
+.relationship-version-picker { display: inline-flex; min-width: 0; }
+.relationship-version-status { color: var(--muted); font-size: .875rem; }
+.relationship-version-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    text-align: start;
+}
+.relationship-version-picker:has(.relationship-version-popover:popover-open) .relationship-version-trigger {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+}
+.relationship-version-popover {
+    position: fixed;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    justify-self: start;
+    inset: auto;
+    margin: .35rem 0;
+    min-width: min(10rem, calc(100vw - 1rem));
+    max-width: calc(100vw - 1rem);
+    max-height: min(16rem, 45dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: .25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-md);
+}
+.relationship-version-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    width: 100%;
+    padding: .55rem .65rem;
+    border: 0;
+    border-radius: .35rem;
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.relationship-version-option:hover { background: var(--surface-2); }
+.relationship-version-option[aria-pressed="true"] { background: var(--primary-soft); }
+.relationship-version-option[aria-pressed="true"] ::deep svg { color: var(--primary); }
+.relationship-version-option:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }

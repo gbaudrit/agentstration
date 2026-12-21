@@ -95,31 +95,58 @@ public sealed partial class ResourceRelationsTests
         var navigation = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         navigation.Setup<string>("navigate", call => Equals(call.Arguments[0], url + "#relations")).SetResult(url + "#relations");
         var page = context.Render<KnowledgeDefinitionDetails>(p => p.Add(c => c.Name, knowledge.Name));
-        const string pickerSelector = ".relationship-map-toolbar select[data-testid=knowledge-relationship-version]";
-        var picker = page.Find(pickerSelector);
-        Assert.AreEqual(initial ?? "", picker.GetAttribute("value") ?? "");
+        const string pickerSelector = "button[data-testid=knowledge-relationship-version]";
+        const string popoverSelector = ".relationship-version-popover";
+        var picker = page.Find(".relationship-map-actions " + pickerSelector);
+        Assert.AreEqual(initial is null ? "Version demandée indisponible" : $"Version {initial}", picker.TextContent.Trim());
+        var popover = page.Find(popoverSelector);
+        Assert.AreEqual(picker.GetAttribute("popovertarget"), popover.Id);
+        Assert.AreEqual("auto", popover.GetAttribute("popover"));
+        Assert.HasCount(initial is null ? 0 : 1, popover.QuerySelectorAll("button[aria-pressed=true]"));
         if (initial is not null)
+        {
+            Assert.AreEqual(initial, popover.QuerySelector("button[aria-pressed=true]")!.TextContent.Trim());
             page.WaitForAssertion(() => Assert.AreEqual(Root(initial), client.Calls.Single().Query.Root));
+        }
         else
         {
             Assert.IsEmpty(client.Calls);
             Assert.AreEqual(string.Empty, page.FindComponent<ResourceRelationshipMapCard>().Instance.Root);
         }
+
+        IRenderedComponent<ResourceRelationshipMapCard> ReadyMap()
+        {
+            var card = page.FindComponent<ResourceRelationshipMapCard>();
+            card.WaitForAssertion(() => Assert.AreEqual("false",
+                card.Find("[data-testid=resource-relationship-map]").GetAttribute("aria-busy")), TimeSpan.FromSeconds(10));
+            return card;
+        }
+
+        Task ChooseAsync(string version)
+        {
+            var card = ReadyMap();
+            return card.InvokeAsync(() => card.FindAll(popoverSelector + " button")
+                .Single(option => option.TextContent.Trim() == version).ClickAsync());
+        }
+
         var next = initial == "1.0.0" ? "2.0.0" : "1.0.0";
-        await page.InvokeAsync(() => page.FindComponent<ClearableSelect<string>>().Instance.ValueChanged.InvokeAsync(next));
+        await ChooseAsync(next);
         page.WaitForAssertion(() => Assert.AreEqual(Root(next), client.Calls.Last().Query.Root));
+        ReadyMap();
         await page.InvokeAsync(() => page.Find("button[aria-label='Plein écran']").ClickAsync());
         var alternate = next == "1.0.0" ? "2.0.0" : "1.0.0";
-        await page.InvokeAsync(() => page.FindComponent<ClearableSelect<string>>().Instance.ValueChanged.InvokeAsync(alternate));
+        await ChooseAsync(alternate);
         page.WaitForAssertion(() => Assert.AreEqual(Root(alternate), client.Calls.Last().Query.Root));
-        Assert.IsNotNull(page.Find("dialog " + pickerSelector));
+        ReadyMap();
+        Assert.AreEqual($"Version {alternate}", page.Find("dialog " + pickerSelector).TextContent.Trim());
         await page.InvokeAsync(() => page.Find("dialog .relationship-map-toolbar button[aria-label='Quitter le plein écran']").ClickAsync());
-        await page.InvokeAsync(() => page.FindComponent<ClearableSelect<string>>().Instance.ValueChanged.InvokeAsync(next));
+        await ChooseAsync(next);
         await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("relations"));
         var detail = page.FindComponent<ConsoleResourceRelations>().Instance;
         Assert.AreEqual(Root(next), detail.Root);
         Assert.IsEmpty(page.FindComponents<ResourceRelationshipMapCard>());
-        Assert.HasCount(1, page.FindAll("select[data-testid=knowledge-relationship-version]"));
+        Assert.HasCount(1, page.FindAll(pickerSelector));
+        Assert.AreEqual($"Version {next}", page.Find(pickerSelector).TextContent.Trim());
         Assert.AreEqual(1, handler.VersionReads, "The views reuse the same version list.");
     }
 

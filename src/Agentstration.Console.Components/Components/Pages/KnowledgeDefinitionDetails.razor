@@ -95,6 +95,7 @@ else
     private int loadRevision, versionsRevision;
     private IReadOnlyList<KnowledgeVersionResource> versions = [];
     private string? selectedVersion, appliedVersionQuery;
+    private readonly string relationshipVersionsId = $"knowledge-relationship-versions-{Guid.NewGuid():N}";
     private bool versionsLoading, versionsError;
     private KnowledgeVersionResource? SelectedVersion => selectedVersion is null ? versions.FirstOrDefault()
         : versions.FirstOrDefault(item => item.Version == selectedVersion);
@@ -117,23 +118,39 @@ else
     private string T(string key) => Localizer["Definitions." + key].Value;
     private RenderFragment Feedback => @<text>@if (error is not null) { <p role="alert" class="field-error">@error</p> }</text>;
     private RenderFragment PublishedVersionSelector => @<text>
-        @if (versionsLoading) { <LoadingState /> }
+        @if (versionsLoading)
+        {
+            <span class="relationship-version-status" role="status">@T("LoadingVersions")</span>
+        }
         else if (versionsError)
         {
-            <ErrorState Title="@T("Error")" Message=""><button type="button" class="button-secondary" @onclick="LoadVersionsAsync">@T("RefreshVersions")</button></ErrorState>
+            <button type="button" class="button-secondary" @onclick="LoadVersionsAsync">@T("RefreshVersions")</button>
         }
-        else if (versions.Count == 0) { <p role="status">@T("NoVersions")</p> }
+        else if (versions.Count == 0)
+        {
+            <span class="relationship-version-status" role="status">@T("NoVersions")</span>
+        }
         else
         {
-            <FormGrid>
-                <FormField Label="@T("RelationshipVersion")">
-                    <ClearableSelect TValue="string" Value="@(SelectedVersion?.Version ?? string.Empty)" ValueChanged="ChooseVersion"
-                        AllowClear="false" data-testid="knowledge-relationship-version">
-                        @if (SelectedVersion is null) { <option value="" disabled>@T("UnavailableVersion")</option> }
-                        @foreach (var item in versions) { <option value="@item.Version">@item.Version</option> }
-                    </ClearableSelect>
-                </FormField>
-            </FormGrid>
+            var active = SelectedVersion?.Version;
+            <div class="relationship-version-picker">
+                <button type="button" class="button-secondary relationship-version-trigger" popovertarget="@relationshipVersionsId"
+                    title="@T("RelationshipVersion")" data-testid="knowledge-relationship-version">
+                    @(active is null ? T("UnavailableVersion") : Localizer["Definitions.RelationshipVersionButton", active].Value)
+                    <TablerIcon Name="chevron-down" />
+                </button>
+                <div id="@relationshipVersionsId" class="relationship-version-popover" popover="auto" role="group" aria-label="@T("RelationshipVersion")">
+                    @foreach (var item in versions)
+                    {
+                        var isActive = item.Version == active;
+                        <button @key="item.Uid" type="button" class="relationship-version-option" aria-pressed="@(isActive ? "true" : "false")"
+                            autofocus="@isActive" popovertarget="@relationshipVersionsId" popovertargetaction="hide" @onclick="() => ChooseVersion(item.Version)">
+                            @item.Version
+                            @if (isActive) { <TablerIcon Name="check" /> }
+                        </button>
+                    }
+                </div>
+            </div>
         }
     </text>;
 

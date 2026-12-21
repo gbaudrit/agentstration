@@ -131,19 +131,23 @@ when authorized. Other resource relationships open at one level.
 ## Overview relationship map
 
 The shared Console details layout shows a compact relationship map in saved
-Agent overviews. The map uses the authorized SystemGraph stream and the same
-diagram renderer as Relations. A published Flow appears as a caller when a
-recorded call targets a revision of the Agent. Its link retains the exact call
-evidence. The outgoing map follows the saved Knowledge publication, its selected
-local binding, and the Data Source, Store and backing Storage each unit uses.
+Agent, Data Source and Knowledge overviews. The map uses the authorized
+SystemGraph stream and the same diagram renderer as Relations. A published Flow
+appears as a caller when a recorded call targets an Agent revision. Its link
+retains the exact call evidence. The outgoing map follows the saved Knowledge
+publication, its selected local binding, and the Data Source, Store and backing
+Storage each unit uses.
 Shared targets appear once. Select a Knowledge link to expand the authorized
 Tool-to-unit cards. The accessible link list opens the same detail, and
 **View all relationships** switches to the Relations section of the same resource.
 
-The projection defines the included kinds and transitions in one place. The
-layout currently activates it for Agents. Flow callers and the downstream
-neighborhood have separate selection bounds, and the interface marks a limited
-observation.
+On a Knowledge overview, the **Version** button in the map toolbar shows the
+active publication. Open it to choose another publication from the menu over the
+graph. The choice carries over to the full-screen map and the Relations section.
+
+The projection defines the included kinds and transitions in one place. Flow
+callers and the downstream neighborhood have separate selection bounds, and the
+interface marks a limited observation.
 
 ## Relationship workspace
 

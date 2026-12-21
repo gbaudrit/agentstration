@@ -21,14 +21,9 @@
     private RenderFragment Workspace => @<section class="relationship-map @(maximized ? "is-fullscreen" : null)" aria-labelledby="@headingId"
         aria-busy="@loading.ToString().ToLowerInvariant()" data-testid="resource-relationship-map">
         <header class="relationship-map-toolbar">
-            <div class="relationship-map-heading">
-                <h2 id="@headingId"><TablerIcon Name="hierarchy" />@T("OverviewMap.Title")</h2>
-                @if (HeaderContent is not null)
-                {
-                    <div class="relationship-map-header-content">@HeaderContent</div>
-                }
-            </div>
+            <h2 id="@headingId"><TablerIcon Name="hierarchy" />@T("OverviewMap.Title")</h2>
             <div class="relationship-map-actions">
+                @HeaderContent
                 @if (map is { Links.Count: > 0 } && !diagramFailed)
                 {
                     <button @ref="linksButton" class="button-secondary map-links-toggle" type="button" aria-controls="@LinksId"
