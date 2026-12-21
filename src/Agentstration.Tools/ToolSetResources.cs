@@ -24,6 +24,9 @@ public sealed record ToolSetProperties
 public sealed record ToolSetResource : Resource
 {
     public ToolSetProperties Definition { get; init; } = null!;
+    // Collection projection from immutable publications; never inferred from the draft.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublishedVersion { get; init; }
 }
 
 public sealed record PublishedToolSetMember
@@ -32,10 +35,14 @@ public sealed record PublishedToolSetMember
     public required string Route { get; init; }
     public required string ToolName { get; init; }
     public required ResourceNamespace ToolNamespace { get; init; }
+    public required ResourceScopeRef ToolScopeRef { get; init; }
     public required Guid ToolUid { get; init; }
     public required long ToolGeneration { get; init; }
     public required string ProviderName { get; init; }
     public required ResourceNamespace ProviderNamespace { get; init; }
+    public required ResourceScopeRef ProviderScopeRef { get; init; }
+    public required Guid ProviderUid { get; init; }
+    public required long ProviderGeneration { get; init; }
     public required string ExternalToolId { get; init; }
     public required JsonElement InputSchema { get; init; }
     public JsonElement? OutputSchema { get; init; }

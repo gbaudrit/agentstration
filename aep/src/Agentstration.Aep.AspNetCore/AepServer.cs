@@ -41,6 +41,10 @@ public sealed class AepExtensionOptions
     public IList<AepToolContribution> Tools { get; } = [];
     public IList<AepDataSourceProfileBundleContribution> DataSourceProfileBundles { get; } = [];
     public IList<AepSchemaFormatContribution> SchemaFormats { get; } = [];
+    public IList<AepConnectedServiceTypeContribution> ConnectedServiceTypes { get; } = [];
+    public IList<AepConnectedServiceOperationTypeContribution> ConnectedServiceOperationTypes { get; } = [];
+    public IList<AepStorageTypeContribution> StorageTypes { get; } = [];
+    public bool OperationalConfigurationEnabled { get; set; }
     public IList<AepOptionSetDescriptor> OptionSets { get; } = [];
     public IList<AepValueRequirement> ValueRequirements { get; } = [];
     public AepSourceMaterializationLimits SourceMaterializationLimits { get; set; } = new(
@@ -50,7 +54,7 @@ public sealed class AepExtensionOptions
         TimeoutSeconds: 60);
 }
 
-public static class AepServerExtensions
+public static partial class AepServerExtensions
 {
     public static IServiceCollection AddAep(this IServiceCollection services, Action<AepExtensionOptions>? configure = null) =>
         services.AddAgentstrationAep(configure);
@@ -92,6 +96,24 @@ public static class AepServerExtensions
         protocolEndpoints.Add(endpoints.MapGet(AepProtocol.ConfigurationPath, (IOptions<AepExtensionOptions> options, IEnumerable<IAepOptionMigrator> migrators) =>
             Results.Json(CreateConfigurationCatalog(options.Value.OptionSets, migrators), AepProtocol.JsonOptions)));
         protocolEndpoints.Add(endpoints.MapPost(AepProtocol.ConfigurationMigrationPath, MigrateOptionsAsync));
+        if (endpoints.ServiceProvider.GetService<IAepOperationalConfiguration>() is not null
+            && endpoints.ServiceProvider.GetService<AepAuthenticationMarker>() is null)
+        {
+            endpoints.MapGet(AepOperationalConfigurationProtocol.Path, () => Results.Unauthorized());
+            endpoints.MapPut(AepOperationalConfigurationProtocol.Path, () => Results.Unauthorized());
+        }
+        else if (endpoints.ServiceProvider.GetService<IAepOperationalConfiguration>() is not null)
+        {
+            protocolEndpoints.Add(endpoints.MapGet(AepOperationalConfigurationProtocol.Path,
+                (IAepOperationalConfiguration configuration, HttpResponse response) =>
+                {
+                    response.Headers.CacheControl = "no-store";
+                    return Results.Json(PublicOperationalState(configuration.Read()), AepProtocol.JsonOptions);
+                }));
+            protocolEndpoints.Add(endpoints.MapPut(AepOperationalConfigurationProtocol.Path, ApplyOperationalConfigurationAsync));
+        }
+        protocolEndpoints.Add(endpoints.MapPost(AepConnectedServiceDiscoveryProtocol.Path, DiscoverConnectedServiceOperationsAsync));
+        protocolEndpoints.Add(endpoints.MapPost(AepConnectedServiceAcquisitionProtocol.Path, AcquireConnectedServiceOperationAsync));
         protocolEndpoints.Add(endpoints.MapPost($"{AepProtocol.ModelProvidersPath}/{{providerId}}/chat", ChatAsync));
         protocolEndpoints.Add(endpoints.MapPost($"{AepProtocol.ModelProvidersPath}/{{providerId}}/chat/stream", StreamAsync));
         protocolEndpoints.Add(endpoints.MapPost($"{AepProtocol.ModelProvidersPath}/{{providerId}}/models", ListModelsAsync));
@@ -201,6 +223,17 @@ public static class AepServerExtensions
         if (sources.Length > 0) capabilities[AepCapabilityNames.SourceProvider] = new("1.0", AepProtocol.SourceProvidersPath);
         if (options.Tools.Count > 0) capabilities[AepCapabilityNames.Tools] = new("1.0");
         if (options.SchemaFormats.Count > 0) capabilities[AepCapabilityNames.SchemaFormats] = new("1.0");
+        if (options.ConnectedServiceTypes.Count > 0)
+            capabilities[AepCapabilityNames.ConnectedServiceTypes] = new(AepProtocol.ConnectedServiceTypesCapabilityVersion);
+        if (options.StorageTypes.Count > 0)
+            capabilities[AepStorageProtocol.Capability] = new(AepStorageProtocol.Version, AepStorageProtocol.BindingPath);
+        if (options.StorageTypes.Any(t => t.Versions.Any(v => v.Documents is not null)))
+            capabilities[AepStorageProtocol.DocumentCapability] = new("1.0");
+        if (options.ConnectedServiceOperationTypes.Count > 0)
+            capabilities[AepCapabilityNames.ConnectedServiceOperationTypes] = new(
+                AepProtocol.ConnectedServiceOperationTypesCapabilityVersion);
+        if (options.OperationalConfigurationEnabled)
+            capabilities[AepOperationalConfigurationProtocol.Capability] = new(AepOperationalConfigurationProtocol.Version, AepOperationalConfigurationProtocol.Path);
         if (options.OptionSets.Count > 0) capabilities[AepCapabilityNames.Configuration] = new("1.0", AepProtocol.ConfigurationPath);
         if (options.ValueRequirements.Count > 0)
         {
@@ -212,7 +245,8 @@ public static class AepServerExtensions
             options.Extension,
             capabilities,
             new AepContributions(modelProviders, options.Tools.ToArray(), sources,
-                options.DataSourceProfileBundles.ToArray(), options.SchemaFormats.ToArray()),
+                options.DataSourceProfileBundles.ToArray(), options.SchemaFormats.ToArray(),
+                options.ConnectedServiceTypes.ToArray(), options.ConnectedServiceOperationTypes.ToArray(), options.StorageTypes.ToArray()),
             options.McpServers.Count == 0 ? null : new AepMcpDescriptor(options.McpServers.ToArray()),
             options.ValueRequirements.Count == 0 ? null : options.ValueRequirements.ToArray());
         var errors = AepDescriptorValidator.Validate(descriptor);

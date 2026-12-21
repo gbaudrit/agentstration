@@ -17,6 +17,32 @@ public sealed class FlowDesignerBackendTests
     private static readonly WorkspaceId TestWorkspaceId = new(Guid.Parse("11111111-1111-1111-1111-111111111111"));
 
     [TestMethod]
+    public async Task OpensAnExplicitPublishedVersionReadOnlyWithoutCreatingOrReadingADraft()
+    {
+        var definition = new WorkflowFlowDefinition("input", [], [], []);
+        var flow = new FlowResponse("transform", "Transform", null, "2.0.0", true, "2.0.0", definition,
+            new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch)
+        { ScopeRef = ResourceScopeRef.Instance };
+        var graph = new FlowGraphDefinition { EntryStep = "input", Steps = [new InputFlowStepDefinition { Name = "input" }] };
+        var version = new FlowVersionResponse("transform", "1.0.0", null, definition, new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, graph);
+        var requests = new List<string>();
+        using var http = new HttpClient(new StubHandler(request =>
+        {
+            requests.Add(request.Method + " " + request.RequestUri!.AbsolutePath);
+            return new(HttpStatusCode.OK) { Content = request.RequestUri.AbsolutePath.EndsWith("/versions/1.0.0", StringComparison.Ordinal) ? JsonContent.Create(version) : JsonContent.Create(flow) };
+        }))
+        { BaseAddress = new Uri("http://localhost/") };
+        IFlowDesignerBackend backend = new FlowDesignerBackend(new FlowApiClient(http));
+        var target = new FlowDesignerTarget(ResourceNamespace.Default, "transform", ResourceScopeRef.Instance, "1.0.0");
+        var loaded = await backend.LoadAsync(target, default);
+        Assert.IsTrue(loaded.IsReadOnly);
+        Assert.AreEqual("1.0.0", loaded.PublishedVersion);
+        CollectionAssert.AreEqual(new[] { "GET /api/flows/transform", "GET /api/flows/transform/versions/1.0.0" }, requests);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => backend.SaveDraftAsync(target, new("Transform", null, null, graph), "etag", default));
+        Assert.HasCount(2, requests);
+    }
+
+    [TestMethod]
     public async Task MaterializesDraftFromActivePublishedVersion()
     {
         var now = new DateTimeOffset(2026, 8, 6, 12, 0, 0, TimeSpan.Zero);
@@ -66,7 +92,11 @@ public sealed class FlowDesignerBackendTests
         var @namespace = new ResourceNamespace("pack.sample");
         var graph = new FlowGraphDefinition { EntryStep = "input", Steps = [new InputFlowStepDefinition { Name = "input" }], Transitions = [] };
         var definition = new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "agent-id"));
-        var flow = new FlowResponse("sample", "Pack sample", null, "1.2.0", true, "1.2.0", definition, new Dictionary<string, string> { ["agentstration.io/pack.name"] = "sample-pack" }, now, now) { Namespace = @namespace };
+        var flow = new FlowResponse("sample", "Pack sample", null, "1.2.0", true, "1.2.0", definition, new Dictionary<string, string>(), now, now)
+        {
+            Namespace = @namespace,
+            Governance = ResourceGovernance.Pack("/instances/local/InstalledPack/sample-pack", "publisher/sample-pack", "1.2.0")
+        };
         var version = new FlowVersionResponse("sample", "1.2.0", null, definition, new Dictionary<string, string>(), now, graph) { Namespace = @namespace };
         var requests = new List<string>();
         using var httpClient = new HttpClient(new StubHandler(request =>
@@ -156,7 +186,11 @@ public sealed class FlowDesignerBackendTests
         var now = new DateTimeOffset(2026, 8, 15, 12, 0, 0, TimeSpan.Zero);
         var @namespace = new ResourceNamespace("pack.legacy");
         var definition = new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "agent-id"));
-        var flow = new FlowResponse("legacy", "Legacy", null, "1.0.0", true, "1.0.0", definition, new Dictionary<string, string> { ["agentstration.io/pack.name"] = "legacy-pack" }, now, now) { Namespace = @namespace };
+        var flow = new FlowResponse("legacy", "Legacy", null, "1.0.0", true, "1.0.0", definition, new Dictionary<string, string>(), now, now)
+        {
+            Namespace = @namespace,
+            Governance = ResourceGovernance.Pack("/instances/local/InstalledPack/legacy-pack", "publisher/legacy-pack", "1.0.0")
+        };
         var version = new FlowVersionResponse("legacy", "1.0.0", null, definition, new Dictionary<string, string>(), now) { Namespace = @namespace };
         using var httpClient = new HttpClient(new StubHandler(request => request.RequestUri!.AbsolutePath.EndsWith("/versions/1.0.0", StringComparison.Ordinal)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(version) }

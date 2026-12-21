@@ -2,6 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Secrets.Abstractions;
 
 namespace Agentstration.Runtime.Abstractions;
 
@@ -24,14 +26,20 @@ public sealed record AgentExecutionRequest(
     string? SessionId = null,
     ModelExecutionOptions? Options = null,
     AgentExecutionOptions? Execution = null,
-    ToolExecutionScope? ToolExecution = null);
+    ToolExecutionScope? ToolExecution = null)
+{
+    public AgentDeferredToolSession? DeferredTool { get; init; }
+}
 public sealed record AgentExecutionResult(
     string Output,
     string? SessionId = null,
     string? ProviderType = null,
     string? ModelName = null,
     ModelExecutionOptions? EffectiveOptions = null,
-    AgentExecutionUsage? Usage = null);
+    AgentExecutionUsage? Usage = null)
+{
+    public AgentDeferredToolSuspension? Suspension { get; init; }
+}
 
 public sealed record AgentExecutionUsage(int? InputTokens = null, int? OutputTokens = null, int? TotalTokens = null);
 public sealed record AgentExecutionError(string Code, string Message, bool Retryable = false);
@@ -134,11 +142,15 @@ public sealed record ExecutableAgentDefinition
     public required string RuntimeProfileName { get; init; }
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     public required IReadOnlyCollection<string> EffectiveToolNames { get; init; }
+    public IReadOnlyCollection<RuntimeToolReference> ToolReferences { get; init; } = [];
     public required IReadOnlyCollection<string> MiddlewareIds { get; init; }
     public required IReadOnlyCollection<string> ContextProviderIds { get; init; }
     public required IReadOnlyCollection<string> Capabilities { get; init; }
     public required string Handler { get; init; }
     public required string DefinitionHash { get; init; }
+    public JsonElement? InputSchema { get; init; }
+    public JsonElement? OutputSchema { get; init; }
+    public DataContractDefinition? OutputContract { get; init; }
 }
 
 public sealed record ResolvedRuntimeAgent(
@@ -155,8 +167,11 @@ public sealed record ResolvedRuntimeAgent(
     string? Error)
 {
     public ResourceNamespace AgentNamespace { get; init; } = ResourceNamespace.Default;
+    public ResourceScopeRef? AgentScopeRef { get; init; }
+    public Guid RevisionUid { get; init; }
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     public ResourceNamespace ModelProfileNamespace { get; init; } = ResourceNamespace.Default;
+    public ResourceScopeRef? ModelProfileScopeRef { get; init; }
 }
 
 public interface IRuntimeAgentResolver
@@ -170,6 +185,14 @@ public interface IRuntimeAgentResolver
         @namespace == ResourceNamespace.Default
             ? ResolveLatestAsync(resourceId, cancellationToken)
             : throw new RuntimeAgentResolutionException("latest_agent_resolution_unsupported", $"Latest-version resolution is not supported for agent '{@namespace}/{resourceId}'.");
+}
+
+public interface IRuntimeAgentAccessValidator
+{
+    Task ValidateUseAsync(
+        ResolvedRuntimeAgent agent,
+        ResourceScopeRef consumerScopeRef,
+        CancellationToken cancellationToken);
 }
 
 public sealed class RuntimeAgentResolutionException(string code, string message) : Exception(message)
@@ -199,6 +222,12 @@ public interface IAgentRuntimePreparationService
         string agentName,
         long generation,
         CancellationToken cancellationToken);
+    Task<PreparedAgentRuntime> PrepareAsync(
+        ResourceNamespace resourceNamespace,
+        string agentName,
+        ResourceScopeRef? scopeRef,
+        long generation,
+        CancellationToken cancellationToken) => PrepareAsync(resourceNamespace, agentName, generation, cancellationToken);
 }
 public sealed record AgentRuntimeReadiness(
     string AgentId,
@@ -265,17 +294,36 @@ public interface IAgentTool
     JsonElement InputSchema { get; }
     JsonElement? OutputSchema { get; }
     bool RequiresApproval { get; }
+    RuntimeToolExecutionPolicy? Execution => null;
+    ResourceScopeRef? ScopeRef => null;
+    Guid? Uid => null;
+    long? Generation => null;
+    ResourceScopeRef? ProviderScopeRef => null;
+    Guid? ProviderUid => null;
+    long? ProviderGeneration => null;
 }
+
+public sealed record RuntimeToolReference(
+    string Id,
+    ResourceNamespace Namespace,
+    ResourceScopeRef ScopeRef,
+    Guid Uid,
+    long Generation);
 
 public interface IToolCatalog
 {
     ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(IEnumerable<string> toolIds, CancellationToken cancellationToken = default);
+
+    ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(
+        IEnumerable<RuntimeToolReference> tools,
+        CancellationToken cancellationToken = default) => ResolveAsync(tools.Select(value => value.Id), cancellationToken);
 }
 
-public enum ToolExecutionOwnerKind { Unspecified, RuntimeRun, FlowRun, ArtifactService, Console }
+public enum ToolExecutionOwnerKind { Unspecified, RuntimeRun, FlowRun, ArtifactService, Console, Mcp }
 
 public sealed record ToolExecutionScope
 {
+    public ResourceScopeRef? ScopeRef { get; init; }
     public ToolExecutionOwnerKind OwnerKind { get; init; }
     public Guid? TenantId { get; init; }
     public WorkspaceId? WorkspaceId { get; init; }
@@ -289,26 +337,44 @@ public sealed record ToolExecutionScope
 
 public sealed record ToolExecutionContext
 {
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public bool UsesAuthorityAttemptBudget { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
+    public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
+    public bool TransientPayloads { get; init; }
+    public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
+    public bool HasSensitiveArguments { get; init; }
+    public bool RedactFailureDetails { get; init; }
     public ToolExecutionOwnerKind OwnerKind { get; init; }
     public required string ToolCallId { get; init; }
     public required string InvocationId { get; init; }
     public required string ToolId { get; init; }
     public ResourceNamespace? ToolNamespace { get; init; }
+    public ResourceScopeRef? ToolScopeRef { get; init; }
+    public Guid? ToolUid { get; init; }
+    public long? ToolGeneration { get; init; }
     public required string ToolName { get; init; }
     public string? ToolProviderId { get; init; }
     public ResourceNamespace? ToolProviderNamespace { get; init; }
+    public ResourceScopeRef? ToolProviderScopeRef { get; init; }
+    public Guid? ToolProviderUid { get; init; }
+    public long? ToolProviderGeneration { get; init; }
     public string? ExternalToolId { get; init; }
     public Guid? TenantId { get; init; }
     public WorkspaceId? WorkspaceId { get; init; }
     public Guid? PrincipalId { get; init; }
     public string? RunId { get; init; }
     public string? FlowStepId { get; init; }
+    public string? FlowStepName { get; init; }
     public string? AgentId { get; init; }
+    public string? AgentName { get; init; }
     public long? AgentVersion { get; init; }
     public long? AgentGeneration { get; init; }
     public string? AgentRevisionId { get; init; }
     public string? CorrelationId { get; init; }
     public bool? PersistArguments { get; init; }
+    public bool? PersistResponse { get; init; }
     public JsonElement? Arguments { get; init; }
 }
 
@@ -318,6 +384,8 @@ public sealed record ToolExecutionCaptureOptions
 
     public bool PersistArguments { get; init; }
     public int MaximumArgumentsLength { get; init; } = DefaultMaximumArgumentsLength;
+    public bool PersistResponses { get; init; }
+    public int MaximumResponseLength { get; init; } = 65_536;
 
     public string? CaptureArguments(JsonElement? arguments, bool? persistArgumentsOverride = null)
     {
@@ -333,11 +401,28 @@ public sealed record ToolExecutionCaptureOptions
     {
         if (MaximumArgumentsLength is < 64 or > 1_048_576)
             throw new InvalidOperationException("ToolExecution MaximumArgumentsLength must be between 64 and 1048576 characters.");
+        if (MaximumResponseLength is < 64 or > 1_048_576)
+            throw new InvalidOperationException("ToolExecution MaximumResponseLength must be between 64 and 1048576 characters.");
+    }
+}
+
+public sealed record ToolResponseCapture(string Content, int OriginalLength)
+{
+    public bool IsTruncated => Content.Length < OriginalLength;
+
+    public static ToolResponseCapture Bounded(string content, int maximumLength)
+    {
+        var length = Math.Min(content.Length, maximumLength);
+        if (length > 0 && char.IsHighSurrogate(content[length - 1])) length--;
+        return new(content[..length], content.Length);
     }
 }
 
 public interface IToolExecutionPipeline
 {
+    ValueTask ValidateAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
+        ValueTask.FromException(new InvalidOperationException("Tool validation is unavailable."));
+
     ValueTask<JsonElement?> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken = default);
 
     async ValueTask<ToolInvocationResult> ExecuteDetailedAsync(
@@ -375,7 +460,11 @@ public sealed record ToolExecutionGovernanceEvaluated(
 public sealed record ToolExecutionCompleted(
     ToolExecutionContext Context,
     DateTimeOffset Timestamp,
-    TimeSpan Duration) : ToolExecutionLifecycleEvent(Context, Timestamp);
+    TimeSpan Duration) : ToolExecutionLifecycleEvent(Context, Timestamp)
+{
+    public int? EstimatedResultTokens { get; init; }
+    public ToolResponseCapture? Response { get; init; }
+}
 
 public sealed record ToolExecutionFailed(
     ToolExecutionContext Context,
@@ -480,6 +569,14 @@ public sealed class EmptyToolExecutionHookResolver : IToolExecutionHookResolver
         ToolExecutionContext context,
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult<IReadOnlyList<IToolExecutionHook>>([]);
+}
+
+/// <summary>Marks bounded invocation failures that a caller can use to correct a Tool request.</summary>
+public interface IPublicToolDiagnostic
+{
+    string Code { get; }
+    string Message { get; }
+    bool IsPublicDiagnostic { get; }
 }
 
 public sealed class ToolExecutionDeniedException(string hookId, string code, string message) : Exception(message)

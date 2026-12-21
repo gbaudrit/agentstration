@@ -1,42 +1,37 @@
 @page "/flow-runs/{RunId}"
 @implements IDisposable
 @inject IFlowApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Inspection
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject NavigationManager Navigation
 @inject IConsoleRealtimeConnectionConfigurator RealtimeSession
 @inject ILogger<FlowRunDetails> Logger
 @inject Microsoft.Extensions.Localization.IStringLocalizer<FlowRunDetailsStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Knowledge
 @inject TimeProvider TimeProvider
 
+<UnsavedNavigationGuard IsDirty="@HasPendingResponse" HasUnsavedChanges="@(() => HasPendingResponse)" />
 <PageTitle>@(run is null ? T("FlowRun") : run.Id) · Agentstration</PageTitle>
 <div data-testid="flow-observability-run-details">
-@if (notFound)
-{
-    <ErrorState Title="@T("NotFoundTitle")" Message="@T("NotFoundMessage")">
-        <a class="button-secondary" href="/flow-runs">@T("BackToRuns")</a>
-    </ErrorState>
-}
-else if (loadError is not null)
-{
-    <ErrorState Title="@T("UnableToLoad")" Message="@loadError.Message" ErrorId="@loadError.ErrorId" />
-}
-else if (run is null)
-{
-    <LoadingState Message="@T("Loading")" />
-}
-else
-{
-    <PageHeader Title="@T("FlowRun")" Description="@run.Id">
-        <Actions>@if (!run.Status.IsTerminal()) { <button class="button-danger" @onclick="CancelAsync">@T("Cancel")</button> }<a class="button-secondary" href="/tool-governance/flow/@Uri.EscapeDataString(run.Id)">@T("ToolGovernance")</a><a class="button-secondary" href="@ConsoleResourceUrls.Flow(run.FlowId)">@T("FlowDefinition")</a></Actions>
-    </PageHeader>
-    <nav class="section-tabs flow-run-page-tabs" role="tablist" aria-label="@T("RunViewsAriaLabel")">
-        @foreach (var tab in AvailableTabs)
-        {
-            <button id="@TabId(tab)" data-testid="@(tab == RunTab.Worker ? "flow-run-worker-tab" : null)" type="button" role="tab" aria-selected="@(activeTab == tab ? "true" : "false")" aria-controls="flow-run-tab-panel" class="@(activeTab == tab ? "active" : null)" @onclick="() => SelectTabAsync(tab)">@TabLabel(tab)</button>
-        }
-    </nav>
-    @if (run.Error is not null)
+    <ResourceDetailsTemplate Name="@(run?.ProcessOrigin is { } processTitle ? ProcessLabel(processTitle) : T("FlowRun"))" ResourceType="@T("FlowRun")" Domain="flow" IconName="flow-run" CollectionHref="@RunCollectionUrl" CollectionLabel="@T("BackToRuns")" Description="@(run?.Id ?? RunId)"
+                             StatusText="@(run is null ? null : RunStatusLabel(run))" Status="@(run is null ? UiStatus.Neutral : RunStatusTone(run))"
+                             Sections="Sections" DefaultSection="overview" ResourceIdentity="@loadedKey" SelectionChanged="SelectSectionAsync" SectionState="sectionState" LoadState="loadState" OnRefresh="RefreshAsync" OnRetry="RetryAsync" Busy="IsLoading" NavigationLabel="@T("RunViewsAriaLabel")">
+        <Actions>@if (run is not null) { @if (!run.Status.IsTerminal() && !run.AuthorityCoordinated) { <button class="button-danger" @onclick="CancelAsync">@T("Cancel")</button> }<a class="button-secondary" href="/tool-governance/flow/@Uri.EscapeDataString(run.Id)?scopeRef=@Uri.EscapeDataString(run.ExecutionScopeRef.Value)">@T("ToolGovernance")</a><a class="button-secondary" href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@T("FlowDefinition")</a> }</Actions>
+        <Feedback>
+    @if (run is not null) {
+    @if (activeTab == RunTab.Summary
+        && FlowRunInspection.PublicationWarning(run) is { ProcessedItems: { } kept, TotalItems: { } limit, OmittedItems: { } omitted })
     {
-        <article class="panel run-error"><strong>@run.Error.Code</strong><p>@run.Error.Message</p><code>@run.Error.Details</code></article>
+        <p class="inline-warning" role="status">@Knowledge["PublicationDocumentLimit", kept, kept + omitted, omitted, limit]</p>
+    }
+    @if (run.Error is not null && activeTab == RunTab.Summary)
+    {
+        <article class="panel run-error" data-testid="flow-run-error">
+            @if (run.Error.Origin is { } failureOrigin && failureOrigin.RunId != run.Id)
+            { <p><span class="muted">@T("FailurePropagated")</span> · <a data-testid="flow-failure-origin" href="@CausalRunUrl(failureOrigin.RunId, failureOrigin.StepName)">@T("FailureOrigin"): @failureOrigin.StepName</a></p> }
+            <ContractFailurePanel Title="@AuthorityFailureTitle(run, run.Steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Failed)?.StepName)" Details="@(IsContractFailure(run.Error) ? run.Error.Details : RunErrorDetail(run.Error))" ErrorCode="@run.Error.Code" Message="@RunErrorMessage(run.Error)" Run="run" RelatedRuns="contractOrigins" Collapsible="true" />
+        </article>
     }
     @if (pendingInput is not null)
     {
@@ -45,15 +40,15 @@ else
             <p>@pendingInput.Prompt</p>
             @if (pendingInput.Type == InputRequestType.Text)
             {
-                <input @bind="responseText" placeholder="@T("ResponsePlaceholder")" disabled="@submittingInput" />
+                <FormField Label="@T("ResponsePlaceholder")"><ClearableText @bind-Value="responseText" placeholder="@T("ResponsePlaceholder")" Disabled="@submittingInput" /></FormField>
                 <button class="button-primary" @onclick="SubmitTextAsync" disabled="@(submittingInput || string.IsNullOrWhiteSpace(responseText))">@T("SendResponse")</button>
             }
             else if (pendingInput.Type == InputRequestType.Choice)
             {
-                <select @bind="selectedChoice" disabled="@submittingInput">
+                <FormField Label="@T("SelectOption")"><ClearableSelect @bind-Value="selectedChoice" disabled="@submittingInput">
                     <option value="">@T("SelectOption")</option>
                     @foreach (var option in pendingInput.Options) { <option value="@option">@option</option> }
-                </select>
+                </ClearableSelect></FormField>
                 <button class="button-primary" @onclick="SubmitChoiceAsync" disabled="@(submittingInput || string.IsNullOrWhiteSpace(selectedChoice))">@T("Continue")</button>
             }
             else
@@ -70,19 +65,30 @@ else
     {
         <div class="panel realtime-warning" role="status"><span>@realtimeError</span><button class="button-secondary" @onclick="ConnectAsync">@T("RetryLiveUpdates")</button></div>
     }
-    <main id="flow-run-tab-panel" role="tabpanel" aria-labelledby="@TabId(activeTab)" tabindex="0">
-        @if (activeTab == RunTab.Summary)
-        {
+        @if (inputError is not null && pendingInput is null) { <p class="error-panel" role="alert">@inputError</p> }
+        }
+        </Feedback>
+        <Content>@if (run is not null) {
+        var showTools = sectionState.HasVisited("tools");
+        var showTokens = sectionState.HasVisited("tokens");
+        var inspectionEvents = showTools || showTokens ? eventBuffer.Snapshot() : [];
+        var toolCalls = inspectionEvents.Count == 0 ? [] : ExecutionInspectionProjection.FlowTools(inspectionEvents);
+
+        <div hidden="@(activeTab != RunTab.Summary)">
+            <section class="metric-grid"><MetricCard Label="@T("Status")" Value="@RunStatusLabel(run)" Status="@RunStatusTone(run)" /><MetricCard Label="@T("Duration")" Value="@Duration(run.StartedAt, run.CompletedAt)" Status="UiStatus.Neutral" /></section>
+            <FormSection Title="@Shared["Identity"]"><dl class="resource-details"><dt>@T("RunIdentifier")</dt><dd><CopyableValue Value="@run.Id" /></dd><dt>@T("FlowAndVersion")</dt><dd><a href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@run.FlowId.Namespace/@run.FlowId.Value · @run.FlowVersion</a></dd><dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@run.CorrelationId" /></dd></dl></FormSection>
+            <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary"><CollectionView TItem="SavedSetting" Items="SavedConfiguration" ItemAttributes="SettingAttributes" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })"><Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity><Information Context="setting"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@setting.Value</span></CollectionValue></Information></CollectionView></FormSection>
+    @if (run.ProcessOrigin is { } process)
+    {
+        <div class="panel process-origin" data-testid="flow-process-origin">
+            <span class="eyebrow">@T("ProcessDefinition")</span>
+            <p><a href="@CausalRunUrl(process.OwnerRunId, process.OwnerStepName)">@T("ProcessOwner"): @(process.Definition.OwnerStepDisplayName ?? process.OwnerStepName)</a> · @T("ProcessAttempt", process.OwnerAttempt)</p>
+            <p class="muted">@T("SourceFlow"): @process.Definition.SourceFlowId.Value · @process.Definition.SourceVersion · @T("ProcessRegion"): <code>@process.Definition.Region</code></p>
+        </div>
+    }
+
+
             <article class="panel flow-run-overview">
-                <section class="run-summary flow-run-overview-identity">
-                    <div><span class="field-label">@T("Status")</span><StatusBadge Text="@StatusLabel(run.Status)" Status="@PlatformDashboardService.ToStatus(run.Status.ToString())" /></div>
-                    <div><span class="field-label">@T("FlowAndVersion")</span><strong><a class="text-button" href="@ConsoleResourceUrls.Flow(run.FlowId)">@run.FlowId.Value · @run.FlowVersion</a></strong></div>
-                    <div><span class="field-label">@T("Deployment")</span><strong>@(run.DeploymentResourceId ?? "—")</strong></div>
-                    <div><span class="field-label">@T("TriggerAndStartedBy")</span><strong>@TriggerLabel(run.Trigger) · @(run.StartedBy ?? "—")</strong></div>
-                    @if (run.InvocationOrigin is { } origin) { <div><span class="field-label">@T("OriginAndCaller")</span><strong>@OriginLabel(origin) · @(run.CallerId ?? "—")</strong></div> }
-                    <div><span class="field-label">@T("CorrelationId")</span><code>@run.CorrelationId</code></div>
-                    @if (!string.IsNullOrWhiteSpace(run.CausationId)) { <div><span class="field-label">@T("CausationId")</span><code>@run.CausationId</code></div> }
-                </section>
                 <section class="token-usage-summary" data-testid="flow-run-token-usage" aria-label="@T("TokenUsageSummary")">
                     <div class="panel-header"><h2>@T("TokenUsageSummary")</h2><span>@T("TokenUsageHelp")</span></div>
                     @if (run.TokenUsage.State == FlowRunTokenUsageState.Collecting)
@@ -119,7 +125,7 @@ else
                 <FlowRunTimeline Events="eventBuffer.Snapshot()" IsLive="@(!run.Status.IsTerminal())" InferParticipantHandoffs="IsHandoffRun"
                                  View="@FlowRunTimeline.TimelineView.Summary" ShowHeader="false" ShowNavigation="false" Embedded="true" ParticipantUrls="@ParticipantUrls" />
                 <section class="designer-layout run-layout flow-run-overview-topology @(inspectorVisible ? null : "inspector-collapsed")">
-                    <FlowTopologyViewer Graph="Topology" SelectedKey="selected?.StepName" SelectedKeyChanged="SelectStep"
+                    <FlowTopologyViewer ContractDescription="StepContractDescription" Graph="Topology" SelectedKey="selected?.StepName" SelectedKeyChanged="SelectStep"
                                         ShowInspectorControl="true" InspectorVisible="inspectorVisible" InspectorVisibleChanged="SetInspectorVisible"
                                         ReplayInProgress="replayInProgress" ReplayElapsed="replayElapsed" ReplayRequested="ReplaySequenceAsync"
                                         InitiallyFit="true" />
@@ -133,17 +139,33 @@ else
                         }
                         else
                         {
-                            <dl class="details-list"><dt>@T("Status")</dt><dd>@StepStatusLabel(selected.Status)</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("ChildFlowRun")</dt><dd>@if (selected.ChildFlowRunId is { } childRunId) { <a href="@($"/flow-runs/{Uri.EscapeDataString(childRunId)}")"><code>@childRunId</code></a> } else { <span>—</span> }</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("AgentVersion")</dt><dd>@(selected.AgentVersion?.ToString() ?? "—")</dd><dt>@T("ModelProfile")</dt><dd>@(selected.ModelProfileResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@TokenUsage(selected.Usage)</dd><dt>@T("Tools")</dt><dd>@(selected.Tools.Count == 0 ? "—" : string.Join(", ", selected.Tools))</dd></dl>
-                            <span class="field-label">@T("DeclaredInput")</span><pre>@Pretty(selected.DeclaredInput)</pre><span class="field-label">@T("ResolvedInput")</span><pre>@Pretty(selected.ResolvedInput)</pre><span class="field-label">@T("Output")</span><pre>@Pretty(selected.Output)</pre><span class="field-label">@T("Logs")</span><pre>@string.Join(Environment.NewLine, selected.Logs)</pre>
-                            @if (selected.Error is not null) { <div class="error-panel"><strong>@selected.Error.Code</strong><p>@selected.Error.Message</p></div> }
+                            @if (selected.OperationProgress is { } operationProgress)
+                            { <FlowOperationProgressSummary StepName="@selected.StepName" State="@(selected.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled ? selected.Status.ToString() : operationProgress.State)" Attempt="operationProgress.Attempt" ProcessedItems="operationProgress.ProcessedItems" TotalItems="operationProgress.TotalItems" OmittedItems="operationProgress.OmittedItems" StartedAt="selected.StartedAt" UpdatedAt="operationProgress.UpdatedAt" CompletedAt="selected.CompletedAt" ErrorCode="@(selected.Error?.Code ?? operationProgress.ErrorCode)" ErrorMessage="@(selected.Error?.Message ?? operationProgress.ErrorMessage)" /> }
+                            <dl class="details-list"><dt>@T("Status")</dt><dd>@(selected.Status == FlowStepRunStatus.Succeeded && selected.OperationProgress?.OmittedItems > 0
+                                ? Knowledge["PublicationWithWarning"].Value : StepStatusLabel(selected.Status))</dd><dt>@T("Type")</dt><dd>@selected.StepType</dd><dt>@T("Duration")</dt><dd>@Duration(selected.StartedAt, selected.CompletedAt)</dd><dt>@T("Attempt")</dt><dd>@selected.Attempt</dd><dt>@T("Transition")</dt><dd>@(selected.SelectedTransition ?? "—")</dd><dt>@T("ChildFlowRun")</dt><dd>@{ var childIds = selected.ChildFlowRunIds.Concat(selected.ChildFlowRunId is { } primaryChild ? [primaryChild] : []).Distinct(StringComparer.Ordinal).ToArray(); } @if (childIds.Length > 0) { @foreach (var childId in childIds) { <div><a href="@CausalRunUrl(childId)"><code>@childId</code></a></div> } } else { <span>—</span> }</dd><dt>@T("Agent")</dt><dd>@(selected.AgentResourceId ?? "—")</dd><dt>@T("AgentVersion")</dt><dd>@(selected.AgentVersion?.ToString() ?? "—")</dd><dt>@T("ModelProfile")</dt><dd>@(selected.ModelProfileResourceId ?? "—")</dd><dt>@T("Provider")</dt><dd>@(selected.Provider ?? "—")</dd><dt>@T("Tokens")</dt><dd>@TokenUsage(selected.Usage)</dd><dt>@T("Tools")</dt><dd>@(selected.Tools.Count == 0 ? "—" : string.Join(", ", selected.Tools))</dd></dl>
+                            @if (IsContractFailure(selected.Error))
+                            { <ContractFailurePanel Details="@selected.Error!.Details" ErrorCode="@selected.Error.Code" Run="run" RelatedRuns="contractOrigins" /> }
+                            <details><summary>@T("EffectiveContracts")</summary><p>@T("EffectiveContractsHelp")</p><pre>@Pretty(selected.Contracts is null ? null : JsonSerializer.SerializeToElement(selected.Contracts))</pre>
+                                @foreach (var contracts in selected.ArtifactContracts) { <pre>@Pretty(JsonSerializer.SerializeToElement(contracts))</pre> }
+                                @if (selected.MoreArtifactContracts) { <p>@T("AdditionalArtifactContracts")</p> }
+                            </details>
+                            @if (selected.Process is { } admission)
+                            { <FlowProcessSummary Admission="admission" OwnerRunId="@run.Id" StepName="@selected.StepName" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Nodes="@(causality?.Value ?? [])" /> }
+                            @if (IsContractFailure(selected.Error))
+                            { <details><summary>@T("ContractPayloadDetails")</summary>                            <span class="field-label">@T("DeclaredInput")</span><pre>@Pretty(selected.DeclaredInput)</pre><span class="field-label">@T("ResolvedInput")</span><pre>@Pretty(selected.ResolvedInput)</pre><span class="field-label">@T("Output")</span><pre>@Pretty(selected.Output)</pre><span class="field-label">@T("Logs")</span><pre>@string.Join(Environment.NewLine, selected.Logs)</pre></details> }
+                            else
+                            {                            <span class="field-label">@T("DeclaredInput")</span><pre>@Pretty(selected.DeclaredInput)</pre><span class="field-label">@T("ResolvedInput")</span><pre>@Pretty(selected.ResolvedInput)</pre><span class="field-label">@T("Output")</span><pre>@Pretty(selected.Output)</pre><span class="field-label">@T("Logs")</span><pre>@string.Join(Environment.NewLine, selected.Logs)</pre>
+                                @if (selected.Error is not null) { <ContractFailurePanel Title="@AuthorityFailureTitle(run, selected.StepName)" ErrorCode="@selected.Error.Code" Message="@RunErrorMessage(selected.Error)" Details="@RunErrorDetail(selected.Error)" Collapsible="true" /> }
+                            }
                         }
                     </article>
                     }
                 </section>
             </article>
-        }
-        else if (activeTab == RunTab.Causality)
+        </div>
+        @if (sectionState.HasVisited("causality"))
         {
+        <div hidden="@(activeTab != RunTab.Causality)">
             @if (causality is null)
             {
                 <article class="panel"><p class="muted">@(causalityError ?? T("CausalityLoading"))</p></article>
@@ -152,32 +174,76 @@ else
             {
                 <section class="causality-view" aria-label="@T("CausalityAriaLabel")">
                     <article class="panel causality-origin">
-                        <div class="panel-header"><h2>@T("InvocationOrigin")</h2><span>@causality.TotalCount @T("FlowRuns")</span></div>
-                        <dl class="details-list"><dt>@T("Origin")</dt><dd>@(causality.Origin.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")</dd><dt>@T("Trigger")</dt><dd>@TriggerLabel(causality.Origin.Trigger)</dd><dt>@T("Caller")</dt><dd>@(causality.Origin.CallerId ?? "—")</dd><dt>@T("CausationId")</dt><dd><code>@(causality.Origin.CausationId ?? "—")</code></dd><dt>@T("CorrelationId")</dt><dd><code>@(causality.Origin.CorrelationId ?? "—")</code></dd></dl>
+                        <div class="panel-header">
+                            <h2><TablerIcon Name="git-branch" />@T("InvocationOrigin")</h2>
+                            <span class="causality-run-count">@T(causality.TotalCount == 1 ? "CausalRunCount.One" : "CausalRunCount.Many", causality.TotalCount)</span>
+                        </div>
+                        <dl class="causality-origin-details">
+                            <div><dt>@T("Origin")</dt><dd>@(causality.Origin.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")</dd></div>
+                            <div><dt>@T("Trigger")</dt><dd>@TriggerLabel(causality.Origin.Trigger)</dd></div>
+                            @if (causality.Origin.CallerId is { } caller) { <div><dt>@T("Caller")</dt><dd>@caller</dd></div> }
+                            @if (causality.Origin.CausationId is { } cause) { <div><dt>@T("CausationId")</dt><dd><CopyableValue Value="@cause" /></dd></div> }
+                            @if (causality.Origin.CorrelationId is { } correlation) { <div><dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@correlation" /></dd></div> }
+                        </dl>
                     </article>
                     <ol class="causality-tree">
                         @foreach (var node in causality.Value)
                         {
-                            <li style="--causality-depth:@node.NestingDepth">
+                            <li @key="node.FlowRunId" class="@(node.NestingDepth > 0 ? "causality-child" : null)" style="--causality-depth:@node.NestingDepth">
                                 <article class="panel causality-node">
-                                    <div class="panel-header"><h2><a href="@ConsoleResourceUrls.Flow(node.FlowId)">@node.FlowId.Value · @node.FlowVersion</a></h2><StatusBadge Text="@StatusLabel(node.Status)" Status="@PlatformDashboardService.ToStatus(node.Status.ToString())" /></div>
-                                    <div class="causality-meta"><code>@node.FlowRunId</code><span>@(node.ResolvedFromActiveReference ? T("ResolvedFromActive") : T("ExactReference"))</span>@if (node.ParentStepName is { } parentStep) { <span>@T("CalledByStep", parentStep)</span> }</div>
+                                    <div class="panel-header">
+                                        <CollectionIdentity DisplayName="@(node.ProcessOrigin is { } processNode ? ProcessLabel(processNode) : $"{node.FlowId.Value} · {node.FlowVersion}")"
+                                            Name="@node.FlowRunId" HeadingLevel="2" IconName="workflow" />
+                                        <StatusBadge Text="@StatusLabel(node.Status)" Status="@PlatformDashboardService.ToStatus(node.Status.ToString())" />
+                                    </div>
+                                    <div class="causality-meta">
+                                        <a class="button-secondary" href="@CausalRunUrl(node.FlowRunId)"><TablerIcon Name="arrow-up-right" />@T("OpenExecution")</a>
+                                        @if (node.ParentStepName is { } parentStep)
+                                        {
+                                            <a class="resource-name-link" href="@CausalRunUrl(node.ParentFlowRunId ?? run.Id, parentStep)"><TablerIcon Name="git-branch" />@T("CalledByStep", parentStep)</a>
+                                        }
+                                        <span>@(node.ResolvedFromActiveReference ? T("ResolvedFromActive") : T("ExactReference"))</span>
+                                    </div>
+                                    @if (node.ProcessOrigin is { } processOrigin)
+                                    { <p class="muted">@T("SourceFlow"): @processOrigin.Definition.SourceFlowId.Value · @processOrigin.Definition.SourceVersion · @T("ProcessAttempt", processOrigin.OwnerAttempt)</p> }
+                                    @if (node.ErrorOrigin is { } originFailure && originFailure.RunId != node.FlowRunId)
+                                    {
+                                        <div class="causality-failure">
+                                            <TablerIcon Name="alert-circle" />
+                                            <a class="resource-name-link" href="@CausalRunUrl(originFailure.RunId, originFailure.StepName)">@T("FailureOrigin") · @originFailure.StepName</a>
+                                        </div>
+                                    }
+                                    @foreach (var owned in node.Processes)
+                                    { <FlowProcessSummary Admission="owned.Value" OwnerRunId="@node.FlowRunId" StepName="@owned.Key" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Nodes="causality.Value" /> }
+                                    <FlowRunCausalityOutput RunId="@node.FlowRunId" Scope="run.ExecutionScopeRef" LogicalScope="run.Scope.LogicalScopeRef" Status="node.Status" Root="run" />
                                     @if (node.AgentExecutions.Count > 0)
                                     {
-                                        <h3>@T("AgentExecutions")</h3>
-                                        <ul class="causality-details">@foreach (var agent in node.AgentExecutions) { <li><strong>@agent.StepName</strong><span>@agent.AgentResourceId @if (agent.AgentVersion is { } version) { <text>· v@version</text> }</span><span>@StepStatusLabel(agent.Status) · @(agent.Provider ?? "—")</span></li> }</ul>
+                                        <section class="causality-agents" aria-label="@T("AgentExecutions")">
+                                            <h3><UiIcon Name="agent" />@T("AgentExecutions")</h3>
+                                            <ul class="causality-details">
+                                                @foreach (var agent in node.AgentExecutions)
+                                                {
+                                                    <li>
+                                                        <div class="causality-agent-heading">
+                                                            <CollectionIdentity DisplayName="@(agent.AgentResourceId ?? agent.StepName)" Name="@agent.StepName" IconName="robot" />
+                                                            <StatusBadge Text="@StepStatusLabel(agent.Status)" Status="@PlatformDashboardService.ToStatus(agent.Status.ToString())" />
+                                                        </div>
+                                                        @if (agent.AgentVersion is not null || agent.Provider is not null)
+                                                        {
+                                                            <dl class="causality-agent-meta">
+                                                                @if (agent.AgentVersion is { } version) { <div><dt>@T("AgentVersion")</dt><dd>@version</dd></div> }
+                                                                @if (agent.Provider is { } provider) { <div><dt>@T("Provider")</dt><dd>@provider</dd></div> }
+                                                            </dl>
+                                                        }
+                                                    </li>
+                                                }
+                                            </ul>
+                                        </section>
                                     }
                                     @if (node.ToolCalls.Count > 0)
                                     {
-                                        <h3>@T("ToolCalls")</h3>
-                                        <ul class="causality-details">
-                                            @foreach (var tool in node.ToolCalls)
-                                            {
-                                                <li><strong>@if (tool.ToolId is { } toolId) { <a href="@($"/tools/{Uri.EscapeDataString(toolId)}")">@(tool.ToolName ?? toolId)</a> } else { <text>@(tool.ToolName ?? tool.LogicalCallId)</text> }</strong><span>@T("LogicalCall") <a href="@GovernanceUrl(node.FlowRunId, tool.LogicalCallId)"><code>@tool.LogicalCallId</code></a></span><span>@T("Provider"): @if (tool.ProviderId is { } providerId) { <a href="@($"/tools/providers/{Uri.EscapeDataString(providerId)}")">@providerId</a> } else { <text>—</text> } · @tool.Status</span>
-                                                    <ul class="tool-attempts">@foreach (var attempt in tool.Attempts) { <li><span>@T("Attempt") @attempt.Attempt · @attempt.Status</span><a href="@GovernanceUrl(node.FlowRunId, tool.LogicalCallId, attempt.InvocationId)">@T("GovernanceEvaluations", attempt.GovernanceEvaluationCount)</a></li> }</ul>
-                                                </li>
-                                            }
-                                        </ul>
+                                        <ExecutionToolCalls @key="node.FlowRunId" Calls="@ExecutionInspectionProjection.CausalTools(node)"
+                                            Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@node.FlowRunId" Embedded="true" />
                                     }
                                 </article>
                             </li>
@@ -185,34 +251,84 @@ else
                     </ol>
                 </section>
             }
+        </div>
         }
-        else if (activeTab == RunTab.InputOutput)
+        @if (showTools)
         {
+            <div hidden="@(activeTab != RunTab.Tools)">
+                <ExecutionToolCalls @key="run.Id" Calls="toolCalls" Owner="ToolExecutionOwnerKind.FlowRun" Scope="run.ExecutionScopeRef" RunId="@run.Id" />
+            </div>
+        }
+        @if (showTokens)
+        {
+            var children = withChildTokens ? causality?.Value ?? [] : [];
+            var rows = ExecutionInspectionProjection.FlowRows(run, inspectionEvents, toolCalls, children,
+                step => CausalRunUrl(run.Id, step) + "#overview", child => CausalRunUrl(child) + "#tokens");
+            var total = withChildTokens ? run.TokenUsage.Inclusive : run.TokenUsage.Direct;
+            var collecting = run.TokenUsage.State == FlowRunTokenUsageState.Collecting;
+            var counts = collecting ? InspectionTokens.Sum(rows.Select(row => row.Tokens))
+                : new InspectionTokens(total.InputTokens, total.OutputTokens, total.TotalTokens);
+            <div hidden="@(activeTab != RunTab.Tokens)">
+            <ExecutionTokenDetails @key="run.Id" Rows="rows" Totals="counts" Scope="run.ExecutionScopeRef" RunId="@run.Id"
+                Owner="ToolExecutionOwnerKind.FlowRun" Collecting="collecting"
+                Partial="@(total.Coverage == FlowRunTokenUsageCoverage.Partial)"
+                Coverage="@(collecting ? null : T("ReportedInvocations", total.ReportedInvocationCount, total.InvocationCount))"
+                WithChildren="withChildTokens" WithChildrenChanged="SetTokenScopeAsync"
+                ChildDetailsUnavailable="@(withChildTokens && causality is null)" />
+            </div>
+        }
+        @if (sectionState.HasVisited("input-output"))
+        {
+        <div hidden="@(activeTab != RunTab.InputOutput)">
             <section class="flow-run-io-panels" aria-label="@T("RunInputAndOutput")">
                 <article class="panel io-panel flow-run-tab-card"><div class="panel-header"><h2>@T("Input")</h2></div><pre>@Pretty(run.Input)</pre></article>
-                <article class="panel io-panel flow-run-tab-card"><div class="panel-header"><h2>@T("Output")</h2></div><pre>@Pretty(run.Output)</pre></article>
+                <FlowRunOutput Run="run" PreviewRequested="OpenArtifactPreview" />
             </section>
+        </div>
         }
-        else if (activeTab == RunTab.Worker)
+        @if (sectionState.HasVisited("worker"))
         {
-            <RuntimePlacementSummary TargetKind="RuntimeAssignmentTargetKind.FlowRun" RunId="@run.Id" />
+        <div hidden="@(activeTab != RunTab.Worker)">
+            <RuntimePlacementSummary Active="@(activeTab == RunTab.Worker)" TargetKind="RuntimeAssignmentTargetKind.FlowRun" RunId="@(run.RootFlowRunId ?? run.Id)" ScopeRef="@run.ExecutionScopeRef" />
+                </div>
         }
-        else
+        @foreach (var timelineTab in AvailableTabs.Where(value => (value is RunTab.Activity or RunTab.Handoffs or RunTab.RawEvents) && sectionState.HasVisited(SectionPath(value))))
         {
-            <FlowRunTimeline Events="eventBuffer.Snapshot()" IsLive="@(!run.Status.IsTerminal())" InferParticipantHandoffs="IsHandoffRun"
-                             View="@SelectedTimelineView" ShowHeader="false" ShowNavigation="false" />
+            <div @key="timelineTab" hidden="@(activeTab != timelineTab)">
+                <FlowRunTimeline Events="eventBuffer.Snapshot()" IsLive="@(!run.Status.IsTerminal())" InferParticipantHandoffs="IsHandoffRun"
+                                 View="@TimelineView(timelineTab)" ShowHeader="false" ShowNavigation="false" />
+            </div>
         }
-    </main>
-}
+        }
+        </Content>
+    </ResourceDetailsTemplate>
 
 </div>
+<ResourceCollectionPreview @ref="artifactPreview" ResourceKind="@ArtifactResourceKinds.FlowRunArtifact" ContextKey="@loadedKey" Enabled="@(run is not null)">
+    <ChildContent Context="address"><DurableArtifactResourcePreview Address="address" OverviewHref="@ArtifactOverviewUrl(address)" /></ChildContent>
+</ResourceCollectionPreview>
+
 @code {
+    private ResourceCollectionPreview? artifactPreview;
+    private void OpenArtifactPreview(ScopedResourceAddress address) => artifactPreview?.Open(address);
+    private string ArtifactOverviewUrl(ScopedResourceAddress address) => ConsoleResourceUrls.WithOwnerScope(ResourceOwnershipContext.PreserveNavigation($"/artifacts/durable/{Uri.EscapeDataString(address.Name)}", Services), address.ScopeRef) + "#overview";
+
+    private string? RunCollectionUrl => run is null ? null : $"/flow-runs?scopeRef={Uri.EscapeDataString(run.ExecutionScopeRef.Value)}{(run.Scope.LogicalScopeRef is { } logical ? "&context=" + Uri.EscapeDataString(logical.Value) : string.Empty)}";
     [Parameter] public string RunId { get; set; } = string.Empty;
+    [SupplyParameterFromQuery(Name = "step")] public string? FocusStep { get; set; }
+    [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRef { get; set; }
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
+    private string RunStatusLabel(FlowRun execution) => FlowRunInspection.PublicationWarning(execution) is not null
+        ? Knowledge["PublicationWithWarning"].Value : StatusLabel(execution.Status);
+    private static UiStatus RunStatusTone(FlowRun execution) => FlowRunInspection.PublicationWarning(execution) is not null
+        ? UiStatus.Warning : PlatformDashboardService.ToStatus(execution.Status.ToString());
     private string StatusLabel(FlowRunStatus value) => Localizer[$"Status.{value}"];
     private string TriggerLabel(FlowRunTrigger value) => Localizer[$"Trigger.{value}"];
     private string OriginLabel(FlowInvocationOrigin value) => Localizer[$"Origin.{value}"];
     private string StepStatusLabel(FlowStepRunStatus value) => Localizer[$"StepStatus.{value}"];
+    private string ToolStatusLabel(string value) => Enum.TryParse<FlowRunStatus>(value, true, out var status) ? StatusLabel(status)
+        : value.Equals("governed", StringComparison.OrdinalIgnoreCase) ? T("ToolStatus.Governed")
+        : value.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? T("ToolStatus.Unknown") : value;
     private string TokenUsage(FlowStepRunUsage? usage) => usage is null
         ? T("UnavailableValue")
         : T("TokenUsage", TokenCount(usage.InputTokens), TokenCount(usage.OutputTokens));
@@ -222,12 +338,16 @@ else
     private readonly FlowRunEventBuffer eventBuffer = new();
     private FlowRun? run;
     private FlowRunCausalityPageResponse? causality;
+    private bool withChildTokens;
+    private string ProcessLabel(FlowProcessRunOrigin process) => T("ProcessRun", process.Definition.OwnerStepDisplayName ?? process.OwnerStepName, process.Ordinal + 1);
+    private string CausalRunUrl(string id, string? step = null) => FlowRunInspection.RunUrl(id, run!.ExecutionScopeRef, run.Scope.LogicalScopeRef, step);
     private string? causalityError;
     private InputRequest? pendingInput;
     private FlowStepRun? selected;
     private Microsoft.AspNetCore.SignalR.Client.HubConnection? hub;
-    private AgentstrationApiException? loadError;
-    private bool notFound;
+    private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
+    private bool loading, initializing;
+    private bool IsLoading => loading || initializing;
     private string? realtimeError;
     private bool IsHandoffRun => run?.DefinitionSnapshot.Definition is OrchestrationFlowDefinition { Pattern: HandoffOrchestrationPattern };
     private int streamingRenderScheduled;
@@ -235,18 +355,20 @@ else
     private string selectedChoice = string.Empty;
     private string? inputError;
     private bool submittingInput;
+    private bool HasPendingResponse => pendingInput is not null && (!string.IsNullOrEmpty(responseText) || !string.IsNullOrEmpty(selectedChoice));
     private bool inspectorVisible;
     private bool replayInProgress;
     private long? replaySequence;
     private TimeSpan? replayElapsed;
     private IReadOnlyList<FlowRunEvent>? replayEvents;
     private CancellationTokenSource? replayCancellation;
-    private RunTab activeTab;
-    private static readonly RunTab[] StandardTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.InputOutput, RunTab.RawEvents];
-    private static readonly RunTab[] HandoffTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Handoffs, RunTab.InputOutput, RunTab.RawEvents];
+    private readonly ResourceSectionState sectionState = new();
+    private RunTab activeTab => AvailableTabs.FirstOrDefault(tab => SectionPath(tab) == sectionState.CurrentPath);
+    private static readonly RunTab[] StandardTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tools, RunTab.Tokens, RunTab.InputOutput, RunTab.RawEvents];
+    private static readonly RunTab[] HandoffTabs = [RunTab.Summary, RunTab.Worker, RunTab.Causality, RunTab.Activity, RunTab.Tools, RunTab.Tokens, RunTab.Handoffs, RunTab.InputOutput, RunTab.RawEvents];
     private IReadOnlyList<RunTab> AvailableTabs => IsHandoffRun ? HandoffTabs : StandardTabs;
     private IReadOnlyDictionary<string, string> ParticipantUrls => BuildParticipantUrls();
-    private FlowRunTimeline.TimelineView SelectedTimelineView => activeTab switch
+    private static FlowRunTimeline.TimelineView TimelineView(RunTab tab) => tab switch
     {
         RunTab.Activity => FlowRunTimeline.TimelineView.Activity,
         RunTab.Handoffs => FlowRunTimeline.TimelineView.Handoffs,
@@ -260,18 +382,46 @@ else
         ? new([], [], "horizontal", T("FlowTopology"))
         : FlowTopologyProjector.ProjectPreview(replayEvents is null ? run : ReplaySnapshot(run, TopologyEvents), TopologyEvents);
 
-    private string TabLabel(RunTab tab) => T(tab switch
+    private string TabLabel(RunTab tab) => tab == RunTab.Tokens ? Inspection["Tokens"] : T(tab switch
     {
         RunTab.Summary => "Summary",
         RunTab.Worker => "Worker",
         RunTab.Causality => "Causality",
         RunTab.Activity => "Activity",
+        RunTab.Tools => "Tools",
         RunTab.Handoffs => "Handoffs",
         RunTab.InputOutput => "InputOutputTab",
         RunTab.RawEvents => "RawEvents",
         _ => throw new ArgumentOutOfRangeException(nameof(tab))
     });
-    private static string TabId(RunTab tab) => $"flow-run-tab-{tab.ToString().ToLowerInvariant()}";
+    private string? loadedKey;
+    private long loadVersion;
+    private string? appliedFocusStep;
+    private static string SectionPath(RunTab tab) => tab == RunTab.Summary ? "overview" : tab == RunTab.InputOutput ? "input-output" : tab == RunTab.RawEvents ? "raw-events" : tab.ToString().ToLowerInvariant();
+    private IReadOnlyList<ResourceNavigationItem> Sections => AvailableTabs.Select(tab => new ResourceNavigationItem(SectionPath(tab), tab == RunTab.Summary ? Shared["Overview"] : TabLabel(tab), tab switch
+    {
+        RunTab.Summary => "home",
+        RunTab.Worker => "server",
+        RunTab.Causality => "git-branch",
+        RunTab.Activity => "activity",
+        RunTab.Tools => "tools",
+        RunTab.Tokens => "hash",
+        RunTab.Handoffs => "arrows-exchange",
+        RunTab.InputOutput => "switch-horizontal",
+        RunTab.RawEvents => "terminal-2",
+        _ => "list"
+    })).ToArray();
+    private sealed record SavedSetting(string Label, string Value, string? TestId = null);
+    private static IReadOnlyDictionary<string, object> SettingAttributes(SavedSetting value) => value.TestId is { } id ? new Dictionary<string, object> { ["data-testid"] = id } : new Dictionary<string, object>();
+    private IReadOnlyList<SavedSetting> SavedConfiguration => run is null ? [] : [
+        new(T("DefinitionScope"), run.DefinitionScopeRef?.Value ?? "—", "flow-run-definition-scope"),
+        new(T("ExecutionScope"), run.ExecutionScopeRef.Value, "flow-run-execution-scope"),
+        new(T("Deployment"), run.DeploymentResourceId ?? "—"),
+        new(T("TriggerAndStartedBy"), $"{TriggerLabel(run.Trigger)} · {run.StartedBy ?? "—"}"),
+        new(T("OriginAndCaller"), $"{(run.InvocationOrigin is { } origin ? OriginLabel(origin) : "—")} · {run.CallerId ?? "—"}"),
+        new(T("CausationId"), run.CausationId ?? "—")
+    ];
+    private Task SelectSectionAsync(string? path) => SelectTabAsync(AvailableTabs.FirstOrDefault(tab => SectionPath(tab) == path));
 
     private IReadOnlyDictionary<string, string> BuildParticipantUrls()
     {
@@ -291,76 +441,125 @@ else
             : $"/namespaces/{Uri.EscapeDataString(@namespace.Value)}/agents/{Uri.EscapeDataString(participant.Id)}";
     }
 
+    private IReadOnlyList<FlowRun> contractOrigins = [];
+    private static bool IsContractFailure(FlowRunError? error) => error is not null && (ContractFailurePanel.IsContractCode(error.Code) || Agentstration.Schemas.DataContracts.ParseFailure(error.Details) is not null);
     protected override async Task OnParametersSetAsync()
     {
-        replayCancellation?.Cancel();
-        notFound = false;
-        loadError = null;
-        realtimeError = null;
+        var key = $"{RunId}|{ScopeRef}|{ResourceOwnershipContext.TryGetCurrent(Services)}";
+        if (loadedKey == key) { ApplyFocusStep(); return; }
+        loadedKey = key; sectionState.Reset(key);
+        await LoadInitialAsync();
+    }
+
+    private Task RetryAsync() => IsLoading ? Task.CompletedTask : run is null ? LoadInitialAsync() : RefreshRunAsync();
+    private Task RefreshAsync() => IsLoading ? Task.CompletedTask : RefreshRunAsync();
+    private async Task LoadInitialAsync()
+    {
+        var revision = ++loadVersion;
+        ClearInspection();
+        initializing = true; loadState = new(ResourceLoadStatus.Loading);
         try
         {
-            run = await Client.GetFlowRunAsync(RunId, cancellation.Token);
+            if (hub is { } previous) { hub = null; await previous.DisposeAsync(); if (revision != loadVersion) return; }
+            var requestedId = RunId; var requestedScope = string.IsNullOrWhiteSpace(ScopeRef) ? (ResourceScopeRef?)null : ResourceScopeRef.Parse(ScopeRef);
+            var loaded = requestedScope is { } scope ? await Client.GetFlowRunAsync(requestedId, scope, cancellation.Token) : await Client.GetFlowRunAsync(requestedId, cancellation.Token);
+            if (revision != loadVersion) return;
+            if (loaded.Id != requestedId || requestedScope is { } owner && loaded.ExecutionScopeRef != owner) throw new AgentstrationApiException(T("IdentityMismatch"), Guid.NewGuid().ToString("N"), System.Net.HttpStatusCode.NotFound);
+            run = loaded;
+            loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+            await RefreshInputAsync(); if (revision != loadVersion) return;
+            await RefreshCausalityAsync(); if (revision != loadVersion) return;
+            var origins = await FlowRunInspection.ReadErrorOriginsAsync(Client, run!, cancellation.Token); if (revision != loadVersion) return;
+            contractOrigins = origins;
+            if (!IsHandoffRun && sectionState.Is("handoffs")) sectionState.Select("overview");
+            selected = run.Steps.FirstOrDefault(step => step.StepName == FocusStep) ?? run.Steps.FirstOrDefault();
+            appliedFocusStep = null; ApplyFocusStep();
+            eventBuffer.Clear();
+            await ReplayAsync();
+            if (revision != loadVersion || run is null) return;
+            if (!run.Status.IsTerminal()) await ConnectAsync();
         }
-        catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) { if (revision == loadVersion) SetLoadFailure(exception); }
+        finally { if (revision == loadVersion) initializing = false; }
+    }
+
+    private void ClearInspection()
+    {
+        replayCancellation?.Cancel();
+        run = null; causality = null; contractOrigins = []; selected = null; pendingInput = null;
+        responseText = selectedChoice = string.Empty; inputError = realtimeError = causalityError = null;
+        submittingInput = inspectorVisible = replayInProgress = loading = initializing = false;
+        replayEvents = null; replaySequence = null; replayElapsed = null; eventBuffer.Clear(); withChildTokens = false;
+    }
+    private void SetLoadFailure(Exception exception)
+    {
+        var status = exception is AgentstrationApiException api ? api.StatusCode switch
         {
-            run = null;
-            notFound = true;
-            return;
-        }
-        catch (AgentstrationApiException exception)
+            System.Net.HttpStatusCode.NotFound => ResourceLoadStatus.NotFound,
+            System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden => ResourceLoadStatus.Forbidden,
+            _ => ResourceLoadStatus.Failed
+        } : ResourceLoadStatus.Failed;
+        if (status is ResourceLoadStatus.NotFound or ResourceLoadStatus.Forbidden)
         {
-            run = null;
-            loadError = exception;
-            return;
+            ClearInspection(); ++loadVersion; loading = false;
+            if (hub is { } connection) { hub = null; _ = connection.DisposeAsync(); }
         }
-        await RefreshInputAsync();
-        await RefreshCausalityAsync();
-        if (!IsHandoffRun && activeTab == RunTab.Handoffs) activeTab = RunTab.Summary;
-        selected = run.Steps.FirstOrDefault();
-        eventBuffer.Clear();
-        await ReplayAsync();
-        if (!run.Status.IsTerminal()) await ConnectAsync();
+        loadState = new(status) { HasContent = run is not null, Message = status == ResourceLoadStatus.NotFound ? T("NotFoundMessage") : null, ErrorId = (exception as AgentstrationApiException)?.ErrorId };
     }
 
     private async Task ConnectAsync()
     {
-        if (hub is not null) await hub.DisposeAsync();
+        if (run is not { } current) return;
+        var revision = loadVersion;
+        if (hub is { } previous) { hub = null; await previous.DisposeAsync(); if (revision != loadVersion) return; }
         var endpoint = Navigation.ToAbsoluteUri("/hubs/flow-runs");
-        hub = new Microsoft.AspNetCore.SignalR.Client.HubConnectionBuilder()
-            .WithUrl(endpoint, options => RealtimeSession.Configure(endpoint, options))
-            .WithAutomaticReconnect()
-            .Build();
-        hub.On<FlowRunEvent>("FlowRunEvent", ApplyEventAsync);
-        hub.Reconnected += async _ => await SubscribeAndReplayAsync();
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(Navigation.Uri).Query);
+        if (query.TryGetValue("context", out var context))
+            endpoint = new Uri(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(endpoint.AbsoluteUri, "context", context.ToString()));
+        var connection = new Microsoft.AspNetCore.SignalR.Client.HubConnectionBuilder()
+            .WithUrl(endpoint, options => RealtimeSession.Configure(endpoint, options)).WithAutomaticReconnect().Build();
+        hub = connection;
+        connection.On<FlowRunEvent>("FlowRunEvent", ApplyEventAsync);
+        connection.Reconnected += async _ => { if (revision == loadVersion) await SubscribeAndReplayAsync(connection, current, revision); };
         try
         {
-            await hub.StartAsync(cancellation.Token);
-            await SubscribeAndReplayAsync();
-            realtimeError = null;
+            await connection.StartAsync(cancellation.Token);
+            if (revision != loadVersion) return;
+            await SubscribeAndReplayAsync(connection, current, revision);
+            if (revision == loadVersion) realtimeError = null;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            Logger.LogWarning(exception, "Flow Run live updates are unavailable for {FlowRunId}", RunId);
+            Logger.LogWarning(exception, "Flow Run live updates are unavailable for {FlowRunId}", current.Id);
+            if (revision != loadVersion) return;
             realtimeError = T("LiveUpdatesUnavailable");
-            await hub.DisposeAsync();
-            hub = null;
-            await ReplayAsync();
+            if (ReferenceEquals(hub, connection)) hub = null;
+            await connection.DisposeAsync();
+            if (revision == loadVersion) await ReplayAsync();
         }
     }
 
-    private async Task SubscribeAndReplayAsync()
+    private async Task SubscribeAndReplayAsync(Microsoft.AspNetCore.SignalR.Client.HubConnection connection, FlowRun current, long revision)
     {
-        await hub!.InvokeAsync("SubscribeAsync", RunId, cancellation.Token);
+        if (revision != loadVersion) return;
+        await connection.InvokeAsync("SubscribeAsync", current.Id, current.ExecutionScopeRef.Value, cancellation.Token);
+        if (revision != loadVersion) return;
         await ReplayAsync();
+        // Persisted state is authoritative even when a reconnect has no new notification to replay.
+        if (revision == loadVersion) await RefreshRunAsync();
     }
 
     private async Task ReplayAsync()
     {
-        var replay = await Client.GetFlowRunEventsAsync(RunId, eventBuffer.LastSequence, cancellation.Token);
+        if (run is not { } current) return;
+        var revision = loadVersion;
+        var replay = await Client.GetFlowRunEventsAsync(current.Id, current.ExecutionScopeRef, eventBuffer.LastSequence, cancellation.Token);
+        if (revision != loadVersion) return;
         foreach (var runEvent in replay) AddEvent(runEvent);
         if (replay.Count > 0) await RefreshRunAsync();
-        await InvokeAsync(StateHasChanged);
+        if (revision == loadVersion) await InvokeAsync(StateHasChanged);
     }
 
     private async Task ApplyEventAsync(FlowRunEvent runEvent)
@@ -377,49 +576,79 @@ else
 
     private bool AddEvent(FlowRunEvent runEvent)
     {
-        return eventBuffer.TryAdd(runEvent);
+        return run is not null && runEvent.RunId == run.Id && runEvent.ScopeRef == run.ExecutionScopeRef && eventBuffer.TryAdd(runEvent);
     }
 
     private async Task RefreshRunAsync()
     {
-        run = await Client.GetFlowRunAsync(RunId, cancellation.Token);
-        await RefreshInputAsync();
-        if (selected is not null) selected = run.Steps.FirstOrDefault(value => value.StepName == selected.StepName);
-        await RefreshCausalityAsync();
+        if (run is not { } current) return;
+        var revision = loadVersion;
+        loading = true; loadState = new(ResourceLoadStatus.Refreshing) { HasContent = true };
+        try
+        {
+            var loaded = await Client.GetFlowRunAsync(current.Id, current.ExecutionScopeRef, cancellation.Token);
+            if (revision != loadVersion) return;
+            if (!SameRun(current, loaded)) throw new AgentstrationApiException(T("IdentityMismatch"), Guid.NewGuid().ToString("N"), System.Net.HttpStatusCode.NotFound);
+            run = loaded;
+            await RefreshInputAsync(); if (revision != loadVersion) return;
+            if (selected is not null) selected = run.Steps.FirstOrDefault(value => value.StepName == selected.StepName);
+            await RefreshCausalityAsync(); if (revision != loadVersion) return;
+            var origins = await FlowRunInspection.ReadErrorOriginsAsync(Client, run, cancellation.Token);
+            if (revision == loadVersion) { contractOrigins = origins; loadState = new(ResourceLoadStatus.Ready) { HasContent = true }; }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) { if (revision == loadVersion) SetLoadFailure(exception); }
+        finally { if (revision == loadVersion) loading = false; }
     }
 
     private async Task RefreshCausalityAsync()
     {
+        if (run is not { } current) return;
+        var revision = loadVersion;
         try
         {
-            causality = await Client.GetFlowRunCausalityAsync(RunId, cancellation.Token);
-            causalityError = null;
+            var loaded = await Client.GetFlowRunCausalityAsync(current.Id, current.ExecutionScopeRef, cancellation.Token);
+            if (revision != loadVersion) return;
+            causality = loaded; causalityError = null;
         }
-        catch (NotSupportedException) { causality = null; }
+        catch (NotSupportedException) { if (revision == loadVersion) causality = null; }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            Logger.LogWarning(exception, "Flow Run causality is unavailable for {FlowRunId}", RunId);
-            causality = null;
-            causalityError = T("CausalityUnavailable");
+            Logger.LogWarning(exception, "Flow Run causality is unavailable for {FlowRunId}", current.Id);
+            if (revision != loadVersion) return;
+            causality = null; causalityError = T("CausalityUnavailable");
         }
+    }
+    private static bool SameRun(FlowRun current, FlowRun loaded) => current.Id == loaded.Id && current.ExecutionScopeRef == loaded.ExecutionScopeRef;
+    private void ApplyFocusStep()
+    {
+        if (run is null || string.IsNullOrWhiteSpace(FocusStep) || appliedFocusStep == FocusStep) return;
+        appliedFocusStep = FocusStep;
+        selected = run.Steps.FirstOrDefault(value => value.StepName == FocusStep) ?? selected;
+        inspectorVisible = true;
     }
 
     private async Task SelectTabAsync(RunTab tab)
     {
-        activeTab = tab;
+        sectionState.Select(SectionPath(tab));
         if (tab == RunTab.Causality && causality is null) await RefreshCausalityAsync();
     }
 
-    private static string GovernanceUrl(string flowRunId, string toolCallId, string? invocationId = null) =>
-        $"/tool-governance/flow/{Uri.EscapeDataString(flowRunId)}?toolCallId={Uri.EscapeDataString(toolCallId)}"
-        + (invocationId is null ? string.Empty : $"&invocationId={Uri.EscapeDataString(invocationId)}");
+    private async Task SetTokenScopeAsync(bool includeChildren)
+    {
+        withChildTokens = includeChildren;
+        if (includeChildren && causality is null) await RefreshCausalityAsync();
+    }
 
     private async Task RefreshInputAsync()
     {
-        pendingInput = run?.Status == FlowRunStatus.WaitingForInput
-            ? (await Client.GetFlowRunInputsAsync(RunId, cancellation.Token)).FirstOrDefault()
-            : null;
+        if (run is not { } current) return;
+        var revision = loadVersion;
+        var loaded = current.Status == FlowRunStatus.WaitingForInput ? (await Client.GetFlowRunInputsAsync(current.Id, current.ExecutionScopeRef, cancellation.Token)).FirstOrDefault() : null;
+        if (revision != loadVersion) return;
+        if (pendingInput?.Id != loaded?.Id) { responseText = selectedChoice = string.Empty; inputError = null; }
+        pendingInput = loaded;
     }
 
     private Task SubmitTextAsync() => SubmitInputAsync(JsonSerializer.SerializeToElement(responseText));
@@ -428,17 +657,20 @@ else
 
     private async Task SubmitInputAsync(JsonElement value)
     {
-        if (pendingInput is null) return;
+        if (pendingInput is not { } input || run is not { } current || submittingInput) return;
+        var revision = loadVersion;
         try
         {
             submittingInput = true;
             inputError = null;
-            await Client.RespondToFlowRunInputAsync(RunId, pendingInput.Id, value, cancellation.Token);
-            pendingInput = null;
+            await Client.RespondToFlowRunInputAsync(current.Id, input.Id, current.ExecutionScopeRef, value, cancellation.Token);
+            if (revision != loadVersion) return;
+            pendingInput = null; responseText = selectedChoice = string.Empty;
             await RefreshRunAsync();
         }
-        catch (Exception exception) { inputError = exception.Message; }
-        finally { submittingInput = false; }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) { if (revision == loadVersion) inputError = exception.Message; }
+        finally { if (revision == loadVersion) submittingInput = false; }
     }
 
     private void ScheduleStreamingRender()
@@ -534,7 +766,7 @@ else
 
     private static bool IsReplayFrame(FlowRunEvent runEvent) => runEvent.Type is
         FlowRunEventType.FlowRunStarted or FlowRunEventType.FlowRunResumed or
-        FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted or FlowRunEventType.StepRunFailed or
+        FlowRunEventType.StepProgressChanged or FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted or FlowRunEventType.StepRunFailed or
         FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted or FlowRunEventType.ParticipantHandoff or
         FlowRunEventType.FlowRunCompleted or FlowRunEventType.FlowRunFailed or FlowRunEventType.FlowRunCancelled or FlowRunEventType.FlowRunTimedOut;
 
@@ -577,18 +809,62 @@ else
         };
     }
 
-    private async Task CancelAsync() => run = await Client.CancelFlowRunAsync(RunId, cancellation.Token);
+    private async Task CancelAsync()
+    {
+        if (run is not { } current || current.Status.IsTerminal()) return;
+        var revision = loadVersion;
+        try
+        {
+            var cancelled = await Client.CancelFlowRunAsync(current.Id, current.ExecutionScopeRef, cancellation.Token);
+            if (revision != loadVersion) return;
+            if (!SameRun(current, cancelled)) throw new AgentstrationApiException(T("IdentityMismatch"), Guid.NewGuid().ToString("N"));
+            run = cancelled;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (AgentstrationApiException exception) { if (revision == loadVersion) inputError = exception.Message; }
+    }
+    private string? StepContractDescription(string name) => run?.Steps.FirstOrDefault(step => step.StepName == name)?.Contracts is { } contracts
+        ? T("EffectiveContracts") + ": " + JsonSerializer.Serialize(contracts) : null;
+    private string? AuthorityFailureTitle(FlowRun execution, string? stepName) =>
+        execution.AuthorityCoordinated && Enum.TryParse<Agentstration.Knowledge.Contracts.KnowledgeProjectionStage>(stepName, true, out var stage)
+            ? Knowledge[$"ProjectionFailure.{stage}"].Value : null;
+
+    private string RunErrorMessage(FlowRunError error) => error.Code switch
+    {
+        "data_contract_encoding_invalid" => T("Error.ContractEncodingInvalid"),
+        "data_contract_json_invalid" => T("Error.ContractJsonInvalid"),
+        "data_contract_unresolved" => T("Error.ContractUnresolved"),
+        "data_contract_violation" or "flow_composition_value_invalid" => T("Error.ContractViolation"),
+        "data_contract_media_mismatch" => T("Error.ContractMediaMismatch"),
+        "data_contract_conflict" => T("Error.ContractConflict"),
+        "tool_contract_required" => T("Error.ToolContractRequired"),
+        "tool_contract_stale" => T("Error.ToolContractStale"),
+        "artifact_processing_json_invalid" => T("Error.ArtifactOutputJsonInvalid"),
+        "artifact_processing_input_json_invalid" => T("Error.ArtifactInputJsonInvalid"),
+        "agent_model_profile_unavailable" => T("Error.AgentModelProfileUnavailable"),
+        "model_output_token_limit" => T("Error.ModelOutputTokenLimit"),
+        "model_empty_response" => T("Error.ModelEmptyResponse"),
+        _ => error.Message
+    };
+    private static string? RunErrorDetail(FlowRunError error) => error.Code == "agent_model_profile_unavailable"
+        ? error.Message : DataContracts.ParseFailure(error.Details) is not null ? SelectedFailureDetails(error.Details!) : error.Details;
+    private static string? SelectedFailureDetails(string details)
+    {
+        using var document = JsonDocument.Parse(details);
+        return document.RootElement.TryGetProperty("details", out var selected) && selected.ValueKind == JsonValueKind.String ? selected.GetString() : null;
+    }
     private static string Pretty(JsonElement value) => JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true });
     private static string Pretty(JsonElement? value) => value is null ? "—" : Pretty(value.Value);
-    private static string Duration(DateTimeOffset? start, DateTimeOffset? end) { if (start is null) return "—"; var value = (end ?? DateTimeOffset.UtcNow) - start.Value; return value.TotalSeconds >= 1 ? $"{value.TotalSeconds:0.##} s" : $"{value.TotalMilliseconds:0} ms"; }
+    private string Duration(DateTimeOffset? start, DateTimeOffset? end) { if (start is null) return "—"; var value = (end ?? TimeProvider.GetUtcNow()) - start.Value; return value.TotalSeconds >= 1 ? $"{value.TotalSeconds:0.##} s" : $"{value.TotalMilliseconds:0} ms"; }
 
     public void Dispose()
     {
+        ++loadVersion;
         replayCancellation?.Cancel();
         cancellation.Cancel();
         if (hub is not null) _ = hub.DisposeAsync();
         cancellation.Dispose();
     }
 
-    private enum RunTab { Summary, Worker, Causality, Activity, Handoffs, InputOutput, RawEvents }
+    private enum RunTab { Summary, Worker, Causality, Activity, Tools, Tokens, Handoffs, InputOutput, RawEvents }
 }

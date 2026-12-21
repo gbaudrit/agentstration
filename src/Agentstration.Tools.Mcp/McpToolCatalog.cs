@@ -1,9 +1,11 @@
 using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Secrets.Abstractions;
 using Agentstration.Tools;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -106,8 +108,8 @@ public sealed class ToolProviderAdapter(
 
     private async Task<(AepManifest Descriptor, ResolvedAepExtension Extension)> DiscoverAepAsync(ToolProviderResource provider, CancellationToken cancellationToken)
     {
-        var extensionId = provider.Definition.Aep!.ExtensionId;
         var extension = await extensionRegistrations.ResolveAsync(provider, cancellationToken);
+        var extensionId = extension.Registration.Definition.ExpectedExtensionId!;
         AepManifest descriptor;
         try
         {
@@ -121,11 +123,11 @@ public sealed class ToolProviderAdapter(
         return (descriptor, extension);
     }
 
-    private Task<McpClient> ConnectMcpAsync(ToolProviderResource provider, CancellationToken cancellationToken)
+    private Task<McpClient> ConnectMcpAsync(ToolProviderResource provider, CancellationToken cancellationToken, bool governedInvocation = false)
     {
         var mcp = provider.Definition.Mcp!;
         if (mcp.Transport == McpToolProviderTransport.StreamableHttp)
-            return ConnectHttpAsync(mcp.Endpoint!, provider.Metadata.Name, null, cancellationToken);
+            return ConnectHttpAsync(mcp.Endpoint!, provider.Metadata.Name, null, cancellationToken, governedInvocation);
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Name = provider.Metadata.Name,
@@ -142,9 +144,11 @@ public sealed class ToolProviderAdapter(
         Uri endpoint,
         string name,
         IAepAccessTokenProvider? accessTokenProvider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool governedInvocation = false)
     {
-        return aepTransport.ConnectAsync(endpoint, name, accessTokenProvider, cancellationToken);
+        return aepTransport.ConnectAsync(endpoint, name, accessTokenProvider, cancellationToken,
+            transportTimeout: governedInvocation ? Timeout.InfiniteTimeSpan : null);
     }
 
     private static ToolProviderDiscoveryResult Result(IList<McpClientTool> tools, McpClient client) =>
@@ -192,7 +196,7 @@ public sealed class ToolProviderAdapter(
         string externalId;
         if (provider.Definition.ProviderType == ToolProviderType.Mcp)
         {
-            client = await ConnectMcpAsync(provider, cancellationToken);
+            client = await ConnectMcpAsync(provider, cancellationToken, governedInvocation: true);
             externalId = tool.Definition.ExternalId
                 ?? throw new ToolResolutionException("tool_mapping_invalid", $"Tool resource '{tool.Metadata.Name}' has no external Tool identity.");
         }
@@ -207,7 +211,7 @@ public sealed class ToolProviderAdapter(
                 AepDescriptorValidator.ResolveMcpEndpoint(extension.Registration.Definition.Endpoint, server),
                 server.Id,
                 extension.AccessTokenProvider,
-                cancellationToken);
+                cancellationToken, governedInvocation: true);
             externalId = mapping.Mcp.Tool;
         }
 
@@ -219,8 +223,17 @@ public sealed class ToolProviderAdapter(
             var values = arguments is { ValueKind: JsonValueKind.Object }
                 ? arguments.Value.EnumerateObject().ToDictionary(value => value.Name, value => (object?)value.Value.Clone(), StringComparer.Ordinal)
                 : new Dictionary<string, object?>();
-            var result = JsonSerializer.SerializeToElement(
-                await native.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(values), cancellationToken));
+            JsonElement result;
+            try
+            {
+                result = JsonSerializer.SerializeToElement(
+                    await native.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(values), cancellationToken));
+            }
+            catch (HttpRequestException exception) when ((int?)exception.StatusCode == 499 && cancellationToken.IsCancellationRequested)
+            {
+                // Streamable HTTP can return the server's cancellation response before the client observes its cancelled token.
+                throw new OperationCanceledException("The governed Tool invocation was cancelled.", exception, cancellationToken);
+            }
             if (result.ValueKind == JsonValueKind.Object
                 && result.TryGetProperty("isError", out var isError)
                 && isError.ValueKind == JsonValueKind.True)
@@ -261,22 +274,66 @@ public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter pro
             resources.Add(tool.Value);
         }
 
-        var resolved = new List<IAgentTool>();
-        foreach (var group in resources.GroupBy(value => (
-                     value.Definition.Provider!.Name,
-                     Namespace: value.Definition.Provider.Namespace ?? value.Namespace)))
+        return await ResolveAsync(resources, cancellationToken);
+    }
+
+    public async ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(
+        IEnumerable<RuntimeToolReference> tools,
+        CancellationToken cancellationToken = default)
+    {
+        var resources = new List<ToolResource>();
+        foreach (var reference in tools.DistinctBy(value => value.Uid))
         {
-            var provider = await store.GetAsync<ToolProviderResource>(new ResourceKey(ToolResourceKinds.ToolProvider, group.Key.Name, group.Key.Namespace), cancellationToken) ?? throw new ToolResolutionException("tool_provider_not_found", $"ToolProvider '{group.Key.Name}' was not found.");
+            var tool = await store.GetExactAsync<ToolResource>(ScopedResourceAddress.Create(
+                reference.ScopeRef, reference.Namespace, ToolResourceKinds.Tool,
+                ToolResourceIdentity.ParseCatalogId(reference.Id).Name), cancellationToken)
+                ?? throw new ToolResolutionException("tool_not_found", $"Tool resource '{reference.Id}' was not found.");
+            if (tool.Value.Uid != reference.Uid || tool.Value.Generation != reference.Generation)
+                throw new ToolResolutionException("tool_stale", $"Tool resource '{reference.Id}' no longer matches the Agent revision.");
+            if (!tool.Value.Definition.Enabled) throw new ToolResolutionException("tool_disabled", $"Tool resource '{reference.Id}' is disabled.");
+            if (tool.Value.Definition.Discovery?.Available != true) throw new ToolResolutionException("tool_unavailable", $"Tool resource '{reference.Id}' is no longer available from its provider.");
+            if (tool.Value.Definition.Provider is null) throw new ToolResolutionException("tool_mapping_invalid", $"Tool resource '{reference.Id}' has no ToolProvider mapping.");
+            resources.Add(tool.Value);
+        }
+
+        return await ResolveAsync(resources, cancellationToken);
+    }
+
+    private async ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(
+        IReadOnlyCollection<ToolResource> resources,
+        CancellationToken cancellationToken)
+    {
+        var mappings = new List<(ToolResource Tool, ToolProviderResource Provider)>();
+        foreach (var tool in resources)
+        {
+            var providerReference = tool.Definition.Provider!;
+            var providerAddress = providerReference.Resolve(tool.Namespace, ToolResourceKinds.ToolProvider);
+            var provider = providerReference.ScopeRef is { } providerScopeRef
+                ? await store.GetExactAsync<ToolProviderResource>(ScopedResourceAddress.Create(
+                    providerScopeRef, providerAddress.Namespace, ToolResourceKinds.ToolProvider,
+                    providerAddress.Name), cancellationToken)
+                : await store.GetAsync<ToolProviderResource>(new ResourceKey(
+                    ToolResourceKinds.ToolProvider, providerAddress.Name, providerAddress.Namespace), cancellationToken);
+            if (provider is null) throw new ToolResolutionException("tool_provider_not_found", $"ToolProvider '{providerAddress.Name}' was not found.");
             if (!provider.Value.Definition.Enabled) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{provider.Value.Metadata.Name}' is disabled.");
-            if (provider.Value.Definition.Mcp?.Internal == true)
-                resolved.AddRange(group.Select(Tool));
+            mappings.Add((tool, provider.Value));
+        }
+
+        var resolved = new List<IAgentTool>();
+        foreach (var group in mappings.GroupBy(value => value.Provider.Uid))
+        {
+            var provider = group.First().Provider;
+            if (provider.Definition.Mcp?.Internal == true)
+                resolved.AddRange(group.Select(value => Tool(value.Tool, provider)));
             else
-                resolved.AddRange(await providers.ResolveAsync(provider.Value, group.ToArray(), cancellationToken));
+                resolved.AddRange((await providers.ResolveAsync(provider, group.Select(value => value.Tool).ToArray(), cancellationToken))
+                    .Select(value => new ExactAgentTool(value, group.Single(mapping =>
+                        mapping.Tool.Name == value.Id && mapping.Tool.Namespace == value.Namespace).Tool, provider)));
         }
         return resolved;
     }
 
-    private static IAgentTool Tool(ToolResource resource) => new McpAgentTool(
+    private static IAgentTool Tool(ToolResource resource, ToolProviderResource provider) => new McpAgentTool(
         resource.Name,
         resource.Definition.ExternalId ?? resource.Name,
         resource.Definition.Description,
@@ -286,7 +343,16 @@ public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter pro
         resource.Definition.ExternalId,
         resource.Definition.Schema?.Input ?? JsonSerializer.SerializeToElement(new { type = "object" }),
         resource.Definition.Schema?.Output,
-        resource.Definition.RequiresApproval);
+        resource.Definition.RequiresApproval)
+    {
+        ScopeRef = resource.ScopeRef,
+        Uid = resource.Uid,
+        Generation = resource.Generation,
+        ProviderScopeRef = provider.ScopeRef,
+        ProviderUid = provider.Uid,
+        ProviderGeneration = provider.Generation,
+        Execution = McpAgentTool.ExecutionPolicy(resource.Definition.Execution)
+    };
 }
 
 internal sealed record McpAgentTool(
@@ -299,27 +365,114 @@ internal sealed record McpAgentTool(
     string? ExternalId,
     JsonElement InputSchema,
     JsonElement? OutputSchema,
-    bool RequiresApproval) : IAgentTool;
+    bool RequiresApproval) : IAgentTool
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+    public Guid? Uid { get; init; }
+    public long? Generation { get; init; }
+    public ResourceScopeRef? ProviderScopeRef { get; init; }
+    public Guid? ProviderUid { get; init; }
+    public long? ProviderGeneration { get; init; }
+    public RuntimeToolExecutionPolicy? Execution { get; init; }
+
+    internal static RuntimeToolExecutionPolicy ExecutionPolicy(ToolExecutionPolicy policy) =>
+        new(policy.Mode == ToolExecutionMode.Deferred, policy.AttemptTimeout, policy.TotalTimeout);
+}
+
+internal sealed record ExactAgentTool(IAgentTool Inner, ToolResource Tool, ToolProviderResource Provider) : IAgentTool
+{
+    public string Id => Inner.Id;
+    public string Name => Inner.Name;
+    public string? Description => Inner.Description;
+    public string? ProviderId => Inner.ProviderId;
+    public ResourceNamespace? Namespace => Inner.Namespace;
+    public ResourceNamespace? ProviderNamespace => Inner.ProviderNamespace;
+    public string? ExternalId => Inner.ExternalId;
+    public JsonElement InputSchema => Inner.InputSchema;
+    public JsonElement? OutputSchema => Inner.OutputSchema;
+    public bool RequiresApproval => Inner.RequiresApproval;
+    public RuntimeToolExecutionPolicy Execution => McpAgentTool.ExecutionPolicy(Tool.Definition.Execution);
+    public ResourceScopeRef? ScopeRef => Tool.ScopeRef;
+    public Guid? Uid => Tool.Uid;
+    public long? Generation => Tool.Generation;
+    public ResourceScopeRef? ProviderScopeRef => Provider.ScopeRef;
+    public Guid? ProviderUid => Provider.Uid;
+    public long? ProviderGeneration => Provider.Generation;
+}
 
 public sealed class McpToolInvoker(
     IResourceStore store,
     ToolProviderAdapter providers,
+    IRequestContextScopeFactory? requestScopes = null,
     Lazy<IToolDefinitionExecutor>? internalTools = null,
-    Lazy<IEnumerable<IInternalMcpToolHandler>>? builtInTools = null) : IToolInvoker
+    Lazy<IEnumerable<IInternalMcpToolHandler>>? builtInTools = null,
+    ICurrentRequestContext? requestContext = null,
+    Lazy<ISecretInputResolver>? secretInputs = null,
+    AepMcpTransport? aepTransport = null,
+    TimeProvider? timeProvider = null) : IToolInvoker
 {
     public async ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
         (await InvokeDetailedAsync(context, cancellationToken)).Output;
 
     public async ValueTask ValidateAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
     {
-        var (tool, _) = await ResolveAsync(context, cancellationToken);
-        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, context.Arguments ?? JsonSerializer.SerializeToElement(new { }));
+        using var discovery = aepTransport?.BeginDiscoveryOperation(cancellationToken);
+        var (tool, provider) = await ResolveAsync(context, cancellationToken);
+        using var resolved = await ResolveInputsAsync(context, cancellationToken);
+        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
+        var externalId = tool.Definition.ExternalId ?? tool.Name;
+        if (provider.Definition.Mcp?.Internal == true && internalTools is not null
+            && builtInTools?.Value.Any(value => value.Definition.Name == externalId) != true)
+        {
+            if (context.TenantId is not { } tenant || context.WorkspaceId is not { } workspace || context.PrincipalId is not { } principal)
+                throw new ToolResolutionException("tool_execution_scope_required", "Trusted execution scope is required.");
+            _ = await internalTools.Value.SimulateAsync(new(tenant, workspace, principal, tool.Namespace, externalId,
+                context.ToolCallId, context.CorrelationId, context.Arguments ?? JsonSerializer.SerializeToElement(new { }),
+                CallerKind(context), ExecutionContext: InvocationContext(context))
+            { DefinitionScopeRef = tool.ScopeRef }, cancellationToken);
+        }
     }
 
     public async ValueTask<ToolInvocationResult> InvokeDetailedAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
     {
+        using var discovery = aepTransport?.BeginDiscoveryOperation(cancellationToken);
+        try { return await InvokeCoreAsync(context, cancellationToken); }
+        catch (Exception exception) when (exception is not OperationCanceledException && context.SecretInputs.Count > 0)
+        {
+            var code = exception switch
+            {
+                ToolDefinitionInvocationException invocation => invocation.Code,
+                ToolResolutionException resolution => resolution.Code,
+                ToolExecutionDeniedException denied => denied.Code,
+                ToolInputValidationException => "tool_definition_binding_invalid",
+                _ => "tool_definition_execution_failed"
+            };
+            throw new ToolDefinitionInvocationException(code, "The Tool invocation with protected inputs could not be completed.");
+        }
+    }
+
+    private async ValueTask<ToolInvocationResult> InvokeCoreAsync(ToolExecutionContext context, CancellationToken cancellationToken)
+    {
+        var clock = timeProvider ?? TimeProvider.System;
+        var admittedAt = clock.GetTimestamp();
         var (tool, provider) = await ResolveAsync(context, cancellationToken);
-        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, context.Arguments ?? JsonSerializer.SerializeToElement(new { }));
+        var policy = tool.Definition.Execution;
+        if (policy.Mode == ToolExecutionMode.Deferred && (!context.UsesAuthorityAttemptBudget || context.InvocationOwner is null))
+            throw new ToolResolutionException("deferred_tool_admission_required", "This published Tool requires durable dispatch.");
+
+        if (context.UsesAuthorityAttemptBudget && context.InvocationOwner is { } owner)
+            return await ExecuteAuthorizedAsync(tool, provider, context, owner.ExpiresAt, cancellationToken);
+
+        return await policy.ExecuteWithinBudgetAsync(clock, admittedAt, context.RunDeadline,
+            (deadline, token) => ExecuteAuthorizedAsync(tool, provider, context, deadline, token), cancellationToken);
+    }
+
+    private async ValueTask<ToolInvocationResult> ExecuteAuthorizedAsync(ToolResource tool, ToolProviderResource provider,
+        ToolExecutionContext context, DateTimeOffset deadline, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var resolved = await ResolveInputsAsync(context, cancellationToken);
+        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
         if (provider.Definition.Mcp?.Internal == true)
         {
             if (context.TenantId is not { } tenantId || context.WorkspaceId is not { } workspaceId || context.PrincipalId is not { } principalId)
@@ -329,17 +482,18 @@ public sealed class McpToolInvoker(
             var callerId = context.AgentId is not null ? $"agent:{context.AgentId}" : context.RunId is not null ? $"flow:{context.RunId}" : context.OwnerKind == ToolExecutionOwnerKind.Console ? $"console:{principalId:D}" : null;
             var builtIn = builtInTools?.Value.SingleOrDefault(value => string.Equals(value.Definition.Name, externalId, StringComparison.Ordinal));
             if (builtIn is not null)
-                return new ToolInvocationResult(await builtIn.ExecuteAsync(new InternalMcpToolInvocation(
+                return new ToolInvocationResult(resolved.Protect(await builtIn.ExecuteAsync(new InternalMcpToolInvocation(
                     tenantId,
                     workspaceId,
                     principalId,
                     context.ToolCallId,
                     context.CorrelationId,
-                    context.Arguments ?? JsonSerializer.SerializeToElement(new { }),
+                    resolved.Value,
                     callerKind,
                     callerId,
                     context.RunId,
-                    context.FlowStepId), cancellationToken), null);
+                    context.FlowStepId)
+                { ExposedTools = context.ExposedTools }, cancellationToken)), null);
             if (internalTools is null) throw new ToolResolutionException("internal_tool_executor_unavailable", "The Agentstration ToolDefinition executor is unavailable.");
             var result = await internalTools.Value.ExecuteAsync(new ToolDefinitionInvocation(
                 tenantId,
@@ -352,48 +506,81 @@ public sealed class McpToolInvoker(
                 context.Arguments ?? JsonSerializer.SerializeToElement(new { }),
                 callerKind,
                 callerId,
-                InvocationContext(context)), cancellationToken);
-            return new ToolInvocationResult(result.Output?.Clone(), new Dictionary<string, string>(StringComparer.Ordinal)
+                InvocationContext(context) with { ExecutionDeadline = deadline })
+            { DefinitionScopeRef = tool.ScopeRef }, cancellationToken);
+            var receipt = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["workItemId"] = result.Receipt.WorkItemId,
-                ["flowRunId"] = result.Receipt.FlowRunId,
                 ["correlationId"] = result.Receipt.CorrelationId
-            });
+            };
+            if (result.Receipt.FlowRunId is { } flowRunId) receipt["flowRunId"] = flowRunId;
+            if (result.Receipt.WorkItemId is { } workItemId)
+                receipt["workItemId"] = workItemId;
+            if (result.Receipt.Relay is { } relay)
+            {
+                receipt["relay.publicationUid"] = relay.PublicationUid.ToString("D");
+                receipt["relay.version"] = relay.RelayVersion;
+                receipt["relay.sourceTool"] = relay.SourceToolName;
+                receipt["relay.sourceScope"] = relay.SourceScopeRef.Value;
+                receipt["relay.sourceUid"] = relay.SourceToolUid.ToString("D");
+                receipt["relay.sourceGeneration"] = relay.SourceGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (relay.SourceVersion is { } sourceVersion) receipt["relay.sourceVersion"] = sourceVersion;
+            }
+            return new ToolInvocationResult(resolved.Protect(result.Output), receipt);
         }
-        return new ToolInvocationResult(await providers.InvokeAsync(provider, tool, context.Arguments, cancellationToken), null);
+        return new ToolInvocationResult(resolved.Protect(await providers.InvokeAsync(provider, tool, resolved.Value, cancellationToken)), null);
     }
 
     public async ValueTask<ToolInvocationResult> SimulateDetailedAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
     {
         var (tool, provider) = await ResolveAsync(context, cancellationToken);
         var arguments = context.Arguments ?? JsonSerializer.SerializeToElement(new { });
-        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, arguments);
         if (provider.Definition.Mcp?.Internal != true)
-            return new ToolInvocationResult(await providers.InvokeAsync(provider, tool, arguments, cancellationToken), null);
-
+            return await InvokeCoreAsync(context, cancellationToken);
+        using var resolved = await ResolveInputsAsync(context, cancellationToken);
+        ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
         if (context.TenantId is not { } tenantId || context.WorkspaceId is not { } workspaceId || context.PrincipalId is not { } principalId)
             throw new ToolResolutionException("tool_execution_scope_required", "An internal Tool invocation requires trusted Tenant, Workspace, and Principal scope.");
         var externalId = tool.Definition.ExternalId ?? tool.Name;
         var callerKind = CallerKind(context);
         var callerId = context.AgentId is not null ? $"agent:{context.AgentId}" : context.RunId is not null ? $"flow:{context.RunId}" : context.OwnerKind == ToolExecutionOwnerKind.Console ? $"console:{principalId:D}" : null;
         var invocation = new InternalMcpToolInvocation(tenantId, workspaceId, principalId, context.ToolCallId, context.CorrelationId,
-            arguments, callerKind, callerId, context.RunId, context.FlowStepId);
+            resolved.Value, callerKind, callerId, context.RunId, context.FlowStepId)
+        { ExposedTools = context.ExposedTools, Simulation = true };
         var builtIn = builtInTools?.Value.SingleOrDefault(value => string.Equals(value.Definition.Name, externalId, StringComparison.Ordinal));
         if (builtIn is not null)
-            return new ToolInvocationResult(await builtIn.ExecuteAsync(invocation, cancellationToken), null);
+            return new ToolInvocationResult(resolved.Protect(await builtIn.ExecuteAsync(invocation, cancellationToken)), null);
         if (internalTools is null)
             throw new ToolResolutionException("internal_tool_executor_unavailable", "The Agentstration ToolDefinition executor is unavailable.");
         return new ToolInvocationResult(await internalTools.Value.SimulateAsync(new ToolDefinitionInvocation(
             tenantId, workspaceId, principalId, tool.Namespace, externalId, context.ToolCallId, context.CorrelationId,
-            arguments, callerKind, callerId, InvocationContext(context)), cancellationToken), null);
+            arguments, callerKind, callerId, InvocationContext(context))
+        { DefinitionScopeRef = tool.ScopeRef }, cancellationToken), null);
+    }
+
+    private Task<ResolvedSecretInputs> ResolveInputsAsync(ToolExecutionContext context, CancellationToken cancellationToken)
+    {
+        var arguments = context.Arguments ?? JsonSerializer.SerializeToElement(new { });
+        if (secretInputs is not null) return secretInputs.Value.ResolveAsync(arguments, context.SecretInputs, cancellationToken);
+        if (context.SecretInputs.Count > 0)
+            throw new ToolResolutionException("secret_input_resolver_unavailable", "Protected input resolution is unavailable.");
+        return Task.FromResult(new ResolvedSecretInputs(arguments, new Dictionary<string, string>()));
     }
 
     private async ValueTask<(ToolResource Tool, ToolProviderResource Provider)> ResolveAsync(
         ToolExecutionContext context,
         CancellationToken cancellationToken)
     {
-        var tool = await store.GetAsync<ToolResource>(new ResourceKey(ToolResourceKinds.Tool, context.ToolId, context.ToolNamespace ?? default), cancellationToken)
-            ?? throw new ToolResolutionException("tool_not_found", $"Tool resource '{context.ToolId}' was not found.");
+        using var exactResolutionScope = ExactResolutionScope(context);
+        var toolNamespace = context.ToolNamespace ?? default;
+        var tool = context.ToolScopeRef is { } toolScopeRef
+            ? await store.GetExactAsync<ToolResource>(ScopedResourceAddress.Create(
+                toolScopeRef, toolNamespace, ToolResourceKinds.Tool, context.ToolId), cancellationToken)
+            : await store.GetAsync<ToolResource>(new ResourceKey(ToolResourceKinds.Tool, context.ToolId, toolNamespace), cancellationToken);
+        if (tool is null)
+            throw new ToolResolutionException("tool_not_found", $"Tool resource '{context.ToolId}' was not found.");
+        if (context.ToolUid is { } toolUid && tool.Value.Uid != toolUid
+            || context.ToolGeneration is { } toolGeneration && tool.Value.Generation != toolGeneration)
+            throw new ToolResolutionException("tool_stale", $"Tool resource '{context.ToolId}' no longer matches the resolved execution material.");
         if (!tool.Value.Definition.Enabled) throw new ToolResolutionException("tool_disabled", $"Tool resource '{context.ToolId}' is disabled.");
         if (tool.Value.Definition.Discovery?.Available != true) throw new ToolResolutionException("tool_unavailable", $"Tool resource '{context.ToolId}' is no longer available from its provider.");
         var providerId = tool.Value.Definition.Provider?.Name
@@ -402,10 +589,45 @@ public sealed class McpToolInvoker(
             throw new ToolResolutionException("tool_provider_mismatch", $"Tool resource '{context.ToolId}' no longer maps to provider '{context.ToolProviderId}'.");
         if (context.ExternalToolId is not null && !string.Equals(context.ExternalToolId, tool.Value.Definition.ExternalId, StringComparison.Ordinal))
             throw new ToolResolutionException("external_tool_mismatch", $"Tool resource '{context.ToolId}' no longer maps to external Tool '{context.ExternalToolId}'.");
-        var provider = await store.GetAsync<ToolProviderResource>(new ResourceKey(ToolResourceKinds.ToolProvider, providerId, context.ToolProviderNamespace ?? default), cancellationToken)
-            ?? throw new ToolResolutionException("tool_provider_not_found", $"ToolProvider '{providerId}' was not found.");
+        var providerNamespace = context.ToolProviderNamespace ?? default;
+        var provider = context.ToolProviderScopeRef is { } providerScopeRef
+            ? await store.GetExactAsync<ToolProviderResource>(ScopedResourceAddress.Create(
+                providerScopeRef, providerNamespace, ToolResourceKinds.ToolProvider, providerId), cancellationToken)
+            : await store.GetAsync<ToolProviderResource>(new ResourceKey(ToolResourceKinds.ToolProvider, providerId, providerNamespace), cancellationToken);
+        if (provider is null)
+            throw new ToolResolutionException("tool_provider_not_found", $"ToolProvider '{providerId}' was not found.");
+        if (context.ToolProviderUid is { } providerUid && provider.Value.Uid != providerUid
+            || context.ToolProviderGeneration is { } providerGeneration && provider.Value.Generation != providerGeneration)
+            throw new ToolResolutionException("tool_provider_stale", $"ToolProvider '{providerId}' no longer matches the resolved execution material.");
         if (!provider.Value.Definition.Enabled) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{providerId}' is disabled.");
         return (tool.Value, provider.Value);
+    }
+
+    private IDisposable? ExactResolutionScope(ToolExecutionContext context)
+    {
+        if (requestScopes is null || context.ToolScopeRef is not { } scopeRef
+            || context.PrincipalId is not { } principalId || context.ToolUid is null
+            || context.ToolGeneration is null)
+            return null;
+        if (scopeRef.Kind == ResourceScopeKind.Workspace
+            && requestContext is { AccessMode: ControlPlaneAccessMode.Instance or ControlPlaneAccessMode.TenantAdministration })
+        {
+            var current = requestContext.Current;
+            if (current.PrincipalId == principalId && current.TenantId == context.TenantId
+                && current.WorkspaceId == scopeRef.TargetId && current.WorkspaceId == context.WorkspaceId?.Value)
+                return requestScopes.Push(current);
+        }
+        var operational = new RequestContext(
+            principalId,
+            context.TenantId ?? Guid.Empty,
+            context.WorkspaceId?.Value ?? Guid.Empty);
+        return scopeRef.Kind switch
+        {
+            ResourceScopeKind.Instance => requestScopes.PushInstance(operational),
+            ResourceScopeKind.Tenant when scopeRef.TargetId == context.TenantId =>
+                requestScopes.PushTenantAdministration(operational),
+            _ => null
+        };
     }
 
     private static ToolDefinitionInvocationContext InvocationContext(ToolExecutionContext context) => new(
@@ -414,11 +636,18 @@ public sealed class McpToolInvoker(
         context.OwnerKind == ToolExecutionOwnerKind.RuntimeRun ? context.RunId : null,
         context.OwnerKind == ToolExecutionOwnerKind.FlowRun ? context.RunId : null,
         context.FlowStepId,
-        context.InvocationId);
+        context.InvocationId, context.AgentVersion, context.AgentGeneration, context.HasSensitiveArguments)
+    {
+        SecretInputs = context.SecretInputs,
+        TransientPayloads = context.TransientPayloads,
+        ExposedTools = context.ExposedTools,
+        InvocationOwner = context.InvocationOwner
+    };
 
     private static ToolDefinitionCallerKind CallerKind(ToolExecutionContext context) => context.OwnerKind switch
     {
         ToolExecutionOwnerKind.Console => ToolDefinitionCallerKind.Console,
+        ToolExecutionOwnerKind.Mcp => ToolDefinitionCallerKind.Mcp,
         ToolExecutionOwnerKind.FlowRun => ToolDefinitionCallerKind.Flow,
         _ when context.AgentId is not null => ToolDefinitionCallerKind.Agent,
         _ => ToolDefinitionCallerKind.Agent

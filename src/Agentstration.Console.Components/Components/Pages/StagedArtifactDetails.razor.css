@@ -3,47 +3,6 @@
     overflow-wrap: anywhere;
 }
 
-.artifact-content-panel {
-    min-width: 0;
-    overflow: hidden;
-}
-
-.artifact-content-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3, .75rem);
-}
-
-.artifact-content-status {
-    margin: var(--space-4, 1rem) 0 var(--space-2, .5rem);
-    color: var(--muted);
-    font-size: .78rem;
-}
-
-.artifact-content-scroll {
-    width: 100%;
-    max-width: 100%;
-    max-height: min(65vh, 46rem);
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: .7rem;
-    background: var(--surface-2);
-    scrollbar-gutter: stable;
-}
-
-.artifact-content-view {
-    width: max-content;
-    min-width: 100%;
-    max-width: none;
-    margin: 0;
-    padding: 1rem;
-    border: 0;
-    background: transparent;
-    color: var(--text);
-    font: .78rem/1.55 var(--font-mono);
-    white-space: pre;
-}
-
 .artifact-retention-panel {
     display: grid;
     gap: 1.25rem;
@@ -89,7 +48,7 @@
     margin: 0;
 }
 
-.artifact-retention-editor input {
+.artifact-retention-editor ::deep input {
     width: 100%;
 }
 
@@ -108,7 +67,6 @@
 }
 
 @media(max-width: 620px) {
-    .artifact-content-scroll { max-height: 58vh; }
     .artifact-retention-summary,
     .artifact-retention-editor { grid-template-columns: 1fr; }
     .artifact-retention-editor button { width: 100%; justify-content: center; }
@@ -127,7 +85,7 @@
 .artifact-overview-metrics ::deep .metric-card:last-child strong {
     font-size: clamp(.98rem, 1.25vw, 1.25rem);
     letter-spacing: -.025em;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .artifact-details-grid code {
@@ -135,3 +93,20 @@
     white-space: normal;
     word-break: break-word;
 }
+
+.artifact-header {
+    min-width: 0;
+}
+
+.artifact-header ::deep .page-header > div {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.artifact-header ::deep h1,
+.artifact-header ::deep p {
+    overflow-wrap: anywhere;
+}
+
+.configuration-key { overflow-wrap: anywhere; }
+.configuration-value { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }

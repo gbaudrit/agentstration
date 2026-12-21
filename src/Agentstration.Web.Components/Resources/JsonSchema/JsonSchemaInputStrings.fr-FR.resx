@@ -19,6 +19,8 @@
   <data name="Rule.MaximumLength"><value>Saisissez au plus {0} caractères.</value></data>
   <data name="Rule.Pattern"><value>Format attendu : {0}</value></data>
   <data name="Rule.Uri"><value>Saisissez une URI absolue.</value></data>
+  <data name="Rule.DateTime"><value>Saisissez une date et une heure RFC 3339 avec un fuseau horaire, par exemple 2026-12-03T14:30:00+01:00.</value></data>
+  <data name="Rule.Uuid"><value>Saisissez un UUID, par exemple 123e4567-e89b-12d3-a456-426614174000.</value></data>
   <data name="Rule.Minimum"><value>La valeur minimale est {0}.</value></data>
   <data name="Rule.Maximum"><value>La valeur maximale est {0}.</value></data>
   <data name="Rule.MinimumItems"><value>Ajoutez au moins {0} éléments.</value></data>
@@ -45,8 +47,43 @@
   <data name="Validation.MaximumLength"><value>Saisissez au plus {0} caractères.</value></data>
   <data name="Validation.Pattern"><value>La valeur ne respecte pas le motif requis.</value></data>
   <data name="Validation.FormatUri"><value>Saisissez une URI absolue.</value></data>
+  <data name="Validation.FormatDateTime"><value>Saisissez une date et une heure RFC 3339 valides avec un fuseau horaire.</value></data>
+  <data name="Validation.FormatUuid"><value>Saisissez un UUID valide.</value></data>
   <data name="Validation.Minimum"><value>Saisissez une valeur supérieure ou égale à {0}.</value></data>
   <data name="Validation.Maximum"><value>Saisissez une valeur inférieure ou égale à {0}.</value></data>
   <data name="Validation.ExclusiveMinimum"><value>Saisissez une valeur supérieure à {0}.</value></data>
   <data name="Validation.ExclusiveMaximum"><value>Saisissez une valeur inférieure à {0}.</value></data>
+  <data name="SetValue"><value>Définir une valeur</value></data>
+  <data name="SetValueFor"><value>Définir une valeur : {0}</value></data>
+  <data name="ClearValue"><value>Effacer la valeur</value></data>
+  <data name="ClearValueFor"><value>Effacer la valeur : {0}</value></data>
+  <data name="UnionType"><value>Type de valeur</value></data>
+  <data name="Kind.Map"><value>Objet</value></data>
+  <data name="Kind.List"><value>Tableau</value></data>
+  <data name="Kind.Text"><value>Texte</value></data>
+  <data name="Kind.WholeNumber"><value>Nombre entier</value></data>
+  <data name="Kind.DecimalNumber"><value>Nombre</value></data>
+  <data name="Kind.Toggle"><value>Booléen</value></data>
+  <data name="Kind.NullValue"><value>null JSON</value></data>
+  <data name="Kind.Union"><value>Union</value></data>
+  <data name="Fallback.MissingValueSchema"><value>Aucun schéma de valeur n’a été fourni. Saisissez une valeur JSON de taille limitée.</value></data>
+  <data name="Fallback.FreeFormValueSchema"><value>Ce schéma autorise des valeurs JSON libres. Utilisez le JSON brut.</value></data>
+  <data name="Validation.InvalidJsonValue"><value>Saisissez une valeur JSON valide.</value></data>
+  <data name="Validation.Union"><value>Utilisez une valeur correspondant à l’un des types autorisés.</value></data>
+  <data name="Validation.ExclusiveUnion"><value>La valeur doit correspondre à une seule variante du schéma.</value></data>
+  <data name="AdvancedEditing"><value>Édition avancée</value></data>
+  <data name="EditField"><value>Revenir à la valeur</value></data>
+  <data name="ChooseValue"><value>Choisissez une valeur</value></data>
+  <data name="TrueValue"><value>Oui</value></data>
+  <data name="FalseValue"><value>Non</value></data>
+  <data name="EnterValue"><value>Saisissez une valeur.</value></data>
+  <data name="UseEmptyString"><value>Utiliser un texte vide</value></data>
+  <data name="UseEmptyStringFor"><value>Utiliser un texte vide pour {0}</value></data>
+  <data name="RequiredEmptyStringMarker" xml:space="preserve"><value>(propriété requise ; vide autorisé)</value></data>
+  <data name="Rule.RequiredEmptyString" xml:space="preserve"><value>Cette propriété doit être présente. Une chaîne vide est une valeur valide.</value></data>
+  <data name="ItemCount"><value>{0} / {1} éléments</value></data>
+  <data name="EmptyCollection"><value>Aucun élément. Ajoutez-en un si nécessaire.</value></data>
+  <data name="ItemNumber"><value>Élément {0}</value></data>
+  <data name="RemoveItemNumber"><value>Supprimer l’élément {0}</value></data>
+  <data name="RemoveItemShort"><value>Supprimer</value></data>
 </root>

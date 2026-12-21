@@ -1,35 +1,24 @@
-using Agentstration.Aep.Abstractions;
 using Agentstration.Agents;
 using Agentstration.Application.Work;
-using Agentstration.Extensions;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows.Application;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Agents;
-using Agentstration.Infrastructure.Flows;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
-using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourcePlanning;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
-using Agentstration.Runtime.MicrosoftAgentFramework;
-using Agentstration.Runtime.Profiles;
 using Agentstration.Security.AspNetCoreIdentity;
-using Agentstration.Security.AspNetCoreIdentity.PostgreSql;
 using Agentstration.Sources;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Localization;
 using Agentstration.Web.Configuration;
 using Agentstration.Web.Security;
 using Agentstration.Work;
-using OpenTelemetry.Logs;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
 
 namespace Agentstration.Web.Hosting;
 
@@ -41,6 +30,12 @@ internal sealed record StandaloneHostComposition(
 
 internal static class StandaloneHostCompositionExtensions
 {
+    internal static WebApplicationBuilder AddAgentstrationAdditionalSettings(this WebApplicationBuilder builder)
+    {
+        builder.Services.AddSingleton(builder.Configuration.LoadAgentstrationAdditionalSettings(builder.Environment.ContentRootPath));
+        return builder;
+    }
+
     internal static StandaloneHostComposition AddAgentstrationStandaloneHost(this WebApplicationBuilder builder)
     {
         var bootstrapOptions = new LocalBootstrapOptions();
@@ -53,12 +48,10 @@ internal static class StandaloneHostCompositionExtensions
             bootstrapOptions.GrantPlatformAdministrator = configuredAuthentication.DevelopmentGrantPlatformAdministrator;
         }
 
-        builder.Services.AddSingleton(bootstrapOptions);
         var genAiObservability = builder.Configuration.GetSection(GenAiObservabilityOptions.SectionName).Get<GenAiObservabilityOptions>() ?? new();
         genAiObservability.Validate(builder.Environment.IsDevelopment());
         var toolExecutionCapture = builder.Configuration.GetSection("Agentstration:ToolExecution").Get<ToolExecutionCaptureOptions>() ?? new();
         toolExecutionCapture.Validate();
-        builder.Services.AddSingleton(toolExecutionCapture);
 
         var isTesting = builder.Environment.IsEnvironment("Testing");
         var apiOnlyTesting = isTesting
@@ -106,9 +99,7 @@ internal static class StandaloneHostCompositionExtensions
         string? BuildSqliteConnectionString(string setting, string fileName)
         {
             if (storageProvider == AgentstrationStorageProvider.PostgreSql) return null;
-            var path = isTesting
-                ? Path.Combine(testingStorageDirectory!, fileName)
-                : builder.Configuration[setting] ?? Path.Combine(dataDirectory, fileName);
+            var path = builder.Configuration[setting] ?? Path.Combine(testingStorageDirectory ?? dataDirectory, fileName);
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
             return $"Data Source={path}";
@@ -133,90 +124,62 @@ internal static class StandaloneHostCompositionExtensions
             .Get<RuntimeWorkerDispatchOptions>() ?? new();
         runtimeWorkerDispatchOptions.Validate();
 
-        builder.Services.AddAgentstration(
-            dataDirectory,
-            aiOptions,
-            controlPlaneConnectionString,
-            workPlaneConnectionString,
-            flowConnectionString,
-            runtimeConnectionString,
-            storageOptions,
-            enableHostedServices: hostedServicesEnabled,
-            sourceVerificationIndexOptions: sourceVerificationIndexOptions,
-            sourceRegistryTransportOptions: sourceRegistryTransportOptions,
-            runtimeWorkerLeaseOptions: runtimeWorkerLeaseOptions,
-            runtimeWorkerDispatchOptions: runtimeWorkerDispatchOptions);
+        builder.Services.AddAgentstrationBootstrapHosting(bootstrapOptions, toolExecutionCapture);
+        builder.Services.AddAgentstration(new AgentstrationCompositionOptions
+        {
+            DataDirectory = dataDirectory,
+            LocalStorageRootDirectory = builder.Configuration[Agentstration.Infrastructure.Storage.LocalStorageOptions.ConfigurationKey],
+            Ai = aiOptions,
+            Storage = storageOptions,
+            ArtifactStorageReferences = builder.Configuration.GetSection(Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits.SectionName)
+                .Get<Agentstration.Artifacts.Contracts.ArtifactStorageReferenceLimits>() ?? new(),
+            StorageContent = builder.Configuration.GetSection(Agentstration.Storage.StorageContentOptions.SectionName)
+                .Get<Agentstration.Storage.StorageContentOptions>() ?? new(),
+            KnowledgeAccess = builder.Configuration.GetSection(Agentstration.Knowledge.KnowledgeAccessOptions.SectionName)
+                .Get<Agentstration.Knowledge.KnowledgeAccessOptions>() ?? new(),
+            StructuredIngestion = builder.Configuration.GetSection(Agentstration.Asc.Abstractions.AscStructuredIngestionLimits.SectionName)
+                .Get<Agentstration.Asc.Abstractions.AscStructuredIngestionLimits>() ?? new(),
+            DataSourceContent = builder.Configuration.GetSection(Agentstration.DataSources.DataSourceContentOptions.SectionName)
+                .Get<Agentstration.DataSources.DataSourceContentOptions>() ?? new(),
+            XmlContent = builder.Configuration.GetSection(Agentstration.Schemas.XmlContentOptions.SectionName)
+                .Get<Agentstration.Schemas.XmlContentOptions>() ?? new(),
+            FunctionContent = builder.Configuration.GetSection(Agentstration.Functions.FunctionContentOptions.SectionName)
+                .Get<Agentstration.Functions.FunctionContentOptions>() ?? new(),
+            FlowContent = builder.Configuration.GetSection(Agentstration.Flows.Application.FlowContentOptions.SectionName)
+                .Get<Agentstration.Flows.Application.FlowContentOptions>() ?? new(),
+            ControlPlaneConnectionString = controlPlaneConnectionString,
+            WorkPlaneConnectionString = workPlaneConnectionString,
+            FlowConnectionString = flowConnectionString,
+            RuntimeConnectionString = runtimeConnectionString,
+            EnableHostedServices = hostedServicesEnabled,
+            SourceVerificationIndex = sourceVerificationIndexOptions,
+            SourceRegistryTransport = sourceRegistryTransportOptions,
+            RuntimeWorkerLease = runtimeWorkerLeaseOptions,
+            RuntimeWorkerDispatch = runtimeWorkerDispatchOptions
+        });
         builder.Services.AddAgentstrationModelProviders(builder.Configuration, useManagedProfileResolver);
-        builder.Services.AddSingleton<ModelProviderManagementService>();
-        builder.Services.AddSingleton<ModelDiscoveryService>();
-        builder.Services.AddSingleton<IParameterUsageProvider, ModelProviderParameterUsageProvider>();
-        builder.Services.AddSingleton<SourceProviderManagementService>();
-        builder.Services.AddSingleton<IModelProviderConfigurationStore>(provider => provider.GetRequiredService<ModelProviderManagementService>());
-        builder.Services.AddSingleton<ModelProfileManagementService>();
-        builder.Services.AddSingleton<ModelProfileOptionMigrationService>();
-        builder.Services.AddSingleton<IModelProfileStore>(provider => provider.GetRequiredService<ModelProfileManagementService>());
-        builder.Services.AddSingleton<IModelDeploymentStore>(provider => provider.GetRequiredService<ModelProfileManagementService>());
-        builder.Services.AddSingleton<IModelProfileReferenceValidator>(provider => provider.GetRequiredService<ModelProfileManagementService>());
-        builder.Services.AddSingleton<ExtensionRegistrationManagementService>();
-        builder.Services.AddSingleton<AepEnrollmentSettingsService>();
-        builder.Services.AddSingleton<AepEnrollmentService>();
-        builder.Services.AddSingleton<AwpWorkerIdentityService>();
-        builder.Services.AddSingleton<StandardRuntimeProfileSeeder>();
-        builder.Services.AddSingleton<ResourceScopeInventoryService>();
-        builder.Services.AddSingleton<ExtensionManagementService>();
-        builder.Services.AddSingleton<ExtensionInventoryService>();
-        builder.Services.AddSingleton(builder.Configuration
-            .GetSection(AepEnrollmentPolicyOptions.SectionName)
-            .Get<AepEnrollmentPolicyOptions>() ?? new());
-        builder.Services.AddSingleton<ExtensionSourceDiscoveryService>();
-        builder.Services.AddSingleton<IAepEnrollmentAnnouncementProvisioner>(provider => provider.GetRequiredService<ExtensionSourceDiscoveryService>());
-        builder.Services.AddAgentstrationApi(builder.Configuration, builder.Environment);
-        if (!apiOnlyTesting)
-        {
-            builder.Services.AddRazorPages();
-            builder.Services.AddRazorComponents().AddInteractiveServerComponents();
-        }
-        builder.Services.AddAgentstrationLocalization(builder.Configuration);
-        if (storageProvider == AgentstrationStorageProvider.PostgreSql)
-            builder.Services.AddAgentstrationPostgreSqlIdentity(
-                identityConnectionString,
-                dataProtectionKeysPath,
-                useDevelopmentPasswordPolicy: builder.Environment.IsDevelopment());
-        else
-            builder.Services.AddAgentstrationLocalIdentity(
-                identityConnectionString,
-                dataProtectionKeysPath,
-                useDevelopmentPasswordPolicy: builder.Environment.IsDevelopment());
-        builder.Services.AddScoped<DeclarativeBootstrapService>();
+        builder.Services.AddAgentstrationModelManagement();
+        builder.Services.AddAgentstrationExtensionHosting(builder.Configuration);
+        builder.Services.AddAgentstrationServerPresentation(builder.Configuration, builder.Environment, apiOnlyTesting);
+        builder.Services.AddAgentstrationHostIdentity(
+            storageProvider, identityConnectionString, dataProtectionKeysPath, builder.Environment.IsDevelopment());
         builder.Services.AddAgentstrationWebConsole(builder.Configuration, builder.Environment);
-
-        if (hostedServicesEnabled)
-        {
-            builder.Services.AddHostedService<LocalWorkExecutionWorker>();
-            builder.Services.AddHostedService<RuntimeAssignmentLeaseReaper>();
-            builder.Services.AddHostedService<FlowRunRecoveryWorker>();
-            builder.Services.AddHostedService<SourceRefreshWorker>();
-        }
-
-        if (testingStorageDirectory is not null)
-        {
-            var sqliteConnectionStrings = storageProvider == AgentstrationStorageProvider.Sqlite
-                ? new[]
-                {
-                    identityConnectionString,
-                    controlPlaneConnectionString!,
-                    workPlaneConnectionString!,
-                    flowConnectionString!,
-                    runtimeConnectionString!
-                }
-                : [];
-            builder.Services.AddSingleton(provider => new TestingDataDirectoryCleanup(
-                testingStorageDirectory,
-                sqliteConnectionStrings,
-                provider.GetRequiredService<ILogger<TestingDataDirectoryCleanup>>()));
-        }
-
-        if (openTelemetryEnabled) AddOpenTelemetry(builder);
+        builder.Services.AddAgentstrationBackgroundWorkers(hostedServicesEnabled);
+        var sqliteConnectionStrings = storageProvider == AgentstrationStorageProvider.Sqlite
+            ? new[]
+            {
+                identityConnectionString,
+                controlPlaneConnectionString!,
+                workPlaneConnectionString!,
+                flowConnectionString!,
+                runtimeConnectionString!
+            }
+            : [];
+        builder.Services.AddAgentstrationTestingCleanup(testingStorageDirectory, sqliteConnectionStrings);
+        builder.Services.AddAgentstrationHostObservability(builder.Logging, builder.Configuration, openTelemetryEnabled);
+        builder.Services.DeferBootstrapWorkers();
+        builder.Services.AddSingleton<BootstrapStartupLifecycle>();
+        builder.Services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<BootstrapStartupLifecycle>());
 
         return new(configuredAuthentication, genAiObservability, testingStorageDirectory, apiOnlyTesting);
     }
@@ -232,14 +195,39 @@ internal static class StandaloneHostCompositionExtensions
                 composition.GenAiObservability.HttpPayloadCapture.MaximumBodyLength);
         }
 
+        app.UseRequestLocalization();
+        if (!composition.ApiOnlyTesting) app.UseMiddleware<BootstrapStartupPageMiddleware>();
+        app.Use(async (context, next) =>
+        {
+            var startup = context.RequestServices.GetRequiredService<BootstrapStartupState>();
+            var announcement = HttpMethods.IsPost(context.Request.Method)
+                && string.Equals(context.Request.Path.Value?.TrimEnd('/'), "/api/aep/enrollments/announce", StringComparison.OrdinalIgnoreCase);
+            var workerProtocol = startup.WorkerCommunicationOpen
+                && BootstrapAdministrationAccess.IsWorkerCommunicationEndpoint(context.GetEndpoint());
+            if (!startup.IsReady && !context.Request.Path.StartsWithSegments("/health") && !announcement && !workerProtocol
+                && !(startup.AdministrationReady && (BootstrapAdministrationAccess.IsAdministrationPath(context.Request.Path)
+                    || BootstrapAdministrationAccess.IsInspectionRead(context.Request)
+                    || BootstrapAdministrationAccess.IsLoginOrAsset(context.Request.Path)
+                    || BootstrapAdministrationAccess.IsConsoleNavigation(context.Request))))
+            {
+                await Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
+                    extensions: new Dictionary<string, object?> { ["code"] = "bootstrap_initializing" }).ExecuteAsync(context);
+                return;
+            }
+            await next(context);
+        });
         app.UseExceptionHandler();
         app.UseStatusCodePages();
-        app.UseRequestLocalization();
         app.UseRateLimiter();
         app.UseAuthentication();
         app.UseMiddleware<PrincipalResolutionMiddleware>();
         app.UseMiddleware<RequestContextMiddleware>();
-        app.UseMiddleware<StandardManagementDataMiddleware>();
+        app.UseMiddleware<AepDiscoveryOperationMiddleware>();
+        app.UseMiddleware<BootstrapStartupAdmissionMiddleware>();
+        app.UseWhen(context => context.RequestServices.GetRequiredService<BootstrapStartupState>().IsReady
+            && !context.Request.Path.StartsWithSegments("/api/bootstrap/startup")
+            && context.Request.Path != "/startup/progress",
+            branch => branch.UseMiddleware<StandardManagementDataMiddleware>());
         app.UseAuthorization();
         if (!composition.ApiOnlyTesting) app.UseAntiforgery();
         app.MapAgentstrationApi();
@@ -255,10 +243,16 @@ internal static class StandaloneHostCompositionExtensions
         }
     }
 
+    internal static Task RunAgentstrationStandaloneHostAsync(this WebApplication app) =>
+        app.Lifetime.ApplicationStarted.IsCancellationRequested ? app.WaitForShutdownAsync() : app.RunAsync();
+
     internal static async Task InitializeAgentstrationStandaloneHostAsync(
         this WebApplication app,
         StandaloneHostComposition composition)
     {
+        var startupState = app.Services.GetRequiredService<BootstrapStartupState>();
+        startupState.Begin();
+        Task? hostStart = null;
         var testingDataDirectoryCleanup = composition.TestingDataDirectory is not null
             ? app.Services.GetRequiredService<TestingDataDirectoryCleanup>()
             : null;
@@ -277,16 +271,25 @@ internal static class StandaloneHostCompositionExtensions
                 await app.Services.GetRequiredService<FlowRunService>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<RuntimeRunService>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<ResourcePlanService>().InitializeAsync(app.Lifetime.ApplicationStopping);
-
+            }
+            // Do not let the startup System execution context flow into the HTTP
+            // listener or background service execution contexts.
+            using (ExecutionContext.SuppressFlow())
+                hostStart = Task.Run(() => app.StartAsync(app.Lifetime.ApplicationStopping), CancellationToken.None);
+            var listenerStarted = app.Services.GetRequiredService<BootstrapStartupLifecycle>().ListenerStarted;
+            await await Task.WhenAny(hostStart, listenerStarted);
+            using (startupScopes.PushSystem())
+            {
                 await app.Services.GetRequiredService<IInstanceInitializationCoordinator>().RunAsync(async token =>
                 {
                     await app.Services.GetRequiredService<SourceRegistryManagementService>().EnsureOfficialAsync(token);
                     if (string.Equals(composition.Authentication.Mode, ApiAuthenticationOptions.Development, StringComparison.OrdinalIgnoreCase))
                         bootstrapContext = await app.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(token);
-                    await app.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(token);
-                    if (app.Configuration.GetValue("Agentstration:Extensions:DiscoverOnStartup", false))
-                        await app.Services.GetRequiredService<ExtensionSourceDiscoveryService>().DiscoverForActiveWorkspacesAsync(token);
-                    await app.Services.ApplyDeclarativeBootstrapAsync(token);
+                    await app.Services.GetRequiredService<IOperationalTopologyProvisioner>().EnsureAllAsync(token);
+                    if (!app.Configuration.GetValue<bool>("Agentstration:Bootstrap:InitialBootstrapEnabled"))
+                        await app.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(token);
+                    await BootstrapStartupRetry.ExecuteAsync(app.Services, token);
+                    await app.Services.GetRequiredService<IOperationalTopologyProvisioner>().EnsureAllAsync(token);
                     if (app.Configuration.GetValue("Agentstration:Extensions:DiscoverOnStartup", false))
                         await app.Services.GetRequiredService<ExtensionSourceDiscoveryService>().DiscoverForActiveWorkspacesAsync(token);
                     await app.Services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(token);
@@ -296,55 +299,26 @@ internal static class StandaloneHostCompositionExtensions
                             bootstrapContext,
                             includeInteractiveDemo: !app.Environment.IsEnvironment("Testing"),
                             token);
-                }, app.Lifetime.ApplicationStopping);
+                }, app.Lifetime.ApplicationStopping, runWhenReady: true);
+                await app.Services.GetRequiredService<AepAutomaticEnrollmentService>().ActivateAsync(app.Lifetime.ApplicationStopping);
             }
-
+            startupState.Complete();
+            await hostStart;
         }
-        catch
+        catch (Exception exception)
         {
+            startupState.Fail(exception);
+            if (startupState.AdministrationReady && !app.Lifetime.ApplicationStopping.IsCancellationRequested)
+            {
+                var diagnostic = startupState.Read().Failure;
+                app.Logger.LogError("Bootstrap failed ({ReasonCode}, diagnostic {DiagnosticId}). Administration remains available; readiness and execution remain disabled. Correct the configuration and restart to retry.", diagnostic?.Code, diagnostic?.DiagnosticId);
+                if (hostStart is not null) await hostStart;
+                return;
+            }
+            if (hostStart is not null)
+                await app.StopAsync(CancellationToken.None);
             testingDataDirectoryCleanup?.Dispose();
             throw;
         }
-    }
-
-    private static void AddOpenTelemetry(WebApplicationBuilder builder)
-    {
-        var otlpEnabled = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
-        builder.Logging.AddOpenTelemetry(logging =>
-        {
-            logging.SetResourceBuilder(ResourceBuilder.CreateDefault().AddService("Agentstration.Web"));
-            logging.IncludeScopes = true;
-            logging.IncludeFormattedMessage = true;
-            if (otlpEnabled) logging.AddOtlpExporter();
-        });
-        builder.Services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService("Agentstration.Web"))
-            .WithTracing(tracing =>
-            {
-                tracing
-                    .AddAspNetCoreInstrumentation()
-                    .AddHttpClientInstrumentation()
-                    .AddSource(
-                        WorkItemService.ActivitySource.Name,
-                        RuntimeRunService.ActivitySource.Name,
-                        FlowRunService.ActivitySource.Name,
-                        AgentFrameworkRuntimeFactory.TelemetrySourceName,
-                        GenAiObservabilityOptions.ChatClientSourceName,
-                        GenAiHttpPayloadCaptureHandler.TelemetrySourceName);
-                if (otlpEnabled) tracing.AddOtlpExporter();
-            })
-            .WithMetrics(metrics =>
-            {
-                metrics
-                    .AddAspNetCoreInstrumentation()
-                    .AddHttpClientInstrumentation()
-                    .AddMeter(
-                        WorkItemService.Meter.Name,
-                        FlowRunService.Meter.Name,
-                        SourceRegistryManagementService.Meter.Name,
-                        AgentFrameworkRuntimeFactory.TelemetrySourceName,
-                        GenAiObservabilityOptions.ChatClientSourceName);
-                if (otlpEnabled) metrics.AddOtlpExporter();
-            });
     }
 }

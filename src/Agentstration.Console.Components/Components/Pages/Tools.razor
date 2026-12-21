@@ -1,33 +1,87 @@
 @page "/tools"
+@implements IDisposable
 @inject IToolsClient Client
+@inject IServiceProvider Services
+@inject ConsoleContextState Context
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ToolsStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExtensionStrings> ExtensionLocalizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <PageTitle>@T("Title") · Agentstration</PageTitle>
-<PageHeader Title="@T("Title")" Description="@T("Description")" TestId="resource-tools">
-    <Actions><a class="button-secondary" href="/tools/providers">@T("Providers")</a><button class="button-secondary" @onclick="LoadAsync">@T("Refresh")</button></Actions>
-</PageHeader>
-<ResourceTabs Label="@T("SectionsLabel")"><a class="active" href="/tools">@T("Catalog")</a><a href="/tools/sets">@T("ToolSets")</a><a href="/tools/categories">@T("Categories")</a><a href="/tools/definitions">@T("Definitions")</a><a href="/tools/providers">@T("Providers")</a></ResourceTabs>
+<ResourceCollectionTemplate TItem="ToolResource" Title="@T("Title")" Description="@T("Description")" TestId="resource-tools"
+                            IdentityColumn="IdentityColumn" Columns="Columns" AdditionalFilters="ExtraFilters" Items="PageItems" ContextKey="@contextKey"
+                            Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
+                            SearchEnabled SearchLabel="@Shared["Search"]" SearchPlaceholder="@Shared["Search"]"
+                            EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" OnRefresh="LoadAsync" OnRetry="RetryAsync">
+    <Navigation><ResourceTabs Label="@T("SectionsLabel")"><a class="active" href="@Navigate("/tools")">@T("Catalog")</a><a href="@Navigate("/tools/sets")">@T("ToolSets")</a><a href="@Navigate("/tools/categories")">@T("Categories")</a><a href="@Navigate("/tools/definitions")">@T("Definitions")</a><a href="@Navigate("/tools/providers")">@T("Providers")</a></ResourceTabs></Navigation>
+    <ItemActions Context="item"><CollectionActions ResourceName="@item.Name">
+        <a href="@(ToolUrl(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
+        @if (CanPreviewEdit(item)) { <a href="@(ToolUrl(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Shared["EditDefinition"]</a> }
+        <button type="button" disabled="@(item.ScopeRef is null)" data-testid="tool-preview" @onclick="() => OpenPreview(item)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+    </CollectionActions></ItemActions>
+</ResourceCollectionTemplate>
 
-@if (loading) { <LoadingState Message="@T("Loading")" /> }
-else if (error is not null) { <ErrorState Message="@error" /> }
-else if (tools.Count == 0) { <EmptyState Title="@T("EmptyTitle")" Message="@T("EmptyMessage")" /> }
-else
-{
-    <DataGrid TItem="ToolResource" Items="tools">
-        <Header><tr><th>@T("Tool")</th><th>@T("Provider")</th><th>@T("Availability")</th><th>@T("Enabled")</th><th></th></tr></Header>
-        <Row Context="tool"><tr><td><span class="resource-name-with-scope"><strong>@tool.Definition.DisplayName</strong><ResourceScopeBadge ScopeRef="tool.ScopeRef" Compact /></span><code>@tool.Definition.ExternalId</code></td><td>@ResourceName(tool.Definition.Provider?.ResourceId)</td><td><StatusBadge Text="@AvailabilityLabel(tool.Definition.Discovery?.Available == true)" Status="@(tool.Definition.Discovery?.Available == true ? UiStatus.Success : UiStatus.Warning)" /></td><td>@BooleanLabel(tool.Definition.Enabled)</td><td><a class="text-button" href="@ToolUrl(tool)">@T("Details")</a></td></tr></Row>
-    </DataGrid>
-}
+<ResourceCollectionPreview @ref="preview" ResourceKind="@ToolResourceKinds.Tool" ContextKey="@contextKey" Enabled="@(contextKey is not null && Context.Error is null && loadState.Status != ResourceLoadStatus.Forbidden && Context.HasPermission(AuthorizationPermissions.ResourcesRead))">
+    <ChildContent Context="address"><ToolResourcePreview Address="address" OverviewHref="@PreviewUrl(address, "overview")" DefinitionHref="@PreviewUrl(address, "definition/configuration")" /></ChildContent>
+</ResourceCollectionPreview>
 
 @code {
-    private IReadOnlyList<ToolResource> tools = []; private bool loading = true; private string? error;
+    private ResourceCollectionPreview? preview;
+    private bool CanPreviewEdit(ToolResource item) => false;
+    private void OpenPreview(ToolResource item) { if (item.ScopeRef is { } owner) preview?.Open(ScopedResourceAddress.Create(owner, item.Namespace, ToolResourceKinds.Tool, item.Name)); }
+    private string PreviewUrl(ScopedResourceAddress address, string section) => ResourceOwnershipContext.Resource(Services, "/tools", address.Name, address.Namespace, address.ScopeRef).Split('#')[0] + "#" + section;
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private string AvailabilityLabel(bool available) => T(available ? "Available" : "Unavailable");
     private string BooleanLabel(bool value) => T(value ? "Yes" : "No");
-    protected override Task OnInitializedAsync() => LoadAsync();
-    private async Task LoadAsync() { loading = true; error = null; try { tools = await Client.GetToolsAsync(); } catch (Exception ex) { error = ex.Message; } finally { loading = false; } }
-    private static string ResourceName(string? id) => id ?? "—";
-    private static string ToolUrl(ToolResource tool) => tool.Namespace.IsDefault
-        ? $"/tools/{Uri.EscapeDataString(tool.Name)}"
-        : $"/tools/{Uri.EscapeDataString(tool.Name)}?namespace={Uri.EscapeDataString(tool.Namespace.Value)}";
+    private string Navigate(string path) => ResourceOwnershipContext.PreserveNavigation(path, Services);
+    private CollectionColumn<ToolResource> IdentityColumn => new("identity", T("Tool"), tool => @<CollectionIdentity DisplayName="@tool.Definition.DisplayName" Namespace="@tool.Namespace.Value" Name="@tool.Name" Href="@(ToolUrl(tool) + "#overview")" IconName="wrench">
+        <IconBadges><ResourceScopeBadge ScopeRef="tool.ScopeRef" ShowName IconOnly /><StatusBadge Text="@AvailabilityLabel(tool.Definition.Discovery?.Available == true)" Status="@(tool.Definition.Discovery?.Available == true ? UiStatus.Success : UiStatus.Warning)" IconOnly /><ManagedResourceBadge IsManaged="@tool.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" IconOnly /></IconBadges>
+    </CollectionIdentity>)
+    {
+        Filters = [new("availability", T("Availability"), CollectionFilterKind.Choice) { Options = [new("available", T("Available")), new("unavailable", T("Unavailable"))] }]
+    };
+    private IReadOnlyList<CollectionColumn<ToolResource>> Columns =>
+    [
+        new("provider", T("Provider"), tool => @<text>@if (ManagingExtension(tool) is { } extension) {
+            <div class="tool-catalog-owner"><a class="tool-catalog-extension" href="@ExtensionUrl(extension)">@extension.DisplayName</a><div class="tool-catalog-provenance"><code>@extension.ExtensionId</code><span>@ExtensionLocalizer["ExtensionVersion"]: @extension.Version</span><ResourceScopeBadge ScopeRef="extension.RegistrationScopeRef" Compact /></div>
+            @if (tool.Governance.Origin.Version is { } originVersion) { <small>@T("OriginVersion"): @originVersion</small> }</div>
+        } else { <div class="tool-catalog-owner"><strong>@ProviderDisplayName(tool)</strong></div> }</text>)
+
+    ];
+    private IReadOnlyList<CollectionFilter> ExtraFilters =>
+    [
+        new("enabled", T("Enabled"), CollectionFilterKind.Choice) { Options = [new("true", BooleanLabel(true)), new("false", BooleanLabel(false))] },
+        new("namespace", Shared["Namespace"], CollectionFilterKind.Choice)
+        {
+            Options = (items ?? []).Select(tool => tool.Namespace.Value).Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray()
+        },
+        new("scope", ExtensionLocalizer["Scope"], CollectionFilterKind.Choice)
+        {
+            Options = (items ?? []).Select(tool => tool.ScopeRef?.Value).OfType<string>().Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray()
+        }
+    ];
+    private string ProviderDisplayName(ToolResource tool)
+    {
+        return ManagingExtension(tool)?.DisplayName ?? providers.FirstOrDefault(value =>
+            value.Name == tool.Definition.Provider?.Name && value.Namespace == (tool.Definition.Provider?.Namespace ?? tool.Namespace)
+            && value.ScopeRef == (tool.Definition.Provider?.ScopeRef ?? tool.ScopeRef))?.Definition.DisplayName
+            ?? T("Provider");
+    }
+    private ExtensionInventoryItemResponse? ManagingExtension(ToolResource tool)
+    {
+        var provider = providers.SingleOrDefault(value => value.Name == tool.Definition.Provider?.Name
+            && value.Namespace == (tool.Definition.Provider?.Namespace ?? tool.Namespace)
+            && value.ScopeRef == (tool.Definition.Provider?.ScopeRef ?? tool.ScopeRef));
+        var extension = provider?.Definition.Aep?.Extension;
+        if (extension is null) return null;
+        return extensions.SingleOrDefault(value => value.RegistrationName == extension.Name
+            && value.RegistrationNamespace == (extension.Namespace ?? provider!.Namespace).Value
+            && value.RegistrationScopeRef == (extension.ScopeRef ?? provider!.ScopeRef));
+    }
+    private string ToolUrl(ToolResource tool) => ResourceOwnershipContext.Resource(Services, "/tools", tool.Name, tool.Namespace, tool.ScopeRef);
+    private static string ExtensionUrl(ExtensionInventoryItemResponse extension)
+    {
+        var scope = extension.RegistrationScopeRef ?? ResourceScopeRef.Instance;
+        return $"/extensions/{Uri.EscapeDataString(extension.RegistrationName!)}?namespace={Uri.EscapeDataString(extension.RegistrationNamespace)}&scopeRef={Uri.EscapeDataString(scope.Value)}&context={Uri.EscapeDataString(scope.Value)}";
+    }
 }

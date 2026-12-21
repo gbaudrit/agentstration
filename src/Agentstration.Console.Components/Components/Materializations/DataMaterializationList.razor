@@ -1,0 +1,124 @@
+@using Agentstration.Web.Components.Pages
+@using Agentstration.DataSpaces
+@implements IDisposable
+@inject IDataMaterializationsClient Client
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
+
+<PageTitle>@T("Materialization.List") · Agentstration</PageTitle>
+<ResourceCollectionTemplate TItem="DataMaterializationResource" Title="@T("Materialization.List")" TestId="data-materialization-list"
+    IdentityColumn="Identity" Columns="Columns" Items="items" ContextKey="@context"
+    LoadState="load" Query="query" QueryChanged="LoadAsync" OnRefresh="RefreshAsync" OnRetry="RefreshAsync"
+    Pagination="pagination" EmptyTitle="@T("Materialization.Empty")" ItemActions="Actions" PrimaryActions="CreateAction" EmptyActions="CreateAction" />
+
+@code {
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<DataMaterializationResource> items = [];
+    private CollectionQuery query = new();
+    private CollectionPagination? pagination;
+    private ResourceLoadState load = new(ResourceLoadStatus.Loading);
+    private string? context;
+    private int revision;
+    private bool disposed;
+    private string T(string key) => Localizer[key].Value;
+    private string Link(DataMaterializationResource space) => ResourceOwnershipContext.Resource(Services, "/data-materializations", space.Name, space.Namespace, space.ScopeRef);
+    private string? ContextKey => Context.Current is { } current
+        ? $"{current.UserId:D}|{current.SelectedScopeRef}|{Context.HasPermission(AuthorizationPermissions.ResourcesRead)}"
+        : null;
+
+    private RenderFragment? CreateAction => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
+        ? @<a class="button-primary" href="@ResourceOwnershipContext.PreserveNavigation("/data-materializations/new", Services)">@T("Materialization.Create")</a>
+        : null;
+
+    private RenderFragment<DataMaterializationResource> Actions => item => @<CollectionActions ResourceName="@item.DisplayName">
+        <a href="@(Link(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Forms["OpenItem"]</a>
+        @if (Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && ResourceOwnershipContext.CanManage(item.ScopeRef, Services))
+        {
+            <a href="@(Link(item) + "#versions")"><UiIcon Name="pencil" />@Forms["EditDefinition"]</a>
+        }
+    </CollectionActions>;
+
+    private CollectionColumn<DataMaterializationResource> Identity => new("identity", T("Materialization.Definition"),
+        space => @<CollectionIdentity DisplayName="@space.DisplayName" Name="@space.Name" Namespace="@space.Namespace.Value" Href="@(Link(space) + "#overview")" IconName="database">
+            <IconBadges><ResourceScopeBadge ScopeRef="space.ScopeRef" IconOnly /></IconBadges>
+        </CollectionIdentity>);
+    private IReadOnlyList<CollectionColumn<DataMaterializationResource>> Columns =>
+    [new("version", T("Materialization.PublicationVersion"), item => @<code>@(item.Versions.LastOrDefault()?.Version ?? "—")</code>)];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Context.EnsureLoadedAsync(cancellation.Token);
+        if (disposed) return;
+        context = ContextKey;
+        Context.Changed += ContextChanged;
+        await RefreshAsync();
+    }
+
+    private Task RefreshAsync() => LoadAsync(query);
+
+    private async Task LoadAsync(CollectionQuery requested)
+    {
+        query = requested;
+        var request = ++revision;
+        load = pagination is null ? new(ResourceLoadStatus.Loading) : new(ResourceLoadStatus.Refreshing) { HasContent = true };
+        if (!Context.HasPermission(AuthorizationPermissions.ResourcesRead))
+        {
+            items = [];
+            pagination = null;
+            load = new(ResourceLoadStatus.Forbidden);
+            return;
+        }
+        try
+        {
+            var result = await Client.ListAsync(checked((requested.Page - 1) * requested.PageSize), requested.PageSize, cancellation.Token);
+            if (request != revision) return;
+            if (requested.Page > 1 && result.Value.Count == 0)
+            {
+                requested = requested with { Page = 1 };
+                query = requested;
+                result = await Client.ListAsync(0, requested.PageSize, cancellation.Token);
+                if (request != revision) return;
+            }
+            items = result.Value;
+            pagination = new(requested.Page, requested.PageSize, result.NextLink is not null);
+            load = new(ResourceLoadStatus.Ready);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        {
+            if (request != revision) return;
+            if (exception is AgentstrationApiException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized })
+            {
+                items = [];
+                pagination = null;
+                load = new(ResourceLoadStatus.Forbidden);
+            }
+            else load = new(ResourceLoadStatus.Failed) { HasContent = pagination is not null };
+        }
+    }
+
+    private void ContextChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            var current = ContextKey;
+            if (disposed || context == current) return;
+            context = current;
+            items = [];
+            pagination = null;
+            await LoadAsync(new());
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        revision++;
+        Context.Changed -= ContextChanged;
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
+}

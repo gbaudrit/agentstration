@@ -19,8 +19,10 @@ public sealed class AgentEditorModel
     [Required] public string Instructions { get; set; } = string.Empty;
     [Required] public string ModelProfileName { get; set; } = string.Empty;
     [Required] public string ModelProfileNamespace { get; set; } = ResourceNamespace.Default.Value;
+    public ResourceScopeRef? ModelProfileScopeRef { get; set; }
     [Required] public string RuntimeProfileName { get; set; } = string.Empty;
     [Required] public string RuntimeProfileNamespace { get; set; } = ResourceNamespace.Default.Value;
+    public ResourceScopeRef? RuntimeProfileScopeRef { get; set; }
     public string ToolNames { get; set; } = string.Empty;
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; set; } = [];
     public string Tags { get; set; } = string.Empty;
@@ -28,6 +30,7 @@ public sealed class AgentEditorModel
     public AgentProperties? SourceDefinition { get; set; }
     public JsonElement? InputSchema { get; set; }
     public SchemaBinding? InputSchemaBinding { get; set; }
+    public Agentstration.Schemas.DataContractDefinition? OutputContract { get; set; }
     public JsonElement? OutputSchema { get; set; }
     public SchemaBinding? OutputSchemaBinding { get; set; }
 
@@ -35,10 +38,12 @@ public sealed class AgentEditorModel
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (string.Equals(ModelProfileName, profile.Name, StringComparison.Ordinal)
-            && string.Equals(ModelProfileNamespace, profile.Namespace, StringComparison.Ordinal))
+            && string.Equals(ModelProfileNamespace, profile.Namespace, StringComparison.Ordinal)
+            && ModelProfileScopeRef == profile.ScopeRef)
             return false;
         ModelProfileName = profile.Name;
         ModelProfileNamespace = profile.Namespace;
+        ModelProfileScopeRef = profile.ScopeRef;
         return true;
     }
 
@@ -56,19 +61,20 @@ public sealed class AgentEditorModel
             {
                 DisplayName = DisplayName.Trim(),
                 Instructions = Instructions.Trim(),
-                ModelProfile = new ResourceReference(ModelProfileName.Trim(), @namespace: ResourceNamespace.Parse(ModelProfileNamespace))
+                ModelProfile = new ResourceReference(ModelProfileName.Trim(), ModelProfileScopeRef, ResourceNamespace.Parse(ModelProfileNamespace))
             }) with
             {
                 DisplayName = DisplayName.Trim(),
                 Description = NullIfWhiteSpace(Description),
                 Handler = Handler.Trim(),
                 Instructions = Instructions.Trim(),
-                ModelProfile = new ResourceReference(ModelProfileName.Trim(), @namespace: ResourceNamespace.Parse(ModelProfileNamespace)),
-                RuntimeProfile = new ResourceReference(RuntimeProfileName.Trim(), @namespace: ResourceNamespace.Parse(RuntimeProfileNamespace)),
+                ModelProfile = new ResourceReference(ModelProfileName.Trim(), ModelProfileScopeRef, ResourceNamespace.Parse(ModelProfileNamespace)),
+                RuntimeProfile = new ResourceReference(RuntimeProfileName.Trim(), RuntimeProfileScopeRef, ResourceNamespace.Parse(RuntimeProfileNamespace)),
                 Tools = tools,
                 ToolSets = ToolSets,
                 InputSchema = InputSchema?.Clone(),
                 InputSchemaBinding = InputSchemaBinding,
+                OutputContract = OutputContract,
                 OutputSchema = OutputSchema?.Clone(),
                 OutputSchemaBinding = OutputSchemaBinding
             }
@@ -85,13 +91,16 @@ public sealed class AgentEditorModel
         Instructions = resource.Definition.Instructions,
         ModelProfileName = resource.Definition.ModelProfile.Name,
         ModelProfileNamespace = (resource.Definition.ModelProfile.Namespace ?? resource.Namespace).Value,
+        ModelProfileScopeRef = resource.Definition.ModelProfile.ScopeRef,
         RuntimeProfileName = resource.Definition.RuntimeProfile.Name,
         RuntimeProfileNamespace = (resource.Definition.RuntimeProfile.Namespace ?? resource.Namespace).Value,
+        RuntimeProfileScopeRef = resource.Definition.RuntimeProfile.ScopeRef,
         ToolNames = string.Join(Environment.NewLine, resource.Definition.Tools.Select(tool => tool.Name)),
         ToolSets = resource.Definition.ToolSets,
         InputSchema = resource.Definition.InputSchema?.Clone(),
         InputSchemaBinding = resource.Definition.InputSchemaBinding,
-        OutputSchema = resource.Definition.OutputSchema?.Clone(),
+        OutputContract = resource.Definition.OutputContract,
+        OutputSchema = (resource.Definition.OutputSchema ?? (resource.Definition.OutputContract is { Mode: Agentstration.Schemas.DataContractMode.Fixed } ? resource.Definition.OutputContract.Schema : null))?.Clone(),
         OutputSchemaBinding = resource.Definition.OutputSchemaBinding,
         Tags = Format(resource.Metadata.Tags),
         Annotations = Format(resource.Metadata.Annotations),
@@ -108,13 +117,16 @@ public sealed class AgentEditorModel
         Instructions = request.Definition.Instructions,
         ModelProfileName = request.Definition.ModelProfile.Name,
         ModelProfileNamespace = (request.Definition.ModelProfile.Namespace ?? ResourceNamespace.Default).Value,
+        ModelProfileScopeRef = request.Definition.ModelProfile.ScopeRef,
         RuntimeProfileName = request.Definition.RuntimeProfile.Name,
         RuntimeProfileNamespace = (request.Definition.RuntimeProfile.Namespace ?? ResourceNamespace.Default).Value,
+        RuntimeProfileScopeRef = request.Definition.RuntimeProfile.ScopeRef,
         ToolNames = string.Join(Environment.NewLine, request.Definition.Tools.Select(tool => tool.Name)),
         ToolSets = request.Definition.ToolSets,
         InputSchema = request.Definition.InputSchema?.Clone(),
         InputSchemaBinding = request.Definition.InputSchemaBinding,
-        OutputSchema = request.Definition.OutputSchema?.Clone(),
+        OutputContract = request.Definition.OutputContract,
+        OutputSchema = (request.Definition.OutputSchema ?? (request.Definition.OutputContract is { Mode: Agentstration.Schemas.DataContractMode.Fixed } ? request.Definition.OutputContract.Schema : null))?.Clone(),
         OutputSchemaBinding = request.Definition.OutputSchemaBinding,
         Tags = Format(request.Metadata.Tags),
         Annotations = Format(request.Metadata.Annotations),

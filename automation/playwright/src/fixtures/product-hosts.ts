@@ -3,10 +3,10 @@ import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import { createServer, request as createRequest, type Server } from 'node:http';
-import net from 'node:net';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { automationRoot, repositoryRoot } from './repository.js';
+import { withReservedLoopbackPorts, type LoopbackPortReservation } from './reserved-ports.js';
 
 export interface ProductAddresses {
   consoleUrl: string;
@@ -14,9 +14,15 @@ export interface ProductAddresses {
 }
 
 export interface ProductHosts extends ProductAddresses {
+  formPendingInteractionId?: string;
+  sourcePolicy?: SourcePolicyTestControl;
   platformHealth?: PlatformHealthTestControl;
   runtimeWorker?: RuntimeWorkerTestControl;
   stop(): Promise<void>;
+}
+
+export interface SourcePolicyTestControl {
+  change(command: { advanceSeconds?: number; failWrites?: boolean; reconcile?: boolean }): Promise<void>;
 }
 
 export interface PlatformHealthTestControl {
@@ -64,44 +70,98 @@ interface ControlledWorkerAuthorityProxy {
 
 const startupTimeoutMilliseconds = 180_000;
 
-export async function startProductHosts(authenticationMode: 'Development' | 'Local' = 'Development'): Promise<ProductHosts> {
+export async function startProductHosts(
+  authenticationMode: 'Development' | 'Local' = 'Development',
+  aiProvider: 'Deterministic' | 'Managed' = 'Deterministic',
+  acquisitionFailureFixture = false,
+  governedInventoryFixture = false,
+  organizationStructureFixture = false,
+  sourcePolicyFixture = false,
+  initialBootstrapEnabled = true,
+  formPendingFixture = false,
+  bootstrapProvenanceFixture = false,
+  collectionLayoutFixture = false,
+): Promise<ProductHosts> {
+  if (collectionLayoutFixture && !governedInventoryFixture) throw new Error('Collection layout data requires the inventory fixture.');
+  if (formPendingFixture && !organizationStructureFixture) throw new Error('Pending form data requires the organization fixture.');
+  if ([acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture].filter(Boolean).length > 1) throw new Error('Browser fixture hosts are mutually exclusive.');
+  return await withReservedLoopbackPorts(7, ports => startProductHostsOnPorts(
+    authenticationMode, aiProvider, acquisitionFailureFixture, governedInventoryFixture, organizationStructureFixture, sourcePolicyFixture, initialBootstrapEnabled, formPendingFixture, bootstrapProvenanceFixture, collectionLayoutFixture, ports,
+  ));
+}
+
+async function startProductHostsOnPorts(
+  authenticationMode: 'Development' | 'Local',
+  aiProvider: 'Deterministic' | 'Managed',
+  acquisitionFailureFixture: boolean,
+  governedInventoryFixture: boolean,
+  organizationStructureFixture: boolean,
+  sourcePolicyFixture: boolean,
+  initialBootstrapEnabled: boolean,
+  formPendingFixture: boolean,
+  bootstrapProvenanceFixture: boolean,
+  collectionLayoutFixture: boolean,
+  ports: readonly LoopbackPortReservation[],
+): Promise<ProductHosts> {
   const runId = `${Date.now()}-${process.pid}`;
   const workDirectory = path.join(automationRoot, '.work', runId);
   const dataDirectory = path.join(workDirectory, 'data');
   await fs.mkdir(dataDirectory, { recursive: true });
 
-  const [consolePort, workplacePort, workerPort, extensionPort, gitExtensionPort, foundryExtensionPort] = await Promise.all([freePort(), freePort(), freePort(), freePort(), freePort(), freePort()]);
-  const consoleUrl = `http://127.0.0.1:${consolePort}`;
-  const workplaceUrl = `http://127.0.0.1:${workplacePort}`;
-  const workerUrl = `http://127.0.0.1:${workerPort}`;
-  const extensionUrl = `http://127.0.0.1:${extensionPort}`;
-  const gitExtensionUrl = `http://127.0.0.1:${gitExtensionPort}`;
-  const foundryExtensionUrl = `http://127.0.0.1:${foundryExtensionPort}`;
-  const bootstrapPath = path.join(repositoryRoot, 'deploy', 'bootstrap', 'profiles');
+  const [consolePort, workplacePort, workerPort, extensionPort, gitExtensionPort, foundryExtensionPort, utilitiesExtensionPort] = ports;
+  const consoleUrl = `http://127.0.0.1:${consolePort.port}`;
+  const fixtureReadyFile = path.join(workDirectory, 'browser-fixture.ready');
+  const workplaceUrl = `http://127.0.0.1:${workplacePort.port}`;
+  const workerUrl = `http://127.0.0.1:${workerPort.port}`;
+  const extensionUrl = `http://127.0.0.1:${extensionPort.port}`;
+  const gitExtensionUrl = `http://127.0.0.1:${gitExtensionPort.port}`;
+  const foundryExtensionUrl = `http://127.0.0.1:${foundryExtensionPort.port}`;
+  const utilitiesExtensionUrl = `http://127.0.0.1:${utilitiesExtensionPort.port}`;
+  const bootstrapPath = path.join(workDirectory, 'bootstrap-profiles');
+  await fs.cp(path.join(repositoryRoot, 'deploy', 'bootstrap', 'profiles'), bootstrapPath, { recursive: true });
+  await fs.cp(path.join(automationRoot, 'fixtures', 'bootstrap-profiles'), bootstrapPath, { recursive: true });
+  if (bootstrapProvenanceFixture) {
+    await fs.cp(path.join(automationRoot, 'fixtures', 'bootstrap-provenance'), bootstrapPath, { recursive: true });
+  }
   const runtimeProxy = await startControlledRuntimeProxy(consoleUrl);
   const workerAuthorityProxy = await startControlledWorkerAuthorityProxy(consoleUrl);
   const workerId = randomUUID();
   const credentialId = randomUUID();
   const workerKeyFile = path.join(workDirectory, 'runtime-worker.key');
+  const utilitiesEnrollmentStateFile = path.join(workDirectory, 'utilities-extension.instance');
   await fs.writeFile(workerKeyFile, `${randomBytes(48).toString('base64')}\n`, { mode: 0o600 });
 
   const fakeOllama = await startFakeOllama();
-  const modelExtension = runDotnet('src/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj', path.join(workDirectory, 'model-extension.log'), {
+  await extensionPort.release();
+  const modelExtension = runDotnet('src/extensions/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj', path.join(workDirectory, 'model-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',
     ASPNETCORE_URLS: extensionUrl,
     Logging__EventLog__LogLevel__Default: 'None',
     Ollama__Endpoint: fakeOllama.url,
   });
-  const gitExtension = runDotnet('src/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj', path.join(workDirectory, 'git-extension.log'), {
+  await gitExtensionPort.release();
+  const gitExtension = runDotnet('src/extensions/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj', path.join(workDirectory, 'git-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',
     ASPNETCORE_URLS: gitExtensionUrl,
     Logging__EventLog__LogLevel__Default: 'None',
     GitSourceProvider__AllowLocalRepositories: 'true',
   });
-  const foundryExtension = runDotnet('src/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj', path.join(workDirectory, 'foundry-extension.log'), {
+  await foundryExtensionPort.release();
+  const foundryExtension = runDotnet('src/extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj', path.join(workDirectory, 'foundry-extension.log'), {
     ASPNETCORE_ENVIRONMENT: 'Development',
     ASPNETCORE_URLS: foundryExtensionUrl,
     Logging__EventLog__LogLevel__Default: 'None',
+  });
+  await utilitiesExtensionPort.release();
+  const utilitiesExtension = runDotnet('src/extensions/Agentstration.Extensions.Utilities/Agentstration.Extensions.Utilities.csproj', path.join(workDirectory, 'utilities-extension.log'), {
+    ASPNETCORE_ENVIRONMENT: 'Development',
+    ASPNETCORE_URLS: utilitiesExtensionUrl,
+    Logging__EventLog__LogLevel__Default: 'None',
+    Aep__EnrollmentMode: 'PairingCode',
+    Aep__PairingCode__AuthorityUrl: consoleUrl,
+    Aep__PairingCode__PublicEndpoint: utilitiesExtensionUrl,
+    Aep__PairingCode__StateFile: utilitiesEnrollmentStateFile,
+    Aep__PairingCode__AllowInsecureHttp: 'true',
   });
 
   try {
@@ -109,18 +169,39 @@ export async function startProductHosts(authenticationMode: 'Development' | 'Loc
       waitUntilHealthy(`${extensionUrl}/health`, modelExtension),
       waitUntilHealthy(`${gitExtensionUrl}/health`, gitExtension),
       waitUntilHealthy(`${foundryExtensionUrl}/health`, foundryExtension),
+      waitUntilHealthy(`${utilitiesExtensionUrl}/health`, utilitiesExtension),
     ]);
   } catch (error) {
     await stopProcess(modelExtension);
     await stopProcess(gitExtension);
     await stopProcess(foundryExtension);
+    await stopProcess(utilitiesExtension);
     await fakeOllama.stop();
     await runtimeProxy.stop();
+    await workerAuthorityProxy.stop();
     throw error;
   }
 
-  const consoleHost = runDotnet('src/Agentstration.Web/Agentstration.Web.csproj', path.join(workDirectory, 'console.log'), {
+  const sourcePolicyKey = randomBytes(32).toString('hex');
+  const consoleProject = sourcePolicyFixture
+    ? 'automation/playwright/fixtures/SourcePolicyHost/SourcePolicyHost.csproj'
+    : organizationStructureFixture
+    ? 'automation/playwright/fixtures/OrganizationStructureHost/OrganizationStructureHost.csproj'
+    : governedInventoryFixture
+    ? 'automation/playwright/fixtures/GovernedInventoryHost/GovernedInventoryHost.csproj'
+    : acquisitionFailureFixture
+    ? 'automation/playwright/fixtures/AcquisitionFailureHost/AcquisitionFailureHost.csproj'
+    : 'src/Agentstration.Web/Agentstration.Web.csproj';
+  await consolePort.release();
+  const consoleHost = runDotnet(consoleProject, path.join(workDirectory, 'console.log'), {
+    ...(organizationStructureFixture ? { ORGANIZATION_STRUCTURE_READY_FILE: fixtureReadyFile } : {}),
+    ...(formPendingFixture ? { SHARED_FORM_PENDING_FIXTURE: 'true' } : {}),
+    ...(collectionLayoutFixture ? { COLLECTION_LAYOUT_FIXTURE: 'true' } : {}),
+    ...(governedInventoryFixture ? { GOVERNED_INVENTORY_READY_FILE: fixtureReadyFile } : {}),
+    ...(sourcePolicyFixture ? { SOURCE_POLICY_FIXTURE_KEY: sourcePolicyKey } : {}),
     ASPNETCORE_ENVIRONMENT: 'Development',
+    // Keep circuit exceptions actionable in the browser health guard on CI.
+    DetailedErrors: 'true',
     ASPNETCORE_URLS: consoleUrl,
     Logging__EventLog__LogLevel__Default: 'None',
     Data__Directory: dataDirectory,
@@ -128,11 +209,11 @@ export async function startProductHosts(authenticationMode: 'Development' | 'Loc
     Data__WorkPlanePath: path.join(dataDirectory, 'work-plane.db'),
     Data__FlowPath: path.join(dataDirectory, 'flow-plane.db'),
     Data__RuntimePath: path.join(dataDirectory, 'runtime-plane.db'),
-    AI__Provider: 'Deterministic',
+    AI__Provider: aiProvider,
     Agentstration__Authentication__Mode: authenticationMode,
     Agentstration__Authentication__DevelopmentGrantPlatformAdministrator: 'true',
     Agentstration__Bootstrap__Path: bootstrapPath,
-    Agentstration__Bootstrap__InitialBootstrapEnabled: 'true',
+    Agentstration__Bootstrap__InitialBootstrapEnabled: String(initialBootstrapEnabled),
     Agentstration__Bootstrap__InitialProfiles__0: 'development',
     Agentstration__ManagementApi__BaseAddress: `${consoleUrl}/`,
     Agentstration__RuntimeApi__BaseAddress: `${runtimeProxy.url}/`,
@@ -161,6 +242,7 @@ export async function startProductHosts(authenticationMode: 'Development' | 'Loc
   let workerHost: ManagedProcess | undefined;
   const startRuntimeWorker = async (): Promise<void> => {
     if (workerHost?.child.exitCode === null) return;
+    await workerPort.release();
     workerHost = runDotnet('src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj', path.join(workDirectory, 'runtime-worker.log'), {
       ASPNETCORE_ENVIRONMENT: 'Development',
       ASPNETCORE_URLS: workerUrl,
@@ -179,7 +261,17 @@ export async function startProductHosts(authenticationMode: 'Development' | 'Loc
   };
   try {
     await waitUntilHealthy(`${consoleUrl}/health/ready`, consoleHost);
+    if (governedInventoryFixture || organizationStructureFixture) {
+      const deadline = Date.now() + startupTimeoutMilliseconds;
+      while (true) {
+        if (consoleHost.child.exitCode !== null) throw new Error(`Browser fixture exited.\n${consoleHost.output.join('')}`);
+        try { await fs.access(fixtureReadyFile); break; } catch { /* Seed is still running. */ }
+        if (Date.now() >= deadline) throw new Error(`Browser fixture seed timed out.\n${consoleHost.output.join('')}`);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
     await startRuntimeWorker();
+    await workplacePort.release();
     workplaceHost = runDotnet('src/Agentstration.Workplace.Web/Agentstration.Workplace.Web.csproj', path.join(workDirectory, 'workplace.log'), {
       ASPNETCORE_ENVIRONMENT: 'Development',
       ASPNETCORE_URLS: workplaceUrl,
@@ -195,13 +287,22 @@ export async function startProductHosts(authenticationMode: 'Development' | 'Loc
     await stopProcess(modelExtension);
     await stopProcess(gitExtension);
     await stopProcess(foundryExtension);
+    await stopProcess(utilitiesExtension);
     await fakeOllama.stop();
     await runtimeProxy.stop();
     await workerAuthorityProxy.stop();
     throw error;
   }
 
+  const formPending = formPendingFixture ? JSON.parse(await fs.readFile(fixtureReadyFile, 'utf8')) as { interactionId: string } : undefined;
   return {
+    ...(formPending ? { formPendingInteractionId: formPending.interactionId } : {}),
+    ...(sourcePolicyFixture ? { sourcePolicy: { change: async (command: { advanceSeconds?: number; failWrites?: boolean; reconcile?: boolean }) => {
+      const response = await fetch(`${consoleUrl}/__fixture/source-policy`, { method: 'POST', signal: AbortSignal.timeout(30_000), headers: {
+        'Content-Type': 'application/json', 'X-Fixture-Control': sourcePolicyKey,
+      }, body: JSON.stringify(command) });
+      if (!response.ok) throw new Error(`Source policy control failed: ${response.status} ${await response.text()}`);
+    } } } : {}),
     consoleUrl,
     workplaceUrl,
     platformHealth: runtimeProxy,
@@ -229,6 +330,7 @@ export async function startProductHosts(authenticationMode: 'Development' | 'Loc
       await stopProcess(modelExtension);
       await stopProcess(gitExtension);
       await stopProcess(foundryExtension);
+      await stopProcess(utilitiesExtension);
       await fakeOllama.stop();
       await runtimeProxy.stop();
       await workerAuthorityProxy.stop();
@@ -402,7 +504,7 @@ async function startControlledRuntimeProxy(targetBaseUrl: string): Promise<Contr
 }
 
 async function startFakeOllama(): Promise<FakeOllama> {
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/') {
       response.setHeader('Content-Type', 'text/plain');
       response.end('Ollama is running');
@@ -423,6 +525,25 @@ async function startFakeOllama(): Promise<FakeOllama> {
           digest: `sha256:browser-fixture-${name}`,
           details: { parameter_size: 'test', quantization_level: 'test' },
         })),
+      }));
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/api/chat') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        model?: string;
+        messages?: Array<{ role?: string; content?: string }>;
+      };
+      const prompt = body.messages?.at(-1)?.content ?? '';
+      response.end(JSON.stringify({
+        model: body.model ?? 'deterministic',
+        created_at: '2026-01-01T00:00:00Z',
+        message: { role: 'assistant', content: `User ${prompt}` },
+        done: true,
+        done_reason: 'stop',
+        prompt_eval_count: 1,
+        eval_count: 1,
       }));
       return;
     }
@@ -532,22 +653,4 @@ async function crashProcess(managedProcess: ManagedProcess | undefined): Promise
     managedProcess.child.kill('SIGKILL');
   }
   await exited;
-}
-
-async function freePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      if (!address || typeof address === 'string') {
-        server.close();
-        reject(new Error('Could not allocate a local port.'));
-        return;
-      }
-      const { port } = address;
-      server.close(error => error ? reject(error) : resolve(port));
-    });
-  });
 }

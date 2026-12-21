@@ -1,13 +1,17 @@
 using System.Net.Http.Json;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Web.Console;
 
 public interface IKnowledgeSourcesClient
 {
+    IKnowledgeSourcesClient WithOwner(ResourceScopeRef? owner) => this;
     Task<IReadOnlyList<KnowledgeSourceResource>> GetAsync(CancellationToken cancellationToken = default);
     Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default);
+    Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default) =>
+        throw new NotSupportedException("This client does not support exact scoped Knowledge Source reads.");
     Task<ResourceSnapshot<KnowledgeSourceResource>> CreateAsync(CreateKnowledgeSourceRequest request, CancellationToken cancellationToken = default);
     Task<ResourceSnapshot<KnowledgeSourceResource>> UpdateAsync(ResourceNamespace @namespace, string name,
         PutKnowledgeSourceRequest request, string etag, CancellationToken cancellationToken = default);
@@ -15,6 +19,7 @@ public interface IKnowledgeSourcesClient
         bool enabled, string etag, CancellationToken cancellationToken = default);
     Task DeleteAsync(ResourceNamespace @namespace, string name, string etag, CancellationToken cancellationToken = default);
     Task<KnowledgeSourceReadiness> GetReadinessAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default);
+    Task<KnowledgeSourceToolProposal?> GetToolProposalAsync(ResourceNamespace ns, string name, CancellationToken ct = default) => Task.FromResult<KnowledgeSourceToolProposal?>(null);
     Task<KnowledgeSourceToolExposureResource?> GetExposureAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default);
     Task<ResourceSnapshot<KnowledgeSourceToolExposureResource>> PublishExposureAsync(ResourceNamespace @namespace, string name,
         PublishKnowledgeSourceToolExposureRequest request, CancellationToken cancellationToken = default);
@@ -28,10 +33,18 @@ public interface IKnowledgeSourcesClient
     Task<KnowledgeRetrievalResult> SearchAsync(ResourceNamespace @namespace, string name, SearchKnowledgeRequest request, CancellationToken cancellationToken = default);
     Task<KnowledgeRetrievalResult> QueryAsync(ResourceNamespace @namespace, string name, QueryKnowledgeRequest request, CancellationToken cancellationToken = default);
     Task<KnowledgeRetrievalResult> ReadAsync(ResourceNamespace @namespace, string name, ReadKnowledgeRequest request, CancellationToken cancellationToken = default);
+    Task<KnowledgeAccessResult> QueryDocumentsAsync(ResourceNamespace ns, string name, KnowledgeDocumentQueryRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<StorageDocumentDescription> DescribeDocumentsAsync(ResourceNamespace ns, string name, string? snapshotId, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<KnowledgeAccessResult> ReadContentAsync(ResourceNamespace @namespace, string name, KnowledgeReadRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    Task<KnowledgeAccessResult> SearchRegexAsync(ResourceNamespace @namespace, string name, KnowledgeRegexRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    Task<KnowledgeAccessStatus> GetContentStatusAsync(ResourceNamespace @namespace, string name, KnowledgeStatusRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
 }
 
 public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledgeSourcesClient
 {
+    private ResourceScopeRef? Owner { get; init; }
+    public IKnowledgeSourcesClient WithOwner(ResourceScopeRef? owner) => new KnowledgeSourcesApiClient(httpClient) { Owner = owner };
     public Task<IReadOnlyList<KnowledgeSourceResource>> GetAsync(CancellationToken cancellationToken = default) =>
         ApiResponse.ReadAsync<IReadOnlyList<KnowledgeSourceResource>>(httpClient, "api/knowledgesources", cancellationToken);
 
@@ -46,6 +59,9 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
             (await response.Content.ReadFromJsonAsync<KnowledgeSourceResource>(cancellationToken))!,
             response.Headers.ETag?.ToString() ?? throw new InvalidOperationException("Missing ETag."));
     }
+
+    public Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default) =>
+        new KnowledgeSourcesApiClient(httpClient) { Owner = owner }.GetAsync(ns, name, ct);
 
     public Task<ResourceSnapshot<KnowledgeSourceResource>> CreateAsync(
         CreateKnowledgeSourceRequest request,
@@ -79,6 +95,9 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
     public Task<KnowledgeSourceReadiness> GetReadinessAsync(ResourceNamespace @namespace, string name,
         CancellationToken cancellationToken = default) =>
         ApiResponse.ReadAsync<KnowledgeSourceReadiness>(httpClient, ChildPath(@namespace, name, "readiness"), cancellationToken);
+
+    public async Task<KnowledgeSourceToolProposal?> GetToolProposalAsync(ResourceNamespace ns, string name, CancellationToken ct = default) =>
+        await ApiResponse.ReadAsync<KnowledgeSourceToolProposal>(httpClient, ChildPath(ns, name, "tool-proposal"), ct);
 
     public async Task<KnowledgeSourceToolExposureResource?> GetExposureAsync(ResourceNamespace @namespace, string name,
         CancellationToken cancellationToken = default)
@@ -148,6 +167,21 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
         ReadKnowledgeRequest request, CancellationToken cancellationToken = default) =>
         PostAsync<KnowledgeRetrievalResult>(ChildPath(@namespace, name, "read"), request, cancellationToken);
 
+    public Task<KnowledgeAccessResult> QueryDocumentsAsync(ResourceNamespace ns, string name, KnowledgeDocumentQueryRequest request, CancellationToken ct = default) =>
+        PostAsync<KnowledgeAccessResult>(ChildPath(ns, name, "content/query-documents"), request, ct);
+    public Task<StorageDocumentDescription> DescribeDocumentsAsync(ResourceNamespace ns, string name, string? snapshotId, CancellationToken ct = default) =>
+        ApiResponse.ReadAsync<StorageDocumentDescription>(httpClient, ChildPath(ns, name, "content/document-capabilities")
+            + (snapshotId is null ? "" : ((ns.IsDefault && Owner is null ? "?" : "&") + "snapshotId=" + Uri.EscapeDataString(snapshotId))), ct);
+
+    public Task<KnowledgeAccessResult> ReadContentAsync(ResourceNamespace @namespace, string name, KnowledgeReadRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync<KnowledgeAccessResult>(ChildPath(@namespace, name, "content/read"), request, cancellationToken);
+
+    public Task<KnowledgeAccessResult> SearchRegexAsync(ResourceNamespace @namespace, string name, KnowledgeRegexRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync<KnowledgeAccessResult>(ChildPath(@namespace, name, "content/search-regex"), request, cancellationToken);
+
+    public Task<KnowledgeAccessStatus> GetContentStatusAsync(ResourceNamespace @namespace, string name, KnowledgeStatusRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync<KnowledgeAccessStatus>(ChildPath(@namespace, name, "content/status"), request, cancellationToken);
+
     private async Task<ResourceSnapshot<T>> SendResourceAsync<T>(HttpMethod method, string path, object? body,
         string? etag, string? idempotencyKey, CancellationToken cancellationToken)
     {
@@ -168,16 +202,17 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
         return (await response.Content.ReadFromJsonAsync<T>(cancellationToken))!;
     }
 
-    private static string Path(ResourceNamespace @namespace, string name)
+    private string Qualify(string path) => Owner is null ? path : $"{path}{(path.Contains('?') ? "&" : "?")}scopeRef={Uri.EscapeDataString(Owner.Value.Value)}";
+    private string Path(ResourceNamespace @namespace, string name)
     {
         var path = $"api/knowledgesources/{Uri.EscapeDataString(name)}";
-        return @namespace.IsDefault ? path : $"{path}?namespace={Uri.EscapeDataString(@namespace.Value)}";
+        return Qualify(@namespace.IsDefault ? path : $"{path}?namespace={Uri.EscapeDataString(@namespace.Value)}");
     }
 
-    private static string ChildPath(ResourceNamespace @namespace, string name, string child)
+    private string ChildPath(ResourceNamespace @namespace, string name, string child)
     {
         var path = $"api/knowledgesources/{Uri.EscapeDataString(name)}/{child}";
-        return @namespace.IsDefault ? path : $"{path}?namespace={Uri.EscapeDataString(@namespace.Value)}";
+        return Qualify(@namespace.IsDefault ? path : $"{path}?namespace={Uri.EscapeDataString(@namespace.Value)}");
     }
 
 }

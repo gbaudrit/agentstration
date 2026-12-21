@@ -11,3 +11,12 @@ export async function selectWorkspace(workspaceId) {
     }
     window.location.reload();
 }
+
+export function ensureContextUrl(scopeRef, historyEntryState) {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('context') === scopeRef) return;
+    url.searchParams.set('context', scopeRef);
+    window.Blazor.navigateTo(url.toString(), { replaceHistoryEntry: true, historyEntryState });
+}
+
+export function currentLocation() { return window.location.href; }

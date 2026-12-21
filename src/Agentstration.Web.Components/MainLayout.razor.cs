@@ -10,22 +10,31 @@ namespace Agentstration.Web.Components;
 
 public partial class MainLayout
 {
+    [Parameter] public RenderFragment? StatusContent { get; set; }
+    [Parameter] public RenderFragment? NoticeContent { get; set; }
+    [Parameter] public string? SectionTitle { get; set; }
+    [Parameter] public bool EnableCommandPalette { get; set; } = true;
 
     private sealed record NavigationItem(string LabelKey, string Url, string Icon, string Domain = "neutral", IReadOnlyList<string>? RequiredPermissions = null);
     private sealed record NavigationGroup(string LabelKey, string Tone, IReadOnlyList<NavigationItem> Items);
     private sealed record CommandDefinition(string LabelKey, string Url, string Icon, string CategoryKey, string Keywords = "", IReadOnlyList<string>? RequiredPermissions = null);
     private sealed record CommandItem(string Label, string Url, string Icon, string Category, string Keywords = "", string? Detail = null, bool IsFallback = false);
+    private sealed record ContextTenantGroup(
+        Guid TenantId,
+        string DisplayName,
+        ConsoleContextOption? Tenant,
+        IReadOnlyList<ConsoleContextOption> Workspaces);
 
     private static readonly NavigationGroup[] NavigationGroups =
     [
         new("", "overview", [new("Nav.Overview", "/", "home")]),
-        new("Group.Design", "design", [new("Nav.Agents", "/agents", "agent", "agent"), new("Nav.Flows", "/flows", "workflow", "flow"), new("Nav.Schemas", "/schemas", "document", "flow", ["resources/read"]), new("Nav.Entries", "/entries", "entry", "work"), new("Nav.ResourcePlans", "/resource-plans", "layers", "work", ["resources/read"]), new("Nav.ModelProfiles", "/modelprofiles", "adjustments", "model"), new("Nav.DataSourceProfiles", "/data-source-profiles", "database-cog", "tool", ["resources/read"])]),
+        new("Group.Design", "design", [new("Nav.Agents", "/agents", "agent", "agent"), new("Nav.Flows", "/flows", "workflow", "flow"), new("Nav.Schemas", "/schemas", "document", "flow", ["resources/read"]), new("Nav.TransformationFunctions", "/transformation-functions", "wrench", "function", ["resources/read"]), new("Nav.Entries", "/entries", "entry", "work"), new("Nav.ResourcePlans", "/resource-plans", "layers", "work", ["resources/read"]), new("Nav.ModelProfiles", "/modelprofiles", "adjustments", "model"), new("Nav.DataSourceProfiles", "/data-source-profiles", "database-cog", "tool", ["resources/read"])]),
         new("Group.Automate", "automate", [new("Nav.Triggers", "/triggers", "clock", "work")]),
         new("Group.Operate", "operate", [new("Nav.Conversations", "/conversations", "message-circle", "work", ["runs/read"]), new("Nav.Tasks", "/tasks", "tasks", "work")]),
         new("Group.Observe", "observe", [new("Nav.AgentInstances", "/agent-instances", "server", "runtime"), new("Nav.AgentRuns", "/agent-runs", "play-circle", "execution"), new("Nav.FlowRuns", "/flow-runs", "flow-run", "flow"), new("Nav.RunEvents", "/run-events", "activity")]),
         new("Group.Workplace", "workplace", [new("Nav.WorkplaceSetup", "/workspaces", "layout-grid", "work")]),
-        new("Group.Resources", "resources", [new("Nav.Packs", "/packs", "package"), new("Nav.DataSources", "/data-sources", "database", "tool", ["resources/read"]), new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "tool", ["resources/read"]), new("Nav.Artifacts", "/artifacts", "file", "flow"), new("Nav.Sources", "/settings/sources", "books"), new("Nav.SourceRegistries", "/settings/source-registries", "database-search")]),
-        new("Group.Integrations", "integrations", [new("Nav.Tools", "/tools", "wrench", "tool"), new("Nav.Extensions", "/extensions", "puzzle"), new("Nav.ModelProviders", "/modelproviders", "cpu", "model"), new("Nav.SourceProviders", "/sourceproviders", "plug-connected", "source")]),
+        new("Group.Resources", "resources", [new("Nav.Packs", "/packs", "package"), new("Nav.DataSources", "/data-sources", "database", "tool", ["resources/read"]), new("Nav.DataSpaces", "/data-spaces", "database-share", "storage", ["resources/read"]), new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "tool", ["resources/read"]), new("Nav.Artifacts", "/artifacts", "file", "flow"), new("Nav.Sources", "/settings/sources", "books"), new("Nav.SourceRegistries", "/settings/source-registries", "database-search")]),
+        new("Group.Integrations", "integrations", [new("Nav.Tools", "/tools", "wrench", "tool"), new("Nav.Extensions", "/extensions", "puzzle"), new("Nav.ConnectedServices", "/connected-services", "plug-connected", "source", ["resources/read"]), new("Nav.Storages", "/storages", "database", "storage", ["resources/read"]), new("Nav.StorageTypes", "/storage-types", "database", "storage-type", ["resources/read"]), new("Nav.ModelProviders", "/modelproviders", "cpu", "model"), new("Nav.SourceProviders", "/sourceproviders", "plug-connected", "source")]),
         new("Group.Configuration", "configuration", [new("Nav.RuntimeProfiles", "/runtimeprofiles", "cube", "runtime"), new("Nav.Secrets", "/secrets", "key"), new("Nav.ResourceScopes", "/settings/resource-scopes", "binary-tree", RequiredPermissions: ["resources/read"])]),
         new("Group.System", "system", [new("Nav.RuntimeWorkers", "/settings/runtime-workers", "server"), new("Nav.Organization", "/settings/organization", "building"), new("Nav.Bootstrap", "/settings/bootstrap", "cloud-upload"), new("Nav.Cleanup", "/cleanup", "trash", RequiredPermissions: ["resources/delete", "runs/delete"]), new("Nav.Settings", "/settings", "settings")])
     ];
@@ -57,9 +66,12 @@ public partial class MainLayout
         new("Nav.WorkplaceSetup", "/workspaces", "layout-grid", "Group.Workplace", "workspace composition primary entries espace composition"),
         new("Nav.Packs", "/packs", "package", "Group.Resources", "package distribution install archive resources paquet installation"),
         new("Nav.Schemas", "/schemas", "document", "Group.Design", "schema schemas contract contracts schéma schémas contrat contrats", ["resources/read"]),
+        new("Nav.TransformationFunctions", "/transformation-functions", "wrench", "Group.Design", "functions transformations fonctions", ["resources/read"]),
         new("Command.CreateSchema", "/schemas/new", "plus", "Command", "new nouveau schema schéma", ["resources/write"]),
         new("Nav.KnowledgeSources", "/knowledge-sources", "brain", "Group.Resources", "knowledge source retrieval ingestion connaissances", ["resources/read"]),
         new("Nav.DataSources", "/data-sources", "database", "Group.Resources", "data sources acquisition origins sources données", ["resources/read"]),
+        new("Nav.DataSpaces", "/data-spaces", "database-share", "Group.Resources", "dataspace data space espace de données", ["resources/read"]),
+        new("Command.CreateDataSpace", "/data-spaces/new", "plus", "Command", "new nouveau dataspace espace de données", ["resources/write"]),
         new("Nav.Artifacts", "/artifacts", "file", "Group.Resources", "staged durable artifacts retention purge artefacts stockage", ["resources/read"]),
         new("Command.CreateModelProvider", "/modelproviders/new", "plus", "Command", "new nouveau provider fournisseur"),
         new("Nav.SourceProviders", "/sourceproviders", "plug-connected", "Group.Integrations", "source providers fournisseurs Git AEP"),
@@ -77,11 +89,17 @@ public partial class MainLayout
         new("Command.DiscoverSources", "/settings/source-registries/discovery", "search", "Command", "registry catalog source discovery registre catalogue découverte"),
         new("Command.ProfileSettings", "/settings/profile", "user-circle", "Nav.Profile", "appearance theme personal preferences apparence thème préférences"),
         new("Nav.Extensions", "/extensions", "puzzle", "Group.Integrations", "AEP option contracts compatibility extensions"),
+        new("Nav.ConnectedServices", "/connected-services", "plug-connected", "Group.Integrations", "connected services services connectés integrations", ["resources/read"]),
+        new("Nav.Storages", "/storages", "database", "Group.Integrations", "storages stockages", ["resources/read"]),
+        new("Nav.StorageTypes", "/storage-types", "database", "Group.Integrations", "storage types types stockage", ["resources/read"]),
+        new("Command.CreateStorageType", "/storage-types/new", "plus", "Command", "new nouveau storage type type stockage", ["resources/write"]),
+        new("Command.CreateStorage", "/storages/new", "plus", "Command", "new nouveau storage stockage", ["resources/write"]),
+        new("Command.CreateConnectedService", "/connected-services/new", "plus", "Command", "new nouveau connected service service connecté", ["resources/write"]),
         new("Nav.Cleanup", "/cleanup", "trash", "Group.System", "cleanup clean delete purge nettoyage suppression", ["resources/delete", "runs/delete"]),
         new("Nav.Organization", "/settings/organization", "building", "Group.System", "tenant organization organisation"),
         new("Nav.Bootstrap", "/settings/bootstrap", "cloud-upload", "Group.System", "bootstrap profiles configuration profils configuration"),
         new("Nav.RuntimeWorkers", "/settings/runtime-workers", "server", "Group.System", "runtime workers AWP sessions capacity capacité"),
-        new("Command.OrganizationWorkspaces", "/settings/organization/workspaces", "layout-grid", "Group.System", "tenant workspaces espaces"),
+        new("Command.OrganizationWorkspaces", "/settings/organization/structure", "layout-grid", "Group.System", "structure tenant workspaces espaces"),
         new("Command.OrganizationMembers", "/settings/organization/members", "users", "Group.System", "users memberships roles membres rôles")
     ];
 
@@ -91,6 +109,7 @@ public partial class MainLayout
     private IJSObjectReference? navigationTooltipModule;
     private IJSObjectReference? commandRegistration;
     private IJSObjectReference? navigationTooltipRegistration;
+    private IDisposable? locationChangingRegistration;
     private DotNetObjectReference<MainLayout>? selfReference;
     private ElementReference shellElement;
     private ElementReference commandInput;
@@ -99,6 +118,11 @@ public partial class MainLayout
     private bool focusCommandInput;
     private bool searchingResources;
     private bool themeReady;
+    private bool contextSelectorOpen;
+    private bool switchingContext;
+    private (string Source, string Target, string Fallback, ConsoleResourceLocation? Resource, bool ResourceUnavailable)? pendingContextSwitch;
+    private string? unavailableContextReturn;
+    private string contextQuery = string.Empty;
     private int selectedCommandIndex;
     private IReadOnlyList<CommandItem> resourceCommands = [];
     private Task? platformStatusRefresh;
@@ -120,11 +144,45 @@ public partial class MainLayout
             .Take(12)
             .Concat(fallbackCommands)
             .ToArray();
+    private IReadOnlyList<ConsoleContextOption> FilteredContexts => ContextState.Current?.Contexts
+        .Where(option => string.IsNullOrWhiteSpace(contextQuery)
+            || option.DisplayName.Contains(contextQuery, StringComparison.CurrentCultureIgnoreCase)
+            || (option.TenantDisplayName?.Contains(contextQuery, StringComparison.CurrentCultureIgnoreCase) ?? false)
+            || (option.WorkspaceName?.Contains(contextQuery, StringComparison.OrdinalIgnoreCase) ?? false)
+            || option.Kind.ToString().Contains(contextQuery, StringComparison.OrdinalIgnoreCase))
+        .ToArray() ?? [];
+    private bool IsFilteringContexts => !string.IsNullOrWhiteSpace(contextQuery);
+    private IReadOnlyList<ConsoleContextOption> InstanceContexts => ContextState.Current?.Contexts
+        .Where(option => option.Kind == ConsoleContextKind.Instance)
+        .ToArray() ?? [];
+    private IReadOnlyList<ContextTenantGroup> ContextTenantGroups
+    {
+        get
+        {
+            var contexts = ContextState.Current?.Contexts ?? [];
+            return contexts
+                .Where(option => option.TenantId.HasValue
+                    && option.Kind is ConsoleContextKind.Tenant or ConsoleContextKind.Workspace)
+                .GroupBy(option => option.TenantId!.Value)
+                .Select(group =>
+                {
+                    var tenant = group.FirstOrDefault(option => option.Kind == ConsoleContextKind.Tenant);
+                    var workspaces = group.Where(option => option.Kind == ConsoleContextKind.Workspace).ToArray();
+                    var displayName = tenant?.DisplayName
+                        ?? workspaces.FirstOrDefault()?.TenantDisplayName
+                        ?? string.Empty;
+                    return new ContextTenantGroup(group.Key, displayName, tenant, workspaces);
+                })
+                .OrderBy(group => group.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .ToArray();
+        }
+    }
 
     private string CurrentSection
     {
         get
         {
+            if (!string.IsNullOrWhiteSpace(SectionTitle)) return SectionTitle;
             var path = "/" + NavigationManager.ToBaseRelativePath(NavigationManager.Uri).Split('?', '#')[0];
             return NavigationGroups.SelectMany(group => group.Items)
                 .Where(item => item.Url == "/" ? path == "/" : path.StartsWith(item.Url, StringComparison.OrdinalIgnoreCase))
@@ -133,6 +191,16 @@ public partial class MainLayout
         }
     }
 
+    private string CurrentContextPath => ContextState.Current is { } context
+        ? context.SelectedKind switch
+        {
+            ConsoleContextKind.Instance => T("InstanceAdministration"),
+            ConsoleContextKind.Tenant => context.TenantDisplayName,
+            ConsoleContextKind.Workspace => $"{context.TenantDisplayName} / {context.WorkspaceDisplayName}",
+            _ => T("OrganizationFallback")
+        }
+        : T("OrganizationFallback");
+
     protected override async Task OnInitializedAsync()
     {
         Navigation.Changed += StateHasChanged;
@@ -140,11 +208,13 @@ public partial class MainLayout
         Notifications.Changed += StateHasChanged;
         PlatformStatus.Changed += OnPlatformStatusChanged;
         ContextState.Changed += OnContextChanged;
+        ResourceNavigationState.Changed += OnResourceNavigationChanged;
         NavigationManager.LocationChanged += OnLocationChanged;
-        platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
         await Task.WhenAll(
-            ContextState.LoadAsync(lifetimeCancellation.Token),
+            ContextState.LoadAsync(ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri), lifetimeCancellation.Token),
             Preferences.LoadAsync(lifetimeCancellation.Token));
+        NavigationContext.SetSelectedScopeRef(ContextState.Current?.SelectedScopeRef);
+        locationChangingRegistration = NavigationManager.RegisterLocationChangingHandler(PreserveConsoleContextAsync);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -153,13 +223,16 @@ public partial class MainLayout
         {
             commandModule = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/command-palette.js");
             contextModule = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/context-selector.js");
+            if (ContextState.Current is { } context)
+                await contextModule.InvokeVoidAsync("ensureContextUrl", context.SelectedScopeRef, NavigationManager.HistoryEntryState);
             themeModule = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/theme-preferences.js");
             navigationTooltipModule = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/navigation-tooltips.js");
             Preferences.SetSystemTheme(await themeModule.InvokeAsync<bool>("prefersDarkTheme"));
             themeReady = true;
             StateHasChanged();
             selfReference = DotNetObjectReference.Create(this);
-            commandRegistration = await commandModule.InvokeAsync<IJSObjectReference>("registerCommandPalette", selfReference);
+            if (EnableCommandPalette)
+                commandRegistration = await commandModule.InvokeAsync<IJSObjectReference>("registerCommandPalette", selfReference);
             navigationTooltipRegistration = await navigationTooltipModule.InvokeAsync<IJSObjectReference>("registerCollapsedNavigationTooltips", shellElement);
             if (CultureNavigation.NavigateToPreferredCulture(NavigationManager, Preferences.Language)) return;
         }
@@ -181,6 +254,7 @@ public partial class MainLayout
 
     private void OpenCommandPalette()
     {
+        if (!EnableCommandPalette) return;
         commandPaletteOpen = true;
         commandQuery = string.Empty;
         resourceCommands = [];
@@ -259,14 +333,76 @@ public partial class MainLayout
         NavigationManager.NavigateTo(command.Url);
     }
 
-    private bool switchingWorkspace;
-    private Task ToggleThemeAsync() => Preferences.ToggleThemeAsync(lifetimeCancellation.Token);
-    private async Task SelectWorkspaceAsync(ChangeEventArgs args)
+    private ValueTask PreserveConsoleContextAsync(LocationChangingContext context)
     {
-        if (contextModule is null || !Guid.TryParse(args.Value?.ToString(), out var workspaceId) || workspaceId == ContextState.Current?.WorkspaceId) return;
-        switchingWorkspace = true;
-        try { await contextModule.InvokeVoidAsync("selectWorkspace", workspaceId); }
-        finally { switchingWorkspace = false; }
+        var contextualUri = NavigationContext.AddToUri(context.TargetLocation);
+        if (string.Equals(contextualUri, context.TargetLocation, StringComparison.Ordinal))
+            return ValueTask.CompletedTask;
+        context.PreventNavigation();
+        _ = InvokeAsync(() => NavigationManager.NavigateTo(contextualUri));
+        return ValueTask.CompletedTask;
+    }
+
+    private Task ToggleThemeAsync() => Preferences.ToggleThemeAsync(lifetimeCancellation.Token);
+
+    private void ToggleContextSelector()
+    {
+        contextSelectorOpen = !contextSelectorOpen;
+        if (!contextSelectorOpen) contextQuery = string.Empty;
+    }
+
+    private void UpdateContextQuery(ChangeEventArgs args) => contextQuery = args.Value?.ToString() ?? string.Empty;
+
+    private async Task SelectContextAsync(ConsoleContextOption option)
+    {
+        if (switchingContext || ContextState.IsLoading || ResourceNavigationState.IsLoading || !ContextMatchesLocation
+            || ContextState.Current is not { } current || option.ScopeRef == current.SelectedScopeRef) return;
+        var navigationSource = NavigationManager.Uri;
+        switchingContext = true;
+        try
+        {
+            // Fragment pushes can update the browser before NavigationManager reports another location.
+            var browserSource = contextModule is null ? null : await contextModule.InvokeAsync<string?>("currentLocation", lifetimeCancellation.Token);
+            if (navigationSource != NavigationManager.Uri) return;
+            var sourceUri = new Uri(browserSource ?? navigationSource);
+            if (!ConsoleResourceNavigationState.SameLocation(sourceUri, new Uri(navigationSource))) return;
+            var source = sourceUri.AbsoluteUri;
+            var resource = ResourceNavigationState.GetCurrent(sourceUri, current.SelectedScopeRef);
+            var path = sourceUri.AbsolutePath;
+            var collection = NavigationGroups.SelectMany(group => group.Items)
+                .Where(item => item.Url == path || item.Url != "/" && path.StartsWith(item.Url + "/", StringComparison.Ordinal))
+                .OrderByDescending(item => item.Url.Length)
+                .FirstOrDefault()?.Url ?? "/";
+            var fallback = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(collection, "context", option.ScopeRef);
+            if (resource?.CollectionLocation is { } declaredCollection)
+            {
+                var location = NavigationManager.ToAbsoluteUri(declaredCollection);
+                if (location.Scheme == sourceUri.Scheme && location.Authority == sourceUri.Authority
+                    && location.AbsolutePath != sourceUri.AbsolutePath)
+                {
+                    var parameters = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(location.Query);
+                    parameters["context"] = option.ScopeRef;
+                    fallback = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(location.GetLeftPart(UriPartial.Path), parameters);
+                }
+            }
+            var destination = await ContextSwitchResolver.ResolveAsync(
+                new(sourceUri, current.SelectedScopeRef, option.ScopeRef, fallback, resource?.OwnerScopeRef, ResourceNavigationState.HasFrame), lifetimeCancellation.Token);
+            if (navigationSource != NavigationManager.Uri) return;
+            var latestBrowserLocation = contextModule is null ? null : await contextModule.InvokeAsync<string?>("currentLocation", lifetimeCancellation.Token);
+            if (navigationSource != NavigationManager.Uri || latestBrowserLocation is not null && new Uri(latestBrowserLocation).AbsoluteUri != source) return;
+            contextSelectorOpen = false;
+            contextQuery = string.Empty;
+            pendingContextSwitch = (source, NavigationManager.ToAbsoluteUri(destination.Location).AbsoluteUri, fallback, resource, destination.ResourceUnavailable);
+            // The existing navigation guard owns all drafts, including Access and hidden editors.
+            NavigationManager.NavigateTo(destination.Location);
+        }
+        catch (OperationCanceledException) when (lifetimeCancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or ArgumentException or OperationCanceledException)
+        {
+            Notifications.Add(new NotificationItem(Guid.NewGuid(), T("ContextChangeFailed"), T("ContextChangeFailedMessage"),
+                DateTimeOffset.Now, UiStatus.Danger));
+        }
+        finally { switchingContext = false; }
     }
 
     private static string ShortIdentifier(string value) => value.Length <= 48 ? value : $"…{value[^47..]}";
@@ -274,19 +410,59 @@ public partial class MainLayout
     private string T(string key) => string.IsNullOrEmpty(key) ? string.Empty : Localizer[key];
     private string PlatformStatusLabel => T($"PlatformStatus.{PlatformStatus.Kind}");
     private string F(string key, params object[] arguments) => Localizer[key, arguments];
-    private static string WorkspaceLabel(ConsoleContextSnapshot context, ConsoleWorkspaceOption workspace) =>
-        context.Workspaces.Select(value => value.TenantId).Distinct().Skip(1).Any()
-            ? $"{workspace.TenantDisplayName} / {workspace.DisplayName}"
-            : workspace.DisplayName;
+    private string ContextKindLabel(ConsoleContextKind kind) => T($"ContextKind.{kind}");
+    private string SelectedContextLabel(ConsoleContextSnapshot context) =>
+        context.Contexts.FirstOrDefault(option => option.ScopeRef == context.SelectedScopeRef)?.DisplayName
+        ?? CurrentContextPath;
+    private string ContextOptionPath(ConsoleContextOption option) => option.Kind switch
+    {
+        ConsoleContextKind.Instance => T("GlobalAdministration"),
+        ConsoleContextKind.Tenant => T("TenantAdministration"),
+        ConsoleContextKind.Workspace => option.TenantDisplayName ?? string.Empty,
+        _ => string.Empty
+    };
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(async () =>
     {
+        if (!string.Equals(args.Location, NavigationManager.Uri, StringComparison.Ordinal)) return;
+        unavailableContextReturn = pendingContextSwitch is { } pending && pending.Target == args.Location && pending.ResourceUnavailable
+            ? pending.Source : null;
+        if (pendingContextSwitch is { } accepted && accepted.Target == args.Location)
+            ResourceNavigationState.BeginSwitch(new Uri(accepted.Source), new Uri(accepted.Target), accepted.Fallback, accepted.Resource);
+        else ResourceNavigationState.LocationChanged(new Uri(args.Location));
+        pendingContextSwitch = null;
+        var requestedContext = ConsoleNavigationContext.GetScopeRef(args.Location);
+        if (requestedContext is not null
+            && (ContextState.Error is not null || ContextState.IsLoading || ContextState.Current is not { } current
+                || !string.Equals(requestedContext, current.SelectedScopeRef, StringComparison.Ordinal)))
+        {
+            var load = ContextState.LoadAsync(requestedContext, lifetimeCancellation.Token);
+            StateHasChanged();
+            await load;
+        }
+        if (!string.Equals(args.Location, NavigationManager.Uri, StringComparison.Ordinal)) return;
         StateHasChanged();
-        try { await JS.InvokeVoidAsync("window.scrollTo", 0, 0); }
+        try
+        {
+            await JS.InvokeVoidAsync("window.scrollTo", 0, 0);
+            if (contextModule is not null && ContextState.Current is { } context && !ContextState.IsLoading
+                && ContextState.Error is null && string.Equals(args.Location, NavigationManager.Uri, StringComparison.Ordinal))
+                await contextModule.InvokeVoidAsync("ensureContextUrl", context.SelectedScopeRef, NavigationManager.HistoryEntryState);
+        }
         catch (JSDisconnectedException) { }
         catch (InvalidOperationException) { }
     });
-    private void OnContextChanged() => _ = InvokeAsync(StateHasChanged);
+    private bool ContextMatchesLocation => ContextState.Current is { } current
+        && (ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri) is not { } requested || requested == current.SelectedScopeRef);
+    private Task RetryContextAsync() => ContextState.LoadAsync(ConsoleNavigationContext.GetScopeRef(NavigationManager.Uri), lifetimeCancellation.Token);
+    private void OnContextChanged()
+    {
+        NavigationContext.SetSelectedScopeRef(ContextState.Current?.SelectedScopeRef);
+        if (StatusContent is null && ContextState.Current is not null && ContextState.Error is null)
+            platformStatusRefresh = PlatformStatus.RefreshAsync(lifetimeCancellation.Token);
+        _ = InvokeAsync(StateHasChanged);
+    }
+    private void OnResourceNavigationChanged() => _ = InvokeAsync(StateHasChanged);
     private void OnPlatformStatusChanged() => _ = InvokeAsync(StateHasChanged);
 
     public async ValueTask DisposeAsync()
@@ -296,7 +472,9 @@ public partial class MainLayout
         Notifications.Changed -= StateHasChanged;
         PlatformStatus.Changed -= OnPlatformStatusChanged;
         ContextState.Changed -= OnContextChanged;
+        ResourceNavigationState.Changed -= OnResourceNavigationChanged;
         NavigationManager.LocationChanged -= OnLocationChanged;
+        locationChangingRegistration?.Dispose();
         lifetimeCancellation.Cancel();
         if (platformStatusRefresh is not null)
         {

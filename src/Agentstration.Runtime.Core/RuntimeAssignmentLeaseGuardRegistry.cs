@@ -14,12 +14,21 @@ public sealed class RuntimeAssignmentLeaseGuardRegistry(
     public RuntimeAssignmentLeaseGuard Register(
         RuntimeAssignmentOwnershipProof proof,
         DateTimeOffset leaseExpiresAt,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        DateTimeOffset? deadline = null) =>
+        Register(RuntimeAssignmentOwnershipKey.From(proof), leaseExpiresAt, options.MinimumSideEffectLeaseRemaining, cancellationToken, deadline);
+
+    public RuntimeAssignmentLeaseGuard RegisterDeferred(WorkspaceId workspaceId, RuntimeAssignmentId assignmentId,
+        Guid executionId, DateTimeOffset leaseExpiresAt, CancellationToken cancellationToken) =>
+        Register(new(workspaceId, assignmentId, new(executionId), default, default, 0),
+            leaseExpiresAt, TimeSpan.Zero, cancellationToken);
+
+    private RuntimeAssignmentLeaseGuard Register(RuntimeAssignmentOwnershipKey key, DateTimeOffset leaseExpiresAt,
+        TimeSpan safetyMargin, CancellationToken cancellationToken, DateTimeOffset? deadline = null)
     {
         options.Validate();
-        var key = RuntimeAssignmentOwnershipKey.From(proof);
         var guard = new RuntimeAssignmentLeaseGuard(
-            this, key, timeProvider, options.MinimumSideEffectLeaseRemaining, cancellationToken);
+            this, key, timeProvider, safetyMargin, deadline, cancellationToken);
         try
         {
             lock (gate)
@@ -109,6 +118,7 @@ public sealed class RuntimeAssignmentLeaseGuard : IDisposable
     private readonly RuntimeAssignmentOwnershipKey key;
     private readonly TimeProvider timeProvider;
     private readonly TimeSpan safetyMargin;
+    private readonly DateTimeOffset? deadline;
     private readonly CancellationTokenSource cancellation;
     private readonly ITimer timer;
     private readonly object gate = new();
@@ -123,12 +133,14 @@ public sealed class RuntimeAssignmentLeaseGuard : IDisposable
         RuntimeAssignmentOwnershipKey key,
         TimeProvider timeProvider,
         TimeSpan safetyMargin,
+        DateTimeOffset? deadline,
         CancellationToken cancellationToken)
     {
         this.owner = owner;
         this.key = key;
         this.timeProvider = timeProvider;
         this.safetyMargin = safetyMargin;
+        this.deadline = deadline;
         cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timer = timeProvider.CreateTimer(static state => ((RuntimeAssignmentLeaseGuard)state!).Cancel(),
             this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -149,7 +161,9 @@ public sealed class RuntimeAssignmentLeaseGuard : IDisposable
         {
             if (disposed || renewedLeaseExpiresAt <= leaseExpiresAt) return;
             leaseExpiresAt = renewedLeaseExpiresAt;
-            var dueTime = leaseExpiresAt - safetyMargin - timeProvider.GetUtcNow();
+            var safeUntil = leaseExpiresAt - safetyMargin;
+            if (deadline is { } runDeadline && runDeadline < safeUntil) safeUntil = runDeadline;
+            var dueTime = safeUntil - timeProvider.GetUtcNow();
             if (dueTime <= TimeSpan.Zero)
                 cancel = true;
             else

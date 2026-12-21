@@ -14,8 +14,8 @@ internal static class KnowledgeProjectionEndpoints
     public static void Map(RouteGroupBuilder sources, RouteGroupBuilder projections)
     {
         sources.MapPost("/{name}/projections", StartAsync)
-            .WithSummary("Project acquired Data Source artifacts into a Knowledge Snapshot")
-            .Produces<KnowledgeProjectionResource>(StatusCodes.Status201Created)
+            .WithSummary("Project exact Data Source acquisitions into an immutable Knowledge Snapshot")
+            .Produces<KnowledgeProjectionResource>(StatusCodes.Status202Accepted)
             .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         sources.MapGet("/{name}/projections", ListAsync)
             .WithSummary("List Knowledge projection history")
@@ -30,23 +30,25 @@ internal static class KnowledgeProjectionEndpoints
     private static Task<IResult> StartAsync(
         string name,
         string? @namespace,
+        string? scopeRef,
         StartKnowledgeProjectionRequest body,
         HttpResponse response,
         KnowledgeProjectionService service,
         CancellationToken cancellationToken) => ExecuteAsync(async () =>
         {
-            var stored = await service.StartAsync(new(name, ResourceNamespace.Parse(@namespace)), body, cancellationToken);
+            var stored = await service.AdmitAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), body, cancellationToken);
             response.Headers.Location = Location(stored.Value);
             response.Headers.ETag = stored.ETag;
-            return Results.Json(stored.Value, statusCode: StatusCodes.Status201Created);
+            return Results.Json(stored.Value, statusCode: StatusCodes.Status202Accepted);
         });
 
     private static Task<IResult> ListAsync(
         string name,
         string? @namespace,
+        string? scopeRef,
         KnowledgeProjectionService service,
         CancellationToken cancellationToken) => ExecuteAsync(async () => Results.Ok(
-            await service.ListAsync(new(name, ResourceNamespace.Parse(@namespace)), cancellationToken)));
+            await service.ListAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), cancellationToken)));
 
     private static Task<IResult> GetAsync(
         string id,
@@ -71,7 +73,9 @@ internal static class KnowledgeProjectionEndpoints
             var status = exception.Code switch
             {
                 "knowledge_projection_not_found" or "knowledge_projection_source_not_found" => 404,
-                "knowledge_projection_activation_conflict" => 409,
+                "knowledge_projection_activation_conflict" or "knowledge_projection_idempotency_conflict" => 409,
+                "knowledge_projection_capacity" => 429,
+                "knowledge_projection_publication_pending" => 503,
                 _ => 422
             };
             return Problem(exception.Code, "Invalid Knowledge projection", status, exception.Message);
@@ -91,4 +95,7 @@ internal static class KnowledgeProjectionEndpoints
         Status = status,
         Detail = detail
     });
+
+    private static ResourceScopeRef? ParseScope(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : ResourceScopeRef.Parse(value);
 }

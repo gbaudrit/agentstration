@@ -10,7 +10,15 @@ public sealed record AwpExecutionToolMaterial(
     string? Description,
     JsonElement InputSchema,
     JsonElement? OutputSchema,
-    bool RequiresApproval);
+    bool RequiresApproval)
+{
+    public string? ScopeRef { get; init; }
+    public Guid? Uid { get; init; }
+    public long? Generation { get; init; }
+    public string? ProviderScopeRef { get; init; }
+    public Guid? ProviderUid { get; init; }
+    public long? ProviderGeneration { get; init; }
+}
 
 public sealed record AwpExecutionAgentMaterial(
     string MaterialId,
@@ -28,7 +36,12 @@ public sealed record AwpExecutionAgentMaterial(
     string ModelProfileNamespace,
     IReadOnlyList<AwpExecutionToolMaterial> Tools)
 {
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
+    public JsonElement? InputSchema { get; init; }
+    public JsonElement? OutputSchema { get; init; }
+    public JsonElement? OutputContract { get; init; }
     public string AgentNamespace { get; init; } = "default";
+    public string? ModelProfileScopeRef { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public string RuntimeProfileNamespace { get; init; } = "default";
 }
@@ -51,7 +64,16 @@ public sealed record AwpDirectAgentExecutionMaterial(
     string? Context,
     AwpExecutionOptions Execution,
     AwpExecutionAgentMaterial Agent)
-    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId);
+    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId)
+{
+    public DateTimeOffset? RunDeadline { get; init; }
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
+    public AwpDeferredToolResume? DeferredResume { get; init; }
+}
+
+public sealed record AwpDeferredToolResult(string CallId, JsonElement Result);
+
+public sealed record AwpDeferredToolResume(string CheckpointId, IReadOnlyList<AwpDeferredToolResult> Results);
 
 public sealed record AwpRootFlowExecutionMaterial(
     string MaterialId,
@@ -71,7 +93,17 @@ public sealed record AwpRootFlowExecutionMaterial(
     string? ParentFlowRunId = null,
     string? CorrelationId = null,
     int OrchestrationTimeoutMilliseconds = 0)
-    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId);
+    : AwpExecutionMaterial(MaterialId, SchemaVersion, Digest, RunId)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? CompletedGraphSteps { get; init; }
+    public string? FlowScopeRef { get; init; }
+    public AwpDeferredToolResume? DeferredResume { get; init; }
+    public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public JsonElement? ContractContext { get; init; }
+    public JsonElement? ProcessOrigin { get; init; }
+}
 
 public sealed record AwpFlowResumeMaterial(
     string RuntimeType,
@@ -115,7 +147,13 @@ public sealed record AwpStoreCheckpointRequest(
     string CheckpointId,
     string SchemaVersion,
     string CompatibilityKey,
-    JsonElement Payload);
+    JsonElement Payload)
+{
+    public IReadOnlyList<AwpDeferredToolCall> DeferredTools { get; init; } = [];
+}
+
+public sealed record AwpDeferredToolCall(string ToolId, string CallId, AwpTurnId TurnId, AwpTurnAttemptId TurnAttemptId,
+    JsonElement Arguments);
 
 public sealed record AwpCheckpointResponse(
     DateTimeOffset ServerTime,
@@ -241,7 +279,12 @@ public sealed record AwpInvokeToolRequest(
     string ToolId,
     JsonElement? Arguments);
 
-public sealed record AwpInvokeToolResponse(DateTimeOffset ServerTime, JsonElement? Result);
+public sealed record AwpInvokeToolResponse(DateTimeOffset ServerTime, JsonElement? Result)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AwpToolDiagnostic? Diagnostic { get; init; }
+}
+public sealed record AwpToolDiagnostic(string Code, string Message);
 
 public sealed record AwpInvokeFlowToolRequest(
     AwpAssignmentCommandContext Context,
@@ -267,6 +310,10 @@ public sealed record AwpInvokeFlowToolResponse(
     string ProviderType,
     string ExternalToolId,
     AwpFlowToolRoute? Route);
+
+public sealed record AwpProcessArtifactRequest(AwpAssignmentCommandContext Context,
+    AwpStepExecutionId StepExecutionId, int Index, string Action, JsonElement Arguments);
+public sealed record AwpProcessArtifactResponse(DateTimeOffset ServerTime, JsonElement Result);
 
 public sealed record AwpCaptureFlowArtifactRequest(
     AwpAssignmentCommandContext Context,
@@ -316,11 +363,29 @@ public sealed record AwpCreateChildFlowRequest(
     AwpStepExecutionId StepExecutionId,
     JsonElement Input,
     string Purpose = "flowCall",
-    int? Iteration = null);
+    int? Iteration = null)
+{
+    public AwpProcessUnit? ProcessUnit { get; init; }
+}
+
+public sealed record AwpProcessUnit(string Key, int Ordinal, string? Descriptor = null, int? TotalUnits = null);
+public sealed record AwpCloseProcessRequest(AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId);
+public sealed record AwpCloseProcessResponse(DateTimeOffset ServerTime);
 
 public sealed record AwpChildFlowResponse(
     DateTimeOffset ServerTime,
     string RunId,
     string Status,
     JsonElement? Output,
-    AwpRootFlowExecutionMaterial? Material = null);
+    AwpRootFlowExecutionMaterial? Material = null)
+{
+    public string? FlowId { get; init; }
+    public string? FlowNamespace { get; init; }
+    public string? FlowVersion { get; init; }
+    public string? OutputName { get; init; }
+    public string? Outcome { get; init; }
+    public string? ErrorCode { get; init; }
+    public string? ErrorMessage { get; init; }
+    public string? ErrorDetails { get; init; }
+    public JsonElement? ErrorOrigin { get; init; }
+}

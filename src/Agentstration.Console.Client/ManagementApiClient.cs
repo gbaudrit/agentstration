@@ -20,35 +20,66 @@ namespace Agentstration.Web.Console;
 
 public sealed class ManagementApiClient(HttpClient httpClient) : IManagementApiClient, IAgentRunnerManagementClient
 {
+    public async Task<AgentSummaryPage> GetAgentsPageAsync(int skip, int take, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(skip);
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(take, 100);
+        var agentsTask = ApiResponse.ReadAsync<PagedResponse<AgentResource>>(httpClient, $"api/agents?allNamespaces=true&skip={skip}&top={take}", cancellationToken);
+        var deploymentsTask = ApiResponse.ReadAsync<PagedResponse<AgentDeployment>>(httpClient, "api/deployments?top=1000", cancellationToken);
+        await Task.WhenAll(agentsTask, deploymentsTask);
+        var page = await agentsTask;
+        var deployments = await deploymentsTask;
+        return new(ToSummaries(page.Value, deployments.Value, observedOnly: true), !string.IsNullOrWhiteSpace(page.NextLink), string.IsNullOrWhiteSpace(deployments.NextLink));
+    }
+
     public async Task<IReadOnlyList<AgentSummary>> GetAgentsAsync(CancellationToken cancellationToken)
     {
         var agentsTask = ApiResponse.ReadAsync<PagedResponse<AgentResource>>(httpClient, "api/agents?allNamespaces=true&top=1000", cancellationToken);
         var deploymentsTask = ApiResponse.ReadAsync<PagedResponse<AgentDeployment>>(httpClient, "api/deployments?top=1000", cancellationToken);
         await Task.WhenAll(agentsTask, deploymentsTask);
-        var page = await agentsTask;
-        var deployments = (await deploymentsTask).Value;
-        return page.Value.Select(agent =>
+        return ToSummaries((await agentsTask).Value, (await deploymentsTask).Value);
+    }
+
+    public async Task<IReadOnlyList<AgentSummary>> GetAgentsAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken)
+    {
+        var page = await ApiResponse.ReadAsync<PagedResponse<AgentResource>>(
+            httpClient,
+            $"api/agents?allNamespaces=true&top=1000&scopeRef={Uri.EscapeDataString(contextScope.Value)}",
+            contextScope,
+            cancellationToken);
+        return ToSummaries(page.Value, []);
+    }
+
+    private static IReadOnlyList<AgentSummary> ToSummaries(
+        IReadOnlyList<AgentResource> agents,
+        IReadOnlyList<AgentDeployment> deployments, bool observedOnly = false) =>
+        agents.Select(agent =>
         {
             var modelProfile = agent.Definition.ModelProfile.Resolve(agent.Namespace, ModelResourceKinds.ModelProfile);
-            var deployment = FindCurrentDeployment(agent, deployments);
-            return new AgentSummary(agent.Metadata.Name, agent.Definition.DisplayName, agent.Definition.Handler, agent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), agent.Status.ProvisioningState.ToString(), agent.Definition.Tools.Select(tool => tool.Name).ToArray(), DeploymentStatus(deployment), deployment?.UpdatedAt ?? DateTimeOffset.MinValue, modelProfile.Name)
+            var deployment = FindCurrentDeployment(agent, deployments, observedOnly);
+            return new AgentSummary(agent.Metadata.Name, agent.Definition.DisplayName, agent.Definition.Handler, agent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), agent.Status.ProvisioningState.ToString(), agent.Definition.Tools.Select(tool => tool.Name).ToArray(), observedOnly && deployment is null ? "Unknown" : DeploymentStatus(deployment), deployment?.UpdatedAt ?? DateTimeOffset.MinValue, modelProfile.Name)
             {
                 Namespace = agent.Namespace,
+                IsManaged = agent.Governance.IsManaged,
                 ScopeRef = agent.ScopeRef,
                 ModelProfileNamespace = modelProfile.Namespace,
+                ModelProfileScopeRef = agent.Definition.ModelProfile.ScopeRef,
                 DeploymentId = deployment?.Metadata.Name,
+                OutputContract = agent.Definition.OutputContract,
                 InputSchema = agent.Definition.InputSchema?.Clone(),
+                OutputSchema = (agent.Definition.OutputSchema ?? (agent.Definition.OutputContract is { Mode: Agentstration.Schemas.DataContractMode.Fixed } ? agent.Definition.OutputContract.Schema : null))?.Clone(),
                 InputSchemaReference = agent.Definition.InputSchemaBinding?.Reference
             };
         }).ToArray();
-    }
 
-    private static AgentDeployment? FindCurrentDeployment(AgentResource agent, IReadOnlyList<AgentDeployment> deployments)
+    private static AgentDeployment? FindCurrentDeployment(AgentResource agent, IReadOnlyList<AgentDeployment> deployments, bool requireExactOwner = false)
     {
         var canonicalName = $"{agent.Metadata.Name}--g{agent.Generation:000000}";
         return deployments
             .Where(deployment =>
-                deployment.AgentNamespace == agent.Namespace
+                (!requireExactOwner || deployment.ScopeRef == agent.ScopeRef)
+                && deployment.AgentNamespace == agent.Namespace
                 && string.Equals(deployment.AgentName, agent.Metadata.Name, StringComparison.Ordinal))
             .OrderByDescending(deployment => string.Equals(deployment.Metadata.Name, canonicalName, StringComparison.Ordinal))
             .ThenByDescending(deployment => deployment.DesiredState == DesiredAgentState.Running)
@@ -94,6 +125,12 @@ public sealed class ManagementApiClient(HttpClient httpClient) : IManagementApiC
         return await ReadResourceAsync<AgentResource>(response, cancellationToken);
     }
 
+    public async Task<ResourceSnapshot<AgentResource>> GetAgentAsync(ResourceNamespace @namespace, string name, ResourceScopeRef scopeRef, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync(AgentPath(@namespace, name, scopeRef), cancellationToken);
+        return await ReadResourceAsync<AgentResource>(response, cancellationToken);
+    }
+
     public async Task<ResourceSnapshot<AgentRevision>> GetAgentRevisionAsync(
         ResourceNamespace @namespace,
         string agentName,
@@ -127,6 +164,14 @@ public sealed class ManagementApiClient(HttpClient httpClient) : IManagementApiC
         await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
     }
 
+    public async Task DeleteAgentAsync(ResourceNamespace @namespace, string name, ResourceScopeRef scopeRef, string etag, CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Delete, AgentPath(@namespace, name, scopeRef));
+        message.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(message, cancellationToken);
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+    }
+
     public async Task<ManagementSummary> GetSummaryAsync(CancellationToken cancellationToken)
     {
         var agentsTask = GetAgentsAsync(cancellationToken);
@@ -139,6 +184,9 @@ public sealed class ManagementApiClient(HttpClient httpClient) : IManagementApiC
     private static string AgentPath(ResourceNamespace @namespace, string name) => @namespace.IsDefault
         ? $"api/agents/{Uri.EscapeDataString(name)}"
         : $"api/namespaces/{Uri.EscapeDataString(@namespace.Value)}/agents/{Uri.EscapeDataString(name)}";
+
+    private static string AgentPath(ResourceNamespace @namespace, string name, ResourceScopeRef scopeRef) =>
+        $"{AgentPath(@namespace, name)}?scopeRef={Uri.EscapeDataString(scopeRef.Value)}";
 
     private static async Task<ResourceSnapshot<T>> ReadResourceAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
     {

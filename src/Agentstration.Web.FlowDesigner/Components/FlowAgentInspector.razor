@@ -1,0 +1,72 @@
+@using static Agentstration.Web.FlowDesigner.Components.FlowInspectorPresentation
+@inject IStringLocalizer<FlowDesignerStrings> Localizer
+@inject NavigationManager Navigation
+
+@if (ActiveTab == FlowStepSettingsTab.Configuration)
+{
+    <div class="inspector-details-group inspector-resource-details">
+        <h3>@T("CalledResource")</h3>
+        <div class="inspector-resource-field">
+            <div class="inspector-resource-heading">
+                <label for="flow-agent-reference">@T("CalledAgent")</label>
+                @if (SelectedAgent is { } selectedAgent)
+                {
+                    <a class="inspector-resource-link" href="@PreserveNavigationContext(AgentUrl(selectedAgent), Navigation.Uri)" target="_blank" rel="noopener noreferrer" aria-label="@T("OpenAgentInNewTab")"><UiIcon Name="external-link" />@T("OpenAgent")</a>
+                }
+            </div>
+            <ClearableSelect TValue="string" id="flow-agent-reference" disabled="@ReadOnly" Value="@Convert.ToString(SelectionValue, System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => UpdateAgentAsync.InvokeAsync(new ChangeEventArgs { Value = changed })">
+                <option value="${steps.route-request.output.selectedAgent}">@T("RouterOutput")</option>
+                @if (SelectedAgent is null && !Step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal))
+                {
+                    <option value="@SelectionValue">@(Step.Agent.ResourceId == "unconfigured"
+                        ? T("AgentNotSelected")
+                        : T("UnavailableReference", ResourceIdentity(Step.Agent.ScopeRef, Step.Agent.Namespace ?? Namespace, Step.Agent.ResourceId)))</option>
+                }
+                @foreach (var item in Agents) { <option value="@ResourceKey(item.ScopeRef, item.Namespace, item.Name)">@ResourceOptionLabel(Localizer, item.DisplayName, item.Namespace, item.ScopeRef)</option> }
+            </ClearableSelect>
+        </div>
+        @if (SelectedAgent is { } referencedAgent)
+        {
+            <p class="inspector-resource-id">@T("AgentId") <code>@referencedAgent.Name</code></p>
+        }
+    </div>
+}
+
+
+@if (ActiveTab == FlowStepSettingsTab.Input)
+{
+    <section class="step-contract-section">
+        <FlowDataMappingEditor @key="Step.Name" Value="Step.InputMapping" ValueChanged="value => Changed.InvokeAsync(Step with { InputMapping = value })" Options="MappingOptions" ReadOnly="ReadOnly" />
+        <div class="agent-contract-reference">
+        <ContractHeading Direction="Input" Source="@T("ContractSource.CalledAgent")" />
+        @if (EffectiveInput is { } schema) { <SchemaDocumentEditor Value="schema" ReadOnly="true" /> }
+        else { <p class="muted">@T("AgentInputContractAbsent")</p> }
+        </div>
+    </section>
+}
+@if (ActiveTab == FlowStepSettingsTab.Output)
+{
+    <section class="step-contract-section">
+        <ContractHeading Direction="Output" Source="@T("ContractSource.CalledAgent")" />
+        @if (EffectiveOutput is { } schema) { <SchemaDocumentEditor Value="schema" ReadOnly="true" /> }
+        else if ((Step.Agent.OutputContract ?? (ReadOnly ? null : SelectedAgent?.OutputContract)) is { Mode: DataContractMode.Dynamic }) { <p class="muted">@T("DataContractMode.Dynamic")</p> }
+        else { <p class="muted">@T("NoOutputContract")</p> }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentFlowStepDefinition Step { get; set; } = default!;
+    [Parameter] public FlowStepSettingsTab ActiveTab { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public FlowDesignerAgent? SelectedAgent { get; set; }
+    [Parameter] public IReadOnlyList<FlowDesignerAgent> Agents { get; set; } = [];
+    [Parameter] public string SelectionValue { get; set; } = string.Empty;
+    [Parameter] public ResourceNamespace Namespace { get; set; } = ResourceNamespace.Default;
+    [Parameter] public EventCallback<ChangeEventArgs> UpdateAgentAsync { get; set; }
+
+    [Parameter] public EventCallback<FlowStepDefinition> Changed { get; set; }
+    private JsonElement? EffectiveInput => Step.Agent.InputSchema ?? (ReadOnly ? null : SelectedAgent?.InputSchema);
+    private JsonElement? EffectiveOutput => Step.Agent.OutputSchema ?? Step.Agent.OutputContract?.Schema ?? (ReadOnly ? null : SelectedAgent?.OutputSchema ?? SelectedAgent?.OutputContract?.Schema);
+    [Parameter] public IReadOnlyList<FlowMappingOption> MappingOptions { get; set; } = [];
+    private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
+}

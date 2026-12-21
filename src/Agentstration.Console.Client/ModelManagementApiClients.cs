@@ -19,8 +19,12 @@ internal sealed record AssignAepEnrollmentRequest(ResourceScopeRef ScopeRef);
 public interface IModelProvidersClient
 {
     Task<IReadOnlyList<ModelProviderResponse>> GetModelProvidersAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<ModelProviderResponse>> GetModelProvidersAsync(ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
+        GetModelProvidersAsync(cancellationToken);
     Task<ResourceSnapshot<ModelProviderResource>> GetModelProviderAsync(string providerName, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ModelProviderResource>> GetModelProviderAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) => GetModelProviderAsync(providerName, cancellationToken);
+    Task<ResourceSnapshot<ModelProviderResource>> GetModelProviderAsync(ResourceNamespace ns, string name, ResourceScopeRef owner, CancellationToken token) =>
+        throw new NotSupportedException("This client does not support exact scoped Model Provider reads.");
     Task<ResourceSnapshot<ModelProviderResource>> CreateModelProviderAsync(CreateModelProviderRequest request, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ModelProviderResource>> UpdateModelProviderAsync(string providerName, PutModelProviderRequest request, string etag, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ModelProviderResource>> UpdateModelProviderAsync(ResourceNamespace @namespace, string providerName, PutModelProviderRequest request, string etag, CancellationToken cancellationToken) => UpdateModelProviderAsync(providerName, request, etag, cancellationToken);
@@ -30,8 +34,10 @@ public interface IModelProvidersClient
     Task<ModelProviderUsagesResponse> GetModelProviderUsagesAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) => GetModelProviderUsagesAsync(providerName, cancellationToken);
     Task<IReadOnlyList<AvailableModelResponse>> GetProviderModelsAsync(string providerName, CancellationToken cancellationToken);
     Task<IReadOnlyList<AvailableModelResponse>> GetProviderModelsAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) => GetProviderModelsAsync(providerName, cancellationToken);
-    Task<ModelDiscoveryDiffResponse> RefreshProviderModelsAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) =>
-        Task.FromException<ModelDiscoveryDiffResponse>(new NotSupportedException("This client does not support model discovery refresh."));
+    Task<IReadOnlyList<AvailableModelResponse>> GetProviderModelsAsync(ResourceNamespace @namespace, string providerName, ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
+        GetProviderModelsAsync(@namespace, providerName, cancellationToken);
+    Task<ModelProviderStatusResponse> RefreshProviderModelsAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) =>
+        Task.FromException<ModelProviderStatusResponse>(new NotSupportedException("This client does not support model discovery refresh."));
     Task<ModelProviderStatusResponse> GetProviderStatusAsync(string providerName, CancellationToken cancellationToken);
     Task<ModelProviderStatusResponse> GetProviderStatusAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) => GetProviderStatusAsync(providerName, cancellationToken);
     Task<ModelProviderStatusResponse> TestProviderAsync(string providerName, CancellationToken cancellationToken);
@@ -40,11 +46,20 @@ public interface IModelProvidersClient
 
 public interface IModelsClient
 {
+    Task<ResourceSnapshot<ModelResource>> GetModelAsync(ResourceNamespace ns, string name, ResourceScopeRef owner, CancellationToken token) =>
+        throw new NotSupportedException("This client does not support exact Model reads.");
     Task<ResourceSnapshot<ModelResource>> GetModelAsync(ResourceNamespace @namespace, string modelName, CancellationToken cancellationToken);
 }
 
 public interface IExtensionsClient
 {
+    Task<ExtensionConfigurationView> GetConfigurationAsync(ResourceNamespace ns, string name, CancellationToken token) =>
+        Task.FromResult(new ExtensionConfigurationView(false, null, null, null, false, new Dictionary<string, System.Text.Json.JsonElement>()));
+    Task<ExtensionConfigurationView> PutConfigurationAsync(ResourceNamespace ns, string name, PutExtensionConfigurationRequest body, string? etag, CancellationToken token) =>
+        throw new NotSupportedException();
+    Task<ExtensionConfigurationView> ApplyConfigurationAsync(ResourceNamespace ns, string name, string etag, CancellationToken token) =>
+        throw new NotSupportedException();
+
     Task<IReadOnlyList<ExtensionResponse>> GetExtensionsAsync(CancellationToken cancellationToken);
     async Task<IReadOnlyList<ExtensionInventoryItemResponse>> GetExtensionInventoryAsync(CancellationToken cancellationToken) =>
         (await GetExtensionsAsync(cancellationToken)).Select(value => new ExtensionInventoryItemResponse(
@@ -75,6 +90,8 @@ public interface IExtensionsClient
                 value.Status)])).ToArray();
     Task<IReadOnlyList<ExtensionRegistrationResource>> GetRegistrationsAsync(CancellationToken cancellationToken);
     Task<ResourceSnapshot<ExtensionRegistrationResource>> GetRegistrationAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
+    Task<ResourceSnapshot<ExtensionRegistrationResource>> GetRegistrationAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Exact-scope Extension Registration reads are not implemented by this client.");
     Task<ResourceSnapshot<ExtensionRegistrationResource>> CreateRegistrationAsync(CreateExtensionRegistrationRequest request, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ExtensionRegistrationResource>> UpdateRegistrationAsync(ResourceNamespace @namespace, string name, PutExtensionRegistrationRequest request, string etag, CancellationToken cancellationToken);
     Task DeleteRegistrationAsync(ResourceNamespace @namespace, string name, string etag, CancellationToken cancellationToken);
@@ -88,6 +105,8 @@ public interface IExtensionsClient
         CancellationToken cancellationToken) =>
         Task.FromException<AepEnrollmentSettingsSnapshot>(new NotSupportedException("Enrollment settings are not supported by this client."));
 
+    Task<ResourceSnapshot<AepEnrollmentRequestResource>> GetEnrollmentAtAddressAsync(ScopedResourceAddress address, CancellationToken token) =>
+        throw new NotSupportedException("This client does not support exact enrollment summaries.");
     Task<IReadOnlyList<AepEnrollmentRequestResource>> GetEnrollmentsAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<AepEnrollmentRequestResource>>([]);
 
@@ -115,6 +134,29 @@ public interface IExtensionsClient
 
 public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClient
 {
+    public Task<ExtensionConfigurationView> GetConfigurationAsync(ResourceNamespace ns, string name, CancellationToken token) =>
+        ApiResponse.ReadAsync<ExtensionConfigurationView>(httpClient, $"api/extensionregistrations/{Uri.EscapeDataString(name)}/configuration?resourceNamespace={Uri.EscapeDataString(ns.Value)}", token);
+    public Task<ExtensionConfigurationView> PutConfigurationAsync(ResourceNamespace ns, string name, PutExtensionConfigurationRequest body, string? etag, CancellationToken token) =>
+        ConfigurationCommandAsync(HttpMethod.Put, ns, name, body, etag, false, token);
+    public Task<ExtensionConfigurationView> ApplyConfigurationAsync(ResourceNamespace ns, string name, string etag, CancellationToken token) =>
+        ConfigurationCommandAsync(HttpMethod.Post, ns, name, null, etag, true, token);
+    private async Task<ExtensionConfigurationView> ConfigurationCommandAsync(HttpMethod method, ResourceNamespace ns, string name,
+        PutExtensionConfigurationRequest? body, string? etag, bool apply, CancellationToken token)
+    {
+        var path = $"api/extensionregistrations/{Uri.EscapeDataString(name)}/configuration{(apply ? "/apply" : "")}?resourceNamespace={Uri.EscapeDataString(ns.Value)}";
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        if (etag is not null) request.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(request, token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        return await response.Content.ReadFromJsonAsync<ExtensionConfigurationView>(cancellationToken: token)
+            ?? throw new InvalidOperationException("The configuration response is empty.");
+    }
+
+    public Task<ResourceSnapshot<ExtensionRegistrationResource>> GetRegistrationAsync(ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
+        ReadRegistrationAsync(HttpMethod.Get,
+            $"api/extensionregistrations/{Uri.EscapeDataString(name)}?resourceNamespace={Uri.EscapeDataString(@namespace.Value)}&scopeRef={Uri.EscapeDataString(scopeRef.Value)}", null, null, cancellationToken);
     public async Task<IReadOnlyList<ExtensionResponse>> GetExtensionsAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ExtensionResponse>>(httpClient, "api/extensions", cancellationToken)).Value;
 
@@ -141,15 +183,33 @@ public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClie
         await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
     }
 
+    public async Task<ResourceSnapshot<AepEnrollmentRequestResource>> GetEnrollmentAtAddressAsync(ScopedResourceAddress address, CancellationToken token)
+    {
+        if (address.Kind != ExtensionKinds.AepEnrollmentRequest || address.ScopeRef != ResourceScopeRef.Instance || !address.Namespace.IsDefault
+            || !Guid.TryParseExact(address.Name, "N", out var id) || id == Guid.Empty)
+            throw new HttpRequestException("The exact enrollment address is unavailable.", null, System.Net.HttpStatusCode.NotFound);
+        using var response = await httpClient.GetAsync($"api/aep/enrollments/{id:D}/summary?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&namespace={Uri.EscapeDataString(address.Namespace.Value)}", token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        var value = await response.Content.ReadFromJsonAsync<AepEnrollmentRequestResource>(token)
+            ?? throw new AgentstrationApiException("The enrollment snapshot is empty.", Guid.NewGuid().ToString("N"));
+        var etag = response.Headers.ETag?.ToString();
+        if (string.IsNullOrWhiteSpace(etag)) throw new AgentstrationApiException("The enrollment ETag is missing.", Guid.NewGuid().ToString("N"));
+        return new(value, etag);
+    }
+
     public async Task<IReadOnlyList<AepEnrollmentRequestResource>> GetEnrollmentsAsync(CancellationToken cancellationToken) =>
         await ApiResponse.ReadAsync<AepEnrollmentRequestResource[]>(httpClient, "api/aep/enrollments", cancellationToken);
 
     public async Task AssignEnrollmentAsync(Guid requestId, ResourceScopeRef scopeRef, CancellationToken cancellationToken)
     {
-        using var response = await httpClient.PostAsJsonAsync(
-            $"api/aep/enrollments/{requestId:D}/assign",
-            new AssignAepEnrollmentRequest(scopeRef),
-            cancellationToken);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"api/aep/enrollments/{requestId:D}/assign")
+        {
+            Content = JsonContent.Create(new AssignAepEnrollmentRequest(scopeRef))
+        };
+        request.Headers.TryAddWithoutValidation(ConsoleContextHeaders.Name, scopeRef.Value);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
         await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
     }
 
@@ -220,17 +280,49 @@ public sealed class ExtensionsApiClient(HttpClient httpClient) : IExtensionsClie
 public interface IModelProfilesClient
 {
     Task<IReadOnlyList<ModelProfileSummaryResponse>> GetModelProfilesAsync(string? search, string? provider, string? status, CancellationToken cancellationToken);
+    async Task<ModelProfileLookupPageResponse> LookupModelProfilesAsync(string? search, string? provider, string? ownerKind, string? cursor, CancellationToken cancellationToken)
+    {
+        var values = await GetModelProfilesAsync(search, provider, null, cancellationToken);
+        var offset = int.TryParse(cursor, out var parsed) ? parsed : 0;
+        var filtered = values.Where(value => (string.IsNullOrEmpty(ownerKind) || value.ScopeRef?.Kind.ToString() == ownerKind)
+            && (string.IsNullOrWhiteSpace(provider) || value.Properties.Provider.Name.Contains(provider.Trim(), StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrWhiteSpace(search) || new[] { value.Name, value.Namespace, value.Properties.DisplayName, value.Properties.Provider.Name, value.Properties.Model.Name }
+                .Any(text => text.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)))).ToArray();
+        return new(filtered.Skip(offset).Take(20).ToArray(), offset + 20 < filtered.Length ? (offset + 20).ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+    }
+    async Task<ModelProfileSummaryResponse?> FindModelProfileChoiceAsync(ResourceNamespace @namespace, string name, ResourceScopeRef? scope, CancellationToken cancellationToken)
+    {
+        var matches = (await GetModelProfilesAsync(name, null, null, cancellationToken)).Where(value => value.Name == name && value.Namespace == @namespace.Value && (scope is null || value.ScopeRef == scope)).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+    async Task<ModelProfileUsagePageResponse> GetModelProfileUsagePageAsync(ResourceNamespace @namespace, string name, ResourceScopeRef? scope, ResourceScopeRef? context, string? search, string? cursor, CancellationToken cancellationToken)
+    {
+        var response = scope is { } exact && context is { } target ? await GetModelProfileUsagesAsync(@namespace, name, exact, target, cancellationToken)
+            : scope is { } owner ? await GetModelProfileUsagesAsync(@namespace, name, owner, cancellationToken) : await GetModelProfileUsagesAsync(@namespace, name, cancellationToken);
+        var filtered = response.Value.Where(value => string.IsNullOrEmpty(search) || new[] { value.DisplayName, value.Name, value.Namespace, value.ScopeDisplayName }.Any(text => text.Contains(search, StringComparison.OrdinalIgnoreCase))).ToArray();
+        var offset = int.TryParse(cursor, out var parsed) ? parsed : 0;
+        return new(filtered.Skip(offset).Take(20).ToArray(), offset + 20 < filtered.Length ? (offset + 20).ToString(System.Globalization.CultureInfo.InvariantCulture) : null, filtered.Length);
+    }
+
     Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(string profileName, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken) => GetModelProfileAsync(profileName, cancellationToken);
+    Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) => GetModelProfileAsync(@namespace, profileName, cancellationToken);
+    Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) => GetModelProfileAsync(@namespace, profileName, scopeRef, cancellationToken);
     Task<ResourceSnapshot<ModelProfileResource>> CreateModelProfileAsync(CreateModelProfileRequest request, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ModelProfileResource>> UpdateModelProfileAsync(string profileName, PutModelProfileRequest request, string etag, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ModelProfileResource>> UpdateModelProfileAsync(ResourceNamespace @namespace, string profileName, PutModelProfileRequest request, string etag, CancellationToken cancellationToken) => UpdateModelProfileAsync(profileName, request, etag, cancellationToken);
+    Task<ResourceSnapshot<ModelProfileResource>> UpdateModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, PutModelProfileRequest request, string etag, CancellationToken cancellationToken) => UpdateModelProfileAsync(@namespace, profileName, request, etag, cancellationToken);
     Task DeleteModelProfileAsync(string profileName, string etag, CancellationToken cancellationToken);
     Task DeleteModelProfileAsync(ResourceNamespace @namespace, string profileName, string etag, CancellationToken cancellationToken) => DeleteModelProfileAsync(profileName, etag, cancellationToken);
+    Task DeleteModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, string etag, CancellationToken cancellationToken) => DeleteModelProfileAsync(@namespace, profileName, etag, cancellationToken);
     Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(string profileName, CancellationToken cancellationToken);
     Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken) => GetModelProfileUsagesAsync(profileName, cancellationToken);
+    Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) => GetModelProfileUsagesAsync(@namespace, profileName, cancellationToken);
+    Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) => GetModelProfileUsagesAsync(@namespace, profileName, scopeRef, cancellationToken);
     Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(string profileName, CancellationToken cancellationToken);
     Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken) => GetModelProfileResolutionAsync(profileName, cancellationToken);
+    Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) => GetModelProfileResolutionAsync(@namespace, profileName, cancellationToken);
+    Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) => GetModelProfileResolutionAsync(@namespace, profileName, scopeRef, cancellationToken);
     Task<ResourceSnapshot<ModelProfileOptionMigrationPreviewResponse>> PreviewOptionMigrationAsync(ResourceNamespace @namespace, string profileName, string targetVersion, CancellationToken cancellationToken);
     Task<ResourceSnapshot<ModelProfileResource>> ApplyOptionMigrationAsync(ResourceNamespace @namespace, string profileName, string targetVersion, string etag, CancellationToken cancellationToken);
 }
@@ -240,6 +332,8 @@ public interface IAgentsModelClient
     Task<AgentModelResponse> GetAgentModelResolutionAsync(string agentName, CancellationToken cancellationToken);
     Task<AgentModelResponse> GetAgentModelResolutionAsync(ResourceNamespace @namespace, string agentName, CancellationToken cancellationToken) =>
         @namespace.IsDefault ? GetAgentModelResolutionAsync(agentName, cancellationToken) : throw new NotSupportedException("This client does not support namespaced Agents.");
+    Task<AgentModelResponse> GetAgentModelResolutionAsync(ResourceNamespace @namespace, string agentName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support exact scoped Agent model resolution.");
 }
 
 public interface IRuntimeProfilesClient
@@ -247,6 +341,8 @@ public interface IRuntimeProfilesClient
     Task<IReadOnlyList<RuntimeProfileSummaryResponse>> GetRuntimeProfilesAsync(CancellationToken cancellationToken);
     Task<ResourceSnapshot<RuntimeProfileResource>> GetRuntimeProfileAsync(string profileName, CancellationToken cancellationToken);
     Task<ResourceSnapshot<RuntimeProfileResource>> GetRuntimeProfileAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken) => GetRuntimeProfileAsync(profileName, cancellationToken);
+    Task<ResourceSnapshot<RuntimeProfileResource>> GetRuntimeProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This client does not support exact scoped Runtime Profile reads.");
     Task<ResourceSnapshot<RuntimeProfileResource>> CreateRuntimeProfileAsync(CreateRuntimeProfileRequest request, CancellationToken cancellationToken);
     Task<ResourceSnapshot<RuntimeProfileResource>> UpdateRuntimeProfileAsync(string profileName, PutRuntimeProfileRequest request, string etag, CancellationToken cancellationToken);
     Task<ResourceSnapshot<RuntimeProfileResource>> UpdateRuntimeProfileAsync(ResourceNamespace @namespace, string profileName, PutRuntimeProfileRequest request, string etag, CancellationToken cancellationToken) => UpdateRuntimeProfileAsync(profileName, request, etag, cancellationToken);
@@ -261,11 +357,19 @@ public sealed class ModelProvidersApiClient(HttpClient httpClient) : IModelProvi
     public async Task<IReadOnlyList<ModelProviderResponse>> GetModelProvidersAsync(CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<ModelProviderResponse>>(httpClient, "api/modelproviders", cancellationToken)).Value;
 
+    public Task<IReadOnlyList<ModelProviderResponse>> GetModelProvidersAsync(
+        ResourceScopeRef contextScope,
+        CancellationToken cancellationToken) =>
+        ReadValuesAsync<ModelProviderResponse>("api/modelproviders", contextScope, cancellationToken);
+
     public Task<ResourceSnapshot<ModelProviderResource>> GetModelProviderAsync(string providerName, CancellationToken cancellationToken) =>
         GetModelProviderAsync(ResourceNamespace.Default, providerName, cancellationToken);
 
     public Task<ResourceSnapshot<ModelProviderResource>> GetModelProviderAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) =>
         ReadResourceAsync(HttpMethod.Get, Path(@namespace, providerName), null, null, cancellationToken);
+
+    public Task<ResourceSnapshot<ModelProviderResource>> GetModelProviderAsync(ResourceNamespace ns, string name, ResourceScopeRef owner, CancellationToken token) =>
+        ReadResourceAsync(HttpMethod.Get, Path(ns, name) + $"&scopeRef={Uri.EscapeDataString(owner.Value)}", null, null, token);
 
     public Task<ResourceSnapshot<ModelProviderResource>> CreateModelProviderAsync(CreateModelProviderRequest request, CancellationToken cancellationToken) =>
         ReadResourceAsync(HttpMethod.Post, "api/modelproviders", JsonContent.Create(request), null, cancellationToken);
@@ -299,14 +403,21 @@ public sealed class ModelProvidersApiClient(HttpClient httpClient) : IModelProvi
     public async Task<IReadOnlyList<AvailableModelResponse>> GetProviderModelsAsync(ResourceNamespace @namespace, string providerName, CancellationToken cancellationToken) =>
         (await ApiResponse.ReadAsync<ValueResponse<AvailableModelResponse>>(httpClient, ChildPath(@namespace, providerName, "models"), cancellationToken)).Value;
 
-    public async Task<ModelDiscoveryDiffResponse> RefreshProviderModelsAsync(
+    public Task<IReadOnlyList<AvailableModelResponse>> GetProviderModelsAsync(
+        ResourceNamespace @namespace,
+        string providerName,
+        ResourceScopeRef contextScope,
+        CancellationToken cancellationToken) =>
+        ReadValuesAsync<AvailableModelResponse>(ChildPath(@namespace, providerName, "models"), contextScope, cancellationToken);
+
+    public async Task<ModelProviderStatusResponse> RefreshProviderModelsAsync(
         ResourceNamespace @namespace,
         string providerName,
         CancellationToken cancellationToken)
     {
         using var response = await httpClient.PostAsync(ChildPath(@namespace, providerName, "models/refresh"), null, cancellationToken);
         await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
-        return await response.Content.ReadFromJsonAsync<ModelDiscoveryDiffResponse>(cancellationToken)
+        return await response.Content.ReadFromJsonAsync<ModelProviderStatusResponse>(cancellationToken)
             ?? throw new AgentstrationApiException("Agentstration API returned an empty model discovery result.", Guid.NewGuid().ToString("N"));
     }
 
@@ -340,6 +451,13 @@ public sealed class ModelProvidersApiClient(HttpClient httpClient) : IModelProvi
         return new ResourceSnapshot<ModelProviderResource>(value, responseEtag);
     }
 
+    private async Task<IReadOnlyList<T>> ReadValuesAsync<T>(
+        string path,
+        ResourceScopeRef contextScope,
+        CancellationToken cancellationToken) =>
+        (await ApiResponse.ReadAsync<ValueResponse<T>>(
+            httpClient, path, contextScope, cancellationToken)).Value;
+
     private static string Path(ResourceNamespace @namespace, string providerName) => $"api/modelproviders/{Escape(providerName)}?resourceNamespace={Escape(@namespace.Value)}";
     private static string ChildPath(ResourceNamespace @namespace, string providerName, string child) => $"api/modelproviders/{Escape(providerName)}/{child}?resourceNamespace={Escape(@namespace.Value)}";
 
@@ -348,6 +466,17 @@ public sealed class ModelProvidersApiClient(HttpClient httpClient) : IModelProvi
 
 public sealed class ModelsApiClient(HttpClient httpClient) : IModelsClient
 {
+    public async Task<ResourceSnapshot<ModelResource>> GetModelAsync(ResourceNamespace ns, string name, ResourceScopeRef owner, CancellationToken token)
+    {
+        using var response = await httpClient.GetAsync($"api/models/{Uri.EscapeDataString(name)}?resourceNamespace={Uri.EscapeDataString(ns.Value)}&scopeRef={Uri.EscapeDataString(owner.Value)}", token);
+        await ApiResponse.EnsureSuccessAsync(response, token);
+        var resource = await response.Content.ReadFromJsonAsync<ModelResource>(token)
+            ?? throw new AgentstrationApiException("The model snapshot is empty.", Guid.NewGuid().ToString("N"));
+        var etag = response.Headers.ETag?.ToString();
+        if (string.IsNullOrWhiteSpace(etag)) throw new AgentstrationApiException("The model ETag is missing.", Guid.NewGuid().ToString("N"));
+        return new(resource, etag);
+    }
+
     public async Task<ResourceSnapshot<ModelResource>> GetModelAsync(
         ResourceNamespace @namespace,
         string modelName,
@@ -378,12 +507,50 @@ public sealed class ModelProfilesApiClient(HttpClient httpClient) : IModelProfil
         return (await ApiResponse.ReadAsync<ValueResponse<ModelProfileSummaryResponse>>(httpClient, "api/modelprofiles" + suffix, cancellationToken)).Value;
     }
 
+    public Task<ModelProfileLookupPageResponse> LookupModelProfilesAsync(string? search, string? provider, string? ownerKind, string? cursor, CancellationToken cancellationToken)
+    {
+        var query = new List<string>();
+        AddQuery(query, "search", search); AddQuery(query, "provider", provider); AddQuery(query, "ownerKind", ownerKind); AddQuery(query, "cursor", cursor);
+        return ApiResponse.ReadAsync<ModelProfileLookupPageResponse>(httpClient, "api/modelprofiles/queries/lookup?" + string.Join('&', query), cancellationToken);
+    }
+    public async Task<ModelProfileSummaryResponse?> FindModelProfileChoiceAsync(ResourceNamespace @namespace, string name, ResourceScopeRef? scope, CancellationToken cancellationToken)
+    {
+        var stored = scope is { } exact ? await GetModelProfileAsync(@namespace, name, exact, cancellationToken) : await GetModelProfileAsync(@namespace, name, cancellationToken);
+        var profile = stored.Value;
+        var resolved = scope is { } owner ? await GetModelProfileResolutionAsync(@namespace, name, owner, cancellationToken) : await GetModelProfileResolutionAsync(@namespace, name, cancellationToken);
+        return new(profile.Name, profile.Name, new(profile.Definition.DisplayName, profile.Definition.Description,
+            new(profile.Definition.Provider.Name, profile.Definition.Provider.Name, resolved.Provider?.DisplayName), new(profile.Definition.Model.Name),
+            profile.Definition.Generation, profile.Definition.Reasoning, profile.Definition.Output, resolved.Status, null), profile.Namespace.Value, profile.ScopeRef);
+    }
+    public Task<ModelProfileUsagePageResponse> GetModelProfileUsagePageAsync(ResourceNamespace @namespace, string name, ResourceScopeRef? scope, ResourceScopeRef? context, string? search, string? cursor, CancellationToken cancellationToken)
+    {
+        var path = ProfilePath(@namespace, name, "usages/page", scope);
+        var query = new List<string>(); AddQuery(query, "search", search); AddQuery(query, "cursor", cursor);
+        if (query.Count > 0) path += (path.Contains('?', StringComparison.Ordinal) ? "&" : "?") + string.Join('&', query);
+        return context is { } target ? ApiResponse.ReadAsync<ModelProfileUsagePageResponse>(httpClient, path, target, cancellationToken)
+            : ApiResponse.ReadAsync<ModelProfileUsagePageResponse>(httpClient, path, cancellationToken);
+    }
+
     public async Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(string profileName, CancellationToken cancellationToken)
         => await GetModelProfileAsync(ResourceNamespace.Default, profileName, cancellationToken);
 
     public async Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken)
     {
         using var response = await httpClient.GetAsync(ProfilePath(@namespace, profileName), cancellationToken);
+        return await ReadResourceAsync(response, cancellationToken);
+    }
+
+    public async Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken)
+    {
+        using var response = await httpClient.GetAsync(ProfilePath(@namespace, profileName, scopeRef: scopeRef), cancellationToken);
+        return await ReadResourceAsync(response, cancellationToken);
+    }
+
+    public async Task<ResourceSnapshot<ModelProfileResource>> GetModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, ProfilePath(@namespace, profileName, scopeRef: scopeRef));
+        request.Headers.TryAddWithoutValidation("X-Agentstration-Context", contextScope.Value);
+        using var response = await httpClient.SendAsync(request, cancellationToken);
         return await ReadResourceAsync(response, cancellationToken);
     }
 
@@ -404,6 +571,14 @@ public sealed class ModelProfilesApiClient(HttpClient httpClient) : IModelProfil
         return await ReadResourceAsync(response, cancellationToken);
     }
 
+    public async Task<ResourceSnapshot<ModelProfileResource>> UpdateModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, PutModelProfileRequest request, string etag, CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Put, ProfilePath(@namespace, profileName, scopeRef: scopeRef)) { Content = JsonContent.Create(request) };
+        message.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(message, cancellationToken);
+        return await ReadResourceAsync(response, cancellationToken);
+    }
+
     public async Task DeleteModelProfileAsync(string profileName, string etag, CancellationToken cancellationToken)
         => await DeleteModelProfileAsync(ResourceNamespace.Default, profileName, etag, cancellationToken);
 
@@ -415,17 +590,37 @@ public sealed class ModelProfilesApiClient(HttpClient httpClient) : IModelProfil
         await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
     }
 
+    public async Task DeleteModelProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, string etag, CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Delete, ProfilePath(@namespace, profileName, scopeRef: scopeRef));
+        message.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(message, cancellationToken);
+        await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
+    }
+
     public Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(string profileName, CancellationToken cancellationToken) =>
         GetModelProfileUsagesAsync(ResourceNamespace.Default, profileName, cancellationToken);
 
     public Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<ModelProfileUsagesResponse>(httpClient, ProfilePath(@namespace, profileName, "usages"), cancellationToken);
 
+    public Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ModelProfileUsagesResponse>(httpClient, ProfilePath(@namespace, profileName, "usages", scopeRef), cancellationToken);
+
+    public Task<ModelProfileUsagesResponse> GetModelProfileUsagesAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ModelProfileUsagesResponse>(httpClient, ProfilePath(@namespace, profileName, "usages", scopeRef), contextScope, cancellationToken);
+
     public Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(string profileName, CancellationToken cancellationToken) =>
         GetModelProfileResolutionAsync(ResourceNamespace.Default, profileName, cancellationToken);
 
     public Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<ModelProfileResolutionResponse>(httpClient, ProfilePath(@namespace, profileName, "resolution"), cancellationToken);
+
+    public Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ModelProfileResolutionResponse>(httpClient, ProfilePath(@namespace, profileName, "resolution", scopeRef), cancellationToken);
+
+    public Task<ModelProfileResolutionResponse> GetModelProfileResolutionAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, ResourceScopeRef contextScope, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<ModelProfileResolutionResponse>(httpClient, ProfilePath(@namespace, profileName, "resolution", scopeRef), contextScope, cancellationToken);
 
     public async Task<ResourceSnapshot<ModelProfileOptionMigrationPreviewResponse>> PreviewOptionMigrationAsync(
         ResourceNamespace @namespace,
@@ -456,11 +651,13 @@ public sealed class ModelProfilesApiClient(HttpClient httpClient) : IModelProfil
         return await ReadResourceAsync(response, cancellationToken);
     }
 
-    private static string ProfilePath(ResourceNamespace @namespace, string profileName, string? child = null)
+    private static string ProfilePath(ResourceNamespace @namespace, string profileName, string? child = null, ResourceScopeRef? scopeRef = null)
     {
         var path = $"api/modelprofiles/{Uri.EscapeDataString(profileName)}";
         if (child is not null) path += $"/{child}";
-        return $"{path}?resourceNamespace={Uri.EscapeDataString(@namespace.Value)}";
+        var query = $"resourceNamespace={Uri.EscapeDataString(@namespace.Value)}";
+        if (scopeRef is not null) query += $"&scopeRef={Uri.EscapeDataString(scopeRef.Value.Value)}";
+        return $"{path}?{query}";
     }
 
     private static void AddQuery(List<string> query, string name, string? value)
@@ -497,11 +694,14 @@ public sealed class AgentsModelApiClient(HttpClient httpClient) : IAgentsModelCl
         GetAgentModelResolutionAsync(ResourceNamespace.Default, agentName, cancellationToken);
 
     public Task<AgentModelResponse> GetAgentModelResolutionAsync(ResourceNamespace @namespace, string agentName, CancellationToken cancellationToken) =>
-        ApiResponse.ReadAsync<AgentModelResponse>(httpClient,
-            @namespace.IsDefault
-                ? $"api/agents/{Uri.EscapeDataString(agentName)}/model"
-                : $"api/namespaces/{Uri.EscapeDataString(@namespace.Value)}/agents/{Uri.EscapeDataString(agentName)}/model",
-            cancellationToken);
+        ApiResponse.ReadAsync<AgentModelResponse>(httpClient, ModelPath(@namespace, agentName), cancellationToken);
+
+    public Task<AgentModelResponse> GetAgentModelResolutionAsync(ResourceNamespace @namespace, string agentName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<AgentModelResponse>(httpClient, $"{ModelPath(@namespace, agentName)}?scopeRef={Uri.EscapeDataString(scopeRef.Value)}", cancellationToken);
+
+    private static string ModelPath(ResourceNamespace @namespace, string agentName) => @namespace.IsDefault
+        ? $"api/agents/{Uri.EscapeDataString(agentName)}/model"
+        : $"api/namespaces/{Uri.EscapeDataString(@namespace.Value)}/agents/{Uri.EscapeDataString(agentName)}/model";
 }
 
 public sealed class RuntimeProfilesApiClient(HttpClient httpClient) : IRuntimeProfilesClient
@@ -514,6 +714,9 @@ public sealed class RuntimeProfilesApiClient(HttpClient httpClient) : IRuntimePr
 
     public Task<ResourceSnapshot<RuntimeProfileResource>> GetRuntimeProfileAsync(ResourceNamespace @namespace, string profileName, CancellationToken cancellationToken) =>
         ReadAsync(HttpMethod.Get, Path(@namespace, profileName), null, null, cancellationToken);
+
+    public Task<ResourceSnapshot<RuntimeProfileResource>> GetRuntimeProfileAsync(ResourceNamespace @namespace, string profileName, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
+        ReadAsync(HttpMethod.Get, Path(@namespace, profileName) + $"&scopeRef={Uri.EscapeDataString(scopeRef.Value)}", null, null, cancellationToken);
 
     public Task<ResourceSnapshot<RuntimeProfileResource>> CreateRuntimeProfileAsync(CreateRuntimeProfileRequest request, CancellationToken cancellationToken) =>
         ReadAsync(HttpMethod.Post, "api/runtimeprofiles", JsonContent.Create(request), null, cancellationToken);

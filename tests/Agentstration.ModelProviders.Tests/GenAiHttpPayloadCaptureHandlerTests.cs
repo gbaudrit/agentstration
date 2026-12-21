@@ -12,17 +12,22 @@ namespace Agentstration.ModelProviders.Tests;
 public sealed class GenAiHttpPayloadCaptureHandlerTests
 {
     [TestMethod]
+    [TestCategory("Component")]
     public async Task CaptureLogsRedactedJsonAndPreservesTransportBodies()
     {
         const string requestJson = "{\"model\":\"qwen3\",\"messages\":[{\"content\":\"inspect this prompt\"}],\"api_key\":\"request-secret\",\"secretAccess\":[{\"secretCapability\":\"secret-handle\"}]}";
         const string responseJson = "{\"message\":{\"content\":\"answer\"},\"access_token\":\"response-secret\",\"secretValueBase64\":\"secret-value\"}";
         var logger = new RecordingLogger();
+        using var parent = new Activity("capture-test").SetIdFormat(ActivityIdFormat.W3C).Start();
         var stopped = new ConcurrentQueue<Activity>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == GenAiHttpPayloadCaptureHandler.TelemetrySourceName,
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = stopped.Enqueue
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == parent.TraceId) stopped.Enqueue(activity);
+            }
         };
         ActivitySource.AddActivityListener(listener);
         string? transportedRequest = null;
@@ -75,6 +80,7 @@ public sealed class GenAiHttpPayloadCaptureHandlerTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
     public async Task CaptureTruncatesPayloadAndCanBeDisabled()
     {
         var logger = new RecordingLogger();
@@ -106,6 +112,35 @@ public sealed class GenAiHttpPayloadCaptureHandlerTests
     }
 
     [TestMethod]
+    [TestCategory("Component")]
+    public async Task GeneralHttpDiagnosticsOwnsCaptureWhenBothFeaturesAreEnabled()
+    {
+        var logger = new RecordingLogger();
+        using var handler = new GenAiHttpPayloadCaptureHandler(new GenAiObservabilityOptions
+        {
+            HttpPayloadCapture = new HttpPayloadCaptureOptions { Enabled = true, CaptureResponse = true }
+        }, logger)
+        {
+            InnerHandler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { content = "response" })
+            }))
+        };
+        using var client = new HttpClient(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost/api/chat")
+        {
+            Content = JsonContent.Create(new { content = "request" })
+        };
+        request.Options.Set(new HttpRequestOptionsKey<bool>("Agentstration.Http.Diagnostics.Active"), true);
+
+        using var response = await client.SendAsync(request);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsEmpty(logger.Messages);
+    }
+
+    [TestMethod]
+    [TestCategory("Unit")]
     public void OptionsRejectPayloadCaptureOutsideDevelopmentAndInvalidLimits()
     {
         var enabled = new GenAiObservabilityOptions

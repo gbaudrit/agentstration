@@ -19,11 +19,14 @@ public sealed class PlatformDashboardService(
     IFlowApiClient flow,
     IModelProvidersClient modelProviders,
     IExtensionsClient extensions,
-    ILogger<PlatformDashboardService> logger) : IPlatformStatusProvider, IDisposable
+    ILogger<PlatformDashboardService> logger,
+    IConsoleContextProvider? contextProvider = null,
+    ConsoleContextState? contextState = null) : IPlatformStatusProvider, IDisposable
 {
     private readonly CancellationTokenSource lifetime = new();
     private readonly object loadLock = new();
     private PlatformDashboardLoad? sharedLoad;
+    private ConsoleContextSnapshot? sharedContext;
     private int disposed;
 
     public PlatformDashboardLoad StartShared()
@@ -31,18 +34,29 @@ public sealed class PlatformDashboardService(
         lock (loadLock)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-            return sharedLoad ??= Start(lifetime.Token);
+            var current = contextState?.Current;
+            if (sharedLoad is null || !ReferenceEquals(sharedContext, current))
+            {
+                sharedContext = current;
+                sharedLoad = Start(lifetime.Token);
+            }
+            return sharedLoad;
         }
     }
 
     public PlatformDashboardLoad Start(CancellationToken cancellationToken)
     {
+        var contextTask = contextState is not null
+            ? LoadContextAsync(contextState, cancellationToken)
+            : contextProvider is null
+                ? Task.FromResult<ConsoleContextSnapshot?>(null)
+                : LoadContextAsync(contextProvider, cancellationToken);
         var agentsTask = LoadAsync("Agents", management.GetAgentsAsync, Array.Empty<AgentSummary>(), cancellationToken);
-        var instancesTask = LoadAsync("Agent instances", runtime.GetAgentInstancesAsync, Array.Empty<AgentInstanceResponse>(), cancellationToken);
-        var runtimeRunsTask = LoadAsync("Agents Run", token => runtime.GetRunsAsync(null, token), Array.Empty<RuntimeRun>(), cancellationToken);
-        var workTask = LoadAsync("Work Tasks", token => work.GetTaskSummaryAsync(null, token), new WorkTaskOperationsCountersResponse(0, 0, 0, 0, 0), cancellationToken);
+        var instancesTask = LoadAsync("Agent instances", token => GetAgentInstancesAsync(contextTask, token), Array.Empty<AgentInstanceResponse>(), cancellationToken);
+        var runtimeRunsTask = LoadAsync("Agents Run", token => GetRuntimeRunsAsync(contextTask, token), Array.Empty<RuntimeRun>(), cancellationToken);
+        var workTask = LoadAsync("Work Tasks", token => GetWorkSummaryAsync(contextTask, token), new WorkTaskOperationsCountersResponse(0, 0, 0, 0, 0), cancellationToken);
         var flowsTask = LoadAsync("Flows", flow.GetFlowsAsync, Array.Empty<FlowSummary>(), cancellationToken);
-        var flowRunsTask = LoadAsync("Flow Runs", token => flow.GetFlowRunsAsync(null, token), Array.Empty<FlowRun>(), cancellationToken);
+        var flowRunsTask = LoadAsync("Flow Runs", token => GetFlowRunsAsync(contextTask, token), Array.Empty<FlowRun>(), cancellationToken);
         var triggersTask = LoadAsync("Triggers", management.GetTriggersAsync, Array.Empty<TriggerResource>(), cancellationToken);
         var providersTask = LoadAsync("Model providers", modelProviders.GetModelProvidersAsync, Array.Empty<ModelProviderResponse>(), cancellationToken);
         var extensionsTask = LoadAsync("Extensions", extensions.GetExtensionsAsync, Array.Empty<ExtensionResponse>(), cancellationToken);
@@ -85,6 +99,59 @@ public sealed class PlatformDashboardService(
             }),
             snapshotTask);
     }
+
+    private async Task<IReadOnlyList<AgentInstanceResponse>> GetAgentInstancesAsync(
+        Task<ConsoleContextSnapshot?> contextTask,
+        CancellationToken cancellationToken)
+    {
+        var context = await contextTask;
+        return context is null
+            ? await runtime.GetAgentInstancesAsync(cancellationToken)
+            : await runtime.GetAgentInstancesAsync(OperationalScope(context), cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<RuntimeRun>> GetRuntimeRunsAsync(
+        Task<ConsoleContextSnapshot?> contextTask,
+        CancellationToken cancellationToken)
+    {
+        var context = await contextTask;
+        return context is null
+            ? await runtime.GetRunsAsync(null, cancellationToken)
+            : await runtime.GetRunsAsync(null, OperationalScope(context), cancellationToken);
+    }
+
+    private async Task<WorkTaskOperationsCountersResponse> GetWorkSummaryAsync(
+        Task<ConsoleContextSnapshot?> contextTask,
+        CancellationToken cancellationToken)
+    {
+        var context = await contextTask;
+        return await work.GetTaskSummaryAsync(context?.WorkspaceId.ToString("D"), cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<FlowRun>> GetFlowRunsAsync(
+        Task<ConsoleContextSnapshot?> contextTask,
+        CancellationToken cancellationToken)
+    {
+        var context = await contextTask;
+        return context is null
+            ? await flow.GetFlowRunsAsync(null, cancellationToken)
+            : await flow.GetFlowRunsAsync(null, OperationalScope(context), cancellationToken);
+    }
+
+    private static async Task<ConsoleContextSnapshot?> LoadContextAsync(
+        IConsoleContextProvider provider,
+        CancellationToken cancellationToken) => await provider.GetAsync(cancellationToken);
+
+    private static async Task<ConsoleContextSnapshot?> LoadContextAsync(
+        ConsoleContextState state,
+        CancellationToken cancellationToken)
+    {
+        await state.EnsureLoadedAsync(cancellationToken);
+        return state.Current;
+    }
+
+    private static ResourceScopeRef OperationalScope(ConsoleContextSnapshot context) =>
+        ResourceScopeRef.Workspace(context.WorkspaceId);
 
     public Task<PlatformSnapshot> GetAsync(CancellationToken cancellationToken) =>
         StartShared().Snapshot.WaitAsync(cancellationToken);
@@ -213,7 +280,7 @@ public sealed class PlatformDashboardService(
     public static UiStatus ToStatus(string status) => status.ToLowerInvariant() switch
     {
         "operational" or "healthy" or "ready" or "active" or "online" or "running" or "completed" or "succeeded" => UiStatus.Success,
-        "attention required" or "degraded" or "stale" or "waiting" or "waitingforinput" or "waitingforchild" or "needsinput" or "actionrequired" or "paused" or "queued" or "draft" => UiStatus.Warning,
+        "attention required" or "degraded" or "stale" or "waiting" or "waitingfortool" or "waitingforinput" or "waitingforchild" or "needsinput" or "actionrequired" or "paused" or "queued" or "draft" => UiStatus.Warning,
         "partially unavailable" or "offline" or "failed" or "error" or "unavailable" or "cancelled" or "canceled" => UiStatus.Danger,
         "no active deployments" => UiStatus.Success,
         _ => UiStatus.Neutral

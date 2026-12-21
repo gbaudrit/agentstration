@@ -1,15 +1,18 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Agentstration.Schemas;
 using Agentstration.Web.Security;
 
 namespace Agentstration.Runtime.Api.Api;
 
 public static class AwpRuntimeWorkerEndpoints
 {
+    private static readonly JsonSerializerOptions ContractJson = new(JsonSerializerDefaults.Web);
     public static IEndpointRouteBuilder MapAwpRuntimeWorkerEndpoints(this IEndpointRouteBuilder endpoints)
     {
         var awp = endpoints.MapGroup(AwpProtocol.BasePath)
@@ -37,6 +40,7 @@ public static class AwpRuntimeWorkerEndpoints
             .WithSummary("Append an ordered idempotent execution-event batch");
         awp.MapPost("/assignments/checkpoints", StoreCheckpointAsync)
             .Produces<AwpEnvelope<AwpCheckpointResponse>>()
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .WithSummary("Persist a compatible assignment checkpoint");
         awp.MapPost("/assignments/checkpoints/get", GetCheckpointAsync)
             .Produces<AwpEnvelope<AwpCheckpointResponse>>()
@@ -59,6 +63,10 @@ public static class AwpRuntimeWorkerEndpoints
         awp.MapPost("/assignments/flow-tools/invoke", InvokeFlowToolAsync)
             .Produces<AwpEnvelope<AwpInvokeFlowToolResponse>>()
             .WithSummary("Invoke the Tool declared by an assigned Flow step through governance and audit hooks");
+        awp.MapPost("/assignments/artifact-processing", ProcessArtifactAsync)
+            .Produces<AwpEnvelope<AwpProcessArtifactResponse>>()
+            .WithName("AwpProcessArtifact")
+            .WithSummary("Prepare, finalize or abort content processing for an assigned Artifact transformation step");
         awp.MapPost("/assignments/flow-artifacts/capture", CaptureFlowArtifactAsync)
             .Produces<AwpEnvelope<AwpCaptureFlowArtifactResponse>>()
             .WithSummary("Capture a governed Artifact declared by an assigned Flow step");
@@ -71,6 +79,9 @@ public static class AwpRuntimeWorkerEndpoints
         awp.MapPost("/assignments/artifacts/get", GetArtifactAsync)
             .Produces<AwpEnvelope<AwpArtifactResponse>>()
             .WithSummary("Read an assignment Artifact through its opaque identity");
+        awp.MapPost("/assignments/process/close", CloseProcessAsync)
+            .Produces<AwpEnvelope<AwpCloseProcessResponse>>()
+            .WithSummary("Close work-unit admission for an assigned process-capable step");
         awp.MapPost("/assignments/child-flows", CreateChildFlowAsync)
             .Produces<AwpEnvelope<AwpChildFlowResponse>>()
             .WithSummary("Create or recover a child Flow declared by the assigned Flow snapshot");
@@ -134,12 +145,15 @@ public static class AwpRuntimeWorkerEndpoints
         var tenantId = claimed.Assignment.TenantId;
         if (claimed.Assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
         {
-            var run = await runs.GetAsync(claimed.Assignment.WorkspaceId, claimed.Assignment.TargetRunId, cancellationToken)
+            var run = await runs.GetExactAsync(claimed.Assignment.ExecutionScopeRef, claimed.Assignment.TargetRunId, cancellationToken)
                 ?? throw new RuntimeRunNotFoundException(claimed.Assignment.TargetRunId);
             tenantId = run.Value.Scope.TenantId;
         }
-        if (tenantId == Guid.Empty)
+        if (claimed.Assignment.ExecutionScopeRef.Kind != ResourceScopeKind.Instance && tenantId == Guid.Empty)
             throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The assignment Tenant identity is missing.");
+        if (claimed.Assignment.ExecutionScopeRef is { Kind: ResourceScopeKind.Tenant, TargetId: { } scopedTenantId }
+            && tenantId != scopedTenantId)
+            throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The assignment Tenant identity does not match its execution scope.");
         return Envelope(envelope.MessageId, now, new AwpClaimResponse(now, ToContract(claimed, tenantId)));
     }, principal);
 
@@ -264,8 +278,13 @@ public static class AwpRuntimeWorkerEndpoints
         var request = envelope.Payload
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The checkpoint is required.");
         ValidateCommand(identity, request.Context, dispatch);
-        var checkpoint = await execution.StoreCheckpointAsync(ToProof(request.Context), request.CheckpointId,
-            request.SchemaVersion, request.CompatibilityKey, request.Payload, cancellationToken);
+        var proof = ToProof(request.Context);
+        var checkpoint = request.DeferredTools is { Count: > 0 } calls
+            ? await execution.SuspendForToolAsync(proof, request.CheckpointId, request.SchemaVersion, request.CompatibilityKey,
+                request.Payload, calls.Select(call => new RuntimeDeferredToolCall(
+                    call.ToolId, call.CallId, call.TurnId.Value, call.TurnAttemptId.Value, call.Arguments)).ToArray(), cancellationToken)
+            : await execution.StoreCheckpointAsync(proof, request.CheckpointId,
+                request.SchemaVersion, request.CompatibilityKey, request.Payload, cancellationToken);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, ToContract(now, checkpoint));
     }, principal);
@@ -323,7 +342,7 @@ public static class AwpRuntimeWorkerEndpoints
         ValidateCommand(identity, request.Context, dispatch);
         var result = await assignments.CompleteAsync(ToProof(request.Context), new RuntimeAssignmentTerminalCommand(
             RuntimeAssignmentTerminalOutcome.Failed, request.CommandId.Value, Error: request.Failure.Message,
-            ErrorCode: request.Failure.Code), cancellationToken);
+            ErrorCode: request.Failure.Code, ErrorDetails: request.Failure.Details is { } details && details.GetRawText().Length <= 8192 ? details.GetRawText() : null), cancellationToken);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, new AwpTerminalResponse(now, ToContract(result.RunState),
             result.Assignment.ExecutionEvents.LastOrDefault()?.AttemptEventSequence ?? 0));
@@ -388,11 +407,20 @@ public static class AwpRuntimeWorkerEndpoints
         var request = envelope.Payload
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The Tool invocation request is required.");
         ValidateCommand(identity, request.Context, dispatch);
-        var result = await execution.InvokeToolAsync(ToProof(request.Context), request.ParticipantId,
-            request.TurnId.Value, request.TurnAttemptId.Value, request.ToolCallId.Value,
-            request.ToolId, request.Arguments, cancellationToken);
-        var now = timeProvider.GetUtcNow();
-        return Envelope(envelope.MessageId, now, new AwpInvokeToolResponse(now, result));
+        try
+        {
+            var result = await execution.InvokeToolAsync(ToProof(request.Context), request.ParticipantId,
+                request.TurnId.Value, request.TurnAttemptId.Value, request.ToolCallId.Value,
+                request.ToolId, request.Arguments, envelope.MessageId, cancellationToken);
+            var now = timeProvider.GetUtcNow();
+            return Envelope(envelope.MessageId, now, new AwpInvokeToolResponse(now, result));
+        }
+        catch (RuntimeGovernedOperationException error) when (error.IsPublicDiagnostic)
+        {
+            var now = timeProvider.GetUtcNow();
+            return Envelope(envelope.MessageId, now, new AwpInvokeToolResponse(now, null)
+            { Diagnostic = new(error.Code, error.Message) });
+        }
     }, principal);
 
     private static async Task<IResult> InvokeFlowToolAsync(
@@ -427,6 +455,21 @@ public static class AwpRuntimeWorkerEndpoints
                 result.Route.ToolSetVersion,
                 result.Route.Capability,
                 result.Route.Route)));
+    }, principal);
+
+    private static async Task<IResult> ProcessArtifactAsync(
+        AwpEnvelope<AwpProcessArtifactRequest> envelope, ClaimsPrincipal principal,
+        RuntimeWorkerDispatchService dispatch, RuntimeWorkerExecutionService execution,
+        TimeProvider timeProvider, CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
+    {
+        ValidateEnvelope(envelope.ProtocolVersion, envelope.MessageId);
+        var request = envelope.Payload
+            ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The Artifact processing request is required.");
+        ValidateCommand(identity, request.Context, dispatch);
+        var result = await execution.ProcessArtifactAsync(ToProof(request.Context), request.StepExecutionId.Value,
+            request.Index, request.Action, request.Arguments, cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        return Envelope(envelope.MessageId, now, new AwpProcessArtifactResponse(now, result));
     }, principal);
 
     private static async Task<IResult> CaptureFlowArtifactAsync(
@@ -506,6 +549,18 @@ public static class AwpRuntimeWorkerEndpoints
         return Envelope(envelope.MessageId, now, ToContract(now, artifact));
     }, principal);
 
+    private static async Task<IResult> CloseProcessAsync(AwpEnvelope<AwpCloseProcessRequest> envelope,
+        ClaimsPrincipal principal, RuntimeWorkerDispatchService dispatch, RuntimeWorkerExecutionService execution,
+        TimeProvider timeProvider, CancellationToken cancellationToken) => await ExecuteAsync(async identity =>
+    {
+        ValidateEnvelope(envelope.ProtocolVersion, envelope.MessageId);
+        var request = envelope.Payload ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The process request is required.");
+        ValidateCommand(identity, request.Context, dispatch);
+        await execution.CloseProcessAsync(ToProof(request.Context), request.StepExecutionId.Value, cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        return Envelope(envelope.MessageId, now, new AwpCloseProcessResponse(now));
+    }, principal);
+
     private static async Task<IResult> CreateChildFlowAsync(
         AwpEnvelope<AwpCreateChildFlowRequest> envelope,
         ClaimsPrincipal principal,
@@ -519,10 +574,22 @@ public static class AwpRuntimeWorkerEndpoints
             ?? throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The child Flow request is required.");
         ValidateCommand(identity, request.Context, dispatch);
         var child = await execution.CreateOrGetChildFlowAsync(ToProof(request.Context), request.StepExecutionId.Value,
-            request.Input, request.Purpose, request.Iteration, cancellationToken);
+            request.Input, request.Purpose, request.Iteration, cancellationToken,
+            request.ProcessUnit is { } unit ? new(unit.Key, unit.Ordinal, unit.Descriptor, unit.TotalUnits) : null);
         var now = timeProvider.GetUtcNow();
         return Envelope(envelope.MessageId, now, new AwpChildFlowResponse(now, child.RunId, child.Status, child.Output,
-            child.Material is null ? null : (AwpRootFlowExecutionMaterial)ToContract(child.Material)));
+            child.Material is null ? null : (AwpRootFlowExecutionMaterial)ToContract(child.Material))
+        {
+            FlowId = child.FlowId,
+            FlowNamespace = child.FlowNamespace,
+            FlowVersion = child.FlowVersion,
+            OutputName = child.OutputName,
+            Outcome = child.Outcome,
+            ErrorCode = child.ErrorCode,
+            ErrorMessage = child.ErrorMessage,
+            ErrorDetails = child.ErrorDetails,
+            ErrorOrigin = child.ErrorOrigin
+        });
     }, principal);
 
     private static async Task<IResult> ExecuteAsync<T>(
@@ -541,6 +608,7 @@ public static class AwpRuntimeWorkerEndpoints
         {
             var code = exception.Code switch
             {
+                RuntimeAssignmentErrorCodes.RunDeadlineExpired => RuntimeAssignmentErrorCodes.RunDeadlineExpired,
                 RuntimeAssignmentErrorCodes.LeaseExpired => AwpErrorCodes.AssignmentLeaseExpired,
                 RuntimeAssignmentErrorCodes.FencingRejected => AwpErrorCodes.AssignmentFenced,
                 RuntimeAssignmentErrorCodes.TerminalConflict => AwpErrorCodes.TerminalConflict,
@@ -557,9 +625,13 @@ public static class AwpRuntimeWorkerEndpoints
         {
             return Problem(StatusCodes.Status409Conflict, exception.Code, exception.Message);
         }
+        catch (DataContractException exception)
+        {
+            return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.Failure);
+        }
         catch (RuntimeGovernedOperationException exception)
         {
-            return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message);
+            return Problem(StatusCodes.Status422UnprocessableEntity, exception.Code, exception.Message, exception.ContractFailure);
         }
     }
 
@@ -629,7 +701,8 @@ public static class AwpRuntimeWorkerEndpoints
 
     private static RuntimeAssignmentOwnershipProof ToProof(AwpAssignmentCommandContext context) => new()
     {
-        WorkspaceId = new WorkspaceId(ParseWorkspaceId(context.Scope.WorkspaceId)),
+        WorkspaceId = WorkspaceId(context.Scope),
+        ScopeRef = ExecutionScopeRef(context.Scope),
         AssignmentId = new RuntimeAssignmentId(context.AssignmentId.Value),
         AttemptId = new RuntimeAssignmentAttemptId(context.AttemptId.Value),
         WorkerId = new RuntimeWorkerId(context.WorkerId.Value),
@@ -652,7 +725,10 @@ public static class AwpRuntimeWorkerEndpoints
         return new AwpRunAssignment(
             new(assignment.Id.Value),
             new(attempt.Id.Value),
-            new(tenantId, assignment.WorkspaceId.Value.ToString("D")),
+            new(tenantId, assignment.WorkspaceId.Value == Guid.Empty ? string.Empty : assignment.WorkspaceId.Value.ToString("D"))
+            {
+                ScopeRef = assignment.ExecutionScopeRef.Value
+            },
             assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
                 ? new AwpRootFlowRunTarget(assignment.TargetRunId)
                 : new AwpDirectAgentRunTarget(assignment.TargetRunId),
@@ -662,6 +738,34 @@ public static class AwpRuntimeWorkerEndpoints
                 checked((int)claimed.HeartbeatInterval.TotalSeconds)),
             assignment.ExecutionEvents.LastOrDefault()?.AttemptEventSequence ?? 0);
     }
+
+    private static ResourceScopeRef ExecutionScopeRef(AwpWorkspaceScope scope)
+    {
+        if (string.IsNullOrWhiteSpace(scope.ScopeRef))
+            return ResourceScopeRef.Workspace(ParseWorkspaceId(scope.WorkspaceId));
+        var scopeRef = ResourceScopeRef.Parse(scope.ScopeRef);
+        var coordinatesMatch = scopeRef.Kind switch
+        {
+            ResourceScopeKind.Instance => scope.TenantId == Guid.Empty
+                && string.IsNullOrWhiteSpace(scope.WorkspaceId),
+            ResourceScopeKind.Tenant => string.IsNullOrWhiteSpace(scope.WorkspaceId)
+                && scopeRef.TargetId == scope.TenantId,
+            ResourceScopeKind.Workspace => Guid.TryParseExact(scope.WorkspaceId, "D", out var workspaceId)
+                && workspaceId != Guid.Empty
+                && scopeRef.TargetId == workspaceId,
+            _ => false
+        };
+        if (!coordinatesMatch)
+            throw new RuntimeAssignmentException(
+                RuntimeAssignmentErrorCodes.NotOwned,
+                "The assignment scope reference does not match its Tenant and Workspace coordinates.");
+        return scopeRef;
+    }
+
+    private static WorkspaceId WorkspaceId(AwpWorkspaceScope scope) =>
+        ExecutionScopeRef(scope) is { Kind: ResourceScopeKind.Workspace, TargetId: { } workspaceId }
+            ? new WorkspaceId(workspaceId)
+            : default;
 
     private static AwpFlowStepLocation ToContract(RuntimeAssignmentStepExecution step) => new(
         step.FlowRunId,
@@ -684,7 +788,14 @@ public static class AwpRuntimeWorkerEndpoints
             direct.Input.Context,
             new AwpExecutionOptions(direct.Execution.TimeoutSeconds, direct.Execution.Streaming.ToString(),
                 direct.Execution.PersistToolArguments, direct.Execution.Parameters),
-            ToContract(direct.Agent)),
+            ToContract(direct.Agent))
+        {
+            RunDeadline = direct.RunDeadline,
+            DeferredToolIds = direct.DeferredToolIds,
+            DeferredResume = direct.DeferredResume is { } resume
+                ? new(resume.CheckpointId, resume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                : null
+        },
         RuntimeRootFlowExecutionMaterial flow => new AwpRootFlowExecutionMaterial(
             flow.MaterialId,
             flow.SchemaVersion,
@@ -706,7 +817,18 @@ public static class AwpRuntimeWorkerEndpoints
             flow.RootFlowRunId,
             flow.ParentFlowRunId,
             flow.CorrelationId,
-            checked((int)Math.Ceiling(flow.OrchestrationTimeout.TotalMilliseconds))),
+            checked((int)Math.Ceiling(flow.OrchestrationTimeout.TotalMilliseconds)))
+        {
+            CompletedGraphSteps = flow.CompletedGraphSteps,
+            FlowScopeRef = flow.FlowScopeRef,
+            DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
+            RunDeadline = flow.RunDeadline,
+            DeferredResume = flow.DeferredResume is { } workflowResume
+                ? new(workflowResume.CheckpointId, workflowResume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
+                : null,
+            ProcessOrigin = flow.ProcessOrigin,
+            ContractContext = flow.ContractContext is null ? null : JsonSerializer.SerializeToElement(flow.ContractContext, ContractJson)
+        },
         _ => throw new ArgumentOutOfRangeException(nameof(material))
     };
 
@@ -731,9 +853,22 @@ public static class AwpRuntimeWorkerEndpoints
             value.Description,
             value.InputSchema,
             value.OutputSchema,
-            value.RequiresApproval)).ToArray())
+            value.RequiresApproval)
+        {
+            ScopeRef = value.ScopeRef?.ToString(),
+            Uid = value.Uid,
+            Generation = value.Generation,
+            ProviderScopeRef = value.ProviderScopeRef?.ToString(),
+            ProviderUid = value.ProviderUid,
+            ProviderGeneration = value.ProviderGeneration
+        }).ToArray())
     {
         AgentNamespace = agent.AgentNamespace.ToString(),
+        DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true).Select(tool => tool.Id).ToArray(),
+        InputSchema = agent.InputSchema,
+        OutputSchema = agent.OutputSchema,
+        OutputContract = agent.OutputContract is null ? null : JsonSerializer.SerializeToElement(agent.OutputContract, ContractJson),
+        ModelProfileScopeRef = agent.ModelProfileScopeRef?.ToString(),
         RuntimeProfileName = agent.RuntimeProfileName,
         RuntimeProfileNamespace = agent.RuntimeProfileNamespace.ToString()
     };
@@ -776,7 +911,7 @@ public static class AwpRuntimeWorkerEndpoints
         _ => AwpTerminalState.Failed
     };
 
-    private static IResult Problem(int status, string code, string message) =>
+    private static IResult Problem(int status, string code, string message, DataContractFailure? contractFailure = null) =>
         Results.Problem(statusCode: status, title: message,
-            extensions: new Dictionary<string, object?> { ["code"] = code });
+            extensions: new Dictionary<string, object?> { ["code"] = code, ["errorCode"] = code, ["contractFailure"] = contractFailure });
 }

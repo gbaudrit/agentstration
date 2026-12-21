@@ -1,11 +1,15 @@
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.Artifacts;
 
-public sealed class ToolSetArtifactStagingExecutor(ToolSetService toolSets, IToolExecutionPipeline pipeline) : IArtifactStagingToolExecutor
+public sealed class ToolSetArtifactStagingExecutor(
+    ToolSetService toolSets,
+    IToolExecutionPipeline pipeline,
+    IRequestContextScopeFactory requestScopes) : IArtifactStagingToolExecutor
 {
     public async Task ValidateAsync(ArtifactStagingBindingResource binding, ArtifactBackendCommandContext context, CancellationToken cancellationToken)
     {
@@ -62,9 +66,15 @@ public sealed class ToolSetArtifactStagingExecutor(ToolSetService toolSets, IToo
             InvocationId = $"{context.CallId}:attempt:1",
             ToolId = member.ToolName,
             ToolNamespace = member.ToolNamespace,
+            ToolScopeRef = member.ToolScopeRef,
+            ToolUid = member.ToolUid,
+            ToolGeneration = member.ToolGeneration,
             ToolName = member.ExternalToolId,
             ToolProviderId = member.ProviderName,
             ToolProviderNamespace = member.ProviderNamespace,
+            ToolProviderScopeRef = member.ProviderScopeRef,
+            ToolProviderUid = member.ProviderUid,
+            ToolProviderGeneration = member.ProviderGeneration,
             ExternalToolId = member.ExternalToolId,
             TenantId = context.TenantId,
             WorkspaceId = context.WorkspaceId,
@@ -79,11 +89,25 @@ public sealed class ToolSetArtifactStagingExecutor(ToolSetService toolSets, IToo
             : throw Error("artifact_staging_backend_result_invalid", $"Capability '{capability}' returned no structured result.");
     }
 
-    private Task<ToolSetRouteSelection> ResolveAsync(ArtifactStagingBindingResource binding, string capability, CancellationToken cancellationToken) =>
-        toolSets.ResolveRouteExactAsync(
-            binding.ScopeRef ?? throw Error("artifact_staging_binding_scope_invalid", "The Artifact staging binding has no Workspace scope."),
-            binding.Definition.ToolSet.Namespace ?? binding.Namespace, binding.Definition.ToolSet.Name,
-            binding.Definition.ToolSetVersion, capability, "default", cancellationToken);
+    private async Task<ToolSetRouteSelection> ResolveAsync(
+        ArtifactStagingBindingResource binding,
+        string capability,
+        CancellationToken cancellationToken)
+    {
+        using var systemScope = requestScopes.PushSystem();
+        var scope = binding.Definition.ToolSet.ScopeRef ?? binding.ScopeRef
+            ?? throw Error("artifact_staging_binding_scope_invalid", "The Artifact staging binding and ToolSet reference have no scope.");
+        var toolNamespace = binding.Definition.ToolSet.Namespace ?? binding.Namespace;
+        try
+        {
+            return await toolSets.ResolveRouteExactAsync(scope, toolNamespace, binding.Definition.ToolSet.Name,
+                binding.Definition.ToolSetVersion, capability, "default", cancellationToken);
+        }
+        catch (ToolSetValidationException exception)
+        {
+            throw Error(exception.Code, $"{exception.Code}: Artifact staging binding '{binding.Namespace}/{binding.Name}', ToolSet '{scope}/{toolNamespace}/{binding.Definition.ToolSet.Name}:{binding.Definition.ToolSetVersion}', capability '{capability}': {exception.Message}");
+        }
+    }
 
     private static readonly string[] RequiredCapabilities =
         [ArtifactCapabilities.Create, ArtifactCapabilities.Write, ArtifactCapabilities.Read, ArtifactCapabilities.Stat, ArtifactCapabilities.Delete];

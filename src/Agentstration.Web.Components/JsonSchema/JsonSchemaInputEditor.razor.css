@@ -1,6 +1,8 @@
 .schema-input-editor {
     display: grid;
-    gap: .75rem;
+    gap: 1rem;
+    container-type: inline-size;
+    min-width: 0;
 }
 
 .schema-input-toolbar {
@@ -18,7 +20,7 @@
     font-weight: 700;
 }
 
-.schema-input-editor textarea {
+.schema-input-editor ::deep textarea {
     box-sizing: border-box;
     width: 100%;
     min-height: 13rem;
@@ -59,3 +61,5 @@
     font-size: .68rem;
     font-weight: 700;
 }
+.schema-value-toolbar { display: flex; justify-content: flex-start; }
+.schema-value-toolbar > button { width: auto; min-height: 2rem; padding: .25rem .5rem; font-size: .8rem; background: transparent; }

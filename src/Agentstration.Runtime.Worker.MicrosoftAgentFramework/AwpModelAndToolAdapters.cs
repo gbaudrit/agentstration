@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
@@ -28,6 +27,9 @@ internal sealed class AwpModelChatClient(
     private string? responseProviderType;
     public string? LastModelId => responseModelId;
     public string? LastProviderType => responseProviderType;
+    public string? LastFinishReason { get; private set; }
+    public int LastResponseContentCount { get; private set; }
+    public int LastResponseTextLength { get; private set; }
 
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -38,10 +40,14 @@ internal sealed class AwpModelChatClient(
         var response = await session.Client.InvokeModelAsync(request, cancellationToken);
         responseModelId = response.ModelId;
         responseProviderType = response.ProviderType;
+        LastFinishReason = response.FinishReason;
+        LastResponseContentCount = response.Contents.Count;
+        LastResponseTextLength = response.Contents.OfType<AwpModelTextContent>().Sum(value => value.Text.Length);
         var contents = response.Contents.Select(ToContent).ToList();
         return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
         {
             ModelId = response.ModelId,
+            FinishReason = response.FinishReason is null ? null : new ChatFinishReason(response.FinishReason),
             Usage = response.InputTokens is null && response.OutputTokens is null && response.TotalTokens is null ? null : new UsageDetails
             {
                 InputTokenCount = response.InputTokens,
@@ -194,6 +200,12 @@ internal sealed record AwpAgentTool(AwpExecutionToolMaterial Material) : IAgentT
     public JsonElement InputSchema => Material.InputSchema;
     public JsonElement? OutputSchema => Material.OutputSchema;
     public bool RequiresApproval => Material.RequiresApproval;
+    public ResourceScopeRef? ScopeRef => Material.ScopeRef is null ? null : ResourceScopeRef.Parse(Material.ScopeRef);
+    public Guid? Uid => Material.Uid;
+    public long? Generation => Material.Generation;
+    public ResourceScopeRef? ProviderScopeRef => Material.ProviderScopeRef is null ? null : ResourceScopeRef.Parse(Material.ProviderScopeRef);
+    public Guid? ProviderUid => Material.ProviderUid;
+    public long? ProviderGeneration => Material.ProviderGeneration;
 }
 
 internal sealed class AwpToolCatalog(IReadOnlyList<AwpExecutionToolMaterial> tools) : IToolCatalog
@@ -220,7 +232,7 @@ internal sealed class AwpToolExecutionPipeline(
         CancellationToken cancellationToken = default)
     {
         await session.EnsureCanStartMutationAsync(cancellationToken);
-        var toolCallId = StableGuid(context.ToolCallId);
+        var toolCallId = RuntimeToolCallIdentity.FromModelCallId(context.ToolCallId);
         var response = await session.Client.InvokeToolAsync(new AwpInvokeToolRequest(
             session.Context,
             agent.ParticipantId,
@@ -229,14 +241,8 @@ internal sealed class AwpToolExecutionPipeline(
             new(toolCallId),
             context.ToolId,
             context.Arguments), cancellationToken);
+        if (response.Diagnostic is { } diagnostic)
+            throw new RuntimeGovernedOperationException(diagnostic.Code, diagnostic.Message) { IsPublicDiagnostic = true };
         return response.Result?.Clone();
-    }
-
-    private static Guid StableGuid(string value)
-    {
-        if (Guid.TryParse(value, out var parsed) && parsed != Guid.Empty) return parsed;
-        Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes(value), hash);
-        return new Guid(hash[..16]);
     }
 }

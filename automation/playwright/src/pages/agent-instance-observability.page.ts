@@ -147,19 +147,19 @@ export class AgentInstanceObservabilityPage {
   }
 
   public async followAgentLink(consoleUrl: string, instance: AgentInstanceWire): Promise<void> {
-    await this.instanceRow(instance.instanceId).locator(`a[href="/agents/${instance.agentName}"]`).click();
-    await expect(this.page).toHaveURL(`${consoleUrl}/agents/${instance.agentName}`);
+    await this.instanceRow(instance.instanceId).locator(`a[href^="/agents/${encodeURIComponent(instance.agentName)}?"]`).click();
+    await this.expectContextualPath(consoleUrl, `/agents/${instance.agentName}`);
   }
 
   public async followRunLink(consoleUrl: string, instance: AgentInstanceWire): Promise<void> {
     const prefix = instance.runKind === 'FlowRun' ? 'flow-runs' : 'runs';
-    await this.instanceRow(instance.instanceId).locator(`a[href="/${prefix}/${instance.runId}"]`).click();
-    await expect(this.page).toHaveURL(`${consoleUrl}/${prefix}/${instance.runId}`);
+    await this.instanceRow(instance.instanceId).locator(`a.instance-run-link[href^="/${prefix}/${instance.runId}"]`).click();
+    await this.expectContextualPath(consoleUrl, `/${prefix}/${instance.runId}`);
   }
 
   public async followWorkerLink(consoleUrl: string, instance: AgentInstanceWire): Promise<void> {
-    await this.instanceRow(instance.instanceId).locator(`a[href="/settings/runtime-workers/${instance.workerId}"]`).click();
-    await expect(this.page).toHaveURL(`${consoleUrl}/settings/runtime-workers/${instance.workerId}`);
+    await this.instanceRow(instance.instanceId).locator(`a[href^="/settings/runtime-workers/${instance.workerId}?"]`).click();
+    await this.expectContextualPath(consoleUrl, `/settings/runtime-workers/${instance.workerId}`);
     await expect(this.page.getByTestId(TestIds.runtimeWorkerObservability.details)).toBeVisible();
   }
 
@@ -211,6 +211,18 @@ export class AgentInstanceObservabilityPage {
     const viewportWidth = this.page.viewportSize()?.width ?? 0;
     const documentWidth = await this.page.evaluate(() => document.documentElement.scrollWidth);
     expect(documentWidth).toBeLessThanOrEqual(viewportWidth);
+    const views = this.instanceList.locator('.collection-view-switch button');
+    await expect(views.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    const cards = this.instanceList.locator('.collection-cards');
+    await expect(cards).toBeVisible();
+    for (const card of await cards.locator('.collection-card').all()) {
+      const bounds = await card.boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewportWidth);
+      await expect(card.locator('.collection-identity')).toBeVisible();
+    }
+    // The optional table still exposes every column through its bounded scroll area.
+    await views.first().click();
     const scrollContainer = this.instanceList.locator('.data-grid-wrap');
     await expect(scrollContainer).toBeVisible();
     const metrics = await scrollContainer.evaluate(element => ({
@@ -221,10 +233,22 @@ export class AgentInstanceObservabilityPage {
     expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
     await scrollContainer.evaluate(element => { element.scrollLeft = element.scrollWidth; });
     expect(await scrollContainer.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    await views.nth(1).click();
+    await expect(cards).toBeVisible();
   }
 
   private instanceRow(instanceId: string): Locator {
     return this.page.locator(`[data-testid="${TestIds.agentInstanceObservability.row}"][data-instance-id="${instanceId}"]`);
+  }
+
+  private async expectContextualPath(consoleUrl: string, path: string): Promise<void> {
+    const selectedScopeRef = await this.page.getByTestId(TestIds.console.shell).getAttribute('data-context-scope');
+    if (!selectedScopeRef) throw new Error('The authenticated Console shell does not expose its selected context.');
+    const expectedOrigin = new URL(consoleUrl).origin;
+    await expect(this.page).toHaveURL(url =>
+      url.origin === expectedOrigin
+      && url.pathname === path
+      && url.searchParams.get('context') === selectedScopeRef);
   }
 
   private async getInstances(consoleUrl: string): Promise<AgentInstanceWire[]> {

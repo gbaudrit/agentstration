@@ -45,7 +45,7 @@ public sealed class ExtensionInventoryService(
         RequestContext context,
         CancellationToken cancellationToken)
     {
-        using var scopeContext = RequestScopes().Push(context);
+        using var scopeContext = PushRequestScope(context);
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.ResourcesRead, cancellationToken);
         var isPlatformAdministrator = await platformAuthorization.IsPlatformAdministratorAsync(
             context.PrincipalId,
@@ -65,17 +65,18 @@ public sealed class ExtensionInventoryService(
             .ToArray();
 
         var result = new List<ExtensionInventoryItem>(observed.Count + enrollments.Length);
-        foreach (var group in observed.GroupBy(value => EndpointKey(value.Endpoint), StringComparer.OrdinalIgnoreCase))
+        foreach (var group in observed.GroupBy(value => (value.RegistrationScopeRef, Endpoint: EndpointKey(value.Endpoint).ToUpperInvariant())))
         {
             var candidates = group.ToArray();
             var enrollment = enrollments
-                .Where(value => string.Equals(EndpointKey(value.Definition.Endpoint), group.Key, StringComparison.OrdinalIgnoreCase))
+                .Where(value => string.Equals(EndpointKey(value.Definition.Endpoint), group.Key.Endpoint, StringComparison.OrdinalIgnoreCase)
+                    && value.Definition.TargetScopeRef == group.Key.RegistrationScopeRef)
                 .OrderByDescending(value => value.Definition.AnnouncedAt)
                 .FirstOrDefault();
             var primary = candidates
                 .OrderByDescending(value => enrollment is not null
                     && string.Equals(value.RegistrationName, enrollment.Definition.RegistrationName, StringComparison.Ordinal)
-                    && value.RegistrationScopeRef == enrollment.ScopeRef)
+                    && value.RegistrationScopeRef == enrollment.Definition.TargetScopeRef)
                 .ThenByDescending(value => string.Equals(value.Status, "available", StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(value => value.RegistrationEnabled)
                 .ThenByDescending(value => value.EnrollmentMode == AepEnrollmentMode.PairingCode)
@@ -198,4 +199,15 @@ public sealed class ExtensionInventoryService(
 
     private IRequestContextScopeFactory RequestScopes() => requestContext as IRequestContextScopeFactory
         ?? throw new InvalidOperationException("Extension inventory requires a mutable Control Plane request context.");
+
+    private IDisposable PushRequestScope(RequestContext context) => requestContext.AccessMode switch
+    {
+        ControlPlaneAccessMode.Instance => RequestScopes().PushInstance(context),
+        ControlPlaneAccessMode.Tenant => RequestScopes().PushTenant(
+            context.PrincipalId,
+            context.TenantId,
+            context.Restriction),
+        ControlPlaneAccessMode.TenantAdministration => RequestScopes().PushTenantAdministration(context),
+        _ => RequestScopes().Push(context)
+    };
 }

@@ -16,7 +16,11 @@ public sealed record ResolvedFlowCall(
     string Version,
     JsonElement? InputSchema,
     JsonElement? OutputSchema,
-    IReadOnlyList<FlowOutputDefinition>? Outputs = null);
+    IReadOnlyList<FlowOutputDefinition>? Outputs = null)
+{
+    public string? OutputMediaType { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
+}
 
 public sealed record ResolvedFlowTool(
     string ResourceId,
@@ -33,10 +37,14 @@ public sealed record ResolvedFlowToolRoute(
     string ToolSetVersion,
     string Capability,
     string Route,
+    ResourceScopeRef ToolScopeRef,
     Guid ToolUid,
     long ToolGeneration,
     string ProviderName,
     ResourceNamespace ProviderNamespace,
+    ResourceScopeRef ProviderScopeRef,
+    Guid ProviderUid,
+    long ProviderGeneration,
     JsonElement InputSchema,
     JsonElement? OutputSchema,
     bool RequiresApproval);
@@ -49,6 +57,16 @@ public interface IFlowDefinitionValidator
 public interface IFlowResourceReferenceResolver
 {
     Task<bool> ExistsAsync(string resourceId, ResourceNamespace? @namespace, CancellationToken cancellationToken);
+    Task<bool> ExistsExactAsync(ResourceScopeRef scopeRef, string resourceId, ResourceNamespace? @namespace,
+        CancellationToken cancellationToken) => ExistsAsync(resourceId, @namespace, cancellationToken);
+    Task<ResolvedFlowCall?> ResolveFlowAsync(
+        ResourceScopeRef ownerScopeRef,
+        ResourceNamespace ownerNamespace,
+        FlowCallReference reference,
+        CancellationToken cancellationToken) => ownerScopeRef.Kind == ResourceScopeKind.Workspace
+            ? ResolveFlowAsync(new WorkspaceId(ownerScopeRef.TargetId!.Value), ownerNamespace, reference, cancellationToken)
+            : Task.FromResult<ResolvedFlowCall?>(null);
+
     Task<ResolvedFlowCall?> ResolveFlowAsync(
         WorkspaceId workspaceId,
         ResourceNamespace ownerNamespace,
@@ -62,10 +80,26 @@ public interface IFlowResourceReferenceResolver
         CancellationToken cancellationToken) => Task.FromResult(false);
 
     Task<ResolvedFlowTool?> ResolveToolAsync(
+        ResourceScopeRef ownerScopeRef,
+        ResourceNamespace ownerNamespace,
+        FlowToolReference reference,
+        CancellationToken cancellationToken) => ownerScopeRef.Kind == ResourceScopeKind.Workspace
+            ? ResolveToolAsync(new WorkspaceId(ownerScopeRef.TargetId!.Value), ownerNamespace, reference, cancellationToken)
+            : Task.FromResult<ResolvedFlowTool?>(null);
+
+    Task<ResolvedFlowTool?> ResolveToolAsync(
         WorkspaceId workspaceId,
         ResourceNamespace ownerNamespace,
         FlowToolReference reference,
         CancellationToken cancellationToken) => Task.FromResult<ResolvedFlowTool?>(null);
+
+    Task<ResolvedFlowToolRoute?> ResolveToolRouteAsync(
+        ResourceScopeRef ownerScopeRef,
+        ResourceNamespace ownerNamespace,
+        ToolRouteFlowStepDefinition step,
+        CancellationToken cancellationToken) => ownerScopeRef.Kind == ResourceScopeKind.Workspace
+            ? ResolveToolRouteAsync(new WorkspaceId(ownerScopeRef.TargetId!.Value), ownerNamespace, step, cancellationToken)
+            : Task.FromResult<ResolvedFlowToolRoute?>(null);
 
     Task<ResolvedFlowToolRoute?> ResolveToolRouteAsync(
         WorkspaceId workspaceId,
@@ -90,13 +124,15 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             "inputSchema", null, issues);
         ValidateSchemaContract(definition.OutputSchema, definition.OutputSchemaBinding,
             "outputSchema", null, issues);
+        foreach (var duplicate in definition.Steps.OfType<FlowCompositionPointStepDefinition>().GroupBy(point => point.Point, StringComparer.Ordinal).Where(group => group.Count() > 1))
+            issues.Add(Error("flow_composition_point_duplicate", "Composition point names must be unique within a Flow.", duplicate.First().Name));
         var steps = new Dictionary<string, FlowStepDefinition>(StringComparer.Ordinal);
         foreach (var step in definition.Steps)
         {
             if (!NamePattern().IsMatch(step.Name)) issues.Add(Error("step_name_invalid", "Step names must contain letters, digits, '-' or '_'.", step.Name, property: "name"));
             if (!steps.TryAdd(step.Name, step)) issues.Add(Error("step_name_duplicate", $"Step '{step.Name}' is duplicated.", step.Name));
             await ValidateStepAsync(step, definition.Transitions, context, issues, cancellationToken);
-            if (step is AgentFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition
+            if (step is AgentFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition or ForeachArtifactsFlowStepDefinition
                 && !definition.Transitions.Any(transition => transition.FromStep == step.Name && transition.Event == "error"))
                 issues.Add(Error(
                     "error_transition_required",
@@ -104,6 +140,14 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                     step.Name,
                     property: "transitions"));
         }
+
+        var expressionParser = new FlowExpressionParser();
+        foreach (var output in definition.Steps.OfType<OutputFlowStepDefinition>())
+            if (output.OutputMapping is { } mapping)
+                foreach (var text in EnumerateStrings(mapping))
+                    if (expressionParser.Parse(text).Expression is { } expression
+                        && expressionParser.Validate(expression, new(steps.Keys.ToArray())) is { IsValid: false } validation)
+                        issues.Add(Error("expression_step_unavailable", validation.Error!, output.Name, property: "outputMapping"));
 
         if (!steps.ContainsKey(definition.EntryStep)) issues.Add(Error("entry_step_unknown", "The entry step does not exist.", property: "entryStep"));
         if (definition.Steps.Count(step => step is InputFlowStepDefinition) != 1) issues.Add(Error("input_step_required", "A Flow requires exactly one Input step."));
@@ -128,7 +172,20 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             var reachable = Reachable(definition.EntryStep, definition.Transitions);
             foreach (var step in steps.Keys.Where(name => !reachable.Contains(name)))
                 issues.Add(new FlowValidationIssue("step_unreachable", FlowValidationSeverity.Warning, $"Step '{step}' is unreachable.", step));
-            if (HasCycle(definition.EntryStep, definition.Transitions)) issues.Add(Error("flow_cycle_not_supported", "Cycles are not supported in this execution increment."));
+            IReadOnlyList<FlowTransitionDefinition> executionTransitions = definition.Transitions;
+            foreach (var processing in definition.Steps.Where(step => step.Region() is not null))
+            {
+                try
+                {
+                    var region = FlowProcessGraph.Extract(definition, processing);
+                    if (HasCycle(region.EntryStep, FlowProcessGraph.ExecutionTransitions(region)))
+                        issues.Add(Error("artifact_processing_cycle", "Artifact processing must be acyclic.", processing.Name));
+                    executionTransitions = FlowProcessGraph.ExecutionTransitions(definition);
+                }
+                catch (InvalidOperationException exception)
+                { issues.Add(Error("artifact_processing_connections_invalid", exception.Message, processing.Name)); }
+            }
+            if (HasCycle(definition.EntryStep, executionTransitions)) issues.Add(Error("flow_cycle_not_supported", "Cycles are not supported in this execution increment."));
         }
 
         foreach (var terminal in definition.Steps.OfType<OutputFlowStepDefinition>())
@@ -152,13 +209,17 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         CancellationToken token)
     {
         await ValidateArtifactOutputAsync(step, transitions, context, issues, token);
+        if (step is ForeachFlowStepDefinition { Partition: { } process }
+            && (process.MaximumUnits is < 1 or > 128 || process.MaximumConcurrency is < 1 or > 16
+                || process.UnitSize is < 1 or > 65536 || !Enum.IsDefined(process.Partition)))
+            issues.Add(Error("process_limits_invalid", "Process partition limits are outside their supported bounds.", step.Name, property: "processing"));
         switch (step)
         {
             case InputFlowStepDefinition input:
                 ValidateSchemaContract(input.Schema, input.SchemaBinding, "schema", input.Name, issues);
                 break;
             case AgentFlowStepDefinition agent:
-                await ValidateResourceAsync(agent.Agent.ResourceId, agent.Agent.Namespace, step.Name, "agent.resourceId", context, issues, token);
+                await ValidateResourceAsync(agent.Agent, step.Name, "agent.resourceId", context, issues, token);
                 ValidateJsonExpressions(agent.InputMapping, issues, step.Name, "inputMapping");
                 break;
             case RouterFlowStepDefinition router:
@@ -169,9 +230,9 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                 {
                     if (!NamePattern().IsMatch(candidate.Route)) issues.Add(Error("router_route_invalid", "Route keys must contain letters, digits, '-' or '_'.", step.Name, property: "candidates.route"));
                     if (!routes.Add(candidate.Route)) issues.Add(Error("router_route_duplicate", $"Route '{candidate.Route}' is duplicated.", step.Name));
-                    await ValidateResourceAsync(candidate.Agent.ResourceId, candidate.Agent.Namespace, step.Name, "candidates.agent.resourceId", context, issues, token);
+                    await ValidateResourceAsync(candidate.Agent, step.Name, "candidates.agent.resourceId", context, issues, token);
                 }
-                if (router.Fallback is not null) await ValidateResourceAsync(router.Fallback.ResourceId, router.Fallback.Namespace, step.Name, "fallback.resourceId", context, issues, token);
+                if (router.Fallback is not null) await ValidateResourceAsync(router.Fallback, step.Name, "fallback.resourceId", context, issues, token);
                 break;
             case ConditionFlowStepDefinition condition:
                 if (condition.Mode.Equals("Advanced", StringComparison.OrdinalIgnoreCase)) ValidateExpression(condition.Expression, issues, step.Name, property: "expression");
@@ -184,6 +245,39 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                 if (!ValidContractSchema(transform.Schema))
                     issues.Add(Error("flow_transform_schema_invalid", "The transformed output has an invalid or unsupported schema.", step.Name, property: "schema"));
                 ValidateSchemaContract(transform.Schema, transform.SchemaBinding, "schema", transform.Name, issues);
+                break;
+            case ForeachArtifactsFlowStepDefinition processing:
+                if (processing.MaximumOutputArtifacts is < 1 or > 100 || processing.MaximumConcurrency is < 1 or > 16 || processing.MaximumArtifacts is < 1 or > 128 || processing.MaximumContentBytes < 1
+                    || processing.MaximumOutputBytes < 1 || !Enum.IsDefined(processing.Mode))
+                    issues.Add(Error("artifact_processing_limits_invalid", "Artifact processing limits are outside their supported bounds.", step.Name));
+                if (processing.OutputContract is { } outputContract)
+                {
+                    try { Agentstration.Schemas.DataContracts.ValidateDefinition(outputContract, "artifact-output"); }
+                    catch (Agentstration.Schemas.DataContractException exception) { issues.Add(Error(exception.Code, exception.Message, step.Name, property: "outputContract")); }
+                }
+                ValidateJsonExpressions(processing.ArtifactsMapping, issues, step.Name, "artifactsMapping");
+                ValidateJsonExpressions(processing.ProcessingInputMapping, issues, step.Name, "processingInputMapping");
+                ValidateJsonExpressions(processing.ResultMapping, issues, step.Name, "resultMapping");
+                if (processing.OutputFileName is { } outputName && (string.IsNullOrWhiteSpace(outputName)
+                    || outputName.Length > 255 || outputName.Contains('/') || outputName.Contains('\\')))
+                    issues.Add(Error("artifact_processing_file_name_invalid", "Output requires a simple file name.", step.Name));
+                if (processing.OutputMediaType is { } media && (media.Length > 255 || !media.Contains('/')))
+                    issues.Add(Error("artifact_processing_media_type_invalid", "Output requires a valid media type.", step.Name));
+                break;
+            case ForeachFlowStepDefinition iteration:
+                if (iteration.MaximumItems is < 1 or > 128 || iteration.MaximumConcurrency is < 1 or > 16)
+                    issues.Add(Error("foreach_limits_invalid", "Foreach requires bounded item count and concurrency.", step.Name));
+                ValidateJsonExpressions(iteration.ItemsMapping, issues, step.Name, "itemsMapping");
+                if (!ValidContractSchema(iteration.ItemSchema) || !ValidContractSchema(iteration.ResultSchema))
+                    issues.Add(Error("foreach_contract_invalid", "Foreach requires supported item and result contracts.", step.Name));
+                break;
+            case FlowCompositionPointStepDefinition point:
+                if (string.IsNullOrWhiteSpace(point.Point) || point.Point.Length > 128
+                    || !FlowCompositionSchema.IsSupported(point.InputSchema) || !FlowCompositionSchema.IsSupported(point.OutputSchema))
+                    issues.Add(Error("flow_composition_point_invalid", "A composition point requires a bounded name and typed input/output contracts.", step.Name));
+                ValidateJsonExpressions(point.InputMapping, issues, point.Name, "inputMapping");
+                if (point.AllowEmpty && !FlowCompositionSchema.IsAssignable(point.InputSchema, point.OutputSchema))
+                    issues.Add(Error("flow_composition_identity_invalid", "An empty composition must preserve its declared output contract.", point.Name));
                 break;
             case FlowCallStepDefinition flowCall:
                 await ValidateFlowCallAsync(flowCall, transitions, context, issues, token);
@@ -443,6 +537,15 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         if (step.InputMapping is { ValueKind: JsonValueKind.String } mapping
             && FlowExpressionParser.TryParse(mapping.GetString()!, out var expression, out _)
             && IsCompleteObjectReference(expression.Body)) return;
+        if (FlowInputValues.IsString(value))
+        {
+            if (step.InputMapping is { ValueKind: not (JsonValueKind.String or JsonValueKind.Object) })
+                issues.Add(Error("flow_input_mapping_type_invalid", "A text input requires text or a serializable object.", step.Name, property: "inputMapping"));
+            return;
+        }
+        if (step.InputMapping is { ValueKind: JsonValueKind.String } scalarMapping
+            && FlowExpressionParser.TryParse(scalarMapping.GetString()!, out _, out _)) return;
+        if (FlowInputValues.IsTypeOnly(value) && step.InputMapping is null) return;
         ValidateMappingAgainstSchema(step.Name, "inputMapping", step.InputMapping, value, "flow_input_mapping", issues);
     }
 
@@ -487,11 +590,8 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
 
     private static bool ValidContractSchema(JsonElement? schema)
     {
-        if (schema is null) return true;
-        if (schema.Value.ValueKind != JsonValueKind.Object) return false;
-        if (schema.Value.TryGetProperty("type", out var type)
-            && (type.ValueKind != JsonValueKind.String || !string.Equals(type.GetString(), "object", StringComparison.Ordinal))) return false;
-        return !schema.Value.TryGetProperty("properties", out var properties) || properties.ValueKind == JsonValueKind.Object;
+        try { _ = Agentstration.Schemas.DataContracts.Declared(schema, "flow-definition"); return true; }
+        catch (Agentstration.Schemas.DataContractException) { return false; }
     }
 
     private static void ValidateSchemaContract(JsonElement? legacy, SchemaBinding? binding,
@@ -525,8 +625,10 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
                 stepName, property: property));
     }
 
-    private async Task ValidateResourceAsync(string resourceId, ResourceNamespace? @namespace, string step, string property, FlowValidationContext context, List<FlowValidationIssue> issues, CancellationToken token)
+    private async Task ValidateResourceAsync(FlowResourceReference reference, string step, string property,
+        FlowValidationContext context, List<FlowValidationIssue> issues, CancellationToken token)
     {
+        var resourceId = reference.ResourceId;
         if (resourceId.StartsWith("${", StringComparison.Ordinal))
         {
             ValidateExpression(resourceId, issues, step, property: property);
@@ -537,7 +639,11 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             issues.Add(Error("agent_reference_invalid", "Agent references must use a logical Agent name.", step, property: property));
             return;
         }
-        if (context.ResolveResources && !await resources.ExistsAsync(resourceId, @namespace, token)) issues.Add(Error("agent_resource_not_found", $"Agent '{resourceId}' was not found.", step, property: property));
+        if (!context.ResolveResources) return;
+        var exists = reference.ScopeRef is { } scopeRef
+            ? await resources.ExistsExactAsync(scopeRef, resourceId, reference.Namespace, token)
+            : await resources.ExistsAsync(resourceId, reference.Namespace, token);
+        if (!exists) issues.Add(Error("agent_resource_not_found", $"Agent '{resourceId}' was not found.", step, property: property));
     }
 
     private static void ValidateJsonExpressions(JsonElement? value, List<FlowValidationIssue> issues, string step, string property)

@@ -1,0 +1,35 @@
+@inherits FunctionContentEditorBase
+@using Agentstration.Functions.Contracts
+@inject IStringLocalizer<Agentstration.Web.Components.Pages.FunctionStrings> Strings
+
+<JsonSchemaInputEditor Schema="FieldsSchema" Value="Fields" ValueChanged="SetFieldsAsync" Disabled="ReadOnly" />
+@foreach (var name in FunctionInvocationSchemas.SchemaParameters(Function.InputSchema))
+{
+    <SchemaBindingEditor Title="@Strings["ContentEditor.ElementContract"]" HelpText="@Strings["ContentEditor.ElementContractHelp"]"
+        Binding="@Binding(name)" SchemaVersions="SchemaVersions" ReadOnly="ReadOnly" ValueChanged="value => SetBindingAsync(name, value)" />
+}
+@code {
+    private JsonElement FieldsSchema => FunctionInvocationSchemas.WithoutSchemaParameters(FunctionInvocationSchemas.Parameters(Function.InputSchema));
+    private JsonElement Fields => JsonSerializer.SerializeToElement(Value.Parameters.EnumerateObject()
+        .Where(property => !FunctionInvocationSchemas.SchemaParameters(Function.InputSchema).Contains(property.Name))
+        .ToDictionary(property => property.Name, property => property.Value.Clone()));
+    private SchemaBinding? Binding(string name)
+    {
+        if (!Value.Parameters.TryGetProperty(name, out var binding)) return null;
+        try { return binding.Deserialize<SchemaBinding>(JsonSerializerOptions.Web); }
+        catch (JsonException) { return null; }
+    }
+    private Task SetBindingAsync(string name, SchemaBindingEditorValue value)
+    {
+        var fields = Value.Parameters.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone());
+        if (value.Binding is null) fields.Remove(name); else fields[name] = JsonSerializer.SerializeToElement(value.Binding, JsonSerializerOptions.Web);
+        return ParametersAsync(JsonSerializer.SerializeToElement(fields));
+    }
+    private Task SetFieldsAsync(JsonElement value)
+    {
+        var fields = value.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone());
+        foreach (var name in FunctionInvocationSchemas.SchemaParameters(Function.InputSchema))
+            if (Value.Parameters.TryGetProperty(name, out var binding)) fields[name] = binding.Clone();
+        return ParametersAsync(JsonSerializer.SerializeToElement(fields));
+    }
+}

@@ -5,11 +5,14 @@ using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ModelProviders;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Agentstration.Tools;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace Agentstration.Infrastructure.Runtime;
 
@@ -24,23 +27,70 @@ public sealed class RuntimeWorkerOperationGateway(
     IFlowStepArtifactCapture flowArtifactCapture,
     FlowRunService flowRuns,
     TimeProvider timeProvider,
-    IRequestContextScopeFactory requestScopes) : IRuntimeWorkerOperationGateway
+    IRequestContextScopeFactory requestScopes,
+    ILogger<RuntimeWorkerOperationGateway> logger,
+    Agentstration.Infrastructure.Artifacts.ArtifactProcessingService? artifactProcessing = null,
+    IRuntimeRunStore? runtimeRuns = null,
+    IFlowRunEventSink? flowEvents = null,
+    ToolResponseCaptures? captures = null,
+    ToolExecutionCaptureOptions? captureOptions = null,
+    IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null) : IRuntimeWorkerOperationGateway
 {
+    private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
     private const string ArtifactRuntimeType = "awp-artifact-v1";
+
+    private static bool MatchesFunctionLiterals(JsonElement mapping, JsonElement value)
+    {
+        if (mapping.ValueKind == JsonValueKind.String && mapping.GetString()!.Contains("${", StringComparison.Ordinal)) return true;
+        if (mapping.ValueKind != value.ValueKind) return false;
+        if (mapping.ValueKind == JsonValueKind.Object)
+            return mapping.EnumerateObject().All(property => value.TryGetProperty(property.Name, out var actual) && MatchesFunctionLiterals(property.Value, actual))
+                && mapping.EnumerateObject().Count() == value.EnumerateObject().Count();
+        if (mapping.ValueKind == JsonValueKind.Array)
+            return mapping.GetArrayLength() == value.GetArrayLength() && mapping.EnumerateArray().Zip(value.EnumerateArray(), MatchesFunctionLiterals).All(matches => matches);
+        return JsonElement.DeepEquals(mapping, value);
+    }
+
+    public async Task<JsonElement> ProcessArtifactAsync(ResourceScopeRef executionScopeRef, Agentstration.Resources.WorkspaceId workspaceId,
+        string flowRunId, string stepDefinitionId, int index, string action, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        var (run, step) = await GetFlowStepAsync(executionScopeRef, flowRunId, stepDefinitionId, cancellationToken);
+        if (run.WorkspaceId != workspaceId || step is not ForeachArtifactsFlowStepDefinition processing)
+            throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "Artifact processing requires its owning Flow step.");
+        using var requestScope = EnterScope(run.Scope);
+        return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
+            .ExecuteOwnerAsync(run, processing, index, action, arguments, cancellationToken);
+    }
 
     public async Task<RuntimeGovernedModelResponse> InvokeModelAsync(
         RuntimeGovernedModelRequest request,
         CancellationToken cancellationToken)
     {
-        using var requestScope = EnterScope(request.TenantId, request.WorkspaceId, request.PrincipalId);
-        var client = await chatClients.ResolveAsync(request.Agent.ModelProfileNamespace,
+        var profileScopeRef = request.Agent.ModelProfileScopeRef ?? request.ExecutionScopeRef;
+        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId);
+        var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
         var messages = ToMessages(request.Messages);
         var options = ToOptions(request);
-        var response = await client.GetResponseAsync(messages, options, cancellationToken);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
+        var call = StartModelCall(request, metadata?.ContributionId);
+        ChatResponse response;
+        try
+        {
+            response = await client.GetResponseAsync(messages, options, cancellationToken);
+        }
+        catch
+        {
+            await RecordInterruptedModelCallAsync(request, call, messages, options);
+            throw;
+        }
         var contents = response.Messages.SelectMany(value => value.Contents).Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
-        return new RuntimeGovernedModelResponse(
+        var result = new RuntimeGovernedModelResponse(
             contents,
             response.ModelId,
             response.FinishReason?.ToString(),
@@ -48,58 +98,288 @@ public sealed class RuntimeWorkerOperationGateway(
             ToInt32(response.Usage?.OutputTokenCount),
             metadata?.ContributionId,
             ToInt32(response.Usage?.TotalTokenCount));
+        await RecordModelCallAsync(request, call with
+        {
+            Succeeded = true,
+            Model = result.ModelId,
+            RequestedTools = contents.Any(value => value is RuntimeGovernedModelToolCall),
+            RequestedToolCallIds = RequestedToolIds(contents),
+            Usage = new(result.InputTokens, result.OutputTokens, result.TotalTokens)
+        }, messages, options, cancellationToken);
+        return result;
     }
 
     public async IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
         RuntimeGovernedModelRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        using var requestScope = EnterScope(request.TenantId, request.WorkspaceId, request.PrincipalId);
-        var client = await chatClients.ResolveAsync(request.Agent.ModelProfileNamespace,
+        var profileScopeRef = request.Agent.ModelProfileScopeRef ?? request.ExecutionScopeRef;
+        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId);
+        var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
-        await foreach (var update in client.GetStreamingResponseAsync(
-            ToMessages(request.Messages), ToOptions(request), cancellationToken))
+        var call = StartModelCall(request, metadata?.ContributionId);
+        var messages = ToMessages(request.Messages);
+        var options = ToOptions(request);
+        var toolCallIds = new HashSet<Guid>();
+        try
         {
-            var usage = update.Contents.OfType<UsageContent>().LastOrDefault()?.Details;
-            var contents = update.Contents.Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
-            yield return new RuntimeGovernedModelUpdate(
-                contents,
-                update.ModelId,
-                update.FinishReason?.ToString(),
-                ToInt32(usage?.InputTokenCount),
-                ToInt32(usage?.OutputTokenCount),
-                metadata?.ContributionId,
-                ToInt32(usage?.TotalTokenCount));
+            await foreach (var update in client.GetStreamingResponseAsync(messages, options, cancellationToken))
+            {
+                var usage = update.Contents.OfType<UsageContent>().Aggregate(new AgentExecutionUsage(),
+                    (counts, report) => AddUsage(counts, new(ToInt32(report.Details.InputTokenCount),
+                        ToInt32(report.Details.OutputTokenCount), ToInt32(report.Details.TotalTokenCount))));
+                var contents = update.Contents.Select(ToContent).OfType<RuntimeGovernedModelContent>().ToArray();
+                toolCallIds.UnionWith(RequestedToolIds(contents));
+                call = call with
+                {
+                    Usage = AddUsage(call.Usage, usage),
+                    Model = update.ModelId ?? call.Model,
+                    RequestedTools = call.RequestedTools || contents.Any(value => value is RuntimeGovernedModelToolCall)
+                };
+                yield return new RuntimeGovernedModelUpdate(contents, update.ModelId, update.FinishReason?.ToString(),
+                    usage.InputTokens, usage.OutputTokens, metadata?.ContributionId, usage.TotalTokens);
+            }
+            call = call with { Succeeded = true, RequestedToolCallIds = toolCallIds.ToArray() };
         }
+        finally
+        {
+            if (!call.Succeeded) await RecordInterruptedModelCallAsync(request, call with { RequestedToolCallIds = toolCallIds.ToArray() }, messages, options);
+        }
+        await RecordModelCallAsync(request, call, messages, options, cancellationToken);
+    }
+
+    private RuntimeModelCall StartModelCall(RuntimeGovernedModelRequest request, string? provider) =>
+        new(Guid.NewGuid(), request.Agent.AgentName, request.TurnId, timeProvider.GetUtcNow(), false, false,
+            request.Messages.LastOrDefault()?.Contents.Any(value => value is RuntimeGovernedModelToolResult) == true,
+            new(), provider)
+        {
+            ReceivedToolCallIds = request.Messages.SelectMany(message => message.Contents)
+                .OfType<RuntimeGovernedModelToolResult>().Select(result => RuntimeToolCallIdentity.FromModelCallId(result.CallId))
+                .Distinct().ToArray()
+        };
+
+    private static Guid[] RequestedToolIds(IEnumerable<RuntimeGovernedModelContent> contents) =>
+        contents.OfType<RuntimeGovernedModelToolCall>().Select(call => RuntimeToolCallIdentity.FromModelCallId(call.CallId))
+            .Distinct().ToArray();
+
+    private async Task RecordModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call, ChatMessage[] messages, ChatOptions options, CancellationToken cancellationToken)
+    {
+        if (request.RunId is not { } runId) return;
+        var completedAt = timeProvider.GetUtcNow();
+        if (request.Options.PersistModelPrompt && request.AllowToolInputCapture)
+        {
+            var captured = await CaptureModelPromptAsync(request, runId, call.Id, messages, options, completedAt, cancellationToken);
+            call = call with { HasPrompt = captured };
+        }
+        if (call.Succeeded)
+        {
+            var captured = await CaptureModelToolInputAsync(request, runId, call.Id, messages, completedAt, cancellationToken);
+            call = call with { HasToolInput = captured };
+        }
+        if (request.StepName is { } stepName)
+        {
+            var entry = await flowRunRepository.AppendRunEventAsync(new FlowRunEvent(request.ExecutionScopeRef, runId, 0,
+                FlowRunEventType.ModelCallCompleted, stepName, JsonSerializer.SerializeToElement(call, ProcessJson), completedAt),
+                cancellationToken);
+            if (flowEvents is not null) await flowEvents.PublishAsync(entry, cancellationToken);
+        }
+        else if (runtimeRuns is not null)
+        {
+            await runtimeRuns.AppendEventAsync(new RuntimeRunEvent
+            {
+                ScopeRef = request.ExecutionScopeRef,
+                RunId = runId,
+                EventId = call.Id,
+                Kind = RuntimeRunEventKind.ModelCallCompleted,
+                Timestamp = completedAt,
+                ModelCall = call
+            }, cancellationToken);
+        }
+    }
+
+    private async Task<bool> CaptureModelToolInputAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
+        ChatMessage[] messages, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    {
+        if (captures is null || captureOptions is null || !request.AllowToolInputCapture
+            || !(request.Options.PersistToolResponses ?? captureOptions.PersistResponses))
+            return false;
+
+        var toolInput = messages.Where(message => message.Role == ChatRole.Tool)
+            .SelectMany(message => message.Contents.OfType<FunctionResultContent>())
+            .Select(result => new { result.CallId, result.Result }).ToArray();
+        if (toolInput.Length == 0) return false;
+
+        var owner = request.StepName is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun;
+        var payload = ToolResponseCapture.Bounded(JsonSerializer.Serialize(toolInput, CaptureJson), captureOptions.MaximumResponseLength);
+        try
+        {
+            await captures.StoreModelInputAsync(owner, request.ExecutionScopeRef, runId, modelCallId, payload, completedAt, cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning("Tool input for model call {ModelCallId} in run {RunId} could not be retained: {ErrorType}",
+                modelCallId, runId, exception.GetType().Name);
+            return false;
+        }
+    }
+
+    private async Task<bool> CaptureModelPromptAsync(RuntimeGovernedModelRequest request, string runId, Guid modelCallId,
+        ChatMessage[] messages, ChatOptions options, DateTimeOffset completedAt, CancellationToken cancellationToken)
+    {
+        if (captures is null || captureOptions is null) return false;
+
+        try
+        {
+            var prompt = JsonSerializer.Serialize(new
+            {
+                options.Instructions,
+                Messages = messages.Select(message => new
+                {
+                    Role = message.Role.Value,
+                    Content = message.Contents.OfType<TextContent>().Select(content => content.Text).ToArray()
+                }).Where(message => message.Content.Length > 0)
+            }, CaptureJson);
+            var owner = request.StepName is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun;
+            var payload = ToolResponseCapture.Bounded(prompt, captureOptions.MaximumResponseLength);
+            await captures.StoreModelPromptAsync(owner, request.ExecutionScopeRef, runId, modelCallId, payload, completedAt, cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning("Prompt for model call {ModelCallId} in run {RunId} could not be retained: {ErrorType}",
+                modelCallId, runId, exception.GetType().Name);
+            return false;
+        }
+    }
+
+    private async Task RecordInterruptedModelCallAsync(RuntimeGovernedModelRequest request, RuntimeModelCall call,
+        ChatMessage[] messages, ChatOptions options)
+    {
+        try { await RecordModelCallAsync(request, call, messages, options, CancellationToken.None); }
+        catch (Exception exception)
+        {
+            logger.LogWarning("Model call {ModelCallId} in run {RunId} could not be recorded: {ErrorType}",
+                call.Id, request.RunId, exception.GetType().Name);
+        }
+    }
+
+    private static AgentExecutionUsage AddUsage(AgentExecutionUsage current, AgentExecutionUsage next) =>
+        new(AddCount(current.InputTokens, next.InputTokens), AddCount(current.OutputTokens, next.OutputTokens),
+            AddCount(current.TotalTokens, next.TotalTokens));
+
+    private static int? AddCount(int? current, int? next) => current is null ? next : next is null ? current
+        : (int)Math.Min(int.MaxValue, (long)current.Value + next.Value);
+
+    public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false)
+    {
+        try { ToolInputSchemaValidator.Validate(tool.InputSchema, arguments); }
+        catch (ToolInputValidationException exception)
+        {
+            throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.")
+            {
+                ContractFailure = RuntimeToolInputFailure.Create(exception.Code, tool.Name, redactPath ? null : exception.Path)
+            };
+        }
+    }
+
+    public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        if (replayVerifiers is null) return false;
+
+        using var requestScope = material.ScopeRef.Kind == ResourceScopeKind.Workspace
+            && material.ScopeRef.TargetId == material.WorkspaceId.Value
+            ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
+            { LogicalScopeRef = material.LogicalScopeRef })
+            : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
+        foreach (var verifier in replayVerifiers)
+            if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;
+        return false;
     }
 
     public async Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
     {
-        using var requestScope = EnterScope(request.TenantId, request.WorkspaceId, request.PrincipalId);
-        return await toolExecution.ExecuteAsync(new ToolExecutionContext
+        using var requestScope = request.ExecutionScopeRef.Kind == ResourceScopeKind.Workspace
+            && request.ExecutionScopeRef.TargetId == request.WorkspaceId.Value
+            ? EnterScope(new FlowRunScope(request.TenantId, request.WorkspaceId, request.PrincipalId)
+            { LogicalScopeRef = request.LogicalScopeRef })
+            : EnterScope(request.ExecutionScopeRef, request.TenantId, request.PrincipalId);
+        try
         {
-            OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
-            ToolCallId = request.ToolCallId.ToString("D"),
-            InvocationId = $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}",
-            ToolId = request.Tool.Id,
-            ToolNamespace = request.Tool.Namespace,
-            ToolName = request.Tool.Name,
-            ToolProviderId = request.Tool.ProviderId,
-            ToolProviderNamespace = request.Tool.ProviderNamespace,
-            ExternalToolId = request.Tool.ExternalId,
-            TenantId = request.TenantId,
-            WorkspaceId = request.WorkspaceId,
-            PrincipalId = request.PrincipalId,
-            RunId = request.RunId,
-            FlowStepId = request.StepExecutionId?.ToString("D"),
-            AgentId = request.Agent.AgentId.ToString("D"),
-            AgentVersion = request.Agent.Generation,
-            AgentGeneration = request.Agent.Generation,
-            AgentRevisionId = request.Agent.RevisionId,
-            PersistArguments = request.PersistArguments,
-            Arguments = request.Arguments?.Clone()
-        }, cancellationToken);
+            if (request.Tool.ProviderId == RuntimeArtifactProcessingTools.Provider)
+            {
+                var run = (await flowRunRepository.GetRunExactAsync(request.ExecutionScopeRef, request.RunId, cancellationToken))?.Value
+                    ?? throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "The processing Flow is unavailable.");
+                using var artifactScope = EnterScope(run.Scope);
+                return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
+                    .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
+            }
+            var invocationId = $"awp:{request.TurnAttemptId:D}:{request.ToolCallId:D}";
+            // AWP retains the request identity when retrying the same message.
+            if (request.InvocationRequestId is { } requestId)
+                invocationId = $"{invocationId}:{requestId:D}";
+            return await toolExecution.ExecuteAsync(new ToolExecutionContext
+            {
+                OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
+                ToolCallId = request.ToolCallId.ToString("D"),
+                InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
+                ToolId = request.Tool.Id,
+                ToolNamespace = request.Tool.Namespace,
+                ToolName = request.Tool.Name,
+                ToolProviderId = request.Tool.ProviderId,
+                ToolProviderNamespace = request.Tool.ProviderNamespace,
+                ExternalToolId = request.Tool.ExternalId,
+                ToolScopeRef = request.Tool.ScopeRef,
+                ToolUid = request.Tool.Uid,
+                ToolGeneration = request.Tool.Generation,
+                ToolProviderScopeRef = request.Tool.ProviderScopeRef,
+                ToolProviderUid = request.Tool.ProviderUid,
+                ToolProviderGeneration = request.Tool.ProviderGeneration,
+                TenantId = request.TenantId,
+                WorkspaceId = request.WorkspaceId,
+                PrincipalId = request.PrincipalId,
+                RunId = request.RunId,
+                FlowStepId = request.StepExecutionId?.ToString("D"),
+                FlowStepName = request.StepName,
+                ScopeRef = request.ExecutionScopeRef,
+                ExposedTools = request.Agent.Tools.Select(t => new ResourceReference(t.Id[(t.Id.LastIndexOf('/') + 1)..],
+                    t.ScopeRef ?? request.ExecutionScopeRef, t.Namespace)).ToArray(),
+                AgentId = request.Agent.AgentId.ToString("D"),
+                AgentName = request.Agent.AgentName,
+                AgentVersion = request.Agent.Generation,
+                AgentGeneration = request.Agent.Generation,
+                AgentRevisionId = request.Agent.RevisionId,
+                TransientPayloads = request.TransientPayloads,
+                HasSensitiveArguments = request.TransientPayloads || request.HasSecretInputs,
+                RedactFailureDetails = request.DeferredInvocationId is not null,
+                InvocationOwner = request.InvocationOwner,
+                UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
+                RunDeadline = request.RunDeadline,
+                PersistArguments = request.TransientPayloads ? false : request.PersistArguments,
+                PersistResponse = request.PersistResponse,
+                Arguments = request.Arguments?.Clone()
+            }, cancellationToken);
+        }
+        catch (ToolInputValidationException exception)
+        {
+            throw new RuntimeGovernedOperationException(exception.Code,
+                request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception)
+            {
+                ContractFailure = new("tool-input", "tool", exception.Path, exception.Code,
+                    "value matching the Tool input schema", "invalid", Code: exception.Code)
+            };
+        }
+        catch (ToolDefinitionInvocationException exception)
+        {
+            logger.LogWarning("Governed Tool invocation failed with {ErrorCode}: {ErrorDetail}. ExecutionScope {ExecutionScopeRef}, LogicalScope {LogicalScopeRef}, Run {RunId}, Agent {AgentId}, Tool {ToolId}, ToolCall {ToolCallId}, TurnAttempt {TurnAttemptId}",
+                exception.Code, request.TransientPayloads || request.DeferredInvocationId is not null ? exception.Code : exception.Message,
+                request.ExecutionScopeRef.Value, request.LogicalScopeRef?.Value,
+                request.RunId, request.Agent.AgentId, request.Tool.Id, request.ToolCallId, request.TurnAttemptId);
+            throw new RuntimeGovernedOperationException(exception.Code, request.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception)
+            { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
+        }
     }
 
     public async Task<RuntimeGovernedArtifact> StoreArtifactAsync(
@@ -122,34 +402,70 @@ public sealed class RuntimeWorkerOperationGateway(
     }
 
     public async Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
+        ResourceScopeRef executionScopeRef,
         Agentstration.Resources.WorkspaceId workspaceId,
         string flowRunId,
         string stepDefinitionId,
         JsonElement arguments,
         CancellationToken cancellationToken)
     {
-        var stored = await flowRunRepository.GetRunAsync(workspaceId, flowRunId, cancellationToken)
+        var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var run = stored.Value;
-        using var requestScope = EnterScope(run.Scope.TenantId, run.Scope.WorkspaceId, run.Scope.PrincipalId);
+        using var requestScope = EnterScope(run.Scope);
         var step = run.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
                 "The Flow Tool StepDefinition is not present in the assigned Flow snapshot.");
         var attempt = Math.Max(1, run.Steps.Single(value => value.StepName == stepDefinitionId).Attempt);
         FlowToolReference tool;
+        ResolvedFlowToolRoute? resolvedRoute = null;
         RuntimeGovernedFlowToolRoute? route = null;
         switch (step)
         {
             case ToolFlowStepDefinition direct:
                 tool = direct.Tool;
+                if (direct.FunctionBinding is { } function)
+                {
+                    if (arguments.ValueKind != JsonValueKind.Object || arguments.EnumerateObject().Count() != 1
+                        || !arguments.TryGetProperty("input", out var functionInput))
+                        throw new RuntimeGovernedOperationException("function_binding_override", "The accepted function binding cannot be supplied or overridden by the Worker.");
+                    if (direct.FunctionParameters is { } fixedParameters)
+                    {
+                        if (functionInput.ValueKind != JsonValueKind.Object || functionInput.EnumerateObject().Any(property => property.Name != "value")
+                            || !functionInput.TryGetProperty("value", out var value))
+                            throw new RuntimeGovernedOperationException("function_parameter_override", "Saved transformation parameters cannot be supplied by the Worker.");
+                        var values = fixedParameters.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone(), StringComparer.Ordinal);
+                        values.Add("value", value.Clone());
+                        functionInput = JsonSerializer.SerializeToElement(values);
+                    }
+                    else if (direct.ArgumentsMapping is { } mapping && mapping.TryGetProperty("input", out var expectedInput) && !MatchesFunctionLiterals(expectedInput, functionInput))
+                        throw new RuntimeGovernedOperationException("function_parameter_override", "Authored literal function inputs cannot be overridden.");
+                    if (direct.FunctionParameters is null && functionInput.ValueKind == JsonValueKind.Object)
+                    {
+                        var names = Agentstration.Functions.Contracts.FunctionInvocationSchemas.SchemaParameters(function.InputSchema);
+                        if (names.Any(name => functionInput.TryGetProperty(name, out _)))
+                            throw new RuntimeGovernedOperationException("function_schema_override", "Schema arguments cannot be supplied by the Worker.");
+                        if (direct.FunctionSchemaSnapshots is { Count: > 0 } snapshots)
+                        {
+                            var values = functionInput.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.Clone(), StringComparer.Ordinal);
+                            foreach (var (name, snapshot) in snapshots)
+                                values.Add(name, JsonSerializer.SerializeToElement(snapshot.Source is { } source
+                                    ? new Agentstration.Schemas.Contracts.SchemaBinding { Reference = source }
+                                    : new Agentstration.Schemas.Contracts.SchemaBinding { Inline = new() { Format = snapshot.Format, Dialect = snapshot.Dialect, Content = snapshot.Content } }, ProcessJson));
+                            functionInput = JsonSerializer.SerializeToElement(values);
+                        }
+                    }
+                    arguments = JsonSerializer.SerializeToElement(new { function, input = functionInput }, ProcessJson);
+                }
                 break;
             case ToolRouteFlowStepDefinition routed:
-                var resolved = await flowToolSetResolver.ResolveAsync(workspaceId, run.FlowId.Namespace,
+                resolvedRoute = await flowToolSetResolver.ResolveAsync(workspaceId,
+                    run.DefinitionScopeRef ?? run.ExecutionScopeRef, run.FlowId.Namespace,
                     routed, cancellationToken);
-                tool = resolved.Tool;
-                route = new(resolved.ToolSetName, resolved.ToolSetNamespace, resolved.ToolSetVersion,
-                    resolved.Capability, resolved.Route);
+                tool = resolvedRoute.Tool;
+                route = new(resolvedRoute.ToolSetName, resolvedRoute.ToolSetNamespace, resolvedRoute.ToolSetVersion,
+                    resolvedRoute.Capability, resolvedRoute.Route);
                 break;
             default:
                 throw new RuntimeExecutionMaterialException("flow_tool_step_invalid",
@@ -163,15 +479,30 @@ public sealed class RuntimeWorkerOperationGateway(
                 run.Scope,
                 run.Id,
                 run.FlowId,
+                run.DefinitionScopeRef ?? run.ExecutionScopeRef,
                 step.Name,
                 attempt,
                 run.CorrelationId ?? run.Id,
                 tool,
-                arguments), cancellationToken);
+                arguments,
+                resolvedRoute)
+            { SecretInputs = run.SecretInputs, TransientPayloads = run.TransientPayloads, PersistToolResponses = run.PersistToolResponses, PersistToolArguments = run.PersistToolArguments }, cancellationToken);
+            if (step is ToolFlowStepDefinition { FunctionBinding: not null, FunctionOutputSchema: { } expectedOutput } && result.Output is { } functionOutput)
+                Agentstration.Schemas.DataContracts.Validate(Agentstration.Schemas.DataContracts.Declared(expectedOutput, "function-output"), functionOutput, "function-output", run.Id, step.Name);
         }
+        catch (Agentstration.Schemas.DataContractException exception)
+        {
+            throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception)
+            { ContractFailure = exception.Failure with { FlowRunId = exception.Failure.FlowRunId ?? run.Id, StepName = exception.Failure.StepName ?? step.Name } };
+        }
+        catch (FlowValidationException exception)
+        { throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception) { ContractFailure = exception.ContractFailure }; }
         catch (ToolDefinitionInvocationException exception)
         {
-            throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception);
+            logger.LogWarning("Governed Flow Tool invocation failed with {ErrorCode}: {ErrorDetail}. ExecutionScope {ExecutionScopeRef}, LogicalScope {LogicalScopeRef}, FlowRun {FlowRunId}, Step {StepDefinitionId}, Attempt {StepAttempt}",
+                exception.Code, run.TransientPayloads ? "Ephemeral execution failed." : exception.Message, run.ExecutionScopeRef.Value, run.Scope.LogicalScopeRef?.Value,
+                run.Id, stepDefinitionId, attempt);
+            throw new RuntimeGovernedOperationException(exception.Code, run.TransientPayloads ? "Ephemeral execution failed." : exception.Message, exception);
         }
         return new(
             result.Output?.Clone(),
@@ -187,6 +518,7 @@ public sealed class RuntimeWorkerOperationGateway(
     }
 
     public async Task<RuntimeGovernedFlowArtifact> CaptureFlowArtifactAsync(
+        ResourceScopeRef executionScopeRef,
         Agentstration.Resources.WorkspaceId workspaceId,
         string flowRunId,
         string stepDefinitionId,
@@ -196,11 +528,11 @@ public sealed class RuntimeWorkerOperationGateway(
         IReadOnlyDictionary<string, string> provenance,
         CancellationToken cancellationToken)
     {
-        var (run, step) = await GetFlowStepAsync(workspaceId, flowRunId, stepDefinitionId, cancellationToken);
+        var (run, step) = await GetFlowStepAsync(executionScopeRef, flowRunId, stepDefinitionId, cancellationToken);
         var declaration = step.ArtifactOutput
             ?? throw new RuntimeExecutionMaterialException("flow_step_artifact_not_declared",
                 "The assigned Flow step does not declare an Artifact output.");
-        using var requestScope = EnterScope(run.Scope.TenantId, run.Scope.WorkspaceId, run.Scope.PrincipalId);
+        using var requestScope = EnterScope(run.Scope);
         var trustedProvenance = new Dictionary<string, string>(provenance, StringComparer.Ordinal)
         {
             ["flowName"] = run.FlowId.Value,
@@ -227,17 +559,18 @@ public sealed class RuntimeWorkerOperationGateway(
     }
 
     public async Task CleanupFlowArtifactAsync(
+        ResourceScopeRef executionScopeRef,
         Agentstration.Resources.WorkspaceId workspaceId,
         string flowRunId,
         string stepDefinitionId,
         RuntimeGovernedFlowArtifact artifact,
         CancellationToken cancellationToken)
     {
-        var (run, step) = await GetFlowStepAsync(workspaceId, flowRunId, stepDefinitionId, cancellationToken);
+        var (run, step) = await GetFlowStepAsync(executionScopeRef, flowRunId, stepDefinitionId, cancellationToken);
         if (step.ArtifactOutput is null)
             throw new RuntimeExecutionMaterialException("flow_step_artifact_not_declared",
                 "The assigned Flow step does not declare an Artifact output.");
-        using var requestScope = EnterScope(run.Scope.TenantId, run.Scope.WorkspaceId, run.Scope.PrincipalId);
+        using var requestScope = EnterScope(run.Scope);
         await flowArtifactCapture.CleanupAsync(run.Scope, run.Id, step.Name,
             new(artifact.ArtifactId, artifact.FileName, artifact.MediaType, artifact.Kind,
                 artifact.StorageFlowRunId, artifact.LocalArtifactId), cancellationToken);
@@ -264,17 +597,62 @@ public sealed class RuntimeWorkerOperationGateway(
     }
 
     public async Task<RuntimeGovernedChildFlow> CreateOrGetChildFlowAsync(
+        ResourceScopeRef executionScopeRef,
         Agentstration.Resources.WorkspaceId workspaceId,
         string parentRunId,
         string stepDefinitionId,
         JsonElement input,
         string purpose,
         int? iteration,
+        CancellationToken cancellationToken) => await AdmitProcessUnitAsync(executionScopeRef, workspaceId, parentRunId,
+            stepDefinitionId, Guid.Empty, input, purpose, iteration, null, cancellationToken);
+
+    public async Task CloseProcessAsync(ResourceScopeRef scope, string ownerRunId, string stepName, CancellationToken token)
+    {
+        try { await flowRuns.CloseProcessAdmissionExactAsync(scope, ownerRunId, stepName, token); }
+        catch (FlowValidationException exception) { throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception); }
+    }
+
+    public async Task<RuntimeGovernedChildFlow> AdmitProcessUnitAsync(ResourceScopeRef executionScopeRef,
+        Agentstration.Resources.WorkspaceId workspaceId, string parentRunId, string stepDefinitionId,
+        Guid stepExecutionId, JsonElement input, string purpose, int? iteration, RuntimeProcessUnit? unit,
         CancellationToken cancellationToken)
     {
-        var child = await flowRuns.CreateOrGetAssignedChildAsync(workspaceId, parentRunId,
-            stepDefinitionId, input, purpose, iteration, cancellationToken);
-        return new RuntimeGovernedChildFlow(child.Value.Id, child.Value.Status.ToString(), child.Value.Output?.Clone());
+        try
+        {
+            var (owner, definition) = await GetFlowStepAsync(executionScopeRef, parentRunId, stepDefinitionId, cancellationToken);
+            using var context = EnterScope(owner.Scope);
+            InvocationDataContracts? contracts = null;
+            if (purpose is "artifactProcessing" or "process" && iteration is { } index)
+            {
+                if (definition is ForeachArtifactsFlowStepDefinition processing)
+                    contracts = await artifactProcessing!.ContractsAsync(owner, processing, index, cancellationToken);
+            }
+            var child = await flowRuns.CreateOrGetAssignedChildExactAsync(executionScopeRef, parentRunId,
+                stepDefinitionId, input, purpose, iteration, cancellationToken, contracts,
+                unit is null ? null : new(unit.Key, unit.Ordinal, unit.Descriptor, unit.TotalUnits), stepExecutionId == Guid.Empty ? null : stepExecutionId);
+            return new RuntimeGovernedChildFlow(child.Value.Id, child.Value.Status.ToString(), child.Value.Output?.Clone())
+            {
+                FlowId = child.Value.FlowId.Value,
+                FlowNamespace = child.Value.FlowId.Namespace.Value,
+                FlowVersion = child.Value.FlowVersion,
+                OutputName = child.Value.OutputName,
+                Outcome = child.Value.Status == FlowRunStatus.Succeeded ? "success" : "error",
+                ErrorCode = child.Value.Error?.Code,
+                ErrorMessage = child.Value.Error?.Message,
+                ErrorDetails = child.Value.Error?.Details,
+                ErrorOrigin = child.Value.Error?.Origin is { } origin ? JsonSerializer.SerializeToElement(origin, ProcessJson) : null
+            };
+        }
+        catch (FlowValidationException exception)
+        {
+            throw new RuntimeGovernedOperationException(exception.Code, $"Child Flow input at step '{stepDefinitionId}' of run '{parentRunId}' was rejected: {exception.Message}", exception)
+            { ContractFailure = exception.ContractFailure is { } failure ? failure with { FlowRunId = parentRunId, StepName = stepDefinitionId } : null };
+        }
+        catch (DataContractException exception)
+        {
+            throw new RuntimeGovernedOperationException(exception.Code, exception.Message, exception) { ContractFailure = exception.Failure };
+        }
     }
 
     private static ChatRole ToRole(RuntimeMessageRole role) => role switch
@@ -290,7 +668,7 @@ public sealed class RuntimeWorkerOperationGateway(
         .Select(value => new ChatMessage(ToRole(value.Role), value.Contents.Select(ToContent).ToList()))
         .ToArray();
 
-    private static ChatOptions ToOptions(RuntimeGovernedModelRequest request)
+    private ChatOptions ToOptions(RuntimeGovernedModelRequest request)
     {
         var tools = request.Agent.Tools.Select(tool => (AITool)AIFunctionFactory.CreateDeclaration(
             tool.Name, tool.Description, tool.InputSchema)).ToList();
@@ -301,7 +679,9 @@ public sealed class RuntimeWorkerOperationGateway(
                 tool.Name, tool.Description, tool.Parameters)));
         var options = new ChatOptions
         {
-            Instructions = request.Agent.Instructions,
+            Instructions = request.Agent.Instructions + "\n\nRuntime reference time (UTC): "
+                + timeProvider.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                + ". Use this reference for today and other relative dates. Use an explicitly supplied user or source time zone when available.",
             Tools = tools
         };
         if (request.Options.Parameters.TryGetValue("temperature", out var temperature)
@@ -337,12 +717,12 @@ public sealed class RuntimeWorkerOperationGateway(
     private static string AssignmentRunId(RuntimeAssignmentId assignmentId) => $"awp-assignment:{assignmentId.Value:N}";
 
     private async Task<(FlowRun Run, FlowStepDefinition Step)> GetFlowStepAsync(
-        Agentstration.Resources.WorkspaceId workspaceId,
+        ResourceScopeRef executionScopeRef,
         string flowRunId,
         string stepDefinitionId,
         CancellationToken cancellationToken)
     {
-        var stored = await flowRunRepository.GetRunAsync(workspaceId, flowRunId, cancellationToken)
+        var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var step = stored.Value.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
@@ -350,8 +730,28 @@ public sealed class RuntimeWorkerOperationGateway(
                 "The StepDefinition is not present in the assigned Flow snapshot.");
         return (stored.Value, step);
     }
-    private IDisposable EnterScope(Guid tenantId, Agentstration.Resources.WorkspaceId workspaceId, Guid principalId) =>
-        requestScopes.Push(new RequestContext(principalId, tenantId, workspaceId.Value));
+    private IDisposable EnterScope(ResourceScopeRef scopeRef, Guid tenantId, Guid principalId) =>
+        scopeRef.Kind switch
+        {
+            ResourceScopeKind.Instance => requestScopes.PushSystem(),
+            ResourceScopeKind.Tenant => requestScopes.PushTenant(principalId, scopeRef.TargetId!.Value),
+            ResourceScopeKind.Workspace => requestScopes.Push(new RequestContext(principalId, tenantId, scopeRef.TargetId!.Value)),
+            _ => throw new RuntimeExecutionMaterialException("execution_scope_invalid", "The execution scope is invalid.")
+        };
+
+    private IDisposable EnterScope(FlowRunScope scope)
+    {
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value);
+        return scope.AccessScopeRef.Kind switch
+        {
+            ResourceScopeKind.Instance => requestScopes.PushInstance(operational),
+            ResourceScopeKind.Tenant when scope.AccessScopeRef.TargetId == scope.TenantId =>
+                requestScopes.PushTenantAdministration(operational),
+            ResourceScopeKind.Workspace when scope.AccessScopeRef.TargetId == scope.WorkspaceId.Value =>
+                requestScopes.Push(operational),
+            _ => throw new RuntimeExecutionMaterialException("execution_scope_invalid", "The execution scope is invalid.")
+        };
+    }
 
     private sealed record ArtifactState(Guid ArtifactId, string Name, ArtifactReference Reference);
 }

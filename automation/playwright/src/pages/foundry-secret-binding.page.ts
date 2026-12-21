@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { selectResourceSection } from './resource-sections.js';
 import { fillAndCommit } from './controls.js';
 
 export class FoundrySecretBindingPage {
@@ -10,7 +11,10 @@ export class FoundrySecretBindingPage {
   }
 
   public async openNewProvider(consoleUrl: string): Promise<void> {
-    const response = await this.page.goto(`${consoleUrl}/modelproviders/new`, { waitUntil: 'domcontentloaded' });
+    const response = await this.page.goto(
+      await this.contextualUrl(`${consoleUrl}/modelproviders/new`),
+      { waitUntil: 'domcontentloaded' },
+    );
     if (!response?.ok()) throw new Error(`Foundry provider route returned HTTP ${response?.status() ?? 'no response'}.`);
     await this.page.getByTestId(TestIds.resourceAdministration.modelProviderEditor).waitFor({ state: 'visible' });
     await this.page.locator(`[data-testid="model-provider-form"][data-interactive="true"]`).waitFor({ state: 'visible' });
@@ -22,6 +26,7 @@ export class FoundrySecretBindingPage {
     await fillAndCommit(this.page.getByTestId('model-provider-display-name'), displayName);
     await selectMatchingOption(this.page.getByTestId('model-provider-extension'), 'foundry-extension');
     await selectMatchingOption(this.page.getByTestId('model-provider-contribution'), 'microsoft-foundry');
+    await this.page.locator('[data-wizard-step=configuration]').click();
   }
 
   public async createParameter(requirementId: string, value: string): Promise<void> {
@@ -64,6 +69,8 @@ export class FoundrySecretBindingPage {
   }
 
   public async saveProvider(name: string): Promise<void> {
+    const review = this.page.locator('[data-wizard-step=review]');
+    if (await review.isVisible()) await review.click();
     await this.page.getByTestId('model-provider-save').click();
     await this.page.waitForURL(url => url.pathname === `/modelproviders/${name}`);
     await this.openConfiguration();
@@ -71,28 +78,41 @@ export class FoundrySecretBindingPage {
   }
 
   public async openSecret(consoleUrl: string, name: string): Promise<void> {
-    const response = await this.page.goto(`${consoleUrl}/secrets/${encodeURIComponent(name)}`, { waitUntil: 'domcontentloaded' });
+    const response = await this.page.goto(
+      await this.contextualUrl(`${consoleUrl}/secrets/${encodeURIComponent(name)}`),
+      { waitUntil: 'domcontentloaded' },
+    );
     if (!response?.ok()) throw new Error(`Secret route returned HTTP ${response?.status() ?? 'no response'}.`);
     await this.page.getByTestId(TestIds.resourceAdministration.secretEditor).waitFor({ state: 'visible' });
-    await this.page.locator('.resource-form[data-interactive="true"]').waitFor({ state: 'visible' });
+    await selectResourceSection(this.page, 'value');
+    await expect(this.page.locator('.secret-value-panel')).toBeVisible();
   }
 
   public async openProvider(consoleUrl: string, name: string): Promise<void> {
-    const response = await this.page.goto(`${consoleUrl}/modelproviders/${encodeURIComponent(name)}`, { waitUntil: 'domcontentloaded' });
+    const response = await this.page.goto(
+      await this.contextualUrl(`${consoleUrl}/modelproviders/${encodeURIComponent(name)}`),
+      { waitUntil: 'domcontentloaded' },
+    );
     if (!response?.ok()) throw new Error(`Provider route returned HTTP ${response?.status() ?? 'no response'}.`);
     await this.openConfiguration();
     await this.page.locator(`[data-testid="model-provider-form"][data-interactive="true"]`).waitFor({ state: 'visible' });
   }
 
   private async openConfiguration(): Promise<void> {
-    const tab = this.page.locator('[data-testid="model-provider-configuration-tab"][data-interactive="true"]');
-    await tab.waitFor({ state: 'visible' });
-    await tab.click();
-    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await selectResourceSection(this.page, 'definition/configuration');
+  }
+
+  private async contextualUrl(url: string): Promise<string> {
+    const target = new URL(url);
+    const scopeRef = await this.page.getByTestId(TestIds.console.shell)
+      .getAttribute('data-context-scope')
+      .catch(() => null);
+    if (scopeRef && !target.searchParams.has('context')) target.searchParams.set('context', scopeRef);
+    return target.toString();
   }
 
   public async deleteSecretValue(): Promise<void> {
-    const section = this.page.locator('.resource-section').filter({ hasText: /Secret Value|Valeur du secret/i }).last();
+    const section = this.page.locator('.secret-value-panel');
     await section.getByRole('button', { name: /Delete value|Supprimer la valeur/i }).click();
     const dialog = this.page.getByRole('alertdialog');
     await dialog.waitFor({ state: 'visible' });

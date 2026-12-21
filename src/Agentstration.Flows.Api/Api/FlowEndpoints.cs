@@ -25,6 +25,8 @@ public static partial class FlowEndpoints
         group.MapGet("/{id}/runs", ListFlowRunsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapGet("/{id}/runs/{runId}", GetFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapPost("/{id}/runs/{runId}/cancel", CancelFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        group.MapPost("/content-contracts", AnalyzeContentContractsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources)
+            .Produces<FlowContentAnalysis>().WithSummary("Resolve declared content contracts across authored transformation functions");
         group.MapPost("/drafts", CreateDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapGet("/{id}/draft", GetDraftAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPut("/{id}/draft", SaveDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -42,6 +44,7 @@ public static partial class FlowEndpoints
         namespaced.MapDelete("/{id}", DeleteNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanDeleteResources);
         namespaced.MapGet("/{id}/versions", ListNamespacedVersionsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapGet("/{id}/versions/{version}", GetNamespacedVersionAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        namespaced.MapPost("/{id}/versions", CreateNamespacedVersionAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         namespaced.MapGet("/{id}/draft", GetNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         namespaced.MapPut("/{id}/draft", SaveNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         namespaced.MapPost("/{id}/validate", ValidateNamespacedDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);

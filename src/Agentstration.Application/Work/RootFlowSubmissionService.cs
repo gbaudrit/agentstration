@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Resources;
+using Agentstration.Secrets.Abstractions;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
 
@@ -12,6 +13,10 @@ public sealed record ResolvedRootFlowTarget(FlowReference Reference);
 
 public interface IRootFlowTargetResolver
 {
+    Task<ResolvedRootFlowTarget> ResolveAsync(FlowRunScope scope, FlowReference target, JsonElement input,
+        IReadOnlyList<SecretInputReference> secretInputs, CancellationToken cancellationToken) =>
+        ResolveAsync(scope, target, input, cancellationToken);
+
     Task<ResolvedRootFlowTarget> ResolveAsync(
         FlowRunScope scope,
         FlowReference target,
@@ -35,7 +40,15 @@ public sealed record RootFlowRunRequest(
     string? InteractionId,
     string? WorkTaskId,
     string? TriggerMessageId,
-    FlowRunScope Scope);
+    FlowRunScope Scope)
+{
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
+    public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
+    public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
+}
 
 public sealed record RootFlowRunResult(FlowRun Run, string ETag);
 
@@ -69,7 +82,16 @@ public sealed record SubmitRootFlowCommand(
     string? InteractionId = null,
     string? WorkTaskId = null,
     string? TriggerMessageId = null,
-    WorkItemId? WorkItemId = null);
+    WorkItemId? WorkItemId = null)
+{
+    public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
+    public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
+    public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
+}
 
 public sealed record RootFlowSubmission(StoredWorkItem WorkItem, RootFlowRunResult FlowRun, bool Recovered);
 
@@ -88,7 +110,19 @@ public sealed class RootFlowSubmissionService(
     public const string CausationMetadata = "flowInvocation.causationId";
     public const string IdempotencyMetadata = "flowInvocation.idempotencyKey";
     public const string InputHashMetadata = "flowInvocation.inputHash";
+    private const string PersistToolArgumentsMetadata = "flowInvocation.persistToolArguments";
+    private const string PersistToolResponsesMetadata = "flowInvocation.persistToolResponses";
+    private const string PersistModelPromptMetadata = "flowInvocation.persistModelPrompt";
+
+    public static bool ReadModelPromptRetention(IReadOnlyDictionary<string, string> metadata) =>
+        bool.TryParse(metadata.GetValueOrDefault(PersistModelPromptMetadata), out var retain) && retain;
     public const string ActiveReferenceMetadata = "flowInvocation.resolvedFromActiveReference";
+
+    public static bool? ReadToolArgumentRetention(IReadOnlyDictionary<string, string> metadata) =>
+        bool.TryParse(metadata.GetValueOrDefault(PersistToolArgumentsMetadata), out var retain) ? retain : null;
+
+    public static bool? ReadToolResponseRetention(IReadOnlyDictionary<string, string> metadata) =>
+        bool.TryParse(metadata.GetValueOrDefault(PersistToolResponsesMetadata), out var retain) ? retain : null;
 
     public Task<RootFlowSubmission> SubmitAsync(SubmitRootFlowCommand command, CancellationToken cancellationToken) =>
         SubmitCoreAsync(command, null, null, cancellationToken);
@@ -121,10 +155,13 @@ public sealed class RootFlowSubmissionService(
         ArgumentNullException.ThrowIfNull(command);
         if (string.IsNullOrWhiteSpace(command.CallerId))
             throw new WorkValidationException("flow_invocation_caller_required", "A root Flow invocation requires a caller identity.");
-        var scope = executionScopeAccessors.Select(accessor => accessor.Current).FirstOrDefault(value => value is not null)
-            ?? throw new WorkValidationException("work_execution_scope_required", "Root Flow submission requires an authenticated Workspace scope.");
-        if (scope.WorkspaceId != command.WorkspaceId)
-            throw new WorkValidationException("flow_invocation_scope_mismatch", "The root Flow invocation and execution scope must belong to the same Workspace.");
+        var scope = WorkExecutionScopeSelection.Select(executionScopeAccessors)
+            ?? throw new WorkValidationException("work_execution_scope_required", "Root Flow submission requires an authenticated execution scope.");
+        var requestedScopeRef = command.ExecutionScopeRef ?? (command.WorkspaceId.Value == Guid.Empty
+            ? scope.ScopeRef
+            : ResourceScopeRef.Workspace(command.WorkspaceId.Value));
+        if (scope.ScopeRef != requestedScopeRef)
+            throw new WorkValidationException("flow_invocation_scope_mismatch", "The root Flow invocation must use the authenticated exact execution scope.");
         if (expectedOwnerPrincipalId is not null && scope.PrincipalId != expectedOwnerPrincipalId.Value)
             throw new WorkValidationException("work_owner_mismatch", "Conversation work must retain the conversation owner.");
         await authorizer.AuthorizeAsync(scope, cancellationToken);
@@ -134,7 +171,7 @@ public sealed class RootFlowSubmissionService(
             : DeterministicWorkItemId(scope, command.Origin, command.IdempotencyKey));
         var runId = $"flowrun-root-{workItemId.Value:N}";
         var inputHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(command.Input.GetRawText()))).ToLowerInvariant();
-        var existing = await repository.GetAsync(command.WorkspaceId, scope.PrincipalId, workItemId, cancellationToken);
+        var existing = await repository.GetExactAsync(scope.ScopeRef, scope.PrincipalId, workItemId, cancellationToken);
         if (existing is not null)
         {
             ValidateExisting(existing.Value, command, runId, inputHash);
@@ -142,13 +179,25 @@ public sealed class RootFlowSubmissionService(
             return new(existing, recoveredRun, true);
         }
 
-        var resolved = await targets.ResolveAsync(scope, command.Target, command.Input, cancellationToken);
+        var resolved = await targets.ResolveAsync(scope, command.Target, command.Input, command.SecretInputs, cancellationToken);
         var correlation = string.IsNullOrWhiteSpace(command.CorrelationId)
             ? $"flow:{workItemId.Value:N}"
             : command.CorrelationId;
         var metadata = command.Metadata is null
             ? new Dictionary<string, string>(StringComparer.Ordinal)
             : new Dictionary<string, string>(command.Metadata, StringComparer.Ordinal);
+        metadata.Remove("flowInvocation.secretInputs"); // Request metadata never grants Secret resolution authority.
+        if (command.SecretInputs.Count > 0)
+            metadata["flowInvocation.secretInputs"] = JsonSerializer.Serialize(command.SecretInputs);
+        metadata.Remove(PersistToolArgumentsMetadata);
+        if (command.PersistToolArguments is { } retainArguments)
+            metadata[PersistToolArgumentsMetadata] = retainArguments.ToString();
+        metadata.Remove(PersistToolResponsesMetadata);
+        if (command.PersistToolResponses is { } retainResponses)
+            metadata[PersistToolResponsesMetadata] = retainResponses.ToString();
+        metadata.Remove(PersistModelPromptMetadata);
+        if (command.PersistModelPrompt)
+            metadata[PersistModelPromptMetadata] = bool.TrueString;
         metadata[RootRunIdMetadata] = runId;
         metadata[OriginMetadata] = command.Origin.ToString();
         metadata[TriggerMetadata] = command.Trigger.ToString();
@@ -172,7 +221,12 @@ public sealed class RootFlowSubmissionService(
                 : [new WorkInput(Structured: command.Input.Clone()), .. command.WorkInputs],
             Attachments: command.Attachments,
             Flow: resolved.Reference,
-            Id: workItemId);
+            Id: workItemId)
+        {
+            ExecutionScopeRef = scope.ScopeRef,
+            RootToolInvocationOwner = command.ToolInvocationOwner,
+            RootToolExecutionDeadline = command.ToolExecutionDeadline
+        };
 
         StoredWorkItem stored;
         try
@@ -181,7 +235,7 @@ public sealed class RootFlowSubmissionService(
         }
         catch (WorkItemConcurrencyException)
         {
-            var recovered = await repository.GetAsync(command.WorkspaceId, scope.PrincipalId, workItemId, cancellationToken);
+            var recovered = await repository.GetExactAsync(scope.ScopeRef, scope.PrincipalId, workItemId, cancellationToken);
             if (recovered is null) throw;
             stored = recovered;
             ValidateExisting(stored.Value, command, runId, inputHash);
@@ -190,6 +244,53 @@ public sealed class RootFlowSubmissionService(
         var rootRun = await EnsureRunAsync(stored.Value, command with { Target = resolved.Reference, CorrelationId = correlation }, scope, runId, command.Target.UseActiveVersion, cancellationToken);
         return new(stored, rootRun, false);
     }
+
+    public Task<RootFlowRunResult> EnsureQueuedRunAsync(WorkExecutionRequest request, string rootRunId, JsonElement input,
+        CancellationToken cancellationToken)
+    {
+        var scope = request.ExecutionScope
+            ?? throw new WorkValidationException("work_execution_scope_required", "Work execution requires a durable exact scope.");
+        var flow = request.Flow
+            ?? throw new WorkValidationException("flow_invocation_target_missing", "The WorkItem has no root Flow target.");
+        var origin = Enum.TryParse<FlowInvocationOrigin>(request.Metadata.GetValueOrDefault(OriginMetadata), out var parsedOrigin)
+            ? parsedOrigin
+            : FlowInvocationOrigin.Api;
+        var trigger = Enum.TryParse<FlowRunTrigger>(request.Metadata.GetValueOrDefault(TriggerMetadata), out var parsedTrigger)
+            ? parsedTrigger
+            : TriggerFor(origin);
+        return runs.EnsureAsync(new RootFlowRunRequest(
+            rootRunId,
+            flow,
+            trigger,
+            origin,
+            request.Metadata.GetValueOrDefault(CallerMetadata) ?? request.RequestedAgentId ?? "local-user",
+            request.Metadata.GetValueOrDefault(CausationMetadata),
+            request.Metadata.GetValueOrDefault(IdempotencyMetadata),
+            request.CorrelationId.Value,
+            input,
+            request.WorkItemId,
+            bool.TryParse(request.Metadata.GetValueOrDefault(ActiveReferenceMetadata), out var resolvedFromActiveReference)
+                && resolvedFromActiveReference,
+            request.Metadata.GetValueOrDefault("workplace.parentFlowRunId"),
+            request.Metadata.GetValueOrDefault("workplace.interactionId"),
+            request.Metadata.GetValueOrDefault("workplace.taskId") ?? request.WorkItemId.Value.ToString("D"),
+            request.Metadata.GetValueOrDefault("workplace.triggerMessageId"),
+            scope)
+        {
+            ToolInvocationOwner = request.RootToolInvocationOwner,
+            ToolExecutionDeadline = request.RootToolExecutionDeadline,
+            PersistToolArguments = ReadToolArgumentRetention(request.Metadata),
+            PersistToolResponses = ReadToolResponseRetention(request.Metadata),
+            PersistModelPrompt = ReadModelPromptRetention(request.Metadata)
+        }, cancellationToken);
+    }
+
+    private static FlowRunTrigger TriggerFor(FlowInvocationOrigin origin) => origin switch
+    {
+        FlowInvocationOrigin.Trigger => FlowRunTrigger.Schedule,
+        FlowInvocationOrigin.Api or FlowInvocationOrigin.Console or FlowInvocationOrigin.Mcp or FlowInvocationOrigin.Agent => FlowRunTrigger.Api,
+        _ => FlowRunTrigger.WorkItem
+    };
 
     private async Task<RootFlowRunResult> EnsureRunAsync(
         WorkItem item,
@@ -216,7 +317,15 @@ public sealed class RootFlowSubmissionService(
             command.InteractionId ?? item.Metadata.GetValueOrDefault("workplace.interactionId"),
             command.WorkTaskId ?? item.Metadata.GetValueOrDefault("workplace.taskId") ?? item.Id.Value.ToString("D"),
             command.TriggerMessageId ?? item.Metadata.GetValueOrDefault("workplace.triggerMessageId"),
-            scope), cancellationToken);
+            scope)
+        {
+            SecretInputs = command.SecretInputs,
+            ToolInvocationOwner = command.ToolInvocationOwner,
+            ToolExecutionDeadline = command.ToolExecutionDeadline,
+            PersistToolArguments = ReadToolArgumentRetention(item.Metadata),
+            PersistToolResponses = ReadToolResponseRetention(item.Metadata),
+            PersistModelPrompt = ReadModelPromptRetention(item.Metadata)
+        }, cancellationToken);
     }
 
     private static void ValidateExisting(WorkItem item, SubmitRootFlowCommand command, string runId, string inputHash)
@@ -234,6 +343,9 @@ public sealed class RootFlowSubmissionService(
             || !string.Equals(caller, command.CallerId, StringComparison.Ordinal)
             || !item.Metadata.TryGetValue(InputHashMetadata, out var storedInputHash)
             || !string.Equals(storedInputHash, inputHash, StringComparison.Ordinal)
+            || !Matches(item.Metadata, PersistToolArgumentsMetadata, command.PersistToolArguments?.ToString())
+            || !Matches(item.Metadata, PersistToolResponsesMetadata, command.PersistToolResponses?.ToString())
+            || ReadModelPromptRetention(item.Metadata) != command.PersistModelPrompt
             || !Matches(item.Metadata, CausationMetadata, command.CausationId)
             || !Matches(item.Metadata, IdempotencyMetadata, command.IdempotencyKey))
             throw new WorkValidationException("flow_invocation_idempotency_conflict", "The idempotency key is already bound to another root Flow invocation.");
@@ -247,7 +359,7 @@ public sealed class RootFlowSubmissionService(
 
     private static WorkItemId DeterministicWorkItemId(FlowRunScope scope, FlowInvocationOrigin origin, string key)
     {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{scope.TenantId:D}\n{scope.WorkspaceId.Value:D}\n{origin}\n{key.Trim()}"));
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{scope.ScopeRef.Value}\n{origin}\n{key.Trim()}"));
         return new WorkItemId(new Guid(bytes.AsSpan(0, 16)));
     }
 }

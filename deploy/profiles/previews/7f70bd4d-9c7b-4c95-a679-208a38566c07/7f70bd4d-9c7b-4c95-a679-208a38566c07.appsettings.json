@@ -1,0 +1,37 @@
+{
+  "AI": {
+    "Provider": "Deterministic"
+  },
+  "7f70bd4d-9c7b-4c95-a679-208a38566c07": {
+    "Bootstrap": {
+      "InitialBootstrapEnabled": true,
+      "ProfileReferences": [
+        {
+          "Path": "bootstrap/profiles/development",
+          "TargetLevel": "/instance"
+        },
+        {
+          "Path": "bootstrap/profiles/preview-postgresql-documents",
+          "TargetLevel": "/instance"
+        },
+        {
+          "Path": "deploy/profiles/previews/7f70bd4d-9c7b-4c95-a679-208a38566c07/bootstrap/openapi-nantes",
+          "TargetLevel": "/instance"
+        },
+        {
+          "Path": "bootstrap/profiles/nantes-alertes",
+          "TargetLevel": "/instance",
+          "Bindings": [
+            {
+              "Profile": "nantes-alertes",
+              "Name": "documents-database",
+              "Target": "preview-postgresql-documents",
+              "Namespace": "default",
+              "ScopeRef": "/instance"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

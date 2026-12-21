@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 
 namespace Agentstration.Flows;
 
@@ -8,10 +9,14 @@ public sealed record RuntimeExecutionBinding
 {
     public required string ParticipantId { get; init; }
     public required ResourceNamespace AgentNamespace { get; init; }
+    public ResourceScopeRef? AgentScopeRef { get; init; }
+    public Guid AgentUid { get; init; }
     public required string AgentResourceId { get; init; }
     public required long AgentGeneration { get; init; }
     public required string DeploymentId { get; init; }
     public required string RevisionId { get; init; }
+    public Guid RevisionUid { get; init; }
+    public string? DefinitionHash { get; init; }
     public required string RuntimeProfileName { get; init; }
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
     public required string ModelProfileName { get; init; }
@@ -29,7 +34,13 @@ public sealed record InputResponse(
 
 public sealed record InputRequest
 {
-    public required WorkspaceId WorkspaceId { get; init; }
+    public bool TransientPayloads { get; init; }
+    public string? TransientPayloadTicket { get; init; }
+    public required ResourceScopeRef ScopeRef { get; init; }
+    [JsonIgnore]
+    public WorkspaceId WorkspaceId => ScopeRef.Kind == ResourceScopeKind.Workspace
+        ? new WorkspaceId(ScopeRef.TargetId!.Value)
+        : default;
     public required string Id { get; init; }
     public required string RunId { get; init; }
     public string? Source { get; init; }
@@ -44,8 +55,21 @@ public sealed record InputRequest
     public InputResponse? Response { get; init; }
 }
 
-public sealed record FlowTargetReference(FlowTargetKind Kind, string Id, string? Version = null, ResourceNamespace? Namespace = null)
+public sealed record FlowTargetReference(
+    FlowTargetKind Kind,
+    string Id,
+    string? Version = null,
+    ResourceNamespace? Namespace = null,
+    ResourceScopeRef? ScopeRef = null,
+    Guid? ResourceUid = null,
+    Guid? RevisionUid = null,
+    string? DefinitionHash = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? InputSchema { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? OutputSchema { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataContractDefinition? OutputContract { get; init; }
     public ResourceAddress Resolve(ResourceNamespace ownerNamespace) =>
         ResourceAddress.Create(Namespace ?? ownerNamespace, Kind == FlowTargetKind.Agent ? "Agent" : "Flow", Id);
 }

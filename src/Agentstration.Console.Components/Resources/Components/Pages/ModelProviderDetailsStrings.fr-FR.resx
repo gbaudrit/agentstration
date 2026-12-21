@@ -7,6 +7,7 @@
   <data name="Description"><value>Liez une contribution d’extension AEP à une ressource gouvernée de fournisseur de modèles.</value></data>
   <data name="Tab.Overview"><value>Vue d’ensemble</value></data>
   <data name="Tab.Configuration"><value>Configuration</value></data>
+  <data name="Tab.Access"><value>Accès</value></data>
   <data name="ProviderSummary"><value>Synthèse du fournisseur de modèles</value></data>
   <data name="UsagesHelp"><value>Profils actuellement liés à ce fournisseur</value></data>
   <data name="Delete"><value>Supprimer</value></data>
@@ -72,7 +73,21 @@
   <data name="Status.Unavailable"><value>Indisponible</value></data>
   <data name="Status.Failed"><value>Échec</value></data>
   <data name="Status.Unknown"><value>Inconnu</value></data>
-<data name="ConfigurationValues"><value>Valeurs de configuration</value></data><data name="ValueBindings"><value>Liaisons de valeurs</value></data><data name="ValueBindingsHelp"><value>Liez chaque exigence AEP à une ressource de portée exacte. Les valeurs sont revérifiées par le serveur à l’enregistrement et à l’utilisation.</value></data><data name="Required"><value>Obligatoire</value></data><data name="Optional"><value>Facultatif</value></data><data name="Protection.Standard"><value>Standard</value></data><data name="Protection.Secured"><value>Sécurisée</value></data><data name="ExpectedType"><value>Type attendu</value></data><data name="ExpectedFormat"><value>Format</value></data><data name="ValueSource"><value>Source de valeur</value></data><data name="Source.Parameter"><value>Paramètre</value></data><data name="Source.Secret"><value>Secret</value></data><data name="ExactResource"><value>Ressource de portée exacte</value></data><data name="SelectValueSource"><value>Sélectionner une ressource</value></data><data name="CreateParameter"><value>Créer un paramètre</value></data><data name="CreateSecret"><value>Créer un secret</value></data><data name="UnavailableSelection"><value>Indisponible — {0}/{1}/{2}</value></data><data name="RequiredBindingMissing"><value>Cette valeur obligatoire doit être liée avant d’enregistrer le fournisseur.</value></data><data name="SecretValueHidden"><value>La valeur du secret reste en écriture seule et n’est jamais chargée dans la Console.</value></data>
+<data name="ConfigurationValues"><value>Valeurs de configuration</value></data><data name="ValueBindings"><value>Liaisons de valeurs</value></data><data name="ValueBindingsHelp"><value>Liez chaque exigence AEP à une valeur directe, un paramètre ou un secret. Les valeurs sont revérifiées par le serveur à l’enregistrement et à l’utilisation.</value></data>
   <data name="Input"><value>Entrées</value></data>
   <data name="Output"><value>Sorties</value></data>
+  <data name="Discovery.Requested" xml:space="preserve"><value>Découverte des modèles demandée</value></data>
+  <data name="Discovery.State.never" xml:space="preserve"><value>Les modèles n’ont pas encore été découverts</value></data>
+  <data name="Discovery.State.queued" xml:space="preserve"><value>La découverte des modèles est en attente</value></data>
+  <data name="Discovery.State.running" xml:space="preserve"><value>Découverte des modèles en arrière-plan</value></data>
+  <data name="Discovery.State.succeeded" xml:space="preserve"><value>Découverte des modèles terminée</value></data>
+  <data name="Discovery.State.failed" xml:space="preserve"><value>Échec de la découverte</value></data>
+  <data name="Discovery.Failure" xml:space="preserve"><value>Le fournisseur n’a pas pu être interrogé. Vous pouvez continuer à modifier sa configuration.</value></data>
+  <data name="Discovery.Timeout" xml:space="preserve"><value>Le fournisseur n’a pas répondu dans le délai prévu. Vous pouvez continuer à modifier sa configuration.</value></data>
+  <data name="Discovery.RetryAt" xml:space="preserve"><value>Prochaine tentative automatique : {0}.</value></data>
+  <data name="MetadataUnavailable" xml:space="preserve"><value>Les détails de l’extension sont temporairement indisponibles. Le fournisseur enregistré et son catalogue de modèles restent consultables.</value></data>
+  <data name="SpecificationOverrides" xml:space="preserve"><value>Surcharges des spécifications des modèles</value></data>
+  <data name="RefreshDraftConflict" xml:space="preserve"><value>Une version enregistrée plus récente est disponible. Abandonnez votre brouillon pour la charger.</value></data>
+  <data name="ObservationUnavailable" xml:space="preserve"><value>Le catalogue des modèles disponibles n’a pas pu être chargé. Actualisez pour réessayer.</value></data>
+  <data name="UsagesUnavailable" xml:space="preserve"><value>Les utilisations par les profils de modèle n’ont pas pu être vérifiées. Actualisez avant de supprimer ce fournisseur.</value></data>
 </root>

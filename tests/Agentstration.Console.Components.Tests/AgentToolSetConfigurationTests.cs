@@ -20,6 +20,8 @@ public sealed class AgentToolSetConfigurationTests
             .Add(component => component.Versions, [Version("documentation", "1.2.0")])
             .Add(component => component.SelectedChanged, value => selected = value));
 
+        Assert.AreEqual("documentation", rendered.Find("[role=heading][aria-level='3'] a").TextContent);
+
         await rendered.Find("input[type='checkbox']").ChangeAsync(true);
 
         Assert.HasCount(1, selected!);
@@ -80,7 +82,7 @@ public sealed class AgentToolSetConfigurationTests
 
     private static BunitContext CreateContext()
     {
-        var context = new BunitContext();
+        var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         return context;
     }
@@ -109,10 +111,14 @@ public sealed class AgentToolSetConfigurationTests
         Route = capability,
         ToolName = name,
         ToolNamespace = ResourceNamespace.Default,
+        ToolScopeRef = ResourceScopeRef.Instance,
         ToolUid = Guid.NewGuid(),
         ToolGeneration = 1,
         ProviderName = "documentation-provider",
         ProviderNamespace = ResourceNamespace.Default,
+        ProviderScopeRef = ResourceScopeRef.Instance,
+        ProviderUid = Guid.NewGuid(),
+        ProviderGeneration = 1,
         ExternalToolId = capability,
         InputSchema = JsonSerializer.SerializeToElement(new { type = "object" })
     };

@@ -13,16 +13,18 @@ public sealed partial class FlowRunService
     {
         const int pageSize = 200;
         var now = timeProvider.GetUtcNow();
-        for (var skip = 0; ; skip += pageSize)
+        FlowRunKey? after = null;
+        while (true)
         {
-            var keys = await repository.ListRecoverableRunsAsync(skip, pageSize, cancellationToken);
+            var keys = await repository.ListRecoverableRunsAsync(after, pageSize, cancellationToken);
             foreach (var key in keys)
             {
-                var run = await repository.GetRunAsync(key.WorkspaceId, key.RunId, cancellationToken)
+                var run = await repository.GetRunExactAsync(key.ScopeRef, key.RunId, cancellationToken)
                     ?? throw new FlowRunNotFoundException(key.RunId);
+                if (run.Value.AuthorityCoordinated) continue;
                 if (run.Value.Status == FlowRunStatus.WaitingForInput)
                 {
-                    var pending = await repository.ListInputRequestsAsync(key.WorkspaceId, key.RunId, InputRequestStatus.Pending, cancellationToken);
+                    var pending = await repository.ListInputRequestsExactAsync(key.ScopeRef, key.RunId, InputRequestStatus.Pending, cancellationToken);
                     var expired = pending.FirstOrDefault(value => value.Value.ExpiresAt <= now);
                     if (expired is not null)
                     {
@@ -32,7 +34,7 @@ public sealed partial class FlowRunService
                     if (inputRequestSink is not null)
                         foreach (var request in pending)
                             await inputRequestSink.PublishRequestedAsync(run.Value, request.Value, cancellationToken);
-                    if ((await repository.ListInputRequestsAsync(key.WorkspaceId, key.RunId, InputRequestStatus.Answered, cancellationToken)).Count > 0)
+                    if ((await repository.ListInputRequestsExactAsync(key.ScopeRef, key.RunId, InputRequestStatus.Answered, cancellationToken)).Count > 0)
                         await queue.EnqueueAsync(new(run.Value.Id, run.Value.Scope), cancellationToken);
                     continue;
                 }
@@ -42,7 +44,7 @@ public sealed partial class FlowRunService
                         step.Status == FlowStepRunStatus.Running && step.ChildFlowRunId is not null)?.ChildFlowRunId;
                     var child = childRunId is null
                         ? null
-                        : await repository.GetRunAsync(key.WorkspaceId, childRunId, cancellationToken);
+                        : await repository.GetRunExactAsync(key.ScopeRef, childRunId, cancellationToken);
                     if (child is null)
                     {
                         try
@@ -59,10 +61,14 @@ public sealed partial class FlowRunService
                     continue;
                 }
                 if (run.Value.Status == FlowRunStatus.Pending
-                    || run.Value.Status == FlowRunStatus.Running && run.Value.ExecutionLeaseExpiresAt <= now)
+                    || run.Value.Status == FlowRunStatus.Running
+                    && (run.Value.ToolExecutionDeadline is not null
+                        || run.Value.DefinitionSnapshot.Metadata.GetValueOrDefault(FlowMetadataKeys.DeferredTools) == "true"
+                        || run.Value.ExecutionLeaseExpiresAt <= now))
                     await queue.EnqueueAsync(new(run.Value.Id, run.Value.Scope), cancellationToken);
             }
             if (keys.Count < pageSize) break;
+            after = keys[^1];
         }
     }
 
@@ -93,8 +99,14 @@ public sealed partial class FlowRunService
         FlowRunScope scope,
         CancellationToken cancellationToken)
     {
-        var resolved = await ResolveVersionAsync(scope.WorkspaceId, flowId, version, cancellationToken);
-        ValidateInput(resolved.Graph?.InputSchema, input);
+        var resolved = await ResolveVersionAsync(scope.AccessScopeRef, flowId, version, null, cancellationToken);
+        if (resolved.Metadata.GetValueOrDefault(FlowMetadataKeys.AuthorityCoordinated) == "true")
+            throw new FlowValidationException("flow_authority_coordinator_required", "This Flow requires its owning operation to start it.");
+        var composed = flowDefinitions is null ? new CompiledFlowComposition(resolved, null)
+            : await new FlowCompositionService(flowDefinitions, contentOptions).ResolveAsync(resolved,
+                new Dictionary<string, IReadOnlyList<FlowCompositionCall>>(), scope.AccessScopeRef, cancellationToken);
+        resolved = composed.Definition;
+        ValidateInput(resolved.Graph?.ResolveInputSchema(), input);
         var now = timeProvider.GetUtcNow();
         var run = new FlowRun
         {
@@ -102,6 +114,7 @@ public sealed partial class FlowRunService
             Id = $"flowrun-{Guid.NewGuid():N}",
             FlowId = flowId,
             FlowVersion = resolved.Version,
+            Composition = composed.Receipt,
             DeploymentResourceId = string.IsNullOrWhiteSpace(deploymentResourceId) ? "local" : deploymentResourceId,
             Trigger = trigger,
             StartedBy = string.IsNullOrWhiteSpace(startedBy) ? "local-user" : startedBy,
@@ -115,25 +128,36 @@ public sealed partial class FlowRunService
             CreatedAt = now,
             DefinitionSnapshot = resolved,
             DefinitionHash = resolved.DefinitionHash,
+            DefinitionScopeRef = resolved.ScopeRef,
             DefinitionState = FlowDefinitionState.Published,
-            DefinitionSnapshotId = $"{flowId.Value}:{resolved.Version}:{resolved.DefinitionHash ?? "legacy"}",
+            DefinitionSnapshotId = DefinitionSnapshotIdentity(resolved),
             Steps = CreateSteps(resolved, input)
         };
         var stored = await repository.CreateRunAsync(run, cancellationToken);
         RunsCreated.Add(1, new KeyValuePair<string, object?>("flow.definition.state", run.DefinitionState.ToString()));
-        await EmitAsync(run.WorkspaceId, run.Id, FlowRunEventType.FlowRunCreated, null, JsonSerializer.SerializeToElement(new { run.Status, run.DefinitionState }), cancellationToken);
+        await EmitAsync(run.Scope.ScopeRef, run.Id, FlowRunEventType.FlowRunCreated, null, JsonSerializer.SerializeToElement(new { run.Status, run.DefinitionState }), cancellationToken);
         await queue.EnqueueAsync(new(run.Id, run.Scope), cancellationToken);
         return stored;
     }
 
-    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken)
+    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null, bool? persistToolArguments = null, bool persistModelPrompt = false)
     {
-        if (draft.WorkspaceId != scope.WorkspaceId)
-            throw new FlowValidationException("flow_run_scope_mismatch", "The Flow Draft and execution scope must belong to the same Workspace.");
-        ValidateInput(draft.Definition.InputSchema, input);
+        var draftScopeRef = draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
+        if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
+            throw new FlowValidationException("flow_run_scope_mismatch", "The Flow Draft and execution scope must belong to the same context.");
         var validationVersion = $"0.0.0-draft.{draft.Revision}";
-        var snapshot = new FlowVersion(draft.WorkspaceId, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToRoutingDefinition(draft.Definition), draft.Tags,
+        var snapshot = new FlowVersion(draftScopeRef, draft.FlowId, validationVersion, draft.Description, FlowDraftSnapshotAdapter.ToPublishedDefinition(draft.Definition), draft.Tags,
             timeProvider.GetUtcNow(), draft.Definition, draft.DefinitionHash);
+        FlowCompositionReceipt? composition = null;
+        if (flowDefinitions is not null)
+        {
+            snapshot = await flowDefinitions.PrepareDraftExecutionAsync(snapshot, cancellationToken);
+            var compiled = await new FlowCompositionService(flowDefinitions, contentOptions).ResolveAsync(snapshot,
+                new Dictionary<string, IReadOnlyList<FlowCompositionCall>>(), scope.AccessScopeRef, cancellationToken);
+            snapshot = compiled.Definition;
+            composition = compiled.Receipt;
+        }
+        ValidateInput(snapshot.Graph?.ResolveInputSchema(), input);
         var now = timeProvider.GetUtcNow();
         var run = new FlowRun
         {
@@ -143,7 +167,12 @@ public sealed partial class FlowRunService
             FlowVersion = validationVersion,
             DefinitionState = FlowDefinitionState.Draft,
             DraftRevision = draft.Revision,
-            DefinitionHash = draft.DefinitionHash,
+            DefinitionHash = snapshot.DefinitionHash,
+            Composition = composition,
+            PersistToolArguments = persistToolArguments,
+            PersistToolResponses = persistToolResponses,
+            PersistModelPrompt = persistModelPrompt,
+            DefinitionScopeRef = snapshot.ScopeRef,
             DefinitionSnapshotId = $"snapshot-{Guid.NewGuid():N}",
             DeploymentResourceId = "designer",
             Trigger = trigger,
@@ -157,7 +186,7 @@ public sealed partial class FlowRunService
         };
         var stored = await repository.CreateRunAsync(run, cancellationToken);
         RunsCreated.Add(1, new KeyValuePair<string, object?>("flow.definition.state", run.DefinitionState.ToString()));
-        await EmitAsync(run.WorkspaceId, run.Id, FlowRunEventType.FlowRunCreated, null, JsonSerializer.SerializeToElement(new { run.Status, run.DefinitionState, run.DraftRevision }), cancellationToken);
+        await EmitAsync(run.Scope.ScopeRef, run.Id, FlowRunEventType.FlowRunCreated, null, JsonSerializer.SerializeToElement(new { run.Status, run.DefinitionState, run.DraftRevision }), cancellationToken);
         await queue.EnqueueAsync(new(run.Id, run.Scope), cancellationToken);
         return stored;
     }
@@ -198,10 +227,10 @@ public sealed partial class FlowRunService
         CancellationToken cancellationToken)
     {
         var runId = run.Value.Id;
-        var workspaceId = run.Value.WorkspaceId;
+        var executionScopeRef = run.Value.Scope.ScopeRef;
         if (run.Value.Status != FlowRunStatus.WaitingForInput)
             throw new FlowValidationException("input_request_run_not_waiting", "The Flow Run is not waiting for external input.");
-        var stored = await repository.GetInputRequestAsync(workspaceId, runId, requestId, cancellationToken)
+        var stored = await repository.GetInputRequestExactAsync(executionScopeRef, runId, requestId, cancellationToken)
             ?? throw new FlowValidationException("input_request_not_found", $"Input Request '{requestId}' was not found.");
         if (stored.Value.Status != InputRequestStatus.Pending)
             throw new InputRequestAlreadyResolvedException(requestId);
@@ -225,7 +254,7 @@ public sealed partial class FlowRunService
         {
             throw new InputRequestAlreadyResolvedException(requestId);
         }
-        await EmitAsync(workspaceId, runId, FlowRunEventType.InputReceived, stored.Value.Source,
+        await EmitAsync(executionScopeRef, runId, FlowRunEventType.InputReceived, stored.Value.Source,
             JsonSerializer.SerializeToElement(new { requestId, principalId = answered.Value.Response!.PrincipalId }), cancellationToken);
         await queue.EnqueueAsync(new(runId, run.Value.Scope), cancellationToken);
         return answered;
@@ -235,18 +264,20 @@ public sealed partial class FlowRunService
     {
         var now = timeProvider.GetUtcNow();
         const int pageSize = 200;
-        for (var skip = 0; ; skip += pageSize)
+        FlowRunKey? after = null;
+        while (true)
         {
-            var keys = await repository.ListRecoverableRunsAsync(skip, pageSize, cancellationToken);
+            var keys = await repository.ListRecoverableRunsAsync(after, pageSize, cancellationToken);
             foreach (var key in keys)
             {
-                var run = await repository.GetRunAsync(key.WorkspaceId, key.RunId, cancellationToken);
+                var run = await repository.GetRunExactAsync(key.ScopeRef, key.RunId, cancellationToken);
                 if (run?.Value.Status != FlowRunStatus.WaitingForInput) continue;
-                var pending = await repository.ListInputRequestsAsync(key.WorkspaceId, key.RunId, InputRequestStatus.Pending, cancellationToken);
+                var pending = await repository.ListInputRequestsExactAsync(key.ScopeRef, key.RunId, InputRequestStatus.Pending, cancellationToken);
                 var expired = pending.FirstOrDefault(value => value.Value.ExpiresAt <= now);
                 if (expired is not null) await ExpireInputAsync(run, expired, now, cancellationToken);
             }
             if (keys.Count < pageSize) break;
+            after = keys[^1];
         }
     }
 
@@ -262,6 +293,8 @@ public sealed partial class FlowRunService
     {
         var stored = await RequiredAsync(runId, scope, cancellationToken);
         if (stored.Value.Status.IsTerminal()) return stored;
+        if (stored.Value.AuthorityCoordinated)
+            throw new FlowValidationException("flow_authority_coordinator_required", "This Flow is controlled by its owning operation.");
         await queue.RequestCancellationAsync(new(stored.Value.Id, stored.Value.Scope), cancellationToken);
         cancellations.Cancel(new FlowRunKey(stored.Value.WorkspaceId, stored.Value.Id));
         foreach (var descendant in (await ListActiveDescendantsAsync(stored.Value, cancellationToken))
@@ -273,7 +306,7 @@ public sealed partial class FlowRunService
     private async Task<StoredFlowRun> CancelSingleAsync(StoredFlowRun stored, CancellationToken cancellationToken)
     {
         if (stored.Value.Status.IsTerminal()) return stored;
-        cancellations.Cancel(new FlowRunKey(stored.Value.WorkspaceId, stored.Value.Id));
+        cancellations.Cancel(new FlowRunKey(stored.Value.Scope.ScopeRef, stored.Value.Id));
         var now = timeProvider.GetUtcNow();
         var steps = stored.Value.Steps.Select(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Running
             ? step with { Status = FlowStepRunStatus.Cancelled, CompletedAt = now }
@@ -290,30 +323,42 @@ public sealed partial class FlowRunService
         value = value with { TokenUsage = await tokenUsageConsolidator.FinalizeAsync(value, cancellationToken) };
         var cancelled = await repository.UpdateRunAsync(value, stored.ETag, cancellationToken);
         await TryCleanupStepArtifactsAsync(cancelled.Value, cancellationToken);
-        foreach (var input in await repository.ListInputRequestsAsync(stored.Value.WorkspaceId, stored.Value.Id, InputRequestStatus.Pending, cancellationToken))
+        foreach (var input in await repository.ListInputRequestsExactAsync(stored.Value.Scope.ScopeRef, stored.Value.Id, InputRequestStatus.Pending, cancellationToken))
             await repository.UpdateInputRequestAsync(input.Value with { Status = InputRequestStatus.Cancelled }, input.ETag, cancellationToken);
-        await EmitAsync(stored.Value.WorkspaceId, stored.Value.Id, FlowRunEventType.FlowRunCancelled, null, null, cancellationToken);
+        await EmitAsync(stored.Value.Scope.ScopeRef, stored.Value.Id, FlowRunEventType.FlowRunCancelled, null, null, cancellationToken);
         return cancelled;
     }
 
-    private async Task<FlowVersion> ResolveVersionAsync(WorkspaceId workspaceId, FlowId flowId, string? version, CancellationToken cancellationToken)
+    private async Task<FlowVersion> ResolveVersionAsync(
+        ResourceScopeRef executionScopeRef,
+        FlowId flowId,
+        string? version,
+        ResourceScopeRef? definitionScopeRef,
+        CancellationToken cancellationToken)
     {
+        if (flowDefinitions is not null)
+            return await flowDefinitions.ResolveAsync(
+                executionScopeRef,
+                new FlowReference(flowId, version, string.IsNullOrWhiteSpace(version), flowId.Namespace, definitionScopeRef),
+                flowId.Namespace,
+                cancellationToken);
+        var exactScopeRef = definitionScopeRef ?? executionScopeRef;
         if (!string.IsNullOrWhiteSpace(version))
-            return (await repository.GetVersionAsync(workspaceId, flowId, version, cancellationToken))?.Value
+            return (await repository.GetVersionExactAsync(exactScopeRef, flowId, version, cancellationToken))?.Value
                 ?? throw new FlowValidationException("flow_version_not_found", $"Published Flow version '{version}' was not found.");
-        var definition = await repository.GetAsync(workspaceId, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
+        var definition = await repository.GetExactAsync(exactScopeRef, flowId, cancellationToken) ?? throw new FlowNotFoundException(flowId);
         if (definition.Value.ActiveVersion is null)
             throw new FlowValidationException("flow_active_version_required", "A Flow Run requires a published active version.");
-        return (await repository.GetVersionAsync(workspaceId, flowId, definition.Value.ActiveVersion, cancellationToken))?.Value
+        return (await repository.GetVersionExactAsync(exactScopeRef, flowId, definition.Value.ActiveVersion, cancellationToken))?.Value
             ?? throw new FlowValidationException("flow_version_not_found", $"Published Flow version '{definition.Value.ActiveVersion}' was not found.");
     }
 
     private async Task ExpireInputAsync(StoredFlowRun run, StoredInputRequest input, DateTimeOffset now, CancellationToken token)
     {
         await repository.UpdateInputRequestAsync(input.Value with { Status = InputRequestStatus.Expired }, input.ETag, token);
-        await EmitAsync(run.Value.WorkspaceId, run.Value.Id, FlowRunEventType.InputExpired, input.Value.Source,
+        await EmitAsync(run.Value.Scope.ScopeRef, run.Value.Id, FlowRunEventType.InputExpired, input.Value.Source,
             JsonSerializer.SerializeToElement(new { input.Value.Id, input.Value.ExpiresAt }), token);
-        await FailAsync(run.Value.WorkspaceId, run.Value.Id, FlowRunStatus.TimedOut, "input_request_timed_out", "The Flow Run timed out while waiting for external input.", token);
+        await FailAsync(run.Value.Scope.ScopeRef, run.Value.Id, FlowRunStatus.TimedOut, "input_request_timed_out", "The Flow Run timed out while waiting for external input.", token);
     }
 }
 

@@ -1,3 +1,5 @@
+import { formAdoptionCoverage, type FormAdoptionCoverage } from './form-adoption-coverage.js';
+
 export type ProductHost = 'console' | 'workplace';
 export type SurfaceCoverageState = 'covered' | 'partial' | 'planned';
 
@@ -12,6 +14,10 @@ export interface ApplicationSurface {
   specification: string;
   coverage: SurfaceCoverageState;
   trackingIssue?: number;
+  /** Independent field-contract evidence; does not upgrade business journey coverage. */
+  formContract?: FormAdoptionCoverage;
+  /** Additional maintained assertions on this route; never another route declaration. */
+  relatedSpecifications?: readonly string[];
 }
 
 const consolePages = 'src/Agentstration.Console.Components/Components/Pages';
@@ -118,7 +124,61 @@ function coveredModelAdministration(id: string, source: string, routes: readonly
   };
 }
 
-export const applicationSurfaces: readonly ApplicationSurface[] = [
+function coveredOperationalTriggers(
+  id: string,
+  source: string,
+  routes: readonly string[],
+  fixtureKeys: readonly string[] = [],
+): ApplicationSurface {
+  return {
+    id, host: 'console', source, routes, fixtureKeys,
+    pageObject: 'src/pages/operational-triggers.page.ts',
+    journey: 'exercise-operational-triggers',
+    specification: 'tests/operational-triggers.spec.ts', coverage: 'covered',
+  };
+}
+
+function lifecycleSurface(id: string, component: string, routes: readonly string[], issueNumber: number, fixtureKeys: readonly string[] = []): ApplicationSurface {
+  return {
+    id, host: 'console', source: `${consolePages}/${component}.razor`, routes, fixtureKeys,
+    pageObject: 'src/pages/source-lifecycle.page.ts', specification: 'tests/source-lifecycle.spec.ts',
+    journey: issueNumber === 731 ? 'administer-data-sources' : 'project-knowledge-sources',
+    coverage: 'covered',
+  };
+}
+
+const baseApplicationSurfaces: readonly ApplicationSurface[] = [
+  {
+    id: 'console-conversations', host: 'console', source: `${consolePages}/ConsoleConversations.razor`,
+    routes: ['/conversations'], fixtureKeys: [], pageObject: 'src/pages/console-entry-interaction.page.ts',
+    specification: 'tests/console-entry-interaction.spec.ts', coverage: 'covered',
+  },
+  {
+    id: 'console-entry-interaction', host: 'console', source: `${consolePages}/ConsoleEntryInteraction.razor`,
+    routes: ['/entry-interactions/{WorkspaceId:guid}/{EntryNamespace}/{EntryName}'], fixtureKeys: ['workspaceId', 'entryNamespace', 'entryName'],
+    pageObject: 'src/pages/console-entry-interaction.page.ts', specification: 'tests/console-entry-interaction.spec.ts', coverage: 'covered',
+  },
+  coveredModelAdministration('model-details', `${consolePages}/ModelDetails.razor`, ['/models/{Name}'], ['name']),
+  {
+    id: 'parameter-editor', host: 'console', source: `${consolePages}/ParameterEditor.razor`,
+    routes: ['/parameters/new', '/parameters/{Name}'], fixtureKeys: ['name'],
+    pageObject: 'src/pages/shared-forms.page.ts', specification: 'tests/shared-forms.spec.ts', coverage: 'partial', trackingIssue: 1128,
+  },
+  {
+    id: 'parameters', host: 'console', source: `${consolePages}/Parameters.razor`, routes: ['/parameters'], fixtureKeys: [],
+    pageObject: 'src/pages/resource-administration.page.ts', specification: 'tests/resource-administration.spec.ts', coverage: 'partial', trackingIssue: 1121,
+  },
+  {
+    id: 'tool-category-editor', host: 'console', source: `${consolePages}/ToolCategoryEditor.razor`,
+    routes: ['/tools/categories/new', '/tools/categories/{Name}'], fixtureKeys: ['name'],
+    pageObject: 'src/pages/shared-forms.page.ts', specification: 'tests/shared-forms.spec.ts', coverage: 'partial', trackingIssue: 1128,
+  },
+  {
+    id: 'tool-categories', host: 'console', source: `${consolePages}/ToolCategories.razor`, routes: ['/tools/categories'], fixtureKeys: [],
+    pageObject: 'src/pages/resource-administration.page.ts', specification: 'tests/resource-administration.spec.ts', coverage: 'partial', trackingIssue: 1121,
+  },
+  coveredDistribution('resource-plans', `${consolePages}/ResourcePlans.razor`, ['/resource-plans']),
+  coveredDistribution('resource-plan-details', `${consolePages}/ResourcePlanDetails.razor`, ['/resource-plans/{Id:guid}'], ['id']),
   {
     id: 'console-home', host: 'console', source: `${consolePages}/Home.razor`, routes: ['/'], fixtureKeys: [],
     pageObject: 'src/pages/product.pages.ts', journey: 'authenticate-console',
@@ -131,8 +191,8 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
   },
   {
     id: 'organization-workspaces', host: 'console', source: `${consolePages}/OrganizationWorkspaces.razor`,
-    routes: ['/settings/organization/workspaces'], fixtureKeys: [], pageObject: 'src/pages/organization-workspaces.page.ts',
-    journey: 'create-workspace', specification: 'tests/create-workspace.spec.ts', coverage: 'covered',
+    routes: ['/settings/organization/workspaces', '/settings/organization/structure'], fixtureKeys: [], pageObject: 'src/pages/organization-workspaces.page.ts',
+    journey: 'exercise-organization-structure', specification: 'tests/organization-structure.spec.ts', coverage: 'covered',
   },
   {
     id: 'agent-editor', host: 'console', source: `${consolePages}/AgentEditor.razor`,
@@ -164,7 +224,11 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
   coveredConsoleAdministration('logout', `${razorPages}/Logout.cshtml`, ['/logout']),
 
   partialResourceAdministration('agents', `${consolePages}/Agents.razor`, ['/agents'], 412),
-  coveredFlow('agent-runner', `${consolePages}/AgentRunner.razor`, ['/agents/{Name}/run', '/runs/{RunId}'], ['name', 'runId'], 'inspect-flow-observability'),
+  {
+    id: 'agent-runner', host: 'console', source: `${consolePages}/AgentRunner.razor`, routes: ['/agents/{Name}/run', '/runs/{RunId}'], fixtureKeys: ['name', 'runId'],
+    pageObject: 'src/pages/execution-scopes.page.ts', journey: 'exercise-execution-scopes',
+    specification: 'tests/execution-scopes.spec.ts', relatedSpecifications: ['tests/flow-observability.spec.ts'], coverage: 'covered',
+  },
   coveredFlow('agent-runs', `${consolePages}/AgentRuns.razor`, ['/agent-runs'], [], 'inspect-flow-observability'),
   {
     id: 'namespaced-agent-details', host: 'console', source: `${consolePages}/NamespacedAgentDetails.razor`,
@@ -173,7 +237,7 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
     specification: 'tests/bootstrap-provenance.spec.ts', coverage: 'covered',
   },
   {
-    id: 'agent-instances', host: 'console', source: `${consolePages}/Deployments.razor`, routes: ['/agent-instances'], fixtureKeys: [],
+    id: 'agent-instances', host: 'console', source: `${consolePages}/Deployments.razor`, routes: ['/agent-instances', '/deployments'], fixtureKeys: [],
     pageObject: 'src/pages/agent-instance-observability.page.ts', journey: 'inspect-agent-instance-observability',
     specification: 'tests/agent-instance-observability.spec.ts', coverage: 'covered',
   },
@@ -192,7 +256,11 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
     specification: 'tests/flow-connection-contracts.spec.ts', coverage: 'covered',
   },
   coveredFlow('flow-runs', `${consolePages}/FlowRuns.razor`, ['/flow-runs'], [], 'inspect-flow-observability'),
-  coveredFlow('flow-run-details', `${consolePages}/FlowRunDetails.razor`, ['/flow-runs/{RunId}'], ['runId'], 'inspect-flow-observability'),
+  {
+    id: 'flow-run-details', host: 'console', source: `${consolePages}/FlowRunDetails.razor`, routes: ['/flow-runs/{RunId}'], fixtureKeys: ['runId'],
+    pageObject: 'src/pages/execution-scopes.page.ts', journey: 'exercise-execution-scopes',
+    specification: 'tests/execution-scopes.spec.ts', relatedSpecifications: ['tests/flow-observability.spec.ts'], coverage: 'covered',
+  },
   coveredFlow('run-events', `${consolePages}/RunEvents.razor`, ['/run-events'], [], 'inspect-flow-observability'),
   coveredFlow('tasks', `${consolePages}/Tasks.razor`, ['/tasks', '/work'], [], 'inspect-flow-observability'),
   coveredFlow('task-details', `${consolePages}/TaskDetails.razor`, ['/tasks/{TaskId:guid}'], ['taskId'], 'inspect-flow-observability'),
@@ -221,9 +289,48 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
   partialResourceAdministration('secret-editor', `${consolePages}/SecretEditor.razor`, ['/secrets/new', '/secrets/{Name}'], 417, ['name']),
   partialResourceAdministration('vaults', `${consolePages}/Vaults.razor`, ['/vaults'], 418),
   partialResourceAdministration('vault-editor', `${consolePages}/VaultEditor.razor`, ['/vaults/new', '/vaults/{Name}'], 419, ['name']),
+  // Existing administration routes retain their owning feature as the coverage-gap tracker.
+  {
+    id: 'storages', host: 'console', source: `${consolePages}/Storages.razor`, routes: ['/storages'], fixtureKeys: [],
+    pageObject: 'src/pages/connected-storage-collection.page.ts', specification: 'tests/connected-storage-collection.spec.ts',
+    coverage: 'partial', trackingIssue: 1122,
+  },
+  partialResourceAdministration('storage-details', `${consolePages}/StorageDetails.razor`, ['/storages/{Name}'], 1033, ['name']),
+  {
+    id: 'storage-editor', host: 'console', source: `${consolePages}/StorageEditor.razor`, routes: ['/storages/new', '/storages/{Name}/edit'], fixtureKeys: ['name'],
+    pageObject: 'src/pages/connected-storage-collection.page.ts', specification: 'tests/connected-storage-collection.spec.ts',
+    coverage: 'partial', trackingIssue: 1122,
+  },
+  {
+    id: 'storage-types', host: 'console', source: `${consolePages}/StorageTypes.razor`, routes: ['/storage-types'], fixtureKeys: [],
+    pageObject: 'src/pages/connected-storage-collection.page.ts', specification: 'tests/connected-storage-collection.spec.ts',
+    coverage: 'partial', trackingIssue: 1122,
+  },
+  planned('storage-type-details', `${consolePages}/StorageTypeDetails.razor`, ['/storage-types/{Name}'], 1065, ['name']),
+  planned('storage-type-editor', `${consolePages}/StorageTypeEditor.razor`, ['/storage-types/new', '/storage-types/{Name}/edit', '/storage-types/{Name}/versions/new'], 1065, ['name']),
+  {
+    id: 'connected-services', host: 'console', source: `${consolePages}/ConnectedServices.razor`, routes: ['/connected-services'], fixtureKeys: [],
+    pageObject: 'src/pages/connected-storage-collection.page.ts', specification: 'tests/connected-storage-collection.spec.ts',
+    coverage: 'partial', trackingIssue: 1122,
+  },
+  planned('connected-service-operation-details', `${consolePages}/ConnectedServiceOperationDetails.razor`, ['/connected-service-operations/{Name}'], 1258, ['name']),
+  partialResourceAdministration('connected-service-details', `${consolePages}/ConnectedServiceDetails.razor`, ['/connected-services/{Name}'], 1048, ['name']),
+  {
+    id: 'connected-service-editor', host: 'console', source: `${consolePages}/ConnectedServiceEditor.razor`, routes: ['/connected-services/new', '/connected-services/{Name}/edit'], fixtureKeys: ['name'],
+    pageObject: 'src/pages/connected-storage-collection.page.ts', specification: 'tests/connected-storage-collection.spec.ts',
+    coverage: 'partial', trackingIssue: 1122,
+  },
   partialResourceAdministration('tools', `${consolePages}/Tools.razor`, ['/tools'], 420),
-  planned('tool-sets', `${consolePages}/ToolSets.razor`, ['/tools/sets'], 640),
-  planned('tool-set-details', `${consolePages}/ToolSetDetails.razor`, ['/tools/sets/{Name}'], 640, ['name']),
+  {
+    id: 'tool-sets', host: 'console', source: `${consolePages}/ToolSets.razor`, routes: ['/tools/sets'], fixtureKeys: [],
+    pageObject: 'src/pages/governed-knowledge.page.ts', journey: 'administer-governed-toolsets',
+    specification: 'tests/governed-knowledge.spec.ts', coverage: 'covered',
+  },
+  {
+    id: 'tool-set-details', host: 'console', source: `${consolePages}/ToolSetDetails.razor`, routes: ['/tools/sets/{Name}'], fixtureKeys: ['name'],
+    pageObject: 'src/pages/governed-knowledge.page.ts', journey: 'administer-governed-toolsets',
+    specification: 'tests/governed-knowledge.spec.ts', coverage: 'covered',
+  },
   {
     id: 'tool-details', host: 'console', source: `${consolePages}/ToolDetails.razor`, routes: ['/tools/{Name}'], fixtureKeys: ['name'],
     pageObject: 'src/pages/tool-execution.page.ts', journey: 'exercise-tool-execution',
@@ -232,26 +339,48 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
   partialResourceAdministration('tool-providers', `${consolePages}/ToolProviders.razor`, ['/tools/providers'], 422),
   partialResourceAdministration('tool-provider-editor', `${consolePages}/ToolProviderEditor.razor`, ['/tools/providers/new', '/tools/providers/{Name}'], 423, ['name']),
   partialResourceAdministration('tool-definitions', `${consolePages}/ToolDefinitions.razor`, ['/tools/definitions'], 424),
+  planned('tool-definition-editor', `${consolePages}/ToolDefinitionEditor.razor`, ['/tools/definitions/{Name}'], 1122, ['name']),
   {
-    id: 'tool-definition-editor', host: 'console', source: `${consolePages}/ToolDefinitionEditor.razor`,
-    routes: ['/tools/definitions/new', '/tools/definitions/{Name}'], fixtureKeys: ['name'],
+    id: 'new-tool-definition', host: 'console', source: `${consolePages}/NewToolDefinition.razor`,
+    routes: ['/tools/definitions/new'], fixtureKeys: [],
     pageObject: 'src/pages/schema-contracts.page.ts', journey: 'exercise-schema-contract-bindings',
-    specification: 'tests/schema-contract-bindings.spec.ts', coverage: 'covered',
+    specification: 'tests/schema-contract-bindings.spec.ts', coverage: 'partial', trackingIssue: 1122,
+    relatedSpecifications: ['tests/shared-forms.spec.ts'],
   },
+  planned('transformation-functions', `${consolePages}/TransformationFunctions.razor`, ['/transformation-functions', '/function-kinds'], 1122),
+  planned('function-kind-details', `${consolePages}/FunctionKindDetails.razor`, ['/function-kinds/{Name}'], 1258, ['name']),
+  planned('transformation-function-editor', `${consolePages}/TransformationFunctionEditor.razor`, ['/transformation-functions/{Name}'], 1122, ['name']),
   planned('tool-governance-audit', `${consolePages}/ToolGovernanceAudit.razor`, ['/tool-governance/{Owner}/{RunId}'], 426, ['owner', 'runId']),
-  partialResourceAdministration('triggers', `${consolePages}/Triggers.razor`, ['/triggers'], 427),
-  planned('trigger-details', `${consolePages}/TriggerDetails.razor`, ['/triggers/{Name}'], 428, ['name']),
-  partialResourceAdministration('trigger-editor', `${consolePages}/TriggerEditor.razor`, ['/triggers/new', '/triggers/{Name}/edit'], 429, ['name']),
+  coveredOperationalTriggers('triggers', `${consolePages}/Triggers.razor`, ['/triggers']),
+  coveredOperationalTriggers('trigger-details', `${consolePages}/TriggerDetails.razor`, ['/triggers/{Name}', '/triggers/{Name}/edit'], ['name']),
+  coveredOperationalTriggers('trigger-editor', `${consolePages}/TriggerEditor.razor`, ['/triggers/new'], []),
 
   coveredDistribution('extensions', `${consolePages}/Extensions.razor`, ['/extensions']),
-  coveredDistribution('extension-details', `${consolePages}/ExtensionDetails.razor`, ['/extensions/{RegistrationName}', '/extensions/enrollment/{EnrollmentInstanceId:guid}'], ['registrationName', 'enrollmentInstanceId']),
+  {
+    id: 'extension-details', host: 'console', source: `${consolePages}/ExtensionDetails.razor`,
+    routes: ['/extensions/{RegistrationName}', '/extensions/enrollment/{EnrollmentInstanceId:guid}'],
+    fixtureKeys: ['registrationName', 'enrollmentInstanceId'],
+    pageObject: 'src/pages/governed-extension-inventory.page.ts', journey: 'inspect-governed-extension-inventory',
+    specification: 'tests/governed-extension-inventory.spec.ts', coverage: 'covered',
+  },
   coveredDistribution('source-providers', `${consolePages}/SourceProviders.razor`, ['/sourceproviders']),
   coveredDistribution('source-provider-details', `${consolePages}/SourceProviderDetails.razor`, ['/sourceproviders/new', '/sourceproviders/{Name}'], ['name']),
   coveredDistribution('source-registries', `${consolePages}/SourceRegistries.razor`, ['/settings/source-registries', '/settings/source-registries/new', '/settings/source-registries/{Name}'], ['name']),
   coveredDistribution('source-registry-discovery', `${consolePages}/SourceRegistryDiscovery.razor`, ['/settings/source-registries/discovery']),
-  coveredDistribution('sources', `${consolePages}/Sources.razor`, ['/settings/sources', '/settings/sources/{Publisher}/{Name}'], ['publisher', 'name'], 'import-source'),
-  planned('knowledge-sources', `${consolePages}/KnowledgeSources.razor`, ['/knowledge-sources'], 640),
-  planned('knowledge-source-details', `${consolePages}/KnowledgeSourceDetails.razor`, ['/knowledge-sources/{Name}'], 640, ['name']),
+  coveredDistribution('sources', `${consolePages}/Sources.razor`, ['/settings/sources'], [], 'import-source'),
+  planned('source-details', `${consolePages}/SourceDetails.razor`, ['/settings/sources/{Publisher}/{Name}'], 1258, ['publisher', 'name']),
+  lifecycleSurface('knowledge-sources', 'KnowledgeSources', ['/knowledge-sources'], 732),
+  lifecycleSurface('knowledge-source-details', 'KnowledgeSourceDetails', ['/knowledge-sources/{Name}'], 732, ['name']),
+  lifecycleSurface('knowledge-source-editor', 'KnowledgeSourceEditor', ['/knowledge-sources/new', '/knowledge-sources/{Name}/edit'], 732, ['name']),
+  lifecycleSurface('data-source-profiles', 'DataSourceProfiles', ['/data-source-profiles'], 731),
+  lifecycleSurface('data-source-profile-editor', 'DataSourceProfileEditor', ['/data-source-profiles/new', '/data-source-profiles/{Name}'], 731, ['name']),
+  lifecycleSurface('data-sources', 'DataSources', ['/data-sources'], 731),
+  lifecycleSurface('data-source-editor', 'DataSourceEditor', ['/data-sources/new', '/data-sources/{Name}'], 731, ['name']),
+  planned('data-source-query-details', `${consolePages}/DataSourceQueryDetails.razor`, ['/data-source-queries/new', '/data-source-queries/{Name}'], 1180, ['name']),
+  planned('data-spaces', `${consolePages}/DataSpaces.razor`, ['/data-spaces'], 1457),
+  planned('data-space-details', `${consolePages}/DataSpaceDetails.razor`, ['/data-spaces/new', '/data-spaces/{Name}'], 1457, ['name']),
+  planned('data-materializations', `${consolePages}/DataMaterializations.razor`, ['/data-materializations'], 1471),
+  planned('data-materialization-details', `${consolePages}/DataMaterializationDetails.razor`, ['/data-materializations/new', '/data-materializations/{Name}'], 1471, ['name']),
   {
     id: 'artifacts', host: 'console', source: `${consolePages}/Artifacts.razor`, routes: ['/artifacts'], fixtureKeys: [],
     pageObject: 'src/pages/artifact-administration.page.ts', journey: 'inspect-artifact-content',
@@ -268,10 +397,18 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
     journey: 'inspect-artifact-content', specification: 'tests/artifact-content.spec.ts', coverage: 'covered',
   },
   coveredDistribution('bootstrap-profiles', `${consolePages}/BootstrapProfiles.razor`, ['/settings/bootstrap']),
+  planned('applied-bootstrap-profiles', `${consolePages}/AppliedBootstrapProfiles.razor`, ['/settings/bootstrap/applied', '/settings/bootstrap/applied/{ProfileId}'], 1277, ['profileId']),
+  planned('bootstrap-startup-progress', `${consolePages}/BootstrapStartupProgress.razor`, ['/startup/progress'], 1251),
   coveredDistribution('packs', `${consolePages}/Packs.razor`, ['/packs']),
+  planned('installed-pack-details', `${consolePages}/InstalledPackDetails.razor`, ['/packs/resources/{Name}'], 1258, ['name']),
   coveredDistribution('pack-composer', `${consolePages}/PackComposer.razor`, ['/pack-projects/new'], [], 'create-pack-project'),
   coveredDistribution('pack-project-details', `${consolePages}/PackProjectDetails.razor`, ['/pack-projects/{ProjectId:guid}'], ['projectId'], 'create-pack-project'),
-  coveredDistribution('resource-scopes', `${consolePages}/ResourceScopes.razor`, ['/settings/resource-scopes']),
+  {
+    id: 'resource-scopes', host: 'console', source: `${consolePages}/ResourceScopes.razor`,
+    routes: ['/settings/resource-scopes'], fixtureKeys: [],
+    pageObject: 'src/pages/resource-scopes.page.ts', journey: 'inspect-resource-scopes',
+    specification: 'tests/resource-scopes.spec.ts', coverage: 'covered',
+  },
 
   coveredOperations('management', `${consolePages}/Management.razor`, ['/management']),
   coveredOperations('cleanup', `${consolePages}/Cleanup.razor`, ['/cleanup']),
@@ -325,6 +462,13 @@ export const applicationSurfaces: readonly ApplicationSurface[] = [
     specification: 'tests/workplace.spec.ts', coverage: 'covered',
   },
 ] as const;
+
+export const applicationSurfaces: readonly ApplicationSurface[] = baseApplicationSurfaces.map(surface => {
+  const formContract = formAdoptionCoverage.find(form => form.source === surface.source);
+  const relatedSpecifications = ['data-source-editor', 'knowledge-source-details', 'knowledge-source-editor', 'flow-designer'].includes(surface.id)
+    ? ['tests/source-policies.spec.ts'] : [];
+  return { ...surface, ...(formContract ? { formContract } : {}), ...(relatedSpecifications.length ? { relatedSpecifications } : {}) };
+});
 
 export interface CoverageSummary {
   surfaces: number;
