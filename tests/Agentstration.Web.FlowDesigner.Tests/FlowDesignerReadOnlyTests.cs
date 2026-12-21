@@ -56,6 +56,9 @@ public sealed partial class FlowDesignerReadOnlyTests
     private sealed class ResourceProviderStub : IFlowDesignerResourceProvider
     {
         private readonly IReadOnlyList<string> publishedVersions;
+        public IReadOnlyList<FlowAgentConstraintTool> ConstraintTools { get; init; } = [];
+        public Task<IReadOnlyList<FlowAgentConstraintTool>> GetAgentConstraintToolsAsync(FlowResourceReference agent,
+            ResourceNamespace ns, CancellationToken ct) => Task.FromResult(ConstraintTools);
         public IReadOnlyList<FlowCollectionSourceChoice> CollectionSources { get; init; } = [];
         public Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) => Task.FromResult(CollectionSources);
         public IReadOnlyList<FlowDesignerAgent> Agents { get; init; } = [];

@@ -1,0 +1,149 @@
+@using System.Globalization
+@inject IStringLocalizer<FlowDesignerStrings> Localizer
+@inject IFlowDesignerResourceProvider Resources
+
+<section class="inspector-details-group" aria-labelledby="@headingId">
+    <h3 id="@headingId">@T("AgentConstraint.Heading")</h3>
+    @if (unavailable)
+    {
+        <p role="status">@T("AgentConstraint.ExposuresUnavailable")</p>
+    }
+    @foreach (var rule in (Step.Constraints ?? []).OfType<FlowToolCallsConstraint>())
+    {
+        <fieldset @key="rule.Id" disabled="@ReadOnly" data-testid="flow-agent-tool-constraint">
+            <legend>@T("AgentConstraint.ToolCalls")</legend>
+            <FormField Label="@T("AgentConstraint.Tool")">
+                <ClearableSelect TValue="string" AllowClear="false" disabled="@ReadOnly" Value="@rule.Tool" ValueChanged="value => SelectToolAsync(rule, value)">
+                    @if (tools.All(tool => tool.Id != rule.Tool))
+                    {
+                        <option value="@rule.Tool">@rule.Tool</option>
+                    }
+                    @foreach (var tool in tools) { <option value="@tool.Id">@tool.Label</option> }
+                </ClearableSelect>
+            </FormField>
+            <FormField Label="@T("AgentConstraint.Operator")">
+                <ClearableSelect TValue="FlowToolCallOperator" AllowClear="false" disabled="@ReadOnly" Value="@rule.Operator" ValueChanged="op => SaveAsync(rule with { Operator = op })">
+                    @foreach (var option in Enum.GetValues<FlowToolCallOperator>())
+                    {
+                        <option value="@option">@T($"AgentConstraint.Operator.{option}")</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+            <FormField Label="@T("AgentConstraint.CountMode")">
+                <ClearableSelect TValue="FlowToolCallCountMode" AllowClear="false" disabled="@ReadOnly" Value="@rule.CountMode" ValueChanged="mode => SaveAsync(rule with { CountMode = mode })">
+                    @foreach (var option in Enum.GetValues<FlowToolCallCountMode>())
+                    {
+                        <option value="@option">@T($"AgentConstraint.Mode.{option}")</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+            <FormField Label="@T("AgentConstraint.Count")">
+                <ClearableText Type="number" min="0" max="128" Disabled="@ReadOnly" UpdateOnInput="false"
+                               Value="@rule.Count.ToString(CultureInfo.InvariantCulture)" ValueChanged="value => UpdateNumberAsync(rule, value, false)"
+                               data-testid="flow-agent-constraint-count" />
+            </FormField>
+            <FormField Label="@T("AgentConstraint.Correction")">
+                <ClearableText Multiline="true" maxlength="2000" Disabled="@ReadOnly" UpdateOnInput="false" Value="@rule.Correction"
+                               ValueChanged="value => SaveAsync(rule with { Correction = string.IsNullOrWhiteSpace(value) ? null : value })"
+                               data-testid="flow-agent-constraint-correction" />
+            </FormField>
+            <FormField Label="@T("AgentConstraint.Retries")">
+                <ClearableText Type="number" min="0" max="10" Disabled="@ReadOnly" UpdateOnInput="false"
+                               Value="@rule.Retries.ToString(CultureInfo.InvariantCulture)" ValueChanged="value => UpdateNumberAsync(rule, value, true)"
+                               data-testid="flow-agent-constraint-retries" />
+            </FormField>
+            @if (invalidNumberFor == rule.Id)
+            {
+                <p class="validation-error" role="alert">@T("AgentConstraint.NumberInvalid")</p>
+            }
+            @if (!ReadOnly)
+            {
+                <button type="button" class="button button-secondary" @onclick="() => RemoveAsync(rule)">@T("AgentConstraint.Remove")</button>
+            }
+        </fieldset>
+    }
+    @if (!ReadOnly && tools.Count > 0 && (Step.Constraints?.Count ?? 0) < 16)
+    {
+        <button type="button" class="button button-secondary" @onclick="AddAsync" data-testid="flow-agent-constraint-add">@T("AgentConstraint.Add")</button>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public AgentFlowStepDefinition Step { get; set; } = default!;
+    [Parameter] public ResourceNamespace Namespace { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public EventCallback<FlowStepDefinition> Changed { get; set; }
+
+    private readonly string headingId = $"agent-constraint-{Guid.NewGuid():N}";
+    private IReadOnlyList<FlowAgentConstraintTool> tools = [];
+    private FlowResourceReference? loaded;
+    private string? invalidNumberFor;
+    private bool unavailable;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Step.Agent == loaded) return;
+        var agent = Step.Agent;
+        loaded = agent;
+        invalidNumberFor = null;
+        unavailable = false;
+        tools = [];
+        if (agent.ResourceId == "unconfigured" || agent.ResourceId.StartsWith("${", StringComparison.Ordinal)) return;
+        if (ReadOnly) return;
+        try
+        {
+            var resolved = await Resources.GetAgentConstraintToolsAsync(agent, Namespace, CancellationToken.None);
+            if (agent == loaded)
+            {
+                tools = resolved;
+                unavailable = tools.Count == 0 && Step.Constraints is { Count: > 0 };
+            }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException)
+        {
+            if (agent == loaded) unavailable = true;
+        }
+    }
+
+    private string T(string key) => Localizer[key];
+
+    private Task AddAsync()
+    {
+        if (ReadOnly || tools.FirstOrDefault() is not { } tool) return Task.CompletedTask;
+        var existing = Step.Constraints ?? [];
+        var number = Enumerable.Range(1, 16).First(value => existing.All(rule => rule.Id != $"tool-calls-{value}"));
+        return Changed.InvokeAsync(Step with
+        {
+            Constraints = [.. existing, new FlowToolCallsConstraint
+            {
+                Id = $"tool-calls-{number}", Tool = tool.Id, ToolUid = tool.Uid, ToolGeneration = tool.Generation,
+                CountMode = FlowToolCallCountMode.Successful, Operator = FlowToolCallOperator.Exactly, Count = 1
+            }]
+        });
+    }
+
+    private Task RemoveAsync(FlowToolCallsConstraint rule)
+    {
+        if (ReadOnly) return Task.CompletedTask;
+        var rest = Step.Constraints!.Where(item => item.Id != rule.Id).ToArray();
+        return Changed.InvokeAsync(Step with { Constraints = rest.Length > 0 ? rest : null });
+    }
+
+    private Task SaveAsync(FlowToolCallsConstraint changed) => ReadOnly ? Task.CompletedTask
+        : Changed.InvokeAsync(Step with { Constraints = Step.Constraints!.Select(rule => rule.Id == changed.Id ? changed : rule).ToArray() });
+
+    private Task SelectToolAsync(FlowToolCallsConstraint rule, string? value) =>
+        tools.SingleOrDefault(tool => tool.Id == value) is { } selected
+            ? SaveAsync(rule with { Tool = selected.Id, ToolUid = selected.Uid, ToolGeneration = selected.Generation }) : Task.CompletedTask;
+
+    private Task UpdateNumberAsync(FlowToolCallsConstraint rule, string? value, bool retries)
+    {
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 0 || number > (retries ? 10 : 128))
+        {
+            invalidNumberFor = rule.Id;
+            return Task.CompletedTask;
+        }
+        invalidNumberFor = null;
+        return SaveAsync(retries ? rule with { Retries = number } : rule with { Count = number });
+    }
+}

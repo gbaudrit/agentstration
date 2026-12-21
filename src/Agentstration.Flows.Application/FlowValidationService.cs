@@ -111,7 +111,8 @@ public interface IFlowResourceReferenceResolver
         CancellationToken cancellationToken) => Task.FromResult<ResolvedFlowToolRoute?>(null);
 }
 
-public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver resources, FlowCollectionSourceCatalog? collections = null) : IFlowDefinitionValidator
+public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver resources, FlowCollectionSourceCatalog? collections = null,
+    IFlowAgentReferenceResolver? constraintAgents = null) : IFlowDefinitionValidator
 {
     public const int MaximumRepeatIterations = 1000;
     public const long MaximumStepArtifactBytes = 64 * 1024 * 1024;
@@ -135,8 +136,8 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             if (!NamePattern().IsMatch(step.Name)) issues.Add(Error("step_name_invalid", "Step names must contain letters, digits, '-' or '_'.", step.Name, property: "name"));
             if (!steps.TryAdd(step.Name, step)) issues.Add(Error("step_name_duplicate", $"Step '{step.Name}' is duplicated.", step.Name));
             await ValidateStepAsync(step, definition.Transitions, context, issues, cancellationToken);
-            if (step is AgentFlowStepDefinition agent && !agent.AreValid())
-                issues.Add(Error("agent_constraint_invalid", "Agent constraints require unique IDs, a supported count and a bounded correction budget.", agent.Name, property: "constraints"));
+            if (step is AgentFlowStepDefinition { Constraints.Count: > 0 } agent)
+                await ValidateAgentConstraintsAsync(agent, context, issues, cancellationToken);
             if (context.ResolveResources && context.OwnerScopeRef is { } owner && context.OwnerFlowId is { } flow
                 && collections is not null && step is ForeachFlowStepDefinition iteration
                 && await collections.ValidateAsync(iteration, owner, flow.Namespace, cancellationToken) is { } issue)
@@ -215,6 +216,32 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         }
 
         return new FlowValidationResult(issues);
+    }
+
+    private async Task ValidateAgentConstraintsAsync(AgentFlowStepDefinition agent, FlowValidationContext context,
+        List<FlowValidationIssue> issues, CancellationToken ct)
+    {
+        if (!agent.AreValid())
+        {
+            issues.Add(Error("agent_constraint_invalid", "Agent constraints require unique IDs, a supported count and a bounded correction budget.", agent.Name, property: "constraints"));
+            return;
+        }
+
+        if (!context.ResolveResources || constraintAgents is null || context.OwnerScopeRef is not { } owner || context.OwnerFlowId is not { } flow)
+            return;
+        try
+        {
+            var eligible = await constraintAgents.GetConstraintToolsAsync(owner, flow.Namespace, agent.Agent, ct);
+            if (agent.Constraints!.OfType<FlowToolCallsConstraint>().Any(rule => !eligible.Any(tool =>
+                (tool.Id == rule.Tool || tool.Label == rule.Tool)
+                && (rule.ToolUid is null || tool.Uid == rule.ToolUid)
+                && (rule.ToolGeneration is null || tool.Generation == rule.ToolGeneration))))
+                issues.Add(Error("agent_constraint_tool_unavailable", "Select an eligible Tool of the Agent revision.", agent.Name, property: "constraints"));
+        }
+        catch (FlowValidationException error)
+        {
+            issues.Add(Error("agent_constraint_tool_unavailable", error.Message, agent.Name, property: "constraints"));
+        }
     }
 
     private async Task ValidateStepAsync(

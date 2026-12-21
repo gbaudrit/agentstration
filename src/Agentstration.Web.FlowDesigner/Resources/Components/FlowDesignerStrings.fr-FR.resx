@@ -290,4 +290,21 @@
   <data name="Foreach.ConnectSource" xml:space="preserve"><value>Relier une source de collection</value></data>
   <data name="Foreach.SourceResources" xml:space="preserve"><value>Ressources de collection</value></data>
   <data name="Foreach.SourceSearch" xml:space="preserve"><value>Rechercher des unités</value></data>
+  <data name="AgentConstraint.Heading" xml:space="preserve"><value>Contraintes de l’étape</value></data>
+  <data name="AgentConstraint.ExposuresUnavailable" xml:space="preserve"><value>Les outils de cette révision de l’Agent sont indisponibles.</value></data>
+  <data name="AgentConstraint.ToolCalls" xml:space="preserve"><value>Appels d’outil</value></data>
+  <data name="AgentConstraint.Tool" xml:space="preserve"><value>Outil</value></data>
+  <data name="AgentConstraint.Operator" xml:space="preserve"><value>Règle de comptage</value></data>
+  <data name="AgentConstraint.Operator.Exactly" xml:space="preserve"><value>Exactement</value></data>
+  <data name="AgentConstraint.Operator.AtLeast" xml:space="preserve"><value>Au moins</value></data>
+  <data name="AgentConstraint.Operator.AtMost" xml:space="preserve"><value>Au plus</value></data>
+  <data name="AgentConstraint.CountMode" xml:space="preserve"><value>Mode de comptage</value></data>
+  <data name="AgentConstraint.Mode.Dispatched" xml:space="preserve"><value>Appels envoyés</value></data>
+  <data name="AgentConstraint.Mode.Successful" xml:space="preserve"><value>Appels réussis</value></data>
+  <data name="AgentConstraint.Count" xml:space="preserve"><value>Nombre d’appels</value></data>
+  <data name="AgentConstraint.Correction" xml:space="preserve"><value>Message de correction</value></data>
+  <data name="AgentConstraint.Retries" xml:space="preserve"><value>Tentatives de correction</value></data>
+  <data name="AgentConstraint.NumberInvalid" xml:space="preserve"><value>Saisissez un nombre entier dans la plage autorisée.</value></data>
+  <data name="AgentConstraint.Remove" xml:space="preserve"><value>Supprimer la contrainte</value></data>
+  <data name="AgentConstraint.Add" xml:space="preserve"><value>Ajouter une contrainte d’appel d’outil</value></data>
 </root>

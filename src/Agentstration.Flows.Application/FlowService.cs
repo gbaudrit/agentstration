@@ -30,6 +30,9 @@ public interface IFlowAgentReferenceResolver
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<FlowAgentConstraintTool>> GetConstraintToolsAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowResourceReference authored, CancellationToken ct) => Task.FromResult<IReadOnlyList<FlowAgentConstraintTool>>([]);
+
     Task<IReadOnlyList<FlowAgentConstraint>> PinConstraintsAsync(FlowResourceReference agent,
         IReadOnlyList<FlowAgentConstraint> constraints, CancellationToken ct) =>
         throw new FlowValidationException("agent_constraint_tools_unavailable", "The Agent's Tool exposures could not be resolved.");

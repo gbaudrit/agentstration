@@ -145,7 +145,13 @@ public partial class FlowDesigner
             || item.Namespace.Value.Contains(toolSearch, StringComparison.OrdinalIgnoreCase));
     private string SaveText => T($"SaveState.{Editor.State.SaveState}");
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
-    private string IssueMessage(FlowValidationIssue issue) => issue.Code == "expression_step_unavailable" ? T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty) : issue.Message;
+    private string IssueMessage(FlowValidationIssue issue) => issue.Code switch
+    {
+        "expression_step_unavailable" => T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty),
+        "agent_constraint_tool_unavailable" => T("AgentConstraint.ExposuresUnavailable"),
+        "agent_constraint_invalid" => T("AgentConstraint.NumberInvalid"),
+        _ => issue.Message
+    };
     [Parameter] public ResourceScopeRef? ScopeRef { get; set; }
     [Parameter] public ResourceScopeRef? ConsumerScopeRef { get; set; }
     private FlowDesignerTarget Target => new(Namespace, ResourceId, ScopeRef, PublishedVersion);

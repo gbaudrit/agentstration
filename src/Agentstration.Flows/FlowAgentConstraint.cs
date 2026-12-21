@@ -47,6 +47,9 @@ public sealed record FlowToolCallsConstraint : FlowAgentConstraint
     [JsonIgnore] public bool HasMinimum => Operator is FlowToolCallOperator.Exactly or FlowToolCallOperator.AtLeast;
 }
 
+public sealed record FlowAgentConstraintTool(string Id, string Label, Guid Uid, long Generation);
+public sealed record FlowAgentConstraintChoicesRequest(FlowResourceReference Agent, Agentstration.Resources.ResourceNamespace Namespace);
+
 public static class FlowAgentConstraints
 {
     public static bool HasAgentConstraints(this FlowGraphDefinition? graph) =>

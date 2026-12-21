@@ -295,4 +295,21 @@
   <data name="Foreach.ConnectSource" xml:space="preserve"><value>Connect a collection source</value></data>
   <data name="Foreach.SourceResources" xml:space="preserve"><value>Collection source resources</value></data>
   <data name="Foreach.SourceSearch" xml:space="preserve"><value>Search units</value></data>
+  <data name="AgentConstraint.Heading" xml:space="preserve"><value>Step constraints</value></data>
+  <data name="AgentConstraint.ExposuresUnavailable" xml:space="preserve"><value>The Tool exposures for this Agent revision are unavailable.</value></data>
+  <data name="AgentConstraint.ToolCalls" xml:space="preserve"><value>Tool calls</value></data>
+  <data name="AgentConstraint.Tool" xml:space="preserve"><value>Tool</value></data>
+  <data name="AgentConstraint.Operator" xml:space="preserve"><value>Count rule</value></data>
+  <data name="AgentConstraint.Operator.Exactly" xml:space="preserve"><value>Exactly</value></data>
+  <data name="AgentConstraint.Operator.AtLeast" xml:space="preserve"><value>At least</value></data>
+  <data name="AgentConstraint.Operator.AtMost" xml:space="preserve"><value>At most</value></data>
+  <data name="AgentConstraint.CountMode" xml:space="preserve"><value>Count mode</value></data>
+  <data name="AgentConstraint.Mode.Dispatched" xml:space="preserve"><value>Dispatched calls</value></data>
+  <data name="AgentConstraint.Mode.Successful" xml:space="preserve"><value>Successful calls</value></data>
+  <data name="AgentConstraint.Count" xml:space="preserve"><value>Number of calls</value></data>
+  <data name="AgentConstraint.Correction" xml:space="preserve"><value>Correction message</value></data>
+  <data name="AgentConstraint.Retries" xml:space="preserve"><value>Correction attempts</value></data>
+  <data name="AgentConstraint.NumberInvalid" xml:space="preserve"><value>Enter a whole number within the allowed range.</value></data>
+  <data name="AgentConstraint.Remove" xml:space="preserve"><value>Remove constraint</value></data>
+  <data name="AgentConstraint.Add" xml:space="preserve"><value>Add a Tool call constraint</value></data>
 </root>
