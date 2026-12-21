@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
+using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
@@ -27,7 +28,7 @@ internal sealed class AwpAssignmentRunner(
         });
         activity?.SetTag("agentstration.run.target_kind", assignment.Target.GetType().Name);
         var session = new AwpAssignmentSession(client, assignment, serverTime, timeProvider,
-            TimeSpan.FromSeconds(configured.LeaseSafetyMarginSeconds));
+            TimeSpan.FromSeconds(configured.LeaseSafetyMarginSeconds), configured.MaximumConcurrentProcessRuns);
         using var execution = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         using var heartbeatCancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var cancellationRequested = false;
@@ -47,6 +48,11 @@ internal sealed class AwpAssignmentRunner(
             ValidateMaterialReference(assignment.ExecutionMaterial, material);
             await session.AppendEventAsync(AwpExecutionEventKind.RunStarted, location, null, null, execution.Token);
             var result = await executor.ExecuteAsync(session, material, execution.Token);
+            if (result.SuspendedForTool)
+            {
+                activity?.SetStatus(ActivityStatusCode.Ok, "waiting_for_tool");
+                return;
+            }
             await session.AppendEventAsync(AwpExecutionEventKind.RunCompleted, location,
                 JsonSerializer.SerializeToElement(new
                 {
@@ -56,7 +62,8 @@ internal sealed class AwpAssignmentRunner(
                     outcome = result.Outcome,
                     errorCode = result.ErrorCode,
                     error = result.ErrorMessage,
-                    errorDetails = result.ErrorDetails
+                    errorDetails = result.ErrorDetails,
+                    errorOrigin = result.ErrorOrigin
                 }), null, execution.Token);
             await session.EnsureCanStartMutationAsync(execution.Token);
             await client.CompleteAsync(new(session.Context, new(Guid.NewGuid()), result.Output), execution.Token);
@@ -99,13 +106,21 @@ internal sealed class AwpAssignmentRunner(
         }
         catch (Exception exception) when (session.CanStartMutation())
         {
-            var code = exception is AwpExecutionNotSupportedException unsupported
-                ? unsupported.Code : "worker_execution_failed";
+            var code = exception switch
+            {
+                DataContractException contract => contract.Code,
+                AwpExecutionNotSupportedException unsupported => unsupported.Code,
+                AwpClientException authorityFailure => authorityFailure.Code,
+                _ => "worker_execution_failed"
+            };
             activity?.SetStatus(ActivityStatusCode.Error, code);
             activity?.SetTag("error.type", exception.GetType().FullName);
             logger.LogError(exception, "Assignment {AssignmentId} execution failed with code {ErrorCode}",
                 assignment.AssignmentId.Value, code);
-            await TryFailAsync(session, AwpExecutionFailureKind.Execution, code, exception.Message, stoppingToken);
+            await TryFailAsync(session, AwpExecutionFailureKind.Execution, code, exception.Message, stoppingToken,
+                exception is DataContractException violation ? JsonSerializer.SerializeToElement(violation.Failure)
+                    : exception is AwpExecutionNotSupportedException { Details: { Length: > 0 } details } ? JsonSerializer.Deserialize<JsonElement>(details)
+                    : exception is AwpClientException { Details: { Length: > 0 } authorityDetails } ? JsonSerializer.Deserialize<JsonElement>(authorityDetails) : null);
         }
         catch (Exception exception)
         {
@@ -157,12 +172,12 @@ internal sealed class AwpAssignmentRunner(
     }
 
     private static async Task TryFailAsync(AwpAssignmentSession session, AwpExecutionFailureKind kind,
-        string code, string message, CancellationToken cancellationToken)
+        string code, string message, CancellationToken cancellationToken, JsonElement? details = null)
     {
         try
         {
             session.EnsureCanStartMutation();
-            await session.Client.FailAsync(new(session.Context, new(Guid.NewGuid()), new(kind, code, message)), cancellationToken);
+            await session.Client.FailAsync(new(session.Context, new(Guid.NewGuid()), new(kind, code, message, details)), cancellationToken);
         }
         catch (Exception exception) when (exception is AwpClientException or AwpLeaseUnsafeException or OperationCanceledException) { }
     }

@@ -6,7 +6,7 @@ namespace Agentstration.Runtime.Abstractions;
 public sealed record ToolGovernanceAuditQuery
 {
     public required ToolExecutionOwnerKind OwnerKind { get; init; }
-    public required WorkspaceId WorkspaceId { get; init; }
+    public required ResourceScopeRef ScopeRef { get; init; }
     public required string RunId { get; init; }
     public long AfterSequence { get; init; }
     public int Limit { get; init; } = 100;
@@ -46,6 +46,9 @@ public interface IToolGovernanceAuditReader
     Task<ToolGovernanceAuditPage> ListAsync(
         ToolGovernanceAuditQuery query,
         CancellationToken cancellationToken = default);
+    Task<ToolResponseCapture?> GetResponseAsync(ToolGovernanceAuditQuery query, CancellationToken cancellationToken = default);
+    Task<ToolResponseCapture?> GetModelInputAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken = default);
+    Task<ToolResponseCapture?> GetModelPromptAsync(ToolGovernanceAuditQuery query, Guid modelCallId, CancellationToken cancellationToken = default);
 }
 
 public sealed class ToolGovernanceAuditValidationException(string code, string message) : Exception(message)

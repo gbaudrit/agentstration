@@ -1,0 +1,6 @@
+<Project Sdk="MSTest.Sdk/4.3.3">
+  <ItemGroup>
+    <Compile Include="../ExtensionTestFixtures/PostgreSqlDocumentFixture.cs" Link="PostgreSqlDocumentFixture.cs" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj" />
+  </ItemGroup>
+</Project>

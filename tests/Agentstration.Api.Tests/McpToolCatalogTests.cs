@@ -1,5 +1,4 @@
 extern alias UtilitiesExtension;
-
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -15,10 +14,14 @@ using Agentstration.Tools.Mcp;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using ModelContextProtocol;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Server;
 
 namespace Agentstration.Web.Tests;
 
@@ -26,6 +29,172 @@ namespace Agentstration.Web.Tests;
 public sealed class McpToolCatalogTests
 {
     private static readonly ResourceScopeRef WorkspaceScope = ResourceScopeRef.Workspace(Guid.Parse("11111111-1111-1111-1111-111111111111"));
+
+    [TestMethod]
+    public async Task StructuredMcpOutputKeepsItsProtocolEnvelopeAndValidatesItsDeclaredBusinessContent()
+    {
+        await using var host = new WebApplicationFactory<UtilitiesExtension::Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddMcpServer().WithTools<ContractFixtureTools>()));
+        var provider = Provider();
+        var adapter = new ToolProviderAdapter(new StubAepExtensionRegistrationResolver(),
+            new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
+            new TestHttpMessageHandlerFactory(host.Server.CreateHandler), NullLoggerFactory.Instance);
+        var discovered = (await adapter.DiscoverAsync(provider, default)).Tools.Single(tool => tool.ExternalId == "contract_fixture");
+        Assert.IsNotNull(discovered.OutputSchema);
+        var baseline = Tool(provider.Name);
+        var tool = baseline with
+        {
+            Definition = baseline.Definition with
+            {
+                ExternalId = discovered.ExternalId,
+                Schema = new() { Input = discovered.InputSchema, Output = discovered.OutputSchema }
+            }
+        };
+        var result = await adapter.InvokeAsync(provider, tool, JsonSerializer.SerializeToElement(new { }), default);
+        Assert.IsNotNull(result);
+        Assert.IsTrue(result.Value.GetProperty("structuredContent").GetProperty("safe").GetBoolean());
+        var invocationSchema = ToolInvocationContracts.OutputSchema(discovered.OutputSchema, provider.Definition);
+        DataContracts.Validate(DataContracts.Declared(invocationSchema, "mcp-fixture/output"), result.Value, "tool-output");
+        Assert.IsTrue(JsonElement.DeepEquals(discovered.OutputSchema.Value,
+            invocationSchema!.Value.GetProperty("properties").GetProperty("structuredContent")));
+    }
+
+    public sealed record ContractFixtureOutput(bool Safe);
+    [McpServerToolType]
+    public sealed class ContractFixtureTools
+    {
+        [McpServerTool(Name = "contract_fixture", UseStructuredContent = true)]
+        public static ContractFixtureOutput Invoke() => new(true);
+
+        [McpServerTool(Name = "cancellation_fixture")]
+        public static async Task<string> WaitForCancellationAsync(TransportCancellationFixture fixture, CancellationToken cancellationToken)
+        {
+            fixture.Started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                return "unexpected completion";
+            }
+            finally
+            {
+                if (cancellationToken.IsCancellationRequested) fixture.Cancelled.TrySetResult();
+            }
+        }
+    }
+
+    public sealed class TransportCancellationFixture
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    [TestMethod]
+    public async Task StreamableHttpToolCancelsTheProviderWhenItsCallerCancels()
+    {
+        var fixture = new TransportCancellationFixture();
+        await using var host = new WebApplicationFactory<UtilitiesExtension::Program>().WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton(fixture);
+                services.AddMcpServer().WithTools<ContractFixtureTools>();
+            }));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        var provider = Provider();
+        var adapter = new ToolProviderAdapter(new StubAepExtensionRegistrationResolver(),
+            new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
+            new TestHttpMessageHandlerFactory(host.Server.CreateHandler), NullLoggerFactory.Instance);
+        var discovered = (await adapter.DiscoverAsync(provider, limit.Token)).Tools.Single(tool => tool.ExternalId == "cancellation_fixture");
+        var baseline = Tool(provider.Name);
+        var tool = baseline with
+        {
+            Definition = baseline.Definition with
+            {
+                ExternalId = discovered.ExternalId,
+                Schema = new() { Input = discovered.InputSchema, Output = discovered.OutputSchema }
+            }
+        };
+        var invoking = adapter.InvokeAsync(provider, tool, JsonSerializer.SerializeToElement(new { }), caller.Token).AsTask();
+        try
+        {
+            await fixture.Started.Task.WaitAsync(limit.Token);
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
+        await Assert.ThrowsAsync<OperationCanceledException>(() => invoking);
+        await fixture.Cancelled.Task.WaitAsync(limit.Token);
+    }
+
+    [TestMethod]
+    public async Task GovernedMcpInvocationDiscoversAndCallsARealStdioProcess()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var cancellationToken = deadline.Token;
+        var executable = typeof(Agentstration.TestFixtures.McpStdio.Program).Assembly.Location;
+        var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var baseline = Provider();
+        var provider = baseline with
+        {
+            ScopeRef = WorkspaceScope,
+            Definition = baseline.Definition with
+            {
+                Mcp = new() { Transport = McpToolProviderTransport.Stdio, Command = host, Arguments = [executable] }
+            }
+        };
+        var adapter = new ToolProviderAdapter(new StubAepExtensionRegistrationResolver(),
+            new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
+            new TestHttpMessageHandlerFactory(() => throw new InvalidOperationException("The STDIO provider must not open HTTP.")), NullLoggerFactory.Instance);
+        var discovered = (await adapter.DiscoverAsync(provider, cancellationToken)).Tools.Single();
+        Assert.AreEqual("echo_message", discovered.ExternalId);
+        var tool = Tool(provider.Name) with
+        {
+            ScopeRef = WorkspaceScope,
+            Definition = Tool(provider.Name).Definition with
+            {
+                Provider = new(provider.Name, WorkspaceScope),
+                ExternalId = discovered.ExternalId,
+                Schema = new() { Input = discovered.InputSchema, Output = discovered.OutputSchema }
+            }
+        };
+        var store = new FakeStore(provider, tool);
+        var descriptor = (await new McpToolCatalog(store, adapter).ResolveAsync([tool.Name], cancellationToken)).Single();
+        var context = Context(descriptor) with { Arguments = JsonSerializer.SerializeToElement(new { text = "offline echo" }) };
+        var result = await new ToolExecutionPipeline(new McpToolInvoker(store, adapter)).ExecuteAsync(context, cancellationToken);
+        Assert.AreEqual("offline echo", result?.GetProperty("structuredContent").GetProperty("text").GetString());
+        Assert.IsFalse(result!.Value.GetProperty("structuredContent").GetProperty("progressRequested").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task StdioProgressIsDeliveredWhenTheCallerNegotiatesIt()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var executable = typeof(Agentstration.TestFixtures.McpStdio.Program).Assembly.Location;
+        var transport = new StdioClientTransport(new()
+        {
+            Name = "progress-fixture",
+            Command = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
+            Arguments = [executable]
+        });
+        await using var client = await McpClient.CreateAsync(transport, cancellationToken: limit.Token);
+        var progress = new StdioProgressProbe();
+        var result = await client.CallToolAsync("echo_message", new Dictionary<string, object?> { ["text"] = "offline echo" },
+            progress: progress, cancellationToken: limit.Token);
+        Assert.IsNotNull(result.StructuredContent);
+        Assert.IsTrue(result.StructuredContent.Value.GetProperty("progressRequested").GetBoolean());
+        Assert.AreEqual("offline echo", result.StructuredContent.Value.GetProperty("text").GetString());
+        var notification = await progress.Received.Task.WaitAsync(limit.Token);
+        Assert.AreEqual(1d, notification.Progress);
+        Assert.AreEqual<double?>(1d, notification.Total);
+        Assert.AreEqual("Echo ready", notification.Message);
+    }
+
+    private sealed class StdioProgressProbe : IProgress<ProgressNotificationValue>
+    {
+        public TaskCompletionSource<ProgressNotificationValue> Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Report(ProgressNotificationValue value) => Received.TrySetResult(value);
+    }
 
     [TestMethod]
     public async Task AepSchemaFormatContributionValidatesThroughGovernedMcpWithoutBecomingAnAgentTool()
@@ -40,9 +209,11 @@ public sealed class McpToolCatalogTests
         var recorder = new AuthorizationRecorder(token);
         var secrets = new TestSecretResolver(token);
         var extensionUnavailable = false;
+        var waitForOperationCancellation = false;
         var httpHandlers = new TestHttpMessageHandlerFactory(() =>
             extensionUnavailable
                 ? new AuthenticationFailureHandler()
+                : waitForOperationCancellation ? new WaitForCancellationHandler()
                 : new RecordingAuthorizationHandler(host.Server.CreateHandler(), recorder));
         var transport = new AepMcpTransport(httpHandlers, NullLoggerFactory.Instance);
         var source = new AepSchemaFormatHandlerSource(
@@ -106,12 +277,39 @@ public sealed class McpToolCatalogTests
             SchemaFormatIds.JsonSchema,
             SchemaFormatCapabilities.ValidateDefinition,
             contributed.Provider);
+        // Exercise cancellation deterministically instead of racing a timer against synchronous TestServer responses.
+        waitForOperationCancellation = true;
         var timeout = await Assert.ThrowsAsync<SchemaFormatOperationException>(async () =>
             await timeoutHandler.ValidateDefinitionAsync(
                 JsonSerializer.SerializeToElement(new { type = "object" }),
                 BuiltinJsonSchemaFormatHandler.Draft202012,
                 default));
         Assert.AreEqual("schema_format_provider_timeout", timeout.Code);
+    }
+
+    [TestMethod]
+    public async Task SchemaFormatDeadlineSurvivesWrappedTransportCancellation()
+    {
+        await using var host = new WebApplicationFactory<UtilitiesExtension::Program>();
+        var registration = Registration("utilities-extension", "Agentstration.Extensions.Utilities");
+        var failRequests = false;
+        var handlers = new TestHttpMessageHandlerFactory(() => failRequests
+            ? new WrappedCancellationHandler()
+            : host.Server.CreateHandler());
+        var source = new AepSchemaFormatHandlerSource(new FakeStore(registration),
+            new AepMcpTransport(handlers, NullLoggerFactory.Instance),
+            new AepSchemaFormatOptions { OperationTimeout = TimeSpan.FromMilliseconds(100) });
+        var registry = new SchemaFormatRegistry([], [source]);
+        var handler = await registry.ResolveAsync(SchemaFormatIds.JsonSchema,
+            SchemaFormatCapabilities.ValidateDefinition,
+            new("Agentstration.Extensions.Utilities/json-schema.validation", "1.0"));
+        failRequests = true;
+
+        var exception = await Assert.ThrowsAsync<SchemaFormatOperationException>(async () =>
+            await handler.ValidateDefinitionAsync(JsonSerializer.SerializeToElement(new { type = "object" }),
+                BuiltinJsonSchemaFormatHandler.Draft202012, default));
+
+        Assert.AreEqual("schema_format_provider_timeout", exception.Code);
     }
 
     [TestMethod]
@@ -212,7 +410,10 @@ public sealed class McpToolCatalogTests
             {
                 DisplayName = "Utilities AEP",
                 ProviderType = ToolProviderType.Aep,
-                Aep = new AepToolProviderConfiguration { ExtensionId = "Agentstration.Extensions.Utilities" }
+                Aep = new AepToolProviderConfiguration
+                {
+                    Extension = new ResourceReference("utilities-extension", WorkspaceScope, ResourceNamespace.Default)
+                }
             }
         };
         var tool = Tool(provider.Metadata.Name) with
@@ -254,7 +455,7 @@ public sealed class McpToolCatalogTests
             ScopeRef = WorkspaceScope,
             Definition = baseline.Definition with { ExternalId = "json.compact" }
         };
-        var registration = Registration("utilities-extension", provider.Definition.Aep!.ExtensionId);
+        var registration = Registration("utilities-extension", "Agentstration.Extensions.Utilities");
         var store = new FakeStore(provider, tool, registration);
         var adapter = new ToolProviderAdapter(
             new ResourceAepExtensionRegistrationResolver(store),
@@ -306,34 +507,6 @@ public sealed class McpToolCatalogTests
     }
 
     [TestMethod]
-    public async Task AepRegistrationResolutionFailsClosedForMissingDisabledOrAmbiguousMatches()
-    {
-        var provider = AepProvider();
-
-        await AssertResolutionCodeAsync("extension_unavailable", new FakeStore());
-        await AssertResolutionCodeAsync("extension_unavailable", new FakeStore(
-            Registration("disabled", provider.Definition.Aep!.ExtensionId) with
-            {
-                Definition = Registration("disabled", provider.Definition.Aep.ExtensionId).Definition with { Enabled = false }
-            }));
-        await AssertResolutionCodeAsync("extension_unavailable", new FakeStore(
-            Registration("sibling", provider.Definition.Aep!.ExtensionId) with
-            {
-                ScopeRef = ResourceScopeRef.Workspace(Guid.Parse("22222222-2222-2222-2222-222222222222"))
-            }));
-        await AssertResolutionCodeAsync("extension_registration_ambiguous", new FakeStore(
-            Registration("first", provider.Definition.Aep!.ExtensionId),
-            Registration("second", provider.Definition.Aep.ExtensionId)));
-
-        static async Task AssertResolutionCodeAsync(string expected, IResourceStore store)
-        {
-            var exception = await Assert.ThrowsAsync<ToolResolutionException>(async () =>
-                await new ResourceAepExtensionRegistrationResolver(store).ResolveAsync(AepProvider(), default));
-            Assert.AreEqual(expected, exception.Code);
-        }
-    }
-
-    [TestMethod]
     public async Task AepDiscoveryRejectsAManifestWithAnotherExtensionIdentity()
     {
         await using var host = new WebApplicationFactory<UtilitiesExtension::Program>();
@@ -341,10 +514,13 @@ public sealed class McpToolCatalogTests
         {
             Definition = AepProvider().Definition with
             {
-                Aep = new AepToolProviderConfiguration { ExtensionId = "Agentstration.Extensions.Unexpected" }
+                Aep = new AepToolProviderConfiguration
+                {
+                    Extension = new ResourceReference("unexpected", WorkspaceScope, ResourceNamespace.Default)
+                }
             }
         };
-        var store = new FakeStore(provider, Registration("unexpected", provider.Definition.Aep!.ExtensionId));
+        var store = new FakeStore(provider, Registration("unexpected", "Agentstration.Extensions.Unexpected"));
         var adapter = new ToolProviderAdapter(
             new ResourceAepExtensionRegistrationResolver(store),
             new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
@@ -355,28 +531,6 @@ public sealed class McpToolCatalogTests
             await adapter.DiscoverAsync(provider, default));
 
         Assert.AreEqual("extension_identity_mismatch", exception.Code);
-    }
-
-    [TestMethod]
-    public async Task AepDiscoverySurfacesAuthenticationFailure()
-    {
-        var provider = AepProvider();
-        var registration = Registration(
-            "utilities-extension",
-            provider.Definition.Aep!.ExtensionId,
-            AepTransportAuthenticationMode.StaticBearer,
-            new ResourceReference("utilities-token", WorkspaceScope));
-        var store = new FakeStore(provider, registration);
-        var adapter = new ToolProviderAdapter(
-            new ResourceAepExtensionRegistrationResolver(store, new TestSecretResolver("rejected-token")),
-            new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
-            new TestHttpMessageHandlerFactory(() => new AuthenticationFailureHandler()),
-            NullLoggerFactory.Instance);
-
-        var exception = await Assert.ThrowsAsync<AepProtocolException>(async () =>
-            await adapter.DiscoverAsync(provider, default));
-
-        Assert.AreEqual("authentication_failed", exception.Code);
     }
 
     private static ToolExecutionContext Context(IAgentTool tool) => new()
@@ -405,7 +559,10 @@ public sealed class McpToolCatalogTests
         {
             DisplayName = "Utilities AEP",
             ProviderType = ToolProviderType.Aep,
-            Aep = new AepToolProviderConfiguration { ExtensionId = "Agentstration.Extensions.Utilities" }
+            Aep = new AepToolProviderConfiguration
+            {
+                Extension = new ResourceReference("utilities-extension", WorkspaceScope, ResourceNamespace.Default)
+            }
         }
     };
 
@@ -465,6 +622,7 @@ public sealed class McpToolCatalogTests
         private readonly IReadOnlyList<Resource> values = resources;
         public Task InitializeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<StoredResource<T>?> GetAsync<T>(ResourceKey key, CancellationToken cancellationToken) where T : Resource => Task.FromResult(values.OfType<T>().Where(value => value.Kind == key.Kind && value.Namespace == key.Namespace && value.Name == key.Name).Select(Stored).SingleOrDefault());
+        public Task<StoredResource<T>?> GetExactAsync<T>(ScopedResourceAddress address, CancellationToken cancellationToken) where T : Resource => Task.FromResult(values.OfType<T>().Where(value => value.Kind == address.Address.Kind && value.Namespace == address.Address.Namespace && value.Name == address.Address.Name && value.ScopeRef == address.ScopeRef).Select(Stored).SingleOrDefault());
         public Task<IReadOnlyList<StoredResource<T>>> ListVisibleAsync<T>(ResourceScopeRef targetScopeRef, string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => Task.FromResult<IReadOnlyList<StoredResource<T>>>(values.OfType<T>().Where(value => value.Kind == kind && (value.ScopeRef == ResourceScopeRef.Instance || value.ScopeRef == targetScopeRef)).Skip(skip).Take(take).Select(Stored).ToArray());
         public Task<IReadOnlyList<StoredResource<T>>> ListAsync<T>(string kind, int skip, int take, CancellationToken cancellationToken) where T : Resource => Task.FromResult<IReadOnlyList<StoredResource<T>>>(values.OfType<T>().Where(value => value.Kind == kind).Skip(skip).Take(take).Select(Stored).ToArray());
         public Task<StoredResource<T>> PutAsync<T>(T resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken) where T : Resource => throw new NotSupportedException();
@@ -513,6 +671,31 @@ public sealed class McpToolCatalogTests
         {
             recorder.Record(request);
             return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class WaitForCancellationHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The request must be cancelled by its operation timeout.");
+        }
+    }
+
+    private sealed class WrappedCancellationHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            catch (OperationCanceledException exception)
+            {
+                throw new HttpRequestException("Transport wrapped the cancelled request.", exception);
+            }
+            throw new InvalidOperationException("The request must finish through cancellation.");
         }
     }
 

@@ -1,0 +1,8 @@
+<Agentstration.Web.FlowDesigner.Components.Functions.JsonProjectPropertyPicker Options="Options" Paths="Paths" PathsChanged="PathsChanged" Collection="Collection" ReadOnly="ReadOnly" />
+@code {
+    [Parameter] public IReadOnlyList<Agentstration.Functions.Contracts.JsonProjectionProperty> Options { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Paths { get; set; } = [];
+    [Parameter] public EventCallback<IReadOnlyList<string>> PathsChanged { get; set; }
+    [Parameter] public bool Collection { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+}

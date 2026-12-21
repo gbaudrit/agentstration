@@ -6,9 +6,22 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Models;
 
-public sealed record ModelProviderView(ModelProviderConfiguration Configuration, ModelProviderHealth Health, IReadOnlyList<DiscoveredModel> Models, DateTimeOffset CheckedAt);
-public sealed record ModelProfileUsage(string Kind, string Name, string DisplayName);
-public sealed record ModelProviderUsage(string Kind, string Name, string DisplayName);
+public sealed record ModelProviderView(ModelProviderConfiguration Configuration, ModelProviderHealth Health, IReadOnlyList<DiscoveredModel> Models, DateTimeOffset CheckedAt, ModelProviderDiscoveryObservation? Discovery = null);
+public sealed record ModelProfileUsage(
+    string Kind,
+    ResourceNamespace Namespace,
+    string Name,
+    string DisplayName,
+    ResourceScopeRef ScopeRef,
+    string ScopeDisplayName)
+{
+    public bool IsManaged { get; init; }
+}
+public sealed record ModelProviderUsage(string Kind, string Name, string DisplayName)
+{
+    public ResourceNamespace? Namespace { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
+}
 public sealed record ModelProfileResolution(
     ModelProfileResource Profile,
     ModelProviderConfiguration? Provider,

@@ -8,6 +8,10 @@ public enum SecurityAuditOutcome
 
 public static class SecurityAuditActions
 {
+    public const string ExtensionConfigurationSaved = "extension-configuration.saved";
+    public const string ExtensionConfigurationApplied = "extension-configuration.applied";
+    public const string ExtensionConfigurationFailed = "extension-configuration.failed";
+    public const string StorageDocumentAccessed = "storage.document.accessed";
     public const string InstanceBootstrapped = "instance.bootstrapped";
     public const string PlatformAdministratorGranted = "platform-administrator.granted";
     public const string PlatformAdministratorRevoked = "platform-administrator.revoked";
@@ -57,6 +61,10 @@ public static class SecurityAuditActions
     public const string SourceRegistryDeleted = "source-registry.deleted";
     public const string SourceRegistryRefreshed = "source-registry.refreshed";
     public const string SourceRegistrySourceImported = "source-registry.source-imported";
+    public const string DataSourceQueryCreated = "data-source-query.created";
+    public const string DataSourceQueryUpdated = "data-source-query.updated";
+    public const string DataSourceQueryPublished = "data-source-query.published";
+    public const string DataSourceQueryExecuted = "data-source-query.executed";
     public const string DataSourceCreated = "data-source.created";
     public const string DataSourceUpdated = "data-source.updated";
     public const string DataSourceDeleted = "data-source.deleted";
@@ -68,6 +76,10 @@ public static class SecurityAuditActions
     public const string DataSourceAcquisitionStarted = "data-source-acquisition.started";
     public const string DataSourceAcquisitionCancelled = "data-source-acquisition.cancelled";
     public const string DataSourceAcquisitionRetried = "data-source-acquisition.retried";
+    public const string DataSourceDiscoveryStarted = "data-source-discovery.started";
+    public const string DataSourceDiscoveryCancelled = "data-source-discovery.cancelled";
+    public const string DataSourceAcquisitionTargetPromoted = "data-source-acquisition-target.promoted";
+    public const string DataSourceAcquisitionTargetReconciled = "data-source-acquisition-target.reconciled";
     public const string KnowledgeSourceCreated = "knowledge-source.created";
     public const string KnowledgeSourceToolExposurePublished = "knowledge-source.tool-exposure-published";
     public const string KnowledgeSourceUpdated = "knowledge-source.updated";
@@ -76,6 +88,8 @@ public static class SecurityAuditActions
     public const string KnowledgeSourceDeleted = "knowledge-source.deleted";
     public const string KnowledgeSnapshotPublished = "knowledge-snapshot.published";
     public const string KnowledgeSnapshotActivated = "knowledge-snapshot.activated";
+    public const string KnowledgeContentAccessed = "knowledge-content.accessed";
+    public const string KnowledgeContentStatusInspected = "knowledge-content.status-inspected";
     public const string KnowledgeRetrievalCompleted = "knowledge-retrieval.completed";
     public const string KnowledgeRetrievalFailed = "knowledge-retrieval.failed";
     public const string ToolSetCreated = "tool-set.created";
@@ -85,6 +99,11 @@ public static class SecurityAuditActions
     public const string SchemaCreated = "schema.created";
     public const string SchemaUpdated = "schema.updated";
     public const string SchemaVersionPublished = "schema.version-published";
+    public const string ResourceAccessPolicySet = "resource-access.policy-set";
+    public const string ResourceAccessPolicyDeleted = "resource-access.policy-deleted";
+    public const string ResourceAccessEvaluated = "resource-access.evaluated";
+    public const string ManagedResourceReconciled = "managed-resource.reconciled";
+    public const string ManagedResourceMutationDenied = "managed-resource.mutation-denied";
 }
 
 public sealed record SecurityAuditEvent(

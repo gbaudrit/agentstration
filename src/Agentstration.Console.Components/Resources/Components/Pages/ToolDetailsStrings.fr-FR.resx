@@ -41,6 +41,7 @@
   <data name="DetailViews"><value>Vues de l’outil</value></data>
   <data name="TabOverview"><value>Vue d’ensemble</value></data>
   <data name="TabExecution"><value>Exécution</value></data>
+  <data name="TabAccess"><value>Accès</value></data>
   <data name="RunTool"><value>Exécuter cet outil</value></data>
   <data name="RunToolHelp"><value>Validez les entrées en toute sécurité ou lancez explicitement l’outil gouverné.</value></data>
   <data name="RunMode"><value>Mode</value></data>
@@ -82,4 +83,18 @@
   <data name="RunCheck.approval.notRequired"><value>Aucune approbation n’est nécessaire.</value></data>
   <data name="RunCheck.no_execution"><value>Le fournisseur n’a pas été appelé et aucune ressource d’exécution n’a été créée.</value></data>
   <data name="RunCheck.execution"><value>L’exécution de l’outil est terminée.</value></data>
+  <data name="ManagingExtension"><value>Extension gestionnaire</value></data><data name="TechnicalProvider"><value>Fournisseur technique</value></data>
+  <data name="OpenReturnedArtifact"><value>Ouvrir l’artefact</value></data>
+  <data name="AcquisitionTargetStale" xml:space="preserve"><value>Une nouvelle découverte est disponible. Ouvre la source, réconcilie la cible dans Découverte, puis relance le Tool. Si l’opération a changé, lance une nouvelle acquisition et crée un Tool à partir de celle-ci.</value></data>
+  <data name="NewDefinition" xml:space="preserve"><value>Nouvelle définition</value></data>
+  <data name="DataSourceQueryFailed" xml:space="preserve"><value>La requête de Data Source a échoué. Vérifiez sa version publiée, ses arguments, son contrat et les accès.</value></data>
+  <data name="ResourceIdentityMismatch" xml:space="preserve"><value>La réponse ne correspond pas à l’identité de la ressource demandée.</value></data>
+  <data name="InspectionOnly"><value>Cet écran présente la définition du catalogue. L’activation se contrôle dans le bandeau ; l’exécution et les accès conservent leurs propres droits.</value></data>
+  <data name="InputContractChanged"><value>Le contrat enregistré de l’outil a changé. Vos paramètres sont conservés. Réinitialisez-les explicitement pour utiliser le nouveau contrat avant l’exécution.</value></data>
+  <data name="ResetRunInput"><value>Réinitialiser les paramètres</value></data>
+  <data name="RunStatus.preparing"><value>Préparation en cours</value></data>
+  <data name="RunStatus.ready"><value>Résultat disponible</value></data>
+  <data name="RunStatus.empty"><value>Aucun résultat</value></data>
+  <data name="RunStatus.failed"><value>Échec de la consultation</value></data>
+  <data name="RunPreparingHelp"><value>Réessayez après le délai indiqué avec la même requête et le preparationId retourné.</value></data>
 </root>

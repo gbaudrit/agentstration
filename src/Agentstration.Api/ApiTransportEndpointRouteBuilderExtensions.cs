@@ -1,9 +1,12 @@
 using Agentstration.Agents.Api;
 using Agentstration.Artifacts.Api;
 using Agentstration.Bootstrap.Api;
+using Agentstration.ConnectedServices.Api;
 using Agentstration.DataSources.Api;
+using Agentstration.DataSpaces.Api;
 using Agentstration.Extensions.Api;
 using Agentstration.Flows.Api;
+using Agentstration.Functions.Api;
 using Agentstration.Identity.Api;
 using Agentstration.Infrastructure;
 using Agentstration.Knowledge.Api;
@@ -16,6 +19,7 @@ using Agentstration.Runtime.Api;
 using Agentstration.Schemas.Api;
 using Agentstration.Secrets.Api;
 using Agentstration.Sources.Api;
+using Agentstration.Storage.Api;
 using Agentstration.Tools.Api;
 using Agentstration.Triggers.Api;
 using Agentstration.Web.Configuration;
@@ -33,7 +37,7 @@ public static class ApiTransportEndpointRouteBuilderExtensions
 
         app.MapGet("/health", () => Results.Ok(new { status = "healthy" })).AllowAnonymous();
         app.MapGet("/health/live", () => Results.Ok(new { status = "healthy" })).AllowAnonymous();
-        app.MapGet("/health/ready", (IInstanceInitializationCoordinator initialization) => initialization.IsReady
+        app.MapGet("/health/ready", (IInstanceInitializationCoordinator initialization, BootstrapStartupState startup) => initialization.IsReady && startup.IsReady
             ? Results.Ok(new { status = "ready" })
             : Results.StatusCode(StatusCodes.Status503ServiceUnavailable)).AllowAnonymous();
         app.MapIdentityApi();
@@ -41,6 +45,10 @@ public static class ApiTransportEndpointRouteBuilderExtensions
         app.MapKnowledgeApi();
         app.MapDataSourcesApi();
         app.MapBootstrapApi();
+        app.MapConnectedServicesApi();
+        app.MapStorageApi();
+        app.MapDataSpacesApi();
+        app.MapFunctionsApi();
         app.MapAgentsApi();
         app.MapTriggersApi();
         app.MapSourcesApi();

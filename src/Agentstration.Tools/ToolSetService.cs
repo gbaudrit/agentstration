@@ -14,10 +14,24 @@ public sealed class ToolSetService(
     IResourceScopeOperations scopeOperations,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
-    IEnumerable<IToolSetDeletionGuard>? deletionGuards = null)
+    IEnumerable<IToolSetDeletionGuard>? deletionGuards = null,
+    IResourceGovernanceContext? governanceContext = null)
 {
-    public Task<IReadOnlyList<StoredResource<ToolSetResource>>> ListAsync(CancellationToken cancellationToken) =>
-        store.ListAllAsync<ToolSetResource>(ToolResourceKinds.ToolSet, cancellationToken);
+    public async Task<IReadOnlyList<StoredResource<ToolSetResource>>> ListAsync(CancellationToken cancellationToken)
+    {
+        var resources = await store.ListAllAsync<ToolSetResource>(ToolResourceKinds.ToolSet, cancellationToken);
+        if (resources.Count == 0) return resources;
+        var latest = new Dictionary<Guid, string>();
+        foreach (var batch in resources.Select(value => value.Value.Uid).Distinct().Chunk(200))
+        {
+            foreach (var publication in await store.FindLatestToolSetVersionsAsync(batch, cancellationToken))
+                latest.Add(publication.Key, publication.Value);
+        }
+        return resources.Select(stored => stored with
+        {
+            Value = stored.Value with { PublishedVersion = latest.GetValueOrDefault(stored.Value.Uid) }
+        }).ToArray();
+    }
 
     public Task<StoredResource<ToolSetResource>?> GetAsync(
         ResourceNamespace @namespace,
@@ -38,6 +52,17 @@ public sealed class ToolSetService(
         CancellationToken cancellationToken) =>
         (await store.ListAsync<ToolSetVersionResource>(@namespace, ToolResourceKinds.ToolSetVersion, 0, 1000, cancellationToken))
         .Where(value => string.Equals(value.Value.ToolSetName, name, StringComparison.Ordinal))
+        .OrderBy(value => value.Value.Version, StringComparer.Ordinal)
+        .ToArray();
+
+    public async Task<IReadOnlyList<StoredResource<ToolSetVersionResource>>> ListVersionsExactAsync(
+        ResourceScopeRef scopeRef,
+        ResourceNamespace @namespace,
+        string name,
+        CancellationToken cancellationToken) =>
+        (await store.ListExactAsync<ToolSetVersionResource>(scopeRef, ToolResourceKinds.ToolSetVersion,
+            0, 1000, cancellationToken))
+        .Where(value => value.Value.Namespace == @namespace && value.Value.ToolSetName == name)
         .OrderBy(value => value.Value.Version, StringComparer.Ordinal)
         .ToArray();
 
@@ -85,7 +110,7 @@ public sealed class ToolSetService(
             token => store.PutExactAsync(scopeRef, desired, null, true, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.ToolSetCreated, scopeRef, cancellationToken);
         if (stored.Value.Definition.Publish)
-            _ = await PublishAsync(stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken);
+            _ = await PublishExactAsync(scopeRef, stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken);
         return stored;
     }
 
@@ -98,6 +123,22 @@ public sealed class ToolSetService(
     {
         var existing = await GetAsync(@namespace, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
+        return await PutCoreAsync(existing, definition, ifMatch, cancellationToken);
+    }
+
+    public async Task<StoredResource<ToolSetResource>> PutExactAsync(
+        ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, ToolSetProperties definition,
+        string? ifMatch, CancellationToken cancellationToken)
+    {
+        var existing = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
+            ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
+        return await PutCoreAsync(existing, definition, ifMatch, cancellationToken);
+    }
+
+    private async Task<StoredResource<ToolSetResource>> PutCoreAsync(StoredResource<ToolSetResource> existing,
+        ToolSetProperties definition, string? ifMatch, CancellationToken cancellationToken)
+    {
+        await EnsureManagerAsync(existing.Value, cancellationToken);
         var scopeRef = RequiredScope(existing.Value);
         var desired = existing.Value with
         {
@@ -111,7 +152,7 @@ public sealed class ToolSetService(
             token => store.PutExactAsync(scopeRef, desired, ifMatch, false, token), cancellationToken);
         await AuditAsync(SecurityAuditActions.ToolSetUpdated, scopeRef, cancellationToken);
         if (stored.Value.Definition.Publish)
-            _ = await PublishAsync(stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken);
+            _ = await PublishExactAsync(scopeRef, stored.Value.Namespace, stored.Value.Name, stored.Value.Definition.Version, cancellationToken);
         return stored;
     }
 
@@ -123,10 +164,26 @@ public sealed class ToolSetService(
     {
         var existing = await GetAsync(@namespace, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
+        await DeleteCoreAsync(existing, ifMatch, cancellationToken);
+    }
+
+    public async Task DeleteExactAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name,
+        string? ifMatch, CancellationToken cancellationToken)
+    {
+        var existing = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
+            ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
+        await DeleteCoreAsync(existing, ifMatch, cancellationToken);
+    }
+
+    private async Task DeleteCoreAsync(StoredResource<ToolSetResource> existing, string? ifMatch, CancellationToken cancellationToken)
+    {
+        await EnsureManagerAsync(existing.Value, cancellationToken);
+        var @namespace = existing.Value.Namespace;
+        var name = existing.Value.Name;
         var scopeRef = RequiredScope(existing.Value);
         foreach (var guard in deletionGuards ?? [])
             await guard.ValidateDeleteAsync(scopeRef, @namespace, name, cancellationToken);
-        var versions = await ListVersionsAsync(@namespace, name, cancellationToken);
+        var versions = await ListVersionsExactAsync(scopeRef, @namespace, name, cancellationToken);
         await scopeOperations.WriteAsync(existing.Value, scopeRef, AuthorizationPermissions.ResourcesDelete, async token =>
         {
             foreach (var version in versions)
@@ -144,9 +201,27 @@ public sealed class ToolSetService(
         string version,
         CancellationToken cancellationToken)
     {
-        ValidateVersion(version);
         var source = await GetAsync(@namespace, name, cancellationToken)
             ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
+        return await PublishCoreAsync(source, version, cancellationToken);
+    }
+
+    public async Task<StoredResource<ToolSetVersionResource>> PublishExactAsync(
+        ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, string version,
+        CancellationToken cancellationToken)
+    {
+        var source = await GetExactAsync(scopeRef, @namespace, name, cancellationToken)
+            ?? throw new ResourceNotFoundException(new(ToolResourceKinds.ToolSet, name, @namespace));
+        return await PublishCoreAsync(source, version, cancellationToken);
+    }
+
+    private async Task<StoredResource<ToolSetVersionResource>> PublishCoreAsync(
+        StoredResource<ToolSetResource> source, string version, CancellationToken cancellationToken)
+    {
+        await EnsureManagerAsync(source.Value, cancellationToken);
+        ValidateVersion(version);
+        var @namespace = source.Value.Namespace;
+        var name = source.Value.Name;
         if (!source.Value.Definition.Enabled)
             throw new ToolSetValidationException("tool_set_disabled", "A disabled ToolSet cannot be published.");
         if (!string.Equals(source.Value.Definition.Version, version, StringComparison.Ordinal))
@@ -154,7 +229,7 @@ public sealed class ToolSetService(
         var scopeRef = RequiredScope(source.Value);
         var members = await ResolveMembersAsync(source.Value, scopeRef, cancellationToken);
         var hash = DefinitionHash(source.Value, members);
-        if (await GetVersionAsync(@namespace, name, version, cancellationToken) is { } existing)
+        if (await GetVersionExactAsync(scopeRef, @namespace, name, version, cancellationToken) is { } existing)
         {
             if (string.Equals(existing.Value.DefinitionHash, hash, StringComparison.Ordinal)) return existing;
             throw new ToolSetValidationException("tool_set_version_immutable", $"Published ToolSet version '{version}' is immutable.");
@@ -206,11 +281,7 @@ public sealed class ToolSetService(
         if (candidates.Length > 1)
             throw new ToolSetValidationException("tool_route_ambiguous", $"ToolSet '{@namespace}/{name}:{version}' has multiple compatible routes for capability '{capability}'.");
         var selected = candidates[0];
-        var current = await store.GetAsync<ToolResource>(new(ToolResourceKinds.Tool, selected.ToolName, selected.ToolNamespace), cancellationToken);
-        if (current is null || current.Value.Uid != selected.ToolUid || current.Value.Generation != selected.ToolGeneration)
-            throw new ToolSetValidationException("tool_set_member_stale", $"Published Tool member '{selected.ToolNamespace}/{selected.ToolName}' no longer matches its pinned revision.");
-        if (!current.Value.Definition.Enabled || current.Value.Definition.Discovery?.Available != true)
-            throw new ToolSetValidationException("tool_set_member_unavailable", $"Published Tool member '{selected.ToolNamespace}/{selected.ToolName}' is unavailable.");
+        await ValidatePinnedMemberAsync(selected, cancellationToken);
         return new(name, @namespace, version, selected);
     }
 
@@ -233,13 +304,20 @@ public sealed class ToolSetService(
         if (candidates.Length > 1)
             throw new ToolSetValidationException("tool_route_ambiguous", $"ToolSet '{@namespace}/{name}:{version}' has multiple compatible routes for capability '{capability}'.");
         var selected = candidates[0];
-        var current = await store.GetExactAsync<ToolResource>(ScopedResourceAddress.Create(
-            scopeRef, selected.ToolNamespace, ToolResourceKinds.Tool, selected.ToolName), cancellationToken);
-        if (current is null || current.Value.Uid != selected.ToolUid || current.Value.Generation != selected.ToolGeneration)
-            throw new ToolSetValidationException("tool_set_member_stale", $"Published Tool member '{selected.ToolNamespace}/{selected.ToolName}' no longer matches its pinned revision.");
-        if (!current.Value.Definition.Enabled || current.Value.Definition.Discovery?.Available != true)
-            throw new ToolSetValidationException("tool_set_member_unavailable", $"Published Tool member '{selected.ToolNamespace}/{selected.ToolName}' is unavailable.");
+        await ValidatePinnedMemberAsync(selected, cancellationToken);
         return new(name, @namespace, version, selected);
+    }
+
+    private async Task EnsureManagerAsync(ToolSetResource resource, CancellationToken cancellationToken)
+    {
+        try { ResourceGovernanceEnforcement.EnsureManager(resource.Governance, governanceContext?.Current); }
+        catch (ResourceGovernanceViolationException exception)
+        {
+            await audit.WriteAsync(new(SecurityAuditActions.ManagedResourceMutationDenied, SecurityAuditOutcome.Failed,
+                WorkspaceId: resource.ScopeRef?.Kind == ResourceScopeKind.Workspace ? resource.ScopeRef.Value.TargetId : null,
+                ReasonCode: exception.Code), cancellationToken);
+            throw new ToolSetValidationException(exception.Code, exception.Message);
+        }
     }
 
     private async Task<IReadOnlyList<PublishedToolSetMember>> ResolveMembersAsync(
@@ -254,10 +332,18 @@ public sealed class ToolSetService(
                 ToolResourceKinds.Tool, scopeRef, cancellationToken)
                 ?? throw new ToolSetValidationException("tool_set_member_not_found", $"Tool member '{member.Tool.Name}' was not found.");
             var tool = stored.Value;
+            var toolScopeRef = tool.ScopeRef
+                ?? throw new ToolSetValidationException("tool_set_member_scope_missing", $"Tool member '{tool.Address}' has no ownership scope.");
             if (!tool.Definition.Enabled || tool.Definition.Discovery?.Available != true)
                 throw new ToolSetValidationException("tool_set_member_unavailable", $"Tool member '{tool.Address}' is unavailable.");
-            var provider = tool.Definition.Provider?.Resolve(tool.Namespace, ToolResourceKinds.ToolProvider)
+            var providerReference = tool.Definition.Provider
                 ?? throw new ToolSetValidationException("tool_set_member_provider_missing", $"Tool member '{tool.Address}' has no provider mapping.");
+            var providerAddress = providerReference.Resolve(tool.Namespace, ToolResourceKinds.ToolProvider);
+            var provider = await references.ResolveAsync<ToolProviderResource>(providerReference, tool.Namespace,
+                ToolResourceKinds.ToolProvider, toolScopeRef, cancellationToken)
+                ?? throw new ToolSetValidationException("tool_set_member_provider_missing", $"Tool member '{tool.Address}' references unavailable provider '{providerAddress}'.");
+            var providerScopeRef = provider.Value.ScopeRef
+                ?? throw new ToolSetValidationException("tool_set_member_provider_scope_missing", $"Provider '{provider.Value.Address}' has no ownership scope.");
             var schema = tool.Definition.Schema
                 ?? throw new ToolSetValidationException("tool_set_member_schema_missing", $"Tool member '{tool.Address}' has no schema.");
             members.Add(new PublishedToolSetMember
@@ -266,10 +352,14 @@ public sealed class ToolSetService(
                 Route = member.Route,
                 ToolName = tool.Name,
                 ToolNamespace = tool.Namespace,
+                ToolScopeRef = toolScopeRef,
                 ToolUid = tool.Uid,
                 ToolGeneration = tool.Generation,
-                ProviderName = provider.Name,
-                ProviderNamespace = provider.Namespace,
+                ProviderName = provider.Value.Name,
+                ProviderNamespace = provider.Value.Namespace,
+                ProviderScopeRef = providerScopeRef,
+                ProviderUid = provider.Value.Uid,
+                ProviderGeneration = provider.Value.Generation,
                 ExternalToolId = tool.Definition.ExternalId
                     ?? throw new ToolSetValidationException("tool_set_member_external_id_missing", $"Tool member '{tool.Address}' has no external identity."),
                 InputSchema = schema.Input.Clone(),
@@ -280,19 +370,37 @@ public sealed class ToolSetService(
         return members;
     }
 
+    private async Task ValidatePinnedMemberAsync(PublishedToolSetMember selected, CancellationToken cancellationToken)
+    {
+        var current = await store.GetExactAsync<ToolResource>(ScopedResourceAddress.Create(
+            selected.ToolScopeRef, selected.ToolNamespace, ToolResourceKinds.Tool, selected.ToolName), cancellationToken);
+        if (current is null || current.Value.Uid != selected.ToolUid || current.Value.Generation != selected.ToolGeneration)
+            throw new ToolSetValidationException("tool_set_member_stale", $"Published Tool member '{selected.ToolNamespace}/{selected.ToolName}' no longer matches its pinned revision.");
+        if (!current.Value.Definition.Enabled || current.Value.Definition.Discovery?.Available != true)
+            throw new ToolSetValidationException("tool_set_member_unavailable", $"Published Tool member '{selected.ToolNamespace}/{selected.ToolName}' is unavailable.");
+        var provider = await store.GetExactAsync<ToolProviderResource>(ScopedResourceAddress.Create(
+            selected.ProviderScopeRef, selected.ProviderNamespace, ToolResourceKinds.ToolProvider, selected.ProviderName), cancellationToken);
+        if (provider is null || provider.Value.Uid != selected.ProviderUid || provider.Value.Generation != selected.ProviderGeneration)
+            throw new ToolSetValidationException("tool_set_member_provider_stale", $"Published Tool provider '{selected.ProviderNamespace}/{selected.ProviderName}' no longer matches its pinned revision.");
+        if (!provider.Value.Definition.Enabled)
+            throw new ToolSetValidationException("tool_set_member_provider_unavailable", $"Published Tool provider '{selected.ProviderNamespace}/{selected.ProviderName}' is unavailable.");
+    }
+
     public static void Validate(ToolSetResource resource)
     {
         if (resource.Kind != ToolResourceKinds.ToolSet || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ToolSetValidationException("tool_set_identity_invalid", "ToolSet kind and apiVersion are required.");
-        if (resource.ScopeRef is not { Kind: ResourceScopeKind.Workspace })
-            throw new ToolSetValidationException("tool_set_scope_invalid", "A ToolSet must belong to a Workspace scope.");
+        if (resource.ScopeRef is not { } scopeRef
+            || !ResourceScopePolicy.AllowedScopes(ToolResourceKinds.ToolSet).Contains(scopeRef.Kind))
+            throw new ToolSetValidationException("tool_set_scope_invalid", "A ToolSet must belong to an Instance, Tenant, or Workspace scope.");
         ValidateToken(resource.Name, "tool_set_name_invalid", "ToolSet name");
         if (string.IsNullOrWhiteSpace(resource.Definition?.DisplayName) || resource.Definition.DisplayName.Length > 200)
             throw new ToolSetValidationException("tool_set_display_name_invalid", "ToolSet display names must contain 1 to 200 characters.");
         if (resource.Definition.Description?.Length > 2_000)
             throw new ToolSetValidationException("tool_set_description_too_long", "ToolSet descriptions cannot exceed 2000 characters.");
         ValidateVersion(resource.Definition.Version);
-        if (resource.Definition.Members.Count == 0)
+        if (resource.Definition.Members.Count == 0
+            && (resource.Definition.Enabled || resource.Definition.Publish || !resource.Governance.IsManaged))
             throw new ToolSetValidationException("tool_set_members_required", "A ToolSet requires at least one Tool member.");
         var identities = new HashSet<string>(StringComparer.Ordinal);
         var routes = new HashSet<string>(StringComparer.Ordinal);

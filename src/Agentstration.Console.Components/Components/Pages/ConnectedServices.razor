@@ -1,0 +1,68 @@
+@page "/connected-services"
+@implements IDisposable
+@inject IConnectedServicesClient Client
+@inject IServiceProvider Services
+@inject ConsoleContextState Context
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ConnectedServiceStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<PageTitle>@T("ConnectedServices") · Agentstration</PageTitle>
+<ResourceCollectionTemplate TItem="ConnectedServiceResource" Title="@T("ConnectedServices")" Description="@T("List.Description")"
+                            TestId="connected-services" RowTestId="connected-service-row" ContextKey="@contextKey" IconName="puzzle"
+                            IdentityColumn="IdentityColumn" Columns="Columns" AdditionalFilters="ExtraFilters" Items="PageItems"
+                            Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState"
+                            SearchEnabled SearchLabel="@Shared["Search"]" SearchPlaceholder="@T("Search")"
+                            EmptyTitle="@T("Empty")" EmptyMessage="@T("Empty.Message")" EmptyActions="CreateAction" PrimaryActions="CreateAction"
+                            OnRefresh="LoadAsync" OnRetry="RetryAsync">
+    <ItemActions Context="item"><CollectionActions ResourceName="@item.Name">
+        <a href="@(DetailsUrl(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
+        @if (CanPreviewEdit(item)) { <a href="@(DetailsUrl(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Shared["EditDefinition"]</a> }
+        <button type="button" disabled="@(item.ScopeRef is null)" data-testid="connected-service-preview" @onclick="() => OpenPreview(item)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+    </CollectionActions></ItemActions>
+</ResourceCollectionTemplate>
+
+<ResourceCollectionPreview @ref="preview" ResourceKind="@ConnectedServiceResourceKinds.ConnectedService" ContextKey="@contextKey" Enabled="@(contextKey is not null && Context.Error is null && loadState.Status != ResourceLoadStatus.Forbidden && Context.HasPermission(AuthorizationPermissions.ResourcesRead))">
+    <ChildContent Context="address"><ConnectedServiceResourcePreview Address="address" OverviewHref="@PreviewUrl(address, "overview")" DefinitionHref="@PreviewUrl(address, "definition/configuration")" /></ChildContent>
+</ResourceCollectionPreview>
+
+@code {
+    private ResourceCollectionPreview? preview;
+    private bool CanPreviewEdit(ConnectedServiceResource item) => !item.Governance.IsManaged && Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && ResourceOwnershipContext.CanManage(item.ScopeRef, Services);
+    private void OpenPreview(ConnectedServiceResource item) { if (item.ScopeRef is { } owner) preview?.Open(ScopedResourceAddress.Create(owner, item.Namespace, ConnectedServiceResourceKinds.ConnectedService, item.Name)); }
+    private string PreviewUrl(ScopedResourceAddress address, string section) => ResourceOwnershipContext.Resource(Services, "/connected-services", address.Name, address.Namespace, address.ScopeRef).Split('#')[0] + "#" + section;
+    private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
+    private RenderFragment? CreateAction => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
+        ? @<PermissionGate Permission="@AuthorizationPermissions.ResourcesWrite"><a class="button-primary" href="@ResourceOwnershipContext.PreserveNavigation("/connected-services/new", Services)" data-testid="connected-service-create">@T("Create")</a></PermissionGate> : null;
+    private CollectionColumn<ConnectedServiceResource> IdentityColumn => new("identity", T("Name"), item => @<CollectionIdentity DisplayName="@item.Definition.DisplayName" Namespace="@item.Namespace.Value" Name="@item.Name" Href="@(DetailsUrl(item) + "#overview")" IconName="puzzle" Domain="tools" data-testid="connected-service-name-link">
+        <IconBadges><ResourceScopeBadge ScopeRef="item.ScopeRef" IconOnly /><StatusBadge Text="@StatusLabel(Availability(item))" Status="@StatusColor(Availability(item))" IconOnly /><ManagedResourceBadge IsManaged="@item.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(item.ScopeRef, Services))" IconOnly /></IconBadges>
+    </CollectionIdentity>)
+    {
+        Filters = [new("availability", T("StatusFilter"), CollectionFilterKind.Choice)
+        {
+            Placeholder = T("AllStatuses"),
+            Options = Enum.GetValues<ConnectedServiceAvailability>().Select(status => new CollectionFilterOption(status.ToString(), StatusLabel(status))).ToArray()
+        }]
+    };
+    private IReadOnlyList<CollectionColumn<ConnectedServiceResource>> Columns =>
+    [
+        new("type", T("Type"), item => @<span><strong>@item.Definition.Type.Type.Name</strong><br /><small>@item.Definition.Type.Version</small></span>)
+        {
+            Filters = [new("type", T("TypeFilter"), CollectionFilterKind.Choice)
+            {
+                Placeholder = T("AllTypes"),
+                Options = (items ?? []).Select(item => item.Definition.Type.Type.Name).Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray()
+            }]
+        }
+    ];
+    private IReadOnlyList<CollectionFilter> ExtraFilters =>
+    [
+        new("namespace", Shared["Namespace"], CollectionFilterKind.Choice)
+        {
+            Options = (items ?? []).Select(item => item.Namespace.Value).Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray()
+        }
+    ];
+    private string DetailsUrl(ConnectedServiceResource resource) => ResourceOwnershipContext.Resource(Services, "/connected-services", resource.Name, resource.Namespace, resource.ScopeRef);
+    private string StatusLabel(ConnectedServiceAvailability status) => T($"Availability.{status}");
+    private static ConnectedServiceAvailability Availability(ConnectedServiceResource item) => item.ObservedState?.Availability ?? (item.Definition.Enabled ? ConnectedServiceAvailability.Stale : ConnectedServiceAvailability.Disabled);
+    private static UiStatus StatusColor(ConnectedServiceAvailability status) => status switch { ConnectedServiceAvailability.Ready => UiStatus.Success, ConnectedServiceAvailability.Stale => UiStatus.Warning, ConnectedServiceAvailability.Unavailable => UiStatus.Danger, _ => UiStatus.Neutral };
+}

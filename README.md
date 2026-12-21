@@ -14,7 +14,7 @@ It is built on the Microsoft .NET AI stack and currently executes agents through
 
 ### Governed agent platform
 
-- declarative, workspace-scoped Agents, model providers, Model Profiles, deployments, Extension registrations and tool catalogs;
+- declarative, scoped Agents, Model Profiles, deployments, Extension registrations and tool catalogs, with Instance-owned model and runtime infrastructure;
 - Ollama, llama.cpp and LocalAI integrations through autonomous, versioned AEP contributions;
 - governed Tool execution with enablement checks, ordered hooks, workspace guards, human approval and durable audit records;
 - local Secrets and Vault management;
@@ -61,6 +61,15 @@ Packs form a distribution layer above these boundaries. The repository produces 
 
 The Agentstration Extension Protocol SDK, conformance validator, CLI, samples and standalone Inspector are staged autonomously in [`aep/`](aep/README.md). AEP gives extensions versioned discovery, capability and option contracts without leaking provider-specific concerns into portable Agentstration resources.
 
+The ten autonomous extension executables live in [`src/extensions/`](src/extensions/),
+with their existing project names and independent packaging. Product-owned extension
+management modules remain directly under `src/`; the MAF AWP Worker is a separate
+executable outside the extension directory.
+
+Connected Services, their service types and their protocol-specific operation types are scoped product resources. A type may be bootstrapped by Core, authored by a user or materialized from an AEP contribution with extension governance; a configured service pins one exact type revision, while durable Flow-backed discovery materializes validated read-only operations. The REST surfaces and localized Console journeys are documented in [Connected Services API](docs/reference/connected-services.md); consumer bindings such as Storage/OpenDAL remain explicit and do not couple extensions together.
+
+The standalone Agentstration Storage Contract SDK is staged in [`asc/`](asc/README.md): neutral bounded content and document contracts, MCP client/server adapters, offline samples and conformance tests. Its `ASC.mcp.v1` exposure integrates product Storage resources through explicit AEP mappings; it does not promise durable Snapshot retention.
+
 Read the [architecture overview](https://docs.agentstration.io/architecture/overview) and [current capabilities reference](https://docs.agentstration.io/reference/current-capabilities) for the detailed boundaries and guarantees.
 
 ## Quick start
@@ -102,7 +111,11 @@ The authoritative server generates its RS256 delegation key in `Data:Directory` 
 
 Use `--launch-profile http-NoBootstrap` or `--launch-profile https-NoBootstrap` to start Development without applying initial profiles. These launch profiles retain the catalog path and selected profiles but set `InitialBootstrapEnabled` to `false`. Published applications, Production, and runs using `--no-launch-profile` do not activate the Development profile. Without declarative bootstrap, `/bootstrap` remains available to create the first global local administrator plus the initial Tenant and Workspace interactively.
 
+An enabled startup skips a composition that already succeeded for the same target with the same ordered profiles, files, and configured bindings. See the [declarative bootstrap reference](docs/reference/declarative-bootstrap.md).
+
 When `Agentstration.AppHost` is the Visual Studio startup project, select its `https` profile for the default bootstrap or `https-NoBootstrap` to disable it for the orchestrated Console resource.
+
+For occasional access from another machine on your private network, select the AppHost's `https-LAN` profile (`https-LAN-NoBootstrap` without initial bootstrap). It adds HTTPS access to the Console on port `7101` and Workplace on port `7181`. See the [LAN profile setup](docs/getting-started/local-installation.md#optional-aspire-lan-profile) for certificate and firewall configuration.
 
 Aspire also starts one independent Microsoft Agent Framework Runtime Worker by default. Set
 `Agentstration:RuntimeWorkers:Count` on the AppHost to start between 1 and 16 independently
@@ -127,6 +140,7 @@ metadata:
   name: workspace-tools
 definition:
   displayName: Workspace tools
+  version: 1.0.0
   description: Reusable tools and agents for one Workspace
   targetScope: workspace
   bindings:
@@ -136,6 +150,8 @@ definition:
       description: Model Profile selected for the reusable agents
       required: true
 ```
+
+Use an explicit `X.Y.Z` version for each profile release. A descriptor without a version uses `1.0.0`. After the first application, changing the profile contents under the same version is rejected. Open **System → Bootstrap profiles → Applied Bootstrap profiles** to see registered versions and the application history for the exact Instance, Tenant, or Workspace. Each application lists the resources it processed. The resource Identity card shows **Applied by** with its Bootstrap profile version. Pack-managed resources keep their Pack origin.
 
 Workspace profiles can declare typed bindings so their ordinary editable resources do not embed environment-specific names. The Console asks for each target before preview; API callers provide the same profile-qualified selections. A binding may define `defaultTarget` for non-interactive use. Only a structured reference object is substituted, never arbitrary YAML text:
 
@@ -165,7 +181,7 @@ definition:
   bindings: []
 ```
 
-A Workspace profile may also create ordinary `ModelProvider`, `RuntimeProfile`, `ModelProfile`, `Agent`, `Flow`, and `Entry` resources directly from their normal YAML manifests. Unlike resources installed from a Pack, these resources have no Pack provenance and remain editable through their usual Console and API surfaces. Files and YAML documents are evaluated in lexical order, so dependencies must precede their consumers: provider and runtime profile, then model profile, agent, flow, and entry. A Model Provider must reference an Extension Registration already available in the target Workspace. A published Entry targeting a Flow requires that Flow to already have, or create earlier in the same application, an active published version.
+A Bootstrap profile may create ordinary resources directly from their normal YAML manifests. `ModelProvider` and `RuntimeProfile` are Instance-only and must be declared in an Instance profile. `ModelProfile`, `Agent`, and Flow follow the profile target and may be Instance-, Tenant-, or Workspace-owned; `Entry` remains Workspace-owned. Narrower consumers require explicit access grants to protected ancestor resources. Unlike resources installed from a Pack, directly created resources have no Pack provenance and remain editable through their usual Console and API surfaces. Files and YAML documents are evaluated in lexical order, and an Instance infrastructure profile must be applied before a narrower consumer profile. A published Entry targeting a Flow requires that Flow to already have, or create earlier in the same application, an active published version.
 
 For example, this creates an editable Agent using resources declared earlier in the same profile:
 
@@ -181,6 +197,7 @@ definition:
     name: support-model
   runtimeProfile:
     name: local-runtime
+    scopeRef: /instance
   tools: []
 ```
 
@@ -230,7 +247,9 @@ Replace `ollama.yml` with `base.yml`, `llama-cpp.yml`, or `localai.yml` to selec
 
 For Aspire, set `Agentstration:Storage:Provider=PostgreSql`. Its generated password is persisted in user-secrets and relational data is kept in the worktree-isolated Docker volume `agentstration-<slot>-<instance-id>-postgresql`; file-backed state remains under the slot data directory. See [configuration](docs/getting-started/configuration.md#postgresql-storage-profile) for startup behavior, reset, troubleshooting, and backup guidance.
 
-Aspire starts Agentstration's local AEP extensions against existing inference servers. The Microsoft Foundry extension is opt-in through `Foundry:Enabled=true` or the optional Compose overlay; each Model Provider supplies its own endpoints and downstream identity through AEP Value Bindings. It supports deployment discovery, text chat, streaming and governed Tool calls. The optional Crawl4AI acquisition extension uses `Crawl4AI:Enabled=true`; Aspire then starts its pinned, authenticated Crawl4AI container by default, while `Crawl4AI:Provisioning=External` preserves connection to an independently operated service. See [Crawl4AI web acquisition](docs/reference/crawl4ai-web-acquisition.md). Provider-specific Compose files isolate Ollama, llama.cpp, and LocalAI, with each topology owning its inference service and model storage. No topology downloads a model implicitly. Follow the [local installation guide](https://docs.agentstration.io/getting-started/local-installation) and [model provider guide](https://docs.agentstration.io/concepts/model-providers) for provider-specific setup.
+Set `OpenDal__Enabled=true` before starting Aspire to launch the [OpenDAL Storage extension](docs/reference/opendal-extension.md#run-with-aspire-in-development). Aspire supplies its local storage directory and AEP enrollment settings.
+
+Aspire starts Agentstration's local AEP extensions against existing inference servers. The Microsoft Foundry extension is opt-in through `Foundry:Enabled=true` or the optional Compose overlay; each Model Provider supplies its own endpoints and downstream identity through AEP Value Bindings. It supports deployment discovery, text chat, streaming and governed Tool calls. The optional Crawl4AI acquisition extension uses `Crawl4AI:Enabled=true`; Aspire then starts its pinned, authenticated Crawl4AI container by default, while `Crawl4AI:Provisioning=External` preserves connection to an independently operated service. See [Crawl4AI web acquisition](docs/reference/crawl4ai-web-acquisition.md). The independently deployed [governed OpenAPI extension](docs/reference/openapi-extension.md) validates OpenAPI 3.0/3.1 contracts, discovers bounded operations, and invokes only explicitly promoted Data Source targets. Provider-specific Compose files isolate Ollama, llama.cpp, and LocalAI, with each topology owning its inference service and model storage. No topology downloads a model implicitly. Follow the [local installation guide](https://docs.agentstration.io/getting-started/local-installation) and [model provider guide](https://docs.agentstration.io/concepts/model-providers) for provider-specific setup.
 
 ## Build and test
 

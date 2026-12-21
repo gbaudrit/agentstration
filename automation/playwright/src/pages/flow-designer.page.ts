@@ -38,6 +38,10 @@ export class FlowDesignerPage {
       steps: [
         { type: 'input', name: 'input', displayName: 'Input' },
         {
+          type: 'condition', name: 'decision', displayName: 'Decision', mode: 'Simple',
+          left: '${input.approved}', operator: 'equals', right: 'true',
+        },
+        {
           type: 'output', name: 'completed', displayName: 'Completed', outcome: 'success',
           outputMapping: '${transition.output}',
         },
@@ -47,19 +51,25 @@ export class FlowDesignerPage {
         },
       ],
       transitions: [
-        { id: 'input-completed-completed', fromStep: 'input', event: 'completed', toStep: 'completed' },
-        { id: 'input-error-error', fromStep: 'input', event: 'error', toStep: 'error' },
+        { id: 'input-completed-decision', fromStep: 'input', event: 'completed', toStep: 'decision' },
+        { id: 'decision-true-completed', fromStep: 'decision', event: 'true', toStep: 'completed' },
+        { id: 'decision-false-error', fromStep: 'decision', event: 'false', toStep: 'error' },
       ],
       designer: {
         preferredLayout: 'Horizontal',
         nodePositions: {
           input: { x: 80, y: 220 },
-          completed: { x: 520, y: 120 },
-          error: { x: 520, y: 360 },
+          decision: { x: 420, y: 220 },
+          completed: { x: 780, y: 120 },
+          error: { x: 780, y: 360 },
         },
       },
     };
     await this.updateDraft(consoleUrl, name, created, definition);
+    const validation = await this.page.request.post(`${consoleUrl}/api/flows/${encodeURIComponent(name)}/validate`);
+    const validationBody = await validation.text();
+    expect(validation.status(), validationBody).toBe(200);
+    expect(JSON.parse(validationBody).issues, 'The responsive fixture must start without validation issues.').toEqual([]);
     await this.open(consoleUrl, 'default', name);
     await expect(this.node('Input')).toBeVisible();
     return name;
@@ -387,32 +397,35 @@ export class FlowDesignerPage {
     await expect(this.page.locator('.save-state.saved')).toBeVisible();
   }
 
-  public async publishAsReadOnlyFixture(consoleUrl: string, name: string): Promise<void> {
+  public async publishUserFixture(consoleUrl: string, name: string): Promise<void> {
+    const draft = await this.getDraft(consoleUrl, name);
+    const update = await this.page.request.put(`${consoleUrl}/api/flows/${encodeURIComponent(name)}/draft`, {
+      headers: { 'If-Match': draft.eTag },
+      data: {
+        displayName: draft.value.displayName,
+        description: draft.value.description,
+        tags: draft.value.tags,
+        definition: draft.value.definition,
+      },
+    });
+    expect(update.status(), await update.text()).toBe(200);
+
     const publish = await this.page.request.post(`${consoleUrl}/api/flows/${encodeURIComponent(name)}/publish`, {
       data: { version: '1.0.0', activate: true },
     });
     expect(publish.status(), await publish.text()).toBe(201);
+  }
 
-    const current = await this.page.request.get(`${consoleUrl}/api/flows/${encodeURIComponent(name)}`);
-    const currentBody = await current.text();
-    expect(current.status(), currentBody).toBe(200);
-    const flow = JSON.parse(currentBody);
-    const update = await this.page.request.put(`${consoleUrl}/api/flows/${encodeURIComponent(name)}`, {
-      headers: { 'If-Match': current.headers()['etag'] },
-      data: {
-        description: flow.description,
-        version: flow.version,
-        enabled: flow.enabled,
-        definition: flow.definition,
-        metadata: { ...flow.metadata, 'agentstration.io/pack.name': 'flow-transition-ux-fixture' },
-        displayName: flow.displayName,
-      },
-    });
-    expect(update.status(), await update.text()).toBe(200);
+  public async expectPublishedUserFlowEditable(consoleUrl: string, namespace: string, name: string): Promise<void> {
+    await this.open(consoleUrl, namespace, name);
+    await expect(this.page.locator('.read-only-badge')).toHaveCount(0);
+    await expect(this.page.locator('.flow-port-handle:not(.locked)').first()).toBeVisible();
   }
 
   public async expectReadOnlyPublished(consoleUrl: string, namespace: string, name: string): Promise<void> {
-    await this.open(consoleUrl, namespace, name);
+    const response = await this.page.goto(`${consoleUrl}/namespaces/${encodeURIComponent(namespace)}/flows/${encodeURIComponent(name)}/designer?scopeRef=${encodeURIComponent('/instance')}&context=${encodeURIComponent('/instance')}`, { waitUntil: 'domcontentloaded' });
+    if (!response?.ok()) throw new Error(`Managed Flow designer returned HTTP ${response?.status() ?? 'no response'}.`);
+    await this.page.getByTestId(TestIds.flowObservability.designer).waitFor({ state: 'visible' });
     await expect(this.page.locator('.read-only-badge')).toBeVisible();
     await expect(this.page.locator('.flow-port-handle.locked').first()).toBeVisible();
     await expect(this.page.locator('.flow-port-handle:not(.locked)')).toHaveCount(0);
@@ -494,15 +507,17 @@ export class FlowDesignerPage {
     const controls = focusMode
       ? this.page.locator('.designer-focus-toolbar')
       : this.page.locator('.designer-view-controls');
-    await expect(controls).toBeVisible();
-    const bounds = await controls.boundingBox();
-    const viewport = this.page.viewportSize();
-    expect(bounds).not.toBeNull();
-    expect(viewport).not.toBeNull();
-    expect(bounds!.x).toBeGreaterThanOrEqual(0);
-    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport!.width + 1);
-    expect(bounds!.y).toBeGreaterThanOrEqual(0);
-    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport!.height + 1);
+    await expect(async () => {
+      await expect(controls).toBeVisible();
+      const bounds = await controls.boundingBox();
+      const viewport = this.page.viewportSize();
+      expect(bounds).not.toBeNull();
+      expect(viewport).not.toBeNull();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport!.width + 1);
+      expect(bounds!.y).toBeGreaterThanOrEqual(0);
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport!.height + 1);
+    }).toPass({ timeout: 15_000 });
   }
 
   public async runCollapsedVerificationExpecting(issueCount: number): Promise<void> {
@@ -510,8 +525,10 @@ export class FlowDesignerPage {
     await expect(dock).not.toHaveClass(/expanded/);
     await expect(this.page.getByTestId(TestIds.flowObservability.designerValidate)).toBeVisible();
     await this.validate();
-    await expect(dock.locator('.validation-count')).toHaveText(new RegExp(`^${issueCount}\\b`));
+    // Expansion follows SetIssues in the completed validation response; the old
+    // count can remain visible while the request is still running.
     await expect(dock).toHaveClass(/expanded/);
+    await expect(dock.locator('.validation-count')).toHaveText(new RegExp(`^${issueCount}\\b`));
   }
 
   public async collapseValidation(): Promise<void> {

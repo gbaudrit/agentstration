@@ -1,0 +1,140 @@
+@using Agentstration.JsonSchemaToEdm
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+
+@if (nodes.Count > 0)
+{
+    @if (ShowNode)
+    {
+        <FormField Label="@Localizer["StructuredModel.SourcePath"]" Required="true">
+            <ClearableSelect TValue="string" AllowClear="false" Value="@(Value?.SourcePointer ?? NoSelection)" ValueChanged="SelectNodeAsync" disabled="@ReadOnly" data-testid="structured-materialization-node">
+                @if (Value is null) { <option disabled value="@NoSelection">@Localizer["Materialization.ChooseRoot"]</option> }
+                @foreach (var node in nodes)
+                {
+                    <option value="@node.Path">
+                        @(node.Path.Length == 0 ? Localizer[node.Collection ? "Materialization.RootCollection" : "StructuredModel.Root"].Value : node.Path)
+                        · @Localizer[node.Collection ? "StructuredModel.Collection" : "StructuredModel.Object"]
+                    </option>
+                }
+            </ClearableSelect>
+        </FormField>
+    }
+    @if (ShowFields && Selected is { } selected)
+    {
+        <details class="mapping-card structured-selection" open>
+            <summary>@Localizer["Materialization.RecordProperties"]</summary>
+            <fieldset disabled="@(ReadOnly || FieldsReadOnly)" aria-label="@Localizer["StructuredModel.Selection"]">
+                @Fields(selected.Fields, Value?.Properties ?? [])
+            </fieldset>
+        </details>
+    }
+}
+else if (ShowNode && Schema is not null)
+{
+    <p role="status">@Localizer["StructuredModel.NoFields"]</p>
+}
+
+@code {
+    [Parameter] public JsonElement? Schema { get; set; }
+    [Parameter] public StructuralSelection? Value { get; set; }
+    [Parameter] public EventCallback<StructuralSelection?> ValueChanged { get; set; }
+    [Parameter] public IReadOnlyList<MaterializationCandidate> Candidates { get; set; } = [];
+    [Parameter] public bool ShowNode { get; set; } = true;
+    [Parameter] public bool ShowFields { get; set; } = true;
+    [Parameter] public bool FieldsReadOnly { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+
+    private IReadOnlyList<StructuredSchemaNode> nodes = [];
+    private JsonElement? previous;
+    private const string NoSelection = "-";
+    private StructuredSchemaNode? Selected => nodes.FirstOrDefault(node => node.Path == Value?.SourcePointer);
+
+    protected override void OnParametersSet()
+    {
+        if (!Nullable.Equals(previous, Schema))
+        {
+            previous = Schema;
+            nodes = Schema is { } schema ? StructuredSchemaFields.Read(schema) : [];
+        }
+    }
+
+    private Task SelectNodeAsync(string? path) =>
+        ReadOnly || path is null || !nodes.Any(node => node.Path == path)
+            ? Task.CompletedTask
+            : ValueChanged.InvokeAsync(Candidates.FirstOrDefault(candidate => candidate.Selection.SourcePointer == path)?.Selection ?? new(path, []));
+
+    private RenderFragment Fields(IReadOnlyList<StructuredSchemaField> fields, IReadOnlyList<PropertySelection> selection) => @<ul class="structured-field-tree">
+        @foreach (var field in fields)
+        {
+            var current = selection.FirstOrDefault(item => item.SourceName == field.Name);
+            <li @key="field.Path">
+                <div class="selection-row">
+                    <label class="selection-name">
+                        <input type="checkbox" checked="@(current is not null)" @onchange="args => SelectFieldAsync(field.Path, args.Value is true)"
+                            data-field-path="@field.Path" />
+                        <span><code>@field.Name</code>@if (field.Type.Length > 0) { <small>@field.Type</small> }</span>
+                    </label>
+                    @if (current is not null)
+                    {
+                        <div class="selection-target">
+                            <span aria-hidden="true">→</span>
+                            <ClearableText Value="@(current.TargetName ?? field.Name)" UpdateOnInput="false"
+                                aria-label="@Localizer["Materialization.TargetNameFor", field.Name]"
+                                ValueChanged="alias => RenameFieldAsync(field.Path, alias)" />
+                        </div>
+                    }
+                    else
+                    {
+                        <small class="selection-excluded">@Localizer["Materialization.Excluded"]</small>
+                    }
+                </div>
+                @if (field.Children.Count > 0)
+                {
+                    @Fields(field.Children, current?.Children ?? [])
+                }
+            </li>
+        }
+    </ul>;
+
+    private Task SelectFieldAsync(string pointer, bool selected) =>
+        ChangeAsync(pointer, (current, field) => selected
+            ? current with { Children = current.Children ?? DefaultChildren(field) }
+            : null);
+
+    private static IReadOnlyList<PropertySelection>? DefaultChildren(StructuredSchemaField field) => field.Children.Count == 0
+        ? null : field.Children.Select(child => new PropertySelection(child.Name, DefaultChildren(child))).ToArray();
+
+    private Task RenameFieldAsync(string pointer, string? targetName) =>
+        ChangeAsync(pointer, (current, _) => current with { TargetName = string.IsNullOrWhiteSpace(targetName) ? null : targetName.Trim() });
+
+    private Task ChangeAsync(string pointer, Func<PropertySelection, StructuredSchemaField, PropertySelection?> change)
+    {
+        if (ReadOnly || FieldsReadOnly || Selected is not { } root) return Task.CompletedTask;
+        var value = Value?.SourcePointer == root.Path ? Value : new(root.Path, []);
+        var path = pointer[(root.Path.Length + 1)..].Split('/').Select(segment => segment.Replace("~1", "/", StringComparison.Ordinal)
+            .Replace("~0", "~", StringComparison.Ordinal)).ToArray();
+        return ValueChanged.InvokeAsync(value with { Properties = Update(root.Fields, value.Properties, path, 0, change) });
+    }
+
+    private static IReadOnlyList<PropertySelection> Update(IReadOnlyList<StructuredSchemaField> fields,
+        IReadOnlyList<PropertySelection> selected, string[] path, int index, Func<PropertySelection, StructuredSchemaField, PropertySelection?> change)
+    {
+        var result = new List<PropertySelection>();
+        foreach (var field in fields)
+        {
+            var current = selected.FirstOrDefault(item => item.SourceName == field.Name);
+            if (field.Name == path[index])
+            {
+                current ??= new(field.Name);
+                if (index == path.Length - 1)
+                    current = change(current, field);
+                else
+                {
+                    var children = Update(field.Children, current.Children ?? [], path, index + 1, change);
+                    current = children.Count == 0 ? null : current with { Children = children };
+                }
+            }
+            if (current is not null) result.Add(current);
+        }
+        return result;
+    }
+}

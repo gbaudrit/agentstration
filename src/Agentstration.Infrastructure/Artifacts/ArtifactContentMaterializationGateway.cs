@@ -17,7 +17,7 @@ public sealed class ArtifactContentMaterializationGateway(
     FlowService flows,
     FlowRunService runs,
     ICurrentRequestContext requestContext,
-    TimeProvider timeProvider) : IArtifactContentMaterializationGateway
+    TimeProvider timeProvider, IArtifactMaterializationAdmission? admission = null) : IArtifactContentMaterializationGateway
 {
     private const int PageSize = 200;
     private const int MaximumScannedRuns = 2000;
@@ -30,16 +30,20 @@ public sealed class ArtifactContentMaterializationGateway(
     {
         _ = await artifacts.GetFlowRunArtifactForContentReadAsync(artifactId, true, cancellationToken)
             ?? throw Error("flow_run_artifact_not_found", $"FlowRunArtifact '{artifactId}' was not found.");
+        if (admission is not null) await admission.EnsureAsync(artifactId, cancellationToken);
         var current = Current();
         var flowName = string.IsNullOrWhiteSpace(request.FlowName)
             ? ArtifactPlatformResourceProvisioner.StorageReadFlowName
             : request.FlowName.Trim();
+        var flowScopeRef = string.IsNullOrWhiteSpace(request.FlowName)
+            ? ResourceScopeRef.Instance
+            : (ResourceScopeRef?)null;
         var flowNamespace = ResourceNamespace.Parse(request.FlowNamespace);
         var input = JsonSerializer.SerializeToElement(new { flowRunArtifactId = artifactId.ToString() });
         try
         {
             var requestedFlow = new FlowReference(new FlowId(flowName, flowNamespace), request.FlowVersion,
-                string.IsNullOrWhiteSpace(request.FlowVersion), flowNamespace);
+                string.IsNullOrWhiteSpace(request.FlowVersion), flowNamespace, flowScopeRef);
             var resolvedFlow = await flows.ResolveAsync(new WorkspaceId(current.WorkspaceId), requestedFlow,
                 flowNamespace, cancellationToken);
             if (!resolvedFlow.Metadata.TryGetValue(FlowMetadataKeys.Contract, out var contract)
@@ -48,7 +52,8 @@ public sealed class ArtifactContentMaterializationGateway(
                     $"Flow '{resolvedFlow.FlowId}' does not implement '{ArtifactFlowContracts.StorageRead}'.");
             var submission = await submissions.SubmitAsync(new SubmitRootFlowCommand(
                 new WorkspaceId(current.WorkspaceId),
-                new FlowReference(resolvedFlow.FlowId, resolvedFlow.Version, false, resolvedFlow.FlowId.Namespace),
+                new FlowReference(resolvedFlow.FlowId, resolvedFlow.Version, false,
+                    resolvedFlow.FlowId.Namespace, resolvedFlow.ScopeRef),
                 input,
                 FlowInvocationOrigin.Console,
                 current.PrincipalId.ToString("D"),
@@ -61,6 +66,15 @@ public sealed class ArtifactContentMaterializationGateway(
                 Type: "artifact-storage-read",
                 Instruction: $"Materialize durable Artifact '{artifactId}'.",
                 Title: $"Read durable Artifact {artifactId}"), cancellationToken);
+            if (admission is not null)
+            {
+                try { await admission.EnsureAsync(artifactId, cancellationToken); }
+                catch (ArtifactValidationException)
+                {
+                    _ = await runs.CancelAsync(submission.FlowRun.Run.Id, submission.FlowRun.Run.Scope, CancellationToken.None);
+                    throw;
+                }
+            }
             return Snapshot(submission.FlowRun.Run, artifactId);
         }
         catch (ArtifactValidationException) { throw; }

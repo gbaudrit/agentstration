@@ -1,0 +1,40 @@
+.tool-catalog-owner {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+}
+
+.tool-catalog-extension {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    width: fit-content;
+    color: var(--text);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.tool-catalog-extension:hover {
+    color: var(--primary);
+    text-decoration: underline;
+}
+
+.tool-catalog-provenance {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: .7rem;
+}
+
+.tool-catalog-provenance > span {
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface-2);
+}
+
+.tool-catalog-provenance code {
+    overflow-wrap: anywhere;
+}

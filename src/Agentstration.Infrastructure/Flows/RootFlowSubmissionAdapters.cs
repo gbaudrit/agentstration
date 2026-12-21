@@ -6,15 +6,20 @@ namespace Agentstration.Infrastructure.Flows;
 
 public sealed class RootFlowTargetResolver(FlowService flows) : IRootFlowTargetResolver
 {
+    public Task<ResolvedRootFlowTarget> ResolveAsync(FlowRunScope scope, FlowReference target,
+        System.Text.Json.JsonElement input, CancellationToken cancellationToken) =>
+        ResolveAsync(scope, target, input, [], cancellationToken);
+
     public async Task<ResolvedRootFlowTarget> ResolveAsync(
         FlowRunScope scope,
         FlowReference target,
         System.Text.Json.JsonElement input,
+        IReadOnlyList<Agentstration.Secrets.Abstractions.SecretInputReference> secretInputs,
         CancellationToken cancellationToken)
     {
-        var resolved = await flows.ResolveAsync(scope.WorkspaceId, target, target.FlowId.Namespace, cancellationToken);
-        FlowRunService.ValidateInput(resolved.Graph?.InputSchema, input);
-        return new(new FlowReference(resolved.FlowId, resolved.Version, false, resolved.FlowId.Namespace));
+        var resolved = await flows.ResolveAsync(scope.AccessScopeRef, target, target.FlowId.Namespace, cancellationToken);
+        FlowRunService.ValidateInput(resolved.Graph?.ResolveInputSchema(), input, secretInputs);
+        return new(new FlowReference(resolved.FlowId, resolved.Version, false, resolved.FlowId.Namespace, resolved.ScopeRef));
     }
 }
 
@@ -40,7 +45,16 @@ public sealed class RootFlowRunGateway(FlowRunService runs) : IRootFlowRunGatewa
             request.InteractionId,
             request.WorkTaskId,
             request.TriggerMessageId,
-            request.Scope), cancellationToken);
+            request.Scope)
+        {
+            DefinitionScopeRef = request.Target.ScopeRef,
+            SecretInputs = request.SecretInputs,
+            ToolInvocationOwner = request.ToolInvocationOwner,
+            ToolExecutionDeadline = request.ToolExecutionDeadline,
+            PersistToolArguments = request.PersistToolArguments,
+            PersistToolResponses = request.PersistToolResponses,
+            PersistModelPrompt = request.PersistModelPrompt
+        }, cancellationToken);
         return new(stored.Value, stored.ETag);
     }
 }

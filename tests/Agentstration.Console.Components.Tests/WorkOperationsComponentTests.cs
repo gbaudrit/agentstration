@@ -63,7 +63,8 @@ public sealed class WorkOperationsComponentTests
     [TestMethod]
     public void RealtimeStateNeverPretendsOfflineIsLive()
     {
-        using var context = new BunitContext();
+        using var culture = new CultureScope("en-US");
+        using var context = CreateContext();
         var rendered = context.Render<RealtimeStatus>(parameters => parameters.Add(value => value.State, WorkOperationsRealtimeState.Offline));
         Assert.IsTrue(rendered.Markup.Contains("Offline", StringComparison.Ordinal)); Assert.IsFalse(rendered.Markup.Contains("> Live<", StringComparison.Ordinal));
     }
@@ -113,7 +114,7 @@ public sealed class WorkOperationsComponentTests
 
         Assert.AreEqual("Créer un agent", agents["CreateAgent"].Value);
         Assert.AreEqual("Définissez, publiez et exploitez des ressources d’agents spécialisés.", agents["Description"].Value);
-        Assert.AreEqual("Gen", agents["GenerationHeader"].Value);
+        Assert.AreEqual("Génération", agents["GenerationHeader"].Value);
         Assert.AreEqual("1 déployé(s)", agents["DeployedCount", 1].Value);
         Assert.AreEqual("Déployé", agents["StatusDeployed"].Value);
         Assert.AreEqual("Prêt", deployments["Status.Ready"].Value);
@@ -124,6 +125,7 @@ public sealed class WorkOperationsComponentTests
         Assert.AreEqual("Exécutions d’agents", agentRuns["Title"].Value);
         Assert.AreEqual("Aucune exécution d’agent", agentRuns["EmptyTitle"].Value);
         Assert.AreEqual("Données brutes", agentRunnerInspector["Tab.Raw"].Value);
+        Assert.AreEqual("Périmètre de définition", agentRunnerInspector["DefinitionScope"].Value);
         Assert.AreEqual("Exécutions récentes de l’agent", agentRunnerInspector["RecentAgentRuns"].Value);
         Assert.AreEqual("Copier la requête JSON", agentRunnerInspector["CopyRequestJson"].Value);
         Assert.AreEqual("Nouveau Flow", flows["NewFlow"].Value);
@@ -131,6 +133,7 @@ public sealed class WorkOperationsComponentTests
         Assert.AreEqual("Exécutions de Flow", flowRuns["Title"].Value);
         Assert.AreEqual("En attente d’une saisie", flowRuns["Status.WaitingForInput"].Value);
         Assert.AreEqual("Déroulement", flowRunDetails["ExecutionTimeline"].Value);
+        Assert.AreEqual("Périmètre de définition", flowRunDetails["DefinitionScope"].Value);
         Assert.AreEqual("Synthèse", flowRunDetails["Summary"].Value);
         Assert.AreEqual("Entrée / sortie", flowRunDetails["InputOutputTab"].Value);
         Assert.AreEqual("3 événements", flowRunDetails["EventCount.Many", 3].Value);
@@ -186,7 +189,7 @@ public sealed class WorkOperationsComponentTests
 
     private static BunitContext CreateContext()
     {
-        var context = new BunitContext();
+        var context = new BunitContext().WithCollectionPresentation();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         return context;
     }

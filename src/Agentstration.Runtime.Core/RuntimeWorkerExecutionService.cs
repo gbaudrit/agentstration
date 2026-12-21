@@ -4,12 +4,15 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Runtime.Core;
 
-public sealed class RuntimeWorkerExecutionService(
+public sealed partial class RuntimeWorkerExecutionService(
     RuntimeWorkerAssignmentService assignments,
     IRuntimeExecutionMaterialResolver materials,
     IRuntimeWorkerOperationGateway operations,
     RuntimeWorkerLeaseOptions leaseOptions,
-    RuntimeAssignmentLeaseGuardRegistry leaseGuards)
+    RuntimeAssignmentLeaseGuardRegistry leaseGuards,
+    IRuntimeDeferredPayloadProtector? deferredPayloads = null,
+    TimeProvider? clock = null,
+    RuntimeDeferredToolOptions? deferredOptions = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -91,6 +94,8 @@ public sealed class RuntimeWorkerExecutionService(
         JsonElement payload,
         CancellationToken cancellationToken)
     {
+        if (RuntimeDeferredToolProtocol.IsDeferredCheckpoint(schemaVersion))
+            throw new RuntimeExecutionMaterialException("deferred_tool_checkpoint_requires_suspension", "Use the deferred Tool suspension operation.");
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
         if (!string.Equals(compatibilityKey, authorization.Assignment.ExecutionMaterialDigest, StringComparison.Ordinal))
             throw new RuntimeExecutionMaterialException("checkpoint_incompatible", "The checkpoint compatibility key does not match the assigned execution material.");
@@ -99,10 +104,20 @@ public sealed class RuntimeWorkerExecutionService(
             ?? throw new InvalidOperationException("The persisted checkpoint could not be read back.");
     }
 
-    public Task<RuntimeAssignmentCheckpoint?> GetCheckpointAsync(
+    public async Task<RuntimeAssignmentCheckpoint?> GetCheckpointAsync(
         RuntimeAssignmentOwnershipProof proof,
         string checkpointId,
-        CancellationToken cancellationToken) => assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        var checkpoint = await assignments.GetCheckpointAsync(proof, checkpointId, cancellationToken);
+        return checkpoint is not null && RuntimeDeferredToolProtocol.IsDeferredCheckpoint(checkpoint.SchemaVersion)
+            ? checkpoint with
+            {
+                Payload = DeferredPayloads.Unprotect(proof.ExecutionScopeRef, proof.AssignmentId,
+                    checkpointId, checkpoint.Payload.GetString()!)
+            }
+            : checkpoint;
+    }
 
     public async Task<RuntimeGovernedModelResponse> InvokeModelAsync(
         RuntimeAssignmentOwnershipProof proof,
@@ -115,15 +130,22 @@ public sealed class RuntimeWorkerExecutionService(
     {
         ValidateModelRequest(messages, tools);
         var (authorization, material, agent) = await AuthorizeParticipantSideEffectAsync(proof, participantId, turnId, cancellationToken);
-        _ = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
+        var turn = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
             && value.AttemptId == turnAttemptId && string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The model call does not reference an authorized Turn and TurnAttempt.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         var options = material is RuntimeDirectAgentExecutionMaterial direct
             ? direct.Execution
-            : new RuntimeExecutionOptions();
+            : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
         return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
-            agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId), lease.Token);
+            agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
+        {
+            ExecutionScopeRef = material.ScopeRef,
+            RunId = material.RunId,
+            TurnId = turn.Id,
+            StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+            AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
+        }, lease.Token);
     }
 
     public async Task<IAsyncEnumerable<RuntimeGovernedModelUpdate>> StreamModelAsync(
@@ -138,7 +160,7 @@ public sealed class RuntimeWorkerExecutionService(
         ValidateModelRequest(messages, tools);
         var (authorization, material, agent) = await AuthorizeParticipantSideEffectAsync(
             proof, participantId, turnId, cancellationToken);
-        _ = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
+        var turn = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId
             && value.AttemptId == turnAttemptId && string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
                 "The model stream does not reference an authorized Turn and TurnAttempt.");
@@ -147,9 +169,16 @@ public sealed class RuntimeWorkerExecutionService(
         {
             var options = material is RuntimeDirectAgentExecutionMaterial direct
                 ? direct.Execution
-                : new RuntimeExecutionOptions();
+                : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
             var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
-                agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId), lease.Token);
+                agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
+            {
+                ExecutionScopeRef = material.ScopeRef,
+                RunId = material.RunId,
+                TurnId = turn.Id,
+                StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+                AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
+            }, lease.Token);
             return GuardStream(stream, lease, cancellationToken);
         }
         catch
@@ -167,6 +196,7 @@ public sealed class RuntimeWorkerExecutionService(
         Guid toolCallId,
         string toolId,
         JsonElement? arguments,
+        Guid invocationRequestId,
         CancellationToken cancellationToken)
     {
         if (arguments?.GetRawText().Length > MaximumToolArgumentsLength)
@@ -177,12 +207,39 @@ public sealed class RuntimeWorkerExecutionService(
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Tool call does not reference an authorized Turn and TurnAttempt.");
         var tool = agent.Tools.SingleOrDefault(value => string.Equals(value.Id, toolId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("tool_not_authorized", "The Tool is not declared by the assigned Agent revision.");
+        if (tool.Execution?.Deferred == true
+            || (tool.RequiresApproval && (material is RuntimeDirectAgentExecutionMaterial { DeferredToolIds.Count: > 0 }
+                || material is RuntimeRootFlowExecutionMaterial { SchemaVersion: RuntimeExecutionMaterialVersions.DeferredSequentialFlow })))
+            throw new RuntimeExecutionMaterialException("tool_batch_required", "The Tool must be executed through its durable batch.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        var capture = RuntimeToolCapturePolicy.Resolve(material, authorization.Assignment.TransientPayloads);
         return await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
             agent, tool, toolCallId, turnId, turnAttemptId, turn.StepExecutionId,
             material.TenantId, material.WorkspaceId, material.PrincipalId, material.RunId,
-            arguments, material is RuntimeDirectAgentExecutionMaterial direct ? direct.Execution.PersistToolArguments : null), lease.Token);
+            arguments, capture.PersistArguments)
+        {
+            InvocationRequestId = invocationRequestId,
+            TransientPayloads = authorization.Assignment.TransientPayloads,
+            RunDeadline = authorization.Assignment.RunDeadline,
+            PersistResponse = capture.PersistResponse,
+            HasSecretInputs = capture.HasSecretInputs,
+            StepName = StepName(authorization.Assignment, turn.StepExecutionId),
+            ExecutionScopeRef = material.ScopeRef,
+            LogicalScopeRef = material.LogicalScopeRef
+        }, lease.Token);
     }
+
+    private static bool AllowToolInputCapture(RuntimeExecutionMaterial material, RuntimeWorkerAssignment assignment) =>
+        !assignment.TransientPayloads && material is not RuntimeRootFlowExecutionMaterial { HasSecretInputs: true };
+
+    private static RuntimeExecutionOptions FlowModelOptions(RuntimeRootFlowExecutionMaterial? flow) => new()
+    {
+        PersistToolResponses = flow?.PersistToolResponses,
+        PersistModelPrompt = flow?.PersistModelPrompt == true
+    };
+
+    private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>
+        stepId is { } id ? assignment.StepExecutions.Single(step => step.Id == id).StepDefinitionId : null;
 
     public async Task<RuntimeGovernedArtifact> StoreArtifactAsync(
         RuntimeAssignmentOwnershipProof proof,
@@ -192,6 +249,8 @@ public sealed class RuntimeWorkerExecutionService(
         CancellationToken cancellationToken)
     {
         var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
+        if (authorization.Assignment.TransientPayloads)
+            throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         return await operations.StoreArtifactAsync(proof.WorkspaceId, proof.AssignmentId, name, contentType, content, lease.Token);
     }
@@ -210,8 +269,20 @@ public sealed class RuntimeWorkerExecutionService(
         var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Tool does not reference an authorized StepExecution.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        return await operations.InvokeFlowToolAsync(proof.WorkspaceId, step.FlowRunId,
+        return await operations.InvokeFlowToolAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
             step.StepDefinitionId, arguments, lease.Token);
+    }
+
+    public async Task<JsonElement> ProcessArtifactAsync(RuntimeAssignmentOwnershipProof proof,
+        Guid stepExecutionId, int index, string action, JsonElement arguments, CancellationToken cancellationToken)
+    {
+        if (arguments.GetRawText().Length > 1_048_576 || action is not ("open" or "prepare" or "finish" or "abort"))
+            throw new RuntimeExecutionMaterialException("artifact_processing_request_invalid", "The Artifact processing request is invalid or too large.");
+        var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
+        var step = AuthorizedFlowStep(authorization, stepExecutionId, "Artifact processing");
+        using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        return await operations.ProcessArtifactAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+            step.StepDefinitionId, index, action, arguments, lease.Token);
     }
 
     public async Task<RuntimeGovernedFlowArtifact> CaptureFlowArtifactAsync(
@@ -227,9 +298,11 @@ public sealed class RuntimeWorkerExecutionService(
             throw new RuntimeExecutionMaterialException("flow_artifact_request_too_large",
                 "A Flow Artifact request cannot exceed 1 MiB or 64 provenance entries.");
         var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
+        if (authorization.Assignment.TransientPayloads)
+            throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
         var step = AuthorizedFlowStep(authorization, stepExecutionId, "Flow Artifact capture");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        return await operations.CaptureFlowArtifactAsync(proof.WorkspaceId, step.FlowRunId,
+        return await operations.CaptureFlowArtifactAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
             step.StepDefinitionId, fileName, mediaType, content, provenance, lease.Token);
     }
 
@@ -242,7 +315,7 @@ public sealed class RuntimeWorkerExecutionService(
         var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
         var step = AuthorizedFlowStep(authorization, stepExecutionId, "Flow Artifact cleanup");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        await operations.CleanupFlowArtifactAsync(proof.WorkspaceId, step.FlowRunId,
+        await operations.CleanupFlowArtifactAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
             step.StepDefinitionId, artifact, lease.Token);
     }
 
@@ -261,7 +334,7 @@ public sealed class RuntimeWorkerExecutionService(
         JsonElement input,
         string purpose,
         int? iteration,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, RuntimeProcessUnit? processUnit = null)
     {
         var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
         if (authorization.Assignment.TargetKind != RuntimeAssignmentTargetKind.FlowRun)
@@ -269,11 +342,21 @@ public sealed class RuntimeWorkerExecutionService(
         var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The child Flow does not reference an authorized StepExecution.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        var child = await operations.CreateOrGetChildFlowAsync(proof.WorkspaceId, step.FlowRunId,
-            step.StepDefinitionId, input, purpose, iteration, lease.Token);
+        var child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+            step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, lease.Token);
         await assignments.RegisterChildFlowAsync(proof, child.RunId, lease.Token);
-        var material = await materials.ResolveFlowRunAsync(authorization.Assignment, child.RunId, lease.Token);
+        var terminal = child.Status is "Succeeded" or "Failed" or "Cancelled" or "TimedOut";
+        var material = terminal && authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.V1
+            ? null : await materials.ResolveFlowRunAsync(authorization.Assignment, child.RunId, lease.Token);
         return child with { Material = material };
+    }
+
+    public async Task CloseProcessAsync(RuntimeAssignmentOwnershipProof proof, Guid stepExecutionId, CancellationToken token)
+    {
+        var authorization = await AuthorizeSideEffectAsync(proof, token);
+        var step = AuthorizedFlowStep(authorization, stepExecutionId, "Process admission closure");
+        using var lease = await CreateLeaseGuardAsync(proof, authorization, token);
+        await operations.CloseProcessAsync(proof.ExecutionScopeRef, step.FlowRunId, step.StepDefinitionId, lease.Token);
     }
 
     private async Task<(RuntimeAssignmentAuthorization Authorization, RuntimeExecutionMaterial Material, RuntimeExecutionAgentMaterial Agent)>
@@ -334,7 +417,7 @@ public sealed class RuntimeWorkerExecutionService(
         var attempt = authorization.Assignment.CurrentAttempt
             ?? throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned,
                 "The assignment has no active attempt.");
-        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken);
+        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken, authorization.Assignment.RunDeadline);
         try
         {
             var refreshed = await AuthorizeSideEffectAsync(proof, cancellationToken);

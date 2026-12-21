@@ -6,6 +6,7 @@ using Agentstration.Web.Features.Flows.Designer;
 using Agentstration.Web.FlowDesigner.Backend;
 using Agentstration.Web.FlowDesigner.DependencyInjection;
 using Agentstration.Web.Security;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Web.Configuration;
 
@@ -16,40 +17,52 @@ public static class WebConsoleServiceCollectionExtensions
         IConfiguration configuration,
         IHostEnvironment environment)
     {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
         services.AddOptions<AgentstrationWebOptions>()
             .Bind(configuration.GetSection(AgentstrationWebOptions.SectionName))
             .Validate(Validate, "API base addresses must be absolute HTTP(S) URIs and timeouts must be between 1 and 120 seconds.")
             .ValidateOnStart();
-        services.AddSingleton(TimeProvider.System);
+        var configured = configuration.GetSection(AgentstrationWebOptions.SectionName).Get<AgentstrationWebOptions>() ?? new();
+        services.AddHttpContextAccessor();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddAgentstrationConsoleComponents();
+        services.AddAgentstrationConsoleApiClients(configured);
+        services.AddAgentstrationConsoleRealtime(configured);
+        // Authentication and authorization belong to the authoritative Identity API composition.
+        return services;
+    }
+
+    internal static IServiceCollection AddAgentstrationConsoleComponents(this IServiceCollection services)
+    {
         services.AddAgentstrationWebComponents();
-        services.AddSingleton<ConsoleRealtimeSession>();
-        services.AddSingleton<IConsoleRealtimeConnectionConfigurator>(provider => provider.GetRequiredService<ConsoleRealtimeSession>());
-        services.AddScoped<IConsoleContextProvider, ConsoleContextProvider>();
-        services.AddScoped<IResourceSearchProvider, ConsoleResourceSearchProvider>();
-        services.AddScoped<ICommandPaletteFallbackProvider, ConsoleEntryCommandFallbackProvider>();
+        services.Replace(ServiceDescriptor.Scoped<IConsoleContextProvider, ConsoleContextProvider>());
+        services.Replace(ServiceDescriptor.Scoped<IConsoleContextSwitchResolver, ConsoleContextSwitchResolver>());
+        services.Replace(ServiceDescriptor.Scoped<IResourceSearchProvider, ConsoleResourceSearchProvider>());
+        services.Replace(ServiceDescriptor.Scoped<ICommandPaletteFallbackProvider, ConsoleEntryCommandFallbackProvider>());
         services.AddAgentstrationFlowDesigner();
         services.AddScoped<PlatformDashboardService>();
-        services.AddScoped<IPlatformStatusProvider>(provider => provider.GetRequiredService<PlatformDashboardService>());
+        services.Replace(ServiceDescriptor.Scoped<IPlatformStatusProvider>(provider => provider.GetRequiredService<PlatformDashboardService>()));
         services.AddScoped<IFlowDesignerBackend, FlowDesignerBackend>();
         services.AddScoped<IFlowDesignerResourceProvider, FlowDesignerResourceProvider>();
 
-        var configured = configuration.GetSection(AgentstrationWebOptions.SectionName).Get<AgentstrationWebOptions>() ?? new();
+        return services;
+    }
+
+    internal static IServiceCollection AddAgentstrationConsoleApiClients(
+        this IServiceCollection services,
+        AgentstrationWebOptions configured)
+    {
         AddClient<RuntimeApiClient, IRuntimeApiClient>(services, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.RuntimeClient, configured.RuntimeApi);
         AddClient(services, CleanupApiClient.FlowClient, configured.FlowApi);
         AddClient(services, CleanupApiClient.ManagementClient, configured.ManagementApi);
         AddClient(services, CleanupApiClient.WorkClient, configured.WorkApi);
         services.AddScoped<ICleanupApiClient, CleanupApiClient>();
-        services.AddScoped<IAgentstrationEventStream, HttpAgentstrationEventStream>();
         AddClient<WorkApiClient, IWorkApiClient>(services, configured.WorkApi);
         AddClient<EntryAdministrationApiClient, IEntryAdministrationApiClient>(services, configured.WorkApi);
         AddClient<ConsoleEntryInteractionApiClient, IConsoleEntryInteractionApiClient>(services, configured.WorkApi);
-        AddClient(services, EntryAdministrationApiClient.AgentResourceCatalogClient, configured.ManagementApi);
-        AddClient(services, EntryAdministrationApiClient.FlowResourceCatalogClient, configured.FlowApi);
-        services.AddScoped<IWorkOperationsRealtimeClient>(provider => new WorkOperationsRealtimeClient(
-            new Uri(new Uri(configured.WorkApi.BaseAddress, UriKind.Absolute), "hubs/workplace"),
-            provider.GetRequiredService<ConsoleRealtimeSession>(),
-            provider.GetRequiredService<ILogger<WorkOperationsRealtimeClient>>()));
         AddClient<FlowApiClient, IFlowApiClient>(services, configured.FlowApi);
         AddClient<ToolGovernanceAuditApiClient, IToolGovernanceAuditClient>(services, configured.RuntimeApi);
         AddClient<ManagementApiClient, IManagementApiClient>(services, configured.ManagementApi);
@@ -66,6 +79,7 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<RuntimeProfilesApiClient, IRuntimeProfilesClient>(services, configured.ManagementApi);
         AddClient<PacksApiClient, IPacksClient>(services, configured.ManagementApi);
         AddSensitiveClient<BootstrapProfilesApiClient, IBootstrapProfilesApiClient>(services, configured.ManagementApi);
+        AddSensitiveClient<BootstrapStartupApiClient, IBootstrapStartupApiClient>(services, configured.ManagementApi);
         AddClient<TriggerApiClient, ITriggerApiClient>(services, configured.ManagementApi);
         AddClient<ResourcePlansApiClient, IResourcePlansApiClient>(services, configured.ManagementApi);
         AddClient<ToolsApiClient, IToolsClient>(services, configured.ManagementApi);
@@ -78,23 +92,63 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient<ToolDefinitionsApiClient, IToolDefinitionsClient>(services, configured.ManagementApi);
         AddSensitiveClient<SecretsApiClient, ISecretsClient>(services, configured.ManagementApi);
         AddClient<ParametersApiClient, IParametersClient>(services, configured.ManagementApi);
+        AddClient<ConnectedServicesApiClient, IConnectedServicesClient>(services, configured.ManagementApi);
+        AddClient<ConnectedServiceOperationsApiClient, IConnectedServiceOperationsClient>(services, configured.ManagementApi);
+        services.AddScoped<SourceSampleSelectionState>();
+        AddClient<SourceAuthoringApiClient, ISourceAuthoringClient>(services, configured.ManagementApi);
+        AddClient<StoragesApiClient, IStoragesClient>(services, configured.ManagementApi);
+        AddClient<TransformationFunctionsApiClient, ITransformationFunctionsClient>(services, configured.ManagementApi);
+        AddClient<StoragesApiClient, IStorageTypesClient>(services, configured.ManagementApi);
         AddClient<SchemasApiClient, ISchemasClient>(services, configured.ManagementApi);
+        AddClient<StructuredModelsApiClient, IStructuredModelsClient>(services, configured.ManagementApi);
+        AddClient<DataSpacesApiClient, IDataSpacesClient>(services, configured.ManagementApi);
+        AddClient<DataMaterializationsApiClient, IDataMaterializationsClient>(services, configured.ManagementApi);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
+        AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);
         AddClient<ManagementApiClient, IAgentRunnerManagementClient>(services, configured.ManagementApi);
         AddClient<RuntimeApiClient, IAgentRunnerRuntimeClient>(services, configured.RuntimeApi);
+        services.AddScoped<IConsoleContextHttpClientFactory, ConsoleContextHttpClientFactory>();
+        return services;
+    }
+
+    internal static IServiceCollection AddAgentstrationConsoleRealtime(
+        this IServiceCollection services,
+        AgentstrationWebOptions configured)
+    {
+        services.AddSingleton<ConsoleRealtimeSession>();
+        services.AddSingleton<IConsoleRealtimeConnectionConfigurator>(provider => provider.GetRequiredService<ConsoleRealtimeSession>());
+        services.AddScoped<IAgentstrationEventStream, HttpAgentstrationEventStream>();
+        services.AddScoped<IWorkOperationsRealtimeClient>(provider => new WorkOperationsRealtimeClient(
+            new Uri(new Uri(configured.WorkApi.BaseAddress, UriKind.Absolute), "hubs/workplace"),
+            provider.GetRequiredService<ConsoleRealtimeSession>(),
+            provider.GetRequiredService<ILogger<WorkOperationsRealtimeClient>>()));
         return services;
     }
 
     private static void AddClient<TImplementation, TContract>(IServiceCollection services, ApiEndpointOptions options)
         where TImplementation : class, TContract
-        where TContract : class => Configure(services.AddHttpClient<TContract, TImplementation>(), options);
+        where TContract : class
+    {
+        var name = typeof(TContract).Name;
+        Configure(services.AddHttpClient(name), options);
+        services.Replace(ServiceDescriptor.Scoped<TContract>(provider => ActivatorUtilities.CreateInstance<TImplementation>(
+            provider,
+            provider.GetRequiredService<IConsoleContextHttpClientFactory>().CreateClient(name))));
+    }
 
     private static void AddClient(IServiceCollection services, string name, ApiEndpointOptions options) =>
         Configure(services.AddHttpClient(name), options);
 
     private static void AddSensitiveClient<TImplementation, TContract>(IServiceCollection services, ApiEndpointOptions options)
         where TImplementation : class, TContract
-        where TContract : class => ConfigureClient(services.AddHttpClient<TContract, TImplementation>(), options);
+        where TContract : class
+    {
+        var name = typeof(TContract).Name;
+        ConfigureClient(services.AddHttpClient(name), options);
+        services.Replace(ServiceDescriptor.Scoped<TContract>(provider => ActivatorUtilities.CreateInstance<TImplementation>(
+            provider,
+            provider.GetRequiredService<IConsoleContextHttpClientFactory>().CreateClient(name))));
+    }
 
     private static void Configure(IHttpClientBuilder builder, ApiEndpointOptions options)
     {
@@ -117,7 +171,11 @@ public static class WebConsoleServiceCollectionExtensions
         });
         if (options.ForwardSessionCookie)
         {
-            builder.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+            builder.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false
+            });
             builder.AddHttpMessageHandler(provider => new ConsoleApiSessionHandler(
                 provider.GetRequiredService<IHttpContextAccessor>(),
                 provider.GetRequiredService<ICurrentRequestContext>(),

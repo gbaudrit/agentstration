@@ -4,6 +4,7 @@ using Agentstration.Web.Components.State;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Web.Components.Tests;
 
@@ -64,8 +65,59 @@ public sealed class MainLayoutPlatformStatusTests
         rendered.WaitForAssertion(() =>
         {
             Assert.AreEqual("Aucun déploiement actif", rendered.Find(".health-indicator small").TextContent);
-            Assert.IsTrue(rendered.Find(".health-pulse").ClassList.Contains("health-success"));
+            Assert.IsTrue(rendered.Find(".health-indicator .status-badge").ClassList.Contains("status-success"));
         });
+    }
+
+    [TestMethod]
+    public void FeatureStatusReusesTheConsoleFrameWithoutLoadingOperationalSources()
+    {
+        using var culture = new CultureScope("en-US");
+        using var context = CreateContext(out var provider);
+        var rendered = context.Render<MainLayout>(parameters => parameters
+            .Add(x => x.SectionTitle, "Feature preparation")
+            .Add(x => x.EnableCommandPalette, false)
+            .Add(x => x.StatusContent, builder => builder.AddContent(0, "Feature status"))
+            .Add(x => x.Body, builder => builder.AddContent(0, "Progress body")));
+        Assert.AreEqual(0, provider.Calls);
+        Assert.IsTrue(rendered.Find("[data-testid='console-command-trigger']").HasAttribute("disabled"));
+        Assert.AreEqual(1, rendered.FindAll("[data-testid='console-sidebar']").Count);
+        StringAssert.Contains(rendered.Find("[data-testid='console-breadcrumb']").TextContent, "Feature preparation");
+        StringAssert.Contains(rendered.Find(".sidebar-footer").TextContent, "Feature status");
+        StringAssert.Contains(rendered.Find("main").TextContent, "Progress body");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task APreviousStatusRefreshCannotOverwriteTheCurrentContext(bool previousFails)
+    {
+        var provider = new SequencedStatusProvider();
+        var state = new PlatformStatusState(provider, NullLogger<PlatformStatusState>.Instance);
+        var first = state.RefreshAsync(CancellationToken.None);
+        provider.Loads[0].SetResult(new(UiStatus.Warning, PlatformStatusKind.AttentionRequired));
+        await first;
+        var previous = state.RefreshAsync(CancellationToken.None);
+        Assert.AreEqual(PlatformStatusKind.Connecting, state.Kind);
+        var current = state.RefreshAsync(CancellationToken.None);
+        provider.Loads[2].SetResult(new(UiStatus.Success, PlatformStatusKind.Operational));
+        await current;
+        if (previousFails) provider.Loads[1].SetException(new HttpRequestException("Previous context failed"));
+        else provider.Loads[1].SetResult(new(UiStatus.Warning, PlatformStatusKind.AttentionRequired));
+        await previous;
+        Assert.AreEqual(PlatformStatusKind.Operational, state.Kind);
+        Assert.AreEqual(UiStatus.Success, state.Status);
+    }
+
+    private sealed class SequencedStatusProvider : IPlatformStatusProvider
+    {
+        public List<TaskCompletionSource<PlatformStatusResult>> Loads { get; } = [];
+        public Task<PlatformStatusResult> GetStatusAsync(CancellationToken cancellationToken)
+        {
+            var completion = new TaskCompletionSource<PlatformStatusResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Loads.Add(completion);
+            return completion.Task.WaitAsync(cancellationToken);
+        }
     }
 
     private static BunitContext CreateContext(out ControlledPlatformStatusProvider provider)
@@ -89,8 +141,12 @@ public sealed class MainLayoutPlatformStatusTests
         private readonly TaskCompletionSource<PlatformStatusResult> completion =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Task<PlatformStatusResult> GetStatusAsync(CancellationToken cancellationToken) =>
-            completion.Task.WaitAsync(cancellationToken);
+        public int Calls { get; private set; }
+        public Task<PlatformStatusResult> GetStatusAsync(CancellationToken cancellationToken)
+        {
+            Calls++;
+            return completion.Task.WaitAsync(cancellationToken);
+        }
 
         public void Complete(PlatformStatusResult result) => completion.SetResult(result);
         public void Fail(Exception exception) => completion.SetException(exception);

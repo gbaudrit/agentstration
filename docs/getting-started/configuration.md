@@ -2,6 +2,8 @@
 
 Agentstration uses standard ASP.NET Core configuration. JSON settings can be overridden by environment variables using double underscores, for example `AI__Provider=Deterministic`.
 
+For opt-in HTTP request/response logging and Aspire payload traces, see [HTTP diagnostics](../reference/http-diagnostics.md). Configure `Observability:Http` on each participating host, or on the AppHost to forward the options to its Web, Workplace and Worker resources.
+
 The main verified settings are:
 
 | Setting | Current default | Purpose |
@@ -38,10 +40,10 @@ The main verified settings are:
 | `Agentstration:RuntimeWorker:LeaseSafetyMarginSeconds` | `8` | Worker-only margin before lease expiry inside which no new mutation or governed side effect begins. |
 | `Agentstration:InstanceId` | persisted `.agentstration/instance-id` value | Optional explicit AppHost worktree identity used to isolate PostgreSQL volumes and persisted passwords. |
 | `ConnectionStrings:Agentstration` | unset | Required main PostgreSQL connection when the storage provider is `PostgreSql`. |
-| `Data:ControlPlanePath` | `.agentstration/control-plane.db` | Management Plane SQLite database. |
-| `Data:WorkPlanePath` | `.agentstration/work-plane.db` | Work Plane SQLite database. |
-| `Data:FlowPath` | `.agentstration/flow-plane.db` | Flow SQLite database. |
-| `Data:RuntimePath` | `.agentstration/runtime-plane.db` | Runtime SQLite database. |
+| `Data:ControlPlanePath` | `<Data:Directory>/control-plane.db` | Optional explicit Management Plane SQLite database path. |
+| `Data:WorkPlanePath` | `<Data:Directory>/work-plane.db` | Optional explicit Work Plane SQLite database path. |
+| `Data:FlowPath` | `<Data:Directory>/flow-plane.db` | Optional explicit Flow SQLite database path. |
+| `Data:RuntimePath` | `<Data:Directory>/runtime-plane.db` | Optional explicit Runtime SQLite database path. |
 | `ConnectionStrings:Identity` | `.agentstration/identity.db` | ASP.NET Core Identity account database, managed through EF Core migrations. |
 | `Agentstration:Authentication:DataProtectionKeysPath` | `.agentstration/data-protection-keys` | Persistent ASP.NET Core Data Protection key ring for cookies and Identity tokens. |
 | `Agentstration:WorkApi:BaseAddress` | `http://localhost:5100/` | Console-to-Work-API connection on the authoritative server. |
@@ -52,6 +54,78 @@ The main verified settings are:
 | `Agentstration:Aep:Transport:BlockPrivateNetworks` | `true` | Blocks private DNS/IP targets unless their host is explicitly allowed. |
 
 Provider-specific options and persisted model resources are described in [Model providers](../concepts/model-providers.md) and [Model profiles](../concepts/model-profiles.md). Do not store secrets in committed settings files.
+
+## Inference HTTP timeouts
+
+Two independent, finite budgets apply when using the Ollama AEP extension:
+
+| Configuration key | Environment variable | Default | Process |
+| --- | --- | --- | --- |
+| `Agentstration:Aep:Inference:Timeout` | `Agentstration__Aep__Inference__Timeout` | `00:01:30` | Authoritative Agentstration server (AEP client) |
+| `Ollama:Inference:Timeout` | `Ollama__Inference__Timeout` | `00:01:30` | Autonomous Ollama extension (native Ollama client) |
+
+Values use .NET `TimeSpan` format (`[d.]hh:mm:ss[.fffffff]`), from `00:00:00.001`
+through `1.00:00:00` inclusive (1 millisecond to 24 hours). Missing keys retain the
+90-second defaults. Malformed, zero, negative, infinite or out-of-range values fail
+at process startup with the offending configuration key. Restart the affected
+process after changing configuration.
+
+For direct startup, configure each process separately, using its own
+`appsettings.json`, user secrets, environment variables, or command-line settings.
+For example, in two terminals:
+
+```powershell
+# Authoritative server: leave room for the extension's downstream budget.
+$env:Agentstration__Aep__Inference__Timeout = "00:11:00"
+dotnet run --project src/Agentstration.Web
+```
+
+```powershell
+# Autonomous extension; retain the usual AEP enrollment settings as well.
+$env:Ollama__Inference__Timeout = "00:10:00"
+dotnet run --project src/extensions/Agentstration.Extensions.Ollama
+```
+
+For Aspire, set both keys on **Agentstration.AppHost**, either in its configuration
+or with the same environment variables before `dotnet run --project
+src/Agentstration.AppHost`. AppHost explicitly forwards the AEP budget to the
+authoritative `agentstration-console` server and the Ollama budget to
+`ollama-extension`. An AppHost `appsettings.json` does not automatically become
+child-process configuration. The external Runtime Worker delegates model calls to
+the authoritative server over AWP, so configure the AEP budget on the server.
+For separately deployed processes or Compose, supply the appropriate variable to
+each service explicitly; there is no cross-process configuration synchronization.
+
+The AEP budget applies to each chat or streaming inference, including its AEP
+manifest discovery and bound-value preparation. The Ollama budget applies to each
+native chat or streaming inference. Both also set the corresponding named
+inference `HttpClient.Timeout` and remain active until the full response/stream is
+consumed, including a stream that sends headers and then stalls. Discovery,
+health, model listing, option migration and other management operations keep their
+existing 90-second HTTP limit on separate clients. Other native provider adapters
+are unchanged; all AEP model-provider contributions share the AEP inference budget.
+There are no automatic inference retries.
+
+The earliest applicable budget wins. Set **both** hops above the expected inference
+duration; allow extra time on the AEP hop for transport and preparation. Increasing
+a token budget does not increase either HTTP budget. Explicit caller cancellation,
+execution deadlines enforced by the Run/Flow path, and worker lease cancellation
+still take precedence. Raising an HTTP budget does not extend or implement an
+execution deadline; direct Run deadline enforcement is tracked separately in
+[#1011](https://github.com/gbaudrit/agentstration/issues/1011).
+
+AEP-hop expiry reports `extension_timeout` with the elapsed budget and AEP
+configuration key. Native Ollama expiry reports `provider_timeout` with the Ollama
+key; a non-streaming AEP call returns HTTP 504. Once an SSE response has started,
+HTTP status cannot change: a native timeout terminates the stream and its provider
+exception is available in the extension's server diagnostics. Caller cancellation
+continues as cancellation and is never relabeled as a transport timeout. These
+diagnostics do not contain prompts, generated content or credentials.
+## SQLite data directory
+
+When an individual database path is omitted, it is derived from `Data:Directory`. The container image sets `Data__Directory=/data`, so the Management, Work, Flow and Runtime databases use the persistent `/data` volume. Explicit `Data:*Path` settings still take precedence; relative overrides remain relative to the process working directory.
+
+Before upgrading an existing container that stored `control-plane.db`, `work-plane.db` or `flow-plane.db` under `/app/.agentstration`, stop the application and back up those databases before replacing the container. Restore consistent SQLite backups into `/data`, or keep explicit paths pointing at another persistent mount. Preserve any SQLite WAL sidecars when copying stopped databases. Changing the directory does not migrate existing files or recover a discarded container layer. The ordinary local default remains `.agentstration`.
 
 ## External Runtime Worker
 
@@ -216,3 +290,7 @@ Back up the PostgreSQL database and the file-backed Data Protection keys, local 
 Use `pg_dump`/`pg_restore` or the equivalent managed PostgreSQL tooling for all seven schemas. Stop writes or take a transactionally consistent database snapshot, copy the file-backed state from `Data:Directory`, and record the application version. Restore those components together before starting Agentstration. Do not restore a PostgreSQL volume by copying files between major PostgreSQL versions; use logical dump/restore or a supported PostgreSQL upgrade procedure.
 
 PostgreSQL remains single-instance in this release, and switching providers does not migrate data; a supported export/import path is future work.
+
+## Additional settings and independent Bootstrap
+
+See [Additional settings and GUID deployment profiles](../reference/additional-settings.md) for ordered JSON overlays, protected Core sections, independent profile references, activation and precedence.

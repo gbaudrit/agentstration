@@ -4,7 +4,7 @@
     width: 100%;
 }
 
-.schema-yaml-field textarea {
+.schema-yaml-field ::deep textarea {
     box-sizing: border-box;
     min-height: 32rem;
     width: 100%;
@@ -16,6 +16,28 @@
     gap: 1rem;
     margin-top: 1.5rem;
     padding-top: 1.5rem;
+}
+
+.schema-exposure-fields {
+    border: 0;
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+}
+
+.schema-exposure-fields label {
+    display: grid;
+    gap: .5rem;
+    min-width: 0;
+}
+
+.schema-exposure-fields input { width: 100%; }
+.schema-exposure-fields button { justify-self: start; }
+
+@media (max-width: 700px) {
+    .schema-exposure-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
 .schema-publish-card {
@@ -122,7 +144,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.schema-definition-fields ::deep label {
+.schema-definition-fields > label {
     align-content: start;
     color: var(--text);
     display: grid;
@@ -132,8 +154,8 @@
     min-width: 0;
 }
 
-.schema-definition-description { grid-column: 1 / -1; }
-.schema-definition-description textarea { min-height: 112px; resize: vertical; }
+.schema-definition-fields ::deep .schema-definition-description { grid-column: 1 / -1; }
+.schema-definition-fields ::deep .schema-definition-description textarea { min-height: 112px; resize: vertical; }
 .schema-scope-field { align-items: center; display: flex; min-height: var(--field-height); }
 
 .schema-definition-form .form-actions,
@@ -147,7 +169,7 @@
     .schema-definition-form,
     .schema-designer-panel { padding: 18px; }
     .schema-definition-fields { grid-template-columns: 1fr; }
-    .schema-definition-description { grid-column: auto; }
+    .schema-definition-fields ::deep .schema-definition-description { grid-column: auto; }
     .schema-publish-card { grid-template-columns: 1fr; }
     .schema-publish-controls { grid-template-columns: 1fr; }
     .schema-publish-controls button { width: 100%; }

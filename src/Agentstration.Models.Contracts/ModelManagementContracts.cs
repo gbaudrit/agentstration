@@ -14,7 +14,8 @@ public sealed record ModelProviderPropertiesResponse(
     string? EndpointDisplayName,
     int ModelCount,
     Uri? Endpoint = null,
-    DateTimeOffset? LastCheckedAt = null);
+    DateTimeOffset? LastCheckedAt = null,
+    ModelProviderDiscoveryObservation? Discovery = null);
 
 public sealed record ModelProviderResponse(
     string Id,
@@ -41,14 +42,18 @@ public sealed record ModelDiscoveryDiffResponse(
     int Reappeared,
     int Total);
 
-public sealed record ModelProviderStatusResponse(string Provider, string Status, DateTimeOffset CheckedAt, string? Details);
+public sealed record ModelProviderStatusResponse(string Provider, string Status, DateTimeOffset CheckedAt, string? Details, ModelProviderDiscoveryObservation? Discovery = null);
 public sealed record CreateModelProviderRequest(
     string Name,
     ModelProviderProperties Properties,
     string Namespace = "default",
     ResourceScopeRef? ScopeRef = null);
 public sealed record PutModelProviderRequest(ModelProviderProperties Properties);
-public sealed record ModelProviderUsageResponse(string ResourceType, string ResourceId, string Name, string DisplayName);
+public sealed record ModelProviderUsageResponse(string ResourceType, string ResourceId, string Name, string DisplayName)
+{
+    public ResourceNamespace? Namespace { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
+}
 public sealed record ModelProviderUsagesResponse(IReadOnlyList<ModelProviderUsageResponse> Value, int Count);
 public sealed record PreviewModelProfileOptionMigrationRequest(string TargetVersion);
 public sealed record ModelProfileOptionMigrationPreviewResponse(
@@ -83,19 +88,37 @@ public sealed record ModelProfileSummaryPropertiesResponse(
     ModelReasoningOptions Reasoning,
     ModelOutputOptions Output,
     string Status,
-    int UsageCount);
+    int? UsageCount);
 
 public sealed record ModelProfileSummaryResponse(
     string Id,
     string Name,
     ModelProfileSummaryPropertiesResponse Properties,
     string Namespace = "default",
-    ResourceScopeRef? ScopeRef = null);
+    ResourceScopeRef? ScopeRef = null)
+{
+    public bool IsManaged { get; init; }
+}
 
-public sealed record ModelProfileUsageResponse(string ResourceType, string ResourceId, string Name, string DisplayName);
+public sealed record ModelProfileUsageResponse(
+    string ResourceType,
+    string ResourceId,
+    string Name,
+    string DisplayName,
+    string Namespace,
+    ResourceScopeRef ScopeRef,
+    string ScopeDisplayName)
+{
+    public bool IsManaged { get; init; }
+}
 public sealed record ModelProfileUsagesResponse(IReadOnlyList<ModelProfileUsageResponse> Value, int Count);
 
-public sealed record ModelProfileIdentityResponse(string ResourceId, string Name, string? DisplayName = null, string Namespace = "default");
+public sealed record ModelProfileIdentityResponse(
+    string ResourceId,
+    string Name,
+    string? DisplayName = null,
+    string Namespace = "default",
+    ResourceScopeRef? ScopeRef = null);
 public sealed record EffectiveModelOptionsResponse(
     ModelGenerationOptions Generation,
     ModelReasoningOptions Reasoning,
@@ -131,3 +154,6 @@ public sealed record AgentModelResponse(
     ResolvedAgentModelResponse Resolved,
     string Status,
     IReadOnlyList<string> Warnings);
+
+public sealed record ModelProfileLookupPageResponse(IReadOnlyList<ModelProfileSummaryResponse> Value, string? NextCursor);
+public sealed record ModelProfileUsagePageResponse(IReadOnlyList<ModelProfileUsageResponse> Value, string? NextCursor, int? Count = null);

@@ -1,123 +1,49 @@
 @page "/packs"
 @implements IDisposable
 @inject IPacksClient Client
+@inject ConsoleContextState Context
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <PageTitle>@T("Packs") · Agentstration</PageTitle>
-<PageHeader Title="@T("Packs")" Description="@T("Packs.Description")">
-    <Actions>
-        <button class="button-secondary" disabled="@loading" @onclick="LoadAsync">@T("Refresh")</button>
-        <a class="button-secondary" href="/pack-projects/new">@T("CreateFromWorkspace")</a>
-        <button class="button-primary" @onclick="OpenInstall">@T("InstallLocalPack")</button>
-    </Actions>
-</PageHeader>
-
 <div data-testid="distribution-packs">
-@if (error is not null)
-{
-    <ErrorState Message="@error.Message" ErrorId="@error.ErrorId"><button class="button-secondary" @onclick="LoadAsync">@T("Retry")</button></ErrorState>
-}
-else if (packs is null)
-{
-    <LoadingState Message="@T("LoadingInstalledPacks")" />
-}
-else
-{
-    <section class="metric-grid pack-metrics" aria-label="@T("PackMetrics")">
+<ResourceCollectionTemplate TItem="InstalledPackResource" Title="@T("Packs")" Description="@T("Packs.Description")" TestId="packs-collection" ContextKey="@contextKey"
+                            IdentityColumn="IdentityColumn" Columns="Columns" AdditionalFilters="AdditionalFilters" Items="PageItems" RowTestId="installed-pack-row"
+                            ItemAttributes="@(pack => new Dictionary<string, object> { ["class"] = IsSelected(pack) ? "selected-pack" : string.Empty })"
+                            Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
+                            SearchEnabled SearchLabel="@Shared["Search"]" SearchPlaceholder="@Shared["Search"]"
+                            EmptyTitle="@T("NoPacksInstalled")" EmptyMessage="@T("NoPacksInstalledMessage")" OnRefresh="LoadAsync" OnRetry="RetryAsync">
+    <PrimaryActions>@if (CanWrite) { <button class="button-primary" @onclick="OpenInstall" disabled="@(!interactive)">@T("InstallLocalPack")</button> }</PrimaryActions>
+    <Actions>@if (CanWrite) { <a class="button-secondary" href="@ResourceOwnershipContext.PreserveNavigation("/pack-projects/new", Services)">@T("CreateFromWorkspace")</a> }</Actions>
+    <Metrics>@if (packs is not null)
+    {
         <MetricCard Label="@T("InstalledPacks")" Value="@packs.Count.ToString()" Detail="@T("VisibleScopes")" Status="UiStatus.Info" />
         <MetricCard Label="@T("ManagedResources")" Value="@packs.Sum(pack => pack.Definition.ManagedResources.Count).ToString()" Detail="@T("CreatedFromPacks")" Status="UiStatus.Success" />
         <MetricCard Label="@T("RequiresAttention")" Value="@AttentionCount.ToString()" Detail="@T("FailedOrDegraded")" Status="@(AttentionCount == 0 ? UiStatus.Neutral : UiStatus.Warning)" />
         <MetricCard Label="@T("PackProjects")" Value="@(projects?.Count.ToString() ?? "—")" Detail="@T("LocalAuthoring")" Status="UiStatus.Info" />
-    </section>
+    }</Metrics>
+    <Feedback>@if (error is not null) { <ErrorState Message="@error.Message" ErrorId="@error.ErrorId"><button class="button-secondary" @onclick="LoadAsync">@T("Retry")</button></ErrorState> }</Feedback>
+    <EmptyActions>@if (CanWrite) { <button class="button-primary" @onclick="OpenInstall" disabled="@(!interactive)">@T("InstallLocalPack")</button> }</EmptyActions>
+    <ItemActions Context="pack"><CollectionActions ResourceName="@DisplayName(pack)">
+        <a href="@(PackOverviewUrl(pack) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
+        <button type="button" disabled="@(pack.ScopeRef is null)" data-testid="pack-preview" @onclick="() => OpenCollectionPreview(pack)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+        @if (CanManageInstallation(pack)) { <button type="button" data-testid="pack-manage" @onclick="() => OpenPackAsync(pack)">@T("ManageInstallation")</button> }
+    </CollectionActions></ItemActions>
+</ResourceCollectionTemplate>
 
-    @if (packs.Count == 0)
-    {
-        <EmptyState Title="@T("NoPacksInstalled")" Message="@T("NoPacksInstalledMessage")">
-            <button class="button-primary" @onclick="OpenInstall">@T("InstallLocalPack")</button>
-        </EmptyState>
-    }
-    else
-    {
-        <DataGrid TItem="InstalledPackResource" Items="packs">
-            <Header><tr><th>@T("Pack")</th><th>@T("Purpose")</th><th>@T("Audience")</th><th>@T("Version")</th><th>@T("Status")</th><th>@T("Resources")</th><th>@T("Installed")</th><th></th></tr></Header>
-            <Row Context="pack"><tr class="@(IsSelected(pack) ? "selected-pack" : null)">
-                <td><span class="resource-name-with-scope"><strong>@DisplayName(pack)</strong><ResourceScopeBadge ScopeRef="pack.ScopeRef" Compact /></span><code>@pack.Definition.Publisher/@pack.Definition.PackName</code></td>
-                <td><span class="pack-kind">@PurposeLabel(pack.Definition.Purpose)</span></td>
-                <td>@AudienceLabel(pack.Definition.Audience)</td>
-                <td><code>@pack.Definition.Version</code></td>
-                <td><StatusBadge Text="@StateLabel(pack.Definition.State)" Status="@StateTone(pack.Definition.State)" /></td>
-                <td>@pack.Definition.ManagedResources.Count</td>
-                <td><time datetime="@pack.Definition.InstalledAt.ToString("O")">@pack.Definition.InstalledAt.ToLocalTime().ToString("g")</time></td>
-                <td><button class="text-button" @onclick="() => SelectAsync(pack)">@T("Inspect")</button></td>
-            </tr></Row>
-        </DataGrid>
-    }
-
+@if (!loadState.BlocksContent)
+{
     @if (selected is not null)
     {
-        <section class="panel pack-details" aria-label="@T("SelectedPackDetails")">
+        <section id="pack-management" class="panel pack-details" aria-label="@T("SelectedPackDetails")">
             <div class="panel-header">
                 <div><p class="eyebrow">@T("InstalledPack")</p><h2>@DisplayName(selected.Value)</h2></div>
-                <div class="pack-detail-actions"><StatusBadge Text="@StateLabel(selected.Value.Definition.State)" Status="@StateTone(selected.Value.Definition.State)" /><button class="button-secondary" @onclick="OpenFork">@T("Fork")</button><button class="button-danger" @onclick="() => confirmUninstall = true">@T("Uninstall")</button></div>
+                <div class="pack-detail-actions"><StatusBadge Text="@StateLabel(selected.Value.Definition.State)" Status="@StateTone(selected.Value.Definition.State)" />@if (CanManageInstallation(selected.Value)) { <button class="button-secondary" @onclick="OpenFork">@T("Fork")</button><button class="button-danger" @onclick="() => confirmUninstall = true">@T("Uninstall")</button> }</div>
             </div>
             @if (!string.IsNullOrWhiteSpace(selected.Value.Definition.Description)) { <p>@selected.Value.Definition.Description</p> }
-            <dl class="resource-details pack-facts">
-                <dt>@T("Identity")</dt><dd><code>@selected.Value.Definition.Publisher/@selected.Value.Definition.PackName</code></dd>
-                <dt>@T("Scope")</dt><dd><ResourceScopeBadge ScopeRef="selected.Value.ScopeRef" /></dd>
-                <dt>@T("Namespace")</dt><dd><code>@selected.Value.Definition.Namespace</code></dd>
-                <dt>@T("Version")</dt><dd>@selected.Value.Definition.Version</dd>
-                <dt>@T("Purpose")</dt><dd><span class="pack-kind">@PurposeLabel(selected.Value.Definition.Purpose)</span></dd>
-                <dt>@T("Audience")</dt><dd>@AudienceLabel(selected.Value.Definition.Audience)</dd>
-                <dt>@T("Source")</dt><dd>@selected.Value.Definition.Source</dd>
-                <dt>@T("Installed")</dt><dd>@selected.Value.Definition.InstalledAt.ToLocalTime().ToString("F")</dd>
-            </dl>
-            @if (selected.Value.Definition.SourceProvenance is { } source)
-            {
-                <section class="pack-source-provenance">
-                    <p class="eyebrow">@T("SourceProvenance")</p>
-                    <div class="pack-source-heading">
-                        <div>
-                            <h3>@(sourceDisplayName ?? $"{source.SourcePublisher}/{source.SourceName}")</h3>
-                            @if (sourceDisplayName is not null) { <code>@source.SourcePublisher/@source.SourceName</code> }
-                        </div>
-                        @if (sourceUrl is not null) { <a class="text-button" href="@sourceUrl">@T("OpenSource") →</a> }
-                    </div>
-                    <dl class="resource-details pack-facts">
-                        <dt>@T("SourceVersion")</dt><dd>@source.SourceVersion · <code>@source.ManifestDigest</code></dd>
-                        <dt>@T("Channel")</dt><dd>@source.Channel · <code>@source.ProviderRevision</code></dd>
-                        <dt>@T("Snapshot")</dt><dd><code>@source.SnapshotUid</code> · <code>@source.SnapshotDigest</code></dd>
-                        <dt>@T("CatalogEntry")</dt><dd>@source.CatalogName/@source.EntryName · <code>@source.EntryPath</code></dd>
-                    </dl>
-                </section>
-            }
-            <h3>@T("ResourceBindings")</h3>
-            @if (selected.Value.Definition.Bindings.Count == 0) { <p class="pack-muted">@T("NoDeclaredBindings")</p> }
-            else
-            {
-                <div class="pack-binding-list">
-                    @foreach (var binding in selected.Value.Definition.Bindings)
-                    {
-                        <article>
-                            <span class="pack-kind">@BindingKindLabel(binding.TargetKind)</span>
-                            <div><strong>@binding.Name</strong><small><code>@BindingTarget(binding.Target)</code></small></div>
-                            <StatusBadge Text="@T("SecretStatus.Configured")" Status="UiStatus.Success" />
-                        </article>
-                    }
-                </div>
-            }
-            <h3>@T("ManagedResources")</h3>
-            @if (selected.Value.Definition.ManagedResources.Count == 0) { <p class="pack-muted">@T("NoManagedResources")</p> }
-            else
-            {
-                <div class="pack-resource-list">
-                    @foreach (var resource in selected.Value.Definition.ManagedResources)
-                    {
-                        <article><span class="pack-kind">@resource.Kind</span><div><strong>@resource.Name</strong><small>@resource.Path</small></div>@if (DefinitionFormUrl(resource) is { } formUrl) { <a class="text-button" href="@formUrl">@T("Form")</a> }</article>
-                    }
-                </div>
-            }
+            <InstalledPackResourceSummary Resource="selected.Value" EntryExecutionOwner="@KnownEntryExecutionOwner" SourceDisplayName="@sourceDisplayName" SourceHref="@sourceUrl" ConfigurationInitiallyCollapsed="false" />
             @if (!string.IsNullOrWhiteSpace(selected.Value.Definition.ErrorMessage)) { <p class="error-panel">@selected.Value.Definition.ErrorMessage</p> }
         </section>
     }
@@ -129,7 +55,7 @@ else
             <div class="pack-resource-list">
                 @foreach (var project in projects)
                 {
-                    <article><span class="pack-kind">@T("Project")</span><div><strong>@project.Definition.DisplayName</strong><small><code>@project.Definition.Publisher/@project.Definition.PackName</code> · @project.Definition.Version · @PurposeLabel(project.Definition.Purpose) · @AudienceLabel(project.Definition.Audience)</small></div><button class="text-button" @onclick="() => OpenProject(project.Uid)">@T("Open")</button></article>
+                    <article><CollectionIdentity DisplayName="@(project.Definition.DisplayName ?? project.Definition.PackName)" Namespace="@project.Namespace.Value" Name="@project.Name" Href="@ProjectUrl(project, "overview")" IconName="package"><Versions><CollectionVersion Label="@T("TargetArchiveVersion")" Value="@(project.Definition.Version)" /></Versions><IconBadges><ResourceScopeBadge ScopeRef="project.ScopeRef" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(project.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity><span class="pack-kind">@T("Project")</span><small><code>@project.Definition.Publisher/@project.Definition.PackName</code> · @PurposeLabel(project.Definition.Purpose) · @AudienceLabel(project.Definition.Audience)</small><CollectionActions ResourceName="@(project.Definition.DisplayName ?? project.Definition.PackName)"><a href="@ProjectUrl(project, "overview")">@Shared["OpenItem"]</a>@if (CanEditProject(project)) { <a href="@ProjectUrl(project, "definition/configuration")">@Shared["EditDefinition"]</a> }<button type="button" data-testid="pack-project-preview" @onclick="() => OpenProjectPreview(project)">@Shared["Preview"]</button></CollectionActions></article>
                 }
             </div>
         </section>
@@ -138,8 +64,7 @@ else
 
 @if (installOpen)
 {
-    <div class="dialog-backdrop" role="presentation" @onclick="CloseInstall">
-        <section class="dialog pack-dialog" role="dialog" aria-modal="true" aria-labelledby="pack-install-title" @onclick:stopPropagation="true">
+    <ModalFrame IsOpen="true" Class="pack-dialog" TitleId="pack-install-title" Busy="@(installing || previewing)" OnClose="CloseInstall">
             <div class="panel-header"><div><p class="eyebrow">@T("LocalArchive")</p><h2 id="pack-install-title">@T("InstallPack")</h2></div><button class="icon-button" @onclick="CloseInstall" aria-label="@T("Close")">×</button></div>
             <p class="pack-muted">@T("ChoosePackArchive")</p>
             <label class="pack-file-picker">
@@ -177,9 +102,7 @@ else
                                         <div><strong>@binding.DisplayName</strong><small><code>@binding.Name</code>@(binding.Required ? T("RequiredSuffix") : T("OptionalSuffix"))</small></div>
                                     </div>
                                     @if (!string.IsNullOrWhiteSpace(binding.Description)) { <p>@binding.Description</p> }
-                                    <label>
-                                        <span>@T("WorkspaceResource")</span>
-                                        <select value="@SelectedBinding(binding.Name)" @onchange="args => BindingChanged(binding.Name, args)">
+                                    <FormField Label="@T("WorkspaceResource")"><ChildContent><ClearableSelect TValue="string" Value="@Convert.ToString(SelectedBinding(binding.Name), System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => BindingChanged(binding.Name, new ChangeEventArgs { Value = changed })">
                                             <option value="">@T("SelectBinding", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>
                                             @if (binding.TargetKind == PackBindingTargetKind.ModelProfile)
                                             {
@@ -223,8 +146,8 @@ else
                                                     <option value="@BindingValue(secret.Resource.Name, secret.Resource.Namespace)">@secret.Resource.Definition.DisplayName — @secret.Resource.Namespace/@secret.Resource.Name (@T($"SecretStatus.{secret.ValueStatus}"))</option>
                                                 }
                                             }
-                                        </select>
-                                    </label>
+                                        </ClearableSelect>
+                                    </ChildContent></FormField>
                                     <small>@T("UsedBySimple", string.Join(", ", binding.UsedBy.Select(resource => $"{resource.ResourceKind}/{resource.ResourceName}")))</small>
                                     @if (binding.Target is not null && !binding.TargetAvailable) { <p class="inline-warning">@T("PreviousResourceUnavailable")</p> }
                                 </article>
@@ -234,16 +157,15 @@ else
                     @if (preview.AlreadyInstalled)
                     {
                         <section class="pack-reinstall-option" aria-label="@T("PackReplacement")">
-                            <label class="studio-checkbox"><input type="checkbox" @bind="replaceExisting" /> @T("ReplaceInstalledPack")</label>
+                            <label class="studio-checkbox"><FormCheckbox @bind-Value="replaceExisting" /> @T("ReplaceInstalledPack")</label>
                             <p class="pack-muted">@T("ReconcileResourcesHelp")</p>
-                            <label class="studio-checkbox"><input type="checkbox" @bind="removeDashboardReferences" /> @T("RemoveDashboardReferencesForRemovedEntries")</label>
+                            <label class="studio-checkbox"><FormCheckbox @bind-Value="removeDashboardReferences" /> @T("RemoveDashboardReferencesForRemovedEntries")</label>
                         </section>
                     }
                 </section>
             }
-            <div class="dialog-actions"><button class="button-secondary" @onclick="CloseInstall">@T("Cancel")</button><button class="button-primary" disabled="@(!CanInstall || installing)" @onclick="InstallAsync">@(installing ? T("Installing") : T("InstallPack"))</button></div>
-        </section>
-    </div>
+            <FormActions Class="dialog-actions"><button class="button-secondary" @onclick="CloseInstall">@T("Cancel")</button><button class="button-primary" disabled="@(!CanInstall || installing)" @onclick="InstallAsync">@(installing ? T("Installing") : T("InstallPack"))</button></FormActions>
+    </ModalFrame>
 }
 
 @if (forkOpen && selected is not null)
@@ -266,19 +188,19 @@ else
                     </label>
                 </section>
                 @if (forkError is not null) { <p class="error-panel" role="alert">@forkError</p> }
-                <div class="dialog-actions"><button class="button-secondary" @onclick="CloseFork">@T("Cancel")</button></div>
+                <FormActions Class="dialog-actions"><button class="button-secondary" @onclick="CloseFork">@T("Cancel")</button></FormActions>
             }
             else
             {
                 @if (forkNotice is not null) { <p class="pack-success" role="status">@forkNotice</p> }
                 <div class="form-grid pack-fork-grid">
-                    <label><span>@T("Publisher")</span><input @bind="forkPublisher" autocomplete="off" spellcheck="false" /></label>
+                    <FormField Label="@T("Publisher")"><ChildContent><ClearableText UpdateOnInput="false" @bind-Value="forkPublisher" autocomplete="off" spellcheck="false" /></ChildContent></FormField>
                     <ResourceIdentityFields @bind-DisplayName="forkDisplayName" @bind-TechnicalName="forkName" Policy="ResourceNamePolicy.Pack" IsNew="true" />
-                    <label><span>@T("Version")</span><input @bind="forkVersion" autocomplete="off" spellcheck="false" /></label>
-                    <label class="form-span-2"><span>@T("Description")</span><textarea rows="3" @bind="forkDescription"></textarea></label>
+                    <FormField Label="@T("Version")"><ChildContent><ClearableText UpdateOnInput="false" @bind-Value="forkVersion" autocomplete="off" spellcheck="false" /></ChildContent></FormField>
+                    <FormField Label="@T("Description")" Class="form-span-2"><ChildContent><ClearableText UpdateOnInput="false" Multiline="true" rows="3" @bind-Value="forkDescription"></ClearableText></ChildContent></FormField>
                 </div>
                 @if (forkError is not null) { <p class="error-panel" role="alert">@forkError</p> }
-                <div class="dialog-actions"><button class="button-secondary" @onclick="CloseFork">@T("Cancel")</button><button class="button-primary" disabled="@(!CanSubmitFork)" @onclick="ForkAsync">@(forking ? T("Creating") : T("CreatePackProject"))</button></div>
+                <FormActions Class="dialog-actions"><button class="button-secondary" @onclick="CloseFork">@T("Cancel")</button><button class="button-primary" disabled="@(!CanSubmitFork)" @onclick="ForkAsync">@(forking ? T("Creating") : T("CreatePackProject"))</button></FormActions>
             }
         </section>
     </div>
@@ -290,10 +212,49 @@ else
         <section class="dialog pack-dialog" role="dialog" aria-modal="true" aria-labelledby="pack-uninstall-title">
             <h2 id="pack-uninstall-title">@T("UninstallPackQuestion")</h2>
             <p>@T("UninstallPackMessage")</p>
-            <label class="studio-checkbox"><input type="checkbox" @bind="removeDashboardReferences" /> @T("RemovePackEntriesFromDashboards")</label>
+            <label class="studio-checkbox"><FormCheckbox @bind-Value="removeDashboardReferences" /> @T("RemovePackEntriesFromDashboards")</label>
             <p class="pack-muted">@T("DashboardCascadeHelp")</p>
-            <div class="dialog-actions"><button class="button-secondary" @onclick="() => confirmUninstall = false">@T("Cancel")</button><button class="button-danger" @onclick="UninstallAsync">@T("Uninstall")</button></div>
+            <FormActions Class="dialog-actions"><button class="button-secondary" @onclick="() => confirmUninstall = false">@T("Cancel")</button><button class="button-danger" @onclick="UninstallAsync">@T("Uninstall")</button></FormActions>
         </section>
     </div>
 }
 </div>
+
+<ResourceCollectionPreview @ref="packCollectionPreview" ResourceKind="@PackKinds.InstalledPack" ContextKey="@contextKey" Enabled="@(contextKey is not null && Context.Error is null && loadState.Status != ResourceLoadStatus.Forbidden && Context.HasPermission(AuthorizationPermissions.ResourcesRead))">
+    <ChildContent Context="address"><InstalledPackResourcePreview Address="address" OverviewHref="@PackPreviewUrl(address)" DefinitionHref="@PackPreviewUrl(address)" /></ChildContent>
+</ResourceCollectionPreview>
+
+<ResourceCollectionPreview @ref="projectCollectionPreview" ResourceKind="@PackAuthoringKinds.PackProject" ContextKey="@contextKey" Enabled="@(contextKey is not null && Context.Error is null && loadState.Status != ResourceLoadStatus.Forbidden && Context.HasPermission(AuthorizationPermissions.ResourcesRead))">
+    <ChildContent Context="address"><PackProjectResourcePreview Address="address" OverviewHref="@ProjectPreviewUrl(address, "overview")" DefinitionHref="@ProjectPreviewUrl(address, "definition/configuration")" /></ChildContent>
+</ResourceCollectionPreview>
+
+@code {
+    private ResourceCollectionPreview? projectCollectionPreview;
+    private bool CanEditProject(PackProjectResource project) => project.ScopeRef?.Value == Context.Current?.SelectedScopeRef && !project.Governance.IsManaged && Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && ResourceOwnershipContext.CanManage(project.ScopeRef, Services);
+    private string ProjectUrl(PackProjectResource project, string section) => ResourceOwnershipContext.PreserveNavigation($"/pack-projects/{project.Uid:D}?scopeRef={Uri.EscapeDataString(project.ScopeRef!.Value.Value)}&namespace={Uri.EscapeDataString(project.Namespace.Value)}&resourceName={Uri.EscapeDataString(project.Name)}#{section}", Services);
+    private string ProjectPreviewUrl(ScopedResourceAddress address, string section) => Guid.TryParseExact(address.Name, "N", out var id)
+        ? ResourceOwnershipContext.Resource(Services, "/pack-projects", id.ToString("D"), address.Namespace, address.ScopeRef).Split('#')[0] + "#" + section : ResourceOwnershipContext.PreserveNavigation("/packs", Services);
+    private void OpenProjectPreview(PackProjectResource project) { if (project.ScopeRef is { } owner) projectCollectionPreview?.Open(ScopedResourceAddress.Create(owner, project.Namespace, PackAuthoringKinds.PackProject, project.Name)); }
+
+    private ResourceCollectionPreview? packCollectionPreview;
+    private bool CanManageInstallation(InstalledPackResource pack) => !pack.Governance.IsManaged && Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && pack.ScopeRef?.Value == Context.Current?.SelectedScopeRef && ResourceOwnershipContext.CanManage(pack.ScopeRef, Services);
+    private string PackOverviewUrl(InstalledPackResource pack) => ResourceOwnershipContext.Resource(Services, "/packs/resources", pack.Name, pack.Namespace, pack.ScopeRef);
+    private string PackPreviewUrl(ScopedResourceAddress address) => ResourceOwnershipContext.Resource(Services, "/packs/resources", address.Name, address.Namespace, address.ScopeRef).Split('#')[0] + "#overview";
+    private void OpenCollectionPreview(InstalledPackResource pack) { if (pack.ScopeRef is { } owner) packCollectionPreview?.Open(ScopedResourceAddress.Create(owner, pack.Namespace, PackKinds.InstalledPack, pack.Name)); }
+    private CollectionColumn<InstalledPackResource> IdentityColumn => new("identity", T("Pack"), pack => @<text><CollectionIdentity DisplayName="@DisplayName(pack)" Namespace="@pack.Namespace.Value" Name="@pack.Name" Href="@(PackOverviewUrl(pack) + "#overview")" IconName="package"><Versions><CollectionVersion Label="@T("Version")" Value="@pack.Definition.Version" /></Versions><IconBadges><ResourceScopeBadge ScopeRef="pack.ScopeRef" IconOnly /><StatusBadge Text="@StateLabel(pack.Definition.State)" Status="@StateTone(pack.Definition.State)" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(pack.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity><code>@pack.Definition.Publisher/@pack.Definition.PackName</code></text>)
+    {
+        Filters = [new("state", T("Status"), CollectionFilterKind.Choice) { Options = (packs ?? []).Select(pack => pack.Definition.State).Distinct().Select(value => new CollectionFilterOption(value.ToString(), StateLabel(value))).ToArray() }]
+    };
+    private IReadOnlyList<CollectionColumn<InstalledPackResource>> Columns =>
+    [
+        new("purpose", T("Purpose"), pack => @<span class="pack-kind">@PurposeLabel(pack.Definition.Purpose)</span>) { Filters = [new("purpose", T("Purpose"), CollectionFilterKind.Choice) { Options = Enum.GetValues<PackPurpose>().Select(value => new CollectionFilterOption(value.ToString(), PurposeLabel(value))).ToArray() }] },
+        new("audience", T("Audience"), pack => @<text>@AudienceLabel(pack.Definition.Audience)</text>) { Filters = [new("audience", T("Audience"), CollectionFilterKind.Choice) { Advanced = true, Options = Enum.GetValues<PackAudience>().Select(value => new CollectionFilterOption(value.ToString(), AudienceLabel(value))).ToArray() }] },
+        new("resources", T("Resources"), pack => @<text>@pack.Definition.ManagedResources.Count</text>),
+        new("installed", T("Installed"), pack => @<time datetime="@pack.Definition.InstalledAt.ToString("O")">@pack.Definition.InstalledAt.ToLocalTime().ToString("g")</time>)
+    ];
+    private IReadOnlyList<CollectionFilter> AdditionalFilters =>
+    [
+        new("publisher", T("Publisher"), CollectionFilterKind.Choice) { Options = (packs ?? []).Select(pack => pack.Definition.Publisher).Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray() },
+        new("scope", T("Scope"), CollectionFilterKind.Choice) { Options = (packs ?? []).Where(pack => pack.ScopeRef is not null).Select(pack => pack.ScopeRef!.Value.Value).Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray() }
+    ];
+}

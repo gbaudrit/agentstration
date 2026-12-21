@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
@@ -17,7 +20,40 @@ public sealed record RuntimeGovernedModelRequest(
     RuntimeExecutionOptions Options,
     Guid TenantId,
     WorkspaceId WorkspaceId,
-    Guid PrincipalId);
+    Guid PrincipalId)
+{
+    public string? RunId { get; init; }
+    public string? StepName { get; init; }
+    public Guid? TurnId { get; init; }
+    public bool AllowToolInputCapture { get; init; }
+    public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
+        ? ResourceScopeRef.Workspace(WorkspaceId.Value)
+        : TenantId != Guid.Empty
+            ? ResourceScopeRef.Tenant(TenantId)
+            : ResourceScopeRef.Instance;
+}
+
+public sealed record RuntimeModelCall(
+    Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
+    bool RequestedTools, bool ReceivedToolResults, AgentExecutionUsage Usage,
+    string? Provider = null, string? Model = null)
+{
+    public bool HasToolInput { get; init; }
+    public bool HasPrompt { get; init; }
+    public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
+    public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
+}
+
+public static class RuntimeToolCallIdentity
+{
+    public static Guid FromModelCallId(string value)
+    {
+        if (Guid.TryParse(value, out var parsed) && parsed != Guid.Empty) return parsed;
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(value), hash);
+        return new Guid(hash[..16]);
+    }
+}
 
 public sealed record RuntimeGovernedModelResponse(
     IReadOnlyList<RuntimeGovernedModelContent> Contents,
@@ -49,7 +85,23 @@ public sealed record RuntimeGovernedToolRequest(
     Guid PrincipalId,
     string RunId,
     JsonElement? Arguments,
-    bool? PersistArguments);
+    bool? PersistArguments)
+{
+    public Guid? InvocationRequestId { get; init; }
+    public Guid? DeferredInvocationId { get; init; }
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public string? StepName { get; init; }
+    public bool? PersistResponse { get; init; }
+    public bool HasSecretInputs { get; init; }
+    public bool TransientPayloads { get; init; }
+    public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
+        ? ResourceScopeRef.Workspace(WorkspaceId.Value)
+        : TenantId != Guid.Empty
+            ? ResourceScopeRef.Tenant(TenantId)
+            : ResourceScopeRef.Instance;
+    public ResourceScopeRef? LogicalScopeRef { get; init; }
+}
 
 public sealed record RuntimeGovernedArtifact(
     Guid ArtifactId,
@@ -89,28 +141,54 @@ public sealed record RuntimeGovernedChildFlow(
     string RunId,
     string Status,
     JsonElement? Output,
-    RuntimeRootFlowExecutionMaterial? Material = null);
+    RuntimeRootFlowExecutionMaterial? Material = null)
+{
+    public string? FlowId { get; init; }
+    public string? FlowNamespace { get; init; }
+    public string? FlowVersion { get; init; }
+    public string? OutputName { get; init; }
+    public string? Outcome { get; init; }
+    public string? ErrorCode { get; init; }
+    public string? ErrorMessage { get; init; }
+    public string? ErrorDetails { get; init; }
+    public JsonElement? ErrorOrigin { get; init; }
+}
+
+public sealed record RuntimeProcessUnit(string Key, int Ordinal, string? Descriptor = null, int? TotalUnits = null);
 
 public sealed class RuntimeGovernedOperationException(string code, string message, Exception? innerException = null)
-    : Exception(message, innerException)
+    : Exception(message, innerException), IPublicToolDiagnostic
 {
     public string Code { get; } = code;
+    public bool IsPublicDiagnostic { get; init; }
+    public DataContractFailure? ContractFailure { get; init; }
 }
 
 public interface IRuntimeWorkerOperationGateway
 {
+    Task<JsonElement> ProcessArtifactAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,
+        string flowRunId, string stepDefinitionId, int index, string action, JsonElement arguments,
+        CancellationToken cancellationToken) => Task.FromException<JsonElement>(
+            new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."));
     Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken);
     IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
         RuntimeGovernedModelRequest request,
         CancellationToken cancellationToken);
+    void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false) =>
+        throw new RuntimeGovernedOperationException("deferred_tool_unavailable", "Deferred Tool validation is unavailable.");
+    ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+        RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+        ValueTask.FromResult(false);
     Task<JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken);
     Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(
+        ResourceScopeRef executionScopeRef,
         WorkspaceId workspaceId,
         string flowRunId,
         string stepDefinitionId,
         JsonElement arguments,
         CancellationToken cancellationToken);
     Task<RuntimeGovernedFlowArtifact> CaptureFlowArtifactAsync(
+        ResourceScopeRef executionScopeRef,
         WorkspaceId workspaceId,
         string flowRunId,
         string stepDefinitionId,
@@ -120,6 +198,7 @@ public interface IRuntimeWorkerOperationGateway
         IReadOnlyDictionary<string, string> provenance,
         CancellationToken cancellationToken);
     Task CleanupFlowArtifactAsync(
+        ResourceScopeRef executionScopeRef,
         WorkspaceId workspaceId,
         string flowRunId,
         string stepDefinitionId,
@@ -129,7 +208,14 @@ public interface IRuntimeWorkerOperationGateway
         string name, string contentType, byte[] content, CancellationToken cancellationToken);
     Task<RuntimeGovernedArtifact?> GetArtifactAsync(WorkspaceId workspaceId, RuntimeAssignmentId assignmentId,
         Guid artifactId, CancellationToken cancellationToken);
-    Task<RuntimeGovernedChildFlow> CreateOrGetChildFlowAsync(WorkspaceId workspaceId, string parentRunId,
+    Task CloseProcessAsync(ResourceScopeRef scope, string ownerRunId, string stepName, CancellationToken token) =>
+        Task.FromException(new RuntimeGovernedOperationException("process_unavailable", "Process admission is unavailable."));
+    Task<RuntimeGovernedChildFlow> AdmitProcessUnitAsync(ResourceScopeRef scope, WorkspaceId workspaceId,
+        string parentRunId, string stepName, Guid stepExecutionId, JsonElement input, string purpose,
+        int? iteration, RuntimeProcessUnit? unit, CancellationToken token) =>
+        CreateOrGetChildFlowAsync(scope, workspaceId, parentRunId, stepName, input, purpose, iteration, token);
+    Task<RuntimeGovernedChildFlow> CreateOrGetChildFlowAsync(ResourceScopeRef executionScopeRef,
+        WorkspaceId workspaceId, string parentRunId,
         string stepDefinitionId, JsonElement input, string purpose, int? iteration,
         CancellationToken cancellationToken);
 }

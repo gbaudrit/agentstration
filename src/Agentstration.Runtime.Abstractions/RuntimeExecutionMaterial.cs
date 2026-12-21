@@ -1,12 +1,18 @@
 using System.Text.Json;
 using Agentstration.Resources;
+using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
 public static class RuntimeExecutionMaterialVersions
 {
     public const string V1 = "1.0";
+    public const string CoordinatedProcesses = "1.1";
+    public const string DurableGraph = "1.2";
+    public const string DeferredSequentialFlow = "1.5";
 }
+
+public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);
 
 public sealed record RuntimeExecutionToolMaterial(
     string Id,
@@ -18,7 +24,16 @@ public sealed record RuntimeExecutionToolMaterial(
     bool RequiresApproval,
     string? ProviderId,
     ResourceNamespace? ProviderNamespace,
-    string? ExternalId);
+    string? ExternalId)
+{
+    public ResourceScopeRef? ScopeRef { get; init; }
+    public Guid? Uid { get; init; }
+    public long? Generation { get; init; }
+    public ResourceScopeRef? ProviderScopeRef { get; init; }
+    public Guid? ProviderUid { get; init; }
+    public long? ProviderGeneration { get; init; }
+    public RuntimeToolExecutionPolicy? Execution { get; init; }
+}
 
 public sealed record RuntimeExecutionAgentMaterial(
     string MaterialId,
@@ -37,6 +52,12 @@ public sealed record RuntimeExecutionAgentMaterial(
     IReadOnlyList<RuntimeExecutionToolMaterial> Tools)
 {
     public ResourceNamespace AgentNamespace { get; init; } = ResourceNamespace.Default;
+    public ResourceScopeRef? AgentScopeRef { get; init; }
+    public ResourceScopeRef? ModelProfileScopeRef { get; init; }
+    public Guid RevisionUid { get; init; }
+    public JsonElement? InputSchema { get; init; }
+    public JsonElement? OutputSchema { get; init; }
+    public DataContractDefinition? OutputContract { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
 }
@@ -49,7 +70,13 @@ public abstract record RuntimeExecutionMaterial(
     WorkspaceId WorkspaceId,
     Guid TenantId,
     Guid PrincipalId,
-    string RunId);
+    string RunId)
+{
+    public ResourceScopeRef ScopeRef { get; init; } = WorkspaceId.Value == Guid.Empty
+        ? ResourceScopeRef.Instance
+        : ResourceScopeRef.Workspace(WorkspaceId.Value);
+    public ResourceScopeRef? LogicalScopeRef { get; init; }
+}
 
 public sealed record RuntimeDirectAgentExecutionMaterial(
     string MaterialId,
@@ -62,7 +89,12 @@ public sealed record RuntimeDirectAgentExecutionMaterial(
     RuntimeRunInput Input,
     RuntimeExecutionOptions Execution,
     RuntimeExecutionAgentMaterial Agent)
-    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId);
+    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.RuntimeRun, WorkspaceId, TenantId, PrincipalId, RunId)
+{
+    public DateTimeOffset? RunDeadline { get; init; }
+    public IReadOnlyList<string> DeferredToolIds { get; init; } = [];
+    public RuntimeDeferredToolResume? DeferredResume { get; init; }
+}
 
 public sealed record RuntimeRootFlowExecutionMaterial(
     string MaterialId,
@@ -84,7 +116,21 @@ public sealed record RuntimeRootFlowExecutionMaterial(
     string? ParentFlowRunId = null,
     string? CorrelationId = null,
     TimeSpan OrchestrationTimeout = default)
-    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.FlowRun, WorkspaceId, TenantId, PrincipalId, RunId);
+    : RuntimeExecutionMaterial(MaterialId, SchemaVersion, Digest, RuntimeAssignmentTargetKind.FlowRun, WorkspaceId, TenantId, PrincipalId, RunId)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? CompletedGraphSteps { get; init; }
+    public string? FlowScopeRef { get; init; }
+    public RuntimeDeferredToolResume? DeferredResume { get; init; }
+    public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
+    public bool HasSecretInputs { get; init; }
+    public InvocationDataContracts? ContractContext { get; init; }
+    public JsonElement? ProcessOrigin { get; init; }
+}
 
 public sealed record RuntimeFlowResumeMaterial(
     string RuntimeType,
@@ -110,6 +156,9 @@ public sealed record RuntimeFlowStepMaterial(
 
 public interface IRuntimeExecutionMaterialResolver
 {
+    Task<IReadOnlyList<RuntimeToolReference>> ResolveDeferredToolsAsync(ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
+
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
         RuntimeWorkerAssignment assignment,

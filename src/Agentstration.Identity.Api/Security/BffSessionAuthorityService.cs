@@ -11,7 +11,8 @@ public sealed class BffSessionAuthorityService(
     LocalAuthenticationService localAuthentication,
     IIdentityStore identities,
     IPlatformAuthorizationService platformAuthorization,
-    Agentstration.Identity.Contracts.IAuthorizationService authorization)
+    Agentstration.Identity.Contracts.IAuthorizationService authorization,
+    IAuthenticationAdmissionPolicy? admission = null)
 {
     public async Task<BffLocalSessionAuthorityResult> AuthenticateLocalAsync(
         BffLocalSessionRequest request,
@@ -44,6 +45,7 @@ public sealed class BffSessionAuthorityService(
         CancellationToken cancellationToken)
     {
         if (!string.Equals(request.AuthenticationMethod, BffSessionAuthenticationMethods.Local, StringComparison.Ordinal)
+            || (admission is not null && !await admission.CanSignInAsync(request.PrincipalId, cancellationToken))
             || !string.Equals(request.Provider, "local", StringComparison.Ordinal)
             || !await localAuthentication.ValidateSessionAsync(
                 request.PrincipalId,
@@ -93,6 +95,13 @@ public sealed class BffSessionAuthorityService(
                 var tenant = await identities.GetTenantAsync(workspace.TenantId, cancellationToken);
                 if (tenant?.Status == TenantStatus.Active) candidates.Add(workspace);
             }
+            foreach (var membership in (await identities.ListTenantMembershipsAsync(principalId, cancellationToken))
+                         .Where(value => value.Status == MembershipStatus.Active))
+            {
+                var workspace = (await identities.ListWorkspacesAsync(membership.TenantId, cancellationToken))
+                    .SingleOrDefault(value => value.Kind == WorkspaceKind.TenantOperations);
+                if (workspace is { Status: WorkspaceStatus.Active }) candidates.Add(workspace);
+            }
         }
 
         var readable = new List<Workspace>();
@@ -116,7 +125,13 @@ public sealed class BffSessionAuthorityService(
             selected = readable.SingleOrDefault(value => value.Id == preferences?.DefaultWorkspaceId
                 && (preferences?.DefaultTenantId is null || value.TenantId == preferences.DefaultTenantId));
         }
-        selected ??= readable.OrderBy(value => value.TenantId).ThenBy(value => value.Name, StringComparer.Ordinal).First();
+        selected ??= readable.Where(value => !OperationalTopologyIdentities.IsOperationalWorkspace(value))
+            .OrderBy(value => value.TenantId)
+            .ThenBy(value => value.Name, StringComparer.Ordinal)
+            .FirstOrDefault();
+        selected ??= readable.OrderBy(value => value.TenantId)
+            .ThenBy(value => value.Name, StringComparer.Ordinal)
+            .First();
 
         return new(
             principal.Id,

@@ -1,3 +1,4 @@
+using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
@@ -23,7 +24,8 @@ public sealed class ExtensionRegistrationManagementService(
     IResourceStore store,
     IResourceReferenceResolver references,
     ResourceScopeOperationService scopeOperations,
-    Agentstration.Aep.Client.AepTransportSecurityOptions? transportOptions = null)
+    Agentstration.Aep.Client.AepTransportSecurityOptions? transportOptions = null,
+    IRequestContextScopeFactory? requestScopes = null)
 {
     public Task<StoredResource<ExtensionRegistrationResource>?> GetAsync(
         ResourceNamespace @namespace,
@@ -141,14 +143,25 @@ public sealed class ExtensionRegistrationManagementService(
         var existing = await GetExactAsync(scopeRef, @namespace, name, cancellationToken);
         if (existing is null)
         {
-            return await CreateAsync(new ExtensionRegistrationResource
+            try
             {
-                ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = ExtensionKinds.ExtensionRegistration,
-                Metadata = new ResourceMetadata { Name = name },
-                ScopeRef = scopeRef,
-                Definition = validated
-            }, cancellationToken);
+                return await CreateAsync(new ExtensionRegistrationResource
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = ExtensionKinds.ExtensionRegistration,
+                    Metadata = new ResourceMetadata { Name = name },
+                    ScopeRef = scopeRef,
+                    Definition = validated
+                }, cancellationToken);
+            }
+            catch (ResourceConcurrencyException)
+            {
+                using var recoveryScope = scopeRef == ResourceScopeRef.Instance
+                    ? requestScopes?.PushSystem()
+                    : null;
+                existing = await GetExactAsync(scopeRef, @namespace, name, cancellationToken);
+                if (existing is null) throw;
+            }
         }
         if (existing.Value.Definition == validated) return existing;
         return await store.PutExactAsync(scopeRef, existing.Value with
@@ -203,7 +216,17 @@ public sealed class ExtensionRegistrationManagementService(
                 value.Value.Kind,
                 value.Value.Name,
                 value.Value.Definition.DisplayName,
-                value.Value.Definition.ContributionId))
+                value.Value.Definition.ContributionId)),
+            .. (await store.ListAllAsync<ConnectedServiceTypeResource>(
+                ConnectedServiceResourceKinds.ConnectedServiceType, cancellationToken))
+            .Where(value => string.Equals(value.Value.Governance.ManagedBy?.Reference,
+                $"{scopeRef.Value}/{ExtensionKinds.ExtensionRegistration}/{@namespace}/{name}",
+                StringComparison.Ordinal))
+            .Select(value => new ExtensionRegistrationUsage(
+                value.Value.Kind,
+                value.Value.Name,
+                value.Value.Definition.DisplayName,
+                value.Value.Definition.PreferredVersion))
         ];
 
     private async Task<ExtensionRegistrationProperties> ValidateDefinitionAsync(

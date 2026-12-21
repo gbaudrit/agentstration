@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Resources;
+using Agentstration.Secrets.Abstractions;
 
 namespace Agentstration.Flows.Application;
 
@@ -32,32 +33,14 @@ public sealed partial class FlowRunService
         return steps;
     }
 
-    public static void ValidateInput(JsonElement? schema, JsonElement input)
+    public static void ValidateInput(JsonElement? schema, JsonElement input, IReadOnlyList<SecretInputReference>? secretInputs = null)
     {
-        if (schema is null || schema.Value.ValueKind != JsonValueKind.Object) return;
-        if (schema.Value.TryGetProperty("type", out var rootType) && rootType.GetString() == "object" && input.ValueKind != JsonValueKind.Object)
-            throw new FlowValidationException("flow_input_invalid", "Flow input must be a JSON object.");
-        if (input.ValueKind != JsonValueKind.Object) return;
-        if (schema.Value.TryGetProperty("required", out var required) && required.ValueKind == JsonValueKind.Array)
+        try { Agentstration.Schemas.DataContracts.Validate(Agentstration.Schemas.DataContracts.Declared(schema, "flow-input"), input, "flow-input", isProtectedString: secretInputs is { Count: > 0 } ? value => SecretInputs.IsReference(value, secretInputs) : null); }
+        catch (Agentstration.Schemas.DataContractException exception)
         {
-            foreach (var property in required.EnumerateArray().Select(item => item.GetString()).Where(name => !string.IsNullOrWhiteSpace(name)))
-                if (!input.TryGetProperty(property!, out _)) throw new FlowValidationException("flow_input_required", $"Flow input property '{property}' is required.");
-        }
-        if (!schema.Value.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object) return;
-        foreach (var propertySchema in properties.EnumerateObject())
-        {
-            if (!input.TryGetProperty(propertySchema.Name, out var value) || !propertySchema.Value.TryGetProperty("type", out var type)) continue;
-            var valid = type.GetString() switch
-            {
-                "string" => value.ValueKind == JsonValueKind.String,
-                "number" => value.ValueKind == JsonValueKind.Number,
-                "integer" => value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out _),
-                "boolean" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
-                "object" => value.ValueKind == JsonValueKind.Object,
-                "array" => value.ValueKind == JsonValueKind.Array,
-                _ => true
-            };
-            if (!valid) throw new FlowValidationException("flow_input_type_invalid", $"Flow input property '{propertySchema.Name}' has an invalid type.");
+            var code = exception.Failure.Rule == "json_schema_instance_required" ? "flow_input_required"
+                : exception.Failure.Path == "$" && exception.Failure.Expected == "object" ? "flow_input_invalid" : "flow_input_type_invalid";
+            throw new FlowValidationException(code, exception.Message) { ContractFailure = exception.Failure };
         }
     }
 
@@ -74,9 +57,9 @@ public sealed partial class FlowRunService
         }
     }
 
-    private async Task FailAsync(WorkspaceId workspaceId, string runId, FlowRunStatus status, string code, string message, CancellationToken token, string? details = null)
+    private async Task FailAsync(ResourceScopeRef executionScopeRef, string runId, FlowRunStatus status, string code, string message, CancellationToken token, string? details = null)
     {
-        var stored = await RequiredAsync(workspaceId, runId, token);
+        var stored = await RequiredExactAsync(executionScopeRef, runId, token);
         if (stored.Value.Status.IsTerminal()) return;
         var now = timeProvider.GetUtcNow();
         var error = new FlowRunError(code, message, details);
@@ -99,7 +82,7 @@ public sealed partial class FlowRunService
             FlowRunStatus.TimedOut => FlowRunEventType.FlowRunTimedOut,
             _ => FlowRunEventType.FlowRunFailed
         };
-        await EmitAsync(workspaceId, runId, eventType,
+        await EmitAsync(executionScopeRef, runId, eventType,
             steps.FirstOrDefault(step => step.Status == FlowStepRunStatus.Failed)?.StepName, JsonSerializer.SerializeToElement(error), token);
     }
 
@@ -140,9 +123,9 @@ public sealed partial class FlowRunService
         }
     }
 
-    private async Task EmitAsync(WorkspaceId workspaceId, string runId, FlowRunEventType type, string? stepId, JsonElement? payload, CancellationToken token)
+    private async Task EmitAsync(ResourceScopeRef executionScopeRef, string runId, FlowRunEventType type, string? stepId, JsonElement? payload, CancellationToken token)
     {
-        var runEvent = await repository.AppendRunEventAsync(new FlowRunEvent(workspaceId, runId, 0, type, stepId, payload?.Clone(), timeProvider.GetUtcNow()), token);
+        var runEvent = await repository.AppendRunEventAsync(new FlowRunEvent(executionScopeRef, runId, 0, type, stepId, payload?.Clone(), timeProvider.GetUtcNow()), token);
         try
         {
             await eventSink.PublishAsync(runEvent, token);
@@ -151,7 +134,7 @@ public sealed partial class FlowRunService
         {
             if (type is FlowRunEventType.FlowRunCompleted or FlowRunEventType.FlowRunFailed or FlowRunEventType.FlowRunCancelled or FlowRunEventType.FlowRunTimedOut)
             {
-                var terminal = await repository.GetRunAsync(workspaceId, runId, token);
+                var terminal = await repository.GetRunExactAsync(executionScopeRef, runId, token);
                 if (terminal is not null) await ResumeParentAfterChildAsync(terminal.Value, token);
             }
         }

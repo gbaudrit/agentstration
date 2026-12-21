@@ -1,34 +1,75 @@
 @page "/runtimeprofiles"
 @implements IDisposable
+@inject IServiceProvider Services
 @inject IRuntimeProfilesClient Client
+@inject ConsoleContextState Context
 @inject Microsoft.Extensions.Localization.IStringLocalizer<RuntimeProfilesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <PageTitle>@T("Title") · Agentstration</PageTitle>
-<PageHeader Title="@T("Title")" Description="@T("Description")" TestId="resource-runtime-profiles">
-    <Actions><a class="button-primary" href="/runtimeprofiles/new">@T("CreateProfile")</a></Actions>
-</PageHeader>
+<ResourceCollectionTemplate TItem="RuntimeProfileSummaryResponse" Title="@T("Title")" Description="@T("Description")"
+                            TestId="resource-runtime-profiles" ContextKey="@contextKey" IconName="server"
+                            IdentityColumn="IdentityColumn" Columns="Columns" AdditionalFilters="ExtraFilters" Items="PageItems"
+                            Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState"
+                            SearchEnabled SearchLabel="@Shared["Search"]" SearchPlaceholder="@Shared["Search"]"
+                            EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" EmptyActions="CreateAction" PrimaryActions="CreateAction"
+                            OnRefresh="LoadAsync" OnRetry="RetryAsync">
+    <ItemActions Context="item"><CollectionActions ResourceName="@item.Name">
+        <a href="@(Url(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
+        @if (CanPreviewEdit(item)) { <a href="@(Url(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Shared["EditDefinition"]</a> }
+        <button type="button" disabled="@(item.ScopeRef is null)" data-testid="runtime-profile-preview" @onclick="() => OpenPreview(item)"><UiIcon Name="eye" />@Shared["Preview"]</button>
+    </CollectionActions></ItemActions>
+</ResourceCollectionTemplate>
 
-@if (error is not null) { <ErrorState Message="@error.Message" ErrorId="@error.ErrorId"><button class="button-secondary" @onclick="LoadAsync">@T("Retry")</button></ErrorState> }
-else if (profiles is null) { <LoadingState Message="@T("Loading")" /> }
-else if (profiles.Count == 0) { <EmptyState Title="@T("EmptyTitle")" Message="@T("EmptyMessage")"><a class="button-primary" href="/runtimeprofiles/new">@T("CreateProfile")</a></EmptyState> }
-else
-{
-    <DataGrid TItem="RuntimeProfileSummaryResponse" Items="profiles">
-        <Header><tr><th>@T("Profile")</th><th>@T("Namespace")</th><th>@T("Runtime")</th><th>@T("Session")</th><th>@T("Streaming")</th><th>@T("Usage")</th><th></th></tr></Header>
-        <Row Context="profile"><tr><td><span class="resource-name-with-scope"><strong>@profile.Properties.DisplayName</strong><ResourceScopeBadge ScopeRef="@profile.ScopeRef" Compact /></span><code>@profile.Name</code></td><td><code>@profile.Namespace</code></td><td><code>@profile.Properties.RuntimeType</code></td><td>@SessionLabel(profile.Properties.Execution.SessionMode)</td><td>@StreamingLabel(profile.Properties.Execution.Streaming)</td><td>@DeploymentCount(profile.UsageCount)</td><td><a class="text-button" href="@Url(profile)">@T("Open")</a></td></tr></Row>
-    </DataGrid>
-}
+<ResourceCollectionPreview @ref="preview" ResourceKind="@RuntimeProfileResourceKinds.RuntimeProfile" ContextKey="@contextKey" Enabled="@(contextKey is not null && Context.Error is null && loadState.Status != ResourceLoadStatus.Forbidden && Context.HasPermission(AuthorizationPermissions.ResourcesRead))">
+    <ChildContent Context="address"><RuntimeProfileResourcePreview Address="address" OverviewHref="@PreviewUrl(address, "overview")" DefinitionHref="@PreviewUrl(address, "definition/configuration")" /></ChildContent>
+</ResourceCollectionPreview>
 
 @code {
-    private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<RuntimeProfileSummaryResponse>? profiles;
-    private AgentstrationApiException? error;
+    private ResourceCollectionPreview? preview;
+    private bool CanPreviewEdit(RuntimeProfileSummaryResponse item) => !item.IsManaged && Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && item.ScopeRef?.Value == Context.Current?.SelectedScopeRef && ResourceOwnershipContext.CanManage(item.ScopeRef, Services);
+    private void OpenPreview(RuntimeProfileSummaryResponse item) { if (item.ScopeRef is { } owner) preview?.Open(ScopedResourceAddress.Create(owner, ResourceNamespace.Parse(item.Namespace), RuntimeProfileResourceKinds.RuntimeProfile, item.Name)); }
+    private string PreviewUrl(ScopedResourceAddress address, string section) => ResourceOwnershipContext.Resource(Services, "/runtimeprofiles", address.Name, address.Namespace, address.ScopeRef).Split('#')[0] + "#" + section;
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private string DeploymentCount(int count) => T(count == 1 ? "DeploymentCount.One" : "DeploymentCount.Many", count);
     private string SessionLabel(RuntimeSessionMode value) => Localizer[$"Session.{value}"];
     private string StreamingLabel(StreamingMode value) => Localizer[$"Streaming.{value}"];
-    protected override Task OnInitializedAsync() => LoadAsync();
-    private async Task LoadAsync() { error = null; try { profiles = await Client.GetRuntimeProfilesAsync(cancellation.Token); } catch (AgentstrationApiException exception) { error = exception; } }
-    private static string Url(RuntimeProfileSummaryResponse profile) => $"/runtimeprofiles/{Uri.EscapeDataString(profile.Name)}?namespace={Uri.EscapeDataString(profile.Namespace)}";
-    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+    private RenderFragment? CreateAction => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
+        ? @<PermissionGate Permission="@AuthorizationPermissions.ResourcesWrite"><a class="button-primary" href="@ResourceOwnershipContext.PreserveNavigation("/runtimeprofiles/new", Services)">@T("CreateProfile")</a></PermissionGate> : null;
+    private CollectionColumn<RuntimeProfileSummaryResponse> IdentityColumn => new("identity", T("Profile"), profile => @<CollectionIdentity DisplayName="@profile.Properties.DisplayName" Namespace="@profile.Namespace" Name="@profile.Name" Href="@(Url(profile) + "#overview")" IconName="server" Domain="runtime">
+        <IconBadges><ResourceScopeBadge ShowName ScopeRef="@profile.ScopeRef" Kind="ResourceScopeKind.Instance" IconOnly /><ManagedResourceBadge IsManaged="@profile.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(profile.ScopeRef, Services))" IconOnly /></IconBadges>
+    </CollectionIdentity>);
+    private IReadOnlyList<CollectionColumn<RuntimeProfileSummaryResponse>> Columns =>
+    [
+        new("runtime", T("Runtime"), profile => @<code>@profile.Properties.RuntimeType</code>)
+        {
+            Filters = [new("runtime", T("Runtime"), CollectionFilterKind.Choice)
+            {
+                Options = (profiles ?? []).Select(profile => profile.Properties.RuntimeType).Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray()
+            }]
+        },
+        new("session", T("Session"), profile => @<span>@SessionLabel(profile.Properties.Execution.SessionMode)</span>)
+        {
+            Filters = [new("session", T("Session"), CollectionFilterKind.Choice)
+            {
+                Options = Enum.GetValues<RuntimeSessionMode>().Select(value => new CollectionFilterOption(value.ToString(), SessionLabel(value))).ToArray()
+            }]
+        },
+        new("streaming", T("Streaming"), profile => @<span>@StreamingLabel(profile.Properties.Execution.Streaming)</span>)
+        {
+            Filters = [new("streaming", T("Streaming"), CollectionFilterKind.Choice)
+            {
+                Options = Enum.GetValues<StreamingMode>().Select(value => new CollectionFilterOption(value.ToString(), StreamingLabel(value))).ToArray()
+            }]
+        },
+        new("usage", T("Usage"), profile => @<span>@DeploymentCount(profile.UsageCount)</span>)
+    ];
+    private IReadOnlyList<CollectionFilter> ExtraFilters =>
+    [
+        new("namespace", T("Namespace"), CollectionFilterKind.Choice)
+        {
+            Options = (profiles ?? []).Select(profile => profile.Namespace).Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray()
+        }
+    ];
+    private string Url(RuntimeProfileSummaryResponse profile) => ResourceOwnershipContext.Resource(Services, "/runtimeprofiles", profile.Name, ResourceNamespace.Parse(profile.Namespace), profile.ScopeRef);
 }

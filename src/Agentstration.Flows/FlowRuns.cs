@@ -1,14 +1,87 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.Resources;
+using Agentstration.Schemas;
+using Agentstration.Secrets.Abstractions;
 
 namespace Agentstration.Flows;
 
-public sealed record FlowRunError(string Code, string Message, string? Details = null);
-public sealed record FlowRunScope(Guid TenantId, WorkspaceId WorkspaceId, Guid PrincipalId);
-public readonly record struct FlowRunKey(WorkspaceId WorkspaceId, string RunId);
-public sealed record FlowRunEvent(WorkspaceId WorkspaceId, string RunId, long Sequence, FlowRunEventType Type, string? StepId, JsonElement? Payload, DateTimeOffset Timestamp);
+public sealed record FlowRunError(string Code, string Message, string? Details = null)
+{
+    public FlowFailureOrigin? Origin { get; init; }
+}
+public sealed record FlowRunScope(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Guid TenantId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorkspaceId WorkspaceId,
+    Guid PrincipalId)
+{
+    public ResourceScopeRef? LogicalScopeRef { get; init; }
+
+    public ResourceScopeRef ScopeRef => WorkspaceId.Value != Guid.Empty
+        ? ResourceScopeRef.Workspace(WorkspaceId.Value)
+        : TenantId != Guid.Empty
+            ? ResourceScopeRef.Tenant(TenantId)
+            : ResourceScopeRef.Instance;
+
+    [JsonIgnore]
+    public ResourceScopeRef AccessScopeRef => LogicalScopeRef ?? ScopeRef;
+
+    [JsonIgnore]
+    public ExactExecutionScope Exact => ExactExecutionScope.Create(
+        ScopeRef,
+        PrincipalId,
+        TenantId == Guid.Empty ? null : TenantId,
+        WorkspaceId.Value == Guid.Empty ? null : WorkspaceId.Value);
+
+    public static FlowRunScope Instance(Guid principalId) =>
+        new(Guid.Empty, default, principalId);
+
+    public static FlowRunScope Tenant(Guid tenantId, Guid principalId) =>
+        new(tenantId, default, principalId);
+
+    public static FlowRunScope Workspace(Guid tenantId, WorkspaceId workspaceId, Guid principalId) =>
+        new(tenantId, workspaceId, principalId);
+}
+public readonly record struct FlowRunKey(ResourceScopeRef ScopeRef, string RunId)
+{
+    public FlowRunKey(WorkspaceId workspaceId, string runId) : this(ResourceScopeRef.Workspace(workspaceId.Value), runId) { }
+
+    [JsonIgnore]
+    public WorkspaceId WorkspaceId => ScopeRef.Kind == ResourceScopeKind.Workspace
+        ? new WorkspaceId(ScopeRef.TargetId!.Value)
+        : default;
+}
+[method: JsonConstructor]
+public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long Sequence, FlowRunEventType Type, string? StepId, JsonElement? Payload, DateTimeOffset Timestamp)
+{
+    public bool TransientPayloads { get; init; }
+    public string? TransientPayloadTicket { get; init; }
+    public FlowRunEvent(WorkspaceId workspaceId, string runId, long sequence, FlowRunEventType type, string? stepId,
+        JsonElement? payload, DateTimeOffset timestamp)
+        : this(ResourceScopeRef.Workspace(workspaceId.Value), runId, sequence, type, stepId, payload, timestamp) { }
+
+    [JsonIgnore]
+    public WorkspaceId WorkspaceId => ScopeRef.Kind == ResourceScopeKind.Workspace
+        ? new WorkspaceId(ScopeRef.TargetId!.Value)
+        : default;
+}
 public sealed record FlowStepRunUsage(int? InputTokens = null, int? OutputTokens = null, int? TotalTokens = null);
+
+public sealed record FlowModelCall(
+    Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
+    bool RequestedTools, bool ReceivedToolResults, FlowStepRunUsage Usage,
+    string? Provider = null, string? Model = null)
+{
+    public bool HasToolInput { get; init; }
+    public bool HasPrompt { get; init; }
+
+    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
+
+    public static FlowModelCall? Read(FlowRunEvent entry) =>
+        entry is { Type: FlowRunEventType.ModelCallCompleted, Payload.ValueKind: JsonValueKind.Object }
+            ? entry.Payload.Value.Deserialize<FlowModelCall>(WireJson)
+            : null;
+}
 public enum FlowRunTokenUsageState { Collecting, Final }
 public enum FlowRunTokenUsageCoverage { Complete, Partial, Unavailable }
 public sealed record FlowRunTokenUsageTotal(
@@ -62,11 +135,25 @@ public sealed record FlowToolRouteResolution(
     long ToolGeneration,
     string ProviderName,
     ResourceNamespace ProviderNamespace);
+public sealed record FlowOperationProgress(string State, int Attempt, DateTimeOffset UpdatedAt, string? ErrorCode = null)
+{
+    public string? ErrorMessage { get; init; }
+    public int? ProcessedItems { get; init; }
+    public int? TotalItems { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? OmittedItems { get; init; }
+}
+
 public sealed record FlowStepRun
 {
+    public FlowOperationProgress? OperationProgress { get; init; }
+    public FlowProcessAdmission? Process { get; init; }
     public required string StepName { get; init; }
     public required string StepType { get; init; }
     public FlowStepRunStatus Status { get; init; } = FlowStepRunStatus.NotStarted;
+    public InvocationDataContracts? Contracts { get; init; }
+    public IReadOnlyList<InvocationDataContracts> ArtifactContracts { get; init; } = [];
+    public bool MoreArtifactContracts { get; init; }
     public JsonElement? DeclaredInput { get; init; }
     public JsonElement? ResolvedInput { get; init; }
     public JsonElement? Output { get; init; }
@@ -90,9 +177,31 @@ public sealed record FlowStepRun
     public string? ArtifactStorageFlowRunId { get; init; }
 }
 
+public sealed record FlowRunParent(string RunId, string StepName);
+
 public sealed record FlowRun
 {
-    public required WorkspaceId WorkspaceId { get; init; }
+    public ToolInvocationOwner? ToolInvocationOwner { get; init; }
+    public DateTimeOffset? ToolExecutionDeadline { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AuthorityCoordinated { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CausalParentStepName { get; init; }
+    public bool? PersistToolArguments { get; init; }
+    public bool? PersistToolResponses { get; init; }
+    public bool PersistModelPrompt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, ResourceScopeRef>? CompositionDefinitionUseScopes { get; init; }
+    public FlowProcessRunOrigin? ProcessOrigin { get; init; }
+    public IReadOnlyList<string>? ReservedDescendantRunIds { get; init; }
+    public FlowArtifactProcessingContext? ArtifactProcessing { get; init; }
+    public bool TransientPayloads { get; init; }
+    public string? TransientPayloadTicket { get; init; }
+    [JsonIgnore] public bool TransientPayloadsAvailable { get; init; } = true;
+    public FlowCompositionReceipt? Composition { get; init; }
+    public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorkspaceId WorkspaceId { get; init; }
     public required string Id { get; init; }
     public required FlowId FlowId { get; init; }
     public required string FlowVersion { get; init; }
@@ -100,6 +209,7 @@ public sealed record FlowRun
     public long? DraftRevision { get; init; }
     public string? DefinitionSnapshotId { get; init; }
     public string? DefinitionHash { get; init; }
+    public ResourceScopeRef? DefinitionScopeRef { get; init; }
     public string? DeploymentResourceId { get; init; }
     public FlowRunStatus Status { get; init; } = FlowRunStatus.Pending;
     public FlowRunTrigger Trigger { get; init; }
@@ -117,7 +227,9 @@ public sealed record FlowRun
     public string? InteractionId { get; init; }
     public string? WorkTaskId { get; init; }
     public string? TriggerMessageId { get; init; }
+    public InvocationDataContracts? ContractContext { get; init; }
     public required FlowRunScope Scope { get; init; }
+    public ResourceScopeRef ExecutionScopeRef => Scope.ScopeRef;
     public required JsonElement Input { get; init; }
     public JsonElement? Output { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -1,4 +1,5 @@
 import { expect, type APIResponse, type Locator, type Page } from '@playwright/test';
+import { AgentEditorPage } from './agent-editor.page.js';
 import { TestIds } from '../contracts/test-ids.js';
 
 interface ContractFixtures {
@@ -72,7 +73,7 @@ export class SchemaContractsPage {
     });
     const inlineConnectionFlow = await this.createConnectionFlow(consoleUrl, `aaa-browser-tool-link-${suffix}`, {
       type: 'tool', name: 'target', displayName: 'Contract Tool',
-      tool: { resourceId: `agentstration.${toolDefinitionName}` }, argumentsMapping: '${transition.output}',
+      tool: { resourceId: `agentstration.${toolDefinitionName}.v1.0.0` }, argumentsMapping: '${transition.output}',
     });
     return { schemaName, flowName, agentName, toolDefinitionName, sharedConnectionFlow, inlineConnectionFlow };
   }
@@ -96,9 +97,10 @@ export class SchemaContractsPage {
   }
 
   public async exerciseAgentBindings(consoleUrl: string, fixtures: ContractFixtures): Promise<void> {
-    await this.open(`${consoleUrl}/agents/${encodeURIComponent(fixtures.agentName)}?namespace=default`, TestIds.agentEditor.form);
+    await this.open(`${consoleUrl}/agents/${encodeURIComponent(fixtures.agentName)}?namespace=default`, TestIds.agentEditor.overview);
+    await new AgentEditorPage(this.page).openEdit();
     await this.page.locator(`[data-testid="${TestIds.agentEditor.form}"][data-interactive="true"]`).waitFor({ state: 'visible' });
-    await this.page.getByTestId(TestIds.schemaContracts.agentTab).click();
+    await new AgentEditorPage(this.page).selectSection('definition/contracts');
     await expect(this.page.getByTestId(TestIds.schemaContracts.agentSection)).toBeVisible();
     const input = this.page.getByTestId(TestIds.schemaContracts.agentInput);
     await expect(input.getByTestId(`${TestIds.schemaContracts.agentInput}-mode-shared`)).toHaveClass(/active/);
@@ -111,6 +113,12 @@ export class SchemaContractsPage {
 
   public async exerciseToolFlowContracts(consoleUrl: string, fixtures: ContractFixtures): Promise<void> {
     await this.open(`${consoleUrl}/tools/definitions/new`, TestIds.resourceAdministration.toolDefinitionEditor);
+    await expect(this.page.getByTestId(TestIds.schemaContracts.toolCreateForm)).toHaveAttribute('data-interactive', 'true');
+    await this.page.getByTestId(TestIds.schemaContracts.toolCreateDisplayName).fill('Contract Tool');
+    await this.page.getByTestId(TestIds.schemaContracts.toolCreateDisplayName).blur();
+    await expect(this.page.getByRole('alertdialog')).toBeHidden();
+    await this.page.getByTestId(TestIds.schemaContracts.toolCreateFlowKind).click();
+    await this.page.getByTestId(TestIds.creationWizard.next).click();
     const flow = this.page.getByTestId(TestIds.schemaContracts.toolFlow);
     const flowValue = await flow.locator('option').filter({ hasText: `Contract flow ${fixtures.flowName}` }).getAttribute('value');
     if (!flowValue) throw new Error(`The ToolDefinition editor did not list Flow '${fixtures.flowName}'.`);
@@ -228,8 +236,9 @@ export class SchemaContractsPage {
         name,
         namespace: 'default',
         properties: {
+          toolKind: 'flow', version: '1.0.0', publish: true,
           displayName: 'Contract Tool', description: 'Schema contract fixture.', enabled: true,
-          requiresApproval: false, invocationTimeoutSeconds: 90,
+          requiresApproval: false, execution: { mode: 'immediate', attemptTimeout: '00:01:30', totalTimeout: '00:15:00' },
           inputSchema: inlineContract, inputSchemaBinding: inputBinding,
           outputSchema: inlineContract,
           flow: { name: flowName, namespace: 'default', useActiveVersion: true },
@@ -297,8 +306,13 @@ export class SchemaContractsPage {
   }
 
   private async saveAndReload(consoleUrl: string, name: string): Promise<void> {
-    await this.page.getByTestId(TestIds.flowObservability.designerSave).click();
-    await expect(this.page.locator('.save-state.saved')).toBeVisible();
+    const saved = this.page.locator('.save-state.saved');
+    await expect(async () => {
+      if (!await saved.isVisible()) {
+        await this.page.getByTestId(TestIds.flowObservability.designerSave).click({ timeout: 1_000 });
+      }
+      await expect(saved).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 30_000 });
     await this.openFlow(consoleUrl, name);
   }
 
@@ -316,6 +330,7 @@ export class SchemaContractsPage {
       await this.page.mouse.down();
       await this.page.mouse.move(targetBox!.x + targetBox!.width / 2, targetBox!.y + targetBox!.height / 2, { steps: 10 });
       await this.page.mouse.up();
+      await expect(this.page.getByTestId(TestIds.schemaContracts.connectionDialog)).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
   }
 
@@ -326,8 +341,12 @@ export class SchemaContractsPage {
   }
 
   private async open(url: string, testId: string): Promise<void> {
-    const response = await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+    const target = new URL(url);
+    const scopeRef = await this.page.getByTestId(TestIds.console.shell).getAttribute('data-context-scope').catch(() => null);
+    if (scopeRef && !target.searchParams.has('context')) target.searchParams.set('context', scopeRef);
+    const response = await this.page.goto(target.toString(), { waitUntil: 'domcontentloaded' });
     if (!response?.ok()) throw new Error(`Route '${url}' returned HTTP ${response?.status() ?? 'no response'}.`);
+    await expect(this.page.getByTestId(TestIds.console.shell)).toHaveAttribute('data-preferences-ready', 'true');
     await this.page.getByTestId(testId).waitFor({ state: 'visible' });
   }
 }

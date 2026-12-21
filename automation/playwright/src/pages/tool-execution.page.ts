@@ -1,4 +1,5 @@
 import { expect, type APIResponse, type Locator, type Page } from '@playwright/test';
+import { selectResourceSection } from './resource-sections.js';
 import { TestIds } from '../contracts/test-ids.js';
 import type { ExpectedText } from '../locales/expected-text.js';
 
@@ -24,7 +25,16 @@ export class ToolExecutionPage {
   public get result(): Locator { return this.page.getByTestId(TestIds.toolExecution.result); }
 
   public async open(consoleUrl: string, name: string, namespace?: string): Promise<void> {
-    const query = namespace ? `?namespace=${encodeURIComponent(namespace)}` : '';
+    const catalogResponse = await this.page.request.get(`${consoleUrl}/api/tools`);
+    await expectApi(catalogResponse, 200, 'list Tools');
+    const catalog = await catalogResponse.json() as { value?: Array<{ metadata?: { name?: string; namespace?: string }; scopeRef?: string }> };
+    const candidates = (catalog.value ?? []).filter(tool => tool.metadata?.name === name && (tool.metadata.namespace ?? 'default') === (namespace ?? 'default'));
+    const selected = candidates.find(tool => tool.scopeRef?.startsWith('/workspaces/')) ?? candidates[0];
+    if (!selected?.scopeRef) throw new Error(`Tool '${name}' did not expose an ownership scope.`);
+    const queryValues = new URLSearchParams();
+    if (namespace) queryValues.set('namespace', namespace);
+    queryValues.set('scopeRef', selected.scopeRef);
+    const query = `?${queryValues.toString()}`;
     const resource = await this.page.request.get(`${consoleUrl}/api/tools/${encodeURIComponent(name)}${query}`);
     await expectApi(resource, 200, `read Tool '${name}'`);
     const body = await resource.json() as { definition?: { displayName?: string } };
@@ -37,15 +47,13 @@ export class ToolExecutionPage {
   }
 
   public async openExecution(): Promise<void> {
-    await expect(async () => {
-      await this.page.getByTestId(TestIds.toolExecution.executionTab).click();
-      await expect(this.runner).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
+    await selectResourceSection(this.page, 'execution');
+    await expect(this.runner).toBeVisible();
   }
 
   public async assertLocalized(expected: ExpectedText['toolExecution']): Promise<void> {
-    await expect(this.page.getByTestId(TestIds.toolExecution.overviewTab)).toHaveText(expected.overview);
-    await expect(this.page.getByTestId(TestIds.toolExecution.executionTab)).toHaveText(expected.execution);
+    await expect(this.page.locator('.resource-navigation-rail a[data-resource-section="overview"]')).toHaveText(expected.overview);
+    await expect(this.page.locator('.resource-navigation-rail a[data-resource-section="execution"]')).toHaveText(expected.execution);
     await this.openExecution();
     await expect(this.runner.getByRole('heading', { name: expected.runTool })).toBeVisible();
     await expect(this.runner.getByRole('heading', { name: expected.input })).toBeVisible();
@@ -189,8 +197,9 @@ transitions:
       required: ['message'],
     };
     const properties = (displayName: string, requiresApproval: boolean) => ({
+      toolKind: 'flow', version: '1.0.0', publish: true,
       displayName, enabled: true, requiresApproval, inputSchema, outputSchema,
-      flow: { name: flowName, useActiveVersion: true }, invocationTimeoutSeconds: 90,
+      flow: { name: flowName, useActiveVersion: true }, execution: { mode: 'immediate', attemptTimeout: '00:01:30', totalTimeout: '00:15:00' },
     });
     const executableDefinition = `playwright.execute.${suffix}`;
     const approvalDefinition = `playwright.approval.${suffix}`;
@@ -201,8 +210,8 @@ transitions:
       data: { name: approvalDefinition, properties: properties('Playwright approval required', true) },
     }), 201, 'create approval ToolDefinition');
     return {
-      executable: `agentstration.${executableDefinition}`,
-      approvalRequired: `agentstration.${approvalDefinition}`,
+      executable: `agentstration.${executableDefinition}.v1.0.0`,
+      approvalRequired: `agentstration.${approvalDefinition}.v1.0.0`,
     };
   }
 

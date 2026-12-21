@@ -2,6 +2,7 @@ using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
 using Agentstration.Aep.MicrosoftExtensionsAI;
 using Agentstration.Extensions.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Models;
 using Agentstration.Parameters;
 using Agentstration.Resources;
@@ -17,7 +18,9 @@ public sealed class AepModelProvider(
     ISecretResolver? secrets = null,
     ISecretCapabilityService? capabilities = null,
     IParameterResolver? parameters = null,
-    IConfiguration? configuration = null) : IModelProvider, IModelProviderOptionsValidator, IModelProviderDiscovery, IModelProviderCapabilitiesResolver, IExtensionInspector, IExtensionOptionsMigrator
+    IConfiguration? configuration = null,
+    AepInferenceOptions? inferenceOptions = null,
+    IRequestContextScopeFactory? requestScopes = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null) : IModelProvider, IModelProviderOptionsValidator, IModelProviderDiscovery, IModelProviderCapabilitiesResolver, IExtensionInspector, IExtensionOptionsMigrator
 {
     public const string AdapterType = "aep";
     public string ProviderType => AdapterType;
@@ -31,13 +34,14 @@ public sealed class AepModelProvider(
         if (string.IsNullOrWhiteSpace(deployment.ModelName))
             throw new ModelProviderConfigurationException($"AEP deployment '{deployment.Name}' must specify a model name.");
         deployment.ProviderOptions.TryGetValue(provider.ContributionId, out var nativeOptions);
-        var client = CreateClient(provider);
-        return new AepChatClient(
+        var client = CreateClient(provider, AepInferenceOptions.HttpClientName);
+        return new AepInferenceChatClient(new AepChatClient(
             client.CreateModelProvider(provider.ContributionId),
             deployment.ModelName,
             nativeOptions is null ? null : Map(nativeOptions),
             token => IssueBoundValuesAsync(provider, deployment, client, null, token),
-            deployment.EffectiveSpecification is null ? null : Map(deployment.EffectiveSpecification));
+            deployment.EffectiveSpecification is null ? null : Map(deployment.EffectiveSpecification)),
+            (inferenceOptions ?? new()).Timeout);
     }
 
     private async Task<AepBoundValuesLease> IssueBoundValuesAsync(
@@ -47,6 +51,8 @@ public sealed class AepModelProvider(
         AepManifest? discoveredManifest,
         CancellationToken cancellationToken)
     {
+        if (configurationSynchronizer is not null)
+            await configurationSynchronizer.EnsureAsync(provider.Extension with { ScopeRef = provider.ExtensionScopeRef ?? provider.Extension.ScopeRef }, provider.Namespace, cancellationToken);
         var manifest = discoveredManifest ?? await client.DiscoverAsync(cancellationToken);
         var providerIssues = ModelProviderValueBindingValidator.Validate(
             provider.ValueBindings,
@@ -76,8 +82,11 @@ public sealed class AepModelProvider(
         var providerScope = provider.ScopeRef is { } scopeRef && scopeRef != default
             ? scopeRef
             : throw new ModelProviderConfigurationException("AEP Value Bindings require a scoped Model Provider.");
-        var consumer = new ScopedResourceAddress(providerScope, provider.Namespace, ModelResourceKinds.ModelProvider, provider.Name);
-        var parameterContext = new ParameterResolutionContext(providerScope, consumer.Address);
+        var providerConsumer = new ScopedResourceAddress(providerScope, provider.Namespace, ModelResourceKinds.ModelProvider, provider.Name);
+        var parameterContext = new ParameterResolutionContext(providerScope, providerConsumer.Address);
+        var profileSecretRequirementIds = deployment.SecretBindings
+            .Select(binding => binding.RequirementId)
+            .ToHashSet(StringComparer.Ordinal);
         var secretBindings = bindings.Where(value => value.Kind == ModelProviderValueBindingKind.Secret).ToArray();
         Uri? secretEndpoint = null;
         ScopedResourceAddress extension = default;
@@ -111,6 +120,11 @@ public sealed class AepModelProvider(
         {
             foreach (var binding in bindings)
             {
+                if (binding.Kind == ModelProviderValueBindingKind.Literal)
+                {
+                    values.Add(AepBoundValue.Inline(binding.RequirementId, binding.Literal!.Value));
+                    continue;
+                }
                 if (binding.Kind == ModelProviderValueBindingKind.Parameter)
                 {
                     if (parameters is null)
@@ -125,6 +139,10 @@ public sealed class AepModelProvider(
                 }
 
                 var secretBinding = new SecretBinding(binding.RequirementId, binding.Secret!);
+                var consumer = profileSecretRequirementIds.Contains(binding.RequirementId)
+                    && deployment.ScopeRef is { } deploymentScope && deploymentScope != default
+                    ? new ScopedResourceAddress(deploymentScope, deployment.Namespace, ModelResourceKinds.ModelProfile, deployment.Name)
+                    : providerConsumer;
                 var context = new SecretCapabilityContext(extension, manifest.Extension.Id, consumer, binding.RequirementId, executionId);
                 var handle = await capabilities!.IssueAsync(context, secretBinding, declared, cancellationToken, cancellationToken);
                 handles.Add(handle);
@@ -293,6 +311,8 @@ public sealed class AepModelProvider(
                         .Select(value => new ExtensionContribution(Agentstration.Aep.Abstractions.AepContributionKinds.DataSourceProfileBundle, value.Id)))
                     .Concat((manifest.Contributions.SchemaFormats ?? [])
                         .Select(value => new ExtensionContribution(Agentstration.Aep.Abstractions.AepContributionKinds.SchemaFormat, value.Id)))
+                    .Concat((manifest.Contributions.ConnectedServiceTypes ?? [])
+                        .Select(value => new ExtensionContribution(Agentstration.Aep.Abstractions.AepContributionKinds.ConnectedServiceType, value.Id)))
                     .ToArray(),
                 catalog.OptionSets.Select(Map).ToArray(),
                 ValueRequirements: manifest.ValueRequirements);
@@ -347,9 +367,9 @@ public sealed class AepModelProvider(
         }
     }
 
-    private AepClient CreateClient(ModelProviderConfiguration provider)
+    private AepClient CreateClient(ModelProviderConfiguration provider, string httpClientName = "agentstration-aep")
     {
-        var client = httpClients.CreateClient("agentstration-aep");
+        var client = httpClients.CreateClient(httpClientName);
         if (client.BaseAddress != provider.Endpoint) client.BaseAddress = provider.Endpoint;
         return new AepClient(
             client,
@@ -359,7 +379,7 @@ public sealed class AepModelProvider(
                 provider.Namespace,
                 provider.ExtensionScopeRef,
                 provider.Extension.Name,
-                secrets),
+                secrets, requestScopes),
             expectedExtensionId: provider.ExpectedExtensionId);
     }
 
@@ -389,7 +409,7 @@ public sealed class AepModelProvider(
                 registration.Namespace,
                 registration.ScopeRef,
                 registration.Name,
-                secrets),
+                secrets, requestScopes),
             expectedExtensionId: definition.ExpectedExtensionId);
     }
 

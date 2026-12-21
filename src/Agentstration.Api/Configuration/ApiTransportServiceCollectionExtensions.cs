@@ -1,6 +1,7 @@
 using Agentstration.Agents.Api;
 using Agentstration.Artifacts.Api;
 using Agentstration.Bootstrap.Api;
+using Agentstration.ConnectedServices.Api;
 using Agentstration.DataSources.Api;
 using Agentstration.Extensions.Api;
 using Agentstration.Flows.Api;
@@ -16,6 +17,7 @@ using Agentstration.Runtime.Api;
 using Agentstration.Schemas.Api;
 using Agentstration.Secrets.Api;
 using Agentstration.Sources.Api;
+using Agentstration.Storage.Api;
 using Agentstration.Tools.Api;
 using Agentstration.Triggers.Api;
 using Agentstration.Web.Api;
@@ -23,6 +25,7 @@ using Agentstration.Web.Features.Flows;
 using Agentstration.Web.Hosting;
 using Agentstration.Work.Api;
 using Agentstration.Workplace.Api;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Agentstration.Web.Configuration;
 
@@ -39,6 +42,8 @@ public static class ApiTransportServiceCollectionExtensions
         services.AddKnowledgeApi();
         services.AddDataSourcesApi();
         services.AddBootstrapApi();
+        services.AddConnectedServicesApi();
+        services.AddStorageApi();
         services.AddAgentsApi();
         services.AddExtensionsApi();
         services.AddModelsApi();
@@ -56,20 +61,39 @@ public static class ApiTransportServiceCollectionExtensions
         services.AddToolsApi();
         services.AddWorkApi();
         services.AddWorkplaceApi();
+        services.AddAgentstrationBootstrapTransport();
+        services.AddAgentstrationConsoleResourceQueries();
+        services.AddAgentstrationRealtimeProjection();
+        return services;
+    }
+
+    internal static IServiceCollection AddAgentstrationBootstrapTransport(this IServiceCollection services)
+    {
         services.AddSingleton<BootstrapProfileCatalog>();
         services.AddSingleton<SourceBootstrapProfileLoader>();
         services.AddSingleton<BootstrapApplicationLock>();
+        services.AddHostedService<BootstrapApplicationWorker>();
         services.AddScoped<BootstrapProfileManagementService>();
         services.AddScoped<IBootstrapProfileApiService>(provider => provider.GetRequiredService<BootstrapProfileManagementService>());
+        return services;
+    }
+
+    internal static IServiceCollection AddAgentstrationConsoleResourceQueries(this IServiceCollection services)
+    {
         services.AddScoped<SourceConsoleManagementService>();
         services.AddScoped<ISourceConsoleQueryService>(provider => provider.GetRequiredService<SourceConsoleManagementService>());
         services.AddScoped<IResourceScopeApiService, ResourceScopeApiService>();
+        return services;
+    }
+
+    internal static IServiceCollection AddAgentstrationRealtimeProjection(this IServiceCollection services)
+    {
         services.AddSingleton<WorkplaceFlowConversationProjectionSink>();
-        services.AddSingleton<IFlowRunEventSink>(provider => new CompositeFlowRunEventSink(
+        services.Replace(ServiceDescriptor.Singleton<IFlowRunEventSink>(provider => new CompositeFlowRunEventSink(
         [
             provider.GetRequiredService<WorkplaceFlowConversationProjectionSink>(),
             provider.GetRequiredService<SignalRFlowRunEventSink>()
-        ]));
+        ])));
         return services;
     }
 

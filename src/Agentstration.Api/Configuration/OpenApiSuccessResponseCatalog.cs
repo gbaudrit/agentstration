@@ -1,6 +1,7 @@
 using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
@@ -11,6 +12,7 @@ using Agentstration.Models.Contracts;
 using Agentstration.Parameters;
 using Agentstration.Parameters.Contracts;
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Schemas;
@@ -47,6 +49,7 @@ internal static class OpenApiSuccessResponseCatalog
             ?? WorkOperations(verb, path)
             ?? Workplace(verb, path)
             ?? Management(verb, path)
+            ?? DataSourceQueries(verb, path)
             ?? ModelManagement(verb, path)
             ?? Bootstrap(verb, path)
             ?? Identity(verb, path);
@@ -120,6 +123,8 @@ internal static class OpenApiSuccessResponseCatalog
     private static OpenApiSuccessResponse? ToolGovernance(string method, string path)
     {
         if (method != "GET" || !path.StartsWith("/api/tool-governance/", StringComparison.OrdinalIgnoreCase)) return null;
+        if (path.EndsWith("/tool-input", StringComparison.OrdinalIgnoreCase)) return Json<ToolResponseCapture>(200, "Get the retained Tool input to a model call");
+        if (path.EndsWith("/response", StringComparison.OrdinalIgnoreCase)) return Json<ToolResponseCapture>(200, "Get a retained Tool response");
         return Json<ToolGovernanceAuditPage>(200, "List tool governance audit records");
     }
 
@@ -319,6 +324,9 @@ internal static class OpenApiSuccessResponseCatalog
         if (method == "DELETE" && IsModelManagementPath(path)) return NoContent("Delete the resource");
         if (path == "/api/extensions") return Json<ValueResponse<ExtensionResponse>>(200, "List extensions");
         if (path == "/api/extensions/inventory") return Json<ValueResponse<ExtensionInventoryItemResponse>>(200, "List extension inventory");
+        if (path.StartsWith("/api/extensionregistrations/", StringComparison.OrdinalIgnoreCase)
+            && (path.EndsWith("/configuration", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/configuration/apply", StringComparison.OrdinalIgnoreCase)))
+            return Json<ExtensionConfigurationView>(200, "Get or apply Instance extension configuration");
         if (path.StartsWith("/api/extensionregistrations", StringComparison.OrdinalIgnoreCase))
             return path == "/api/extensionregistrations"
                 ? method == "POST" ? Json<ExtensionRegistrationResource>(201, "Create an extension registration") : Json<ValueResponse<ExtensionRegistrationResource>>(200, "List extension registrations")
@@ -326,9 +334,10 @@ internal static class OpenApiSuccessResponseCatalog
         if (path.StartsWith("/api/modelproviders", StringComparison.OrdinalIgnoreCase))
         {
             if (path == "/api/modelproviders") return method == "POST" ? Json<ModelProviderResource>(201, "Create a model provider") : Json<ValueResponse<ModelProviderResponse>>(200, "List model providers");
-            if (path.EndsWith("/models/refresh", StringComparison.OrdinalIgnoreCase)) return Json<ModelDiscoveryDiffResponse>(200, "Refresh a Model Provider inventory");
+            if (path.EndsWith("/models/refresh", StringComparison.OrdinalIgnoreCase)) return Json<ModelProviderStatusResponse>(202, "Queue a Model Provider inventory refresh");
             if (path.EndsWith("/models", StringComparison.OrdinalIgnoreCase)) return Json<ValueResponse<AvailableModelResponse>>(200, "List provider models");
-            if (path.EndsWith("/status", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/test", StringComparison.OrdinalIgnoreCase)) return Json<ModelProviderStatusResponse>(200, "Get model provider status");
+            if (path.EndsWith("/test", StringComparison.OrdinalIgnoreCase)) return Json<ModelProviderStatusResponse>(202, "Queue a model provider connection test and discovery");
+            if (path.EndsWith("/status", StringComparison.OrdinalIgnoreCase)) return Json<ModelProviderStatusResponse>(200, "Get model provider status");
             if (path.EndsWith("/usages", StringComparison.OrdinalIgnoreCase)) return Json<ModelProviderUsagesResponse>(200, "List model provider usages");
             return Json<ModelProviderResource>(200, method == "PUT" ? "Update a model provider" : "Get a model provider");
         }
@@ -440,6 +449,22 @@ internal static class OpenApiSuccessResponseCatalog
         return null;
     }
 
+    private static OpenApiSuccessResponse? DataSourceQueries(string method, string path)
+    {
+        if (path.StartsWith("/api/datasourcequeries", StringComparison.Ordinal))
+        {
+            if (path.EndsWith("/execute", StringComparison.Ordinal)) return Json<DataSourceQueryExecutionResult>(200, "Execute a published Query");
+            if (path.EndsWith("/tools", StringComparison.Ordinal)) return method == "POST" ? Json<ResourceReference>(200, "Publish a Query relay") : Json<IReadOnlyList<DataSourceQueryToolPublication>>(200, "List Query Tools");
+            if (path.EndsWith("/versions", StringComparison.Ordinal)) return method == "POST" ? Json<DataSourceQueryVersionResource>(200, "Publish a Query version") : Json<IReadOnlyList<DataSourceQueryVersionResource>>(200, "List Query versions");
+            if (path.TrimEnd('/') == "/api/datasourcequeries" && method == "GET") return Json<IReadOnlyList<DataSourceQueryResource>>(200, "List Data Source queries");
+            return Json<DataSourceQueryResource>(method == "POST" ? 201 : 200, "Read or save a Query draft");
+        }
+        if (path == "/api/datasourceacquisitions/{id}/documents/capabilities") return Json<DataSourceDocumentDescription>(200, "Inspect an acquisition publication");
+        if (path == "/api/datasourceacquisitions/{id}/documents/query") return Json<DataSourceDocumentQueryResult>(200, "Query an acquisition publication");
+        if (path == "/api/datasourceacquisitions/{id}/documents/tools") return Json<ResourceReference>(200, "Publish an acquisition query Tool");
+        return null;
+    }
+
     private static OpenApiSuccessResponse? Identity(string method, string path)
     {
         if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
@@ -470,9 +495,13 @@ internal static class OpenApiSuccessResponseCatalog
         if (path.StartsWith("/api/identity/accounts", StringComparison.OrdinalIgnoreCase))
             return path == "/api/identity/accounts" && method == "GET" ? Json<IReadOnlyList<LocalAccountResponse>>(200, "List local accounts") : Json<LocalAccountResponse>(method == "POST" ? 201 : 200, method == "POST" ? "Create a local account" : "Update local account status");
         if (path == "/api/identity/context") return Json<IdentityConsoleContextResponse>(200, "Get the current identity context");
+        if (path == "/api/identity/context/selection") return Json<SelectConsoleContextResponse>(200, "Select the current Console context");
         if (path == "/api/identity/context/workspace") return Json<RequestContext>(200, "Select the current workspace");
         if (path == "/api/identity/administration-capabilities") return Json<IdentityAdministrationCapabilitiesResponse>(200, "Get identity administration capabilities");
         if (path == "/api/identity/preferences") return Json<PrincipalPreferencesResponse>(200, method == "PUT" ? "Update principal preferences" : "Get principal preferences");
+        if (path == "/api/identity/organization/structure") return Json<OrganizationStructureResponse>(200, "Get the organization structure for the selected Console context");
+        if (path == "/api/identity/tenants") return Json<Tenant>(201, "Create a Tenant in the Instance");
+        if (path == "/api/identity/organization/workspaces") return Json<Workspace>(201, "Create a Workspace in an explicit Tenant");
         if (path == "/api/identity/organization") return Json<OrganizationAdministrationResponse>(200, "Get organization administration details");
         if (path == "/api/identity/workspaces") return method == "POST" ? Json<Workspace>(201, "Create a workspace") : Json<IReadOnlyList<Workspace>>(200, "List identity workspaces");
         if (path.EndsWith("/memberships/{principalId}", StringComparison.OrdinalIgnoreCase)) return method == "DELETE" ? NoContent("Remove a workspace membership") : Json<WorkspaceMemberResponse>(200, "Set a workspace membership");
@@ -499,7 +528,9 @@ internal static class OpenApiSuccessResponseCatalog
         if (path == "/api/bootstrap/profiles/preview" && method == "POST")
             return Json<BootstrapCompositionPreview>(200, "Preview bootstrap profiles");
         if (path == "/api/bootstrap/applications" && method == "POST")
-            return Json<BootstrapApplicationResource>(201, "Apply bootstrap profiles");
+            return Json<BootstrapApplicationResource>(202, "Start a durable bootstrap application");
+        if (path == "/api/bootstrap/applications/{applicationId}/cancel" && method == "POST")
+            return Json<BootstrapApplicationResource>(202, "Request bootstrap application cancellation");
         if (path == "/api/bootstrap/applications/{applicationId}" && method == "GET")
             return Json<BootstrapApplicationResource>(200, "Get a bootstrap application");
         return null;

@@ -41,6 +41,7 @@
   <data name="DetailViews"><value>Tool views</value></data>
   <data name="TabOverview"><value>Overview</value></data>
   <data name="TabExecution"><value>Execution</value></data>
+  <data name="TabAccess"><value>Access</value></data>
   <data name="RunTool"><value>Run this tool</value></data>
   <data name="RunToolHelp"><value>Validate the input safely or explicitly invoke the governed tool.</value></data>
   <data name="RunMode"><value>Mode</value></data>
@@ -82,4 +83,18 @@
   <data name="RunCheck.approval.notRequired"><value>No approval is required.</value></data>
   <data name="RunCheck.no_execution"><value>The provider was not invoked and no execution resource was created.</value></data>
   <data name="RunCheck.execution"><value>The tool execution completed.</value></data>
+  <data name="ManagingExtension"><value>Managing extension</value></data><data name="TechnicalProvider"><value>Technical provider</value></data>
+  <data name="OpenReturnedArtifact"><value>Open artifact</value></data>
+  <data name="AcquisitionTargetStale" xml:space="preserve"><value>A newer discovery is available. Open the source, reconcile the target in Discovery, then run this Tool again. If the selected operation changed, run a new acquisition and create a Tool from it.</value></data>
+  <data name="NewDefinition" xml:space="preserve"><value>New definition</value></data>
+  <data name="DataSourceQueryFailed" xml:space="preserve"><value>The Data Source query failed. Check its published version, arguments, contract and access.</value></data>
+  <data name="ResourceIdentityMismatch" xml:space="preserve"><value>The response does not match the requested resource identity.</value></data>
+  <data name="InspectionOnly"><value>This screen displays the catalog definition. Activation is controlled in the header; execution and access retain their own permissions.</value></data>
+  <data name="InputContractChanged"><value>The saved tool contract has changed. Your existing inputs are retained. Reset them explicitly to use the updated contract before running.</value></data>
+  <data name="ResetRunInput"><value>Reset inputs</value></data>
+  <data name="RunStatus.preparing"><value>Preparation in progress</value></data>
+  <data name="RunStatus.ready"><value>Result ready</value></data>
+  <data name="RunStatus.empty"><value>No matches</value></data>
+  <data name="RunStatus.failed"><value>Consultation failed</value></data>
+  <data name="RunPreparingHelp"><value>Retry after the stated delay with the original query and the returned preparationId.</value></data>
 </root>

@@ -1,0 +1,54 @@
+.execution-waterfall {
+    --timing-columns: minmax(0, 1fr) minmax(0, 2fr) 7rem;
+    margin-block: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+}
+.execution-waterfall h4 { margin: 0 0 var(--space-2); }
+.waterfall-axis, .waterfall-row {
+    display: grid;
+    grid-template-columns: var(--timing-columns);
+    align-items: center;
+    gap: var(--space-2);
+}
+.waterfall-ticks {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    color: var(--muted);
+    font-size: .75rem;
+    font-variant-numeric: tabular-nums;
+}
+.waterfall-ticks span:nth-child(2) { justify-self: center; }
+.waterfall-ticks span:last-child { justify-self: end; }
+.waterfall-spans { display: grid; gap: var(--space-2); margin: var(--space-1) 0 0; padding: 0; list-style: none; }
+.waterfall-label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.waterfall-child .waterfall-label {
+    margin-inline-start: min(calc(var(--timing-depth) * .55rem), 2.2rem);
+    padding-inline-start: var(--space-2);
+    border-inline-start: 1px solid var(--border);
+}
+.waterfall-track {
+    position: relative;
+    height: .7rem;
+    background: linear-gradient(90deg, transparent calc(50% - .5px), var(--border) 50%, transparent calc(50% + .5px)), var(--surface);
+    border-radius: var(--radius-sm);
+}
+.waterfall-bar {
+    position: absolute;
+    inset-block: 0;
+    background: var(--color-info);
+    border-radius: var(--radius-sm);
+}
+.waterfall-child .waterfall-bar { background: color-mix(in srgb, var(--color-info) 66%, var(--surface)); }
+.waterfall-bar.waterfall-point { min-width: 2px; }
+.waterfall-duration { justify-self: end; white-space: nowrap; font-size: .85rem; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 650px) {
+    .waterfall-axis, .waterfall-row { grid-template-columns: minmax(0, 1fr) max-content; }
+    .waterfall-ticks, .waterfall-track { grid-column: 1 / -1; }
+    .waterfall-track { grid-row: 2; }
+    .waterfall-ticks span:nth-child(2) { visibility: hidden; }
+}

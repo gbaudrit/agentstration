@@ -14,6 +14,21 @@ public static class ExtensionEndpoints
         endpoints.MapGet("/api/extensions", ListAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         endpoints.MapGet("/api/extensions/inventory", ListInventoryAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         var registrations = endpoints.MapGroup("/api/extensionregistrations");
+        registrations.MapGet("/{registrationName}/configuration", (string registrationName, string? resourceNamespace,
+            IExtensionConfigurationService service, CancellationToken token) => ExtensionsApiHttp.ExecuteAsync(async () =>
+                Results.Ok(await service.GetAsync(ExtensionsApiHttp.Namespace(resourceNamespace), registrationName, token))))
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
+        registrations.MapPut("/{registrationName}/configuration", (string registrationName, string? resourceNamespace,
+            PutExtensionConfigurationRequest body, HttpRequest request, IExtensionConfigurationService service, CancellationToken token) =>
+            ExtensionsApiHttp.ExecuteAsync(async () => Results.Ok(await service.PutAsync(ExtensionsApiHttp.Namespace(resourceNamespace),
+                registrationName, body, ExtensionsApiHttp.IfMatch(request), token))))
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(Agentstration.Aep.Abstractions.AepOperationalConfigurationProtocol.MaximumBytes))
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        registrations.MapPost("/{registrationName}/configuration/apply", (string registrationName, string? resourceNamespace,
+            HttpRequest request, IExtensionConfigurationService service, CancellationToken token) => ExtensionsApiHttp.ExecuteAsync(async () =>
+                Results.Ok(await service.ApplyAsync(ExtensionsApiHttp.Namespace(resourceNamespace), registrationName,
+                    ExtensionsApiHttp.IfMatch(request) ?? throw new ArgumentException("If-Match is required."), token))))
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         registrations.MapGet("/", ListRegistrationsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         registrations.MapGet("/{registrationName}", GetRegistrationAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources);
         registrations.MapPost("/", CreateRegistrationAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -49,12 +64,15 @@ public static class ExtensionEndpoints
     private static Task<IResult> GetRegistrationAsync(
         string registrationName,
         string? resourceNamespace,
+        string? scopeRef,
         HttpResponse response,
         ExtensionRegistrationManagementService service,
         CancellationToken cancellationToken) =>
         ExtensionsApiHttp.ExecuteAsync(async () =>
         {
-            var stored = await service.GetAsync(ExtensionsApiHttp.Namespace(resourceNamespace), registrationName, cancellationToken)
+            var stored = await (scopeRef is null
+                ? service.GetAsync(ExtensionsApiHttp.Namespace(resourceNamespace), registrationName, cancellationToken)
+                : service.GetExactAsync(ResourceScopeRef.Parse(scopeRef), ExtensionsApiHttp.Namespace(resourceNamespace), registrationName, cancellationToken))
                 ?? throw new ExtensionRegistrationNotFoundException(new(ExtensionsApiHttp.Namespace(resourceNamespace), ExtensionKinds.ExtensionRegistration, registrationName));
             return ExtensionsApiHttp.ResourceResult(stored, response, StatusCodes.Status200OK);
         });
@@ -154,7 +172,28 @@ public static class ExtensionEndpoints
             requirement.Protection,
             requirement.Description,
             requirement.Format,
-            requirement.AllowedValues)).ToArray());
+            requirement.AllowedValues)).ToArray(),
+        view.BundleInstallations.Select(installation => new ExtensionBundleInstallationResponse(
+            installation.Name,
+            installation.ScopeRef!.Value,
+            installation.Definition.ExtensionId,
+            installation.Definition.ExtensionVersion,
+            installation.Definition.BundleId,
+            installation.Definition.BundleVersion,
+            installation.Definition.BundleDigest,
+            installation.Definition.State,
+            installation.Definition.ToolBindings,
+            installation.Definition.ManagedResources.Select(resource => new ExtensionManagedResourceResponse(
+                resource.Kind,
+                resource.Namespace.Value,
+                resource.Name,
+                resource.ScopeRef,
+                resource.Uid,
+                resource.Generation,
+                resource.Version,
+                resource.DefinitionHash,
+                resource.Published)).ToArray(),
+            installation.Definition.Diagnostic)).ToArray());
 
     private static ExtensionInventoryItemResponse MapInventory(ExtensionInventoryItem item) => new(
         item.Key,

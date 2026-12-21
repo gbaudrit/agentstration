@@ -1,25 +1,34 @@
 using System.Net.Http.Headers;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
+using Agentstration.Extensions.Contracts;
+using Agentstration.Identity.Contracts;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
 
 namespace Agentstration.Tools.Mcp;
 
-public sealed class AepMcpTransport(
+public sealed partial class AepMcpTransport(
     IHttpMessageHandlerFactory httpMessageHandlerFactory,
-    ILoggerFactory loggerFactory)
+    ILoggerFactory loggerFactory,
+    ICurrentRequestContext? requestContext = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null)
 {
-    public async Task<AepManifest> DiscoverAsync(
+    public HttpClient CreateConfigurationClient(ResolvedAepExtension extension, TimeSpan? timeout = null) => CreateHttpClient(
+        McpToolServiceCollectionExtensions.AepClientName, extension.Registration.Definition.Endpoint,
+        extension.AccessTokenProvider, timeout ?? TimeSpan.FromSeconds(30));
+
+    private async Task<AepManifest> DiscoverCoreAsync(
         ResolvedAepExtension extension,
         string? expectedExtensionId,
+        TimeSpan timeout,
         CancellationToken cancellationToken)
     {
+        if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(extension.Registration, cancellationToken);
         using var http = CreateHttpClient(
             McpToolServiceCollectionExtensions.AepClientName,
             extension.Registration.Definition.Endpoint,
             extension.AccessTokenProvider,
-            TimeSpan.FromSeconds(15));
+            timeout);
         var descriptor = await new AepClient(
             http,
             extension.AccessTokenProvider,
@@ -30,20 +39,30 @@ public sealed class AepMcpTransport(
         return descriptor;
     }
 
-    public Task<McpClient> ConnectAsync(
-        ResolvedAepExtension extension,
-        AepMcpServerDescriptor server,
-        CancellationToken cancellationToken) => ConnectAsync(
-            AepDescriptorValidator.ResolveMcpEndpoint(extension.Registration.Definition.Endpoint, server),
-            server.Id,
-            extension.AccessTokenProvider,
-            cancellationToken);
+    public async Task<McpClient> ConnectAsync(ResolvedAepExtension extension, AepMcpServerDescriptor server,
+        CancellationToken cancellationToken)
+    {
+        if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(extension.Registration, cancellationToken);
+        return await ConnectAsync(AepDescriptorValidator.ResolveMcpEndpoint(extension.Registration.Definition.Endpoint, server),
+            server.Id, extension.AccessTokenProvider, cancellationToken);
+    }
+
+    public async Task<McpClient> ConnectAsync(ResolvedAepExtension extension, AepMcpServerDescriptor server,
+        IReadOnlyDictionary<string, string> protectedHeaders, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    {
+        if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(extension.Registration, cancellationToken);
+        return await ConnectAsync(AepDescriptorValidator.ResolveMcpEndpoint(extension.Registration.Definition.Endpoint, server),
+            server.Id, extension.AccessTokenProvider, cancellationToken, protectedHeaders, timeout);
+    }
 
     public Task<McpClient> ConnectAsync(
         Uri endpoint,
         string name,
         IAepAccessTokenProvider? accessTokenProvider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string>? protectedHeaders = null,
+        TimeSpan? timeout = null,
+        TimeSpan? transportTimeout = null)
     {
         var http = CreateHttpClient(
             accessTokenProvider is null
@@ -51,13 +70,22 @@ public sealed class AepMcpTransport(
                 : McpToolServiceCollectionExtensions.AepMcpClientName,
             endpoint,
             accessTokenProvider,
-            TimeSpan.FromSeconds(90));
+            transportTimeout ?? timeout ?? TimeSpan.FromSeconds(90));
+        foreach (var header in protectedHeaders ?? new Dictionary<string, string>())
+            http.DefaultRequestHeaders.Add(header.Key, header.Value);
+        var transportOptions = new HttpClientTransportOptions { Endpoint = endpoint, Name = name };
+        McpClientOptions? clientOptions = null;
+        if (timeout is { } deadline)
+        {
+            transportOptions.ConnectionTimeout = deadline;
+            clientOptions = new() { InitializationTimeout = deadline, DiscoverProbeTimeout = deadline };
+        }
         var transport = new HttpClientTransport(
-            new HttpClientTransportOptions { Endpoint = endpoint, Name = name },
+            transportOptions,
             http,
             loggerFactory,
             ownsHttpClient: true);
-        return McpClient.CreateAsync(transport, loggerFactory: loggerFactory,
+        return McpClient.CreateAsync(transport, clientOptions, loggerFactory: loggerFactory,
             cancellationToken: cancellationToken);
     }
 

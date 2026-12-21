@@ -1,10 +1,11 @@
+using System.Text.Json;
 using Agentstration.Resources;
 
 namespace Agentstration.Runtime.Abstractions;
 
 public enum RuntimeAssignmentTargetKind { RuntimeRun, FlowRun }
-public enum RuntimeAssignmentState { Pending, Assigned, Succeeded, Failed, Cancelled }
-public enum RuntimeAssignmentAttemptState { Active, Succeeded, Failed, Interrupted }
+public enum RuntimeAssignmentState { Pending, Assigned, Succeeded, Failed, Cancelled, WaitingForTool }
+public enum RuntimeAssignmentAttemptState { Active, Succeeded, Failed, Interrupted, Suspended }
 public enum RuntimeAssignmentTerminalOutcome { Succeeded, Failed }
 
 public readonly record struct RuntimeAssignmentId(Guid Value);
@@ -25,11 +26,18 @@ public sealed record RuntimeAssignmentAttempt
     public DateTimeOffset? CompletedAt { get; init; }
     public Guid? TerminalEventId { get; init; }
     public string? ErrorCode { get; init; }
+    public string? ErrorMessage { get; init; }
+    public string? ErrorDetails { get; init; }
 }
 
 public sealed record RuntimeWorkerAssignment
 {
+    public bool TransientPayloads { get; init; }
+    public string? TransientPayloadTicket { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool TransientPayloadsAvailable { get; init; } = true;
     public required WorkspaceId WorkspaceId { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
+    public ResourceScopeRef ExecutionScopeRef => ScopeRef ?? ResourceScopeRef.Workspace(WorkspaceId.Value);
     public Guid TenantId { get; init; }
     public required RuntimeAssignmentId Id { get; init; }
     public RuntimeAssignmentTargetKind TargetKind { get; init; } = RuntimeAssignmentTargetKind.RuntimeRun;
@@ -44,13 +52,54 @@ public sealed record RuntimeWorkerAssignment
     public required DateTimeOffset CreatedAt { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
     public DateTimeOffset? CancellationRequestedAt { get; init; }
+    public DateTimeOffset? RunDeadline { get; init; }
+    public ToolInvocationOwner? InvocationOwner { get; init; }
+    public string? TerminationErrorCode { get; init; }
     public IReadOnlyList<RuntimeAssignmentAttempt> Attempts { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentStepExecution> StepExecutions { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentTurn> Turns { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentExecutionEvent> ExecutionEvents { get; init; } = [];
     public IReadOnlyList<RuntimeAssignmentCheckpoint> Checkpoints { get; init; } = [];
+    public RuntimeDeferredToolBatch? DeferredBatch { get; init; }
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];
     public RuntimeAssignmentAttempt? CurrentAttempt => Attempts.LastOrDefault();
+
+    public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
+    {
+        // A direct Run is already cancelled while its active attempt winds down.
+        if (DeferredBatch is not { } batch
+            || (CancellationRequestedAt is null
+                && State is not (RuntimeAssignmentState.Succeeded or RuntimeAssignmentState.Failed or RuntimeAssignmentState.Cancelled)))
+            return this;
+
+        return this with
+        {
+            Checkpoints = Checkpoints.Where(value => value.CheckpointId != batch.CheckpointId).ToArray(),
+            DeferredBatch = batch.ClearPayloads()
+        };
+    }
+
+    public AgentExecutionUsage? GetRuntimeRunUsage()
+    {
+        var diagnostics = ExecutionEvents.Where(value => value.Kind == "Diagnostic"
+                && value.RunId == TargetRunId && value.StepExecutionId is null && value.TurnId is not null
+                && value.Payload is { ValueKind: JsonValueKind.Object })
+            .GroupBy(value => value.TurnId).Select(group => group.Last().Payload!.Value).ToArray();
+        var input = SumTokenCounts(diagnostics, "inputTokens");
+        var output = SumTokenCounts(diagnostics, "outputTokens");
+        var total = SumTokenCounts(diagnostics, "totalTokens");
+        return input is null && output is null && total is null ? null : new(input, output, total);
+    }
+
+    private static int? SumTokenCounts(JsonElement[] diagnostics, string name)
+    {
+        var counts = diagnostics.Select(payload => ReadTokenCount(payload, name)).Where(value => value.HasValue).ToArray();
+        return counts.Length == 0 ? null : (int)Math.Min(int.MaxValue, counts.Sum(value => (long)value!.Value));
+    }
+
+    private static int? ReadTokenCount(JsonElement payload, string name) =>
+        payload.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
+            && property.TryGetInt32(out var count) && count >= 0 ? count : null;
 }
 
 public sealed record StoredRuntimeWorkerAssignment(RuntimeWorkerAssignment Value, string ETag);
@@ -58,6 +107,7 @@ public sealed record StoredRuntimeWorkerAssignment(RuntimeWorkerAssignment Value
 public sealed record RuntimeWorkerAssignmentQuery
 {
     public WorkspaceId? WorkspaceId { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
     public RuntimeWorkerId? WorkerId { get; init; }
     public IReadOnlySet<RuntimeAssignmentState>? States { get; init; }
     public int Skip { get; init; }
@@ -66,6 +116,8 @@ public sealed record RuntimeWorkerAssignmentQuery
 
 public sealed record RuntimeWorkerClaimRequest
 {
+    // Null admits all assignments; an empty set admits none. Supplied by the server only.
+    public IReadOnlySet<RuntimeAssignmentId>? AllowedAssignmentIds { get; init; }
     public required RuntimeAssignmentAttemptId AttemptId { get; init; }
     public required RuntimeWorkerId WorkerId { get; init; }
     public required RuntimeWorkerSessionId WorkerSessionId { get; init; }
@@ -75,9 +127,17 @@ public sealed record RuntimeWorkerClaimRequest
     public required int MaximumConcurrentAssignments { get; init; }
 }
 
+/// <summary>Host-controlled admission of durable assignments, independent of Worker capabilities.</summary>
+public interface IRuntimeAssignmentAdmission
+{
+    IReadOnlySet<RuntimeAssignmentId>? ClaimableAssignmentIds { get; }
+}
+
 public sealed record RuntimeAssignmentOwnershipProof
 {
     public required WorkspaceId WorkspaceId { get; init; }
+    public ResourceScopeRef? ScopeRef { get; init; }
+    public ResourceScopeRef ExecutionScopeRef => ScopeRef ?? ResourceScopeRef.Workspace(WorkspaceId.Value);
     public required RuntimeAssignmentId AssignmentId { get; init; }
     public required RuntimeAssignmentAttemptId AttemptId { get; init; }
     public required RuntimeWorkerId WorkerId { get; init; }
@@ -103,7 +163,8 @@ public sealed record RuntimeAssignmentAuthorization(
 public sealed record RuntimeAssignmentTerminalResult(
     RuntimeWorkerAssignment Assignment,
     RuntimeRunState RunState,
-    bool IdempotentReplay);
+    bool IdempotentReplay,
+    string? ErrorMessage = null);
 
 public sealed record RuntimeAssignmentStepExecution
 {
@@ -161,11 +222,14 @@ public sealed record RuntimeAssignmentTerminalCommand(
     Guid EventId,
     string? Response = null,
     string? Error = null,
-    string? ErrorCode = null);
+    string? ErrorCode = null,
+    string? ErrorDetails = null);
 
 public static class RuntimeAssignmentErrorCodes
 {
+    public const string ExecutionSuspended = "assignment_execution_suspended";
     public const string NotOwned = "assignment_not_owned";
+    public const string RunDeadlineExpired = "run_deadline_expired";
     public const string LeaseExpired = "assignment_lease_expired";
     public const string FencingRejected = "assignment_fencing_rejected";
     public const string TerminalConflict = "assignment_terminal_conflict";
@@ -181,11 +245,19 @@ public interface IRuntimeWorkerAssignmentStore
     Task InitializeAsync(CancellationToken cancellationToken);
     Task<StoredRuntimeWorkerAssignment> CreateAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
     Task<StoredRuntimeWorkerAssignment?> GetAsync(WorkspaceId workspaceId, RuntimeAssignmentId assignmentId, CancellationToken cancellationToken);
+    Task<StoredRuntimeWorkerAssignment?> GetExactAsync(ResourceScopeRef scopeRef, RuntimeAssignmentId assignmentId, CancellationToken cancellationToken) =>
+        GetAsync(RequiredWorkspace(scopeRef), assignmentId, cancellationToken);
     Task<StoredRuntimeWorkerAssignment?> GetByTargetAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentTargetKind targetKind,
         string targetRunId,
         CancellationToken cancellationToken) => Task.FromResult<StoredRuntimeWorkerAssignment?>(null);
+    Task<StoredRuntimeWorkerAssignment?> GetByTargetExactAsync(
+        ResourceScopeRef scopeRef,
+        RuntimeAssignmentTargetKind targetKind,
+        string targetRunId,
+        CancellationToken cancellationToken) =>
+        GetByTargetAsync(RequiredWorkspace(scopeRef), targetKind, targetRunId, cancellationToken);
     Task<IReadOnlyList<StoredRuntimeWorkerAssignment>> ListAsync(
         RuntimeWorkerAssignmentQuery query,
         CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<StoredRuntimeWorkerAssignment>>([]);
@@ -242,23 +314,49 @@ public interface IRuntimeWorkerAssignmentStore
         string checkpointId,
         DateTimeOffset observedAt,
         CancellationToken cancellationToken);
+    Task SuspendForToolAsync(RuntimeAssignmentOwnershipProof proof, byte[] ownershipTokenDigest,
+        RuntimeAssignmentCheckpoint checkpoint, RuntimeDeferredToolBatch batch, DateTimeOffset observedAt,
+        CancellationToken cancellationToken) =>
+        Task.FromException(new NotSupportedException("Deferred Tool suspension is not supported by this store."));
+    Task<IReadOnlyList<StoredRuntimeWorkerAssignment>> ListDueDeferredToolsAsync(
+        DateTimeOffset now, int take, CancellationToken cancellationToken);
+    Task<bool> TryUpdateDeferredToolAsync(StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork work,
+        RuntimeAssignmentState nextState, DateTimeOffset observedAt, CancellationToken cancellationToken) => Task.FromResult(false);
+    Task<bool> TryResolveDeferredApprovalAsync(StoredRuntimeWorkerAssignment expected, Guid workId,
+        RuntimeDeferredToolDecision decision, CancellationToken cancellationToken) => Task.FromResult(false);
     Task<StoredRuntimeWorkerAssignment> RequestCancellationAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,
         DateTimeOffset requestedAt,
         CancellationToken cancellationToken);
+    Task<StoredRuntimeWorkerAssignment> RequestCancellationExactAsync(
+        ResourceScopeRef scopeRef,
+        RuntimeAssignmentId assignmentId,
+        DateTimeOffset requestedAt,
+        CancellationToken cancellationToken) =>
+        RequestCancellationAsync(RequiredWorkspace(scopeRef), assignmentId, requestedAt, cancellationToken);
     Task<StoredRuntimeWorkerAssignment> RequeueAsync(
         WorkspaceId workspaceId,
         RuntimeAssignmentId assignmentId,
         DateTimeOffset requestedAt,
         CancellationToken cancellationToken) =>
         Task.FromException<StoredRuntimeWorkerAssignment>(new NotSupportedException("Assignment requeue is not supported by this store."));
+    Task<StoredRuntimeWorkerAssignment> RequeueExactAsync(
+        ResourceScopeRef scopeRef,
+        RuntimeAssignmentId assignmentId,
+        DateTimeOffset requestedAt,
+        CancellationToken cancellationToken) =>
+        RequeueAsync(RequiredWorkspace(scopeRef), assignmentId, requestedAt, cancellationToken);
     Task<RuntimeAssignmentTerminalResult> CompleteAsync(
         RuntimeAssignmentOwnershipProof proof,
         byte[] ownershipTokenDigest,
         RuntimeAssignmentTerminalCommand command,
         DateTimeOffset completedAt,
         CancellationToken cancellationToken);
+    // Explicit durable-Flow recovery only; ordinary suspension requeue keeps its original contract.
+    Task<StoredRuntimeWorkerAssignment> RequeueInterruptedFlowExactAsync(ResourceScopeRef scopeRef,
+        RuntimeAssignmentId assignmentId, DateTimeOffset requestedAt, CancellationToken cancellationToken) =>
+        Task.FromException<StoredRuntimeWorkerAssignment>(new NotSupportedException("Interrupted Flow recovery is not supported by this store."));
     Task<IReadOnlyList<RuntimeAssignmentTerminalResult>> ExpireLeasesAsync(
         DateTimeOffset observedAt,
         int take,
@@ -268,6 +366,11 @@ public interface IRuntimeWorkerAssignmentStore
         RuntimeWorkerSessionId activeSessionId,
         DateTimeOffset observedAt,
         CancellationToken cancellationToken);
+
+    private static WorkspaceId RequiredWorkspace(ResourceScopeRef scopeRef) =>
+        scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId
+            ? new WorkspaceId(workspaceId)
+            : throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.InvalidCoordinate, $"Execution scope '{scopeRef}' is not supported by this store.");
 }
 
 public interface IRuntimeAssignmentProjection

@@ -1,0 +1,43 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@implements IDisposable
+@inject IDataSourcesClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+<FormSection Title="@Localizer[Direct ? "Queries.SourceSchema" : "Queries.RecordSchema"]" TestId="data-source-record-contract">
+    @if (loading) { <p role="status">@Localizer["Loading"]</p> }
+    else if (schema is { } definition)
+    {
+        <SchemaDocumentEditor Value="definition" ReadOnly="true" />
+    }
+    else
+    {
+        <p role="status">@Localizer["Queries.NoContract"] @error</p>
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public DataSourceResource Source { get; set; } = null!;
+    [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
+    [Parameter] public bool Direct { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private (Guid, long, ResourceScopeRef)? loaded;
+    private JsonElement? schema;
+    private string? error;
+    private bool loading;
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = (Source.Uid, Source.Generation, Scope);
+        if (loaded == key) return;
+        loaded = key;
+        schema = null;
+        loading = true;
+        error = null;
+        try { schema = await Client.GetQueryRecordSchemaAsync(Source, Scope, cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (AgentstrationApiException exception) { error = exception.ProblemTitle; }
+        catch (NotSupportedException) { }
+        finally { loading = false; }
+    }
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

@@ -1,49 +1,20 @@
 using Agentstration.Console.Web;
 using Agentstration.Console.Web.Components;
 using Agentstration.Console.Web.Configuration;
+using Agentstration.Http.Diagnostics;
+using Agentstration.Identity.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Localization;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
+using Agentstration.Web.Console;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddRazorComponents().AddInteractiveServerComponents();
-builder.Services.AddRazorPages();
+builder.AddAgentstrationHttpDiagnostics();
+builder.Services.AddAgentstrationConsolePresentation(builder.Configuration);
 builder.Services.AddAgentstrationConsoleHost(builder.Configuration);
-builder.Services.AddAgentstrationLocalization(builder.Configuration);
-builder.Services.AddHttpContextAccessor();
-builder.Services.AddAuthentication(ConsoleAuthenticationDefaults.Scheme)
-    .AddCookie(ConsoleAuthenticationDefaults.Scheme, options =>
-    {
-        options.Cookie.Name = ConsoleAuthenticationDefaults.Cookie;
-        options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Lax;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
-        options.Cookie.IsEssential = true;
-        options.LoginPath = "/login";
-        options.ReturnUrlParameter = "returnUrl";
-    });
-builder.Services.AddAuthorization();
-builder.Services.AddProblemDetails();
-builder.Services.AddHealthChecks();
-
-var otlpEnabled = !string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]);
-builder.Services.AddOpenTelemetry()
-    .ConfigureResource(resource => resource.AddService("Agentstration.Console.Web"))
-    .WithTracing(tracing =>
-    {
-        tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation();
-        if (otlpEnabled) tracing.AddOtlpExporter();
-    })
-    .WithMetrics(metrics =>
-    {
-        metrics.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation();
-        if (otlpEnabled) metrics.AddOtlpExporter();
-    });
+builder.Services.AddAgentstrationConsoleObservability(builder.Logging, builder.Configuration);
 
 var app = builder.Build();
+app.UseAgentstrationHttpDiagnostics();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseRequestLocalization();
@@ -54,6 +25,14 @@ app.MapHealthChecks("/health");
 app.MapHealthChecks("/health/live");
 app.MapHealthChecks("/health/ready");
 app.MapAgentstrationCultureEndpoint().AllowAnonymous();
+app.MapPost("/bff/identity/context/selection", async (
+    SelectConsoleContextRequest request,
+    IIdentityAdministrationApiClient identity,
+    CancellationToken cancellationToken) =>
+{
+    await identity.SelectConsoleContextAsync(request.ScopeRef, cancellationToken);
+    return Results.Ok();
+}).RequireAuthorization().DisableAntiforgery();
 app.MapStaticAssets();
 app.MapRazorPages();
 app.MapRazorComponents<App>()

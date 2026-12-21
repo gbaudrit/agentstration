@@ -20,13 +20,15 @@ internal static class AgentstrationMcpHandlers
         CancellationToken cancellationToken)
     {
         var services = request.Services ?? throw new InvalidOperationException("MCP request services are unavailable.");
+        using var discovery = services.GetRequiredService<AepMcpTransport>().BeginDiscoveryOperation(cancellationToken);
         var current = services.GetRequiredService<ICurrentRequestContext>().Current;
+        var workspaceScope = ResourceScopeRef.Workspace(current.WorkspaceId);
         await services.GetRequiredService<InternalMcpToolProjectionService>().EnsureAsync(
-            ResourceScopeRef.Workspace(current.WorkspaceId), ResourceNamespace.Default, cancellationToken);
+            workspaceScope, ResourceNamespace.Default, cancellationToken);
         var definitions = services.GetRequiredService<ToolDefinitionService>();
-        var values = await definitions.ListAsync(cancellationToken);
+        var values = await definitions.ListPublishedAsync(cancellationToken);
         var projected = (await services.GetRequiredService<IResourceStore>()
-                .ListAllAsync<ToolResource>(ToolResourceKinds.Tool, cancellationToken))
+                .ListExactAsync<ToolResource>(workspaceScope, ToolResourceKinds.Tool, 0, 1_000, cancellationToken))
             .Select(value => value.Value)
             .Where(value => value.Namespace.IsDefault && value.Definition.Provider?.Name == AgentstrationToolProvider.Name)
             .ToDictionary(value => value.Definition.ExternalId ?? string.Empty, StringComparer.Ordinal);
@@ -79,10 +81,12 @@ internal static class AgentstrationMcpHandlers
         {
             var parameters = request.Params ?? throw new ToolDefinitionInvocationException("tool_call_invalid", "Tool call parameters are required.");
             var services = request.Services ?? throw new ToolDefinitionInvocationException("tool_execution_scope_required", "MCP request services are unavailable.");
+            using var discovery = services.GetRequiredService<AepMcpTransport>().BeginDiscoveryOperation(cancellationToken);
             var context = services.GetRequiredService<ICurrentRequestContext>();
             var current = context.Current;
+            var workspaceScope = ResourceScopeRef.Workspace(current.WorkspaceId);
             await services.GetRequiredService<InternalMcpToolProjectionService>().EnsureAsync(
-                ResourceScopeRef.Workspace(current.WorkspaceId), ResourceNamespace.Default, cancellationToken);
+                workspaceScope, ResourceNamespace.Default, cancellationToken);
             var arguments = JsonSerializer.SerializeToElement(parameters.Arguments ?? new Dictionary<string, JsonElement>());
             var builtIn = services.GetServices<IInternalMcpToolHandler>()
                 .SingleOrDefault(value => string.Equals(value.Definition.Name, parameters.Name, StringComparison.Ordinal));
@@ -98,9 +102,11 @@ internal static class AgentstrationMcpHandlers
                     InvocationId = $"{callId}:attempt:1",
                     ToolId = resourceName,
                     ToolNamespace = ResourceNamespace.Default,
+                    ToolScopeRef = workspaceScope,
                     ToolName = builtIn.Definition.Name,
                     ToolProviderId = AgentstrationToolProvider.Name,
                     ToolProviderNamespace = ResourceNamespace.Default,
+                    ToolProviderScopeRef = workspaceScope,
                     ExternalToolId = builtIn.Definition.Name,
                     TenantId = current.TenantId,
                     WorkspaceId = new WorkspaceId(current.WorkspaceId),
@@ -114,7 +120,7 @@ internal static class AgentstrationMcpHandlers
                     StructuredContent = builtInOutput
                 };
             }
-            var definitions = await services.GetRequiredService<ToolDefinitionService>().ListAsync(cancellationToken);
+            var definitions = await services.GetRequiredService<ToolDefinitionService>().ListPublishedAsync(cancellationToken);
             var definition = definitions.Select(value => value.Value).SingleOrDefault(value =>
                 value.Definition.Enabled && string.Equals(PublicName(value), parameters.Name, StringComparison.Ordinal))
                 ?? throw new ToolDefinitionInvocationException("tool_definition_not_found", $"Tool '{parameters.Name}' is not published by the Agentstration MCP server.");
@@ -130,7 +136,30 @@ internal static class AgentstrationMcpHandlers
                 Correlation(parameters.Meta),
                 arguments,
                 ToolDefinitionCallerKind.Mcp);
-            var result = await services.GetRequiredService<IToolDefinitionExecutor>().ExecuteAsync(invocation, cancellationToken);
+            var tool = (await services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(ScopedResourceAddress.Create(
+                workspaceScope, definition.Namespace, ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(definition.Name)), cancellationToken))?.Value
+                ?? throw new ToolDefinitionInvocationException("tool_definition_not_found", "The published Tool projection is unavailable.");
+            var result = await services.GetRequiredService<IToolExecutionPipeline>().ExecuteDetailedAsync(new ToolExecutionContext
+            {
+                OwnerKind = ToolExecutionOwnerKind.Mcp,
+                ToolCallId = invocation.CallId,
+                InvocationId = $"{invocation.CallId}:attempt:1",
+                ToolId = tool.Name,
+                ToolName = definition.Name,
+                ExternalToolId = definition.Name,
+                ToolNamespace = tool.Namespace,
+                ToolScopeRef = workspaceScope,
+                ToolUid = tool.Uid,
+                ToolGeneration = tool.Generation,
+                ToolProviderId = AgentstrationToolProvider.Name,
+                ToolProviderNamespace = tool.Namespace,
+                ToolProviderScopeRef = workspaceScope,
+                TenantId = current.TenantId,
+                WorkspaceId = new(current.WorkspaceId),
+                PrincipalId = current.PrincipalId,
+                CorrelationId = invocation.CorrelationId,
+                Arguments = invocation.Arguments
+            }, cancellationToken);
             var output = result.Output?.Clone();
             return new CallToolResult
             {
@@ -190,7 +219,7 @@ internal static class AgentstrationMcpHandlers
         {
             ["agentstration/namespace"] = definition.Namespace.Value,
             ["agentstration/requiresApproval"] = definition.Definition.RequiresApproval,
-            ["agentstration/implementation"] = "flow"
+            ["agentstration/implementation"] = definition.Definition switch { RelayToolDefinitionProperties => "relay", AcquisitionToolDefinitionProperties => "acquisition", _ => "flow" }
         };
         if (definition.Metadata.Annotations.TryGetValue("agentstration.io/knowledge-source", out var source))
             metadata["agentstration/knowledgeSource"] = source;

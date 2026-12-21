@@ -11,7 +11,7 @@ public enum McpToolProviderTransport { Stdio, StreamableHttp }
 
 public sealed record AepToolProviderConfiguration
 {
-    public required string ExtensionId { get; init; }
+    public required ResourceReference Extension { get; init; }
 }
 
 public sealed record McpToolProviderConfiguration
@@ -67,6 +67,7 @@ public sealed record ToolSchema
 
 public sealed record ToolResourceProperties
 {
+    public string? Version { get; init; }
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public ToolTypeReference? ToolType { get; init; }
@@ -77,11 +78,21 @@ public sealed record ToolResourceProperties
     public string? ExternalId { get; init; }
     public ToolDiscoveryState? Discovery { get; init; }
     public ToolSchema? Schema { get; init; }
+    public ToolExecutionPolicy Execution { get; init; } = new();
 }
 
 public sealed record ToolResource : Resource
 {
     public ToolResourceProperties Definition { get; init; } = null!;
+
+    [JsonIgnore]
+    public bool SupportsActivation => !Governance.IsManaged
+        || Governance.ManagedBy?.Kind == ResourceManagementAuthorityKind.ExtensionInstallation
+        && Definition.Discovery?.Discovered == true
+        && Definition.Provider is { Name: not AgentstrationToolProvider.Name } provider
+        && (provider.ScopeRef ?? ScopeRef) == ScopeRef
+        && (provider.Namespace ?? Namespace) == Namespace
+        && !string.IsNullOrWhiteSpace(Definition.ExternalId);
 }
 
 public sealed record ToolCategoryProperties

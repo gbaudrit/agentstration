@@ -155,6 +155,44 @@ public sealed class DashboardTests
     }
 
     [TestMethod]
+    public async Task TenantDashboardUsesItsOperationalWorkspaceForExecutionMetrics()
+    {
+        var tenantId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var workspaceId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        var fake = new MockApiClient(new FixedTimeProvider(Now));
+        var work = new StubWorkClient(new(2, 0, 0, 0, 0));
+        var context = new ConsoleContextSnapshot(
+            Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
+            "Administrator",
+            $"/tenants/{tenantId:D}",
+            ConsoleContextKind.Tenant,
+            tenantId,
+            "development",
+            "Development",
+            workspaceId,
+            "default",
+            "Default workspace",
+            new HashSet<string>(StringComparer.Ordinal),
+            [new(workspaceId, tenantId, "development", "Development", "default", "Default workspace")],
+            [new($"/tenants/{tenantId:D}", ConsoleContextKind.Tenant, tenantId, "development", "Development", null, null, "Development")]);
+        var service = new PlatformDashboardService(
+            new StubManagementClient([], [], []),
+            fake,
+            work,
+            fake,
+            new StubModelProvidersClient([]),
+            new StubExtensionsClient([]),
+            NullLogger<PlatformDashboardService>.Instance,
+            new StubConsoleContextProvider(context));
+
+        var snapshot = await service.GetAsync(CancellationToken.None);
+
+        Assert.AreEqual(workspaceId.ToString("D"), work.RequestedWorkspaceId);
+        Assert.AreEqual(2, snapshot.RunningTasks);
+        Assert.AreEqual("Operational", snapshot.Status);
+    }
+
+    [TestMethod]
     public async Task PageWaitCancellationDoesNotCancelSharedPlatformStatusLoad()
     {
         var fake = new MockApiClient(new FixedTimeProvider(Now));
@@ -180,6 +218,46 @@ public sealed class DashboardTests
 
         Assert.AreEqual(PlatformStatusKind.Operational, status.Kind);
         Assert.AreEqual(UiStatus.Success, status.Status);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SharedDashboardReloadsBothContextDirectionsAndIgnoresLatePreviousLoads(bool previousLoadPending)
+    {
+        var fake = new MockApiClient(new FixedTimeProvider(Now));
+        var workspaceId = Guid.NewGuid();
+        var workspace = new ConsoleContextSnapshot(Guid.NewGuid(), "Admin", Guid.NewGuid(), "tenant", "Tenant",
+            workspaceId, "default", "Default", new HashSet<string>(), []);
+        var provider = new StubConsoleContextProvider(workspace);
+        var state = new ConsoleContextState(provider);
+        await state.LoadAsync(CancellationToken.None);
+        var previous = new TaskCompletionSource<WorkTaskOperationsCountersResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!previousLoadPending) previous.SetResult(new(7, 0, 0, 0, 0));
+        var work = new StubWorkClient(new(2, 0, 0, 0, 0)) { SummaryLoader = () => previous.Task };
+        using var service = new PlatformDashboardService(new StubManagementClient([], [], []), fake, work, fake,
+            new StubModelProvidersClient([]), new StubExtensionsClient([]),
+            NullLogger<PlatformDashboardService>.Instance, contextState: state);
+        var source = service.StartShared();
+        Assert.AreSame(source, service.StartShared(), "The shell and overview share one load within a context.");
+
+        provider.Current = workspace with { SelectedScopeRef = "/instance", SelectedKind = ConsoleContextKind.Instance };
+        work.SummaryLoader = null;
+        await state.LoadAsync(CancellationToken.None);
+        var instance = service.StartShared();
+        Assert.AreNotSame(source, instance);
+        Assert.AreEqual(2, (await instance.Snapshot).RunningTasks);
+        if (previousLoadPending) previous.SetResult(new(7, 0, 0, 0, 0));
+        Assert.AreEqual(7, (await source.Snapshot).RunningTasks);
+        Assert.AreSame(instance, service.StartShared(), "A previous response cannot restore the old cache.");
+
+        provider.Current = workspace;
+        work.SummaryLoader = () => Task.FromResult(new WorkTaskOperationsCountersResponse(9, 0, 0, 0, 0));
+        await state.LoadAsync(CancellationToken.None);
+        var returned = service.StartShared();
+        Assert.AreNotSame(source, returned, "Returning to a scope must reload its current data.");
+        Assert.AreEqual(9, (await returned.Snapshot).RunningTasks);
+        Assert.AreEqual(3, work.SummaryReads);
     }
 
     [TestMethod]
@@ -260,7 +338,7 @@ public sealed class DashboardTests
             Scope = new FlowRunScope(Guid.Parse("22222222-2222-2222-2222-222222222222"), workspaceId, Guid.Parse("33333333-3333-3333-3333-333333333333")),
             Input = JsonSerializer.SerializeToElement(new { }),
             CreatedAt = Now,
-            DefinitionSnapshot = new FlowVersion(workspaceId, flowId, "1.0.0", null, definition, new Dictionary<string, string>(), Now)
+            DefinitionSnapshot = new FlowVersion(ResourceScopeRef.Workspace(workspaceId.Value), flowId, "1.0.0", null, definition, new Dictionary<string, string>(), Now)
         };
     }
 
@@ -308,9 +386,17 @@ public sealed class DashboardTests
 
     private sealed class StubWorkClient(WorkTaskOperationsCountersResponse counters) : IWorkApiClient
     {
+        public string? RequestedWorkspaceId { get; private set; }
+        public Func<Task<WorkTaskOperationsCountersResponse>>? SummaryLoader { get; set; }
+        public int SummaryReads { get; private set; }
         public Task<IReadOnlyList<WorkSummary>> GetWorkItemsAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<WorkSummary>>([]);
         public Task<WorkTaskOperationsPageResponse> GetTasksAsync(string? workspaceId, WorkTaskStatus? status, string? search, bool? hasPendingAction, int page, int pageSize, string sort, string direction, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<WorkTaskOperationsCountersResponse> GetTaskSummaryAsync(string? workspaceId, CancellationToken cancellationToken) => Task.FromResult(counters);
+        public Task<WorkTaskOperationsCountersResponse> GetTaskSummaryAsync(string? workspaceId, CancellationToken cancellationToken)
+        {
+            RequestedWorkspaceId = workspaceId;
+            SummaryReads++;
+            return SummaryLoader?.Invoke() ?? Task.FromResult(counters);
+        }
         public Task<WorkTaskOperationsDetailResponse> GetTaskAsync(Guid taskId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<Agentstration.Flows.FlowRun> GetTaskFlowRunAsync(Guid taskId, string runId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<PendingActionContract> RespondTaskPendingActionAsync(Guid taskId, Guid actionId, IReadOnlyDictionary<string, System.Text.Json.JsonElement> values, CancellationToken cancellationToken) => throw new NotSupportedException();
@@ -318,6 +404,12 @@ public sealed class DashboardTests
         public Task PauseTaskAsync(Guid taskId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task ResumeTaskAsync(Guid taskId, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task CancelTaskAsync(Guid taskId, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class StubConsoleContextProvider(ConsoleContextSnapshot context) : IConsoleContextProvider
+    {
+        public ConsoleContextSnapshot Current { get; set; } = context;
+        public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(Current);
     }
 
     private sealed class ControlledWorkClient : IWorkApiClient
