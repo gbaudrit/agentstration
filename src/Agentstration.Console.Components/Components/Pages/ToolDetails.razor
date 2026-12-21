@@ -4,6 +4,7 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceIdentityFieldsStrings> IdentityLabels
 @inject IToolsClient Client
+@inject NotificationState Notifications
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ToolDetailsStrings> Localizer
 @inject Microsoft.Extensions.Localization.IStringLocalizer<ToolsStrings> ToolLabels
@@ -395,7 +396,12 @@
             var result = tool!.ScopeRef is { } owner
                 ? await Client.RunToolAsync(owner, tool.Namespace, tool.Name, request, cancellation.Token)
                 : await Client.RunToolAsync(tool.Namespace, tool.Name, request, cancellation.Token);
-            if (version == loadVersion) runResult = result;
+            if (version == loadVersion)
+            {
+                runResult = result;
+                if (result.Mode == ToolRunMode.Execute && result.ProviderInvoked)
+                    Notifications.RequestRefresh();
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception)

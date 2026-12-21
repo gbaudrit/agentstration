@@ -13,6 +13,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<NavigationState>();
         services.AddScoped<UserPreferencesState>();
         services.AddScoped<NotificationState>();
+        services.TryAddScoped<IConsoleNotificationSource, EmptyConsoleNotificationSource>();
         services.AddScoped<PlatformStatusState>();
         services.AddScoped<ConsoleContextState>();
         services.TryAddScoped<ConsoleResourceNavigationState>();

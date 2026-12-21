@@ -61,6 +61,7 @@ public static class WebConsoleServiceCollectionExtensions
         AddClient(services, CleanupApiClient.WorkClient, configured.WorkApi);
         services.AddScoped<ICleanupApiClient, CleanupApiClient>();
         AddClient<WorkApiClient, IWorkApiClient>(services, configured.WorkApi);
+        AddClient<ConsoleNotificationSource, IConsoleNotificationSource>(services, configured.WorkApi);
         AddClient<EntryAdministrationApiClient, IEntryAdministrationApiClient>(services, configured.WorkApi);
         AddClient<ConsoleEntryInteractionApiClient, IConsoleEntryInteractionApiClient>(services, configured.WorkApi);
         AddClient<FlowApiClient, IFlowApiClient>(services, configured.FlowApi);

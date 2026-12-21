@@ -171,7 +171,12 @@ public sealed class ToolRunnerService(
             ownerScope, toolNamespace, ToolResourceKinds.Tool, toolName), cancellationToken))?.Value
             ?? throw new ToolRunException("tool_not_found", 404, $"Tool '{toolNamespace}/{toolName}' was not found.");
         EnsureOwnerScope(tool, ownerScope);
-        if (ownerScope != workspaceScope)
+        var administrativeNotification = ownerScope == ResourceScopeRef.Instance
+            && tool.Name == AgentstrationToolProvider.ToolResourceName(AgentstrationInternalTools.NotificationCreate)
+            && tool.Definition.ExternalId == AgentstrationInternalTools.NotificationCreate
+            && tool.Definition.Provider?.Name == AgentstrationToolProvider.Name
+            && tool.Governance == ResourceGovernance.Core("tools.internal-mcp");
+        if (ownerScope != workspaceScope && !administrativeNotification)
         {
             var definition = await store.GetExactAsync<ToolDefinitionVersionResource>(ScopedResourceAddress.Create(
                 ownerScope, toolNamespace, ToolResourceKinds.ToolDefinitionVersion, tool.Definition.ExternalId ?? toolName), cancellationToken);
@@ -191,6 +196,9 @@ public sealed class ToolRunnerService(
             providerScope, providerNamespace, ToolResourceKinds.ToolProvider, providerReference.Name), cancellationToken))?.Value
             ?? throw new ToolRunException("tool_provider_not_found", 404, $"ToolProvider '{providerNamespace}/{providerReference.Name}' was not found.");
         EnsureOwnerScope(provider, ownerScope);
+        if (administrativeNotification && (provider.Definition.Mcp?.Internal != true
+            || provider.Governance != tool.Governance))
+            throw new ToolRunException("tool_scope_mismatch", 403, "The Tool does not support administrative execution.");
         if (!provider.Definition.Enabled)
             throw new ToolRunException("tool_provider_disabled", 409, $"ToolProvider '{provider.Address}' is disabled.");
         return (tool, provider);
