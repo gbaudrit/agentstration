@@ -1,0 +1,88 @@
+using System.Text.Json;
+using Agentstration.Flows;
+using Agentstration.Resources;
+using Agentstration.Web.Components.Schemas;
+using Agentstration.Web.FlowDesigner.Backend;
+using Agentstration.Web.FlowDesigner.Components;
+using Agentstration.Web.FlowDesigner.State;
+using Blazor.Diagrams.Core.Geometry;
+using Bunit;
+using Bunit.JSInterop;
+using Microsoft.Extensions.DependencyInjection;
+using FlowDesignerComponent = Agentstration.Web.FlowDesigner.Components.FlowDesigner;
+
+namespace Agentstration.Web.FlowDesigner.Tests;
+
+public sealed partial class FlowDesignerReadOnlyTests
+{
+    [TestMethod]
+    [DataRow("en-US", "Array to process")]
+    [DataRow("fr-FR", "Tableau à parcourir")]
+    public async Task CollectionAuthoringUsesThePublishedOfferAndDisplaysOnlyTheUsedOutput(string cultureName, string arrayLabel)
+    {
+        using var culture = new CultureScope(cultureName);
+        using var context = CreateContext();
+        var definition = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps = [
+                new InputFlowStepDefinition { Name = "input" },
+                new ForeachFlowStepDefinition { Name = "iterate" },
+                new TransformFlowStepDefinition { Name = "work", Mapping = JsonSerializer.SerializeToElement("${input}") },
+                new OutputFlowStepDefinition { Name = "done" }],
+            Transitions = [
+                new("start", "input", "completed", "iterate"),
+                new("dispatch", "iterate", "process", "work"),
+                new("return", "work", "completed", "iterate") { TargetInput = "result" },
+                new("finish", "iterate", "completed", "done")]
+        };
+        var binding = new ResourceReference("specimen-binding", TestScope, ResourceNamespace.Default);
+        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly: false, definition));
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub
+        {
+            CollectionSources = [
+                new("knowledge", binding, "specimens", "list-specimens", "live", "List specimens", true,
+                    JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}"""),
+                    JsonSerializer.Deserialize<JsonElement>("""
+                        {"type":"object","properties":{
+                            "records":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"}}}},
+                            "warnings":{"type":"array","items":{"type":"string"}}
+                        }}
+                        """)),
+                new("knowledge", binding, "measurements", "list-measurements", "latest", "List measurements", true,
+                    JsonSerializer.Deserialize<JsonElement>("""{"type":"object"}"""),
+                    JsonSerializer.Deserialize<JsonElement>("""{"type":"array","items":{"type":"integer"}}"""))
+            ]
+        });
+        context.Services.AddSingleton<FlowEditorStore>();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new Rectangle(0, 0, 1024, 768));
+        var designer = context.Render<FlowDesignerComponent>(parameters => parameters.Add(component => component.ResourceId, "parent"));
+        var editor = context.Services.GetRequiredService<FlowEditorStore>();
+        await designer.InvokeAsync(() => designer.FindComponent<FlowCanvas>().Instance.CompleteCollectionBinding("iterate", 0, null));
+        Assert.IsNotNull(designer.Find("[data-testid='foreach-source-search']"));
+        designer.Find("[data-testid='foreach-source-unit']").Change("0");
+        designer.Find("[data-testid='foreach-source-array']").Change("0");
+        designer.Find("[data-testid='foreach-source-arguments']").Change("""{"request":{"pageSize":2}}""");
+
+        var step = editor.State.Resource!.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single();
+        Assert.AreEqual("specimens", step.Source!.Output);
+        Assert.AreEqual("live", step.Source.OutputRevision);
+        CollectionAssert.AreEqual(new[] { "records" }, step.Source.ArrayPath.ToArray());
+        Assert.AreEqual(2, step.Source.Arguments!.Value.GetProperty("request").GetProperty("pageSize").GetInt32());
+        Assert.IsTrue(designer.FindComponents<SchemaDocumentEditor>().Any(component =>
+            component.Instance.Value.TryGetProperty("properties", out var fields) && fields.TryGetProperty("label", out _)));
+        StringAssert.Contains(designer.Markup, arrayLabel);
+        var ports = designer.FindAll("[data-testid='flow-collection-port']");
+        Assert.HasCount(1, ports);
+        StringAssert.Contains(ports[0].TextContent, "specimens");
+        Assert.IsFalse(ports[0].TextContent.Contains("measurements", StringComparison.Ordinal));
+
+        await designer.InvokeAsync(() => designer.FindComponent<FlowCanvas>().Instance.CompleteCollectionBinding("iterate", 0, "specimens"));
+        Assert.AreEqual("specimens", editor.State.Resource!.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single().Source!.Output);
+        designer.Find("[data-testid='foreach-source-unit']").Change("1");
+        Assert.IsEmpty(designer.FindAll("[data-testid='foreach-source-array']"));
+        Assert.IsEmpty(editor.State.Resource!.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single().Source!.ArrayPath);
+    }
+}

@@ -409,7 +409,8 @@ internal sealed class AgentBootstrapResourceHandler(
 public sealed class FlowBootstrapResourceHandler(
     FlowService service,
     IFlowDefinitionValidator graphValidator,
-    TimeProvider timeProvider) : IBootstrapResourceHandler
+    TimeProvider timeProvider,
+    FlowCollectionSourceCatalog? collections = null) : IBootstrapResourceHandler
 {
     public string Kind => FlowResourceKinds.Flow;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -471,6 +472,8 @@ public sealed class FlowBootstrapResourceHandler(
         if (await service.GetExactAsync(scopeRef, flowId, cancellationToken) is not null)
             return BootstrapResourceApplyResult.Skipped;
         var definition = value.Definition;
+        if (definition.Graph is { } graph && collections is not null)
+            await collections.DemandValidAsync(graph, scopeRef, flowId.Namespace, cancellationToken);
         _ = await service.CreateExactAsync(scopeRef, new(
             value.Metadata.Name,
             definition.Description,

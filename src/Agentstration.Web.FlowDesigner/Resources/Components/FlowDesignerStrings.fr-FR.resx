@@ -271,4 +271,23 @@
   <data name="ConnectionTargetUnavailable" xml:space="preserve"><value>Ce port ne peut pas relier ces étapes. Choisissez une sortie et une entrée compatibles.</value></data>
   <data name="ConnectionTargetUseResult" xml:space="preserve"><value>Cette étape fait partie de la région de traitement. Reliez-la au port result.</value></data>
   <data name="ConnectionTargetResultOutsideRegion" xml:space="preserve"><value>Le port result accepte les retours de sa propre région de traitement. Utilisez le port d’activation pour une étape extérieure à la région.</value></data>
+  <data name="Foreach.SourceUnit" xml:space="preserve"><value>Unité de collection</value></data>
+  <data name="Foreach.SourceMapping" xml:space="preserve"><value>Collection issue de l’entrée du Flow</value></data>
+  <data name="Foreach.SourceOffer" xml:space="preserve"><value>Offre de requête</value></data>
+  <data name="Foreach.SourceSelectOffer" xml:space="preserve"><value>Sélectionner une offre</value></data>
+  <data name="Foreach.SourceUnavailable" xml:space="preserve"><value>Cette offre de collection est indisponible.</value></data>
+  <data name="Foreach.RemoveSource" xml:space="preserve"><value>Retirer l’offre de collection</value></data>
+  <data name="Foreach.SourceArguments" xml:space="preserve"><value>Arguments de la requête</value></data>
+  <data name="Foreach.SourceArgumentSchema" xml:space="preserve"><value>Schéma des arguments</value></data>
+  <data name="Foreach.SourceArray" xml:space="preserve"><value>Tableau à parcourir</value></data>
+  <data name="Foreach.SourceSelectArray" xml:space="preserve"><value>Sélectionner un tableau</value></data>
+  <data name="Foreach.SourceRootArray" xml:space="preserve"><value>Tableau racine</value></data>
+  <data name="Foreach.SourceReadMode" xml:space="preserve"><value>Mode de lecture</value></data>
+  <data name="Foreach.SourceSingleRead" xml:space="preserve"><value>Lecture unique</value></data>
+  <data name="Foreach.SourcePaged" xml:space="preserve"><value>Lecture paginée</value></data>
+  <data name="Foreach.SourceMaximumPages" xml:space="preserve"><value>Nombre maximal de pages</value></data>
+  <data name="Foreach.ConnectedCollection" xml:space="preserve"><value>Source {0} / {1}</value></data>
+  <data name="Foreach.ConnectSource" xml:space="preserve"><value>Relier une source de collection</value></data>
+  <data name="Foreach.SourceResources" xml:space="preserve"><value>Ressources de collection</value></data>
+  <data name="Foreach.SourceSearch" xml:space="preserve"><value>Rechercher des unités</value></data>
 </root>

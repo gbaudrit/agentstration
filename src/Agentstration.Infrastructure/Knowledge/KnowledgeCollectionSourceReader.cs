@@ -26,10 +26,51 @@ internal sealed class KnowledgeCollectionSourceReader(
     ToolDefinitionService definitions,
     IResourceAccessPolicyService access,
     IResourceStore resources,
-    IRequestContextScopeFactory requestScopes) : IFlowCollectionSourceReader
+    IRequestContextScopeFactory requestScopes) : IFlowCollectionSourceReader, IFlowCollectionSourceCatalog
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public string Kind => "knowledge";
+
+    public async Task<IReadOnlyList<FlowCollectionSourceChoice>> ListAsync(ResourceScopeRef owner, CancellationToken ct)
+    {
+        var choices = new List<FlowCollectionSourceChoice>();
+        const int pageSize = 100;
+        for (var skip = 0; ; skip += pageSize)
+        {
+            var visible = await resources.ListVisibleAsync<KnowledgeBindingResource>(owner, KnowledgeKinds.Binding, skip, pageSize, ct);
+            foreach (var stored in visible)
+            {
+                var binding = stored.Value;
+                if (binding.ScopeRef is not { } scope) continue;
+                foreach (var publication in binding.ToolOfferPublications.Where(publication => publication.BindingGeneration == binding.Generation))
+                    foreach (var offer in publication.Operations.Where(offer => offer.Operation is { Operation: "query", Profile: null }))
+                    {
+                        var source = new FlowCollectionSource
+                        {
+                            Kind = Kind, Resource = new(binding.Name, scope, binding.Namespace),
+                            Output = offer.UnitKey, Operation = offer.Name, OutputRevision = publication.Digest
+                        };
+                        if (await ResolveAsync(source, owner, ResourceNamespace.Default, ct) is { } choice)
+                            choices.Add(choice);
+                    }
+            }
+            if (visible.Count < pageSize) return choices;
+        }
+    }
+
+    public async Task<FlowCollectionSourceChoice?> ResolveAsync(FlowCollectionSource source, ResourceScopeRef owner,
+        ResourceNamespace ns, CancellationToken ct)
+    {
+        try
+        {
+            var selected = await GovernedAsync(() => ResolveOfferAsync(source, owner, ns, owner, ct));
+            return selected.Offer.Contract.OutputSchema is { } result
+                ? new(Kind, selected.Binding, selected.Offer.UnitKey, selected.Offer.Name, selected.Revision,
+                    selected.Offer.Contract.Label, selected.Active, selected.Offer.Contract.CallerSchema, result)
+                : null;
+        }
+        catch (RuntimeGovernedOperationException) { return null; }
+    }
 
     public bool SupportsDurableContinuation(FlowCollectionSource binding) => true;
 
@@ -79,22 +120,25 @@ internal sealed class KnowledgeCollectionSourceReader(
             hasNext ? (index + 1).ToString(CultureInfo.InvariantCulture) : null);
     });
 
-    private async Task<ResolvedOffer> ResolveAsync(FlowCollectionSourceContext context, CancellationToken ct)
+    private Task<ResolvedOffer> ResolveAsync(FlowCollectionSourceContext context, CancellationToken ct) =>
+        ResolveOfferAsync(context.Binding, context.Run.DefinitionSnapshot.ScopeRef, context.Run.FlowId.Namespace,
+            context.Run.Scope.AccessScopeRef, ct);
+
+    private async Task<ResolvedOffer> ResolveOfferAsync(FlowCollectionSource source, ResourceScopeRef owner,
+        ResourceNamespace ownerNamespace, ResourceScopeRef consumer, CancellationToken ct)
     {
-        var source = context.Binding;
-        var consumer = context.Run.Scope.AccessScopeRef;
-        var address = new ScopedResourceAddress(source.Resource.ScopeRef ?? context.Run.DefinitionSnapshot.ScopeRef,
-            source.Resource.Namespace ?? context.Run.FlowId.Namespace, KnowledgeKinds.Binding, source.Resource.Name);
+        var address = new ScopedResourceAddress(source.Resource.ScopeRef ?? owner,
+            source.Resource.Namespace ?? ownerNamespace, KnowledgeKinds.Binding, source.Resource.Name);
         var binding = (await bindings.GetAsync(address, ct)).Value;
         await RequireUseAsync(address, binding.Uid, binding.Generation, consumer, ct);
         var (version, readiness) = await bindings.ValidateAsync(binding, ct);
         var reviewed = binding.ToolOfferPublications.SingleOrDefault(value => value.Digest == (source.OutputRevision ?? binding.ActiveToolOffer)
             && value.Version == binding.Definition.Version && value.BindingGeneration == binding.Generation)
             ?? throw InvalidOffer();
-        var offer = reviewed.Operations.SingleOrDefault(value =>
+        if (reviewed.Operations.Where(value =>
             value.UnitKey == source.Output && value.Operation is { Operation: "query", Profile: null }
-            && (source.Operation is null || source.Operation == value.Name))
-            ?? throw InvalidOffer();
+            && (source.Operation is null || source.Operation == value.Name)).Take(2).ToArray() is not [var offer])
+            throw InvalidOffer();
         var unit = binding.Definition.Units.SingleOrDefault(value => value.UnitUid == offer.UnitUid);
         if (!readiness.CanInstantiate || unit?.DataSource is not { } target || unit.PublishedQueryTool is not { } toolRef
             || offer.Contract.RequiresApproval || !version.Units.Any(value => value.Uid == offer.UnitUid))
@@ -118,7 +162,8 @@ internal sealed class KnowledgeCollectionSourceReader(
         var follow = Literal(relay, "/followCompatible")?.ValueKind == JsonValueKind.True;
         var pin = Literal(relay, "/acquisition")?.Deserialize<DataSourceQueryAcquisitionPin>(Json);
         var signature = Fingerprint(new { binding.Uid, binding.Generation, reviewed.Digest, offer, target, query, expected, follow, pin });
-        return new(signature, offer, query, expected, follow, pin, target);
+        return new(signature, offer, query, expected, follow, pin, target,
+            new ResourceReference(binding.Name, address.ScopeRef, address.Namespace), reviewed.Digest, binding.ActiveToolOffer == reviewed.Digest);
     }
 
     private async Task<DataSourceQueryAcquisitionPin?> ProjectionAcquisitionAsync(FlowRun run, KnowledgeDataSourceReference source,
@@ -182,6 +227,7 @@ internal sealed class KnowledgeCollectionSourceReader(
         Error("knowledge_collection_offer_unavailable", "Select an authorized, reviewed, retained Knowledge Query offer.");
     private static RuntimeGovernedOperationException Error(string code, string message) => new(code, message);
     private sealed record ResolvedOffer(string Fingerprint, KnowledgeUnitToolOffer Offer, DataSourceQueryReference Query,
-        string ExpectedContract, bool FollowCompatible, DataSourceQueryAcquisitionPin? Acquisition, KnowledgeDataSourceReference Source);
+        string ExpectedContract, bool FollowCompatible, DataSourceQueryAcquisitionPin? Acquisition, KnowledgeDataSourceReference Source,
+        ResourceReference Binding, string Revision, bool Active);
     private sealed record Receipt(string Fingerprint, RetainedQueryTraversal Traversal);
 }

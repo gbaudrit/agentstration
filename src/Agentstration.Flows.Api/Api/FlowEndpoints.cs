@@ -3,6 +3,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Security;
 
@@ -25,6 +26,10 @@ public static partial class FlowEndpoints
         group.MapGet("/{id}/runs", ListFlowRunsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapGet("/{id}/runs/{runId}", GetFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapPost("/{id}/runs/{runId}/cancel", CancelFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        endpoints.MapGet("/api/flowCollectionSources", (ICurrentRequestContext context, FlowCollectionSourceCatalog catalog, CancellationToken ct) =>
+                ExecuteAsync(async () => Results.Ok(await catalog.ListAsync(CurrentConsumerScope(context), ct))))
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources)
+            .Produces<IReadOnlyList<FlowCollectionSourceChoice>>().WithSummary("List collection source outputs available to a Flow");
         group.MapPost("/content-contracts", AnalyzeContentContractsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources)
             .Produces<FlowContentAnalysis>().WithSummary("Resolve declared content contracts across authored transformation functions");
         group.MapPost("/drafts", CreateDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);

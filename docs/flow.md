@@ -44,3 +44,34 @@ owning step's result port. `completed` continues with an array ordered by unit
 ordinal, including an empty array for empty input. `error` handles a unit failure.
 The Transform's output schema validates the aggregate, separately from individual
 producer contracts. Worker and assignment limits can further restrict parallelism.
+
+## Collection sources
+
+A ForEach can iterate on a published resource output using its `source`.
+The binding declares the resource, unit, offer, arguments, response array,
+and read mode. A reviewed Knowledge Query offer is one implementation.
+
+```yaml
+source:
+  kind: knowledge
+  resource: { name: specimen-binding, scopeRef: /instance }
+  output: specimens
+  operation: list-specimens
+  arguments:
+    request: { pageSize: 10 }
+  arrayPath: [result, page, documents]
+  mode: paged
+  maximumPages: 12
+```
+
+A root array uses an empty `arrayPath`. Each segment selects an object
+property or a numeric index in an enclosing array. The Designer shows the
+schema for items at the selected path. The arguments use the offer's caller
+contract and can contain Flow expressions evaluated when the traversal starts.
+
+On the canvas, drag the collection handle on a ForEach to a resource body
+to browse its units. An existing unit port opens that unit directly. The
+Input tab also offers the same controls for keyboard use. The Designer saves
+the reviewed offer revision when selected. A declarative binding may use the
+active offer by leaving `outputRevision` absent. Publication validates the
+selection and arguments against the offer contract in both authoring paths.

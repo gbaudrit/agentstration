@@ -52,6 +52,7 @@ internal static class FlowPlaneServiceCollectionExtensions
         services.AddSingleton<IExpressionParser>(provider => provider.GetRequiredService<FlowExpressionParser>());
         services.AddSingleton<IExpressionValidator>(provider => provider.GetRequiredService<FlowExpressionParser>());
         services.AddSingleton<IExpressionEvaluator>(provider => provider.GetRequiredService<FlowExpressionParser>());
+        services.AddSingleton(provider => new FlowCollectionSourceCatalog(() => provider.GetServices<IFlowCollectionSourceCatalog>()));
         services.AddSingleton<IFlowDefinitionValidator, FlowGraphValidator>();
         services.AddSingleton<IFlowStepArtifactCapture, FlowStepArtifactCapture>();
         services.AddSingleton<FlowDraftService>();

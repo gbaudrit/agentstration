@@ -52,7 +52,9 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<KnowledgeBindingService>();
         services.AddSingleton<KnowledgeInstanceService>();
         services.AddSingleton<IKnowledgeUnitOperationTools, KnowledgeUnitOperationTools>();
-        services.AddSingleton<Agentstration.Flows.Application.IFlowCollectionSourceReader, KnowledgeCollectionSourceReader>();
+        services.AddSingleton<KnowledgeCollectionSourceReader>();
+        services.AddSingleton<Agentstration.Flows.Application.IFlowCollectionSourceReader>(services => services.GetRequiredService<KnowledgeCollectionSourceReader>());
+        services.AddSingleton<Agentstration.Flows.Application.IFlowCollectionSourceCatalog>(services => services.GetRequiredService<KnowledgeCollectionSourceReader>());
         services.AddSingleton<KnowledgeToolOfferService>();
         services.AddSingleton<KnowledgeContextProviderService>();
         services.AddSingleton<AgentKnowledgeBindings>();

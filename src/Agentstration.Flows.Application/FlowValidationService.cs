@@ -9,7 +9,10 @@ using Agentstration.Resources;
 public sealed record FlowValidationContext(
     bool ResolveResources = true,
     WorkspaceId? WorkspaceId = null,
-    FlowId? OwnerFlowId = null);
+    FlowId? OwnerFlowId = null)
+{
+    public ResourceScopeRef? OwnerScopeRef { get; init; }
+}
 
 public sealed record ResolvedFlowCall(
     FlowId FlowId,
@@ -108,7 +111,7 @@ public interface IFlowResourceReferenceResolver
         CancellationToken cancellationToken) => Task.FromResult<ResolvedFlowToolRoute?>(null);
 }
 
-public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver resources) : IFlowDefinitionValidator
+public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver resources, FlowCollectionSourceCatalog? collections = null) : IFlowDefinitionValidator
 {
     public const int MaximumRepeatIterations = 1000;
     public const long MaximumStepArtifactBytes = 64 * 1024 * 1024;
@@ -132,6 +135,10 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             if (!NamePattern().IsMatch(step.Name)) issues.Add(Error("step_name_invalid", "Step names must contain letters, digits, '-' or '_'.", step.Name, property: "name"));
             if (!steps.TryAdd(step.Name, step)) issues.Add(Error("step_name_duplicate", $"Step '{step.Name}' is duplicated.", step.Name));
             await ValidateStepAsync(step, definition.Transitions, context, issues, cancellationToken);
+            if (context.ResolveResources && context.OwnerScopeRef is { } owner && context.OwnerFlowId is { } flow
+                && collections is not null && step is ForeachFlowStepDefinition iteration
+                && await collections.ValidateAsync(iteration, owner, flow.Namespace, cancellationToken) is { } issue)
+                issues.Add(issue);
             if (step is AgentFlowStepDefinition or ToolFlowStepDefinition or ToolRouteFlowStepDefinition or ForeachArtifactsFlowStepDefinition
                 && !definition.Transitions.Any(transition => transition.FromStep == step.Name && transition.Event == "error"))
                 issues.Add(Error(

@@ -23,6 +23,29 @@
             <button type="button" class="button-secondary" @onclick="DismissPortChoices">@Localizer["Cancel"]</button>
         </div>
     }
+    @if (Document.Nodes.Any(node => node.Type == "foreach") && CollectionResources is { Count: > 0 } resources)
+    {
+        <div class="flow-collection-resources" role="group" aria-label="@Localizer["Foreach.SourceResources"]">
+            @for (var index = 0; index < resources.Count; index++)
+            {
+                var resourceIndex = index;
+                var resource = resources[index];
+                var units = ConnectedUnits(resource).ToArray();
+                @if (units.Length > 0 || !IsReadOnly)
+                {
+                    <div class="flow-collection-resource" data-collection-resource="@resourceIndex">
+                        <button type="button" disabled="@(IsReadOnly || SelectedStepName is null)" @onclick="() => CompleteCollectionBinding(SelectedStepName ?? string.Empty, resourceIndex, null)" data-testid="flow-collection-resource">@resource.Name</button>
+                        @foreach (var unit in units)
+                        {
+                            <button type="button" disabled="@(IsReadOnly || SelectedStepName is null)" data-collection-unit="@unit"
+                                    @onclick="() => CompleteCollectionBinding(SelectedStepName ?? string.Empty, resourceIndex, unit)"
+                                    aria-label="@Localizer["Foreach.ConnectedCollection", resource.Name, unit]" data-testid="flow-collection-unit-port">@unit</button>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    }
     <CascadingValue Value="diagram" IsFixed="true">
         <CascadingValue Value="nodeInteractions" IsFixed="true">
             @if (interactive) { <DiagramCanvas /> }
@@ -80,7 +103,8 @@
     protected override void OnInitialized()
     {
         nodeInteractions = new(RequestStepSettingsAsync, (step, port) => InspectPortAsync?.Invoke(step, port) ?? Task.CompletedTask,
-            (step, port) => DescribePort?.Invoke(step, port) ?? port, step => DescribeResource?.Invoke(step));
+            (step, port) => DescribePort?.Invoke(step, port) ?? port, step => DescribeResource?.Invoke(step))
+        { OpenCollection = step => CompleteCollectionBinding(step, null, null) };
         diagram.RegisterComponent<FlowDiagramNode, FlowNodeWidget>();
         diagram.PointerEnter += PreviewEnter;
         diagram.PointerLeave += PreviewLeave;
@@ -181,7 +205,7 @@
         await InvokeAsync(StateHasChanged);
 
         canvasModule = await JSRuntime.InvokeAsync<IJSObjectReference>(
-            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-canvas.js?v=20261005-1");
+            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-canvas.js?v=20261220-1");
         dotNetReference = DotNetObjectReference.Create(this);
         wheelRegistration = await canvasModule.InvokeAsync<IJSObjectReference>("attachCtrlWheelZoom", canvasElement, dotNetReference);
     }

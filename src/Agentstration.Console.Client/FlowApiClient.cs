@@ -22,6 +22,9 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
         return await response.Content.ReadFromJsonAsync<FlowContentAnalysis>(ct);
     }
 
+    public async Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) =>
+        await ApiResponse.ReadAsync<FlowCollectionSourceChoice[]>(httpClient, "api/flowCollectionSources", ct);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken)

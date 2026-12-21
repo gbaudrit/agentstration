@@ -157,6 +157,18 @@ public partial class FlowDesigner
     private string FlowListUrl => PreserveNavigationContext("/flows", Navigation.Uri);
     private string DraftUrl => Navigation.GetUriWithQueryParameter("version", (string?)null);
 
+    private IReadOnlyList<FlowCollectionSourceChoice> collectionChoices = [];
+    private CollectionSourceDrop? collectionDrop;
+
+    private async Task OpenCollectionBindingAsync(CollectionSourceDrop drop)
+    {
+        if (ReadOnly) return;
+        await OpenStepSettingsAsync(drop.Step);
+        if (SelectedStep is not ForeachFlowStepDefinition) return;
+        collectionDrop = drop;
+        activeStepSettingsTab = FlowStepSettingsTab.Input;
+    }
+
     private int resourceLoadRevision;
     protected override void OnInitialized() => Editor.StateChanged += EditorChanged;
 
@@ -192,6 +204,8 @@ public partial class FlowDesigner
             Editor.Load(loaded, target);
             targetLoaded = true;
             var owner = OwnerScope;
+            collectionChoices = await Resources.GetCollectionSourcesAsync(token);
+            collectionDrop = null;
             var loadedAgents = await Resources.GetAgentsAsync(owner, token);
             token.ThrowIfCancellationRequested();
             var loadedFlows = await Resources.GetFlowsAsync(owner, token);

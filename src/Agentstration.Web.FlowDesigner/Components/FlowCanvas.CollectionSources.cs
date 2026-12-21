@@ -1,0 +1,33 @@
+using Agentstration.Flows;
+using Agentstration.Resources;
+using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
+
+namespace Agentstration.Web.FlowDesigner.Components;
+
+public sealed record CollectionSourceDrop(string Step, ResourceReference? Resource, string? Unit);
+
+public partial class FlowCanvas
+{
+    [Parameter] public IReadOnlyList<FlowCollectionSourceChoice> CollectionChoices { get; set; } = [];
+    [Parameter] public EventCallback<CollectionSourceDrop> CollectionBindingRequested { get; set; }
+
+    private IReadOnlyList<ResourceReference> CollectionResources => CollectionChoices.Where(choice => choice.Active)
+        .Select(choice => choice.Resource).Concat(Document.Nodes.Select(node => node.CollectionSource?.Resource).OfType<ResourceReference>())
+        .Distinct().ToArray();
+
+    private IEnumerable<string> ConnectedUnits(ResourceReference resource) => Document.Nodes
+        .Select(node => node.CollectionSource).OfType<FlowCollectionSource>().Where(source => resource == source.Resource)
+        .Select(source => source.Output).Distinct(StringComparer.Ordinal);
+
+    [JSInvokable]
+    public Task CompleteCollectionBinding(string step, int? resourceIndex, string? unit)
+    {
+        if (IsReadOnly || !Document.Nodes.Any(node => node.Name == step && node.Type == "foreach")) return Task.CompletedTask;
+        var resources = CollectionResources;
+        if (resourceIndex is { } index && (index < 0 || index >= resources.Count
+            || unit is not null && !ConnectedUnits(resources[index]).Contains(unit, StringComparer.Ordinal)))
+            return Task.CompletedTask;
+        return CollectionBindingRequested.InvokeAsync(new(step, resourceIndex is { } selected ? resources[selected] : null, unit));
+    }
+}

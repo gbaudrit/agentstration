@@ -61,7 +61,8 @@ public sealed class FlowService(
     IFlowResourceReferenceResolver? resourceReferenceResolver = null,
     IFlowUsePolicy? usePolicy = null,
     IFlowToolContractResolver? toolContracts = null,
-    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null)
+    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null,
+    FlowCollectionSourceCatalog? collectionSources = null)
 {
     public async Task<Agentstration.Functions.Contracts.ResolvedTransformationFunction> ResolveFunctionAsync(
         Agentstration.Functions.Contracts.FunctionReference reference, ResourceScopeRef consumer, CancellationToken ct)
@@ -319,6 +320,8 @@ public sealed class FlowService(
         IReadOnlyDictionary<string, SchemaBindingSnapshot>? schemaBindings = null;
         if (graph is not null)
         {
+            if (collectionSources is not null)
+                await collectionSources.DemandValidAsync(graph, scopeRef, id.Namespace, cancellationToken);
             var prepared = await ResolveGraphContractsAsync(scopeRef, id, graph, cancellationToken);
             graph = prepared.Graph;
             schemaBindings = prepared.Bindings;

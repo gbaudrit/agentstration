@@ -276,4 +276,23 @@
   <data name="ConnectionTargetUnavailable" xml:space="preserve"><value>This port cannot connect these steps. Choose a compatible output and input.</value></data>
   <data name="ConnectionTargetUseResult" xml:space="preserve"><value>This step is inside the process region. Connect it to the result port.</value></data>
   <data name="ConnectionTargetResultOutsideRegion" xml:space="preserve"><value>The result port accepts returns from its own process region. Use the activation port for a step outside the region.</value></data>
+  <data name="Foreach.SourceUnit" xml:space="preserve"><value>Collection unit</value></data>
+  <data name="Foreach.SourceMapping" xml:space="preserve"><value>Collection from the Flow input</value></data>
+  <data name="Foreach.SourceOffer" xml:space="preserve"><value>Query offer</value></data>
+  <data name="Foreach.SourceSelectOffer" xml:space="preserve"><value>Choose an offer</value></data>
+  <data name="Foreach.SourceUnavailable" xml:space="preserve"><value>This collection offer is unavailable.</value></data>
+  <data name="Foreach.RemoveSource" xml:space="preserve"><value>Remove collection offer</value></data>
+  <data name="Foreach.SourceArguments" xml:space="preserve"><value>Query arguments</value></data>
+  <data name="Foreach.SourceArgumentSchema" xml:space="preserve"><value>Argument schema</value></data>
+  <data name="Foreach.SourceArray" xml:space="preserve"><value>Array to process</value></data>
+  <data name="Foreach.SourceSelectArray" xml:space="preserve"><value>Choose an array</value></data>
+  <data name="Foreach.SourceRootArray" xml:space="preserve"><value>Root array</value></data>
+  <data name="Foreach.SourceReadMode" xml:space="preserve"><value>Read mode</value></data>
+  <data name="Foreach.SourceSingleRead" xml:space="preserve"><value>Single read</value></data>
+  <data name="Foreach.SourcePaged" xml:space="preserve"><value>Paginated read</value></data>
+  <data name="Foreach.SourceMaximumPages" xml:space="preserve"><value>Maximum pages</value></data>
+  <data name="Foreach.ConnectedCollection" xml:space="preserve"><value>Source {0} / {1}</value></data>
+  <data name="Foreach.ConnectSource" xml:space="preserve"><value>Connect a collection source</value></data>
+  <data name="Foreach.SourceResources" xml:space="preserve"><value>Collection source resources</value></data>
+  <data name="Foreach.SourceSearch" xml:space="preserve"><value>Search units</value></data>
 </root>

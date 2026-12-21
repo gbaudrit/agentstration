@@ -117,12 +117,51 @@ public sealed partial class DataSourceDatasetTests
                 Graph = graph
             }, JsonSerializerOptions.Web)
         };
-        var flowHandler = new FlowBootstrapResourceHandler(services.GetRequiredService<FlowService>(),
-            services.GetRequiredService<IFlowDefinitionValidator>(), clock);
+        var flowService = services.GetRequiredService<FlowService>();
+        var graphValidator = services.GetRequiredService<IFlowDefinitionValidator>();
+        var catalog = services.GetRequiredService<FlowCollectionSourceCatalog>();
+        var flowHandler = new FlowBootstrapResourceHandler(flowService, graphValidator, clock, catalog);
         var bootstrap = new BootstrapResourceOperationContext("retained-collection", AppContext.BaseDirectory, BootstrapProfileScope.Instance, null);
         var plan = await flowHandler.PlanAsync(resource, bootstrap, new BootstrapPlanningContext(), ct);
         Assert.AreEqual(BootstrapResourceDisposition.Create, plan.Disposition);
         Assert.AreEqual(BootstrapResourceApplyResult.Created, await flowHandler.ApplyAsync(resource, bootstrap, ct));
+
+        if (scenario == "replacement")
+        {
+            var collection = graph.Steps.OfType<ForeachFlowStepDefinition>().Single();
+            var choices = (await client.GetFromJsonAsync<FlowCollectionSourceChoice[]>("/api/flowCollectionSources", ct))!;
+            var choice = choices.Single(item => item.Matches(collection.Source!, Owner, ResourceNamespace.Default));
+            Assert.IsNotNull(FlowCollectionSourceContract.ItemSchema(choice.ResultSchema, collection.Source!.ArrayPath));
+            var versionUrl = $"/api/flows/{flowName}/versions/1.0.0?scopeRef=%2Finstance";
+            var published = (await client.GetFromJsonAsync<FlowVersionResponse>(versionUrl, ct))!;
+            var restored = published.Graph!.Steps.OfType<ForeachFlowStepDefinition>().Single().Source!;
+            Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(collection.Source), JsonSerializer.SerializeToElement(restored)));
+            Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await flowHandler.ApplyAsync(resource, bootstrap, ct));
+            var replayed = (await client.GetFromJsonAsync<FlowVersionResponse>(versionUrl, ct))!;
+            Assert.AreEqual(published.DefinitionHash, replayed.DefinitionHash);
+            var invalid = graph with
+            {
+                Steps = graph.Steps.Select(step => step == collection ? collection with
+                {
+                    Source = collection.Source with { ArrayPath = ["missing"] }
+                } : step).ToArray()
+            };
+            var errors = await graphValidator.ValidateAsync(invalid, new(true, new(fixture.Context.WorkspaceId), new(flowName))
+            { OwnerScopeRef = Owner }, ct);
+            Assert.IsTrue(errors.Issues.Any(issue => issue.Code == "foreach_source_array_missing" && issue.StepId == collection.Name));
+            var malformed = resource with
+            {
+                Metadata = resource.Metadata with { Name = "invalid-specimen-collection" },
+                Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
+                {
+                    DisplayName = "Invalid query binding", Version = "1.0.0", Publish = true, Activate = true,
+                    Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []), Graph = invalid
+                }, JsonSerializerOptions.Web)
+            };
+            var rejected = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => flowHandler.ApplyAsync(malformed, bootstrap, ct));
+            Assert.AreEqual("foreach_source_array_missing", rejected.Code);
+            Assert.IsNull(await flowService.GetExactAsync(Owner, new(malformed.Metadata.Name), ct));
+        }
 
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runs = services.GetRequiredService<FlowRunService>();

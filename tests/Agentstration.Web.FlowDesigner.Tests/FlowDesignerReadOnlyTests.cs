@@ -56,6 +56,8 @@ public sealed partial class FlowDesignerReadOnlyTests
     private sealed class ResourceProviderStub : IFlowDesignerResourceProvider
     {
         private readonly IReadOnlyList<string> publishedVersions;
+        public IReadOnlyList<FlowCollectionSourceChoice> CollectionSources { get; init; } = [];
+        public Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) => Task.FromResult(CollectionSources);
         public IReadOnlyList<FlowDesignerAgent> Agents { get; init; } = [];
         public IReadOnlyList<FlowDesignerFlow> Flows { get; init; } = [new("analysis", "News analysis", new("pack.news"), TestScope, "2.0.0")];
         public IReadOnlyDictionary<string, IReadOnlyList<FlowDesignerFlowVersion>> FlowVersions { get; init; } = new Dictionary<string, IReadOnlyList<FlowDesignerFlowVersion>>(StringComparer.Ordinal);

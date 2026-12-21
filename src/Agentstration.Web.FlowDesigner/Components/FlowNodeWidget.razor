@@ -27,6 +27,18 @@
     <span class="flow-node-icon" aria-hidden="true"><UiIcon Name="@FlowStepIcons.Name(Node.Source.Type)" /></span>
     <span class="flow-node-copy"><strong title="@DisplayName">@DisplayName</strong><small>@Node.Source.Type</small></span>
     @if (Node.Source.Resource is not null) { <code title="@Node.Source.Resource">@(Node.Source.Type == "agent" ? Localizer["CalledAgentNode", Interactions?.DescribeResource?.Invoke(Node.Source.Name) ?? Short(Node.Source.Resource)].Value : Short(Node.Source.Resource))</code> }
+    @if (Node.Source.CollectionSource is { } collection)
+    {
+        var label = Localizer["Foreach.ConnectedCollection", collection.Resource.Name, collection.Output];
+        <code data-testid="flow-collection-port" title="@label">@label</code>
+    }
+    @if (Node.Source.Type == "foreach" && !Node.Locked)
+    {
+        <button type="button" class="flow-collection-handle" data-collection-step="@Node.Source.Name" title="@Localizer["Foreach.ConnectSource"]"
+                aria-label="@Localizer["Foreach.ConnectSource"]" @onclick="OpenCollectionAsync" @onclick:stopPropagation="true">
+            <UiIcon Name="database" />
+        </button>
+    }
     @for (var index = 0; index < SideOutputs.Count; index++)
     {
         var output = SideOutputs[index];
@@ -52,6 +64,7 @@
     private string PortTitle(string port) => (port == "input" ? Node.Input : port == "result" ? Node.ProcessingResult : Node.Outputs.FirstOrDefault(output => output.EventName == port))?.ContractProblem
         ?? Interactions?.DescribePort?.Invoke(Node.Source.Name, port) ?? Localizer["InspectPortNamed", port];
     private Task InspectPortAsync(string port) => Interactions?.InspectPortAsync?.Invoke(Node.Source.Name, port) ?? Task.CompletedTask;
+    private Task OpenCollectionAsync() => Interactions?.OpenCollection?.Invoke(Node.Source.Name) ?? Task.CompletedTask;
     private Task OpenSettingsAsync() => Interactions?.OpenSettingsAsync(Node.Source.Name) ?? Task.CompletedTask;
     private static string Short(string value) => value[(value.LastIndexOf('/') + 1)..];
     private string OutputLabel(FlowDiagramPort output) => output.Outcome is { } outcome

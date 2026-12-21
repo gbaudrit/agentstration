@@ -16,6 +16,9 @@ public sealed class FlowDesignerResourceProvider(
     ISchemasClient schemasClient,
     ITransformationFunctionsClient? functionsClient = null) : IFlowDesignerResourceProvider
 {
+    public Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) =>
+        flowClient.GetCollectionSourcesAsync(ct);
+
     public Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct) =>
         flowClient.AnalyzeContentContractsAsync(request, ct);
 

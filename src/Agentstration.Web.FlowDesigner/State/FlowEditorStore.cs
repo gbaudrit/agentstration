@@ -13,6 +13,7 @@ public sealed record FlowEditorSaveSnapshot(Guid SessionId, long EditRevision, l
     FlowDesignerResource Resource, string ETag, string Source, bool HasSourceChanges);
 public sealed record FlowDesignerNode(string Name, string Type, string DisplayName, FlowNodePosition Position, string? Resource, IReadOnlyList<string> OutputEvents)
 {
+    public FlowCollectionSource? CollectionSource { get; init; }
     public IReadOnlyDictionary<string, FlowOutputOutcome> OutputOutcomes { get; init; } = new Dictionary<string, FlowOutputOutcome>(StringComparer.Ordinal);
 }
 public sealed record FlowDesignerLink(string Id, string From, string To, string Event)
@@ -34,6 +35,7 @@ public sealed record FlowDesignerDocument(IReadOnlyList<FlowDesignerNode> Nodes,
                         ? []
                         : step.OutputEvents()))
             {
+                CollectionSource = (step as ForeachFlowStepDefinition)?.Source,
                 OutputOutcomes = resolvedOutputs?.ToDictionary(output => output.Name, output => output.Outcome, StringComparer.Ordinal)
                     ?? new Dictionary<string, FlowOutputOutcome>(StringComparer.Ordinal)
             };
