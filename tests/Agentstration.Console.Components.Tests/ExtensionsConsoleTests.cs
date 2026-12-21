@@ -672,7 +672,7 @@ public sealed partial class ExtensionsConsoleTests
         var activation = rendered.Find("[data-testid=provider-tools-panel] input[role=switch]");
         Assert.IsFalse(activation.HasAttribute("disabled"));
         await activation.ChangeAsync(false);
-        Assert.AreEqual((ResourceScopeRef.Instance, ResourceNamespace.Default, tool.Name, tool.ETag), client.ActivationRequest!.Value);
+        Assert.AreEqual((ResourceScopeRef.Instance, ResourceNamespace.Default, tool.Name, BundleToolsClient.InitialActivationETag), client.ActivationRequest!.Value);
         Assert.IsFalse(rendered.Find("[data-testid=provider-tools-panel] input[role=switch]").HasAttribute("checked"));
     }
 
@@ -886,14 +886,21 @@ public sealed partial class ExtensionsConsoleTests
         }
         public Task<ResourceSnapshot<ToolResource>> GetToolAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(string name, bool enabled, string? etag, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public const string InitialActivationETag = "\"initial-activation-etag\"";
+        private readonly Dictionary<Guid, ToolOperationalStatus> activationStates = [];
+        private ToolOperationalStatus Activation(ToolResource tool) => activationStates.GetValueOrDefault(tool.Uid)
+            ?? new(tool.Uid, tool.Definition.Enabled, InitialActivationETag);
+        public Task<ToolOperationalStatus> GetOperationalStateAsync(ToolResource tool, CancellationToken token) =>
+            Task.FromResult(Activation(tool));
+        public Task<ToolProviderAdministration> GetProviderAdministrationAsync(ToolProviderResource provider, CancellationToken token) =>
+            Task.FromResult(new ToolProviderAdministration([], Values.Select(Activation).ToArray()));
         public (ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, string? ETag)? ActivationRequest { get; private set; }
         public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken)
         {
             ActivationRequest = (scopeRef, @namespace, name, etag);
             var tool = Values.Single(value => value.ScopeRef == scopeRef && value.Namespace == @namespace && value.Name == name);
-            var updated = tool with { ETag = "\"updated-etag\"", Definition = tool.Definition with { Enabled = enabled } };
-            Catalog = Values.Select(value => value == tool ? updated : value).ToArray();
-            return Task.FromResult(new ResourceSnapshot<ToolResource>(updated, updated.ETag!));
+            activationStates[tool.Uid] = new(tool.Uid, enabled, "\"updated-activation-etag\"");
+            return Task.FromResult(new ResourceSnapshot<ToolResource>(tool, tool.ETag ?? "\"tool-etag\""));
         }
 
         public static ToolResource Tool(string externalId) => new()

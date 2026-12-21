@@ -254,7 +254,7 @@ public sealed class ToolDetailsComponentTests
         {
             activation.Change(false);
             Assert.AreEqual(client.Resource.ScopeRef, client.ActivationScope);
-            Assert.AreEqual("\"etag\"", client.LastEtag);
+            Assert.AreEqual("\"state-etag\"", client.LastEtag);
             Assert.IsFalse(cut.Find("[data-testid=tool-enabled-toggle]").HasAttribute("checked"));
         }
     }
