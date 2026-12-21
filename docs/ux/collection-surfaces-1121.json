@@ -19317,7 +19317,7 @@
     {
       "source": "src/Agentstration.Web.FlowDesigner/Components/FlowAgentConstraintEditor.razor",
       "classification": "non-collection-control",
-      "reason": "Repeated fieldsets and their native select options edit the bounded Tool call rules of one Agent step."
+      "reason": "Fieldsets and their native controls edit bounded Tool call and output contract rules of one Agent step."
     },
     {
       "source": "src/Agentstration.Web.Components/CreationWizard.razor",

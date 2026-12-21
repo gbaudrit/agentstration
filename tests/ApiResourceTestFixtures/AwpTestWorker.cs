@@ -76,7 +76,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7"])])), default);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"])])), default);
         return new AwpTestWorker(credential, client, clock);
     }
 

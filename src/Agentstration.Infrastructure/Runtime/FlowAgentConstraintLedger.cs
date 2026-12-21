@@ -5,6 +5,7 @@ using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.Runtime;
@@ -63,6 +64,8 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             }
             if (state.Review is { Accepted: true } || state.Review?.ErrorCode is not null)
                 throw Error("agent_constraint_occurrence_closed");
+            if (state.Review?.ContractFailure is not null)
+                throw Error("agent_constraint_output_correction_tool_call");
             if (state.Calls.Count >= MaximumCalls || constraints.Any(rule => rule.Tool == tool && rule.HasMaximum
                 && Count(state, rule, includePending: true) >= rule.Count))
                 throw Error("agent_constraint_tool_limit");
@@ -132,7 +135,8 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
         (await LoadAsync(scope, run, step, ct)).State.Review;
 
     public async Task<FlowAgentConstraintReview> ReviewAsync(ResourceScopeRef scope, string run, string step, Guid reviewId,
-        IReadOnlyList<FlowToolCallsConstraint> constraints, string candidate, JsonElement session, CancellationToken ct)
+        IReadOnlyList<FlowToolCallsConstraint> constraints, string candidate, JsonElement session, CancellationToken ct,
+        FlowOutputContractConstraint? outputConstraint = null, ResolvedDataContract? outputContract = null)
     {
         DemandBounded(candidate);
         DemandBounded(session.GetRawText());
@@ -152,7 +156,7 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             var budgets = new Dictionary<string, int>(state.Corrections, StringComparer.Ordinal);
             FlowAgentConstraintReview review;
             if (missing is null)
-                review = new(true, null, null, candidate, null);
+                review = ReviewOutput(run, step, candidate, session, outputConstraint, outputContract, budgets);
             else if (budgets.GetValueOrDefault(missing.Id) >= missing.Retries)
                 review = new(false, null, "agent_constraint_tool_count_unsatisfied", null, null);
             else
@@ -165,6 +169,27 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             }
             return (state with { ReviewId = reviewId, Review = review, Corrections = budgets }, review);
         }, ct);
+    }
+
+    private static FlowAgentConstraintReview ReviewOutput(string run, string step, string candidate, JsonElement session,
+        FlowOutputContractConstraint? rule, ResolvedDataContract? contract, Dictionary<string, int> budgets)
+    {
+        if (rule is null) return new(true, null, null, candidate, null);
+        ArgumentNullException.ThrowIfNull(contract);
+        try
+        {
+            _ = DataContracts.ReadText(contract, candidate, "agent-output", run, step);
+            return new(true, null, null, candidate, null);
+        }
+        catch (DataContractException error)
+        {
+            if (budgets.GetValueOrDefault(rule.Id) >= rule.Retries)
+                return new(false, null, error.Code, null, null) { ContractFailure = error.Failure };
+            budgets[rule.Id] = budgets.GetValueOrDefault(rule.Id) + 1;
+            var instruction = rule.Correction ?? "Correct the previous answer. Return only the result required by the output contract.";
+            var correction = $"{instruction} Use the input and results already available. Do not call Tools again.\n{error.Message}";
+            return new(false, correction, null, null, session.Clone()) { ContractFailure = error.Failure };
+        }
     }
 
     private async Task<T> UpdateAsync<T>(ResourceScopeRef scope, string run, string step,
@@ -206,6 +231,7 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
     private static RuntimeGovernedOperationException Error(string code) =>
         new(code, code switch
         {
+            "agent_constraint_output_correction_tool_call" => "Output correction uses the Tool results already available for this Agent step.",
             "agent_constraint_tool_limit" => "The Agent step has reached its Tool call limit.",
             "agent_constraint_call_pending" => "A Tool call is still pending for this Agent step.",
             "agent_constraint_call_changed" => "The same logical Tool call must keep its exposure and arguments.",

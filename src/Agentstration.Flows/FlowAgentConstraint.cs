@@ -4,6 +4,7 @@ namespace Agentstration.Flows;
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(FlowToolCallsConstraint), "toolCalls")]
+[JsonDerivedType(typeof(FlowOutputContractConstraint), "outputContract")]
 public abstract record FlowAgentConstraint
 {
     public required string Id { get; init; }
@@ -47,6 +48,8 @@ public sealed record FlowToolCallsConstraint : FlowAgentConstraint
     [JsonIgnore] public bool HasMinimum => Operator is FlowToolCallOperator.Exactly or FlowToolCallOperator.AtLeast;
 }
 
+public sealed record FlowOutputContractConstraint : FlowAgentConstraint;
+
 public sealed record FlowAgentConstraintTool(string Id, string Label, Guid Uid, long Generation);
 public sealed record FlowAgentConstraintChoicesRequest(FlowResourceReference Agent, Agentstration.Resources.ResourceNamespace Namespace);
 
@@ -55,8 +58,12 @@ public static class FlowAgentConstraints
     public static bool HasAgentConstraints(this FlowGraphDefinition? graph) =>
         graph?.Steps.OfType<AgentFlowStepDefinition>().Any(step => step.Constraints is { Count: > 0 }) == true;
 
+    public static bool HasOutputContractConstraint(this FlowGraphDefinition? graph) => graph?.Steps.OfType<AgentFlowStepDefinition>()
+        .Any(step => step.Constraints?.Any(rule => rule is FlowOutputContractConstraint) == true) == true;
+
     public static bool AreValid(this AgentFlowStepDefinition step) =>
         step.Constraints is null || step.Constraints is { Count: <= 16 }
-        && step.Constraints.All(rule => rule is FlowToolCallsConstraint && rule.IsValid())
+        && step.Constraints.All(rule => rule is (FlowToolCallsConstraint or FlowOutputContractConstraint) && rule.IsValid())
+        && step.Constraints.Count(rule => rule is FlowOutputContractConstraint) <= 1
         && step.Constraints.Select(rule => rule.Id).Distinct(StringComparer.Ordinal).Count() == step.Constraints.Count;
 }

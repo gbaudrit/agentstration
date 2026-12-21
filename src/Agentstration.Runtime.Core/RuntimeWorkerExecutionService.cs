@@ -105,7 +105,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         if (events.Any(value => value.Kind == "StepCompleted"))
         {
             var owner = await assignments.AuthorizeAsync(proof, cancellationToken);
-            if (owner.Assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.AgentConstraints)
+            if (RuntimeExecutionMaterialVersions.SupportsAgentConstraints(owner.Assignment.ExecutionMaterialVersion))
                 foreach (var value in events.Where(value => value.Kind == "StepCompleted" && value.StepExecutionId is not null))
                 {
                     if (value.Payload is { ValueKind: JsonValueKind.Object } payload && payload.TryGetProperty("status", out var status)
@@ -116,8 +116,8 @@ public sealed partial class RuntimeWorkerExecutionService(
                     var review = await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, step.FlowRunId,
                         step.StepDefinitionId, Guid.Empty, null, null, cancellationToken);
                     if (review is { Accepted: false })
-                        throw new RuntimeGovernedOperationException("agent_constraint_tool_count_unsatisfied",
-                            "The Agent step cannot complete until its Tool constraints have been accepted.");
+                        throw new RuntimeGovernedOperationException(review.ErrorCode ?? "agent_constraint_review_required",
+                            "The Agent step cannot complete until its constraints have been accepted.");
                 }
         }
         return await assignments.AppendEventsAsync(proof, events, cancellationToken);
@@ -127,7 +127,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         Guid stepExecutionId, Guid reviewId, string? candidate, JsonElement? session, CancellationToken ct)
     {
         var owner = await AuthorizeSideEffectAsync(proof, ct);
-        if (owner.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.AgentConstraints)
+        if (!RuntimeExecutionMaterialVersions.SupportsAgentConstraints(owner.Assignment.ExecutionMaterialVersion))
             throw new RuntimeExecutionMaterialException("agent_constraint_material_unsupported", "The assignment does not support Agent constraints.");
         var step = AuthorizedFlowStep(owner, stepExecutionId, "Agent constraint review");
         using var lease = await CreateLeaseGuardAsync(proof, owner, ct);

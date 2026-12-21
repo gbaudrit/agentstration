@@ -36,3 +36,18 @@ The initial implementation supports synchronous Tool exposures and durable
 Agent invocations. In-flight calls with an unresolved provider outcome hold
 their reservation until Core has a recorded outcome. This protects the
 maximum when the provider acknowledgement is lost.
+
+## Output contract correction
+
+An Agent step can also declare one `outputContract` constraint. It reviews the
+candidate against the effective output contract of the pinned Agent and Flow.
+The authority records the diagnostic and spends the rule’s retry budget only
+when validation fails. The correction carries the existing session and the
+public validation diagnostic. It may add author-provided guidance. A correction
+round uses the previous Tool outcomes and cannot dispatch a new Tool call.
+When the budget is exhausted the step fails with the underlying contract error.
+
+Each `ForEach` process item has its own child run and therefore its own Agent
+step occurrence, correction state and budget. Worker material 1.8 advertises
+support for the new rule. Graphs with only Tool call constraints keep material
+1.7. Neither a correction nor Worker reassignment starts a new process unit.

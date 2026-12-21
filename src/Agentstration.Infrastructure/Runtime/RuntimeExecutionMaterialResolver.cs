@@ -198,7 +198,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             throw new RuntimeExecutionMaterialException("execution_material_drift", "The Flow Run snapshot no longer matches its immutable version and hash pins.");
 
         if (run.DefinitionSnapshot.Graph.HasAgentConstraints()
-            && (assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.AgentConstraints
+            && (!RuntimeExecutionMaterialVersions.SupportsAgentConstraints(assignment.ExecutionMaterialVersion)
+                || run.DefinitionSnapshot.Graph.HasOutputContractConstraint() && assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.OutputContractConstraints
                 || run.TransientPayloads || run.SecretInputs.Count > 0))
             throw new RuntimeExecutionMaterialException("agent_constraint_requires_durable_input",
                 "Agent constraints require compatible Worker material and durable invocation state.");

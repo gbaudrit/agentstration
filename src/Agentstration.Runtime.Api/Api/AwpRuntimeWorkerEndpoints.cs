@@ -565,7 +565,8 @@ public static class AwpRuntimeWorkerEndpoints
         var state = await execution.ReviewAgentConstraintsAsync(ToProof(request.Context), request.StepExecutionId.Value,
             envelope.MessageId, request.Candidate, request.Session, cancellationToken);
         return Envelope(envelope.MessageId, timeProvider.GetUtcNow(),
-            new AwpReviewAgentConstraintsResponse(state.Accepted, state.Correction, state.ErrorCode, state.Candidate, state.Session));
+            new AwpReviewAgentConstraintsResponse(state.Accepted, state.Correction, state.ErrorCode, state.Candidate, state.Session)
+            { ContractFailure = state.ContractFailure is { } failure ? JsonSerializer.SerializeToElement(failure, AwpProtocol.JsonOptions) : null });
     }, principal);
 
     private static async Task<IResult> ReadCollectionPageAsync(AwpEnvelope<AwpReadCollectionPageRequest> envelope,

@@ -292,6 +292,8 @@
   <data name="Foreach.SourceSearch" xml:space="preserve"><value>Rechercher des unités</value></data>
   <data name="AgentConstraint.Heading" xml:space="preserve"><value>Contraintes de l’étape</value></data>
   <data name="AgentConstraint.ExposuresUnavailable" xml:space="preserve"><value>Les outils de cette révision de l’Agent sont indisponibles.</value></data>
+  <data name="AgentConstraint.OutputContract" xml:space="preserve"><value>Contrat de sortie</value></data>
+  <data name="AgentConstraint.AddOutputContract" xml:space="preserve"><value>Ajouter une correction de sortie</value></data>
   <data name="AgentConstraint.ToolCalls" xml:space="preserve"><value>Appels d’outil</value></data>
   <data name="AgentConstraint.Tool" xml:space="preserve"><value>Outil</value></data>
   <data name="AgentConstraint.Operator" xml:space="preserve"><value>Règle de comptage</value></data>

@@ -29,20 +29,22 @@ namespace Agentstration.Api.Tests;
 public sealed class FlowAgentConstraintExecutionTests
 {
     [TestMethod]
-    [DataRow(1, null, null, false, FlowRunStatus.Succeeded)]
-    [DataRow(1, null, "review", false, FlowRunStatus.Succeeded)]
-    [DataRow(1, null, "tool", false, FlowRunStatus.Succeeded)]
-    [DataRow(1, null, null, true, FlowRunStatus.Succeeded)]
-    [DataRow(1, "Use the fixture twice before answering.", null, false, FlowRunStatus.Succeeded)]
-    [DataRow(0, null, null, false, FlowRunStatus.Failed)]
-    public async Task BootstrapRunsAnAgentWithAReviewableToolCount(int retries, string? correction, string? interruption,
-        bool emptyFirstAnswer, FlowRunStatus expected)
+    [DataRow(1, null, null, false, false, FlowRunStatus.Succeeded)]
+    [DataRow(1, null, "review", false, false, FlowRunStatus.Succeeded)]
+    [DataRow(1, null, "tool", false, false, FlowRunStatus.Succeeded)]
+    [DataRow(1, null, null, true, false, FlowRunStatus.Succeeded)]
+    [DataRow(1, "Use the fixture twice before answering.", null, false, false, FlowRunStatus.Succeeded)]
+    [DataRow(0, null, null, false, false, FlowRunStatus.Failed)]
+    [DataRow(1, null, "review", false, true, FlowRunStatus.Succeeded)]
+    [DataRow(0, null, null, false, true, FlowRunStatus.Failed)]
+    public async Task BootstrapRunsAnAgentWithAReviewableConstraint(int retries, string? correction, string? interruption,
+        bool emptyFirstAnswer, bool outputContract, FlowRunStatus expected)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var ct = limit.Token;
         const string operation = "test.classify";
         var tool = new CountingTool(operation);
-        var model = new CorrectionModel(correction, operation, emptyFirstAnswer);
+        var model = new CorrectionModel(correction, operation, emptyFirstAnswer, outputContract);
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -70,7 +72,13 @@ public sealed class FlowAgentConstraintExecutionTests
         {
             ApiVersion = template.ApiVersion, Kind = template.Kind, Metadata = new() { Name = "constrained-classifier" },
             ScopeRef = owner, Definition = template.Definition with
-            { DisplayName = "Constrained classifier", Tools = [new(toolName, owner)] }
+            {
+                DisplayName = "Constrained classifier",
+                Tools = outputContract ? [] : [new(toolName, owner)],
+                OutputSchema = outputContract ? JsonSerializer.Deserialize<JsonElement>("""
+                    {"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":false}
+                    """) : null
+            }
         }, ct);
         Assert.AreEqual(HttpStatusCode.OK, authored.StatusCode, await authored.Content.ReadAsStringAsync(ct));
 
@@ -83,7 +91,8 @@ public sealed class FlowAgentConstraintExecutionTests
                 new AgentFlowStepDefinition
                 {
                     Name = "classify", Agent = new("constrained-classifier", ScopeRef: owner),
-                    Constraints = [new FlowToolCallsConstraint
+                    Constraints = outputContract ? [new FlowOutputContractConstraint { Id = "valid-result", Retries = retries }]
+                    : [new FlowToolCallsConstraint
                     {
                         Id = "uses-tool", Tool = toolName, Operator = FlowToolCallOperator.Exactly,
                         CountMode = FlowToolCallCountMode.Successful, Count = 2, Correction = correction, Retries = retries
@@ -122,7 +131,7 @@ public sealed class FlowAgentConstraintExecutionTests
         if (interruption is not null)
         {
             await paused.Task.WaitAsync(ct);
-            Assert.AreEqual(1, tool.Calls);
+            Assert.AreEqual(outputContract ? 0 : 1, tool.Calls);
             var assignments = services.GetRequiredService<RuntimeWorkerAssignmentService>();
             var assignment = (await assignments.GetByTargetExactAsync(execution.ScopeRef, RuntimeAssignmentTargetKind.FlowRun, id, ct))!.Value;
             await assignments.InterruptSupersededSessionsAsync(assignment.CurrentAttempt!.WorkerId, new(Guid.NewGuid()), ct);
@@ -139,6 +148,14 @@ public sealed class FlowAgentConstraintExecutionTests
         }
         while (!result.Status.IsTerminal());
         Assert.AreEqual(expected, result.Status, $"Calls: {tool.Calls}, Corrected: {model.Corrected}. {JsonSerializer.Serialize(result.Error)}");
+        if (outputContract)
+        {
+            Assert.AreEqual(retries == 0 ? 1 : 2, model.OutputRequests);
+            Assert.AreEqual(0, tool.Calls);
+            if (expected == FlowRunStatus.Succeeded) Assert.AreEqual(4, result.Output!.Value.GetProperty("value").GetInt32());
+            else Assert.AreEqual("data_contract_violation", result.Steps.Single(step => step.StepName == "classify").Error?.Code);
+            return;
+        }
         Assert.AreEqual(retries == 0 ? 1 : 2, tool.Calls);
         Assert.AreEqual(retries != 0, model.Corrected);
         Assert.AreEqual(retries == 0 ? 1 : 2, model.ToolRequests,
@@ -177,16 +194,27 @@ public sealed class FlowAgentConstraintExecutionTests
             Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { call = Interlocked.Increment(ref calls) }));
     }
 
-    private sealed class CorrectionModel(string? custom, string operation, bool emptyFirstAnswer) : IChatClientResolver, IChatClient
+    private sealed class CorrectionModel(string? custom, string operation, bool emptyFirstAnswer, bool outputContract) : IChatClientResolver, IChatClient
     {
         private int toolRequests;
+        private int outputRequests;
         public int ToolRequests => Volatile.Read(ref toolRequests);
+        public int OutputRequests => Volatile.Read(ref outputRequests);
         public bool Corrected { get; private set; }
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken ct = default) =>
             ValueTask.FromResult<IChatClient>(this);
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default)
         {
             var history = messages.ToArray();
+            if (outputContract)
+            {
+                var attempt = Interlocked.Increment(ref outputRequests);
+                var corrected = history.Any(message => message.Role == ChatRole.User
+                    && message.Text.Contains("json_schema_instance_additional_property", StringComparison.Ordinal));
+                Assert.AreEqual(attempt > 1, corrected, "The replacement Worker must continue with the recorded diagnostic.");
+                var answer = corrected ? """{"value":4}""" : """{"value":4,"extra":true}""";
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, answer)) { FinishReason = ChatFinishReason.Stop });
+            }
             Corrected |= history.Any(message => message.Role == ChatRole.User && (custom is null
                 ? message.Text.Contains("Complete the required Tool calls", StringComparison.Ordinal) : message.Text == custom));
             var count = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Count();

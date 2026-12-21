@@ -223,16 +223,17 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
     {
         if (!agent.AreValid())
         {
-            issues.Add(Error("agent_constraint_invalid", "Agent constraints require unique IDs, a supported count and a bounded correction budget.", agent.Name, property: "constraints"));
+            issues.Add(Error("agent_constraint_invalid", "Agent constraints require unique IDs, supported rules and a bounded correction budget.", agent.Name, property: "constraints"));
             return;
         }
 
-        if (!context.ResolveResources || constraintAgents is null || context.OwnerScopeRef is not { } owner || context.OwnerFlowId is not { } flow)
+        var toolRules = agent.Constraints!.OfType<FlowToolCallsConstraint>().ToArray();
+        if (toolRules.Length == 0 || !context.ResolveResources || constraintAgents is null || context.OwnerScopeRef is not { } owner || context.OwnerFlowId is not { } flow)
             return;
         try
         {
             var eligible = await constraintAgents.GetConstraintToolsAsync(owner, flow.Namespace, agent.Agent, ct);
-            if (agent.Constraints!.OfType<FlowToolCallsConstraint>().Any(rule => !eligible.Any(tool =>
+            if (toolRules.Any(rule => !eligible.Any(tool =>
                 (tool.Id == rule.Tool || tool.Label == rule.Tool)
                 && (rule.ToolUid is null || tool.Uid == rule.ToolUid)
                 && (rule.ToolGeneration is null || tool.Generation == rule.ToolGeneration))))

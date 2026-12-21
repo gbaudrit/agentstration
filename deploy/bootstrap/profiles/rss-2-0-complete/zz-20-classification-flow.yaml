@@ -30,6 +30,8 @@ definition:
       - type: agent
         name: classify-actualite
         agent: { resourceId: nantes-item-classifier, scopeRef: /instance, version: 1 }
+        constraints:
+          - { type: outputContract, id: classification-output, retries: 5, correction: Reprends la classification de cet item et renvoie uniquement les champs categorie et attentionImmediate. }
         inputMapping: { source: actualites, item: '${input.item.value}' }
       - type: transform
         name: enrich-actualite
@@ -62,6 +64,8 @@ definition:
       - type: agent
         name: classify-alerte
         agent: { resourceId: nantes-item-classifier, scopeRef: /instance, version: 1 }
+        constraints:
+          - { type: outputContract, id: classification-output, retries: 5, correction: Reprends la classification de cet item et renvoie uniquement les champs categorie et attentionImmediate. }
         inputMapping: { source: alertes, item: '${input.item.value}' }
       - type: transform
         name: enrich-alerte

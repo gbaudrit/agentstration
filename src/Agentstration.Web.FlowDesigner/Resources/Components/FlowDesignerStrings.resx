@@ -297,6 +297,8 @@
   <data name="Foreach.SourceSearch" xml:space="preserve"><value>Search units</value></data>
   <data name="AgentConstraint.Heading" xml:space="preserve"><value>Step constraints</value></data>
   <data name="AgentConstraint.ExposuresUnavailable" xml:space="preserve"><value>The Tool exposures for this Agent revision are unavailable.</value></data>
+  <data name="AgentConstraint.OutputContract" xml:space="preserve"><value>Output contract</value></data>
+  <data name="AgentConstraint.AddOutputContract" xml:space="preserve"><value>Add output correction</value></data>
   <data name="AgentConstraint.ToolCalls" xml:space="preserve"><value>Tool calls</value></data>
   <data name="AgentConstraint.Tool" xml:space="preserve"><value>Tool</value></data>
   <data name="AgentConstraint.Operator" xml:space="preserve"><value>Count rule</value></data>

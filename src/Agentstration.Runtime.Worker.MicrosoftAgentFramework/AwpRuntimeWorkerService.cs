@@ -120,7 +120,7 @@ internal sealed class AwpRuntimeWorkerService(
             .Assembly.GetName().Version?.ToString();
         return new([AwpProtocol.Version], new(client.WorkerId, client.SessionId, softwareVersion,
             configured.MaximumConcurrentAssignments,
-            [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", RuntimeExecutionMaterialVersions.CollectionSources, RuntimeExecutionMaterialVersions.AgentConstraints], mafVersion)]));
+            [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5", RuntimeExecutionMaterialVersions.CollectionSources, RuntimeExecutionMaterialVersions.AgentConstraints, RuntimeExecutionMaterialVersions.OutputContractConstraints], mafVersion)]));
     }
 
     private static bool IsAuthenticationFailure(AwpClientException exception) =>

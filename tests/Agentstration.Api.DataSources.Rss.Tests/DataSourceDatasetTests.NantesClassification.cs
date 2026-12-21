@@ -166,6 +166,7 @@ public sealed partial class DataSourceDatasetTests
         VerifyOutput("actualites", "title", newsCount, newsAcquisition);
         VerifyOutput("alertes", "titre", alertCount, alertAcquisition);
         Assert.AreEqual(newsCount + alertCount, model.Inputs.Count);
+        Assert.AreEqual(1, model.Corrections);
 
         void VerifyOutput(string unit, string field, int count, DataSourceAcquisitionResource acquisition)
         {
@@ -250,6 +251,7 @@ public sealed partial class DataSourceDatasetTests
     private sealed class NantesClassifierFixture : IChatClientResolver, IChatClient
     {
         public ConcurrentQueue<JsonElement> Inputs { get; } = new();
+        public int Corrections { get; private set; }
         public JsonElement CorpusResult { get; private set; }
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken ct = default) => ValueTask.FromResult<IChatClient>(this);
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default)
@@ -267,11 +269,22 @@ public sealed partial class DataSourceDatasetTests
                 CorpusResult = JsonSerializer.SerializeToElement(result.Result);
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Corpus consulté.")) { FinishReason = ChatFinishReason.Stop });
             }
-            var input = RssTransformationTestData.Json(messages.Single(message => message.Role == ChatRole.User).Text);
-            Inputs.Enqueue(input);
-            var category = input.GetProperty("source").GetString() == "actualites" ? "vie-locale" : "mobilite";
-            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                JsonSerializer.Serialize(new { categorie = category, attentionImmediate = false }))) { FinishReason = ChatFinishReason.Stop });
+            var prompts = messages.Where(message => message.Role == ChatRole.User).ToArray();
+            var input = RssTransformationTestData.Json(prompts[0].Text);
+            var news = input.GetProperty("source").GetString() == "actualites";
+            var needsCorrection = !news && input.GetProperty("item").GetProperty("titre").GetString() == "Alerte 6";
+            if (prompts.Length > 1)
+            {
+                Assert.IsTrue(needsCorrection);
+                Assert.HasCount(2, prompts);
+                StringAssert.Contains(prompts[1].Text, "json_schema_instance_additional_property");
+                StringAssert.Contains(prompts[1].Text, "categorie et attentionImmediate");
+                Corrections++;
+            }
+            else Inputs.Enqueue(input);
+            var response = new JsonObject { ["categorie"] = news ? "vie-locale" : "mobilite", ["attentionImmediate"] = false };
+            if (needsCorrection && prompts.Length == 1) response["Schema"] = new JsonObject();
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, response.ToJsonString())) { FinishReason = ChatFinishReason.Stop });
         }
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, CancellationToken ct = default) => throw new NotSupportedException();

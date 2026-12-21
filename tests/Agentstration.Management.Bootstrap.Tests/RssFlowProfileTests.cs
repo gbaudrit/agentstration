@@ -115,6 +115,12 @@ public sealed partial class DeclarativeBootstrapTests
             .Select(step => step.GetProperty("source").GetProperty("output").GetString()).ToArray());
         var classifiers = steps.Where(step => step.GetProperty("type").GetString() == "agent").ToArray();
         Assert.HasCount(2, classifiers);
+        foreach (var step in classifiers)
+        {
+            var constraint = step.GetProperty("constraints").EnumerateArray().Single();
+            Assert.AreEqual("outputContract", constraint.GetProperty("type").GetString());
+            Assert.AreEqual(5, constraint.GetProperty("retries").GetInt32());
+        }
         Assert.IsTrue(classifiers.All(step => step.GetProperty("agent").GetProperty("resourceId").GetString() == classifier.Metadata.Name
             && step.GetProperty("agent").GetProperty("version").GetInt64() == 1));
         Assert.IsTrue(Array.IndexOf(resources, knowledgeBinding) < Array.IndexOf(resources, classification));

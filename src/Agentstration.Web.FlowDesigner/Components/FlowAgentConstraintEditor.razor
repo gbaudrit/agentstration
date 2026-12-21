@@ -66,6 +66,34 @@
     {
         <button type="button" class="button button-secondary" @onclick="AddAsync" data-testid="flow-agent-constraint-add">@T("AgentConstraint.Add")</button>
     }
+    @if ((Step.Constraints ?? []).OfType<FlowOutputContractConstraint>().FirstOrDefault() is { } output)
+    {
+        <fieldset @key="output.Id" disabled="@ReadOnly" data-testid="flow-agent-output-constraint">
+            <legend>@T("AgentConstraint.OutputContract")</legend>
+            <FormField Label="@T("AgentConstraint.Correction")">
+                <ClearableText Multiline="true" maxlength="2000" Disabled="@ReadOnly" UpdateOnInput="false" Value="@output.Correction"
+                               ValueChanged="value => SaveAsync(output with { Correction = string.IsNullOrWhiteSpace(value) ? null : value })"
+                               data-testid="flow-agent-output-correction" />
+            </FormField>
+            <FormField Label="@T("AgentConstraint.Retries")">
+                <ClearableText Type="number" min="0" max="10" Disabled="@ReadOnly" UpdateOnInput="false"
+                               Value="@output.Retries.ToString(CultureInfo.InvariantCulture)" ValueChanged="value => UpdateNumberAsync(output, value, true)"
+                               data-testid="flow-agent-output-retries" />
+            </FormField>
+            @if (invalidNumberFor == output.Id)
+            {
+                <p class="validation-error" role="alert">@T("AgentConstraint.NumberInvalid")</p>
+            }
+            @if (!ReadOnly)
+            {
+                <button type="button" class="button button-secondary" @onclick="() => RemoveAsync(output)">@T("AgentConstraint.Remove")</button>
+            }
+        </fieldset>
+    }
+    else if (!ReadOnly && CanConfigure && (Step.Constraints?.Count ?? 0) < 16)
+    {
+        <button type="button" class="button button-secondary" @onclick="AddOutputAsync" data-testid="flow-agent-output-constraint-add">@T("AgentConstraint.AddOutputContract")</button>
+    }
 </section>
 
 @code {
@@ -79,6 +107,8 @@
     private FlowResourceReference? loaded;
     private string? invalidNumberFor;
     private bool unavailable;
+    private bool CanConfigure => Step.Agent.ResourceId != "unconfigured" && !Step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal);
+    private bool HasToolRules => Step.Constraints?.Any(rule => rule is FlowToolCallsConstraint) == true;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -88,20 +118,19 @@
         invalidNumberFor = null;
         unavailable = false;
         tools = [];
-        if (agent.ResourceId == "unconfigured" || agent.ResourceId.StartsWith("${", StringComparison.Ordinal)) return;
-        if (ReadOnly) return;
+        if (!CanConfigure || ReadOnly) return;
         try
         {
             var resolved = await Resources.GetAgentConstraintToolsAsync(agent, Namespace, CancellationToken.None);
             if (agent == loaded)
             {
                 tools = resolved;
-                unavailable = tools.Count == 0 && Step.Constraints is { Count: > 0 };
+                unavailable = tools.Count == 0 && HasToolRules;
             }
         }
         catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException)
         {
-            if (agent == loaded) unavailable = true;
+            if (agent == loaded) unavailable = HasToolRules;
         }
     }
 
@@ -122,21 +151,30 @@
         });
     }
 
-    private Task RemoveAsync(FlowToolCallsConstraint rule)
+    private Task AddOutputAsync()
+    {
+        if (ReadOnly || !CanConfigure) return Task.CompletedTask;
+        var rules = Step.Constraints ?? [];
+        if (rules.Count >= 16 || rules.Any(rule => rule is FlowOutputContractConstraint)) return Task.CompletedTask;
+        var id = Enumerable.Range(1, 16).Select(number => $"output-contract-{number}").First(candidate => rules.All(rule => rule.Id != candidate));
+        return Changed.InvokeAsync(Step with { Constraints = [.. rules, new FlowOutputContractConstraint { Id = id, Retries = 1 }] });
+    }
+
+    private Task RemoveAsync(FlowAgentConstraint rule)
     {
         if (ReadOnly) return Task.CompletedTask;
         var rest = Step.Constraints!.Where(item => item.Id != rule.Id).ToArray();
         return Changed.InvokeAsync(Step with { Constraints = rest.Length > 0 ? rest : null });
     }
 
-    private Task SaveAsync(FlowToolCallsConstraint changed) => ReadOnly ? Task.CompletedTask
+    private Task SaveAsync(FlowAgentConstraint changed) => ReadOnly ? Task.CompletedTask
         : Changed.InvokeAsync(Step with { Constraints = Step.Constraints!.Select(rule => rule.Id == changed.Id ? changed : rule).ToArray() });
 
     private Task SelectToolAsync(FlowToolCallsConstraint rule, string? value) =>
         tools.SingleOrDefault(tool => tool.Id == value) is { } selected
             ? SaveAsync(rule with { Tool = selected.Id, ToolUid = selected.Uid, ToolGeneration = selected.Generation }) : Task.CompletedTask;
 
-    private Task UpdateNumberAsync(FlowToolCallsConstraint rule, string? value, bool retries)
+    private Task UpdateNumberAsync(FlowAgentConstraint rule, string? value, bool retries)
     {
         if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 0 || number > (retries ? 10 : 128))
         {
@@ -144,6 +182,6 @@
             return Task.CompletedTask;
         }
         invalidNumberFor = null;
-        return SaveAsync(retries ? rule with { Retries = number } : rule with { Count = number });
+        return SaveAsync(retries ? rule with { Retries = number } : ((FlowToolCallsConstraint)rule) with { Count = number });
     }
 }

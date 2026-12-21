@@ -103,8 +103,10 @@ document ID, revision and classified item run.
 
 The dedicated `nantes-ollama-classifier` Model Profile requests Ollama JSON
 object mode and disables thinking. The Agent validates the returned object
-against its output schema. The local Ollama model is an optional live
-qualification. The deterministic Tool-count witness uses a separate Agent.
+against its output schema. Both classification steps allow five output
+corrections per item through the `outputContract` constraint. A correction
+uses the validation diagnostic and keeps the original item and invocation.
+The local Ollama model is an optional live qualification. The deterministic Tool-count witness uses a separate Agent.
 
 ## Publish and query the classified corpus
 

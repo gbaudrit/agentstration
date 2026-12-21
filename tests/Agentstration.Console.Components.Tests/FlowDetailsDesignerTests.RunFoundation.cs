@@ -13,6 +13,27 @@ namespace Agentstration.Web.Tests;
 public sealed partial class FlowDetailsDesignerTests
 {
     [TestMethod]
+    [DataRow("en-US", "Process of Collect — Unit 7", "Unit key unit-6")]
+    [DataRow("fr-FR", "Process de Collect — Unité 7", "Clé d’unité unit-6")]
+    public void ProcessDetailsShowTheHumanOrdinalAndTheEventKey(string language, string title, string key)
+    {
+        using var locale = new TestCultureScope(language);
+        using var context = RunLayoutContext();
+        var run = LayoutRun("process-execution");
+        var definition = new FlowProcessDefinitionOrigin(run.FlowId, run.DefinitionSnapshot.ScopeRef, run.FlowVersion,
+            "snapshot", "source-hash", "collect", "Collect", "process", "unit-hash");
+        run = run with { ProcessOrigin = new(definition, "owner-execution", "collect", 1, null, "unit-6", 6, null) };
+        context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub { RunLoader = _ => Task.FromResult(run) });
+        var cut = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, run.Id));
+        cut.WaitForAssertion(() =>
+        {
+            var template = cut.FindComponent<ResourceDetailsTemplate>().Instance;
+            Assert.AreEqual(title, template.Name);
+            StringAssert.Contains(template.Description!, key);
+        });
+    }
+
+    [TestMethod]
     public async Task RunRefreshFailureAndRetryRetainTheResponseAndVisitedInspection()
     {
         using var context = RunLayoutContext();

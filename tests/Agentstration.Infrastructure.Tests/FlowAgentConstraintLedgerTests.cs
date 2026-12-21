@@ -4,6 +4,7 @@ using Agentstration.Flows;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
@@ -68,6 +69,50 @@ public sealed class FlowAgentConstraintLedgerTests
             var independent = await replacement.ReviewAsync(Scope, "next-item", "classify", Guid.NewGuid(), [rule], "candidate", EmptySession, default);
             Assert.AreEqual("Correct this result.", independent.Correction);
         }
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(5)]
+    public async Task OutputCorrectionPersistsItsDiagnosticAndDoesNotSpendAnotherItemsBudget(int retries)
+    {
+        var store = CreateStore();
+        var authority = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var rule = new FlowOutputContractConstraint { Id = "valid-record", Retries = retries, Correction = "Return the record again." };
+        var contract = DataContracts.Declared(JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}
+            """), "agent:inventory/output");
+        const string invalid = """{"id":"one","extra":"ignored"}""";
+        const string valid = """{"id":"one"}""";
+        var command = Guid.NewGuid();
+        Task<FlowAgentConstraintReview> Review(FlowAgentConstraintLedger ledger, string item, Guid id, string text) =>
+            ledger.ReviewAsync(Scope, item, "read", id, [], text, EmptySession, default, rule, contract);
+
+        var first = await Review(authority, "unit-0", command, invalid);
+        Assert.IsFalse(first.Accepted);
+        StringAssert.Contains(first.Correction!, "Return the record again.");
+        StringAssert.Contains(first.Correction!, "json_schema_instance_additional_property");
+        Assert.AreEqual("agent-output", first.ContractFailure?.Boundary);
+        Assert.AreEqual("$", first.ContractFailure?.Path);
+
+        var replacement = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var checkpoint = await replacement.ReadAsync(Scope, "unit-0", "read", default);
+        Assert.AreEqual(first.ContractFailure, checkpoint?.ContractFailure);
+        Assert.IsTrue(JsonElement.DeepEquals(EmptySession, checkpoint!.Session!.Value));
+        Assert.AreEqual(first.Correction, (await Review(replacement, "unit-0", command, invalid)).Correction);
+        var refused = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => replacement.DispatchAsync(
+            Scope, "unit-0", "read", [], "fixture", "new-call", "arguments", UnexpectedDispatch, default));
+        Assert.AreEqual("agent_constraint_output_correction_tool_call", refused.Code);
+        for (var spent = 1; spent < retries; spent++)
+            Assert.IsNotNull((await Review(replacement, "unit-0", Guid.NewGuid(), invalid)).Correction);
+        var exhausted = await Review(replacement, "unit-0", Guid.NewGuid(), invalid);
+        Assert.AreEqual("data_contract_violation", exhausted.ErrorCode);
+        Assert.AreEqual(first.ContractFailure, exhausted.ContractFailure);
+
+        Assert.IsNotNull((await Review(replacement, "unit-1", Guid.NewGuid(), invalid)).Correction);
+        var accepted = await Review(replacement, "unit-1", Guid.NewGuid(), valid);
+        Assert.IsTrue(accepted.Accepted);
+        Assert.AreEqual(valid, accepted.Candidate);
     }
 
     private static FlowToolCallsConstraint Rule(FlowToolCallOperator op, FlowToolCallCountMode mode, int count) =>

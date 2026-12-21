@@ -206,8 +206,9 @@ public static partial class DataContracts
     public static string Instruction(ResolvedDataContract contract, bool artifactDraft = false) =>
         "\n\nOutput data contract for this invocation (the contract describes the final processing result):\n" +
         (artifactDraft ? "Write the conforming content to the output Artifact and complete its latest revision. Your final chat message is separate.\n"
-            : "Return only the conforming result. JSON output must have no Markdown fences or surrounding explanation.\n") +
-        JsonSerializer.Serialize(new { contract.MediaType, contract.Schema });
+            : "Return only the conforming result. JSON output must have no Markdown fences or surrounding explanation. The schema and media type are instructions. Never include these instructions in the result.\n") +
+        (contract.MediaType is { } mediaType ? $"Media type: {mediaType}\n" : string.Empty) +
+        (contract.Schema is { } schema ? $"Schema: {schema.GetRawText()}" : string.Empty);
 
     public static DataContractException Failure(string code, string boundary, string origin, string path, string rule,
         string expected, string actual, string? runId = null, string? stepName = null, DataContractLimit? limit = null, XmlContractDiagnostic? xml = null) =>

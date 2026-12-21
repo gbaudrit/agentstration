@@ -82,7 +82,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
         CancellationToken cancellationToken)
     {
         if (request.RunId is { } run && request.StepName is { } step
-            && await ConstraintRulesAsync(request.ExecutionScopeRef, run, step, cancellationToken) is not null)
+            && await ConstraintStepAsync(request.ExecutionScopeRef, run, step, cancellationToken) is not null)
             return await constraints.InvokeModelAsync(request, run, step,
                 () => InvokeProviderAsync(request, cancellationToken), cancellationToken);
         return await InvokeProviderAsync(request, cancellationToken);

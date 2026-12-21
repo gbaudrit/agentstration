@@ -33,16 +33,18 @@ public sealed class FlowAgentReferenceResolver(
     public async Task<IReadOnlyList<FlowAgentConstraint>> PinConstraintsAsync(FlowResourceReference agent,
         IReadOnlyList<FlowAgentConstraint> constraints, CancellationToken ct)
     {
+        if (!constraints.Any(rule => rule is FlowToolCallsConstraint)) return constraints;
         var exposures = await ConstraintToolsAsync(agent, ct);
-        return constraints.Cast<FlowToolCallsConstraint>().Select(rule =>
+        return constraints.Select(constraint =>
         {
+            if (constraint is not FlowToolCallsConstraint rule) return constraint;
             var tool = exposures.Where(tool => (tool.Id == rule.Tool || tool.Label == rule.Tool)
                 && (rule.ToolUid is null || rule.ToolUid == tool.Uid)
                 && (rule.ToolGeneration is null || rule.ToolGeneration == tool.Generation)).Take(2).ToArray();
             if (tool is not [var selected])
                 throw new FlowValidationException("agent_constraint_tool_unavailable",
                     $"Constraint '{rule.Id}' requires one available synchronous Tool exposure of the pinned Agent.");
-            return (FlowAgentConstraint)(rule with { Tool = selected.Id, ToolUid = selected.Uid, ToolGeneration = selected.Generation });
+            return rule with { Tool = selected.Id, ToolUid = selected.Uid, ToolGeneration = selected.Generation };
         }).ToArray();
     }
 

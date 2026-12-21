@@ -118,11 +118,13 @@ public sealed class AwpFlowRunQueue(
         pending.Enqueue((root, 0));
         inspected.Add((root.ScopeRef, root.FlowId, root.Version));
         var withCollections = false;
+        var withConstraints = false;
         while (pending.TryDequeue(out var current))
         {
             var graph = current.Version.Graph;
             if (graph is null) continue;
-            if (graph.HasAgentConstraints()) return RuntimeExecutionMaterialVersions.AgentConstraints;
+            if (graph.HasOutputContractConstraint()) return RuntimeExecutionMaterialVersions.OutputContractConstraints;
+            withConstraints |= graph.HasAgentConstraints();
             withCollections |= graph.HasCollectionSources();
             if (current.Depth == executionOptions.Value.MaximumNestingDepth) continue;
 
@@ -134,11 +136,12 @@ public sealed class AwpFlowRunQueue(
                     ? target.Version : (await runs.GetExactAsync(scope, id, ct))?.Value.ActiveVersion;
                 if (version is null || !inspected.Add((scope, id, version))) continue;
                 if (inspected.Count > executionOptions.Value.MaximumDescendantRuns)
-                    return RuntimeExecutionMaterialVersions.AgentConstraints;
+                    return RuntimeExecutionMaterialVersions.OutputContractConstraints;
                 if (await runs.GetVersionExactAsync(scope, id, version, ct) is { } stored)
                     pending.Enqueue((stored.Value, current.Depth + 1));
             }
         }
+        if (withConstraints) return RuntimeExecutionMaterialVersions.AgentConstraints;
         return withCollections ? RuntimeExecutionMaterialVersions.CollectionSources : null;
     }
 

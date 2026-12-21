@@ -13,8 +13,10 @@ public static class RuntimeExecutionMaterialVersions
     public const string CollectionSources = "1.6";
 
     public const string AgentConstraints = "1.7";
+    public const string OutputContractConstraints = "1.8";
 
-    public static bool SupportsCollections(string version) => version is CollectionSources or AgentConstraints;
+    public static bool SupportsCollections(string version) => version == CollectionSources || SupportsAgentConstraints(version);
+    public static bool SupportsAgentConstraints(string version) => version is AgentConstraints or OutputContractConstraints;
     public static bool SupportsGraphRecovery(string version) => version == DurableGraph || SupportsCollections(version);
 }
 

@@ -68,6 +68,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(checkpoint.WriteNotAfter, completed.WriteNotAfter);
         Assert.IsFalse(completed.ProducerPublicationPending);
         Assert.AreEqual(previousCalls + count, model.Inputs.Count, "Publication recovery must not rerun Agent invocations.");
+        Assert.AreEqual(1, model.Corrections);
         CollectionAssert.AreEquivalent(new[] { news.Uid, alerts.Uid }, completed.Inputs.Select(input => input.AcquisitionUid).ToArray());
 
         var stored = (await stores.GetAsync(Owner, ResourceNamespace.Default, name, ct)).Value;

@@ -1035,7 +1035,8 @@ internal sealed partial class AwpAssignmentExecutor(
             async Task<FlowAgentConstraintReview> Review(string? output, JsonElement? checkpoint, CancellationToken token)
             {
                 var state = await session.Client.ReviewAgentConstraintsAsync(new(session.Context, step.StepExecutionId, output, checkpoint), token);
-                return new(state.Accepted, state.Correction, state.ErrorCode, state.Candidate, state.Session);
+                return new(state.Accepted, state.Correction, state.ErrorCode, state.Candidate, state.Session)
+                { ContractFailure = state.ContractFailure?.Deserialize<DataContractFailure>(JsonOptions) };
             }
 
             var restored = await Review(null, null, cancellationToken);

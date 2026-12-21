@@ -5,6 +5,7 @@ using System.Text.Json;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -212,7 +213,7 @@ public sealed class AgentFrameworkRuntimeFactory(
         {
             var verdict = review.State;
             if (verdict.Accepted) return verdict.Candidate!;
-            if (verdict.ErrorCode is { } error) throw Unsatisfied(error);
+            if (verdict.ErrorCode is not null) throw ConstraintFailure(verdict);
 
             var session = verdict.Session is { } saved
                 ? await agent.DeserializeSessionAsync(saved, cancellationToken: ct)
@@ -224,10 +225,13 @@ public sealed class AgentFrameworkRuntimeFactory(
                 var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: ct);
                 verdict = await review.Review(candidate.Text, checkpoint, ct);
                 if (verdict.Accepted) return verdict.Candidate!;
-                if (verdict.ErrorCode is { } failure) throw Unsatisfied(failure);
+                if (verdict.ErrorCode is not null) throw ConstraintFailure(verdict);
                 prompt = verdict.Correction ?? throw Unsatisfied("agent_constraint_correction_unavailable");
             }
         }
+
+        private static Exception ConstraintFailure(FlowAgentConstraintReview verdict) => verdict.ContractFailure is { } failure
+            ? new DataContractException(verdict.ErrorCode!, failure) : Unsatisfied(verdict.ErrorCode!);
 
         private static RuntimeGovernedOperationException Unsatisfied(string code) =>
             new(code, "The Agent step did not satisfy its Tool call constraint.") { IsPublicDiagnostic = true };

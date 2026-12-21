@@ -9,6 +9,35 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    [DataRow("en-US", "Output contract")]
+    [DataRow("fr-FR", "Contrat de sortie")]
+    public async Task OutputCorrectionCanBeConfiguredWithoutToolExposures(string locale, string heading)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub());
+        var step = new AgentFlowStepDefinition { Name = "read", Agent = new("reader", Version: 1) };
+        var editor = context.Render<FlowAgentConstraintEditor>(parameters => parameters
+            .Add(component => component.Step, step)
+            .Add(component => component.Changed, changed => step = (AgentFlowStepDefinition)changed));
+        await editor.Find("[data-testid=flow-agent-output-constraint-add]").ClickAsync(new());
+        editor.Render(parameters => parameters.Add(component => component.Step, step));
+        Assert.AreEqual(heading, editor.Find("[data-testid=flow-agent-output-constraint] legend").TextContent);
+        editor.Find("[data-testid=flow-agent-output-retries]").Change("11");
+        Assert.AreEqual(1, step.Constraints!.Single().Retries);
+        Assert.IsNotNull(editor.Find("[role=alert]"));
+        editor.Find("[data-testid=flow-agent-output-retries]").Change("2");
+        editor.Render(parameters => parameters.Add(component => component.Step, step));
+        editor.Find("[data-testid=flow-agent-output-correction]").Change("Correct only the answer.");
+        var output = Assert.IsInstanceOfType<FlowOutputContractConstraint>(step.Constraints!.Single());
+        Assert.AreEqual(2, output.Retries);
+        Assert.AreEqual("Correct only the answer.", output.Correction);
+        editor.Render(parameters => parameters.Add(component => component.Step, step).Add(component => component.ReadOnly, true));
+        Assert.IsTrue(editor.Find("[data-testid=flow-agent-output-retries]").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Enter a whole number within the allowed range.")]
     [DataRow("fr-FR", "Saisissez un nombre entier dans la plage autorisée.")]
     public async Task ConstraintsUseEligibleToolsAndPreserveSettingsOnPublishedReadback(string locale, string invalid)

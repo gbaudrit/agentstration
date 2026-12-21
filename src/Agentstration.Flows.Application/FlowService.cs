@@ -485,7 +485,7 @@ public sealed class FlowService(
         async Task<AgentFlowStepDefinition> PinAgent(AgentFlowStepDefinition step)
         {
             if (!step.AreValid())
-                throw new FlowValidationException("agent_constraint_invalid", "Agent constraints require unique IDs, a supported count and a bounded correction budget.");
+                throw new FlowValidationException("agent_constraint_invalid", "Agent constraints require unique IDs, supported rules and a bounded correction budget.");
             if (step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal))
             {
                 if (step.Constraints is { Count: > 0 })

@@ -174,7 +174,10 @@ public sealed class RuntimeGovernedOperationException(string code, string messag
     public DataContractFailure? ContractFailure { get; init; }
 }
 
-public sealed record FlowAgentConstraintReview(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session);
+public sealed record FlowAgentConstraintReview(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataContractFailure? ContractFailure { get; init; }
+}
 
 public interface IRuntimeWorkerOperationGateway
 {

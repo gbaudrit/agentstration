@@ -384,7 +384,10 @@ public sealed record AwpReadCollectionPageResponse(int FirstOrdinal, IReadOnlyLi
 
 public sealed record AwpReviewAgentConstraintsRequest(AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId,
     string? Candidate, JsonElement? Session);
-public sealed record AwpReviewAgentConstraintsResponse(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session);
+public sealed record AwpReviewAgentConstraintsResponse(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? ContractFailure { get; init; }
+}
 
 public sealed record AwpCloseProcessRequest(AwpAssignmentCommandContext Context, AwpStepExecutionId StepExecutionId);
 public sealed record AwpCloseProcessResponse(DateTimeOffset ServerTime);
