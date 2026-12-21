@@ -85,7 +85,7 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
             var compiled = await projections.PreviewAsync(owner, definition, ct);
             return Matches(existing.Value, compiled) ? BootstrapResourceApplyResult.Skipped : BootstrapResourceApplyResult.Conflict;
         }
-        await projections.CreateAsync(new(owner.Name, definition, owner.ScopeRef, owner.Namespace), ct);
+        await projections.CreateAsync(new(owner.Name, definition, owner.ScopeRef, owner.Namespace), resource.Metadata, ct);
         return BootstrapResourceApplyResult.Created;
     }
 

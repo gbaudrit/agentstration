@@ -712,7 +712,7 @@ public sealed class PackTests
                 "data-source-profiles/pack-profile.yaml",
                 "data-sources/pack-source.yaml",
                 "a-projections/pack-direct.yaml",
-                "knowledge-sources/pack-knowledge.yaml"),
+                "data-projections/pack-knowledge.yaml"),
             ["flows/pack-acquisition.yaml"] = """
                 apiVersion: agentstration.io/v1
                 kind: Flow

@@ -87,11 +87,22 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
     public async Task<bool> ExistsAsync(ResourceNamespace ns, string name, CancellationToken ct) =>
         await resources.GetExactAsync<ProjectionResource>(Address(ns, name), ct) is not null;
 
-    public Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace ns,
-        string version, CancellationToken ct) => SaveAsync(resource, ns, null, ct);
+    public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace ns,
+        string version, CancellationToken ct)
+    {
+        var address = Address(ns, resource.Name);
+        var metadata = ResourceManifestSerializer.FromJson<ResourceMetadata>(resource.Manifest.GetProperty("metadata").GetRawText());
+        var saved = await projections.CreateAsync(new(resource.Name, Read(resource), address.ScopeRef, ns),
+            PackProvenance.Add(metadata, pack, ns, version), ct);
+        return Managed(resource, ns, saved.ETag);
+    }
 
-    public Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack,
-        string version, CancellationToken ct) => SaveAsync(resource, current.Namespace, current.VersionToken, ct);
+    public async Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack,
+        string version, CancellationToken ct)
+    {
+        var saved = await projections.UpdateAsync(Address(current.Namespace, resource.Name), Read(resource), current.VersionToken, ct);
+        return Managed(resource, current.Namespace, saved.ETag);
+    }
 
     public async Task<string?> GetVersionTokenAsync(ResourceNamespace ns, string name, CancellationToken ct) =>
         (await resources.GetExactAsync<ProjectionResource>(Address(ns, name), ct))?.ETag;
@@ -99,15 +110,8 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
     public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken ct) =>
         resources.DeleteExactAsync(Address(resource.Namespace, resource.Name), resource.VersionToken, ct);
 
-    private async Task<ManagedPackResource> SaveAsync(PackResourceDocument resource, ResourceNamespace ns, string? etag, CancellationToken ct)
-    {
-        var address = Address(ns, resource.Name);
-        var definition = Read(resource);
-        var saved = etag is null
-            ? await projections.CreateAsync(new(resource.Name, definition, address.ScopeRef, ns), ct)
-            : await projections.UpdateAsync(address, definition, etag, ct);
-        return new() { Name = resource.Name, Namespace = ns, Kind = Kind, Path = resource.Path, VersionToken = saved.ETag };
-    }
+    private static ManagedPackResource Managed(PackResourceDocument resource, ResourceNamespace ns, string etag) =>
+        new() { Name = resource.Name, Namespace = ns, Kind = resource.Kind, Path = resource.Path, VersionToken = etag };
 
     internal static bool IsPortable(ProjectionDefinition definition) =>
         definition is { Output: null, StructuredOutput: null, Orchestration: null, Transformations.Count: 0, Compositions.Count: 0 }

@@ -21,11 +21,17 @@ public sealed class ProjectionManagementService(IResourceStore resources, IResou
         await resources.GetExactAsync<ProjectionResource>(address, ct)
         ?? throw new KnowledgeProjectionException("projection_definition_not_found", "The exact Projection is unavailable.");
 
-    public async Task<StoredResource<ProjectionResource>> CreateAsync(CreateProjectionRequest request, CancellationToken ct)
+    public Task<StoredResource<ProjectionResource>> CreateAsync(CreateProjectionRequest request, CancellationToken ct) =>
+        CreateAsync(request, new ResourceMetadata(), ct);
+
+    public async Task<StoredResource<ProjectionResource>> CreateAsync(CreateProjectionRequest request, ResourceMetadata metadata, CancellationToken ct)
     {
         var scope = request.ScopeRef ?? scopes.DefaultScopeRef(ProjectionKinds.Projection);
         var ns = request.Namespace ?? ResourceNamespace.Default;
-        var resource = Candidate(new(scope, ns, ProjectionKinds.Projection, request.Name), request.Definition);
+        var resource = Candidate(new(scope, ns, ProjectionKinds.Projection, request.Name), request.Definition) with
+        {
+            Metadata = metadata with { Name = request.Name, Namespace = ns }
+        };
         return await scopes.WriteAsync(resource, scope, AuthorizationPermissions.ResourcesWrite, async token =>
         {
             var compiled = await CompileAsync(resource, token);
