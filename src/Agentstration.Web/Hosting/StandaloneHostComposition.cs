@@ -164,7 +164,7 @@ internal static class StandaloneHostCompositionExtensions
         builder.Services.AddAgentstrationHostIdentity(
             storageProvider, identityConnectionString, dataProtectionKeysPath, builder.Environment.IsDevelopment());
         builder.Services.AddAgentstrationWebConsole(builder.Configuration, builder.Environment);
-        builder.Services.AddAgentstrationBackgroundWorkers(hostedServicesEnabled);
+        builder.Services.AddAgentstrationBackgroundWorkers(builder.Configuration, hostedServicesEnabled);
         var sqliteConnectionStrings = storageProvider == AgentstrationStorageProvider.Sqlite
             ? new[]
             {

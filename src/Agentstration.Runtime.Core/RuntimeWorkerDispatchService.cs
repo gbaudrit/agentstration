@@ -190,11 +190,13 @@ public sealed class RuntimeWorkerDispatchService(
     }
 }
 
-public sealed class RuntimeAssignmentAvailabilitySignal
+public sealed class RuntimeAssignmentAvailabilitySignal(TimeProvider timeProvider)
 {
     private readonly object gate = new();
     private long version;
     private TaskCompletionSource signal = NewSignal();
+
+    public RuntimeAssignmentAvailabilitySignal() : this(TimeProvider.System) { }
 
     public long Capture()
     {
@@ -221,8 +223,12 @@ public sealed class RuntimeAssignmentAvailabilitySignal
             if (version != observedVersion) return;
             wait = signal.Task;
         }
-        try { await wait.WaitAsync(timeout, cancellationToken); }
-        catch (TimeoutException) { }
+        using var delayCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var delay = Task.Delay(timeout, timeProvider, delayCancellation.Token);
+        if (await Task.WhenAny(wait, delay) == delay)
+            await delay;
+        else
+            delayCancellation.Cancel();
     }
 
     private static TaskCompletionSource NewSignal() =>

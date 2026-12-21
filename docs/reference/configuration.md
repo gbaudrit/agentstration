@@ -59,6 +59,10 @@ Security-sensitive identity and authorization operations are appended to `Securi
 
 OIDC mode requires `Authority`, `Audience`, and `ClientId`; `ClientSecret` is required for confidential clients. `RequireHttpsMetadata` defaults to `true`. OIDC uses authorization code with PKCE and APIs validate JWT bearer access tokens. Agentstration never uses email as a subject, never maps an IdP tenant to a Workspace automatically, and never issues OAuth access tokens. See [ADR-0042](../decisions/0042-authentication-and-authorization-boundaries.md).
 
+### Deferred Tool reconciliation
+
+The authoritative server uses `Agentstration:RuntimeWorker:DeferredTools:PollInterval` as the maximum time to wait for a change signal before checking for due deferred Tool calls again. The default is `00:00:01`. Use a .NET `TimeSpan` value of at least one millisecond and within the .NET timer range. A change signal can wake the worker before the interval elapses. Restart `Agentstration.Web` to apply the setting.
+
 ### AWP Worker identity
 
 Independent Runtime Workers use the dedicated AWP workload scheme; Console BFF, AEP, human-session, PAT, and internal-delegation credentials are not accepted on `/api/awp/v1`. Enable it with `Agentstration:AwpWorkerTrust:Enabled=true` and set a stable, deployment-specific `Agentstration:AwpWorkerTrust:InstanceId`. Signed requests carry a stable Worker ID, a new Worker Session ID for each process start, a credential ID, the target instance, timestamp, nonce, content hash, and HMAC signature. Each process registers its session through `/api/awp/v1/session`; that session supersedes the previous session for the Worker. The default replay window is five minutes; retries must generate a new nonce. `MaximumBodyBytes` defaults to 2 MiB so the bounded 1 MiB Artifact operation remains representable after JSON/base64 framing.
