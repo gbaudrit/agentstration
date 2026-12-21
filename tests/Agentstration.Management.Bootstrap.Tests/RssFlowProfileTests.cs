@@ -23,7 +23,7 @@ public sealed partial class DeclarativeBootstrapTests
             "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
             "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "Knowledge",
-            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent", "Agent", "Flow", "Schema",
+            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent", "ModelProfile", "Agent", "Flow", "Schema",
             "DataMaterialization", "Store", "Flow", "Projection", "StoreProducerBinding", "Knowledge", "KnowledgeBinding" },
             resources.Select(resource => resource.Kind).ToArray());
 
@@ -94,6 +94,10 @@ public sealed partial class DeclarativeBootstrapTests
         }
 
         var classifier = Named("Agent", "nantes-item-classifier");
+        var classifierModel = Named("ModelProfile", "nantes-ollama-classifier");
+        Assert.AreEqual(classifierModel.Metadata.Name, classifier.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
+        Assert.AreEqual("jsonObject", classifierModel.Definition.GetProperty("output").GetProperty("format").GetString());
+        Assert.AreEqual("disabled", classifierModel.Definition.GetProperty("reasoning").GetProperty("mode").GetString());
         Assert.IsFalse(classifier.Definition.TryGetProperty("knowledgeRequirements", out _));
         Assert.IsFalse(classifier.Definition.TryGetProperty("privateStoreRequirements", out _));
         Assert.IsFalse(classifier.Definition.TryGetProperty("tools", out _));

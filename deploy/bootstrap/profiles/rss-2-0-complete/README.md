@@ -101,15 +101,17 @@ Tools or memory bindings. The Flow keeps the original document beside its
 classification and records the admitted acquisition, retained publication,
 document ID, revision and classified item run.
 
-The local Ollama model is an optional live qualification. The deterministic
-Tool-count witness is separate from the classifier to keep its inputs and
-outputs limited to the business classification.
+The dedicated `nantes-ollama-classifier` Model Profile requests Ollama JSON
+object mode and disables thinking. The Agent validates the returned object
+against its output schema. The local Ollama model is an optional live
+qualification. The deterministic Tool-count witness uses a separate Agent.
 
 ## Publish and query the classified corpus
 
 Run the `nantes-classified-records` Projection to publish the classified corpus.
-It calls the published version of `nantes-classification` with the exact
-acquisitions admitted by the Projection. The destination Store retains each
+Each new Projection run calls the published version of `nantes-classification`
+with the exact acquisitions admitted for that run. Recovery continues the
+existing Projection run and reuses recorded item results. The destination Store retains each
 original record alongside its classification and provenance. The `query`
 offer on the `nantes-classified-records` Knowledge binding reads the corpus.
 

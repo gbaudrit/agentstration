@@ -14,6 +14,7 @@ using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
+using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -99,17 +100,23 @@ public sealed partial class DataSourceDatasetTests
         using var client = factory.CreateClient();
         var agentTemplate = (await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert", ct))!;
         SelectConsoleContext(client, Owner);
+        var modelTemplate = (await client.GetFromJsonAsync<ModelProfileResource>(
+            $"/api/modelprofiles/{agentTemplate.Definition.ModelProfile.Name}?scopeRef=%2Finstance", ct))!;
         using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(rss.Context);
         await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres, legacyCollections: false,
             clock: publishCorpus ? clock : null);
         var declarations = profile.Where(resource => resource.Kind
             is "Schema" or "DataMaterialization" or "Store" or "DataSource" or "DataSourceQueryExposure" or "Knowledge" or "KnowledgeBinding" or "Flow"
-            || resource.Metadata.Name == "nantes-item-classifier"
+            || resource.Metadata.Name is "nantes-item-classifier" or "nantes-ollama-classifier"
             || publishCorpus && resource.Kind is "Projection" or "StoreProducerBinding").Select(SubstituteFixture).ToArray();
         await catalog.WriteAsync(declarations, ct);
         var applied = await ApplyProfileAsync();
         Assert.IsTrue(applied.Definition.Resources.Any(resource => resource is
             { Kind: FlowResourceKinds.Flow, Name: "nantes-classification", Disposition: BootstrapResourceDisposition.Create }));
+
+        var classifierModel = (await client.GetFromJsonAsync<ModelProfileResource>("/api/modelprofiles/nantes-ollama-classifier?scopeRef=%2Finstance", ct))!;
+        Assert.AreEqual(ModelOutputFormat.JsonObject, classifierModel.Definition.Output.Format);
+        Assert.AreEqual(ReasoningMode.Disabled, classifierModel.Definition.Reasoning.Mode);
 
         const string flow = "nantes-classification";
         const string versionUrl = "/api/flows/nantes-classification/versions/1.0.0?scopeRef=%2Finstance";
@@ -215,8 +222,11 @@ public sealed partial class DataSourceDatasetTests
                 var acquisition = Source(resource.Metadata.Name, fixture, JsonSerializer.SerializeToElement(new { dataset = resource.Metadata.Name }));
                 document["dataset"]!["acquisition"] = JsonSerializer.SerializeToNode(acquisition.Definition.Dataset!.Acquisition, JsonSerializerOptions.Web);
             }
-            if (resource.Kind == "Agent")
-                document["modelProfile"] = JsonSerializer.SerializeToNode(agentTemplate.Definition.ModelProfile, JsonSerializerOptions.Web);
+            if (resource.Kind == ModelResourceKinds.ModelProfile)
+            {
+                document["provider"] = JsonSerializer.SerializeToNode(modelTemplate.Definition.Provider, JsonSerializerOptions.Web);
+                document["model"] = JsonSerializer.SerializeToNode(modelTemplate.Definition.Model, JsonSerializerOptions.Web);
+            }
             return resource with { Definition = JsonSerializer.SerializeToElement(document) };
         }
     }

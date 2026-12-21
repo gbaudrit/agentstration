@@ -178,6 +178,33 @@ public sealed class OllamaReasoningPropagationTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task WorkerJsonObjectProfileReachesTheNativeOllamaRequest(bool streaming)
+    {
+        using var capture = new NativeRequestHandler();
+        await using var extension = new OllamaExtensionFactory(capture);
+        using var http = extension.CreateClient();
+        var resolver = CreateResolver(http, new ModelReasoningOptions { Mode = ReasoningMode.Disabled },
+            output: new ModelOutputOptions { Format = ModelOutputFormat.JsonObject });
+        var gateway = CreateGateway(resolver);
+        if (streaming)
+        {
+            await foreach (var _ in gateway.StreamModelAsync(WorkerRequest(), default)) { }
+        }
+        else
+        {
+            await gateway.InvokeModelAsync(WorkerRequest(), default);
+        }
+        Assert.AreEqual("json", capture.LastRequest.GetProperty("format").GetString());
+        Assert.IsFalse(capture.LastRequest.GetProperty("think").GetBoolean());
+
+        using var client = await resolver.ResolveAsync("profile");
+        await InvokeAsync(client, new ChatOptions { ResponseFormat = ChatResponseFormat.Text }, streaming);
+        Assert.IsFalse(capture.LastRequest.TryGetProperty("format", out var format) && format.ValueKind != JsonValueKind.Null);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task CallerReasoningAndGenerationOverrideProfileDefaultsWithoutMutatingOptions(bool streaming)
     {
         using var capture = new NativeRequestHandler();
@@ -220,7 +247,7 @@ public sealed class OllamaReasoningPropagationTests
     }
 
     private static ChatClientResolver CreateResolver(HttpClient http, ModelReasoningOptions reasoning, string? nativeThink = null,
-        bool includeNativeOptions = true)
+        bool includeNativeOptions = true, ModelOutputOptions? output = null)
     {
         var values = new Dictionary<string, object> { ["contextSize"] = 16384 };
         if (nativeThink is not null) values["think"] = JsonSerializer.Deserialize<JsonElement>(nativeThink);
@@ -232,7 +259,7 @@ public sealed class OllamaReasoningPropagationTests
             Values = JsonSerializer.SerializeToElement(values)
         };
         return new ChatClientResolver(
-            new ProfileStore(reasoning), new DeploymentStore(includeNativeOptions ? nativeOptions : null), new ProviderStore(http.BaseAddress!),
+            new ProfileStore(reasoning, output), new DeploymentStore(includeNativeOptions ? nativeOptions : null), new ProviderStore(http.BaseAddress!),
             new ModelProviderResolver([new AepModelProvider(new FixedHttpClientFactory(http))]),
             new GenAiObservabilityOptions { Enabled = false }, NullLoggerFactory.Instance, NullLogger<ChatClientResolver>.Instance);
     }
@@ -297,7 +324,7 @@ public sealed class OllamaReasoningPropagationTests
         [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [], new RuntimeExecutionOptions(),
         Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
 
-    private sealed class ProfileStore(ModelReasoningOptions reasoning) : IModelProfileStore
+    private sealed class ProfileStore(ModelReasoningOptions reasoning, ModelOutputOptions? output) : IModelProfileStore
     {
         public ValueTask<ModelProfileConfiguration> GetRequiredAsync(string name, CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(new ModelProfileConfiguration
@@ -305,6 +332,7 @@ public sealed class OllamaReasoningPropagationTests
                 Name = name,
                 DeploymentName = name,
                 Reasoning = reasoning,
+                Output = output ?? new(),
                 Generation = new() { Temperature = 0.1, MaxOutputTokens = 8192 }
             });
     }
