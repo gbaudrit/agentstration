@@ -22,9 +22,9 @@ public sealed partial class DeclarativeBootstrapTests
         CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
             "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
-            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "Knowledge",
-            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent", "ModelProfile", "Agent", "Flow", "Schema",
-            "DataMaterialization", "Store", "Flow", "Projection", "StoreProducerBinding", "Knowledge", "KnowledgeBinding" },
+            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding",
+            "Schema", "DataMaterialization", "Store", "Knowledge", "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent",
+            "ModelProfile", "Agent", "Flow", "Flow", "Projection", "StoreProducerBinding", "Agent" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var storage = Named("Storage", "rss-2-0-postgresql");
@@ -122,12 +122,17 @@ public sealed partial class DeclarativeBootstrapTests
 
         var projection = Named("Projection", "nantes-classified-records");
         var projectionFlow = Named("Flow", "nantes-classification-projection");
-        var corpus = Named("KnowledgeBinding", "nantes-classified-records");
+        var corpusStore = Named("Store", "nantes-classified-records");
+        var corpusAgent = Named("Agent", "nantes-corpus-classe");
+        Assert.IsTrue(Array.IndexOf(resources, corpusStore) < Array.IndexOf(resources, knowledgeBinding));
         Assert.IsTrue(Array.IndexOf(resources, classification) < Array.IndexOf(resources, projectionFlow));
         Assert.IsTrue(Array.IndexOf(resources, projectionFlow) < Array.IndexOf(resources, projection));
-        Assert.IsTrue(Array.IndexOf(resources, projection) < Array.IndexOf(resources, corpus));
-        Assert.AreEqual("nantes-classified-records", corpus.Definition.GetProperty("units")[0]
+        Assert.AreEqual(corpusStore.Metadata.Name, inputs.Single(item => item.GetProperty("unit").GetString() == "corpus")
             .GetProperty("existingStore").GetProperty("name").GetString());
+        Assert.AreEqual("query", offers.Single(item => item.GetProperty("unit").GetString() == "corpus").GetProperty("name").GetString());
+        var corpusRequirement = corpusAgent.Definition.GetProperty("knowledgeRequirements").EnumerateArray().Single();
+        Assert.AreEqual(knowledgeBinding.Metadata.Name, corpusRequirement.GetProperty("binding").GetProperty("name").GetString());
+        Assert.AreEqual("corpus", corpusRequirement.GetProperty("operations").EnumerateArray().Single().GetProperty("unit").GetString());
 
         BootstrapResourceDocument Named(string kind, string name) =>
             resources.Single(resource => resource.Kind == kind && resource.Metadata.Name == name);

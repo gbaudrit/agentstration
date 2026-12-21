@@ -71,8 +71,7 @@ public sealed partial class DataSourceDatasetTests
         var services = factory.Services;
         await using var worker = await AwpTestWorker.StartAsync(factory, clock: publishCorpus ? clock : null);
         var profile = RssTransformationTestData.Read(profileName)
-            .Where(resource => publishCorpus || (!resource.Metadata.Name.StartsWith("nantes-classified-records", StringComparison.Ordinal)
-                && resource.Metadata.Name != "nantes-classification-projection")).ToArray();
+            .Where(resource => publishCorpus || resource.Metadata.Name != "nantes-classification-projection").ToArray();
         const int newsCount = 6;
         const int alertCount = 7;
         var alerts = JsonSerializer.SerializeToElement(new
@@ -108,7 +107,8 @@ public sealed partial class DataSourceDatasetTests
         var declarations = profile.Where(resource => resource.Kind
             is "Schema" or "DataMaterialization" or "Store" or "DataSource" or "DataSourceQueryExposure" or "Knowledge" or "KnowledgeBinding" or "Flow"
             || resource.Metadata.Name is "nantes-item-classifier" or "nantes-ollama-classifier"
-            || publishCorpus && resource.Kind is "Projection" or "StoreProducerBinding").Select(SubstituteFixture).ToArray();
+            || publishCorpus && (resource.Kind is "Projection" or "StoreProducerBinding"
+                || resource.Metadata.Name is "nantes-corpus-classe" or "nantes-ollama-chat")).Select(SubstituteFixture).ToArray();
         await catalog.WriteAsync(declarations, ct);
         var applied = await ApplyProfileAsync();
         Assert.IsTrue(applied.Definition.Resources.Any(resource => resource is
@@ -250,10 +250,23 @@ public sealed partial class DataSourceDatasetTests
     private sealed class NantesClassifierFixture : IChatClientResolver, IChatClient
     {
         public ConcurrentQueue<JsonElement> Inputs { get; } = new();
+        public JsonElement CorpusResult { get; private set; }
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken ct = default) => ValueTask.FromResult<IChatClient>(this);
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default)
         {
-            Assert.IsFalse(options?.Tools?.Any() ?? false);
+            if (options?.Tools is { Count: > 0 } tools)
+            {
+                Assert.AreEqual("nantes_corpus_query", Assert.IsInstanceOfType<AIFunctionDeclaration>(tools.Single()).Name);
+                var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
+                if (result is null)
+                {
+                    return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                        [new FunctionCallContent("corpus-query", "nantes_corpus_query", new Dictionary<string, object?> { ["query"] = Empty, ["limit"] = 25 })]))
+                        { FinishReason = ChatFinishReason.ToolCalls });
+                }
+                CorpusResult = JsonSerializer.SerializeToElement(result.Result);
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Corpus consulté.")) { FinishReason = ChatFinishReason.Stop });
+            }
             var input = RssTransformationTestData.Json(messages.Single(message => message.Role == ChatRole.User).Text);
             Inputs.Enqueue(input);
             var category = input.GetProperty("source").GetString() == "actualites" ? "vie-locale" : "mobilite";

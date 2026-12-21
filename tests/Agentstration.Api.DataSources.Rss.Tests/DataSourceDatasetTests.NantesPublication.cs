@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Agents;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
@@ -8,6 +9,7 @@ using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Contracts;
 using Agentstration.Stores;
 using Agentstration.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
@@ -77,9 +79,47 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(sealedArtifact.PublicationId, receipt.Reference);
         Assert.AreEqual(sealedArtifact.PublicationDigest, receipt.Digest);
 
+        var corpusAgent = (await client.GetFromJsonAsync<AgentResource>("/api/agents/nantes-corpus-classe?scopeRef=%2Finstance", ct))!;
+        using var question = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+        {
+            Agent = new(corpusAgent.Name, corpusAgent.Generation) { ScopeRef = Owner, ResourceUid = corpusAgent.Uid },
+            ExecutionScopeRef = Owner,
+            Execution = new() { Streaming = RuntimeStreamingMode.Disabled },
+            Input = new() { Messages = [new(RuntimeMessageRole.User, "Quels contenus ont été classés ?")] }
+        }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, question.StatusCode, await question.Content.ReadAsStringAsync(ct));
+        var run = (await question.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+        var runtimeRuns = services.GetRequiredService<IRuntimeRunStore>();
+        while (!run.Status.State.IsTerminal())
+        {
+            await Task.Delay(35, ct);
+            run = (await runtimeRuns.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
+        }
+        Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
+        Assert.AreEqual("nantes_corpus_query", run.Status.ToolCalls.Single().Name);
+        Assert.AreEqual(previousCalls + count, model.Inputs.Count, "Reading the published corpus must not reclassify its items.");
+        var published = completed.Manifest!.Artifacts.Single(artifact => artifact.Kind == KnowledgeArtifactKind.Inline);
+        using var manifest = JsonDocument.Parse(Convert.FromBase64String(published.ContentBase64!));
+        Assert.AreEqual(JsonValueKind.Object, model.CorpusResult.ValueKind, model.CorpusResult.ToString());
+        var returned = model.CorpusResult.GetProperty("documents").EnumerateArray().ToArray();
+        Assert.HasCount(count, returned);
+        Assert.AreEqual(count, returned.Select(row => row.GetProperty("Id").GetGuid()).Distinct().Count());
+        var key = (JsonElement row) => row.GetProperty("provenance").GetProperty("classifierRunId").GetString();
+        var expected = manifest.RootElement.EnumerateArray().OrderBy(key, StringComparer.Ordinal).ToArray();
+        foreach (var (left, right) in expected.Zip(returned.OrderBy(key, StringComparer.Ordinal)))
+        {
+            var businessRecord = JsonSerializer.SerializeToElement(right.EnumerateObject()
+                .Where(field => field.Name != "Id").ToDictionary(field => field.Name, field => field.Value, StringComparer.Ordinal));
+            Assert.IsTrue(JsonElement.DeepEquals(left, businessRecord), $"Validated record {key(left)} differs from the governed read.");
+            var acquisition = right.GetProperty("source").GetString() == "actualites" ? news : alerts;
+            var provenance = right.GetProperty("provenance");
+            Assert.AreEqual(acquisition.Uid, provenance.GetProperty("acquisitionUid").GetGuid());
+            Assert.AreEqual(acquisition.StructuredReceipt!.PublicationId, provenance.GetProperty("publicationId").GetString());
+        }
+
         var bindingService = services.GetRequiredService<KnowledgeBindingService>();
-        var binding = (await bindingService.GetAsync(new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, name), ct)).Value;
-        var offer = binding.ToolOfferPublications.Single(item => item.Digest == binding.ActiveToolOffer).Operations.Single();
+        var binding = (await bindingService.GetAsync(new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, "nantes-metropole-knowledge-local"), ct)).Value;
+        var offer = binding.ToolOfferPublications.Single(item => item.Digest == binding.ActiveToolOffer).Operations.Single(item => item.UnitKey == "corpus");
         var operation = offer.Operation;
         var source = offer.Contract.Source;
         var profile = stored.Definition.ProfileVersion!;
@@ -101,24 +141,6 @@ public sealed partial class DataSourceDatasetTests
         };
         var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
         var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
-        var read = await invoker.InvokeAsync(call, deadline, ct);
-        var published = completed.Manifest!.Artifacts.Single(artifact => artifact.Kind == KnowledgeArtifactKind.Inline);
-        using var manifest = JsonDocument.Parse(Convert.FromBase64String(published.ContentBase64!));
-        var returned = read.GetProperty("documents").EnumerateArray().ToArray();
-        Assert.HasCount(count, returned);
-        Assert.AreEqual(count, returned.Select(row => row.GetProperty("Id").GetGuid()).Distinct().Count());
-        var key = (JsonElement row) => row.GetProperty("provenance").GetProperty("classifierRunId").GetString();
-        var expected = manifest.RootElement.EnumerateArray().OrderBy(key, StringComparer.Ordinal).ToArray();
-        foreach (var (left, right) in expected.Zip(returned.OrderBy(key, StringComparer.Ordinal)))
-        {
-            var businessRecord = JsonSerializer.SerializeToElement(right.EnumerateObject()
-                .Where(field => field.Name != "Id").ToDictionary(field => field.Name, field => field.Value, StringComparer.Ordinal));
-            Assert.IsTrue(JsonElement.DeepEquals(left, businessRecord), $"Validated record {key(left)} differs from the governed read.");
-            var acquisition = right.GetProperty("source").GetString() == "actualites" ? news : alerts;
-            var provenance = right.GetProperty("provenance");
-            Assert.AreEqual(acquisition.Uid, provenance.GetProperty("acquisitionUid").GetGuid());
-            Assert.AreEqual(acquisition.StructuredReceipt!.PublicationId, provenance.GetProperty("publicationId").GetString());
-        }
 
         var otherWorkspace = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
         Assert.AreNotEqual(context.WorkspaceId, otherWorkspace.WorkspaceId);

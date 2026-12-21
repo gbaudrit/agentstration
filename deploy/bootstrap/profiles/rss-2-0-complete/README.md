@@ -113,7 +113,12 @@ Each new Projection run calls the published version of `nantes-classification`
 with the exact acquisitions admitted for that run. Recovery continues the
 existing Projection run and reuses recorded item results. The destination Store retains each
 original record alongside its classification and provenance. The `query`
-offer on the `nantes-classified-records` Knowledge binding reads the corpus.
+offer on the `corpus` unit of `nantes-metropole-knowledge-local` reads the
+published corpus. The classifier selects the two source units.
+
+After the Projection succeeds, open **Agents → Nantes — Corpus classé → Run**
+and ask, for example, “Quels articles ou alertes classés concernent la mobilité ?”
+This Agent receives `nantes_corpus_query` from the `corpus` unit.
 
 The governed document query requires a Store profile pinned to the expected
 model and one receipt for the selected producer and entity set. Bootstrap pins
