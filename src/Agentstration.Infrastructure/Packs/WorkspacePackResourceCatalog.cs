@@ -434,7 +434,7 @@ public sealed class WorkspacePackResourceCatalog(
         var stored = await store.GetAsync<ProjectionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
             ?? throw new KeyNotFoundException($"Projection '{key.Name}' was not found.");
         var definition = stored.Value.Definition;
-        if (!ProjectionPackResourceHandler.IsPortable(definition))
+        if (!CanExportProjection(stored.Value))
             throw new InvalidOperationException("The selected Projection requires installation-specific output or acquisition targets.");
         var envelope = new DeclarativeResourceEnvelope<ProjectionDefinition>
         {
@@ -461,6 +461,20 @@ public sealed class WorkspacePackResourceCatalog(
 
     private static KnowledgeFlowTarget? Relative(KnowledgeFlowTarget? target) =>
         target is null ? null : target with { ScopeRef = null, Namespace = null };
+
+    private bool CanExportProjection(ProjectionResource projection)
+    {
+        var definition = projection.Definition;
+        var composition = projection.Composition;
+        var workspace = ResourceScopeRef.Workspace(workplaceContext.WorkspaceId.Value);
+        return ProjectionPackResourceHandler.IsPortable(definition)
+            && IsLocal(definition.ProjectionFlow?.ScopeRef) && IsLocal(definition.RetrievalFlow?.ScopeRef)
+            && definition.DataSources.All(source => IsLocal(source.TransformationFlow?.ScopeRef))
+            && IsLocal(composition?.ProjectionFlow.ScopeRef) && IsLocal(composition?.RetrievalFlow?.ScopeRef)
+            && (composition?.TransformationFlows.Values.All(flow => IsLocal(flow.ScopeRef)) ?? true);
+
+        bool IsLocal(ResourceScopeRef? scope) => scope is null || scope == workspace;
+    }
 
     private async Task<JsonElement> ExportStoreProfileAsync(PackCompositionResourceKey key,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
@@ -704,16 +718,20 @@ public sealed class WorkspacePackResourceCatalog(
         Availability = value.Definition.ExpectedModel is null ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
         AvailabilityReason = value.Definition.ExpectedModel is null ? null : "The Store profile requires an installation-specific schema binding."
     };
-    private static PackCompositionCatalogItem ProjectionItem(ProjectionResource value) => new()
+    private PackCompositionCatalogItem ProjectionItem(ProjectionResource value)
     {
-        Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace),
-        DisplayName = value.Definition.DisplayName,
-        Description = value.Definition.Description,
-        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        Status = value.Status.ProvisioningState.ToString(),
-        Availability = ProjectionPackResourceHandler.IsPortable(value.Definition) ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
-        AvailabilityReason = ProjectionPackResourceHandler.IsPortable(value.Definition) ? null : "The Projection requires installation-specific output or acquisition targets."
-    };
+        var portable = CanExportProjection(value);
+        return new()
+        {
+            Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace),
+            DisplayName = value.Definition.DisplayName,
+            Description = value.Definition.Description,
+            Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Status = value.Status.ProvisioningState.ToString(),
+            Availability = portable ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
+            AvailabilityReason = portable ? null : "The Projection requires installation-specific output or acquisition targets."
+        };
+    }
     private static PackCompositionCatalogItem RuntimeProfileItem(RuntimeProfileResource value) => new() { Resource = new(RuntimeProfileResourceKinds.RuntimeProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"Runtime type: {value.Definition.RuntimeType}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem BindingItem(Resource value, string displayName, string reason) => new() { Resource = new(value.Kind, value.Name, value.Namespace), DisplayName = displayName, Status = value.Status.ProvisioningState.ToString(), Availability = PackCompositionAvailability.BindingOnly, AvailabilityReason = reason };
     private static PackCompositionDependency IncludeDependency(string name, ResourceNamespace @namespace, string kind, string relationship) => new() { Target = new(kind, name, @namespace), Relationship = relationship };

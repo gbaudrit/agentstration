@@ -354,6 +354,11 @@ public sealed class PackInformationResourceTests
         Assert.AreEqual(owner, selected["source-0"]);
         Assert.AreEqual(Scope, selected["source-1"]);
 
+        var local = (await sources.GetExactAsync<ProjectionResource>(new(owner, ResourceNamespace.Default, ProjectionKinds.Projection, combined.Name), default))!.Value;
+        sources.Add(local with { Definition = local.Definition with { RetrievalFlow = local.Definition.RetrievalFlow! with { ScopeRef = Scope } } });
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => catalog.ExportAsync(combined,
+            preview.Bindings.ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name), default));
+
         PackCompositionResourceKey AddProjection(string name, params ResourceScopeRef[] scopes)
         {
             sources.Add(new ProjectionResource
