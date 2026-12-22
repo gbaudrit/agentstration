@@ -11,6 +11,8 @@ dotnet restore Agentstration.slnx
 dotnet build Agentstration.slnx --configuration Release --no-restore
 ```
 
+Aspire builds the orchestrated services when the AppHost starts, including when you launch its `https` profile in Visual Studio. Build `Agentstration.slnx` to compile the AppHost and its services together.
+
 Run the operations Console with the offline deterministic provider:
 
 ```powershell

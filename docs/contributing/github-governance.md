@@ -1,6 +1,6 @@
 # GitHub governance
 
-Agentstration uses trunk-based development: short-lived branches are merged through pull requests into `main`, normally with squash merge. GitFlow and long-lived integration branches are intentionally not part of the workflow.
+Agentstration uses trunk-based development: short-lived branches are merged through pull requests into `main`, normally with squash merge. For a coherent milestone requiring coordinated delivery, a designated temporary integration branch may collect validated Tasks before a consolidated pull request into `main`. Permanent GitFlow-style integration branches are not part of the workflow.
 
 ## Versioned repository configuration
 
@@ -55,25 +55,49 @@ When a maintainer supplied the complete classification and the agent only applie
 
 GitHub API clients do not execute issue forms. Automation and coding agents must therefore reproduce the selected form's required sections, labels, and ordering explicitly. Repository-wide instructions for coding agents are maintained in `AGENTS.md`.
 
+### Native issue types and milestone delivery
+
+Native GitHub issue types express the delivery role, independently of the form and its required label:
+
+| Native type | Role | Delivery target for completion |
+|---|---|---|
+| `Feature` | Overall product capability or standalone feature | `main`, after overall validation |
+| `Task` | Independently executable work, including user-facing slices, technical work and deferred UX qualification | Designated temporary integration branch, otherwise `main`, after its own validation |
+| `Bug` | Existing defect | Its designated delivery target, after verification of the fix |
+
+A functional milestone decomposing one coordinated capability into multiple independently executable issues has an outcome-focused Feature umbrella and its genuine implementation Tasks as native Sub-issues, all assigned to the same milestone. Specify the integration branch if any, overall acceptance criteria and consolidated PR when known. A mixed release or unrelated collection of issues does not require an artificial umbrella. A user-facing slice may use the feature form and `enhancement` label while being a native Task; architecture, testing and other technical Tasks use their technical form and label. Preserve those classification labels. Deferred UX Tasks remain independent, linked by execution dependency rather than hierarchy.
+
+Close a Task when its own acceptance criteria, implementation, required tests, review, validation (including explicit maintainer UX validation when applicable), and integration into its designated delivery target are evidenced, and its genuine Sub-issues and blocking dependencies are resolved or explicitly waived by the maintainer. A required PR must have merged into that target. Do not keep such a Task open only because the milestone's consolidated PR has not merged into `main`. An isolated work branch, an open PR, or an implementation claim is insufficient. Work without an explicit integration branch is delivered into `main`. Apply the same evidence and delivery-target requirements to standalone Bug fixes and technical Tasks.
+
+Close the umbrella Feature only after all genuine Sub-issues are completed or explicitly waived, the overall acceptance criteria, validation and blocking dependencies are satisfied (or the blockers explicitly waived), and the consolidated delivery has merged into `main`. Deferred scenario Tasks do not block Feature closure, but they still count toward milestone completion.
+
+Reference the delivery PR or commit and validation evidence in each Task. Close Tasks explicitly when their non-default integration branch receives the validated change; do not rely on automatic issue closure for a non-default PR target. Use auto-closing keywords in PRs into `main` only when the merge satisfies every closure prerequisite, and never close the umbrella on an intermediate Task PR. Reconcile existing milestones from evidence; a hierarchy or type migration does not establish completion. Report client limitations for native issue types rather than creating replacement labels.
+
+### Native issue status
+
+Use the native GitHub issue status when available rather than duplicating it with labels or requiring a GitHub Project. Use `Draft` for incomplete framing, `Backlog` for identified but not yet executable work, `Todo` for an actionable issue with satisfied prerequisites, `In progress` for active implementation, and `In review` for implementation awaiting review or required validation. Completed issues are closed as `Done`; `Not planned` and `Duplicate` are distinct closure reasons. A milestone represents planning: backlog issues may already belong to a milestone. An unset native status is unclassified, not evidence of readiness. After each completion, reevaluate native blocking dependencies and move a framed dependent issue from `Backlog` to `Todo` when all prerequisites are satisfied; do not overwrite a status reflecting active implementation or review. Base transitions on observed implementation and validation evidence. Report clients' status-update limitations rather than inventing a label.
+
 ### Issue hierarchy and relationships
 
 When an issue is a genuine child or decomposition of a parent issue, create it and attach it to the parent with GitHub's native Sub-issue relationship. A textual `Parent: #123` or `Child of #123` reference, reciprocal links in issue bodies, or a checklist entry never replaces that relationship. Textual references may remain as a readability aid.
 
-Use `Depends on` / `Blocked by` for execution dependencies and `Related to` for non-hierarchical relationships. These relationships serve different purposes: an issue can be a Sub-issue of one parent and also depend on another issue. Before closing a parent, verify that all its Sub-issues are closed or that an explicit maintainer-approved exception is documented on the parent issue.
+Use native `Blocked by` / `Blocking` relationships for established execution dependencies and `Related to` for non-hierarchical associations; verify dependency relationships on both issues. Textual dependency references do not establish native dependencies. These relationships serve different purposes: an issue can be a Sub-issue of one parent and also depend on another issue. Do not use the delivery umbrella as an execution blocker for its own Tasks, encode execution order as hierarchy, or introduce circular dependencies. Before closing a parent, verify that all its genuine Sub-issues are closed or that an explicit maintainer-approved exception is documented on the parent issue.
 
 ### UX test scenario follow-up
 
-A feature request that adds or materially changes a Console or Workplace journey records its UX impact and planned browser scenario in the feature form. After the feature request has a number, create a distinct child issue with the Technical task form and both `technical-task` and `test-scenario-task` labels. Attach it to the parent as a native Sub-issue and link the two issues in both bodies for readability before opening the UX implementation pull request. The child describes the routes, deterministic prerequisites, user actions, and observable success and expected-failure assertions. If an existing Playwright journey already covers the change, document that evidence and mark the follow-up `Not applicable` instead.
+A feature request or other issue that adds or materially changes a Console or Workplace journey records its UX impact and planned browser scenario. After the implementation issue has a number, create a separate, independent issue with the Technical task form and both `technical-task` and `test-scenario-task` labels before opening the UX implementation pull request. Use the native GitHub dependency relationship: the scenario task is `Blocked by` the implementation issue, never the reverse. Verify both sides of the relationship and link the two issues in both bodies for readability. Do not attach the scenario as a Sub-issue of its implementation issue. The scenario task describes the routes, deterministic prerequisites, user actions, and observable success and expected-failure assertions. Assign it to the implementation issue's milestone when one exists and keep the assignment aligned if it changes. If an existing Playwright journey already covers the change, document that evidence and mark the follow-up `Not applicable` instead.
 
-The UX pull request links the child in its Validation section. It still includes tests for behavior changes, repairs affected existing Playwright tests, and reports desktop and mobile smoke results. Only the new reusable Playwright journey is deferred. Mark the child blocked until the maintainer explicitly validates the UX in the pull request or parent issue and the UX pull request merges. Record the validation and merged pull request in the child before starting its implementation.
+The UX pull request links the scenario task in its Validation section. It still includes tests for behavior changes, repairs affected existing Playwright tests, and reports desktop and mobile smoke results. Only the new reusable Playwright journey is deferred. Keep the scenario in `Backlog` until the implementation issue is complete and closed as `Done`, the maintainer explicitly validates the implemented UX in the pull request or implementation issue, and the UX implementation pull request has merged. Record the validation and merged pull request in the scenario task before moving it to `Todo` and starting its implementation. Merge alone does not establish explicit UX validation.
 
-Keep the parent feature request open until the child scenario merges and the catalog marks its surface `covered`, unless a maintainer documents an explicit reasoned waiver. Before closing the parent, verify that every Sub-issue is closed or a maintainer-approved exception is documented on the parent. The UX-only pull request must not auto-close the parent issue.
+Close the implementation issue independently when its acceptance criteria, required validation (including explicit UX acceptance), and integration into the designated delivery target are satisfied, and its genuine Sub-issues and other blocking dependencies are resolved or covered by an explicit maintainer-approved exception. Apply the default-branch auto-closing keyword rule above, or close the issue explicitly after verifying all closure gates. Do not wait for the deferred scenario or move a completed implementation issue back to `In progress` because the scenario remains open. Close the scenario task when its journey has merged and the catalog marks its surface `covered`, or with an explicit reasoned maintainer waiver. The milestone still includes the outstanding scenario work and is not fully complete while those tasks remain open without a documented waiver.
+
+For existing deferred scenarios still attached as Sub-issues of implementation issues, migrate and verify the independent dependency before applying independent implementation closure. Migration alone is not evidence that the implementation is complete, and genuine Sub-issues remain subject to the normal closure rules.
 
 ### Architecture documentation reconciliation
 
 Architecture documentation uses a transverse reconciliation task when a planned review is due or when accumulated implementation changes warrant a repository-wide comparison. Individual feature and technical issues still update directly affected documentation; they do not each need to audit the entire DAT.
 
-Create the reconciliation with the Technical task form. Apply `technical-task` as its one issue type, then add `documentation` and `documentation:architecture`. `documentation` identifies documentation work generally; `documentation:architecture` specializes it for DAT, C4, architectural diagrams, and related maintenance. This classification is independent from `test-scenario-task`, which is reserved for the deferred UX automation workflow.
+Create the reconciliation with the Technical task form. Apply native `Task` and `technical-task` as its one form classification label, then add `documentation` and `documentation:architecture`. `documentation` identifies documentation work generally; `documentation:architecture` specializes it for DAT, C4, architectural diagrams, and related maintenance. This classification is independent from `test-scenario-task`, which is reserved for the deferred UX automation workflow.
 
 The issue records a baseline or change range and inspects:
 
