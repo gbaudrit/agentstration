@@ -88,25 +88,64 @@ public sealed class MainLayoutPlatformStatusTests
         {
             Assert.AreEqual(categoryLabel, rendered.Find(".notification-filter span").TextContent);
             Assert.AreEqual(storage, rendered.Find("option[value='storage']").TextContent);
-            var card = rendered.FindAll(".console-notice").Single(notice => notice.TextContent.Contains("Low disk space", StringComparison.Ordinal));
-            var summary = card.QuerySelector("summary")!;
-            StringAssert.Contains(summary.TextContent, "5% remaining.");
-            StringAssert.Contains(summary.TextContent, sender);
-            Assert.IsFalse(summary.TextContent.Contains(initiator, StringComparison.Ordinal));
-            Assert.IsFalse(card.QuerySelector("details")!.HasAttribute("open"));
-            Assert.AreEqual("The next backup may run out of space.", card.QuerySelector(".notice-description")!.TextContent);
-            CollectionAssert.AreEqual(new[] { "Volume", "Free space" }, card.QuerySelectorAll("dt").Select(label => label.TextContent).ToArray());
-            Assert.AreEqual(initiator, card.QuerySelector(".notice-footer span")!.TextContent);
-            Assert.AreEqual(execution, card.QuerySelector(".notice-footer a")!.TextContent.Trim());
+            StringAssert.Contains(rendered.Find(".console-notice").TextContent, sender);
+            Assert.AreEqual("5% remaining.", rendered.Find(".notice-preview").TextContent);
+            Assert.AreEqual("false", rendered.Find(".notice-toggle").GetAttribute("aria-expanded"));
+            Assert.IsEmpty(rendered.FindAll(".notice-description"));
         });
+
+        Assert.AreEqual("/flows/backup?context=%2Finstance#overview", rendered.Find(".notice-controls a").GetAttribute("href"));
+        rendered.Find(".notice-toggle").Click();
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("true", rendered.Find(".notice-toggle").GetAttribute("aria-expanded"));
+            Assert.AreEqual("The next backup may run out of space.", rendered.Find(".notice-description").TextContent);
+            CollectionAssert.AreEqual(new[] { "Volume", "Free space" }, rendered.FindAll(".notice-inline-details dt").Select(label => label.TextContent).ToArray());
+            Assert.AreEqual(initiator, rendered.Find(".notice-initiator").TextContent);
+        });
+        rendered.Find(".notice-toggle").Click();
+        Assert.IsEmpty(rendered.FindAll(".notice-description"));
 
         rendered.Find(".notification-filter select").Change("storage");
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".console-notice")));
+        rendered.Find(".notice-title").Click();
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
+            Assert.IsTrue(rendered.FindAll(".reader-actions button")[1].HasAttribute("disabled"));
+        });
+        rendered.Find(".reader-header button").Click();
+        Assert.IsEmpty(rendered.FindAll(".reader-content"));
+
         rendered.Find(".notification-filter select").Change(string.Empty);
         rendered.WaitForAssertion(() => Assert.HasCount(2, rendered.FindAll(".console-notice")));
-
-        rendered.Find(".notice-footer a").Click();
+        rendered.Find(".notice-title").Click();
+        rendered.FindAll(".reader-actions button")[1].Click();
+        Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
+        rendered.FindAll(".reader-actions button")[0].Click();
+        Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
+        rendered.FindAll(".reader-actions a").Single(link => link.TextContent.Trim() == execution).Click();
         rendered.WaitForAssertion(() => Assert.IsEmpty(rendered.FindAll("[data-testid='console-notifications-panel']")));
+    }
+
+    [TestMethod]
+    public void NotificationDatesUseCalendarDaysAndLocalizedClockFormats()
+    {
+        using var culture = new CultureScope("fr-FR");
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<TimeProvider>(new NotificationClock());
+        var card = context.Render<ConsoleNotificationCard>(parameters => parameters.Add(value => value.Item,
+            new NotificationItem(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch, UiStatus.Info)));
+        Assert.AreEqual("Hier à 00:00", card.Find("time").TextContent);
+        card.Render(parameters => parameters.Add(value => value.Item,
+            new NotificationItem(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch.AddDays(-1), UiStatus.Info)));
+        Assert.AreEqual("31/12/1969 à 00:00", card.Find("time").TextContent);
+    }
+
+    private sealed class NotificationClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddDays(1);
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
     [TestMethod]
@@ -208,10 +247,11 @@ public sealed class MainLayoutPlatformStatusTests
             InitiatedBy = new("principal", "Alice"),
             Description = "The next backup may run out of space.",
             Infos = [KeyValuePair.Create("Volume", "/data"), KeyValuePair.Create("Free space", "12 GB")],
-            ExecutionUrl = "/flow-runs/daily-backup"
+            ExecutionUrl = "/flow-runs/daily-backup",
+            ActionUrl = "/flows/backup?context=%2Finstance#overview"
         };
 
-        private readonly NotificationItem other = new(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch, UiStatus.Info);
+        private readonly NotificationItem other = new(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch.AddMinutes(-1), UiStatus.Info);
 
         public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
             Task.FromResult(new ConsoleNotificationInbox(category == "storage" ? [storage] : [storage, other], 2)

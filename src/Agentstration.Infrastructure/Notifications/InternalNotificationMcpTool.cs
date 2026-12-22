@@ -22,11 +22,11 @@ public sealed class WorkNotificationMcpToolDefinitionProvider : IInternalMcpTool
         description = "Optional category identifier, such as storage."
     };
 
-    private static readonly object Severity = new
+    private static readonly object SeverityInput = new
     {
         type = "string",
-        @enum = new[] { "info", "success", "warning", "error" },
-        description = "Optional notification severity. Defaults to info."
+        pattern = @"^(?:[Ii][Nn][Ff][Oo]|[Ss][Uu][Cc][Cc][Ee][Ss][Ss]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg]|[Ee][Rr][Rr][Oo][Rr])$(?![\s\S])",
+        description = "Optional severity: info, success, warning, or error, regardless of case. Defaults to info."
     };
 
     private static readonly object Details = new
@@ -68,7 +68,7 @@ public sealed class WorkNotificationMcpToolDefinitionProvider : IInternalMcpTool
                 title = new { type = "string", maxLength = 200, pattern = @"\S", description = "Short user-visible notification heading." },
                 message = new { type = "string", maxLength = 4000, pattern = @"\S", description = "Short user-visible notification preview." },
                 category = Category,
-                severity = Severity,
+                severity = SeverityInput,
                 details = Details,
                 actionUrl = new { type = "string", maxLength = 2048, pattern = @"^/(?!/)[^\\]*$", description = "Optional local absolute Agentstration path beginning with one slash. External URLs and backslashes are not supported." },
                 dryRun = new { type = "boolean", description = "Returns a notification preview without creating it." }
@@ -87,7 +87,7 @@ public sealed class WorkNotificationMcpToolDefinitionProvider : IInternalMcpTool
                 title = new { type = "string" },
                 message = new { type = "string" },
                 category = Category,
-                severity = Severity,
+                severity = new { type = "string", @enum = new[] { "info", "success", "warning", "error" } },
                 details = Details,
                 actionUrl = new { type = "string" }
             },

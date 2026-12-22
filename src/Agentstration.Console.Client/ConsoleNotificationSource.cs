@@ -19,6 +19,7 @@ public sealed class ConsoleNotificationSource(HttpClient httpClient) : IConsoleN
             item.Id, item.Title, item.Message, item.CreatedAt, Status(item), item.IsRead)
         {
             Category = item.Category,
+            ActionUrl = item.ActionUrl,
             Description = item.Details?.Description,
             Infos = item.Details?.Infos?.Select(row => KeyValuePair.Create(row.Key, row.Value)).ToArray() ?? [],
             Sender = item.Sender is { } sender ? new(sender.Kind, sender.DisplayName) : null,
@@ -33,7 +34,7 @@ public sealed class ConsoleNotificationSource(HttpClient httpClient) : IConsoleN
         };
     }
 
-    private static UiStatus Status(WorkNotificationInboxItem item) => item.Severity switch
+    private static UiStatus Status(WorkNotificationInboxItem item) => item.Severity?.ToLowerInvariant() switch
     {
         "info" => UiStatus.Info,
         "success" => UiStatus.Success,

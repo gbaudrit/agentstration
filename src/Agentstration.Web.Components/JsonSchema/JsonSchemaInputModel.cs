@@ -41,7 +41,10 @@ public sealed record JsonSchemaInputNode(
     string? Pattern,
     string? Format,
     IReadOnlyList<JsonSchemaInputNode>? Variants = null,
-    bool ExclusiveVariants = false);
+    bool ExclusiveVariants = false)
+{
+    public IReadOnlyDictionary<string, string>? ChoiceLabels { get; init; }
+}
 
 internal sealed record JsonSchemaInputAnalysis(JsonSchemaInputNode? Root, string? FallbackReason)
 {

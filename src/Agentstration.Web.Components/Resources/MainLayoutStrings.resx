@@ -68,4 +68,15 @@
 <data name="NotificationInitiator" xml:space="preserve"><value>Started by {0}</value></data>
 <data name="NotificationViewRun" xml:space="preserve"><value>View run</value></data>
 <data name="NotificationScheduledTrigger" xml:space="preserve"><value>Scheduled trigger</value></data>
+  <data name="NotificationOpenLink" xml:space="preserve"><value>Open link</value></data>
+  <data name="NotificationExpand" xml:space="preserve"><value>Expand notification details</value></data>
+  <data name="NotificationCollapse" xml:space="preserve"><value>Collapse notification details</value></data>
+  <data name="NotificationDetails" xml:space="preserve"><value>Notification details</value></data>
+  <data name="NotificationCloseReader" xml:space="preserve"><value>Close notification reader</value></data>
+  <data name="NotificationPosition" xml:space="preserve"><value>{0} of {1}</value></data>
+  <data name="NotificationPrevious" xml:space="preserve"><value>Previous</value></data>
+  <data name="NotificationNext" xml:space="preserve"><value>Next</value></data>
+  <data name="NotificationTodayAt" xml:space="preserve"><value>Today at {0}</value></data>
+  <data name="NotificationYesterdayAt" xml:space="preserve"><value>Yesterday at {0}</value></data>
+  <data name="NotificationDateAt" xml:space="preserve"><value>{0} at {1}</value></data>
 </root>

@@ -50,6 +50,7 @@ public sealed record WorkTaskPageResponse(IReadOnlyList<WorkTaskResponse> Value)
 public sealed record WorkNotificationPageResponse(IReadOnlyList<WorkNotification> Value);
 public sealed record WorkNotificationInboxItem(Guid Id, WorkNotificationKind Kind, string Title, string Message, DateTimeOffset CreatedAt, bool IsRead)
 {
+    public string? ActionUrl { get; init; }
     public string? Category { get; init; }
     public string? Severity { get; init; }
     public WorkNotificationDetails? Details { get; init; }

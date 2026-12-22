@@ -11,7 +11,7 @@
     }
     @if (Schema.AllowedValues.Count > 0)
     {
-        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableSelect TValue="string" AllowClear="@(!Schema.Required && (!PreservePresence || ValueRemoved.HasDelegate))" Value="@Convert.ToString(SerializedValue, System.Globalization.CultureInfo.InvariantCulture)" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(Schema.Required || PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@Display(option)</option> }</ClearableSelect></FormField>
+        <FormField Label="@Label" Required="@Schema.Required" Tooltip="@RulesText" Help="@HelpText" Validation="@FieldValidation"><ClearableSelect TValue="string" AllowClear="@(!Schema.Required && (!PreservePresence || ValueRemoved.HasDelegate))" Value="@SelectedEnumValue" disabled="@FieldDisabled" ValueChanged="changed => ChangeEnumAsync(new ChangeEventArgs { Value = changed })"><option value="" disabled="@(Schema.Required || PreservePresence && !ValueRemoved.HasDelegate)">@Localizer["NotSet"]</option>@foreach (var option in Schema.AllowedValues) { <option value="@option.GetRawText()">@ChoiceLabel(option)</option> }</ClearableSelect></FormField>
     }
     else if (Schema.Kind == JsonSchemaInputKind.Union)
     {
@@ -170,6 +170,24 @@
             return -1;
         }
     }
+    private string? SelectedEnumValue
+    {
+        get
+        {
+            if (Schema.ChoiceLabels is not null && Value is JsonValue json && json.TryGetValue<string>(out var value))
+            {
+                foreach (var option in Schema.AllowedValues)
+                    if (option.ValueKind == JsonValueKind.String && string.Equals(option.GetString(), value, StringComparison.OrdinalIgnoreCase))
+                        return option.GetRawText();
+            }
+            return Convert.ToString(SerializedValue, CultureInfo.InvariantCulture);
+        }
+    }
+
+    private string ChoiceLabel(JsonElement option) =>
+        option.ValueKind == JsonValueKind.String && Schema.ChoiceLabels?.TryGetValue(option.GetString()!, out var label) == true
+            ? label : Display(option);
+
     private string Label => Schema.Title ?? Schema.Name;
     private string VariantLabel(JsonSchemaInputNode variant)
     {

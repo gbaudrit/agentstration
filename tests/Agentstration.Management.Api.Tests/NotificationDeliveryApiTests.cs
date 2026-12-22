@@ -49,8 +49,9 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         {
             title = "Instance notice",
             message = "A notification from the Console.",
-            category = "storage",
-            severity = "warning",
+            category = "STORAGE",
+            severity = "WaRnInG",
+            actionUrl = "/flows/backup?scopeRef=%2Finstance#overview",
             details = new
             {
                 description = "The next backup could run out of space.",
@@ -86,6 +87,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.IsFalse(item.IsRead);
         Assert.AreEqual("storage", item.Category);
         Assert.AreEqual("warning", item.Severity);
+        Assert.AreEqual("/flows/backup?scopeRef=%2Finstance#overview", item.ActionUrl);
         Assert.AreEqual("The next backup could run out of space.", item.Details?.Description);
         CollectionAssert.AreEqual(new[] { new WorkNotificationInfo("Volume", "/data"), new WorkNotificationInfo("Free space", "12 GB") },
             item.Details?.Infos?.ToArray());
@@ -93,7 +95,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.AreEqual(item.Sender, item.InitiatedBy);
         Assert.IsNull(item.FlowRunId);
         CollectionAssert.AreEqual(new[] { "storage" }, inbox.Categories.ToArray());
-        Assert.HasCount(1, (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath + "?category=storage"))!.Items);
+        Assert.HasCount(1, (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath + "?category=StOrAgE"))!.Items);
         var otherCategory = (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath + "?category=other"))!;
         Assert.IsEmpty(otherCategory.Items);
         Assert.AreEqual(1, otherCategory.UnreadCount);

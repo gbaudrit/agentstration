@@ -44,7 +44,7 @@ public static class WorkEndpoints
         var current = requestContext.Current;
         var workspaceId = new WorkspaceId(current.WorkspaceId);
         var notifications = await service.ListNotificationsAsync(workspaceId, null, token);
-        var latest = notifications.Where(item => category is null || item.Category == category).Take(50).ToArray();
+        var latest = notifications.Where(item => category is null || string.Equals(item.Category, category, StringComparison.OrdinalIgnoreCase)).Take(50).ToArray();
         var logicalScope = requestContext.AccessMode switch
         {
             ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
@@ -72,7 +72,8 @@ public static class WorkEndpoints
             var run = item.SourceRunId is { } sourceId ? readableRuns.GetValueOrDefault(sourceId) : null;
             return new WorkNotificationInboxItem(item.Id.Value, item.Kind, item.Title, item.Message, item.CreatedAt, item.ReadAt is not null)
             {
-                Category = item.Category,
+                Category = item.Category?.ToLowerInvariant(),
+                ActionUrl = item.ActionUrl is { } url && WorkplaceService.IsLocalNotificationActionUrl(url) ? url : null,
                 Severity = item.Severity,
                 Details = item.Details,
                 Sender = item.Sender,
@@ -82,7 +83,7 @@ public static class WorkEndpoints
             };
         }).ToArray(), notifications.Count(item => item.ReadAt is null))
         {
-            Categories = notifications.Select(item => item.Category).OfType<string>().Distinct(StringComparer.Ordinal)
+            Categories = notifications.Select(item => item.Category).OfType<string>().Select(value => value.ToLowerInvariant()).Distinct(StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal).ToArray()
         };
     }

@@ -1,0 +1,32 @@
+@using Agentstration.Web.Components.Localization
+@using Microsoft.Extensions.Localization
+@inject IStringLocalizer<MainLayoutStrings> Localizer
+
+<div class="notice-details">
+    @if (ShowMessage)
+    {
+        <p class="notice-full-message">@Item.Message</p>
+    }
+    @if (Item.Infos.Count > 0)
+    {
+        <dl class="notice-facts">
+            @foreach (var (key, value) in Item.Infos)
+            {
+                <div><dt>@key</dt><dd>@value</dd></div>
+            }
+        </dl>
+    }
+    @if (Item.Description is { } description)
+    {
+        <p class="notice-description">@description</p>
+    }
+    @if (ConsoleNotificationText.Actor(Localizer, Item.InitiatedBy) is { } initiator)
+    {
+        <p class="notice-initiator">@Localizer["NotificationInitiator", initiator]</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public NotificationItem Item { get; set; } = default!;
+    [Parameter] public bool ShowMessage { get; set; }
+}

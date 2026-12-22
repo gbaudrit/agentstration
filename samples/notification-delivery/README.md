@@ -34,6 +34,8 @@ For a notification with expandable details, add optional `category`, `severity`,
 }
 ```
 
-Categories are lowercase identifiers such as `storage`; severity accepts `info`, `success`, `warning`, or `error` and defaults to `info`. Supply a plain-text description, ordered information rows, or both. The Console displays the short message before expansion. When passing these fields through a reusable delivery Flow, declare them in its input contract and map them into the atomic Tool step.
+Categories such as `storage` are case-insensitive identifiers. Severity accepts `info`, `success`, `warning`, or `error` regardless of case and defaults to `info`. Supply a plain-text description, ordered information rows, or both. The Console displays the short message before expansion. When passing these fields through a reusable delivery Flow, declare them in its input contract and map them into the atomic Tool step.
 
 The category filter selects the 50 newest matching notifications in the active context. The unread count and **Mark all as read** always apply to the entire context. The sender and initiator come from authenticated execution context. For nested delivery Flows, the sender is the business Flow that started the chain, and the initiator is the principal or scheduled trigger. The Console links to the source Flow Run and step when the viewer has access to that run.
+
+Use the chevron to expand details in the notification drawer. Select a notification title to read the full text in a dialog and move through the active category. Supply an optional local `actionUrl` to show a direct link in the drawer and in the reader. Query parameters and fragments are preserved.

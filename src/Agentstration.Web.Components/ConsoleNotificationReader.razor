@@ -1,0 +1,69 @@
+@using Agentstration.Web.Components.Localization
+@using Microsoft.Extensions.Localization
+@inject IStringLocalizer<MainLayoutStrings> Localizer
+@inject TimeProvider Clock
+
+<div class="notification-reader-host">
+    <ModalFrame IsOpen="@(Item is not null)" TitleId="@titleId" Class="notification-reader" OnClose="OnClose">
+        @if (Item is { } item)
+        {
+            <header class="reader-header">
+                <span aria-live="polite">@Localizer["NotificationPosition", Index + 1, Count]</span>
+                <button type="button" class="icon-button" aria-label="@Localizer["NotificationCloseReader"]" @onclick="OnClose">
+                    <UiIcon Name="x" />
+                </button>
+            </header>
+            <section @key="item.Id" class="reader-content" tabindex="0" aria-labelledby="@titleId">
+                <h2 id="@titleId">@item.Title</h2>
+                <div class="reader-tags">
+                    <StatusBadge Text="@Localizer[$"NotificationTone.{item.Status}"]" Status="@item.Status" />
+                    @if (item.Category is { } category)
+                    {
+                        <span class="reader-category">@ConsoleNotificationText.Category(Localizer, category)</span>
+                    }
+                </div>
+                <div class="reader-meta">
+                    @if (ConsoleNotificationText.Actor(Localizer, item.Sender) is { } sender)
+                    {
+                        <span>@Localizer["NotificationSender", sender]</span>
+                    }
+                    <time datetime="@item.Timestamp.ToString("O")">@ConsoleNotificationText.Timestamp(Localizer, item.Timestamp, Clock)</time>
+                </div>
+                <ConsoleNotificationDetails Item="item" ShowMessage="true" />
+            </section>
+            <footer class="reader-footer">
+                <div class="reader-actions">
+                    <button class="button-secondary" type="button" disabled="@(Index <= 0)" @onclick="() => OnMove.InvokeAsync(-1)">
+                        <UiIcon Name="chevron-left" /> @Localizer["NotificationPrevious"]
+                    </button>
+                    <button class="button-secondary" type="button" disabled="@(Index + 1 >= Count)" @onclick="() => OnMove.InvokeAsync(1)">
+                        @Localizer["NotificationNext"] <UiIcon Name="chevron-right" />
+                    </button>
+                </div>
+                @if (item.ExecutionUrl is not null || item.ActionUrl is not null)
+                {
+                    <div class="reader-actions">
+                        @if (item.ExecutionUrl is { } execution)
+                        {
+                            <a class="button-secondary" href="@execution" @onclick="OnNavigate">@Localizer["NotificationViewRun"]</a>
+                        }
+                        @if (item.ActionUrl is { } action)
+                        {
+                            <a class="button-primary" href="@action" @onclick="OnNavigate"><UiIcon Name="link" /> @Localizer["NotificationOpenLink"]</a>
+                        }
+                    </div>
+                }
+            </footer>
+        }
+    </ModalFrame>
+</div>
+
+@code {
+    [Parameter] public NotificationItem? Item { get; set; }
+    [Parameter] public int Index { get; set; }
+    [Parameter] public int Count { get; set; }
+    [Parameter] public EventCallback<int> OnMove { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnNavigate { get; set; }
+    private readonly string titleId = $"notification-reader-{Guid.NewGuid():N}";
+}

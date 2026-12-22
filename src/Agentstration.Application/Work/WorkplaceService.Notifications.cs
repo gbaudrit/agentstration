@@ -24,7 +24,7 @@ public sealed partial class WorkplaceService
         public WorkNotificationActor? InitiatedBy { get; init; }
     }
 
-    public const string NotificationCategoryPattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$";
+    public const string NotificationCategoryPattern = "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$";
     public const int MaximumNotificationCategoryLength = 64;
     public const int MaximumNotificationDescriptionLength = 8_000;
     public const int MaximumNotificationInfoCount = 20;
@@ -86,12 +86,13 @@ public sealed partial class WorkplaceService
         var title = Required(command.Title, nameof(command.Title), 200);
         var message = Required(command.Message, nameof(command.Message), 4_000);
         if (command.ActionUrl is { Length: > 2_048 }) throw new WorkValidationException("notification_action_url_too_long", "Notification actionUrl cannot exceed 2048 characters.");
-        if (command.ActionUrl is { } actionUrl && (actionUrl.Length == 0 || actionUrl[0] != '/' || actionUrl.StartsWith("//", StringComparison.Ordinal) || actionUrl.Contains('\\')))
+        if (command.ActionUrl is { } actionUrl && !IsLocalNotificationActionUrl(actionUrl))
             throw new WorkValidationException("notification_action_url_invalid", "Notification actionUrl must be a local absolute path.");
         if (command.Category is { } category &&
             (category.Length > MaximumNotificationCategoryLength || category != category.Trim() || !NotificationCategoryRegex().IsMatch(category)))
-            throw new WorkValidationException("notification_category_invalid", "Notification category must be a lowercase identifier of at most 64 characters.");
-        if (command.Severity is not (null or "info" or "success" or "warning" or "error"))
+            throw new WorkValidationException("notification_category_invalid", "Notification category must be an identifier of at most 64 characters.");
+        var severity = command.Severity?.ToLowerInvariant();
+        if (severity is not (null or "info" or "success" or "warning" or "error"))
             throw new WorkValidationException("notification_severity_invalid", "Notification severity must be info, success, warning, or error.");
 
         WorkNotificationDetails? details = null;
@@ -114,8 +115,19 @@ public sealed partial class WorkplaceService
             details = new(description, infos);
         }
 
-        return command with { Title = title, Message = message, Details = details };
+        return command with
+        {
+            Title = title,
+            Message = message,
+            Category = command.Category?.ToLowerInvariant(),
+            Severity = severity,
+            Details = details
+        };
     }
+
+    public static bool IsLocalNotificationActionUrl(string url) =>
+        url.Length is > 0 and <= 2_048 && url[0] == '/' && !url.StartsWith("//", StringComparison.Ordinal)
+        && !url.Contains('\\') && !url.Any(char.IsControl);
 
     [System.Text.RegularExpressions.GeneratedRegex(NotificationCategoryPattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
     private static partial System.Text.RegularExpressions.Regex NotificationCategoryRegex();

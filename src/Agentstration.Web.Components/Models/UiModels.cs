@@ -22,6 +22,7 @@ public sealed record NotificationItem(Guid Id, string Title, string Message, Dat
     public NotificationActor? Sender { get; init; }
     public NotificationActor? InitiatedBy { get; init; }
     public string? ExecutionUrl { get; init; }
+    public string? ActionUrl { get; init; }
 }
 
 public sealed record NotificationActor(string Kind, string? DisplayName);

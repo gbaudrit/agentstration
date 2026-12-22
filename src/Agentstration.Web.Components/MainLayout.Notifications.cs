@@ -13,6 +13,7 @@ public partial class MainLayout
     private bool markingNotificationsRead;
     private string? notificationError;
     private string? notificationCategory;
+    private Guid? readingNotificationId;
 
     private string? NotificationScope => !ContextState.IsLoading && ContextState.Error is null
         && ContextMatchesLocation && ContextState.HasPermission("runs/read")
@@ -36,12 +37,36 @@ public partial class MainLayout
 
     private Task ToggleNotificationsAsync()
     {
+        if (Notifications.IsPanelOpen)
+        {
+            CloseNotificationPanel();
+            return Task.CompletedTask;
+        }
         Notifications.TogglePanel();
-        return Notifications.IsPanelOpen ? RefreshNotificationsAsync() : Task.CompletedTask;
+        return RefreshNotificationsAsync();
+    }
+
+    private void OpenNotificationReader(Guid id) => readingNotificationId = id;
+
+    private void CloseNotificationReader() => readingNotificationId = null;
+
+    private void CloseNotificationPanel()
+    {
+        CloseNotificationReader();
+        Notifications.ClosePanel();
+    }
+
+    private void MoveNotificationReader(int offset)
+    {
+        var items = VisibleNotifications.ToList();
+        var index = items.FindIndex(item => item.Id == readingNotificationId);
+        if (index >= 0 && index + offset >= 0 && index + offset < items.Count)
+            readingNotificationId = items[index + offset].Id;
     }
 
     private Task FilterNotificationsAsync(ChangeEventArgs args)
     {
+        CloseNotificationReader();
         notificationCategory = args.Value is string { Length: > 0 } category ? category : null;
         return RefreshNotificationsAsync();
     }
@@ -54,6 +79,7 @@ public partial class MainLayout
         var version = ++notificationRefreshVersion;
         if (scope != loadedNotificationScope)
         {
+            CloseNotificationReader();
             inbox = null;
             notificationCategory = null;
         }

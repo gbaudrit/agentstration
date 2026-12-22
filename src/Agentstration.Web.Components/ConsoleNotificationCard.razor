@@ -1,75 +1,57 @@
 @using Agentstration.Web.Components.Localization
 @using Microsoft.Extensions.Localization
 @inject IStringLocalizer<MainLayoutStrings> Localizer
+@inject TimeProvider Clock
 
 <article class="console-notice @(Item.IsRead ? null : "console-notice-unread")">
-    <details>
-        <summary>
-            <span class="notice-heading">
-                <strong>@Item.Title</strong>
-                <span class="notice-chevron" aria-hidden="true"><UiIcon Name="chevron-down" /></span>
-            </span>
-            <span class="notice-tags">
-                <StatusBadge Text="@Localizer[$"NotificationTone.{Item.Status}"]" Status="@Item.Status" />
-                @if (Item.Category is { } category)
-                {
-                    <span class="notice-category">@CategoryLabel(Localizer, category)</span>
-                }
-            </span>
-            <span class="notice-preview @(Item.Description is null ? "notice-preview-wrappable" : null)">@Item.Message</span>
-            <span class="notice-meta">
-                @if (ActorLabel(Item.Sender) is { } sender)
-                {
-                    <span class="notice-sender">@Localizer["NotificationSender", sender]</span>
-                }
-                <time datetime="@Item.Timestamp.ToString("O")">@Item.Timestamp.LocalDateTime.ToString("g")</time>
-            </span>
-        </summary>
-        @{ var initiator = ActorLabel(Item.InitiatedBy); }
-        @if (Item.Infos.Count > 0 || Item.Description is not null || initiator is not null || Item.ExecutionUrl is not null)
+    <button class="notice-title" type="button" aria-haspopup="dialog" @onclick="() => OnOpen.InvokeAsync(Item.Id)">
+        <span>@Item.Title</span>
+    </button>
+    <div class="notice-tags">
+        <StatusBadge Text="@Localizer[$"NotificationTone.{Item.Status}"]" Status="@Item.Status" />
+        @if (Item.Category is { } category)
         {
-            <div class="notice-body">
-                @if (Item.Infos.Count > 0)
-                {
-                    <dl class="notice-facts">
-                        @foreach (var (key, value) in Item.Infos)
-                        {
-                            <div><dt>@key</dt><dd>@value</dd></div>
-                        }
-                    </dl>
-                }
-                @if (Item.Description is { } description)
-                {
-                    <p class="notice-description">@description</p>
-                }
-                @if (initiator is not null || Item.ExecutionUrl is not null)
-                {
-                    <div class="notice-footer">
-                        @if (initiator is not null)
-                        {
-                            <span>@Localizer["NotificationInitiator", initiator]</span>
-                        }
-                        @if (Item.ExecutionUrl is { } url)
-                        {
-                            <a href="@url" @onclick="OnExecutionLinkClicked">@Localizer["NotificationViewRun"] <UiIcon Name="arrow-right" /></a>
-                        }
-                    </div>
-                }
-            </div>
+            <span class="notice-category">@ConsoleNotificationText.Category(Localizer, category)</span>
         }
-    </details>
+    </div>
+    <p class="notice-preview">@Item.Message</p>
+    <div class="notice-meta">
+        @if (ConsoleNotificationText.Actor(Localizer, Item.Sender) is { } sender)
+        {
+            <span class="notice-sender">@Localizer["NotificationSender", sender]</span>
+        }
+        <div class="notice-controls">
+            <time datetime="@Item.Timestamp.ToString("O")">@ConsoleNotificationText.Timestamp(Localizer, Item.Timestamp, Clock)</time>
+            @if (Item.ActionUrl is { } url)
+            {
+                <a class="icon-button" href="@url" aria-label="@Localizer["NotificationOpenLink"]" title="@Localizer["NotificationOpenLink"]" @onclick="OnNavigate">
+                    <UiIcon Name="link" />
+                </a>
+            }
+            <button type="button" class="icon-button notice-toggle" aria-expanded="@(expanded ? "true" : "false")"
+                    aria-controls="@detailId" aria-label="@Localizer[expanded ? "NotificationCollapse" : "NotificationExpand"]"
+                    @onclick="() => expanded = !expanded">
+                <UiIcon Name="@(expanded ? "chevron-up" : "chevron-down")" />
+            </button>
+        </div>
+    </div>
+    <section id="@detailId" class="notice-inline-details" hidden="@(!expanded)"
+             aria-label="@Localizer["NotificationDetails"]" tabindex="0">
+        @if (expanded)
+        {
+            <ConsoleNotificationDetails Item="Item" ShowMessage="@(Item.Description is null)" />
+            @if (Item.ExecutionUrl is { } execution)
+            {
+                <a class="notice-run-link" href="@execution" @onclick="OnNavigate">@Localizer["NotificationViewRun"]</a>
+            }
+        }
+    </section>
 </article>
 
 @code {
     [Parameter, EditorRequired] public NotificationItem Item { get; set; } = default!;
-    [Parameter] public EventCallback OnExecutionLinkClicked { get; set; }
-
-    internal static string CategoryLabel(IStringLocalizer<MainLayoutStrings> localizer, string category)
-    {
-        var label = localizer[$"NotificationCategory.{category}"];
-        return label.ResourceNotFound ? category : label.Value;
-    }
-
-    private string? ActorLabel(NotificationActor? actor) => actor?.DisplayName ??
-        (actor?.Kind == "trigger" ? Localizer["NotificationScheduledTrigger"].Value : null);
+    [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+    [Parameter] public EventCallback OnNavigate { get; set; }
+    private bool expanded;
+    private string detailId => $"notification-details-{Item.Id:N}";
 }
