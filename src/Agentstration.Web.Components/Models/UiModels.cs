@@ -25,5 +25,8 @@ public sealed record NotificationItem(Guid Id, string Title, string Message, Dat
     public string? ActionUrl { get; init; }
 }
 
-public sealed record NotificationActor(string Kind, string? DisplayName);
+public sealed record NotificationActor(string Kind, string? DisplayName)
+{
+    public string? Reference { get; init; }
+}
 

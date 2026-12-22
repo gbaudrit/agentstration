@@ -79,4 +79,6 @@
   <data name="NotificationTodayAt" xml:space="preserve"><value>Today at {0}</value></data>
   <data name="NotificationYesterdayAt" xml:space="preserve"><value>Yesterday at {0}</value></data>
   <data name="NotificationDateAt" xml:space="preserve"><value>{0} at {1}</value></data>
+  <data name="NotificationCopy" xml:space="preserve"><value>Copy notification</value></data>
+  <data name="NotificationMarkReadFailed" xml:space="preserve"><value>Could not mark this notification as read. Reopen it to try again.</value></data>
 </root>

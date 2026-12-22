@@ -37,7 +37,28 @@ public sealed partial class WorkplaceService
 
     public async Task<int> UnreadCountAsync(WorkspaceId workspaceId, CancellationToken token) => (await repository.ListNotificationsAsync(workspaceId, true, token)).Count;
 
-    public async Task<WorkNotification> MarkNotificationReadAsync(WorkspaceId workspaceId, WorkNotificationId id, CancellationToken token) { var value = await repository.GetNotificationAsync(workspaceId, id, token) ?? throw new KeyNotFoundException($"Notification '{id}' was not found."); if (value.ReadAt is not null) return value; var updated = value with { ReadAt = timeProvider.GetUtcNow(), Version = value.Version + 1 }; await repository.SaveNotificationAsync(updated, value.Version, token); await PublishAsync(new NotificationUpdatedEvent(EventId(), workspaceId.Value, Sequence(), updated.ReadAt.Value, updated), token); return updated; }
+    public async Task<WorkNotification> MarkNotificationReadAsync(WorkspaceId workspaceId, WorkNotificationId id, CancellationToken token)
+    {
+        var notification = await repository.GetNotificationAsync(workspaceId, id, token)
+            ?? throw new KeyNotFoundException($"Notification '{id}' was not found.");
+        if (notification.ReadAt is not null)
+            return notification;
+
+        var updated = notification with { ReadAt = timeProvider.GetUtcNow(), Version = notification.Version + 1 };
+        try
+        {
+            await repository.SaveNotificationAsync(updated, notification.Version, token);
+        }
+        catch (WorkplaceConcurrencyException)
+        {
+            if (await repository.GetNotificationAsync(workspaceId, id, token) is { ReadAt: not null } alreadyRead)
+                return alreadyRead;
+            throw;
+        }
+
+        await PublishAsync(new NotificationUpdatedEvent(EventId(), workspaceId.Value, Sequence(), updated.ReadAt.Value, updated), token);
+        return updated;
+    }
 
     public async Task MarkAllNotificationsReadAsync(WorkspaceId workspaceId, CancellationToken token) { foreach (var value in await repository.ListNotificationsAsync(workspaceId, true, token)) await MarkNotificationReadAsync(workspaceId, value.Id, token); await PublishAsync(new UnreadNotificationCountChangedEvent(EventId(), workspaceId.Value, Sequence(), timeProvider.GetUtcNow(), 0), token); }
 

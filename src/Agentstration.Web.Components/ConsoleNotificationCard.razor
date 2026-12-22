@@ -5,20 +5,20 @@
 
 <article class="console-notice @(Item.IsRead ? null : "console-notice-unread")">
     <button class="notice-title" type="button" aria-haspopup="dialog" @onclick="() => OnOpen.InvokeAsync(Item.Id)">
-        <span>@Item.Title</span>
+        <span data-notification-ellipsis>@Item.Title</span>
     </button>
     <div class="notice-tags">
         <StatusBadge Text="@Localizer[$"NotificationTone.{Item.Status}"]" Status="@Item.Status" />
         @if (Item.Category is { } category)
         {
-            <span class="notice-category">@ConsoleNotificationText.Category(Localizer, category)</span>
+            <span class="notice-category" data-notification-ellipsis>@ConsoleNotificationText.Category(Localizer, category)</span>
         }
     </div>
-    <p class="notice-preview">@Item.Message</p>
+    <p class="notice-preview" data-notification-ellipsis>@Item.Message</p>
     <div class="notice-meta">
         @if (ConsoleNotificationText.Actor(Localizer, Item.Sender) is { } sender)
         {
-            <span class="notice-sender">@Localizer["NotificationSender", sender]</span>
+            <span class="notice-sender" data-notification-ellipsis>@Localizer["NotificationSender", sender]</span>
         }
         <div class="notice-controls">
             <time datetime="@Item.Timestamp.ToString("O")">@ConsoleNotificationText.Timestamp(Localizer, Item.Timestamp, Clock)</time>
@@ -30,7 +30,7 @@
             }
             <button type="button" class="icon-button notice-toggle" aria-expanded="@(expanded ? "true" : "false")"
                     aria-controls="@detailId" aria-label="@Localizer[expanded ? "NotificationCollapse" : "NotificationExpand"]"
-                    @onclick="() => expanded = !expanded">
+                    @onclick="ToggleDetailsAsync">
                 <UiIcon Name="@(expanded ? "chevron-up" : "chevron-down")" />
             </button>
         </div>
@@ -51,7 +51,14 @@
 @code {
     [Parameter, EditorRequired] public NotificationItem Item { get; set; } = default!;
     [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+    [Parameter] public EventCallback<Guid> OnExpand { get; set; }
     [Parameter] public EventCallback OnNavigate { get; set; }
     private bool expanded;
     private string detailId => $"notification-details-{Item.Id:N}";
+
+    private Task ToggleDetailsAsync()
+    {
+        expanded = !expanded;
+        return expanded ? OnExpand.InvokeAsync(Item.Id) : Task.CompletedTask;
+    }
 }

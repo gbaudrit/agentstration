@@ -20,7 +20,7 @@
     {
         <p class="notice-description">@description</p>
     }
-    @if (ConsoleNotificationText.Actor(Localizer, Item.InitiatedBy) is { } initiator)
+    @if (ConsoleNotificationText.DistinctInitiator(Localizer, Item) is { } initiator)
     {
         <p class="notice-initiator">@Localizer["NotificationInitiator", initiator]</p>
     }

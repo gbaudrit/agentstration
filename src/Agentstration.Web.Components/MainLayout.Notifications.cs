@@ -14,6 +14,7 @@ public partial class MainLayout
     private string? notificationError;
     private string? notificationCategory;
     private Guid? readingNotificationId;
+    private readonly HashSet<(string Scope, Guid Id)> markingNotifications = [];
 
     private string? NotificationScope => !ContextState.IsLoading && ContextState.Error is null
         && ContextMatchesLocation && ContextState.HasPermission("runs/read")
@@ -46,7 +47,11 @@ public partial class MainLayout
         return RefreshNotificationsAsync();
     }
 
-    private void OpenNotificationReader(Guid id) => readingNotificationId = id;
+    private Task OpenNotificationReaderAsync(Guid id)
+    {
+        readingNotificationId = id;
+        return MarkNotificationReadAsync(id);
+    }
 
     private void CloseNotificationReader() => readingNotificationId = null;
 
@@ -56,12 +61,41 @@ public partial class MainLayout
         Notifications.ClosePanel();
     }
 
-    private void MoveNotificationReader(int offset)
+    private Task MoveNotificationReaderAsync(int offset)
     {
         var items = VisibleNotifications.ToList();
         var index = items.FindIndex(item => item.Id == readingNotificationId);
-        if (index >= 0 && index + offset >= 0 && index + offset < items.Count)
-            readingNotificationId = items[index + offset].Id;
+        var destination = index + offset;
+        return index >= 0 && destination >= 0 && destination < items.Count
+            ? OpenNotificationReaderAsync(items[destination].Id)
+            : Task.CompletedTask;
+    }
+
+    private async Task MarkNotificationReadAsync(Guid id)
+    {
+        Notifications.MarkRead(id);
+        if (NotificationScope is not { } scope || !ContextState.HasPermission("runs/execute")
+            || CurrentInbox?.Items.Any(item => item.Id == id && !item.IsRead) != true
+            || !markingNotifications.Add((scope, id)))
+            return;
+
+        var token = lifetimeCancellation.Token;
+        try
+        {
+            await NotificationSource.MarkReadAsync(scope, id, token);
+            if (scope == NotificationScope && !token.IsCancellationRequested)
+                await RefreshNotificationsAsync();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (scope == NotificationScope)
+                notificationError = "NotificationMarkReadFailed";
+        }
+        finally
+        {
+            markingNotifications.Remove((scope, id));
+        }
     }
 
     private Task FilterNotificationsAsync(ChangeEventArgs args)

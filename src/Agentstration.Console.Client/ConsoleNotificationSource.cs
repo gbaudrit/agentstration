@@ -22,8 +22,8 @@ public sealed class ConsoleNotificationSource(HttpClient httpClient) : IConsoleN
             ActionUrl = item.ActionUrl,
             Description = item.Details?.Description,
             Infos = item.Details?.Infos?.Select(row => KeyValuePair.Create(row.Key, row.Value)).ToArray() ?? [],
-            Sender = item.Sender is { } sender ? new(sender.Kind, sender.DisplayName) : null,
-            InitiatedBy = item.InitiatedBy is { } initiator ? new(initiator.Kind, initiator.DisplayName) : null,
+            Sender = item.Sender is { } sender ? new(sender.Kind, sender.DisplayName) { Reference = sender.Reference } : null,
+            InitiatedBy = item.InitiatedBy is { } initiator ? new(initiator.Kind, initiator.DisplayName) { Reference = initiator.Reference } : null,
             ExecutionUrl = item.FlowRunId is { } runId
                 ? $"/flow-runs/{Uri.EscapeDataString(runId)}?context={Uri.EscapeDataString(scopeRef)}"
                     + (item.FlowStepName is { } step ? $"&step={Uri.EscapeDataString(step)}" : string.Empty)
@@ -49,9 +49,15 @@ public sealed class ConsoleNotificationSource(HttpClient httpClient) : IConsoleN
         }
     };
 
-    public async Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken)
+    public Task MarkReadAsync(string scopeRef, Guid id, CancellationToken cancellationToken) =>
+        PostAsync(scopeRef, $"api/work/notifications/{id:D}/read", cancellationToken);
+
+    public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) =>
+        PostAsync(scopeRef, "api/work/notifications/read-all", cancellationToken);
+
+    private async Task PostAsync(string scopeRef, string path, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "api/work/notifications/read-all");
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
         request.Headers.TryAddWithoutValidation(ConsoleContextHeaders.Name, scopeRef);
         using var response = await httpClient.SendAsync(request, cancellationToken);
         await ApiResponse.EnsureSuccessAsync(response, cancellationToken);

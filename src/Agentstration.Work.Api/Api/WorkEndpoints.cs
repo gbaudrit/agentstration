@@ -29,6 +29,12 @@ public static class WorkEndpoints
         notifications.MapGet("", GetNotificationInboxAsync)
             .WithSummary("Get the latest notifications and unread count for the current context")
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        notifications.MapPost("/{notificationId:guid}/read", MarkNotificationReadAsync)
+            .WithSummary("Mark one notification in the current context as read")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         notifications.MapPost("/read-all", MarkNotificationsReadAsync)
             .WithSummary("Mark notifications in the current context as read")
             .Produces(StatusCodes.Status204NoContent)
@@ -99,6 +105,25 @@ public static class WorkEndpoints
         catch (FlowValidationException exception) when (exception.Code == "flow_run_authorization_denied")
         {
             return false;
+        }
+    }
+
+    private static async Task<IResult> MarkNotificationReadAsync(
+        Guid notificationId, WorkplaceService service, ICurrentRequestContext requestContext, CancellationToken token)
+    {
+        try
+        {
+            await service.MarkNotificationReadAsync(CurrentWorkspace(requestContext), new(notificationId), token);
+            return Results.NoContent();
+        }
+        catch (KeyNotFoundException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "work_notification_not_found");
+        }
+        catch (WorkplaceConcurrencyException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "work_notification_conflict",
+                detail: "The notification changed while it was being marked as read.");
         }
     }
 

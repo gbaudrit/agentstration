@@ -212,7 +212,7 @@
             <div class="notification-list" aria-busy="@(refreshingNotifications ? "true" : "false")">
                 @foreach (var item in visibleNotifications)
                 {
-                    <ConsoleNotificationCard @key="item.Id" Item="item" OnOpen="OpenNotificationReader" OnNavigate="CloseNotificationPanel" />
+                    <ConsoleNotificationCard @key="item.Id" Item="item" OnOpen="OpenNotificationReaderAsync" OnExpand="MarkNotificationReadAsync" OnNavigate="CloseNotificationPanel" />
                 }
             </div>
             @if (visibleNotifications.Count == 0 && CurrentNotificationError is null)
@@ -233,7 +233,7 @@
         </aside>
         <ConsoleNotificationReader Item="@(readerIndex >= 0 ? visibleNotifications[readerIndex] : null)"
                                    Index="readerIndex" Count="visibleNotifications.Count"
-                                   OnMove="MoveNotificationReader" OnClose="CloseNotificationReader" OnNavigate="CloseNotificationPanel" />
+                                   OnMove="MoveNotificationReaderAsync" ReadError="@(CurrentNotificationError == "NotificationMarkReadFailed")" OnClose="CloseNotificationReader" OnNavigate="CloseNotificationPanel" />
     }
 
     @if (commandPaletteOpen)

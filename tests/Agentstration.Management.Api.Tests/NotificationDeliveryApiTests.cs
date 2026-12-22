@@ -102,13 +102,31 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.AreEqual(1, inbox.UnreadCount);
         Assert.IsEmpty((await workspaceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!.Items);
 
+        var readPath = $"{inboxPath}/{item.Id:D}/read";
+        using var wrongContext = await workspaceClient.PostAsync(readPath, null);
+        Assert.AreEqual(HttpStatusCode.NotFound, wrongContext.StatusCode);
+        Assert.AreEqual(1, (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!.UnreadCount);
+
+        var secondArguments = JsonSerializer.SerializeToElement(new { title = "Other notice", message = "Still unread." });
+        using var second = await instanceClient.PostAsJsonAsync(toolPath, new RunToolRequest(secondArguments, ToolRunMode.Execute));
+        Assert.AreEqual(HttpStatusCode.OK, second.StatusCode, await second.Content.ReadAsStringAsync());
+
+        using var read = await instanceClient.PostAsync(readPath, null);
+        Assert.AreEqual(HttpStatusCode.NoContent, read.StatusCode, await read.Content.ReadAsStringAsync());
+        using var repeated = await instanceClient.PostAsync(readPath, null);
+        Assert.AreEqual(HttpStatusCode.NoContent, repeated.StatusCode);
+        var partiallyRead = (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!;
+        Assert.AreEqual(1, partiallyRead.UnreadCount);
+        Assert.IsTrue(partiallyRead.Items.Single(value => value.Id == item.Id).IsRead);
+        Assert.IsFalse(partiallyRead.Items.Single(value => value.Id != item.Id).IsRead);
+
         using var marked = await instanceClient.PostAsync(inboxPath + "/read-all", null);
         Assert.AreEqual(HttpStatusCode.NoContent, marked.StatusCode, await marked.Content.ReadAsStringAsync());
         var readInbox = await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath);
         Assert.IsNotNull(readInbox);
-        Assert.IsTrue(readInbox.Items.Single().IsRead);
+        Assert.IsTrue(readInbox.Items.All(value => value.IsRead));
         Assert.AreEqual(0, readInbox.UnreadCount);
-        Assert.AreEqual(item.Details?.Description, readInbox.Items.Single().Details?.Description);
+        Assert.AreEqual(item.Details?.Description, readInbox.Items.Single(value => value.Id == item.Id).Details?.Description);
     }
 
     [TestMethod]

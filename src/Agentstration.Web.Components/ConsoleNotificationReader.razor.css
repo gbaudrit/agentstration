@@ -1,7 +1,8 @@
 .notification-reader-host ::deep .notification-reader:modal {
     width: min(52rem, calc(100vw - 24px));
     max-width: none;
-    max-height: min(85dvh, 58rem);
+    height: min(85dvh, 40rem);
+    max-height: none;
     padding: 0;
     overflow: hidden;
     border-radius: 16px;
@@ -38,6 +39,21 @@
 
 .reader-content h2 { margin: 0 0 12px; font-size: clamp(1.25rem, 3vw, 1.75rem); }
 
+.reader-tools { display: flex; align-items: center; gap: 8px; }
+.reader-tools ::deep .copy-feedback {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 1;
+    width: max-content;
+    max-width: 13rem;
+    padding: 6px 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+.reader-tools ::deep .copyable-value { position: relative; }
+
 .reader-tags, .reader-meta, .reader-actions {
     display: flex;
     align-items: center;
@@ -69,10 +85,15 @@
 
 .reader-actions :is(a, button) { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; }
 .reader-actions a { text-decoration: none; }
+.reader-actions button[aria-disabled="true"] { opacity: .56; cursor: default; }
+
+@media (max-width: 640px) {
+    .reader-navigation { order: 1; width: 100%; }
+}
 
 @media (max-width: 480px) {
     .notification-reader-host ::deep .notification-reader:modal {
         width: calc(100vw - 16px);
-        max-height: calc(100dvh - 16px);
+        height: min(88dvh, 40rem);
     }
 }
