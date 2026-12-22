@@ -100,25 +100,27 @@ public sealed class DependencyTests
     public void PostgreSqlDocumentImplementationRemainsOutsideProductFamilies()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         var references = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.PostgreSql.csproj", StringComparison.Ordinal)).ToArray();
-        CollectionAssert.AreEqual(new[] { appHostProject }, references);
+        Assert.IsEmpty(references);
+        Assert.Contains("../extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj", appHost, StringComparison.Ordinal);
         var generic = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "asc", "src", "Agentstration.Asc.Abstractions", "Agentstration.Asc.Abstractions.csproj"));
         Assert.DoesNotContain("OData", generic, StringComparison.Ordinal);
         Assert.DoesNotContain("Npgsql", generic, StringComparison.Ordinal);
     }
 
     [TestMethod]
-    public void OnlyAppHostReferencesTheAutonomousOpenDalExtension()
+    public void OpenDalRunsAsAnAutonomousAspireResource()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         var referencingProjects = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.OpenDal.csproj", StringComparison.Ordinal))
             .ToArray();
 
-        CollectionAssert.AreEqual(new[] { appHostProject }, referencingProjects);
+        Assert.IsEmpty(referencingProjects);
+        Assert.Contains("../extensions/Agentstration.Extensions.OpenDal/Agentstration.Extensions.OpenDal.csproj", appHost, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -126,20 +128,17 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.OpenApi", "Agentstration.Extensions.OpenApi.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
         Assert.IsTrue(File.Exists(extensionProject));
         var project = File.ReadAllText(extensionProject);
         Assert.Contains("<PackageReference Include=\"Microsoft.OpenApi\"", project);
         Assert.Contains("<PackageReference Include=\"YamlDotNet\"", project);
-        Assert.Contains("../extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj", File.ReadAllText(appHostProject));
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
             .Select(value => value.Name).ToArray(), "Agentstration.DataSources.Contracts");
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
             .Select(value => value.Name).ToArray(), "Agentstration.Knowledge.Contracts");
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
-            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase))
+            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase))
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.OpenApi", StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(sourceRoot, path))
             .ToArray();
@@ -170,15 +169,14 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Crawl4AI", "Agentstration.Extensions.Crawl4AI.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         Assert.IsTrue(File.Exists(extensionProject));
-        Assert.Contains("../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", appHost, StringComparison.Ordinal);
         Assert.IsFalse(typeof(Crawl4AiClient).Assembly.GetReferencedAssemblies().Any(reference =>
             reference.Name is "Agentstration.Knowledge" or "Agentstration.Knowledge.Contracts"));
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
-            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase))
+            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase))
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.Crawl4AI", StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(sourceRoot, path))
             .ToArray();
@@ -217,18 +215,17 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var foundryProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Foundry", "Agentstration.Extensions.Foundry.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         Assert.IsTrue(File.Exists(foundryProject));
         Assert.Contains("<PackageReference Include=\"Azure.Identity\"", File.ReadAllText(foundryProject));
-        Assert.Contains("../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", appHost, StringComparison.Ordinal);
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => !string.Equals(path, foundryProject, StringComparison.OrdinalIgnoreCase))
             .Where(path =>
             {
                 var project = File.ReadAllText(path);
-                return (!string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase)
-                        && project.Contains("Agentstration.Extensions.Foundry", StringComparison.Ordinal))
+                return project.Contains("Agentstration.Extensions.Foundry", StringComparison.Ordinal)
                     || project.Contains("<PackageReference Include=\"Azure.Identity\"", StringComparison.Ordinal)
                     || project.Contains("<PackageReference Include=\"Azure.AI.", StringComparison.Ordinal);
             })
