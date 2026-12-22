@@ -1791,6 +1791,26 @@ public sealed class DependencyTests
     }
 
     [TestMethod]
+    public void AspireCliUsesThePackageBasedAppHost()
+    {
+        var root = FindRepositoryRoot();
+        using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "aspire.config.json")));
+        var appHostPath = settings.RootElement.GetProperty("appHost").GetProperty("path").GetString();
+        Assert.AreEqual("src/Agentstration.AppHost/Agentstration.AppHost.csproj", appHostPath);
+
+        var project = XDocument.Load(Path.Combine(root, appHostPath!));
+        Assert.IsEmpty(project.Descendants("IsAspireHost"));
+        Assert.IsTrue(project.Descendants("PackageReference").Any(reference =>
+            (string?)reference.Attribute("Include") == "Aspire.Hosting.AppHost"));
+
+        var package = XDocument.Load(Path.Combine(root, "Directory.Packages.props"))
+            .Descendants("PackageVersion").Single(version =>
+                (string?)version.Attribute("Include") == "Aspire.Hosting.AppHost");
+        Assert.AreEqual((string?)package.Attribute("Version"),
+            settings.RootElement.GetProperty("sdk").GetProperty("version").GetString());
+    }
+
+    [TestMethod]
     public void AspireDashboardProductReportingIsOptIn()
     {
         var repositoryRoot = FindRepositoryRoot();
