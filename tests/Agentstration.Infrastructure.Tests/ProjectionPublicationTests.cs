@@ -6,6 +6,7 @@ using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Storage;
+using Agentstration.JsonSchemaToEdm;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -27,6 +28,8 @@ public sealed partial class KnowledgeMetadataTests
     [DataRow("none")]
     [DataRow("input")]
     [DataRow("output")]
+    [DataRow("existing-store")]
+    [DataRow("existing-mapping")]
     public async Task BootstrapProjectionLifecycleUsesThePlannedStoreDependencies(string materialized)
     {
         var fixture = new Fixture();
@@ -51,8 +54,35 @@ public sealed partial class KnowledgeMetadataTests
         };
         if (materialized == "input") source["materializationBinding"] = mapping;
         Register(DataSourceResourceKinds.DataSource, "planned-input", source);
-        Register(StoreResourceKinds.Store, "retained-store", new { modelVersion = "1.0.0" });
-        Register(DataMaterializationKinds.DataMaterialization, "published-mapping", new { version = "1.0.0" });
+        var model = new SchemaBindingSnapshot("/target", "csdl-json", null, JsonSerializer.SerializeToElement(new { }), "model");
+        const string entitySet = "Records";
+        if (materialized == "existing-store")
+            fixture.Store.Add(new StoreResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = scope,
+                Kind = StoreResourceKinds.Store,
+                Metadata = new() { Name = "retained-store" },
+                ModelRevisions = [new(Guid.NewGuid(), "1.0.0", model, [new(Guid.NewGuid(), entitySet)], DateTimeOffset.UnixEpoch)]
+            });
+        else
+            Register(StoreResourceKinds.Store, "retained-store", new { mapping.materialization, mapping.modelVersion });
+
+        if (materialized == "existing-mapping")
+            fixture.Store.Add(new DataMaterializationResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = scope,
+                Kind = DataMaterializationKinds.DataMaterialization,
+                Metadata = new() { Name = "published-mapping" },
+                DisplayName = "Mapping",
+                Versions = [new("1.0.0", "fingerprint", model, model, null!,
+                    new("", entitySet, [], new("Id", KeySupplyKind.GeneratedGuid, null)), "1", "fixture", "1",
+                    null!, [], DateTimeOffset.UnixEpoch, "authoring")]
+            });
+        else
+            Register(DataMaterializationKinds.DataMaterialization + ":Published:1.0.0", "published-mapping",
+                new DataMaterializationBootstrapResourceHandler.TargetEvidence(model, entitySet));
         var definition = new Dictionary<string, object>
         {
             ["displayName"] = "Projection",
@@ -60,7 +90,8 @@ public sealed partial class KnowledgeMetadataTests
             ["dataSources"] = new[] { new { name = "input", dataSource = new { name = "planned-input" } } },
             ["lifecycle"] = new { timeToLive = "01:00:00" }
         };
-        if (materialized == "output") definition["materializationBinding"] = mapping;
+        if (materialized is "output" or "existing-store" or "existing-mapping")
+            definition["materializationBinding"] = mapping;
         var document = BootstrapDocument(ProjectionKinds.Projection, "projection", definition);
 
         if (materialized == "none")

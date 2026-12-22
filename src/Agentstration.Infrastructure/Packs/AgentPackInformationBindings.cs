@@ -7,14 +7,13 @@ using Agentstration.Packs;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
-using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Packs;
 
 internal sealed class AgentPackInformationBindings(IResourceStore resources, KnowledgeDefinitionService knowledge,
-    StoreProfileManagementService profiles, IResourceScopeOperations scopes)
+    StoreProfileManagementService profiles, IResourceScopeOperations scopes, AgentPrivateStoreBindings privateBindings)
 {
     public async Task<AgentResource> ResolveAsync(PackResourceDocument document, AgentResource agent,
         AgentResource? installed, bool preview, CancellationToken ct)
@@ -34,13 +33,18 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
             var address = Exact(use.Profile, StoreProfileKinds.Definition);
             var publication = (await profiles.GetVersionAsync(address.ScopeRef, address.Namespace, address.Name, use.Version, ct)).Value;
             var reference = StoreProfileManagementService.Reference(publication);
-            var profile = (await profiles.ResolveAsync(reference, new StorageResolutionContext(scope, agent.Address), ct)).Snapshot;
-            if (!AgentPrivateStoreBindings.ValidPolicy(use.Policy)
-                || !AgentPrivateStoreBindings.SupportsProfile(profile, use.Policy, use.Operations, provision: true))
-                throw Invalid("The selected private Store profile does not support the required policy and operations.");
             var stable = installed?.Definition.PrivateStores.SingleOrDefault(item => item.Key == use.Key)?.BindingUid ?? Guid.NewGuid();
             privateStores.Add(new(stable, use.Key, new(null, reference, use.Policy),
                 use.Operations, use.KnowledgeKey));
+        }
+        try
+        {
+            _ = await privateBindings.PlanAsync(agent.Uid, agent.Address, privateStores,
+                shared.Select(requirement => requirement.Key).ToArray(), scope, [], ct);
+        }
+        catch (AgentDefinitionValidationException exception)
+        {
+            throw Invalid(exception.Message);
         }
         return agent with { Definition = agent.Definition with { Knowledge = shared, PrivateStores = privateStores } };
     }

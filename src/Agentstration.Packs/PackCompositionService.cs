@@ -49,19 +49,31 @@ public sealed partial class PackCompositionService(
             .ToArray();
         var selectedAddresses = selected.Select(resource => resource.Address).ToHashSet();
         var exactSelections = new Dictionary<ResourceAddress, PackCompositionResourceKey>();
+        var seenSelections = new HashSet<HashSet<PackCompositionResourceKey>>(HashSet<PackCompositionResourceKey>.CreateSetComparer());
+        var snapshots = new Dictionary<PackCompositionResourceKey, PackCompositionResourceSnapshot?>();
 
-        int previousSelections;
-        do
+        while (true)
         {
-            previousSelections = exactSelections.Count;
+            seenSelections.Add(exactSelections.Values.ToHashSet());
             included.Clear();
             bindingUsages.Clear();
             issues.Clear();
+            var requiredSelections = new Dictionary<ResourceAddress, PackCompositionResourceKey>();
             foreach (var resource in selected)
-                await IncludeAsync(resource, true, selectedAddresses, included, bindingUsages, visiting, issues, exactSelections, cancellationToken);
-            // A dependency can pin a resource previously visited as an unversioned selection.
-            // Recompute its closure and binding usages from the exact publication.
-        } while (previousSelections != exactSelections.Count);
+                await IncludeAsync(resource, true, selectedAddresses, included, bindingUsages, visiting, issues,
+                    exactSelections, requiredSelections, snapshots, cancellationToken);
+
+            // Only requirements reached in this traversal can constrain the next one.
+            var required = requiredSelections.Values.ToHashSet();
+            if (required.SetEquals(exactSelections.Values)) break;
+            if (seenSelections.Contains(required))
+            {
+                issues.Add(new("pack_composition_flow_cycle", "Flow publication dependencies do not form a stable Pack composition.",
+                    PackCompositionIssueSeverity.Error));
+                break;
+            }
+            exactSelections = requiredSelections;
+        }
 
         if (selected.Length == 0)
             issues.Add(new("pack_composition_empty", "Select at least one resource for the Pack.", PackCompositionIssueSeverity.Error));
@@ -205,10 +217,16 @@ public sealed partial class PackCompositionService(
         IDictionary<PackCompositionResourceKey, BindingUsage> bindings,
         ISet<ResourceAddress> visiting,
         ICollection<PackCompositionIssue> issues,
-        IDictionary<ResourceAddress, PackCompositionResourceKey> exactSelections,
+        IReadOnlyDictionary<ResourceAddress, PackCompositionResourceKey> exactSelections,
+        IDictionary<ResourceAddress, PackCompositionResourceKey> requiredSelections,
+        IDictionary<PackCompositionResourceKey, PackCompositionResourceSnapshot?> snapshots,
         CancellationToken cancellationToken)
     {
-        if (!IsExact(resource) && exactSelections.TryGetValue(resource.Address, out var exact)) resource = exact;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsExact(resource))
+            requiredSelections.TryAdd(resource.Address, resource);
+        else if (exactSelections.TryGetValue(resource.Address, out var exact))
+            resource = exact;
         if (!resource.NamespaceValue.IsDefault)
         {
             issues.Add(new("pack_composition_namespace_unsupported", "The first Pack Composer increment accepts resources from the default workspace namespace only.", PackCompositionIssueSeverity.Error, resource));
@@ -223,22 +241,17 @@ public sealed partial class PackCompositionService(
                 return;
             }
             var admitted = existing.Snapshot.Resource.Resource;
-            if (IsExact(resource))
-            {
-                if (!IsExact(admitted))
-                    exactSelections.TryAdd(resource.Address, resource);
-                else if (admitted != resource)
-                    issues.Add(resource.Kind == FlowResourceKinds.Flow
-                        ? new("pack_composition_flow_version_conflict", "The Pack requires incompatible publications of the same Flow.",
-                            PackCompositionIssueSeverity.Error, resource)
-                        : new("pack_composition_agent_revision_conflict", "The Pack requires incompatible revisions of the same Agent.",
-                            PackCompositionIssueSeverity.Error, resource));
-            }
+            if (IsExact(resource) && IsExact(admitted) && admitted != resource)
+                issues.Add(resource.Kind == FlowResourceKinds.Flow
+                    ? new("pack_composition_flow_version_conflict", "The Pack requires incompatible publications of the same Flow.",
+                        PackCompositionIssueSeverity.Error, resource)
+                    : new("pack_composition_agent_revision_conflict", "The Pack requires incompatible revisions of the same Agent.",
+                        PackCompositionIssueSeverity.Error, resource));
             if (explicitlySelected && !existing.Explicit) included[resource.Address] = (existing.Snapshot, true);
             return;
         }
         if (!visiting.Add(resource.Address)) return;
-        var snapshot = await catalog.GetAsync(resource, cancellationToken);
+        var snapshot = await ReadSnapshotAsync(resource);
         if (snapshot is null)
         {
             issues.Add(new("pack_composition_resource_missing", $"Resource '{resource.Kind}/{resource.Name}' was not found.", PackCompositionIssueSeverity.Error, resource));
@@ -257,7 +270,8 @@ public sealed partial class PackCompositionService(
         {
             if (dependency.Mode == PackCompositionDependencyMode.Include)
             {
-                await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues, exactSelections, cancellationToken);
+                await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues,
+                    exactSelections, requiredSelections, snapshots, cancellationToken);
                 continue;
             }
             if (dependency.Mode == PackCompositionDependencyMode.Binding && dependency.BindingTargetKind is { } targetKind)
@@ -266,10 +280,11 @@ public sealed partial class PackCompositionService(
                     or PackBindingTargetKind.DataSource or PackBindingTargetKind.KnowledgeBinding)
                     && explicitlySelectedResources.Contains(dependency.Target.Address))
                 {
-                    await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues, exactSelections, cancellationToken);
+                    await IncludeAsync(dependency.Target, false, explicitlySelectedResources, included, bindings, visiting, issues,
+                    exactSelections, requiredSelections, snapshots, cancellationToken);
                     continue;
                 }
-                var target = await catalog.GetAsync(dependency.Target, cancellationToken);
+                var target = await ReadSnapshotAsync(dependency.Target);
                 if (target is null)
                 {
                     issues.Add(new("pack_composition_binding_target_missing", $"Required {BindingLabel(targetKind)} '{dependency.Target.Name}' was not found.", PackCompositionIssueSeverity.Error, resource));
@@ -289,6 +304,13 @@ public sealed partial class PackCompositionService(
             issues.Add(new("pack_composition_dependency_unsupported", $"Dependency '{dependency.Target.Kind}/{dependency.Target.Name}' used by '{resource.Kind}/{resource.Name}' cannot yet be packaged or bound.", PackCompositionIssueSeverity.Error, resource));
         }
         visiting.Remove(resource.Address);
+
+        async Task<PackCompositionResourceSnapshot?> ReadSnapshotAsync(PackCompositionResourceKey key)
+        {
+            if (!snapshots.TryGetValue(key, out var value))
+                snapshots[key] = value = await catalog.GetAsync(key, cancellationToken);
+            return value;
+        }
     }
 
     private static bool IsExact(PackCompositionResourceKey resource) =>

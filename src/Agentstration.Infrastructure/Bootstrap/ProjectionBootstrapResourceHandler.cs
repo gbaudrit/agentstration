@@ -62,11 +62,11 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         var hasPlannedStructuredOutput = false;
         if (materialization is not null)
         {
-            if (DataSourceMaterializationBootstrapBinding.IsPlanned(owner.ScopeRef, owner.Namespace, materialization, planning)
-                && !await HasMappingTargetAsync(owner, materialization, ct))
+            var output = await ReviewOutputAsync(owner, materialization, planning, ct);
+            if (output is null)
                 pending = hasPlannedStructuredOutput = true;
             else
-                definition = definition with { StructuredOutput = await materializations.ResolveDesignAsync(owner.ScopeRef, owner.Namespace, materialization, ct) };
+                definition = definition with { StructuredOutput = output };
         }
 
         var existing = await resources.GetExactAsync<ProjectionResource>(owner, ct);
@@ -104,15 +104,49 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         return BootstrapResourceApplyResult.Created;
     }
 
-    private async Task<bool> HasMappingTargetAsync(ScopedResourceAddress owner, DataSourceMaterializationBootstrapBinding.Declaration declaration,
-        CancellationToken ct)
+    private async Task<StructuredIngestionDesign?> ReviewOutputAsync(ScopedResourceAddress owner,
+        DataSourceMaterializationBootstrapBinding.Declaration declaration, BootstrapPlanningContext planning, CancellationToken ct)
     {
-        var address = declaration.Store.Address(StoreResourceKinds.Store, owner.ScopeRef, owner.Namespace);
-        var target = await resources.GetExactAsync<StoreResource>(address, ct);
-        var mapping = await resources.GetExactAsync<DataMaterializationResource>(
-            declaration.Materialization.Address(owner.ScopeRef, owner.Namespace), ct);
-        return target?.Value.ModelRevisions.Any(item => item.Version == declaration.ModelVersion) == true
-            && mapping?.Value.Versions.Any(item => item.Version == declaration.Materialization.Version) == true;
+        var scope = owner.ScopeRef;
+        var store = declaration.Store.Address(StoreResourceKinds.Store, scope, owner.Namespace);
+        var revision = (await resources.GetExactAsync<StoreResource>(store, ct))?.Value.ModelRevisions
+            .SingleOrDefault(item => item.Version == declaration.ModelVersion);
+        var mapping = await PublishedMappingAsync(declaration.Materialization, owner.Namespace);
+        if (revision is not null && mapping is not null)
+            return await materializations.ResolveDesignAsync(scope, owner.Namespace, declaration, ct);
+
+        var target = mapping is null
+            ? PlannedMapping(declaration.Materialization, owner.Namespace)
+                ?? throw new InvalidOperationException("bootstrap_materialization_version_unavailable")
+            : new(mapping.Target, mapping.Mapping.TargetEntitySet);
+        if (revision is not null)
+        {
+            if (!revision.EntitySets.Any(set => set.Name == target.EntitySet)
+                || !DataMaterializationService.SameDefinition(revision.Model, target.Model))
+                throw new InvalidOperationException("bootstrap_data_source_model_incompatible");
+            return null;
+        }
+
+        if (store.ScopeRef != scope
+            || !planning.TryGetDocument(store.Kind, store.Name, store.Namespace.Value, out var document)
+            || !document.Definition.TryGetProperty("modelVersion", out var version) || version.GetString() != declaration.ModelVersion
+            || !document.Definition.TryGetProperty("materialization", out var adopted)
+            || adopted.Deserialize<BootstrapMaterializationName>(JsonSerializerOptions.Web) is not { } adoption)
+            throw new InvalidOperationException("bootstrap_data_source_model_unavailable");
+
+        var publishedAdoption = await PublishedMappingAsync(adoption, store.Namespace);
+        var plannedAdoption = publishedAdoption is null ? PlannedMapping(adoption, store.Namespace) : null;
+        var model = publishedAdoption?.Target ?? plannedAdoption?.Model;
+        if (model is null || !DataMaterializationService.SameDefinition(model, target.Model))
+            throw new InvalidOperationException("bootstrap_data_source_model_incompatible");
+        return null;
+
+        async Task<DataMaterializationVersion?> PublishedMappingAsync(BootstrapMaterializationName name, ResourceNamespace ns) =>
+            (await resources.GetExactAsync<DataMaterializationResource>(name.Address(scope, ns), ct))?.Value.Versions
+                .SingleOrDefault(item => item.Version == name.Version);
+
+        DataMaterializationBootstrapResourceHandler.TargetEvidence? PlannedMapping(BootstrapMaterializationName name, ResourceNamespace ns) =>
+            DataMaterializationBootstrapResourceHandler.PlannedTarget(planning, name.Address(scope, ns), name.Version, scope);
     }
 
     private async Task<bool> CheckFlowAsync(ScopedResourceAddress owner, KnowledgeFlowTarget? target, string contract,

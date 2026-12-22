@@ -27,10 +27,30 @@ namespace Agentstration.Management.Tests;
 public sealed class PackPrivateStoreCompatibilityTests : ModelManagementApiTestBase
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task IncompatiblePrivateStoreOperationsBlockPackBeforePublication(bool missingOperation)
+    [DataRow("no-operation", true)]
+    [DataRow("unlisted", false)]
+    [DataRow("complete-reader", true)]
+    [DataRow("missing-blob", false)]
+    [DataRow("lifecycle", false)]
+    public async Task PrivateStoreOperationsMustBeCallableBeforePackPublication(string scenario, bool compatible)
     {
+        var ensure = new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0");
+        var read = new StoreOperationRequirement("read_text", "asc.content/1", "1.0.0");
+        var list = new StoreOperationRequirement("list", "asc.content/1", "1.0.0");
+        var blob = new StoreOperationRequirement("read_blob", "asc.content/1", "1.0.0");
+        StoreOperationRequirement[] requested = scenario switch
+        {
+            "no-operation" => [],
+            "unlisted" => [list],
+            "lifecycle" => [ensure],
+            _ => [read]
+        };
+        StoreOperationRequirement[] supported = scenario switch
+        {
+            "no-operation" or "unlisted" => [ensure],
+            "missing-blob" => [ensure, list, read],
+            _ => [ensure, list, read, blob]
+        };
         await using var host = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.AddSingleton<IModelProfileReferenceValidator, DeferredModelProfileReferenceValidator>()));
         using var client = host.CreateClient();
@@ -58,7 +78,7 @@ public sealed class PackPrivateStoreCompatibilityTests : ModelManagementApiTestB
             {
                 key = "notes", profile = new { binding = "memory" }, version = "1.0.0",
                 policy = new StoreBindingPolicy(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.None),
-                operations = missingOperation ? new[] { new StoreOperationRequirement("list", "asc.content/1", "1.0.0") } : Array.Empty<StoreOperationRequirement>()
+                operations = requested
             } }
         }, JsonSerializerOptions.Web);
         var agent = new PackResourceDocument("agents/helper.json", ResourceApiVersions.CoreV1, AgentResourceKinds.Agent, "helper", manifest);
@@ -70,7 +90,7 @@ public sealed class PackPrivateStoreCompatibilityTests : ModelManagementApiTestB
                 storage = new { name = storage.Storage.Name },
                 storeType = "local-content",
                 storeTypeVersion = "1.0.0",
-                operations = new[] { new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0") },
+                operations = supported,
                 options = new { },
                 publish = "1.0.0"
             });
@@ -99,8 +119,8 @@ public sealed class PackPrivateStoreCompatibilityTests : ModelManagementApiTestB
             }, [knowledge, agent], "fixture");
             Assert.IsTrue((await packs.PreviewAsync(archive, default)).RequiresConfiguration);
             var choices = new PackBindingSelection[] { new("memory", new(name, ResourceScopeRef.Instance)) };
-            Assert.IsFalse(selected.Value.Snapshot.Implementation.Operations.Any(op => op.Operation == "list"));
-            if (missingOperation)
+            CollectionAssert.AreEquivalent(supported, selected.Value.Snapshot.Implementation.Operations.ToArray());
+            if (!compatible)
             {
                 var preview = await Assert.ThrowsExactlyAsync<PackValidationException>(() => packs.PreviewAsync(archive, choices, default));
                 Assert.AreEqual("pack_agent_information_binding_invalid", preview.Code);
@@ -116,6 +136,7 @@ public sealed class PackPrivateStoreCompatibilityTests : ModelManagementApiTestB
             var installed = await packs.InstallAsync(archive, choices, default);
             var saved = await agents.GetAgentAsync(installed.Value.Definition.Namespace, agent.Name, default);
             Assert.AreEqual(selected.Value.Uid, saved!.Value.Definition.PrivateStores.Single().Target.Profile!.Uid);
+            CollectionAssert.AreEqual(requested, saved.Value.Definition.PrivateStores.Single().Operations.ToArray());
             Assert.IsNull(saved.Value.Definition.Knowledge.Single().Binding);
         }
     }

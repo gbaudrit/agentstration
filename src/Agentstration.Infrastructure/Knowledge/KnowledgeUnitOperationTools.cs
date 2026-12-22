@@ -43,14 +43,23 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
         { return null; }
     }
 
-    internal async Task<KnowledgeUnitToolContract?> DescribeDirectAsync(ResourceScopeRef scope, KnowledgeDataSourceReference source,
-        ResourceReference? toolReference, StoreOperationRequirement operation, CancellationToken ct)
+    internal Task<KnowledgeUnitToolContract?> DescribeDirectAsync(ResourceScopeRef scope, KnowledgeDataSourceReference source,
+        ResourceReference? toolReference, StoreOperationRequirement operation, CancellationToken ct) =>
+        DescribeDirectAsync(scope, source, toolReference, operation, plannedReactivation: false, ct);
+
+    internal Task<KnowledgeUnitToolContract?> DescribeForReactivationAsync(ResourceScopeRef scope, KnowledgeDataSourceReference source,
+        ResourceReference toolReference, StoreOperationRequirement operation, CancellationToken ct) =>
+        DescribeDirectAsync(scope, source, toolReference, operation, plannedReactivation: true, ct);
+
+    private async Task<KnowledgeUnitToolContract?> DescribeDirectAsync(ResourceScopeRef scope, KnowledgeDataSourceReference source,
+        ResourceReference? toolReference, StoreOperationRequirement operation, bool plannedReactivation, CancellationToken ct)
     {
         if (!SupportsDirectTool(operation)
             || toolReference is not { ScopeRef: { } toolScope, Namespace: { } toolNamespace } selection)
             return null;
         var available = await queries.ListAsync(source.Address.ScopeRef, source.Uid, ct);
-        var selected = available.Where(item => item.Tool == selection && item.Exposed && !item.Generic && !item.Legacy && item.Acquisition is null)
+        var selected = available.Where(item => item.Tool == selection && !item.Generic && !item.Legacy
+            && item.Acquisition is null && (item.Exposed || plannedReactivation && item.Managed))
             .Take(2).ToArray();
         if (selected is not [var query]) return null;
         var tool = (await resources.GetExactAsync<ToolResource>(new(toolScope, toolNamespace, ToolResourceKinds.Tool, selection.Name), ct))?.Value;
@@ -62,6 +71,13 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
         if (provider?.Definition is not { Enabled: true, Mcp.Internal: true }
             || !await CanUseAsync(tool, scope, ct) || !await CanUseAsync(provider, scope, ct))
             return null;
+        if (plannedReactivation)
+        {
+            var target = new ResourceReference(source.Address.Name, source.Address.ScopeRef, source.Address.Namespace);
+            if (!query.Managed || !await queries.CanReactivateDefaultExposureAsync(tool, target, source.Uid, ct)) return null;
+        }
+        else if (!await queries.IsPublicationOwnerEnabledAsync(tool, ct)) return null;
+
         var evidence = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { source, query.QueryUid, query.ToolVersion, query.SelectedQueryVersion, schema.Input, schema.Output })));
         return Contract(tool, provider, evidence, schema.Input, schema.Output, null);

@@ -64,17 +64,12 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
 
     public async Task ValidateRetainedUseAsync(ToolResource tool, DataSourceResource source, CancellationToken ct)
     {
-        if (tool.ScopeRef is not { } scope || tool.Definition.ExternalId is not { } publicationName
-            || tool.Name != AgentstrationToolProvider.ToolResourceName(publicationName)
-            || !tool.Definition.Metadata.TryGetValue("agentstration.toolPublicationUid", out var identity)
-            || !identity.TryGetGuid(out var publicationUid))
-            throw DataSourceQueryService.Error("data_source_query_unavailable");
-        ToolDefinitionVersionResource? publication;
+        ToolDefinitionVersionResource publication;
         // The authorized Tool identifies a Core-owned publication. Check Query authority in the caller's scope below.
         using (scopes.PushSystem())
         {
-            publication = (await definitions.GetPublicationAsync(publicationName, tool.Namespace, scope, ct))?.Value;
-            if (publication?.Uid != publicationUid || !await definitions.IsPublicationOwnerEnabledAsync(publication, ct))
+            publication = await ReadToolPublicationAsync(tool, ct) ?? throw DataSourceQueryService.Error("data_source_query_unavailable");
+            if (!await definitions.IsPublicationOwnerEnabledAsync(publication, ct))
                 throw DataSourceQueryService.Error("data_source_query_unavailable");
         }
         if (publication.Definition is not RelayToolDefinitionProperties relay
@@ -94,10 +89,67 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             var owner = (await queries.GetAsync(reference.Query.ScopeRef!.Value, reference.Query.Namespace!.Value, reference.Query.Name, ct)).Value;
             DataSourceQueryExposure exposure;
             using (scopes.PushSystem()) exposure = await ExposureAsync(owner, ct);
-            if (!exposure.Enabled || exposure.Tool != new ResourceReference(tool.Name, scope, tool.Namespace))
+            if (!exposure.Enabled || exposure.Tool != new ResourceReference(tool.Name, tool.ScopeRef, tool.Namespace))
                 throw DataSourceQueryService.Error("data_source_query_unavailable");
         }
     }
+
+    public async Task<bool> IsPublicationOwnerEnabledAsync(ToolResource tool, CancellationToken ct)
+    {
+        using var system = scopes.PushSystem();
+        return await ReadToolPublicationAsync(tool, ct) is { } publication
+            && await definitions.IsPublicationOwnerEnabledAsync(publication, ct);
+    }
+
+    public async Task<bool> CanReactivateDefaultExposureAsync(ToolResource tool, ResourceReference source, Guid sourceUid,
+        CancellationToken ct)
+    {
+        if (source.ScopeRef is not { } scope || source.Namespace is not { } ns || tool.ScopeRef != scope || tool.Namespace != ns)
+            return false;
+        var name = DataSourceQueryService.DefaultName(sourceUid);
+        var draft = (await resources.GetExactAsync<DataSourceQueryResource>(
+            new(scope, ns, DataSourceResourceKinds.DataSourceQuery, name), ct))?.Value;
+        if (draft is null || draft.Definition.Selection.SourceUid != sourceUid || draft.Definition.Selection.Source != source)
+            return false;
+
+        var reference = new DataSourceQueryReference { Query = new(name, scope, ns), QueryUid = draft.Uid };
+        var latest = await queries.ResolveAsync(reference, ct);
+        if (latest.Shape is null || latest.Definition.Selection.SourceUid != sourceUid || latest.Definition.Selection.Source != source)
+            return false;
+        var proposed = await queries.ReviewDefaultDefinitionAsync(scope, source, sourceUid, ct);
+        if (proposed is not null && DataSourceQueryService.Digest(proposed) != latest.DefinitionDigest)
+            return false;
+
+        using var system = scopes.PushSystem();
+        var publication = await ReadToolPublicationAsync(tool, ct);
+        var ownerName = ManagedName(draft.Uid);
+        if (publication is null || publication.DefinitionName != ownerName
+            || publication.Metadata.Annotations.GetValueOrDefault("agentstration.io/query-managed") != draft.Uid.ToString("D")
+            || publication.Definition is not RelayToolDefinitionProperties relay || RelayContract(relay) != latest.ContractDigest
+            || relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/query")
+                ?.Value.Deserialize<DataSourceQueryReference>(Json) != reference)
+            return false;
+
+        var owner = (await definitions.GetExactAsync(ownerName, ns, scope, ct))?.Value;
+        return owner?.Uid == publication.DefinitionUid
+            && owner.Metadata.Annotations.GetValueOrDefault("agentstration.io/query-managed") == draft.Uid.ToString("D")
+            && owner.Definition is RelayToolDefinitionProperties { Enabled: false } current
+            && current.Version == relay.Version && RelayContract(current) == latest.ContractDigest;
+    }
+
+    private async Task<ToolDefinitionVersionResource?> ReadToolPublicationAsync(ToolResource tool, CancellationToken ct)
+    {
+        if (tool.ScopeRef is not { } scope || tool.Definition.ExternalId is not { } name
+            || tool.Name != AgentstrationToolProvider.ToolResourceName(name)
+            || !tool.Definition.Metadata.TryGetValue("agentstration.toolPublicationUid", out var identity)
+            || !identity.TryGetGuid(out var uid))
+            return null;
+        var publication = (await definitions.GetPublicationAsync(name, tool.Namespace, scope, ct))?.Value;
+        return publication?.Uid == uid ? publication : null;
+    }
+
+    private static string? RelayContract(RelayToolDefinitionProperties? relay) =>
+        relay?.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/contract")?.Value.GetString();
 
     public async Task<DataSourceQueryExposure> ExposureAsync(DataSourceQueryResource query, CancellationToken ct)
     {
@@ -157,7 +209,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         var selected = await queries.ResolveAsync(reference with { Version = updateToVersion }, ct);
         if (selected.Shape is null) throw DataSourceQueryService.Error("data_source_query_shape_unavailable");
         var relay = existing?.Value.Definition as RelayToolDefinitionProperties;
-        var current = relay?.Bindings.OfType<LiteralToolArgumentBinding>().FirstOrDefault(binding => binding.Path == "/contract")?.Value.GetString();
+        var current = RelayContract(relay);
         if (current == selected.ContractDigest)
             return await SetExposureCoreAsync(query, true, null, ct);
 
