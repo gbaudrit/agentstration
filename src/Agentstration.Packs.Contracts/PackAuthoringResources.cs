@@ -179,6 +179,12 @@ public interface IPackWorkspaceResourceCatalog
         PackCompositionResourceKey resource,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken cancellationToken);
+
+    Task<JsonElement> ExportAsync(
+        PackCompositionResourceKey resource,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency> dependencies,
+        CancellationToken cancellationToken) => ExportAsync(resource, bindings, cancellationToken);
 }
 
 public sealed record PreviewPackCompositionCommand(

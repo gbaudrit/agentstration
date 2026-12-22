@@ -1,5 +1,8 @@
+extern alias awpworker;
+
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources.Contracts;
@@ -16,6 +19,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
 namespace Agentstration.Api.Tests;
 
@@ -88,7 +92,9 @@ public sealed class OfflineKnowledgeBootstrapTests
     }
 
     [TestMethod]
-    public async Task RebindingAnOfflineKnowledgeUnitPreservesTheStoreAdmittedForAnExistingRun()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RetainedKnowledgeUsesTheAdmittedStoreAndRequiresCurrentAuthority(bool disableKnowledge)
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -134,6 +140,14 @@ public sealed class OfflineKnowledgeBootstrapTests
         var resolver = services.GetRequiredService<IRuntimeExecutionMaterialResolver>();
         var original = await ResolveDocumentationToolAsync();
         var target = original.BoundExposure!.Resources["target"];
+        await using var worker = await AwpTestWorker.StartAsync(factory, processAssignments: false);
+        var claim = await worker.ClaimAsync();
+        Assert.IsNotNull(claim.Assignment);
+        var session = worker.OpenSession(claim.Assignment, claim.ServerTime);
+        await session.Client.OpenTurnAsync(new(session.Context, run.Id, ParticipantId: "agent"), Guid.NewGuid(), ct);
+        var payload = JsonSerializer.SerializeToElement(new { Notes = "Fixture result" });
+        await session.Client.StoreCheckpointAsync(new(session.Context, "retained", "maf-json-v1", claim.Assignment.ExecutionMaterial.Digest, payload), ct);
+        var artifact = await session.Client.StoreArtifactAsync(new(session.Context, "retained.txt", "text/plain", "fixture"u8.ToArray()), ct);
 
         using (services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor))
         {
@@ -158,6 +172,44 @@ public sealed class OfflineKnowledgeBootstrapTests
         var resumed = await ResolveDocumentationToolAsync();
         Assert.AreEqual(original.Id, resumed.Id);
         Assert.AreEqual(target, resumed.BoundExposure!.Resources["target"]);
+        await session.Client.GetCheckpointAsync(new(session.Context, "retained"), ct);
+        await session.Client.GetArtifactAsync(new(session.Context, artifact.ArtifactId), ct);
+
+        using (services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor))
+        {
+            if (disableKnowledge)
+            {
+                var definitions = services.GetRequiredService<KnowledgeDefinitionService>();
+                var address = new ScopedResourceAddress(owner, ns, KnowledgeKinds.Knowledge, "investigations");
+                var definition = await definitions.GetAsync(address, ct);
+                _ = await definitions.UpdateAsync(address, definition.Value.Definition with { Enabled = false }, definition.ETag, ct);
+            }
+            else
+            {
+                var stores = services.GetRequiredService<StoreService>();
+                var store = await stores.GetAsync(owner, ns, target.Address.Name, ct);
+                var storeVersion = (await services.GetRequiredService<IResourceStore>().GetExactAsync<StoreProfileVersionResource>(
+                    store.Value.Definition.ProfileVersion!.Address, ct))!;
+                var profile = storeVersion.Value.Definition;
+                var profiles = services.GetRequiredService<StoreProfileManagementService>();
+                var definition = await profiles.GetAsync(profile.ScopeRef, profile.Namespace, profile.Name, ct);
+                _ = await profiles.UpdateAsync(profile.ScopeRef, profile.Namespace, profile.Name,
+                    definition.Value.Definition with { Enabled = false }, definition.ETag, ct);
+            }
+        }
+
+        var code = disableKnowledge ? "knowledge_version_unavailable" : "required_context_unavailable";
+        await DeniedAsync(() => session.Client.GetCheckpointAsync(new(session.Context, "retained"), ct));
+        await DeniedAsync(() => session.Client.GetArtifactAsync(new(session.Context, artifact.ArtifactId), ct));
+        var materialDenied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => ResolveDocumentationToolAsync());
+        Assert.AreEqual(code, materialDenied.Code);
+
+        async Task DeniedAsync(Func<Task> request)
+        {
+            var denied = await Assert.ThrowsExactlyAsync<AwpWorker.AwpClientException>(request);
+            Assert.AreEqual(HttpStatusCode.Conflict, denied.StatusCode);
+            Assert.AreEqual(code, denied.Code);
+        }
 
         async Task<RuntimeExecutionToolMaterial> ResolveDocumentationToolAsync()
         {
@@ -389,6 +441,9 @@ public sealed class OfflineKnowledgeBootstrapTests
     [DataRow(false, true, "profile-capability")]
     [DataRow(false, true, "borrow-isolation")]
     [DataRow(false, true, "direct-offer")]
+    [DataRow(false, false, "query-without-tool")]
+    [DataRow(false, false, "direct-isolation")]
+    [DataRow(false, false, "projection-lifecycle")]
     public async Task BootstrapPreviewChecksKnownBindingsBeforePublishingTheKnowledge(bool inline, bool alreadyProvisioned, string fault)
     {
         var directory = Directory.CreateTempSubdirectory("knowledge-bootstrap-plan-");
@@ -405,6 +460,13 @@ public sealed class OfflineKnowledgeBootstrapTests
                 Assert.IsGreaterThanOrEqualTo(0, operation);
                 await File.WriteAllLinesAsync(manifest, lines.Take(operation).Concat(lines.Skip(operation + 3)), ct);
             }
+            else if (fault == "projection-lifecycle")
+            {
+                var projectionPath = Path.Combine(directory.FullName, profile, "44-projection.yaml");
+                var projection = await File.ReadAllTextAsync(projectionPath, ct);
+                await File.WriteAllTextAsync(projectionPath, projection.Replace("  dataSources:",
+                    "  lifecycle: { timeToLive: '01:00:00' }\n  dataSources:", StringComparison.Ordinal), ct);
+            }
             else
             {
                 var knowledgePath = Path.Combine(directory.FullName, profile, "30-knowledge.yaml");
@@ -419,6 +481,19 @@ public sealed class OfflineKnowledgeBootstrapTests
                 }
                 else if (fault == "borrow-isolation")
                     binding = binding.Replace("isolation: none", "isolation: perInitiatorRun", StringComparison.Ordinal);
+                else if (fault == "query-without-tool")
+                {
+                    var knowledge = await File.ReadAllTextAsync(knowledgePath, ct);
+                    await File.WriteAllTextAsync(knowledgePath, knowledge.Replace("operation: acquire", "operation: query", StringComparison.Ordinal), ct);
+                    binding = binding.Replace("operation: acquire", "operation: query", StringComparison.Ordinal).Replace("  toolOffers:",
+                        "  toolOffers:\n    - unit: reference-feed\n      operation: { operation: query }", StringComparison.Ordinal);
+                }
+                else if (fault == "direct-isolation")
+                {
+                    var knowledge = await File.ReadAllTextAsync(knowledgePath, ct);
+                    await File.WriteAllTextAsync(knowledgePath, knowledge.Replace("          operations: [{ operation: acquire }]",
+                        "          operations: [{ operation: acquire }]\n          requiredIsolation: perInitiatorRun", StringComparison.Ordinal), ct);
+                }
                 else
                     binding = binding.Replace("  toolOffers:", "  toolOffers:\n    - unit: reference-feed\n      operation: { operation: acquire }", StringComparison.Ordinal);
                 await File.WriteAllTextAsync(bindingPath, binding, ct);
@@ -474,7 +549,8 @@ public sealed class OfflineKnowledgeBootstrapTests
             Assert.IsFalse(preview.CanApply);
             if (!alreadyProvisioned)
                 Assert.AreEqual(BootstrapResourceDisposition.Create, preview.Resources.Single(item => item.Kind == "Store").Disposition);
-            Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == "KnowledgeBinding").Disposition);
+            var invalidKind = fault == "projection-lifecycle" ? ProjectionKinds.Projection : KnowledgeKinds.Binding;
+            Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == invalidKind).Disposition);
         }
         finally { directory.Delete(recursive: true); }
     }

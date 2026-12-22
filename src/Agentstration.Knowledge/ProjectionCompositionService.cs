@@ -515,16 +515,18 @@ public sealed class ProjectionCompositionService(
         }
     }
 
-    public static void ValidateLifecycle(ProjectionDefinition definition, bool hasStoreInput)
+    internal static bool HasRetainedOutput(ProjectionDefinition definition, bool hasStoreInput) =>
+        definition.Output is not null || definition.StructuredOutput is not null || hasStoreInput;
+
+    public static void ValidateLifecycle(ProjectionDefinition definition, bool hasStoreInput, bool hasPlannedStructuredOutput = false)
     {
-        if (definition.Lifecycle is not null && definition.Output is null
-            && definition.StructuredOutput is null && !hasStoreInput)
+        if (definition.Lifecycle is not null && !hasPlannedStructuredOutput && !HasRetainedOutput(definition, hasStoreInput))
             throw new KnowledgeSourceValidationException("knowledge_output_storage_required", "Projection lifecycle requires retained output or a Store input.");
     }
 
     public static void ValidateNativeInput(ProjectionDefinition definition, bool allowDirectResult, bool hasStoreInput)
     {
-        if (!allowDirectResult && !hasStoreInput && definition.Output is null && definition.StructuredOutput is null)
+        if (!allowDirectResult && !HasRetainedOutput(definition, hasStoreInput))
             throw new KnowledgeSourceValidationException("knowledge_projection_dataset_input_unsupported",
                 "Native inputs require a retained output Storage before activation.");
     }

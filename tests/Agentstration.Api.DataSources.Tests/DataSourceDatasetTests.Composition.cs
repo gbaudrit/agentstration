@@ -70,6 +70,10 @@ public sealed partial class DataSourceDatasetTests
         var definition = (await created.Content.ReadFromJsonAsync<ProjectionResource>())!;
         Assert.AreEqual("Projection", definition.Kind);
         Assert.IsNull(definition.Definition.StructuredOutput);
+        var offer = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>()
+            .ProposeAsync(new(definition.Name, ScopeRef: Owner), default);
+        Assert.IsTrue(offer.Ready);
+        Assert.IsFalse(offer.Tools.Any(tool => tool.Operation is KnowledgeSourceOperation.Read or KnowledgeSourceOperation.SearchRegex));
         using var response = await client.PostAsJsonAsync("/api/projections/project-dataset/runs?scopeRef=%2Finstance",
             new StartKnowledgeProjectionRequest
             {

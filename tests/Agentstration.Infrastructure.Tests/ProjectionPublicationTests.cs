@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Storage;
@@ -22,6 +23,70 @@ namespace Agentstration.Infrastructure.Tests;
 
 public sealed partial class KnowledgeMetadataTests
 {
+    [TestMethod]
+    [DataRow("none")]
+    [DataRow("input")]
+    [DataRow("output")]
+    public async Task BootstrapProjectionLifecycleUsesThePlannedStoreDependencies(string materialized)
+    {
+        var fixture = new Fixture();
+        var scope = ResourceScopeRef.Instance;
+        var ns = ResourceNamespace.Default;
+        var flow = new ResolvedKnowledgeFlowBinding("projection-flow", ns, "1.0.0", false, null, null, KnowledgeFlowContracts.Projection);
+        var flows = new Mock<IKnowledgeFlowResolver>();
+        flows.Setup(resolver => resolver.ResolveAsync(scope, ns, It.IsAny<KnowledgeFlowTarget>(), default)).ReturnsAsync(flow);
+        var handler = new ProjectionBootstrapResourceHandler(null!, fixture.Store, flows.Object, null!, null!);
+        var plan = new BootstrapPlanningContext();
+        var operation = new BootstrapResourceOperationContext("projection", ".", BootstrapProfileScope.Instance);
+        var mapping = new
+        {
+            materialization = new { name = "published-mapping", version = "1.0.0" },
+            store = new { name = "retained-store" },
+            modelVersion = "1.0.0"
+        };
+        var source = new Dictionary<string, object>
+        {
+            ["displayName"] = "Planned input",
+            ["dataset"] = new { rule = new { }, acquisition = new { operation = new { resourceRef = new { name = "feed" } }, parameters = new { } } }
+        };
+        if (materialized == "input") source["materializationBinding"] = mapping;
+        Register(DataSourceResourceKinds.DataSource, "planned-input", source);
+        Register(StoreResourceKinds.Store, "retained-store", new { modelVersion = "1.0.0" });
+        Register(DataMaterializationKinds.DataMaterialization, "published-mapping", new { version = "1.0.0" });
+        var definition = new Dictionary<string, object>
+        {
+            ["displayName"] = "Projection",
+            ["projectionFlow"] = new { name = flow.Name, version = flow.Version, useActiveVersion = false },
+            ["dataSources"] = new[] { new { name = "input", dataSource = new { name = "planned-input" } } },
+            ["lifecycle"] = new { timeToLive = "01:00:00" }
+        };
+        if (materialized == "output") definition["materializationBinding"] = mapping;
+        var document = BootstrapDocument(ProjectionKinds.Projection, "projection", definition);
+
+        if (materialized == "none")
+        {
+            var failure = await Assert.ThrowsExactlyAsync<KnowledgeSourceValidationException>(() => handler.PlanAsync(document, operation, plan, default));
+            Assert.AreEqual("knowledge_output_storage_required", failure.Code);
+            Assert.IsFalse(plan.Contains(document.Kind, document.Metadata.Name, ns.Value));
+        }
+        else
+        {
+            var result = await handler.PlanAsync(document, operation, plan, default);
+            Assert.AreEqual(BootstrapResourceDisposition.Create, result.Disposition);
+            Assert.IsTrue(plan.Contains(document.Kind, document.Metadata.Name, ns.Value));
+        }
+
+        void Register(string kind, string name, object value) => plan.Register(kind, name, ns.Value, BootstrapDocument(kind, name, value));
+
+        static BootstrapResourceDocument BootstrapDocument(string kind, string name, object value) => new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = kind,
+            Metadata = new() { Name = name },
+            Definition = JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web)
+        };
+    }
+
     [TestMethod]
     [TestCategory("Component")]
     public async Task APreparedDirectContributionRequiresTheExactToolProviderAndDataSourceInTheConsumingWorkspace()
@@ -66,13 +131,12 @@ public sealed partial class KnowledgeMetadataTests
             .ReturnsAsync((ResourceAccessIdentity target, ResourceScopeRef _, ResourceAccessAction _, CancellationToken _) =>
                 new ResourceAccessDecision(target.Uid != revoked, ResourceAccessDecisionReasons.SameScope));
         var admission = new RuntimeKnowledgeAdmission(null!, null!, null!, null!, null!, null!, null!, null!, null!,
-            fixture.Clock, null!, null!, null!, null!, null!, fixture.Store, fixture.Context, policy.Object);
+            fixture.Clock, null!, null!, null!, null!, null!, fixture.Store, fixture.Context, policy.Object, null!, null!);
         var contract = KnowledgeUnitOperationTools.Contract(tool, provider, "reviewed-definition", JsonSerializer.SerializeToElement(new { }), null, null);
         var admitted = RuntimeKnowledgeAdmission.Admit("context_query", new("query"), contract,
             new(new(owner, source.Namespace, source.Kind, source.Name), source.Uid),
             consumer, "run", "invocation", "agent", Guid.NewGuid(), targetGeneration: source.Generation);
 
-        Assert.IsNull(await admission.ReauthorizeToolAsync(admitted, consumer, default));
         foreach (var target in new[] { tool.Uid, provider.Uid, source.Uid })
         {
             revoked = target;

@@ -47,13 +47,18 @@ public sealed partial class PackCompositionService(
             await IncludeAsync(resource, true, selectedAddresses, included, bindingUsages, visiting, issues, cancellationToken);
 
         var bindingNames = CreateBindingNames(bindingUsages);
+        var ranks = new Dictionary<ResourceAddress, int>();
+        var orderFlows = !issues.Any(issue => issue.Severity == PackCompositionIssueSeverity.Error)
+            && included.Values.Any(value => value.Snapshot.Resource.Resource.Kind == FlowResourceKinds.Flow
+                && value.Snapshot.Dependencies.Any(dependency => dependency.Target.Kind == FlowResourceKinds.Flow));
         var resources = included.Values
             .OrderBy(value => KindOrder(value.Snapshot.Resource.Resource.Kind))
             .ThenBy(value => value.Snapshot.Resource.Resource.Name, StringComparer.Ordinal)
             .Select(value => new PackCompositionPreviewResource(
                 value.Snapshot.Resource.Resource,
                 value.Snapshot.Resource.DisplayName,
-                ResourcePath(value.Snapshot.Resource.Resource),
+                ResourcePath(value.Snapshot.Resource.Resource, orderFlows && value.Snapshot.Resource.Resource.Kind == FlowResourceKinds.Flow
+                    ? FlowRank(value.Snapshot.Resource.Resource.Address) : null),
                 value.Explicit,
                 value.Snapshot.Dependencies))
             .ToArray();
@@ -68,6 +73,16 @@ public sealed partial class PackCompositionService(
                 pair.Value.Required))
             .ToArray();
         return new(resources, bindings, issues);
+
+        int FlowRank(ResourceAddress address)
+        {
+            if (ranks.TryGetValue(address, out var saved)) return saved;
+            var rank = included[address].Snapshot.Dependencies
+                .Where(dependency => dependency is { Mode: PackCompositionDependencyMode.Include, Target.Kind: FlowResourceKinds.Flow })
+                .Select(dependency => FlowRank(dependency.Target.Address) + 1).DefaultIfEmpty().Max();
+            ranks.Add(address, rank);
+            return rank;
+        }
     }
 
     public async Task<StoredResource<PackProjectResource>> CreateProjectAsync(
@@ -90,7 +105,7 @@ public sealed partial class PackCompositionService(
             // One consumer may use identically named resources in several scopes.
             var bindingMap = preview.Bindings.Where(binding => binding.UsedBy.Contains(resource.Resource))
                 .ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name);
-            manifests.Add((resource.Path, await catalog.ExportAsync(resource.Resource, bindingMap, cancellationToken)));
+            manifests.Add((resource.Path, await catalog.ExportAsync(resource.Resource, bindingMap, resource.Dependencies, cancellationToken)));
         }
 
         var manifest = new PackManifest
@@ -179,6 +194,12 @@ public sealed partial class PackCompositionService(
         }
         if (included.TryGetValue(resource.Address, out var existing))
         {
+            if (resource.Kind == FlowResourceKinds.Flow && visiting.Contains(resource.Address))
+            {
+                issues.Add(new("pack_composition_flow_cycle", "The Pack contains a cycle of Flow dependencies.",
+                    PackCompositionIssueSeverity.Error, resource));
+                return;
+            }
             var admitted = existing.Snapshot.Resource.Resource;
             if (resource.PublishedFlowVersion is not null && (admitted.PublishedFlowVersion != resource.PublishedFlowVersion
                 || admitted.PublishedFlowHash != resource.PublishedFlowHash))
@@ -292,7 +313,7 @@ public sealed partial class PackCompositionService(
         stream.Write(content);
     }
 
-    private static string ResourcePath(PackCompositionResourceKey resource)
+    private static string ResourcePath(PackCompositionResourceKey resource, int? flowRank)
     {
         var directory = resource.Kind switch
         {
@@ -306,7 +327,9 @@ public sealed partial class PackCompositionService(
             RuntimeProfileResourceKinds.RuntimeProfile => "runtime-profiles",
             _ => $"{resource.Kind.ToLowerInvariant()}s"
         };
-        return $"{directory}/{resource.Name}.json";
+        // Pack installation orders manifests of the same kind by path.
+        return flowRank is { } rank ? FormattableString.Invariant($"{directory}/{rank:D8}/{resource.Name}.json")
+            : $"{directory}/{resource.Name}.json";
     }
     private static int KindOrder(string kind) => kind switch { ParameterResourceKinds.Parameter => 5, ModelResourceKinds.ModelProvider => 10, RuntimeProfileResourceKinds.RuntimeProfile => 20, ModelResourceKinds.ModelProfile => 30, AgentResourceKinds.Agent => 40, FlowResourceKinds.Flow => 50, KnowledgeResourceKinds.Projection => 55, EntryResourceKinds.Entry => 60, _ => 100 };
     private static string BindingLabel(PackBindingTargetKind kind) => kind switch

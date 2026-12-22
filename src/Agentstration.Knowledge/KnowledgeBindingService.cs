@@ -100,9 +100,7 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         {
             var resolved = source.Address.Kind == DataSourceResourceKinds.DataSource
                 ? (await resources.GetExactAsync<DataSourceResource>(source.Address, ct))?.Value : null;
-            if (selection.StorePolicy is not null || requirements.RequiredIsolation is not (null or InitiatorIsolationMode.None)
-                || requirements.MinimumRemoval != StoreDeletionGuarantee.None
-                || selection.Operations.Any(operation => operation.Profile is not null || operation.Operation is not ("acquire" or "query"))
+            if (!SupportsDirectSelection(requirements, selection.Operations, selection.StorePolicy)
                 || resolved is null || resolved.Uid != source.Uid || resolved.Generation != source.Generation || !resolved.Definition.Enabled)
                 throw Error("knowledge_source_incompatible", "The exact Data Source does not satisfy this unit.");
             await RequireUseAsync(resolved, scope, ct);
@@ -139,6 +137,12 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
             throw Error("knowledge_store_lifecycle_unavailable", "The selected profile cannot ensure or remove a Store with the requested guarantees.");
         return KnowledgeUnitReadiness.NeedsProvisioning;
     }
+
+    public static bool SupportsDirectSelection(KnowledgeUnitRequirements requirements,
+        IReadOnlyList<StoreOperationRequirement> operations, StoreBindingPolicy? storePolicy) =>
+        storePolicy is null && requirements.RequiredIsolation is null or InitiatorIsolationMode.None
+        && requirements.MinimumRemoval == StoreDeletionGuarantee.None
+        && operations.All(operation => operation is { Profile: null, Operation: "acquire" or "query" });
 
     public static bool CanBorrow(StoreBindingPolicy policy, StoreBindingPolicy? adoptedPolicy) =>
         policy.MinimumRemoval == StoreDeletionGuarantee.None && !policy.RetireOnExpiry

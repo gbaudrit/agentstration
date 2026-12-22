@@ -226,7 +226,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
     }
 
     [TestMethod]
-    public async Task RequiredContextSurvivesRestartBeforeTheSecondProvidersApproval()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RequiredContextSurvivesRestartOnlyWhileThePreparedQueryRemainsAuthorized(bool revokeQuery)
     {
         var path = Path.Combine(Path.GetTempPath(), $"agentstration-context-preparation-{Guid.NewGuid():N}.db");
         try
@@ -236,6 +238,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             ContextFlowResolver resolver;
             RuntimeToolApprovalInput approval;
             var providerCalls = new List<string>();
+            var queryIsAuthorized = true;
 
             await using (var before = await AssignmentFixture.CreateAsync(path))
             {
@@ -249,7 +252,14 @@ public sealed partial class RuntimeWorkerAssignmentTests
                     Tool = first.Tool with { Id = "refresh", Uid = Guid.NewGuid(), RequiresApproval = true }
                 };
                 material = material with { Agents = [agent with { ContextPreparations = [first, second] }] };
-                resolver = new ContextFlowResolver(material);
+                resolver = new ContextFlowResolver(material)
+                {
+                    Authorize = () =>
+                    {
+                        if (!queryIsAuthorized)
+                            throw new RuntimeExecutionMaterialException("required_context_unavailable", "The prepared Query is no longer authorized.");
+                    }
+                };
                 var execution = Execution(before, resolver);
                 var step = await OpenStepAsync(execution, original.Ownership, material);
                 var suspended = await Assert.ThrowsExactlyAsync<RuntimeAssignmentException>(() => execution.OpenTurnAsync(
@@ -276,6 +286,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             await resumedDispatcher.DrainAsync(default);
             var replacement = await after.ClaimRequiredAsync();
             Assert.AreNotEqual(original.Ownership.WorkerId, replacement.Ownership.WorkerId);
+            queryIsAuthorized = !revokeQuery;
             var modelRequests = new List<RuntimeGovernedModelRequest>();
             after.Operations.ModelResponse = request =>
             {
@@ -284,6 +295,16 @@ public sealed partial class RuntimeWorkerAssignmentTests
             };
             var resumed = Execution(after, resolver);
             var resumedStep = await OpenStepAsync(resumed, replacement.Ownership, material);
+            if (revokeQuery)
+            {
+                var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => resumed.OpenTurnAsync(
+                    replacement.Ownership, Guid.NewGuid(), material.RunId, resumedStep.Id, "review", default));
+                Assert.AreEqual("required_context_unavailable", denied.Code);
+                Assert.IsEmpty(modelRequests);
+                Assert.IsEmpty((await after.Assignments.GetExactAsync(scope, original.Assignment.Id, default))!.Value.Turns);
+                CollectionAssert.AreEqual(new[] { "reference", "refresh" }, providerCalls);
+                return;
+            }
             var messages = new RuntimeGovernedModelMessage[] { new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Summarize")]) };
             var turn = await resumed.OpenTurnAsync(replacement.Ownership, Guid.NewGuid(), material.RunId, resumedStep.Id, "review", default);
             await resumed.InvokeModelAsync(replacement.Ownership, "review", turn.Id, turn.AttemptId, messages, [], default);

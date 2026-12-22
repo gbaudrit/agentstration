@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
@@ -20,6 +21,9 @@ public interface IRuntimeKnowledgeAdmission
     Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
         RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken);
 
+    Task ValidateRetainedAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
+        string participantId, ResolvedRuntimeAgent agent, CancellationToken cancellationToken);
+
     Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct);
 }
 
@@ -29,7 +33,8 @@ internal sealed class RuntimeKnowledgeAdmission(
     IRuntimeExecutionStateStore executionStates, IRuntimeDeferredPayloadProtector protection, TimeProvider clock,
     AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools, StoreRetirementService retirement,
     StoreProducerRegistry producers, IResourceStore resources, ICurrentRequestContext current,
-    IResourceAccessPolicyService access) : IRuntimeKnowledgeAdmission
+    IResourceAccessPolicyService access, KnowledgeDefinitionService definitions,
+    DataSourceQueryToolService queryTools) : IRuntimeKnowledgeAdmission
 {
     private const string StateType = "knowledge-admission";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -76,10 +81,14 @@ internal sealed class RuntimeKnowledgeAdmission(
         if (revision.AgentUid != agent.AgentId || revision.Uid != agent.RevisionUid || revision.DefinitionHash != agent.DefinitionHash)
             throw Invalid("agent_revision_changed", "The protected information binding cannot resolve the pinned Agent revision.");
         var invocationId = $"{runId}:{agent.ParticipantId}:{revision.Uid:N}";
-        var receiptKey = Digest(new { assignment.ExecutionMaterialDigest, invocationId });
+        var receiptKey = ReceiptKey(assignment, invocationId);
         var existing = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, runId, StateType, receiptKey, ct);
         if (existing is not null)
-            return await ReauthorizeAsync(Read(existing, assignment));
+        {
+            var admitted = Read(existing, assignment);
+            await ReauthorizeAsync(admitted, consumer, ct);
+            return Apply(agent, admitted, assignment.Id.Value);
+        }
 
         var source = revision.Definition;
         var aliases = agent.Tools.Select(tool => tool.Name).ToArray();
@@ -145,11 +154,12 @@ internal sealed class RuntimeKnowledgeAdmission(
             throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");
         var admittedTools = new List<AdmittedTool>();
         var preparations = new List<PreparedSource>();
-        var bindingRefs = new List<RuntimeBoundResourceReference>();
+        var bindingRefs = new List<AdmittedKnowledgeBinding>();
         foreach (var use in shared)
         {
             var binding = use.Binding;
-            bindingRefs.Add(new(new(binding.ScopeRef!.Value, binding.Namespace, binding.Kind, binding.Name), binding.Uid));
+            bindingRefs.Add(new(new(binding.ScopeRef!.Value, binding.Namespace, binding.Kind, binding.Name), binding.Uid,
+                binding.Definition.Version));
             var resolved = await knowledge.ResolveAsync(use.Binding, consumer, evidence.Identity, evidence.Occurrence, evidence.Contexts, false, ct);
             if (resolved.Status.ProvisioningState != ProvisioningState.Succeeded)
                 throw Invalid("knowledge_instance_pending", "The selected Knowledge instance has unfinished Store provisioning.");
@@ -204,39 +214,54 @@ internal sealed class RuntimeKnowledgeAdmission(
             if (receipt.Plan != expectedPlan)
                 throw Invalid("execution_binding_changed", "The reviewed bindings have changed during admission.");
         }
-        return await ReauthorizeAsync(receipt);
-
-        async Task<RuntimeExecutionAgentMaterial> ReauthorizeAsync(AdmissionReceipt retained)
-        {
-            try
-            {
-                foreach (var binding in retained.Bindings)
-                {
-                    var value = (await resources.GetExactAsync<KnowledgeBindingResource>(binding.Address, ct))?.Value;
-                    if (value is null || value.Uid != binding.Uid)
-                        throw Invalid("knowledge_binding_unavailable", "The admitted Knowledge binding is unavailable.");
-                    await RequireUseAsync(value, consumer, ct);
-                }
-                foreach (var tool in retained.Tools)
-                    await ReauthorizeToolAsync(tool, consumer, ct);
-                foreach (var source in retained.Contexts)
-                {
-                    var store = await ReauthorizeToolAsync(source.Tool, consumer, ct);
-                    if (store is not null)
-                        await ContextProducerAuthorization.RequireAsync(producers, store.Producers, source.ProducerDigest, consumer, ct);
-                }
-            }
-            catch (Exception exception) when (exception is StoreException or ToolResolutionException)
-            {
-                throw Invalid("required_context_unavailable", "A required context contribution is unavailable.");
-            }
-            return Apply(agent, retained, assignment.Id.Value);
-        }
+        await ReauthorizeAsync(receipt, consumer, ct);
+        return Apply(agent, receipt, assignment.Id.Value);
 
         async Task RetainForExecutionAsync(RuntimeBoundResourceReference target, bool managed)
         {
             if (!managed) return;
             await retirement.AcquireUseAsync(new(target.Address, target.Uid), consumer, executionLease, ct);
+        }
+    }
+
+    public async Task ValidateRetainedAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
+        string participantId, ResolvedRuntimeAgent agent, CancellationToken ct)
+    {
+        if (agent.Definition.KnowledgeRequirements.Count == 0 && !agent.Definition.HasPrivateStores) return;
+        var receiptKey = ReceiptKey(assignment, $"{runId}:{participantId}:{agent.RevisionUid:N}");
+        var state = await executionStates.GetExactAsync(assignment.ExecutionScopeRef, runId, StateType, receiptKey, ct)
+            ?? throw Invalid("execution_binding_unavailable", "The protected admission receipt is unavailable.");
+        await ReauthorizeAsync(Read(state, assignment), consumer, ct);
+    }
+
+    private async Task ReauthorizeAsync(AdmissionReceipt retained, ResourceScopeRef consumer, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var binding in retained.Bindings)
+            {
+                var value = (await resources.GetExactAsync<KnowledgeBindingResource>(binding.Address, ct))?.Value;
+                if (value is null || value.Uid != binding.Uid || binding.Version is null)
+                    throw Invalid("knowledge_binding_unavailable", "The admitted Knowledge binding or publication is unavailable.");
+                await RequireUseAsync(value, consumer, ct);
+                _ = await definitions.ResolveAsync(binding.Version, consumer, ct);
+            }
+            foreach (var tool in retained.Tools)
+                await ReauthorizeToolAsync(tool, consumer, ct);
+            foreach (var source in retained.Contexts)
+            {
+                var store = await ReauthorizeToolAsync(source.Tool, consumer, ct);
+                if (store is not null)
+                    await ContextProducerAuthorization.RequireAsync(producers, store.Producers, source.ProducerDigest, consumer, ct);
+            }
+        }
+        catch (KnowledgeProjectionException exception)
+        {
+            throw Invalid(exception.Code, exception.Message);
+        }
+        catch (Exception exception) when (exception is StoreException or ToolResolutionException or DataSourceValidationException)
+        {
+            throw Invalid("required_context_unavailable", "A required context contribution or bound Tool is unavailable.");
         }
     }
 
@@ -267,6 +292,8 @@ internal sealed class RuntimeKnowledgeAdmission(
             || target.Uid != source.Uid || admitted.TargetGeneration != source.Generation)
             throw Invalid("knowledge_target_unavailable", "The admitted Data Source is unavailable.");
         await RequireUseAsync(source, consumer, ct);
+        if (admitted.UsesDataSourceQueryCursor)
+            await queryTools.ValidateRetainedUseAsync(tool, source, ct);
         return null;
     }
 
@@ -344,6 +371,9 @@ internal sealed class RuntimeKnowledgeAdmission(
 
     private static string Digest<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Json)));
 
+    private static string ReceiptKey(RuntimeWorkerAssignment assignment, string invocationId) =>
+        Digest(new { assignment.ExecutionMaterialDigest, invocationId });
+
     private static RuntimeExecutionMaterialException Invalid(string code, string message) => new(code, message);
 
     internal sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure,
@@ -353,8 +383,9 @@ internal sealed class RuntimeKnowledgeAdmission(
         public long? TargetGeneration { get; init; }
     }
     private sealed record PreparedSource(string Name, string Digest, AdmittedTool Tool, JsonElement Arguments, string OutputPointer, int MaximumBytes, string? ProducerDigest);
+    private sealed record AdmittedKnowledgeBinding(ScopedResourceAddress Address, Guid Uid, KnowledgeVersionReference? Version);
     private sealed record AdmissionReceipt(string Plan, IReadOnlyList<AdmittedTool> Tools, IReadOnlyList<PreparedSource> Contexts)
     {
-        public IReadOnlyList<RuntimeBoundResourceReference> Bindings { get; init; } = [];
+        public IReadOnlyList<AdmittedKnowledgeBinding> Bindings { get; init; } = [];
     }
 }

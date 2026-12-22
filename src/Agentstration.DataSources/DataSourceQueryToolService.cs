@@ -62,6 +62,39 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
     }
     public static string ManagedName(Guid queryUid) => $"query-{queryUid:N}";
 
+    public async Task ValidateRetainedUseAsync(ToolResource tool, DataSourceResource source, CancellationToken ct)
+    {
+        if (tool.ScopeRef is not { } scope || tool.Definition.ExternalId is not { } publicationName
+            || tool.Name != AgentstrationToolProvider.ToolResourceName(publicationName)
+            || !tool.Definition.Metadata.TryGetValue("agentstration.toolPublicationUid", out var identity)
+            || !identity.TryGetGuid(out var publicationUid))
+            throw DataSourceQueryService.Error("data_source_query_unavailable");
+        ToolDefinitionVersionResource? publication;
+        // The authorized Tool identifies a Core-owned publication. Check Query authority in the caller's scope below.
+        using (scopes.PushSystem())
+            publication = (await definitions.GetPublicationAsync(publicationName, tool.Namespace, scope, ct))?.Value;
+        if (publication?.Uid != publicationUid || publication.Definition is not RelayToolDefinitionProperties relay
+            || relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/query")
+                ?.Value.Deserialize<DataSourceQueryReference>(Json) is not { } reference
+            || relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/contract")
+                ?.Value.GetString() is not { } contract)
+            throw DataSourceQueryService.Error("data_source_query_unavailable");
+
+        var selected = await queries.ResolveAsync(reference, contract, ct);
+        var input = selected.Definition.Selection;
+        if (selected.ContractDigest != contract || input.SourceUid != source.Uid || input.Source.Name != source.Name
+            || input.Source.ScopeRef != source.ScopeRef || input.Source.Namespace != source.Namespace)
+            throw DataSourceQueryService.Error("data_source_query_unavailable");
+        if (publication.Metadata.Annotations.GetValueOrDefault("agentstration.io/query-managed") == selected.QueryUid.ToString("D"))
+        {
+            var owner = (await queries.GetAsync(reference.Query.ScopeRef!.Value, reference.Query.Namespace!.Value, reference.Query.Name, ct)).Value;
+            DataSourceQueryExposure exposure;
+            using (scopes.PushSystem()) exposure = await ExposureAsync(owner, ct);
+            if (!exposure.Enabled || exposure.Tool != new ResourceReference(tool.Name, scope, tool.Namespace))
+                throw DataSourceQueryService.Error("data_source_query_unavailable");
+        }
+    }
+
     public async Task<DataSourceQueryExposure> ExposureAsync(DataSourceQueryResource query, CancellationToken ct)
     {
         var scope = query.ScopeRef!.Value;

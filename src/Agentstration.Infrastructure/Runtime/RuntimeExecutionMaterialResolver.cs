@@ -124,7 +124,9 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         {
             var (stored, operatingScope) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
             using var execution = runtimeScopes.Enter(operatingScope);
-            _ = await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operatingScope.AccessScopeRef, cancellationToken);
+            var agent = await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operatingScope.AccessScopeRef, cancellationToken);
+            if (knowledge is not null)
+                await knowledge.ValidateRetainedAsync(assignment, stored.Value.Id, operatingScope.AccessScopeRef, "agent", agent, cancellationToken);
             return;
         }
 
@@ -140,12 +142,18 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             using var scope = flowScopes.Enter(operating);
             await ValidateDatasetAsync(run, cancellationToken);
             foreach (var binding in run.RuntimeBindings)
-                _ = await ResolveAdmittedAgentAsync(AgentReference(binding), operating.AccessScopeRef, cancellationToken);
+            {
+                var agent = await ResolveAdmittedAgentAsync(AgentReference(binding), operating.AccessScopeRef, cancellationToken);
+                if (knowledge is not null)
+                    await knowledge.ValidateRetainedAsync(assignment, run.Id, operating.AccessScopeRef, binding.ParticipantId, agent, cancellationToken);
+            }
             foreach (var reference in ExecutionAgentReferences(run.DefinitionSnapshot)
                          .Where(reference => run.RuntimeBindings.All(binding => binding.ParticipantId != reference.ParticipantId)))
             {
                 var resolved = await ResolveAgentAsync(reference.Target, cancellationToken, ensureRevision: false);
                 await ValidateAgentUseAsync(resolved, operating.AccessScopeRef, cancellationToken);
+                if (knowledge is not null)
+                    await knowledge.ValidateRetainedAsync(assignment, run.Id, operating.AccessScopeRef, reference.ParticipantId, resolved, cancellationToken);
             }
             foreach (var child in run.Steps.SelectMany(step => step.ChildFlowRunIds).Distinct(StringComparer.Ordinal))
                 pending.Enqueue((child, run.Id));

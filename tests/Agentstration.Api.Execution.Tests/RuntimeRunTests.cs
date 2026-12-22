@@ -535,6 +535,10 @@ public sealed class RuntimeRunTests
 
     private sealed class ReadOnlyObservationAdmission : IRuntimeKnowledgeAdmission
     {
+        public Task ValidateRetainedAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
+            string participantId, ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Agent instance observation must not read execution receipts.");
+
         public Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId,
             ResourceScopeRef consumer, RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken) =>
             throw new AssertFailedException("Agent instance observation must not admit information bindings.");

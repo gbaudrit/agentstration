@@ -158,8 +158,11 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             var unitUid = version?.Units.Single(value => value.Definition.Key == selection.Unit).Uid ?? Guid.Empty;
             if (selection.DataSource is { } dataSource)
             {
+                if (!KnowledgeBindingService.SupportsDirectSelection(unit.Requirements, selection.Operations, selection.StorePolicy))
+                    throw Invalid("source_incompatible");
                 if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
-                    && !KnowledgeUnitOperationTools.SupportsDirectTool(offer.Operation)) == true)
+                    && (!KnowledgeUnitOperationTools.SupportsDirectTool(offer.Operation) || !selection.Operations.Contains(offer.Operation)
+                        || selection.PublishedQueryTool is null && !selection.UseDefaultQueryTool)) == true)
                     throw Invalid("offered_operation_unavailable");
                 var target = Address(owner, dataSource, DataSourceResourceKinds.DataSource);
                 var local = (await resources.GetExactAsync<DataSourceResource>(target, ct))?.Value;

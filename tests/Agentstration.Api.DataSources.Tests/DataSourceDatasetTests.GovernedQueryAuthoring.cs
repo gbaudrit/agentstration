@@ -423,6 +423,25 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsFalse(inactive.Definition.Enabled);
         Assert.IsEmpty(inactive.Definition.Members);
         Assert.HasCount(2, (await toolSets.GetVersionExactAsync(Owner, source.Namespace, set.Name, shared.Definition.Version, default))!.Value.Members);
+
+        // An independently published relay retains its own grant when only Query Use is withdrawn.
+        var independent = await tools.PublishAsync(reference, new("retained-titles", "Retained titles", "1.0.0"), default);
+        var relay = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+            new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, independent.Name), default))!.Value;
+        var relayIdentity = new ResourceAccessIdentity(relay.Uid, Owner, relay.Namespace, relay.Kind);
+        _ = await policies.PutAsync(new(relayIdentity,
+            [new(descendant, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
+        var queryGrant = await policies.PutAsync(new(queryIdentity,
+            [new(descendant, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
+        using (contextScopes.Push(fixture.Context))
+            await tools.ValidateRetainedUseAsync(relay, source, default);
+        _ = await policies.PutAsync(new(queryIdentity, [new(descendant, [ResourceAccessAction.Discover])]), queryGrant.ETag, default);
+        Assert.IsTrue((await policies.EvaluateAsync(relayIdentity, descendant, ResourceAccessAction.Use, default)).Allowed);
+        using (contextScopes.Push(fixture.Context))
+        {
+            var denied = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => tools.ValidateRetainedUseAsync(relay, source, default));
+            Assert.AreEqual("data_source_query_access_denied", denied.Code);
+        }
     }
 
     [TestMethod]

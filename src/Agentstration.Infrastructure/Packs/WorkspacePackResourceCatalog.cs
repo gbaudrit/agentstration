@@ -101,13 +101,25 @@ public sealed class WorkspacePackResourceCatalog(
         };
     }
 
-    public async Task<JsonElement> ExportAsync(
+    public Task<JsonElement> ExportAsync(
         PackCompositionResourceKey resource,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        CancellationToken cancellationToken) => ExportCoreAsync(resource, bindings, null, cancellationToken);
+
+    public Task<JsonElement> ExportAsync(
+        PackCompositionResourceKey resource,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency> dependencies,
+        CancellationToken cancellationToken) => ExportCoreAsync(resource, bindings, dependencies, cancellationToken);
+
+    private async Task<JsonElement> ExportCoreAsync(
+        PackCompositionResourceKey resource,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency>? dependencies,
         CancellationToken cancellationToken) => resource.Kind switch
         {
             AgentResourceKinds.Agent => await ExportAgentAsync(resource, bindings, cancellationToken),
-            FlowResourceKinds.Flow => await ExportFlowAsync(resource, bindings, cancellationToken),
+            FlowResourceKinds.Flow => await ExportFlowAsync(resource, bindings, dependencies, cancellationToken),
             EntryResourceKinds.Entry => await ExportEntryAsync(resource, cancellationToken),
             ModelResourceKinds.ModelProfile => await ExportModelProfileAsync(resource, bindings, cancellationToken),
             ModelResourceKinds.ModelProvider => await ExportModelProviderAsync(resource, bindings, cancellationToken),
@@ -153,7 +165,7 @@ public sealed class WorkspacePackResourceCatalog(
     {
         var flow = await ReadFlowForExportAsync(key, token);
         if (flow is null) return null;
-        var dependencies = FlowDependencies(flow).DistinctBy(value => (value.Target.Address, value.Relationship)).ToArray();
+        var dependencies = (await FlowDependenciesAsync(flow, token)).Distinct().ToArray();
         return new(FlowItem(flow) with { Resource = key, DependencyCount = dependencies.Length }, dependencies);
     }
 
@@ -166,9 +178,7 @@ public sealed class WorkspacePackResourceCatalog(
         var publication = (await flows.GetVersionExactAsync(scope, id, version, ct))?.Value;
         if (publication is null || publication.ScopeRef != scope || publication.FlowId != id || publication.Version != version)
             return null;
-        var hash = publication.DefinitionHash ?? (publication.Graph is null
-            ? FlowDefinitionHash.Compute(publication.Definition)
-            : FlowDefinitionHash.Compute(publication.Graph));
+        var hash = PublishedHash(publication);
         if (hash != key.PublishedFlowHash) return null;
         return draft with
         {
@@ -362,10 +372,23 @@ public sealed class WorkspacePackResourceCatalog(
     private async Task<JsonElement> ExportFlowAsync(
         PackCompositionResourceKey key,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency>? dependencies,
         CancellationToken token)
     {
         var flow = await ReadFlowForExportAsync(key, token)
             ?? throw new PackValidationException("pack_composition_flow_unavailable", $"Flow '{key.Name}' or its exact publication was not found.");
+        dependencies ??= await FlowDependenciesAsync(flow, token);
+        var children = dependencies.Where(dependency => dependency.Target is { Kind: FlowResourceKinds.Flow, PublishedFlowVersion: not null })
+            .Select(dependency => dependency.Target).Distinct().ToDictionary(target => target.Address);
+        var graph = flow.Graph is { } definitionGraph ? definitionGraph with
+        {
+            Steps = definitionGraph.Steps.Select(step => step switch
+            {
+                FlowCallStepDefinition call => call with { Flow = PortableCall(call.Flow) },
+                RepeatFlowStepDefinition repeat => repeat with { Flow = PortableCall(repeat.Flow) },
+                _ => step
+            }).ToArray()
+        } : null;
         var envelope = new DeclarativeResourceEnvelope<DeclarativeFlowDefinition>
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -377,9 +400,9 @@ public sealed class WorkspacePackResourceCatalog(
                 Description = flow.Description,
                 Version = flow.Version,
                 Enabled = flow.Enabled,
-                Spec = flow.Definition,
+                Spec = PortableDefinition(flow.Definition),
                 Metadata = WithoutProvenance(flow.Metadata),
-                Graph = flow.Graph,
+                Graph = graph,
                 Publish = true,
                 Activate = true
             }
@@ -396,6 +419,44 @@ public sealed class WorkspacePackResourceCatalog(
             }
         }
         return ToElement(node);
+
+        string PublishedVersion(string name, ResourceNamespace? ns, ResourceScopeRef? scope, string? exact)
+        {
+            var address = ResourceAddress.Create(ns ?? flow.Id.Namespace, FlowResourceKinds.Flow, name);
+            if ((scope is null || scope == flow.ScopeRef) && children.TryGetValue(address, out var child)
+                && child.PublishedFlowVersion is { } version && (exact is null || version == exact))
+                return version;
+            throw new PackValidationException("pack_composition_flow_unavailable", $"Flow '{name}' has no portable publication in the Pack.");
+        }
+
+        FlowCallReference PortableCall(FlowCallReference call) => new(call.ResourceId, FlowCallVersionStrategy.Exact,
+            PublishedVersion(call.ResourceId, call.Namespace, call.ScopeRef,
+                call.VersionStrategy == FlowCallVersionStrategy.Exact ? call.Version : null));
+
+        FlowTargetReference PortableTarget(FlowTargetReference target) => target.Kind == FlowTargetKind.Flow && !Dynamic(target.Id)
+            ? new(FlowTargetKind.Flow, target.Id, PublishedVersion(target.Id, target.Namespace, target.ScopeRef, target.Version))
+            : target;
+
+        FlowDefinition PortableDefinition(FlowDefinition definition) => definition switch
+        {
+            DirectFlowDefinition direct => direct with { Target = PortableTarget(direct.Target) },
+            RoutingFlowDefinition routing => routing with
+            {
+                Destinations = routing.Destinations.Select(PortableTarget).ToArray(),
+                Fallback = routing.Fallback is { } fallback ? PortableTarget(fallback) : null
+            },
+            WorkflowFlowDefinition workflow => workflow with
+            {
+                Nodes = workflow.Nodes.Select(item => item.Target is { } target ? item with { Target = PortableTarget(target) } : item).ToArray()
+            },
+            CompositeFlowDefinition composite => composite with
+            {
+                Flows = composite.Flows.Select(child => new FlowReference(new(child.FlowId.Value),
+                    PublishedVersion(child.FlowId.Value, child.Namespace ?? child.FlowId.Namespace, child.ScopeRef,
+                        child.UseActiveVersion ? null : child.Version), UseActiveVersion: false)).ToArray()
+            },
+            _ => definition
+        };
     }
 
     private async Task<JsonElement> ExportKnowledgeAsync(PackCompositionResourceKey key, CancellationToken ct)
@@ -678,44 +739,78 @@ public sealed class WorkspacePackResourceCatalog(
         return JsonSerializer.SerializeToElement(envelope, JsonOptions);
     }
 
-    private IEnumerable<PackCompositionDependency> FlowDependencies(FlowResource flow)
+    private async Task<IReadOnlyList<PackCompositionDependency>> FlowDependenciesAsync(FlowResource flow, CancellationToken ct)
     {
+        var result = new List<PackCompositionDependency>();
         foreach (var target in DefinitionTargets(flow.Definition))
-            if (!Dynamic(target.Id)) yield return IncludeDependency(target.Id, target.Namespace ?? flow.Id.Namespace, target.Kind == FlowTargetKind.Agent ? AgentResourceKinds.Agent : FlowResourceKinds.Flow, "flowTarget");
-        if (flow.Graph is null) yield break;
-        foreach (var step in flow.Graph.Steps)
+        {
+            if (Dynamic(target.Id) && target.Kind == FlowTargetKind.Agent) continue;
+            if (target.Kind == FlowTargetKind.Flow)
+                result.Add(await PublishedChildAsync(new(target.Id, target.Version is null ? FlowCallVersionStrategy.Active : FlowCallVersionStrategy.Exact,
+                    target.Version, target.Namespace, target.ScopeRef)
+                { DefinitionHash = target.DefinitionHash, ResourceUid = target.ResourceUid },
+                    "flowTarget"));
+            else
+                result.Add(IncludeDependency(target.Id, target.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "flowTarget"));
+        }
+        foreach (var step in flow.Graph?.Steps ?? [])
         {
             if (step is AgentFlowStepDefinition agent)
             {
-                if (!Dynamic(agent.Agent.ResourceId)) yield return IncludeDependency(agent.Agent.ResourceId, agent.Agent.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "graphAgent");
+                if (!Dynamic(agent.Agent.ResourceId)) result.Add(IncludeDependency(agent.Agent.ResourceId, agent.Agent.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "graphAgent"));
                 if (agent.ModelProfileOverride is { } profile && !Dynamic(profile.ResourceId))
-                    yield return BindingDependency(new(profile.ResourceId, @namespace: profile.Namespace), flow.Id.Namespace, ModelResourceKinds.ModelProfile, PackBindingTargetKind.ModelProfile, "modelProfileOverride");
+                    result.Add(BindingDependency(new(profile.ResourceId, @namespace: profile.Namespace), flow.Id.Namespace, ModelResourceKinds.ModelProfile, PackBindingTargetKind.ModelProfile, "modelProfileOverride"));
             }
             else if (step is RouterFlowStepDefinition router)
             {
                 foreach (var candidate in router.Candidates.Where(candidate => !Dynamic(candidate.Agent.ResourceId)))
-                    yield return IncludeDependency(candidate.Agent.ResourceId, candidate.Agent.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "routerAgent");
+                    result.Add(IncludeDependency(candidate.Agent.ResourceId, candidate.Agent.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "routerAgent"));
                 if (router.Fallback is { } fallback && !Dynamic(fallback.ResourceId))
-                    yield return IncludeDependency(fallback.ResourceId, fallback.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "routerFallback");
+                    result.Add(IncludeDependency(fallback.ResourceId, fallback.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "routerFallback"));
             }
             else if (step is FlowCallStepDefinition flowCall)
             {
-                yield return IncludeDependency(flowCall.Flow.ResourceId, flowCall.Flow.Namespace ?? flow.Id.Namespace, FlowResourceKinds.Flow, "graphFlow");
+                result.Add(await PublishedChildAsync(flowCall.Flow, "graphFlow"));
             }
             else if (step is RepeatFlowStepDefinition repeat)
             {
-                yield return IncludeDependency(repeat.Flow.ResourceId, repeat.Flow.Namespace ?? flow.Id.Namespace, FlowResourceKinds.Flow, "graphRepeatFlow");
+                result.Add(await PublishedChildAsync(repeat.Flow, "graphRepeatFlow"));
             }
             else if (step is ToolFlowStepDefinition tool)
             {
-                yield return UnsupportedDependency(
+                result.Add(UnsupportedDependency(
                     new ResourceReference(tool.Tool.ResourceId, @namespace: tool.Tool.Namespace),
                     flow.Id.Namespace,
                     ToolResourceKinds.Tool,
-                    "graphTool");
+                    "graphTool"));
             }
         }
+        return result;
+
+        async Task<PackCompositionDependency> PublishedChildAsync(FlowCallReference reference, string relationship)
+        {
+            var id = reference.Resolve(flow.Id.Namespace);
+            var dependency = IncludeDependency(id.Value, id.Namespace, FlowResourceKinds.Flow, relationship);
+            var unsupported = dependency with { Mode = PackCompositionDependencyMode.Unsupported };
+            if (Dynamic(id.Value) || !id.Namespace.IsDefault || (reference.ScopeRef ?? flow.ScopeRef) != flow.ScopeRef)
+                return unsupported;
+            var current = (await flows.GetAsync(workplaceContext.WorkspaceId, id, ct))?.Value;
+            if (current is null || current.ScopeRef != flow.ScopeRef || !current.Enabled
+                || reference.ResourceUid is { } uid && uid != current.Uid)
+                return unsupported;
+            var version = reference.VersionStrategy == FlowCallVersionStrategy.Active ? current.ActiveVersion : reference.Version;
+            if (string.IsNullOrWhiteSpace(version)) return unsupported;
+            var child = (await flows.GetVersionExactAsync(flow.ScopeRef, id, version, ct))?.Value;
+            if (child is null || child.ScopeRef != flow.ScopeRef || child.FlowId != id || child.Version != version)
+                return unsupported;
+            var hash = PublishedHash(child);
+            if (reference.DefinitionHash is { } expected && expected != hash) return unsupported;
+            return dependency with { Target = dependency.Target with { PublishedFlowVersion = version, PublishedFlowHash = hash } };
+        }
     }
+
+    private static string PublishedHash(FlowVersion publication) => publication.DefinitionHash ?? (publication.Graph is null
+        ? FlowDefinitionHash.Compute(publication.Definition) : FlowDefinitionHash.Compute(publication.Graph));
 
     private static IEnumerable<FlowTargetReference> DefinitionTargets(FlowDefinition definition) => definition switch
     {
@@ -723,7 +818,8 @@ public sealed class WorkspacePackResourceCatalog(
         RoutingFlowDefinition routing => routing.Destinations.Concat(routing.Fallback is null ? [] : [routing.Fallback]),
         WorkflowFlowDefinition workflow => workflow.Nodes.Where(node => node.Target is not null).Select(node => node.Target!),
         OrchestrationFlowDefinition orchestration => orchestration.Participants.Concat(orchestration.Pattern is MagenticOrchestrationPattern magentic ? [magentic.Manager] : []),
-        CompositeFlowDefinition composite => composite.Flows.Select(flow => new FlowTargetReference(FlowTargetKind.Flow, flow.FlowId.Value, flow.Version, flow.Namespace ?? flow.FlowId.Namespace)),
+        CompositeFlowDefinition composite => composite.Flows.Select(flow => new FlowTargetReference(FlowTargetKind.Flow,
+            flow.FlowId.Value, flow.UseActiveVersion ? null : flow.Version, flow.Namespace ?? flow.FlowId.Namespace, flow.ScopeRef)),
         _ => []
     };
 

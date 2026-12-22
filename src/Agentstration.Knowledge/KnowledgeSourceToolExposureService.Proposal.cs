@@ -21,6 +21,8 @@ public sealed partial class KnowledgeSourceToolExposureService
         try { if (snapshots is not null) active = await snapshots.GetActiveAsync(id, ct); }
         catch (Agentstration.Identity.Contracts.AuthorizationDeniedException) { /* Configuration remains inspectable without Snapshot metadata permission. */ }
         var currentSnapshot = active?.Snapshot.KnowledgeSourceGeneration == source.Generation ? active.Snapshot : null;
+        var canProduceSnapshot = source.Definition.RetrievalFlow is not null || source.Composition is not { } composition
+            || ProjectionCompositionService.HasRetainedOutput(source.Definition, composition.DataSources.Any(input => input.Store is not null));
         var tools = new List<KnowledgeToolProposal>();
         Add(KnowledgeSourceOperation.Describe, null, source.Definition.DisplayName, source.Definition.Description, null);
         Add(KnowledgeSourceOperation.GetStatus, null, source.Definition.DisplayName, source.Definition.Description, null);
@@ -112,8 +114,11 @@ public sealed partial class KnowledgeSourceToolExposureService
                 || a.MediaType.Contains("yaml", StringComparison.OrdinalIgnoreCase));
             var readIssue = issue ?? (!hasText ? "knowledge_contribution_text_unsupported" : null)
                 ?? (source.Definition.Output?.Rule.Read == false ? "knowledge_read_unsupported" : null);
-            Add(KnowledgeSourceOperation.Read, selection, name, businessDescription, readIssue);
-            Add(KnowledgeSourceOperation.SearchRegex, selection, name, businessDescription, readIssue);
+            if (canProduceSnapshot)
+            {
+                Add(KnowledgeSourceOperation.Read, selection, name, businessDescription, readIssue);
+                Add(KnowledgeSourceOperation.SearchRegex, selection, name, businessDescription, readIssue);
+            }
             if (description is not null || capabilityIssue is not null)
                 Add(KnowledgeSourceOperation.StructuredQuery, selection, name, businessDescription,
                     issue ?? capabilityIssue ?? (description is not { Policy.Query: true, Capabilities.ImmutablePublications: true }

@@ -3,8 +3,11 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Api.Contracts;
+using Agentstration.Flows;
+using Agentstration.Flows.Application;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Agents;
+using Agentstration.Infrastructure.Packs;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -23,6 +26,91 @@ namespace Agentstration.Management.Tests;
 [TestCategory("Integration")]
 public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
 {
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PackInstallsOnlyTheAdmittedChildPublicationInAnotherWorkspace(bool repeat)
+    {
+        const string parentName = "a-parent";
+        const string childName = "z-child";
+        var spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []);
+        await using var source = Factory();
+        using var sourceClient = source.CreateClient();
+        var author = await GetBootstrapContextAsync(source);
+        var sourceScope = ResourceScopeRef.Workspace(author.WorkspaceId);
+        using var edit = source.Services.GetRequiredService<IRequestContextScopeFactory>().Push(author);
+        var flows = source.Services.GetRequiredService<FlowService>();
+        var child = await CreateAndPublishAsync(childName, ChildGraph("published"));
+        var current = (await flows.GetExactAsync(sourceScope, child, default))!;
+        await flows.UpdateExactAsync(sourceScope, child, new(null, "2.0.0", true, spec, Graph: ChildGraph("draft")), current.ETag, default);
+
+        var call = new FlowCallReference(childName, FlowCallVersionStrategy.Exact, "1.0.0", ScopeRef: sourceScope);
+        FlowStepDefinition invocation = repeat
+            ? new RepeatFlowStepDefinition { Name = "invoke", Flow = call, Until = "${steps.invoke.output.complete == true}" }
+            : new FlowCallStepDefinition { Name = "invoke", Flow = call };
+        await CreateAndPublishAsync(parentName, new()
+        {
+            EntryStep = "input",
+            Steps = [new InputFlowStepDefinition { Name = "input" }, invocation,
+                new OutputFlowStepDefinition { Name = "output", OutputMapping = JsonSerializer.SerializeToElement("${steps.invoke.output}") }],
+            Transitions = [new("call", "input", "completed", "invoke"), new("done", "invoke", repeat ? "completed" : "success", "output")]
+        });
+        var composer = source.Services.GetRequiredService<PackCompositionService>();
+        var selected = new PackCompositionResourceKey(FlowResourceKinds.Flow, parentName);
+        var preview = await composer.PreviewAsync(new([selected]), default);
+        Assert.IsTrue(preview.CanCreate, string.Join("\n", preview.Issues.Select(issue => issue.Message)));
+        var project = await composer.CreateProjectAsync(new()
+        {
+            Publisher = "tests",
+            Name = "nested-flows",
+            Version = "1.0.0",
+            DisplayName = "Nested Flows",
+            Resources = [selected]
+        }, default);
+        var artifact = project.Value.Definition.SourceArtifact!;
+        await using var zip = await source.Services.GetRequiredService<IPackArtifactStore>().OpenReadAsync(artifact, default);
+        var archive = await new ZipPackArchiveReader().ReadAsync(zip, artifact.FileName, default);
+        Assert.HasCount(2, archive.Resources);
+        Assert.IsFalse(archive.Resources.Any(document => document.Manifest.GetRawText().Contains(sourceScope.Value, StringComparison.Ordinal)));
+
+        await using var destination = Factory();
+        using var destinationClient = destination.CreateClient();
+        var installer = await GetBootstrapContextAsync(destination);
+        var destinationScope = ResourceScopeRef.Workspace(installer.WorkspaceId);
+        Assert.AreNotEqual(sourceScope, destinationScope);
+        using var install = destination.Services.GetRequiredService<IRequestContextScopeFactory>().Push(installer);
+        var installed = await destination.Services.GetRequiredService<PackManagementService>().InstallAsync(archive, default);
+        Assert.AreEqual(InstalledPackState.Installed, installed.Value.Definition.State);
+        var names = installed.Value.Definition.Namespace;
+        var installedFlows = destination.Services.GetRequiredService<FlowService>();
+        var includedChild = await installedFlows.GetVersionExactAsync(destinationScope, new(childName, names), "1.0.0", default);
+        Assert.IsNotNull(includedChild);
+        var output = includedChild.Value.Graph!.Steps.OfType<OutputFlowStepDefinition>().Single();
+        Assert.AreEqual("published", output.OutputMapping!.Value.GetProperty("marker").GetString());
+        Assert.IsNull(await installedFlows.GetVersionExactAsync(destinationScope, new(childName, names), "2.0.0", default));
+        var includedParent = await installedFlows.GetVersionExactAsync(destinationScope, new(parentName, names), "1.0.0", default);
+        var step = includedParent!.Value.Graph!.Steps.Single(value => value.Name == "invoke");
+        var includedCall = repeat ? ((RepeatFlowStepDefinition)step).Flow : ((FlowCallStepDefinition)step).Flow;
+        Assert.AreEqual(destinationScope, includedCall.ScopeRef ?? includedParent.Value.ScopeRef);
+        Assert.AreEqual("1.0.0", includedCall.Version);
+        Assert.AreEqual(new FlowId(childName, names), includedCall.Resolve(names));
+
+        async Task<FlowId> CreateAndPublishAsync(string name, FlowGraphDefinition graph)
+        {
+            var created = await flows.CreateExactAsync(sourceScope, new(name, null, "1.0.0", true, spec, Graph: graph), default, default);
+            _ = await flows.PublishVersionExactAsync(sourceScope, created.Value.Id, "1.0.0", true, default);
+            return created.Value.Id;
+        }
+
+        static FlowGraphDefinition ChildGraph(string marker) => new()
+        {
+            EntryStep = "input",
+            Steps = [new InputFlowStepDefinition { Name = "input" }, new OutputFlowStepDefinition
+            { Name = "output", OutputMapping = JsonSerializer.SerializeToElement(new { marker, complete = true }) }],
+            Transitions = [new("complete", "input", "completed", "output")]
+        };
+    }
+
     [TestMethod]
     public async Task SamePackPublishesExactContractsAgainstDifferentLocalStorages()
     {

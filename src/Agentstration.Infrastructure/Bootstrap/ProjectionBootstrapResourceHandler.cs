@@ -31,6 +31,7 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         var pending = await CheckFlowAsync(owner, definition.ProjectionFlow, KnowledgeFlowContracts.Projection, planning, ct);
         if (definition.RetrievalFlow is { } retrieval)
             pending |= await CheckFlowAsync(owner, retrieval, KnowledgeFlowContracts.Retrieval, planning, ct);
+        var hasStoreInput = false;
         foreach (var binding in definition.DataSources)
         {
             if (binding.TransformationFlow is { } transformation)
@@ -42,18 +43,21 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
                 && await resources.GetExactAsync<DataSourceResource>(new(owner.ScopeRef, target.Namespace ?? owner.Namespace,
                     DataSourceResourceKinds.DataSource, target.Name), ct) is null)
             {
-                KnowledgeInputFreshness.ValidateFallback(binding,
-                    ResourceManifestSerializer.FromJson<DataSourceProperties>(sourceDocument.Definition.GetRawText()).Dataset);
+                var dataset = ResourceManifestSerializer.FromJson<DataSourceProperties>(sourceDocument.Definition.GetRawText()).Dataset;
+                KnowledgeInputFreshness.ValidateFallback(binding, dataset);
+                hasStoreInput |= dataset?.Structured?.Destination is not null
+                    || DataSourceMaterializationBootstrapBinding.Read(sourceDocument) is not null;
                 pending = true;
             }
             else
-                _ = await inputs.ResolveDependencyAsync(owner.ScopeRef, owner.Namespace, binding, ct);
+                hasStoreInput |= (await inputs.ResolveDependencyAsync(owner.ScopeRef, owner.Namespace, binding, ct)).Store is not null;
         }
+        var hasPlannedStructuredOutput = false;
         if (materialization is not null)
         {
             if (DataSourceMaterializationBootstrapBinding.IsPlanned(owner.ScopeRef, owner.Namespace, materialization, planning)
                 && !await HasMappingTargetAsync(owner, materialization, ct))
-                pending = true;
+                pending = hasPlannedStructuredOutput = true;
             else
                 definition = definition with { StructuredOutput = await materializations.ResolveDesignAsync(owner.ScopeRef, owner.Namespace, materialization, ct) };
         }
@@ -61,6 +65,7 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         var existing = await resources.GetExactAsync<ProjectionResource>(owner, ct);
         if (pending)
         {
+            ProjectionCompositionService.ValidateLifecycle(definition, hasStoreInput, hasPlannedStructuredOutput);
             if (existing is not null) throw new InvalidOperationException("bootstrap_projection_dependency_changed");
             planning.Register(Kind, owner.Name, owner.Namespace.Value, resource);
             return new(BootstrapResourceDisposition.Create, [new(Kind, owner.Name, BootstrapResourceDisposition.Create,
