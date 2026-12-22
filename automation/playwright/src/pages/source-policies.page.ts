@@ -13,11 +13,11 @@ export class SourcePoliciesPage {
 
   public async exerciseLifecycle(base: string, control: SourcePolicyTestControl, locale: SupportedTestLocale, onCreationStep?: (step: string) => Promise<void>): Promise<void> {
     this.page.setDefaultTimeout(15_000);
+    await control.change({ resetClock: true });
     const fixtures = new SourcePolicyFixtures(this.page, base);
     const fixture = await fixtures.prepare();
     const direct = `direct-${fixture.suffix}`; const stored = `stored-${fixture.suffix}`; const knowledge = `knowledge-${fixture.suffix}`;
     const text = SourcePolicyTextByLocale[locale];
-    await control.change({});
     await this.createDirect(base, fixture, direct, text.ttl, locale, onCreationStep);
     await fixtures.source(fixture, stored, {});
     await this.openDataset(base, stored);
@@ -92,6 +92,11 @@ export class SourcePoliciesPage {
     await this.page.getByTestId(TestIds.sourcePolicies.history).uncheck();
     await this.saveKnowledge(knowledge, fixtures);
     await control.change({ advanceSeconds: 3601, reconcile: true });
+    const retained = (await fixtures.api('GET', `/api/projections/${knowledge}/snapshots?scopeRef=%2Finstance`)).value;
+    expect(String(retained.find((view: any) => view.snapshot.metadata.name === first.snapshotName).lifecycleState)).toMatch(/superseded|1/i);
+
+    // Updating the Projection cannot shorten the retention already promised to a publication.
+    await control.change({ advanceSeconds: 24 * 3600, reconcile: true });
     const retired = (await fixtures.api('GET', `/api/projections/${knowledge}/snapshots?scopeRef=%2Finstance`)).value;
     expect(String(retired.find((view: any) => view.snapshot.metadata.name === first.snapshotName).lifecycleState)).toMatch(/retired|3/i);
     await this.page.goto(`${base}/data-projections/${knowledge}?context=%2Finstance#snapshots`);
@@ -101,7 +106,7 @@ export class SourcePoliciesPage {
     await selectResourceSection(this.page, 'snapshots');
     await expect(this.page.getByTestId(TestIds.sourceLifecycle.snapshots)).toContainText(text.retired);
     await this.assertResponsive();
-    await control.change({});
+    await control.change({ resetClock: true });
   }
 
   private async createDirect(base: string, fixture: SourcePolicyFixture, name: string, ttlLabel: string, locale: SupportedTestLocale, onStep?: (step: string) => Promise<void>): Promise<void> {

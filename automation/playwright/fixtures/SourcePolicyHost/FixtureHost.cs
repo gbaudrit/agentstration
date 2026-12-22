@@ -65,6 +65,7 @@ internal sealed class PolicyClock : TimeProvider
 {
     private long offset;
     public override DateTimeOffset GetUtcNow() => TimeProvider.System.GetUtcNow() + TimeSpan.FromTicks(Interlocked.Read(ref offset));
+    public void Reset() => Interlocked.Exchange(ref offset, 0);
     public void Advance(int seconds) => Interlocked.Add(ref offset, TimeSpan.FromSeconds(seconds).Ticks);
 }
 
@@ -82,6 +83,7 @@ internal sealed class PolicyControl(PolicyClock clock, ControlledContent content
                 || context.Request.Headers["X-Fixture-Control"] != key) { context.Response.StatusCode = 403; return; }
             var command = await JsonSerializer.DeserializeAsync<Control>(context.Request.Body, Json, context.RequestAborted);
             if (command is null || command.AdvanceSeconds is < 0 or > 31 * 86400) { context.Response.StatusCode = 400; return; }
+            if (command.ResetClock) clock.Reset();
             clock.Advance(command.AdvanceSeconds);
             content.FailWrites = command.FailWrites;
             if (command.Reconcile)
@@ -93,7 +95,7 @@ internal sealed class PolicyControl(PolicyClock clock, ControlledContent content
         });
         next(app);
     };
-    private sealed record Control(int AdvanceSeconds = 0, bool FailWrites = false, bool Reconcile = false);
+    private sealed record Control(int AdvanceSeconds = 0, bool FailWrites = false, bool Reconcile = false, bool ResetClock = false);
 }
 
 internal sealed class ControlledContent : IStorageContentGateway
