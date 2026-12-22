@@ -14,6 +14,7 @@ using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
@@ -673,13 +674,14 @@ public sealed class WorkspacePackResourceCatalog(
         var stored = await store.GetAsync<StoreProfileDefinitionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
             ?? throw new KeyNotFoundException($"Store profile '{key.Name}' was not found.");
         var definition = stored.Value.Definition;
-        if (definition.ExpectedModel is not null)
+        if (!CanExportStoreProfile(definition))
             throw new InvalidOperationException("The selected Store profile requires an installation-specific schema binding.");
         var storage = definition.Storage.Storage;
         var versions = await PublicationsAsync<StoreProfileVersionResource>(stored.Value.ScopeRef!.Value, StoreProfileKinds.Version,
             item => item.DefinitionUid == stored.Value.Uid, ct);
         var publication = versions.Where(item => item.Snapshot.Storage == definition.Storage && item.Snapshot.StoreType == definition.StoreType
-            && item.Snapshot.ExpectedModel is null && item.Snapshot.MinimumDeletionGuarantee == definition.MinimumDeletionGuarantee
+            && MatchesModel(item.Snapshot.ExpectedModel, definition.ExpectedModel?.Inline)
+            && item.Snapshot.MinimumDeletionGuarantee == definition.MinimumDeletionGuarantee
             && item.Snapshot.Implementation.Operations.SequenceEqual(definition.Operations) && JsonElement.DeepEquals(item.Snapshot.Options, definition.Options))
             .MaxBy(item => item.PublishedAt);
         if (publication is null && versions.Count > 0)
@@ -699,10 +701,19 @@ public sealed class WorkspacePackResourceCatalog(
                 ["storeType"] = JsonSerializer.SerializeToNode(definition.StoreType, JsonOptions),
                 ["options"] = JsonNode.Parse(definition.Options.GetRawText()),
                 ["operations"] = JsonSerializer.SerializeToNode(definition.Operations, JsonOptions),
-                ["minimumDeletionGuarantee"] = JsonSerializer.SerializeToNode(definition.MinimumDeletionGuarantee, JsonOptions)
+                ["minimumDeletionGuarantee"] = JsonSerializer.SerializeToNode(definition.MinimumDeletionGuarantee, JsonOptions),
+                ["expectedModel"] = JsonSerializer.SerializeToNode(definition.ExpectedModel, JsonOptions)
             }
         });
     }
+
+    private static bool CanExportStoreProfile(StoreProfileProperties definition) =>
+        definition.ExpectedModel is null or { Inline: not null, Reference: null };
+
+    private static bool MatchesModel(SchemaBindingSnapshot? published, InlineSchemaBinding? inline) =>
+        inline is null ? published is null : published is { Source: null }
+            && published.Format == inline.Format && published.Dialect == inline.Dialect
+            && JsonElement.DeepEquals(published.Content, inline.Content);
 
     private static bool SameJson<T>(T left, T right) =>
         JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
@@ -961,8 +972,8 @@ public sealed class WorkspacePackResourceCatalog(
         Description = value.Definition.Description,
         Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
         Status = value.Status.ProvisioningState.ToString(),
-        Availability = value.Definition.ExpectedModel is null ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
-        AvailabilityReason = value.Definition.ExpectedModel is null ? null : "The Store profile requires an installation-specific schema binding."
+        Availability = CanExportStoreProfile(value.Definition) ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
+        AvailabilityReason = CanExportStoreProfile(value.Definition) ? null : "The Store profile requires an installation-specific schema binding."
     };
     private PackCompositionCatalogItem ProjectionItem(ProjectionResource value)
     {

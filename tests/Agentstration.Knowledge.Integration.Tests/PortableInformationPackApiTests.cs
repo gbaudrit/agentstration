@@ -16,6 +16,7 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Microsoft.Extensions.DependencyInjection;
@@ -113,7 +114,9 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
-    public async Task SamePackPublishesExactContractsAgainstDifferentLocalStorages()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SamePackPublishesExactContractsAgainstDifferentLocalStorages(bool withModel)
     {
         PackArchive archive;
         StorageRevisionReference storageA;
@@ -123,7 +126,7 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
             using var client = first.CreateClient();
             storageA = await ConfigureStorageAsync(client, "documentation-a");
             var profile = await SelectTypeAsync(client, storageA);
-            archive = Archive(profile.Type);
+            archive = Archive(profile.Type, withModel);
             firstPublications = await InstallAsync(first.Services, archive, storageA);
             using var system = first.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
             var packs = first.Services.GetRequiredService<PackManagementService>();
@@ -160,6 +163,9 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
 
         Assert.AreEqual(storageA.StorageUid, firstPublications.Store.Snapshot.Storage.StorageUid);
         Assert.AreEqual(storageB.StorageUid, secondPublications.Store.Snapshot.Storage.StorageUid);
+        Assert.AreEqual(withModel, firstPublications.Store.Snapshot.ExpectedModel is not null);
+        Assert.AreEqual(firstPublications.Store.Snapshot.ExpectedModel?.DefinitionHash, secondPublications.Store.Snapshot.ExpectedModel?.DefinitionHash);
+        Assert.IsNull(secondPublications.Store.Snapshot.ExpectedModel?.Source);
         Assert.AreNotEqual(firstPublications.Store.Uid, secondPublications.Store.Uid);
         Assert.AreNotEqual(firstPublications.Knowledge.Uid, secondPublications.Knowledge.Uid);
         Assert.AreEqual(firstPublications.Knowledge.Units.Single().Definition.Key, secondPublications.Knowledge.Units.Single().Definition.Key);
@@ -456,7 +462,7 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         return (version, publication);
     }
 
-    private static PackArchive Archive(StoreTypeVersionReference storeType)
+    private static PackArchive Archive(StoreTypeVersionReference storeType, bool withModel = false)
     {
         const string profilePath = "storeprofiles/documentation.json";
         const string knowledgePath = "knowledge/project-notes.json";
@@ -483,6 +489,23 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
                 storage = new { binding = "documentation-storage" },
                 storeType,
                 options = new { },
+                expectedModel = withModel ? new SchemaBinding
+                {
+                    Inline = new()
+                    {
+                        Format = "csdl-json",
+                        Dialect = "4.01",
+                        Content = JsonSerializer.Deserialize<JsonElement>("""
+                            {
+                              "$Version":"4.01","$EntityContainer":"Fixture.Container",
+                              "Fixture":{
+                                "Entry":{"$Kind":"EntityType","$Key":["Id"],"Id":{"$Type":"Edm.Guid"}},
+                                "Container":{"$Kind":"EntityContainer","Entries":{"$Collection":true,"$Type":"Fixture.Entry"}}
+                              }
+                            }
+                            """)
+                    }
+                } : null,
                 operations = new[] { new StoreOperationRequirement("store.ensure", "asc.store/1", "1.0.0") }
             },
             publication = "1.0.0"

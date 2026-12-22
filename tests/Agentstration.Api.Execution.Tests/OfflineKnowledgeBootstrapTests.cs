@@ -259,11 +259,13 @@ public sealed class OfflineKnowledgeBootstrapTests
             Guid uid;
             Guid memory;
             string offer;
+            InstallationUid installation;
             await using (var factory = CreateFactory(loseAllocationReply: true))
             {
                 using var client = CreateClient(factory);
                 await using var scope = factory.Services.CreateAsyncScope();
                 var actor = await GetActorAsync(factory, ct);
+                installation = await factory.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(ct);
                 var bootstrap = scope.ServiceProvider.GetRequiredService<IBootstrapProfileApiService>();
                 var invalid = await bootstrap.PreviewAsync(new(["knowledge-memory-agent", "knowledge-memory-offline"]), actor.PrincipalId, ct);
                 Assert.IsFalse(invalid.CanApply);
@@ -321,6 +323,7 @@ public sealed class OfflineKnowledgeBootstrapTests
                 using var client = CreateClient(restarted);
                 await using var scope = restarted.Services.CreateAsyncScope();
                 var actor = await GetActorAsync(restarted, ct);
+                Assert.AreEqual(installation, await restarted.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(ct));
                 var bootstrap = scope.ServiceProvider.GetRequiredService<IBootstrapProfileApiService>();
                 var plan = await bootstrap.PreviewAsync(selection, actor.PrincipalId, ct);
                 Assert.IsTrue(plan.CanApply, Describe(plan));
@@ -354,7 +357,12 @@ public sealed class OfflineKnowledgeBootstrapTests
                 {
                     var stores = await restarted.Services.GetRequiredService<IResourceStore>().ListExactAsync<StoreResource>(owner, StoreResourceKinds.Store, 0, 100, ct);
                     var privateStore = stores.Select(item => item.Value).Single(item => item.Provisioning?.Policy?.Visibility == StoreVisibility.Private);
-                    Assert.AreEqual(memory, privateStore.Provisioning?.ResolutionKey?.BindingUid);
+                    var key = privateStore.Provisioning?.ResolutionKey;
+                    Assert.IsNotNull(key);
+                    Assert.AreEqual(memory, key.BindingUid);
+                    Assert.AreEqual(installation, key.Installation);
+                    Assert.AreEqual(new InstanceOwner(AgentResourceKinds.Agent, uid), key.FunctionalOwner);
+                    Assert.AreEqual(LogicalContextKind.RuntimeRun, key.Context?.Kind);
                     Assert.AreEqual(agent.Definition.PrivateStores.Single().Target.Profile, privateStore.Definition.ProfileVersion);
                 }
 
