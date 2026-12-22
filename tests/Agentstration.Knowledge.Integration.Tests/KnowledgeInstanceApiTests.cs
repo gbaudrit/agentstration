@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.Agents;
+using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Storage;
@@ -247,6 +249,93 @@ public sealed partial class KnowledgeApiTests
         using var consumer = scopes.Push(actor);
         var failure = await Assert.ThrowsExactlyAsync<ToolResolutionException>(() => invoker.ValidateAsync(inherited, default));
         Assert.AreEqual("store_tool_access_denied", failure.Code);
+    }
+
+    [TestMethod]
+    public async Task PublishedAliasesOfTheSameStoreToolReadTheirOwnTargetWithIdenticalArguments()
+    {
+        await using var application = Factory();
+        using var client = application.CreateClient();
+        var (first, profile, version, firstBinding, _, firstOffer) = await ApproveLocalReadsAsync(client, "");
+        var scope = ResourceScopeRef.Instance;
+        using var created = await client.PostAsJsonAsync("/api/stores/bindings",
+            new ManualStoreBindingRequest(Guid.NewGuid(), "Other documentation", Profile: profile, ScopeRef: scope));
+        Assert.AreEqual(HttpStatusCode.OK, created.StatusCode, await created.Content.ReadAsStringAsync());
+        var second = (await created.Content.ReadFromJsonAsync<StoreResource>())!;
+        var unit = version.Units.Single();
+        var operation = firstOffer.Operation;
+        var policy = new StoreBindingPolicy(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
+        var definition = new KnowledgeBindingDefinition(KnowledgeDefinitionService.Reference(version), policy,
+            [new(unit.Uid, [operation], ExistingStore: new(Exact(second), second.Uid), StorePolicy: policy)]);
+        using var bound = await client.PostAsJsonAsync("/api/knowledge-bindings", new CreateKnowledgeBindingRequest("other-notes", definition, scope));
+        Assert.AreEqual(HttpStatusCode.Created, bound.StatusCode, await bound.Content.ReadAsStringAsync());
+        const string review = "/api/knowledge-bindings/other-notes/tool-offers";
+        const string scopeQuery = "?scopeRef=%2Finstance";
+        var proposal = (await client.GetFromJsonAsync<KnowledgeToolOfferProposal>(review + "/preview" + scopeQuery))!;
+        using var publish = new HttpRequestMessage(HttpMethod.Post, review + scopeQuery)
+        {
+            Content = JsonContent.Create(new KnowledgeToolOfferReview(proposal.Digest, [new(unit.Uid, operation, "read_other")]))
+        };
+        publish.Headers.IfMatch.Add(bound.Headers.ETag!);
+        using var approved = await client.SendAsync(publish);
+        Assert.AreEqual(HttpStatusCode.OK, approved.StatusCode, await approved.Content.ReadAsStringAsync());
+        var secondOffer = (await approved.Content.ReadFromJsonAsync<KnowledgeToolOfferPublication>())!.Operations.Single();
+        Assert.AreNotEqual(firstOffer.Name, secondOffer.Name);
+        Assert.AreEqual(firstOffer.Contract.Source.Uid, secondOffer.Contract.Source.Uid);
+        Assert.IsTrue(JsonElement.DeepEquals(firstOffer.Contract.CallerSchema, secondOffer.Contract.CallerSchema));
+
+        var services = application.Services;
+        var actor = await GetBootstrapContextAsync(application);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
+        var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
+        var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
+        var documents = services.GetRequiredService<IStorageContentGateway>();
+        var arguments = JsonSerializer.SerializeToElement(new { key = "notes.txt" });
+        await CheckReadAsync(first, firstOffer, firstBinding, "First notes");
+        await CheckReadAsync(second, secondOffer, proposal.BindingUid, "Other notes");
+
+        async Task CheckReadAsync(StoreResource store, KnowledgeUnitToolOffer offer, Guid binding, string text)
+        {
+            var target = new StorageContentRequest(store.Definition.Storage, new(scope, store.Address), new(Write: true))
+            { ManagedStore = new(Exact(store), store.Uid) };
+            await documents.WriteAsync(target, new("write", deadline, "notes.txt",
+                Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text))));
+            var result = await invoker.InvokeAsync(StoreToolContext(offer, binding, store, profile, arguments), deadline, default);
+            Assert.AreEqual(text, result.GetProperty("text").GetString());
+        }
+    }
+
+    [TestMethod]
+    public async Task AgentsSelectingDifferentOperationsFromTheSameKnowledgeSeeOnlyTheirOwnSelection()
+    {
+        await using var application = Factory();
+        using var client = application.CreateClient();
+        var (_, _, _, bindingUid, list, read) = await ApproveLocalReadsAsync(client, "");
+        const string bindingPath = "/api/knowledge-bindings/bound-list?scopeRef=%2Finstance";
+        var binding = (await client.GetFromJsonAsync<KnowledgeBindingResource>(bindingPath))!;
+        Assert.AreEqual(bindingUid, binding.Uid);
+        var publication = binding.ToolOfferPublications.Single();
+        var reference = new RuntimeBoundResourceReference(Exact(binding), binding.Uid);
+        await VerifySelectionAsync("cataloguer", list);
+        await VerifySelectionAsync("reader", read);
+
+        async Task VerifySelectionAsync(string agentName, KnowledgeUnitToolOffer operation)
+        {
+            var requirement = new RuntimeKnowledgeRequirement("project", true, reference, ToolOfferDigest: publication.Digest,
+                Operations: [new(operation.UnitUid, operation.Name)]);
+            var draft = new AgentResourceRequest
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = AgentResourceKinds.Agent,
+                Metadata = new() { Name = agentName },
+                Definition = new() { DisplayName = agentName, Instructions = "Use the selected operation.", ModelProfile = new("test"),
+                    Knowledge = [requirement] }
+            };
+            using var response = await client.PostAsJsonAsync("/api/agents/knowledge-preview?scopeRef=%2Finstance", draft);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+            var preview = (await response.Content.ReadFromJsonAsync<AgentKnowledgePreview>())!;
+            Assert.AreEqual($"project_docs_{operation.Name}", preview.KnowledgeTools.Single().Name);
+        }
     }
 
     private static async Task<(StoreResource Store, StoreProfileVersionReference Profile, KnowledgeVersionResource Version,

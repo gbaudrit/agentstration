@@ -117,6 +117,30 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreNotEqual(result.Uid, reused.Uid);
         Assert.AreEqual(acquired.Uid, reused.Inputs.Single().AcquisitionUid);
 
+        var inputs = factory.Services.GetRequiredService<IKnowledgeProjectionInputResolver>();
+        var acquisitions = factory.Services.GetRequiredService<DataSourceAcquisitionService>();
+        var primary = await inputs.ResolveAsync(Owner, definition.Namespace, definition.Definition.DataSources.Single(),
+            definition.Composition!.DataSources.Single(), acquired.Name, "projection-reader-a", default);
+        var sharedDefinition = (await shared.Content.ReadFromJsonAsync<ProjectionResource>())!;
+        var secondary = await inputs.ResolveAsync(Owner, sharedDefinition.Namespace, sharedDefinition.Definition.DataSources.Single(),
+            sharedDefinition.Composition!.DataSources.Single(), acquired.Name, "projection-reader-b", default);
+        try
+        {
+            Assert.AreEqual(acquired.Uid, primary.AcquisitionUid);
+            Assert.AreEqual(primary.AcquisitionUid, secondary.AcquisitionUid);
+            await inputs.ReleaseAsync(primary, default);
+            var retained = (await acquisitions.GetAsync(acquired.Namespace, acquired.Name, default)).Value;
+            CollectionAssert.AreEquivalent(new[] { "projection-reader-b" }, retained.ProjectionLeases.Keys.ToArray());
+            await inputs.RevalidateAsync(Owner, sharedDefinition.Namespace, sharedDefinition.Definition.DataSources.Single(),
+                sharedDefinition.Composition.DataSources.Single(), secondary, default);
+            Assert.AreEqual("direct result", ReadProjectionPayload(secondary.PreparedArtifacts.Single()));
+        }
+        finally
+        {
+            await inputs.ReleaseAsync(primary, default);
+            await inputs.ReleaseAsync(secondary, default);
+        }
+
         var mismatched = definition.Definition with
         {
             DataSources = [definition.Definition.DataSources.Single() with

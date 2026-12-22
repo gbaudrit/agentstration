@@ -2,6 +2,8 @@ import { expect, type APIResponse, type Locator, type Page } from '@playwright/t
 import { SourceLifecycleFixtures, acquisitionFlowSource, transformationFlowSource, projectionFlowSource, configurationSchema } from '../fixtures/source-lifecycle.js';
 import { TestIds } from '../contracts/test-ids.js';
 
+const acquisitionParameters = { query: 'schema-driven', limit: 4 };
+
 interface DataSourceWire {
   definition: { configuration: Record<string, unknown> };
 }
@@ -195,7 +197,7 @@ export class SchemaDrivenSourcesPage {
       acquisition = values[0];
       return acquisition?.manifest?.artifacts?.length ?? 0;
     }, { timeout: 90_000 }).toBe(1);
-    expect(acquisition?.parameters).toEqual({ query: 'schema-driven', limit: 4 });
+    expect(acquisition?.parameters).toEqual(acquisitionParameters);
   }
 
   private async createKnowledgeSource(consoleUrl: string, scopeRef: string, dataSourceName: string, knowledgeSourceName: string,
@@ -229,6 +231,7 @@ export class SchemaDrivenSourcesPage {
           displayName: knowledgeSourceName, enabled: true,
           dataSources: [{
             name: 'origin', dataSource: { name: dataSourceName, namespace: 'default', scopeRef },
+            acquisitionParameters,
             transformationFlow: { name: transformationFlow, namespace: 'default', version: '1.0.0', useActiveVersion: false },
             configuration: { prefix: 'docs', mode: 'compact' }, required: true,
           }],
