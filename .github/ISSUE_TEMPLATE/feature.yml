@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         Describe the need and expected result before implementation details. Priorities are assigned during triage.
+        Use native Feature for overall delivery, or native Task for an independently executable user-facing slice under a Feature umbrella. Keep the enhancement label in either case. For a coordinated functional milestone, record the designated integration branch and link the native umbrella and execution prerequisites.
   - type: dropdown
     id: area
     attributes:

@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         Use this form for engineering work whose primary motivation is technical. Use the feature form when the primary outcome is a new user-facing or product capability.
+        Set native Task independently of the form classification label. Attach genuine decomposition Tasks to their Feature umbrella and record the designated integration branch and native execution prerequisites when applicable.
         For a deferred UX test scenario, add the test-scenario-task label, link the implementation issue under Dependencies, and create a native Blocked by dependency on that issue (not a Sub-issue relationship). Use the same milestone if assigned. Wait for implementation closure, recorded maintainer UX validation and merge before starting the scenario.
         For transverse architecture-documentation reconciliation, add both documentation and documentation:architecture. Reconciliation records current evidence and drift; it does not make product architecture decisions or replace an ADR.
   - type: dropdown
