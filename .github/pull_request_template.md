@@ -15,9 +15,9 @@
 - Relevant documentation updated
 - No unnecessary breaking change introduced
 - Desktop and mobile smoke test completed against the local executable
-- UX test scenario follow-up: #<child issue> (starts after maintainer UX validation and merge), or Not applicable — <reason>
+- UX test scenario follow-up: #<linked technical task> (starts after implementation closure, maintainer UX validation and merge), or Not applicable — <reason>
 
-<!-- Keep only truthful results. Include test totals/skips when known. For checks not run or not applicable, say so explicitly; the smoke-test bullet is expected for UI changes. A Console or Workplace UX PR must link its separate test-scenario-task child issue or explain why an existing journey already covers the change. The UX PR still maintains existing tests. -->
+<!-- Keep only truthful results. Include test totals/skips when known. For checks not run or not applicable, say so explicitly; the smoke-test bullet is expected for UI changes. A Console or Workplace UX PR must link its independent test-scenario-task (blocked by the implementation issue, not a Sub-issue) or explain why an existing journey already covers the change. The UX PR still maintains existing tests. Close the implementation issue on merge only if all implementation closure prerequisites, including explicit maintainer UX validation, are satisfied. -->
 
 <!-- When splitting or removing integration coverage, use this section to map each affected case or data row and its guarantee to the named replacement and any retained integration test. Include the commands, profiles and results that establish equivalence. See "Migrating integration tests" in docs/contributing/testing.md. -->
 
