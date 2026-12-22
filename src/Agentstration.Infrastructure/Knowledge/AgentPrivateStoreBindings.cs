@@ -42,10 +42,7 @@ internal sealed class AgentPrivateStoreBindings(StoreProfileManagementService pr
                 var profile = (await profiles.ResolveAsync(exact, resolution, ct)).Snapshot;
                 var policy = requirement.Target.Policy;
                 if (requirement.ExpectedModelDigest is { } model && profile.ExpectedModel?.DefinitionHash != model
-                    || profile.Implementation.DeletionGuarantee < policy.MinimumRemoval
-                    || requirement.Target.Existing is null && !profile.Implementation.Operations.Any(operation =>
-                        operation is { Profile: AscStoreLifecycle.Profile, Operation: AscStoreLifecycle.Ensure })
-                    || !requirement.Operations.All(profile.Implementation.Operations.Contains))
+                    || !SupportsProfile(profile, policy, requirement.Operations, provision: requirement.Target.Existing is null))
                     throw Invalid();
                 var operations = new List<PlannedPrivateStoreTool>();
                 foreach (var operation in requirement.Operations)
@@ -83,6 +80,13 @@ internal sealed class AgentPrivateStoreBindings(StoreProfileManagementService pr
             consumer, ResourceAccessAction.Use, ct);
         return decision.Allowed ? exact : throw Invalid();
     }
+
+    internal static bool SupportsProfile(StoreProfileSnapshot profile, StoreBindingPolicy policy,
+        IReadOnlyList<StoreOperationRequirement> operations, bool provision) =>
+        profile.Implementation.DeletionGuarantee >= policy.MinimumRemoval
+        && (!provision || profile.Implementation.Operations.Any(operation =>
+            operation is { Profile: AscStoreLifecycle.Profile, Operation: AscStoreLifecycle.Ensure }))
+        && operations.All(profile.Implementation.Operations.Contains);
 
     internal static bool ValidPolicy(StoreBindingPolicy policy) => policy is { Visibility: StoreVisibility.Private }
         && Enum.IsDefined(policy.Lifetime) && Enum.IsDefined(policy.Isolation) && Enum.IsDefined(policy.MinimumRemoval)

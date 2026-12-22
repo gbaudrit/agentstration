@@ -32,6 +32,7 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         if (definition.RetrievalFlow is { } retrieval)
             pending |= await CheckFlowAsync(owner, retrieval, KnowledgeFlowContracts.Retrieval, planning, ct);
         var hasStoreInput = false;
+        var hasNativeInputWithoutStore = false;
         foreach (var binding in definition.DataSources)
         {
             if (binding.TransformationFlow is { } transformation)
@@ -45,12 +46,18 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
             {
                 var dataset = ResourceManifestSerializer.FromJson<DataSourceProperties>(sourceDocument.Definition.GetRawText()).Dataset;
                 KnowledgeInputFreshness.ValidateFallback(binding, dataset);
-                hasStoreInput |= dataset?.Structured?.Destination is not null
+                var hasInputStore = dataset?.Structured?.Destination is not null
                     || DataSourceMaterializationBootstrapBinding.Read(sourceDocument) is not null;
+                hasStoreInput |= hasInputStore;
+                hasNativeInputWithoutStore |= dataset is not null && !hasInputStore;
                 pending = true;
             }
             else
-                hasStoreInput |= (await inputs.ResolveDependencyAsync(owner.ScopeRef, owner.Namespace, binding, ct)).Store is not null;
+            {
+                var resolved = await inputs.ResolveDependencyAsync(owner.ScopeRef, owner.Namespace, binding, ct);
+                hasStoreInput |= resolved.Store is not null;
+                hasNativeInputWithoutStore |= resolved.DatasetDependencyHash is not null && resolved.Store is null;
+            }
         }
         var hasPlannedStructuredOutput = false;
         if (materialization is not null)
@@ -65,6 +72,9 @@ internal sealed class ProjectionBootstrapResourceHandler(ProjectionManagementSer
         var existing = await resources.GetExactAsync<ProjectionResource>(owner, ct);
         if (pending)
         {
+            if (hasNativeInputWithoutStore && !hasPlannedStructuredOutput)
+                ProjectionCompositionService.ValidateNativeInput(definition, ProjectionCompositionService.AllowsDirectResult(definition),
+                    hasStoreInput: false);
             ProjectionCompositionService.ValidateLifecycle(definition, hasStoreInput, hasPlannedStructuredOutput);
             if (existing is not null) throw new InvalidOperationException("bootstrap_projection_dependency_changed");
             planning.Register(Kind, owner.Name, owner.Namespace.Value, resource);

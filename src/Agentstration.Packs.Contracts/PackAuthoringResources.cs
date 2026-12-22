@@ -134,11 +134,17 @@ public sealed record PackCompositionResourceKey
     public string? PublishedFlowHash { get; init; }
 
     [JsonIgnore]
+    public PackCompositionAgentRevision? AgentRevision { get; init; }
+
+    [JsonIgnore]
     public ResourceNamespace NamespaceValue => new(Namespace);
 
     [JsonIgnore]
     public ResourceAddress Address => ResourceAddress.Create(NamespaceValue, Kind, Name);
 }
+
+public sealed record PackCompositionAgentRevision(ResourceScopeRef Scope, Guid AgentUid, long Generation,
+    Guid RevisionUid, string DefinitionHash);
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackCompositionAvailability>))]
 public enum PackCompositionAvailability { Selectable, BindingOnly, Unsupported }

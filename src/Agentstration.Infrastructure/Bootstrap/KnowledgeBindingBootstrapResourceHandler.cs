@@ -17,7 +17,8 @@ namespace Agentstration.Infrastructure.Bootstrap;
 
 internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefinitionService definitions, KnowledgeBindingService bindings,
     KnowledgeToolOfferService offers, StoreProfileManagementService profiles, IResourceStore resources,
-    DataSourceQueryToolService queryTools, IOperationalTopologyProvisioner topology, IRequestContextScopeFactory scopes) : IBootstrapResourceHandler
+    DataSourceQueryToolService queryTools, IOperationalTopologyProvisioner topology, IRequestContextScopeFactory scopes,
+    KnowledgeUnitOperationTools operationTools) : IBootstrapResourceHandler
 {
     public string Kind => KnowledgeKinds.Binding;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -91,8 +92,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     private async Task<RequestContext?> ResolveQueryReviewContextAsync(Declaration declaration, BootstrapResourceOperationContext operation, CancellationToken ct)
     {
         // A Bootstrap application normally runs in system scope. Query Tool review uses the actor's operational context.
-        return operation.ActorPrincipalId is { } actor && declaration.ToolOffers is { Count: > 0 }
-            && declaration.Units.Any(unit => unit.DataSource is not null)
+        return operation.ActorPrincipalId is { } actor && declaration.Units.Any(unit => unit.DataSource is not null
+            && (unit.PublishedQueryTool is not null || declaration.ToolOffers is { Count: > 0 }))
             ? await BootstrapOperationalScope.ResolveAsync(operation, actor, topology, ct) : null;
     }
 
@@ -188,9 +189,13 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                         pending = true;
                     }
                 }
-                if (local is not null)
-                    selected.Add(new(unitUid, selection.Operations, DataSource: new(target, local.Uid, local.Generation),
-                        PublishedQueryTool: queryTool));
+                var sourceReference = local is null ? null : new KnowledgeDataSourceReference(target, local.Uid, local.Generation);
+                if (planned is not null && selection.PublishedQueryTool is { } explicitTool
+                    && (sourceReference is null || await operationTools.DescribeDirectAsync(owner.ScopeRef, sourceReference, explicitTool,
+                        new("query"), ct) is null))
+                    throw Invalid("offered_operation_unavailable");
+                if (sourceReference is not null)
+                    selected.Add(new(unitUid, selection.Operations, DataSource: sourceReference, PublishedQueryTool: queryTool));
             }
             else if (selection.ExistingStore is { } existingStore)
             {

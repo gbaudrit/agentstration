@@ -24,27 +24,7 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
     {
         var scope = binding.ScopeRef!.Value;
         if (unit.DataSource is { } source)
-        {
-            if (!SupportsDirectTool(operation)
-                || unit.PublishedQueryTool is not { ScopeRef: { } toolScope, Namespace: { } toolNamespace } selection)
-                return null;
-            var available = await queries.ListAsync(source.Address.ScopeRef, source.Uid, ct);
-            var selected = available.Where(item => item.Tool == selection && item.Exposed && !item.Generic && !item.Legacy && item.Acquisition is null)
-                .Take(2).ToArray();
-            if (selected is not [var query]) return null;
-            var tool = (await resources.GetExactAsync<ToolResource>(new(toolScope, toolNamespace, ToolResourceKinds.Tool, selection.Name), ct))?.Value;
-            if (tool is null || !tool.Definition.Enabled || tool.Definition.Schema is not { } schema
-                || tool.Definition.Provider is not { ScopeRef: { } providerScope, Namespace: { } providerNamespace } providerRef)
-                return null;
-            var provider = (await resources.GetExactAsync<ToolProviderResource>(
-                new(providerScope, providerNamespace, ToolResourceKinds.ToolProvider, providerRef.Name), ct))?.Value;
-            if (provider?.Definition is not { Enabled: true, Mcp.Internal: true }
-                || !await CanUseAsync(tool, scope, ct) || !await CanUseAsync(provider, scope, ct))
-                return null;
-            var evidence = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-                new { source, query.QueryUid, query.ToolVersion, query.SelectedQueryVersion, schema.Input, schema.Output })));
-            return Contract(tool, provider, evidence, schema.Input, schema.Output, null);
-        }
+            return await DescribeDirectAsync(scope, source, unit.PublishedQueryTool, operation, ct);
 
         var profile = unit.StoreProfile;
         if (profile is null && unit.ExistingStore is { } existing)
@@ -61,6 +41,30 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
         }
         catch (Exception exception) when (exception is StoreException or ToolResolutionException or ToolDefinitionValidationException or AepProtocolException)
         { return null; }
+    }
+
+    internal async Task<KnowledgeUnitToolContract?> DescribeDirectAsync(ResourceScopeRef scope, KnowledgeDataSourceReference source,
+        ResourceReference? toolReference, StoreOperationRequirement operation, CancellationToken ct)
+    {
+        if (!SupportsDirectTool(operation)
+            || toolReference is not { ScopeRef: { } toolScope, Namespace: { } toolNamespace } selection)
+            return null;
+        var available = await queries.ListAsync(source.Address.ScopeRef, source.Uid, ct);
+        var selected = available.Where(item => item.Tool == selection && item.Exposed && !item.Generic && !item.Legacy && item.Acquisition is null)
+            .Take(2).ToArray();
+        if (selected is not [var query]) return null;
+        var tool = (await resources.GetExactAsync<ToolResource>(new(toolScope, toolNamespace, ToolResourceKinds.Tool, selection.Name), ct))?.Value;
+        if (tool is null || !tool.Definition.Enabled || tool.Definition.Schema is not { } schema
+            || tool.Definition.Provider is not { ScopeRef: { } providerScope, Namespace: { } providerNamespace } providerRef)
+            return null;
+        var provider = (await resources.GetExactAsync<ToolProviderResource>(
+            new(providerScope, providerNamespace, ToolResourceKinds.ToolProvider, providerRef.Name), ct))?.Value;
+        if (provider?.Definition is not { Enabled: true, Mcp.Internal: true }
+            || !await CanUseAsync(tool, scope, ct) || !await CanUseAsync(provider, scope, ct))
+            return null;
+        var evidence = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { source, query.QueryUid, query.ToolVersion, query.SelectedQueryVersion, schema.Input, schema.Output })));
+        return Contract(tool, provider, evidence, schema.Input, schema.Output, null);
     }
 
     private async Task<bool> CanUseAsync(Resource resource, ResourceScopeRef consumer, CancellationToken ct) =>

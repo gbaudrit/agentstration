@@ -167,6 +167,7 @@ public sealed partial class KnowledgeAccessService(
             var active = await snapshots.GetActiveAsync(Id(source), ct);
             if (active?.LifecycleState is not (KnowledgeSnapshotLifecycleState.Unavailable or KnowledgeSnapshotLifecycleState.Retired) && !NeedsPreparation(source, active?.Snapshot))
                 return (active!.Snapshot, null);
+            if (!source.CanProduceSnapshot) throw Error("knowledge_access_snapshot_unavailable");
             var previous = (await projections.ListAsync(Id(source), ct))
                 .Where(value => value.KnowledgeSourceGeneration == source.Generation && value.CreatedBy == Context().PrincipalId)
                 .OrderByDescending(value => value.CreatedAt).FirstOrDefault();
@@ -176,6 +177,7 @@ public sealed partial class KnowledgeAccessService(
             pending = Token("preparation", source) with { RequestKey = key };
         }
         if (pending.SourceGeneration != source.Generation || pending.RequestKey is null) throw Error("knowledge_access_configuration_changed");
+        if (!source.CanProduceSnapshot) throw Error("knowledge_access_snapshot_unavailable");
         var caller = Context();
         var consumer = Consumer();
         var taskKey = $"{caller.WorkspaceId:N}:{source.Uid:N}:{caller.PrincipalId:N}:{pending.RequestKey}";

@@ -36,6 +36,11 @@ public sealed record ProjectionResource : Resource
     public required ProjectionDefinition Definition { get; init; }
     public ResolvedProjectionComposition? Composition { get; init; }
     public string Digest { get; init; } = "";
+
+    [JsonIgnore]
+    public bool CanProduceSnapshot => Definition.RetrievalFlow is not null || Definition.Output is not null
+        || Definition.StructuredOutput is not null || Composition is null
+        || Composition.DataSources.Any(input => input.Store is not null);
 }
 
 public sealed record ProjectionReference(ScopedResourceAddress Address, Guid Uid, long Generation, string Digest);

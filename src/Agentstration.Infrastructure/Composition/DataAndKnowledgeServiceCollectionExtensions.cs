@@ -52,7 +52,8 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<KnowledgeDefinitionService>();
         services.AddSingleton<KnowledgeBindingService>();
         services.AddSingleton<KnowledgeInstanceService>();
-        services.AddSingleton<IKnowledgeUnitOperationTools, KnowledgeUnitOperationTools>();
+        services.AddSingleton<KnowledgeUnitOperationTools>();
+        services.AddSingleton<IKnowledgeUnitOperationTools>(provider => provider.GetRequiredService<KnowledgeUnitOperationTools>());
         services.AddSingleton<KnowledgeToolOfferService>();
         services.AddSingleton<KnowledgeContextProviderService>();
         services.AddSingleton<AgentKnowledgeBindings>();

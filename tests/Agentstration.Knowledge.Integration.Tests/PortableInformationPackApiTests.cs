@@ -57,7 +57,8 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
         });
         var composer = source.Services.GetRequiredService<PackCompositionService>();
         var selected = new PackCompositionResourceKey(FlowResourceKinds.Flow, parentName);
-        var preview = await composer.PreviewAsync(new([selected]), default);
+        var selectedChild = new PackCompositionResourceKey(FlowResourceKinds.Flow, childName);
+        var preview = await composer.PreviewAsync(new([selected, selectedChild]), default);
         Assert.IsTrue(preview.CanCreate, string.Join("\n", preview.Issues.Select(issue => issue.Message)));
         var project = await composer.CreateProjectAsync(new()
         {
@@ -65,7 +66,7 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
             Name = "nested-flows",
             Version = "1.0.0",
             DisplayName = "Nested Flows",
-            Resources = [selected]
+            Resources = [selectedChild, selected]
         }, default);
         var artifact = project.Value.Definition.SourceArtifact!;
         await using var zip = await source.Services.GetRequiredService<IPackArtifactStore>().OpenReadAsync(artifact, default);

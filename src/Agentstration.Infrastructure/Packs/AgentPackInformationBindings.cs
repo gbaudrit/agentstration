@@ -1,11 +1,13 @@
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Packs;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 
@@ -31,8 +33,13 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
             if (IsPending(use.Profile, preview)) continue;
             var address = Exact(use.Profile, StoreProfileKinds.Definition);
             var publication = (await profiles.GetVersionAsync(address.ScopeRef, address.Namespace, address.Name, use.Version, ct)).Value;
+            var reference = StoreProfileManagementService.Reference(publication);
+            var profile = (await profiles.ResolveAsync(reference, new StorageResolutionContext(scope, agent.Address), ct)).Snapshot;
+            if (!AgentPrivateStoreBindings.ValidPolicy(use.Policy)
+                || !AgentPrivateStoreBindings.SupportsProfile(profile, use.Policy, use.Operations, provision: true))
+                throw Invalid("The selected private Store profile does not support the required policy and operations.");
             var stable = installed?.Definition.PrivateStores.SingleOrDefault(item => item.Key == use.Key)?.BindingUid ?? Guid.NewGuid();
-            privateStores.Add(new(stable, use.Key, new(null, StoreProfileManagementService.Reference(publication), use.Policy),
+            privateStores.Add(new(stable, use.Key, new(null, reference, use.Policy),
                 use.Operations, use.KnowledgeKey));
         }
         return agent with { Definition = agent.Definition with { Knowledge = shared, PrivateStores = privateStores } };

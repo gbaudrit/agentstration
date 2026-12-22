@@ -72,8 +72,12 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         ToolDefinitionVersionResource? publication;
         // The authorized Tool identifies a Core-owned publication. Check Query authority in the caller's scope below.
         using (scopes.PushSystem())
+        {
             publication = (await definitions.GetPublicationAsync(publicationName, tool.Namespace, scope, ct))?.Value;
-        if (publication?.Uid != publicationUid || publication.Definition is not RelayToolDefinitionProperties relay
+            if (publication?.Uid != publicationUid || !await definitions.IsPublicationOwnerEnabledAsync(publication, ct))
+                throw DataSourceQueryService.Error("data_source_query_unavailable");
+        }
+        if (publication.Definition is not RelayToolDefinitionProperties relay
             || relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/query")
                 ?.Value.Deserialize<DataSourceQueryReference>(Json) is not { } reference
             || relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(binding => binding.Path == "/contract")

@@ -21,8 +21,7 @@ public sealed partial class KnowledgeSourceToolExposureService
         try { if (snapshots is not null) active = await snapshots.GetActiveAsync(id, ct); }
         catch (Agentstration.Identity.Contracts.AuthorizationDeniedException) { /* Configuration remains inspectable without Snapshot metadata permission. */ }
         var currentSnapshot = active?.Snapshot.KnowledgeSourceGeneration == source.Generation ? active.Snapshot : null;
-        var canProduceSnapshot = source.Definition.RetrievalFlow is not null || source.Composition is not { } composition
-            || ProjectionCompositionService.HasRetainedOutput(source.Definition, composition.DataSources.Any(input => input.Store is not null));
+        var canProduceSnapshot = source.CanProduceSnapshot;
         var tools = new List<KnowledgeToolProposal>();
         Add(KnowledgeSourceOperation.Describe, null, source.Definition.DisplayName, source.Definition.Description, null);
         Add(KnowledgeSourceOperation.GetStatus, null, source.Definition.DisplayName, source.Definition.Description, null);
