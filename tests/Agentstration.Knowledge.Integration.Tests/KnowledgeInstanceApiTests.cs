@@ -328,8 +328,13 @@ public sealed partial class KnowledgeApiTests
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = AgentResourceKinds.Agent,
                 Metadata = new() { Name = agentName },
-                Definition = new() { DisplayName = agentName, Instructions = "Use the selected operation.", ModelProfile = new("test"),
-                    Knowledge = [requirement] }
+                Definition = new()
+                {
+                    DisplayName = agentName,
+                    Instructions = "Use the selected operation.",
+                    ModelProfile = new("test"),
+                    Knowledge = [requirement]
+                }
             };
             using var response = await client.PostAsJsonAsync("/api/agents/knowledge-preview?scopeRef=%2Finstance", draft);
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());

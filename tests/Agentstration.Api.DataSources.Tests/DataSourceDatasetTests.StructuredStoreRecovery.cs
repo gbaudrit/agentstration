@@ -77,8 +77,11 @@ public sealed partial class DataSourceDatasetTests
                 var dataset = source.Value.Definition.Dataset!;
                 await sources.PutAsync(source.Value.Namespace, source.Value.Name, Owner, source.Value.Definition with
                 {
-                    Dataset = dataset with { Acquisition = dataset.Acquisition with
-                    { Parameters = JsonSerializer.SerializeToElement(new { dataset = "second" }) } }
+                    Dataset = dataset with
+                    {
+                        Acquisition = dataset.Acquisition with
+                        { Parameters = JsonSerializer.SerializeToElement(new { dataset = "second" }) }
+                    }
                 }, source.ETag, default);
                 var next = await AcquireAsync(resumed, source.Value.Name);
                 AssertDestination(next, design);
