@@ -295,14 +295,27 @@ public sealed class RuntimeWorkerOperationGateway(
 
     private static JsonElement NormalizeQueryArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments)
     {
-        // Only a single, unambiguous duplicate envelope can be removed before validation.
-        if (!tool.UsesDataSourceQueryCursor || arguments.ValueKind != JsonValueKind.Object
-            || !arguments.TryGetProperty("request", out var request) || request.ValueKind != JsonValueKind.Object
-            || !request.TryGetProperty("request", out var nested) || nested.ValueKind != JsonValueKind.Object
-            || arguments.EnumerateObject().Count() != 1 || request.EnumerateObject().Count() != 1)
+        if (!tool.UsesDataSourceQueryCursor || arguments.ValueKind != JsonValueKind.Object)
             return arguments;
 
-        return JsonSerializer.SerializeToElement(new { request = nested });
+        var argumentCount = arguments.EnumerateObject().Count();
+        if (arguments.TryGetProperty("request", out var request))
+        {
+            // Remove one redundant envelope only when it has no siblings.
+            if (argumentCount == 1 && request.ValueKind == JsonValueKind.Object
+                && request.TryGetProperty("request", out var nested) && nested.ValueKind == JsonValueKind.Object
+                && request.EnumerateObject().Count() == 1)
+                return JsonSerializer.SerializeToElement(new { request = nested });
+
+            return arguments;
+        }
+
+        // Only wrap known pagination fields. Leave duplicates and other fields to schema validation.
+        var paginationFields = (arguments.TryGetProperty("pageSize", out _) ? 1 : 0)
+            + (arguments.TryGetProperty("cursor", out _) ? 1 : 0);
+        return paginationFields > 0 && argumentCount == paginationFields
+            ? JsonSerializer.SerializeToElement(new { request = arguments })
+            : arguments;
     }
 
     public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
