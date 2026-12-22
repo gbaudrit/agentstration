@@ -186,25 +186,257 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task StoresFromTheSameProfileKeepIndependentContentAfterCoreRestart()
+    {
+        var root = Directory.CreateTempSubdirectory("store-profile-restart-");
+        var scope = ResourceScopeRef.Instance;
+        const string key = "notes.txt";
+        var firstContent = Convert.ToBase64String("first notes"u8);
+        var secondContent = Convert.ToBase64String("second notes"u8);
+        try
+        {
+            StoreResource firstStore;
+            StoreResource secondStore;
+            StorageObject firstItem;
+            StorageObject secondItem;
+            await using (var first = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, root.FullName)))
+            {
+                using var client = first.CreateClient();
+                SelectConsoleContext(client, scope);
+                var (_, profile) = await CreateBindingProfileAsync(client, inspect: true);
+                firstStore = await CreateBoundStoreAsync(client, new(Guid.NewGuid(), "First partition", Profile: profile, ScopeRef: scope));
+                secondStore = await CreateBoundStoreAsync(client, new(Guid.NewGuid(), "Second partition", Profile: profile, ScopeRef: scope));
+                Assert.AreNotEqual(firstStore.Uid, secondStore.Uid);
+                Assert.AreEqual(profile, firstStore.Definition.ProfileVersion);
+                Assert.AreEqual(profile, secondStore.Definition.ProfileVersion);
+                Assert.AreEqual(firstStore.Definition.Storage, secondStore.Definition.Storage);
+
+                using var caller = first.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+                var gateway = first.Services.GetRequiredService<IStorageContentGateway>();
+                var deadline = first.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
+                firstItem = await gateway.WriteAsync(Target(firstStore), new("write", deadline, key, firstContent));
+                secondItem = await gateway.WriteAsync(Target(secondStore), new("write", deadline, key, secondContent));
+            }
+
+            await using var restarted = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, root.FullName));
+            using var resumed = restarted.CreateClient();
+            SelectConsoleContext(resumed, scope);
+            var firstTarget = await RestoreTargetAsync(firstStore);
+            var secondTarget = await RestoreTargetAsync(secondStore);
+            using var system = restarted.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+            var restored = restarted.Services.GetRequiredService<IStorageContentGateway>();
+            Assert.AreEqual(firstContent, (await restored.ReadAsync(firstTarget, firstItem.Reference, 0, 100)).ContentBase64);
+            Assert.AreEqual(secondContent, (await restored.ReadAsync(secondTarget, secondItem.Reference, 0, 100)).ContentBase64);
+            await Assert.ThrowsExactlyAsync<StorageException>(() => restored.ReadAsync(firstTarget, secondItem.Reference, 0, 100));
+            await Assert.ThrowsExactlyAsync<StorageException>(() => restored.ReadAsync(secondTarget, firstItem.Reference, 0, 100));
+
+            async Task<StorageContentRequest> RestoreTargetAsync(StoreResource expected)
+            {
+                using var observed = await resumed.PostAsync($"/api/stores/{expected.Name}/provisioning?scopeRef=%2Finstance", null);
+                await Status(observed, HttpStatusCode.OK);
+                var store = (await observed.Content.ReadFromJsonAsync<StoreResource>())!;
+                Assert.AreEqual(ProvisioningState.Succeeded, store.Status.ProvisioningState);
+                Assert.AreEqual(expected.Uid, store.Uid);
+                Assert.AreEqual(expected.Definition.ProfileVersion, store.Definition.ProfileVersion);
+                Assert.AreEqual(expected.Definition.Storage, store.Definition.Storage);
+                return Target(store);
+            }
+
+            StorageContentRequest Target(StoreResource store) => new(store.Definition.Storage, new(scope, store.Address), new(Write: true))
+            { ManagedStore = new(new(scope, store.Namespace, store.Kind, store.Name), store.Uid) };
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task RestoredInstallationReusesItsAllocationOnTheSharedBackend()
+    {
+        var root = Directory.CreateTempSubdirectory("store-installation-restore-");
+        try
+        {
+            var originalDirectory = root.CreateSubdirectory("original");
+            var restoredDirectory = System.IO.Path.Combine(root.FullName, "restored");
+            var otherDirectory = root.CreateSubdirectory("independent");
+            var backend = root.CreateSubdirectory("shared-storage").FullName;
+            var scope = ResourceScopeRef.Instance;
+            var binding = Guid.NewGuid();
+            var content = Convert.ToBase64String("original installation"u8);
+            StoreResource originalStore;
+            StoreProfileVersionReference originalProfile;
+            StorageObject originalItem;
+            InstallationUid originalIdentity;
+            await using (var original = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, originalDirectory.FullName, backend)))
+            {
+                using var client = original.CreateClient();
+                SelectConsoleContext(client, scope);
+                var (_, profile) = await CreateBindingProfileAsync(client, inspect: true);
+                originalProfile = profile;
+                originalStore = await CreateBoundStoreAsync(client, new(binding, "Notes", Profile: profile, ScopeRef: scope));
+                using var caller = original.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+                originalIdentity = await original.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(default);
+                var deadline = original.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
+                originalItem = await original.Services.GetRequiredService<IStorageContentGateway>()
+                    .WriteAsync(Target(originalStore), new("write", deadline, "notes.txt", content));
+            }
+
+            // Restore the Core files in a different directory while leaving the backend in place.
+            originalDirectory.MoveTo(restoredDirectory);
+            await using (var independent = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, otherDirectory.FullName, backend)))
+            {
+                using var client = independent.CreateClient();
+                SelectConsoleContext(client, scope);
+                var (_, profile) = await CreateBindingProfileAsync(client, inspect: true);
+                var otherStore = await CreateBoundStoreAsync(client, new(binding, "Notes", Profile: profile, ScopeRef: scope));
+                Assert.AreNotEqual(originalStore.Uid, otherStore.Uid);
+                using var caller = independent.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+                Assert.AreNotEqual(originalIdentity, await independent.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(default));
+                var gateway = independent.Services.GetRequiredService<IStorageContentGateway>();
+                Assert.IsEmpty((await gateway.ListAsync(Target(otherStore), "", 10)).Objects);
+                await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.ReadAsync(Target(otherStore), originalItem.Reference, 0, 100));
+            }
+
+            await using var restored = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, restoredDirectory, backend));
+            using var resumed = restored.CreateClient();
+            SelectConsoleContext(resumed, scope);
+            var recovered = await CreateBoundStoreAsync(resumed, new(binding, "Notes", Profile: originalProfile, ScopeRef: scope));
+            Assert.AreEqual(originalStore.Uid, recovered.Uid);
+            Assert.AreEqual(originalStore.Provisioning!.ResolutionKey, recovered.Provisioning!.ResolutionKey);
+            using var system = restored.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+            Assert.AreEqual(originalIdentity, await restored.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(default));
+            var item = await restored.Services.GetRequiredService<IStorageContentGateway>().ReadAsync(Target(recovered), originalItem.Reference, 0, 100);
+            Assert.AreEqual(content, item.ContentBase64);
+
+            StorageContentRequest Target(StoreResource store) => new(store.Definition.Storage, new(scope, store.Address), new(Write: true))
+            { ManagedStore = new(new(scope, store.Namespace, store.Kind, store.Name), store.Uid) };
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task StoreRetirementRecoversALostDeleteReplyWithoutAllowingLateWrites()
+    {
+        var root = Directory.CreateTempSubdirectory("store-retirement-restart-");
+        try
+        {
+            var scope = ResourceScopeRef.Instance;
+            var clock = new RetirementClock();
+            StoreResource store;
+            StoreProfileVersionReference profile;
+            await using (var first = Factory().WithWebHostBuilder(builder =>
+            {
+                ConfigurePersistentCore(builder, root.FullName);
+                builder.ConfigureServices(services =>
+                {
+                    services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
+                    var allocation = services.Single(service => service.ServiceType == typeof(IStoreAllocation));
+                    services.Replace(ServiceDescriptor.Singleton<IStoreAllocation>(provider =>
+                        new LostDeleteReply((IStoreAllocation)allocation.ImplementationFactory!(provider))));
+                });
+            }))
+            {
+                using var client = first.CreateClient();
+                SelectConsoleContext(client, scope);
+                (_, profile) = await CreateBindingProfileAsync(client, inspect: true);
+                store = await CreateBoundStoreAsync(client, new(Guid.NewGuid(), "Retiring notes", Profile: profile, ScopeRef: scope));
+                var uri = $"/api/stores/{store.Name}?scopeRef=%2Finstance";
+                using var resource = await client.GetAsync(uri);
+                using var retired = await Send(client, HttpMethod.Post, $"/api/stores/{store.Name}/retirement?scopeRef=%2Finstance",
+                    null, resource.Headers.ETag!.ToString());
+                await Status(retired, HttpStatusCode.Accepted);
+                var pending = (await retired.Content.ReadFromJsonAsync<StoreResource>())!;
+                Assert.IsFalse(pending.Definition.Enabled);
+                Assert.AreEqual(ProvisioningState.Deleting, pending.Status.ProvisioningState);
+                Assert.AreEqual("retirement-uncertain", pending.Provisioning!.Observation);
+            }
+
+            clock.Advance(TimeSpan.FromSeconds(3));
+            await using var restarted = Factory().WithWebHostBuilder(builder =>
+            {
+                ConfigurePersistentCore(builder, root.FullName);
+                builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock)));
+            });
+            using var resumed = restarted.CreateClient();
+            SelectConsoleContext(resumed, scope);
+            var retirementUri = $"/api/stores/{store.Name}/retirement?scopeRef=%2Finstance";
+            using var observed = await resumed.GetAsync($"/api/stores/{store.Name}?scopeRef=%2Finstance");
+            var address = new ScopedResourceAddress(scope, store.Namespace, store.Kind, store.Name);
+            using (restarted.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
+            {
+                var target = new StorageContentRequest(store.Definition.Storage, new(scope, store.Address), new(Write: true))
+                { ManagedStore = new(address, store.Uid) };
+                var gateway = restarted.Services.GetRequiredService<IStorageContentGateway>();
+                var lateWrite = new StorageWrite("late", clock.GetUtcNow().AddMinutes(1), "late.txt", Convert.ToBase64String("late"u8));
+                await Assert.ThrowsExactlyAsync<StorageException>(() => gateway.WriteAsync(target, lateWrite));
+                var identity = await restarted.Services.GetRequiredService<IInstallationIdentity>().ReadAsync(default);
+                var snapshot = (await restarted.Services.GetRequiredService<StoreProfileManagementService>()
+                    .ResolveAsync(profile, new(scope, store.Address), default)).Snapshot;
+                var lateEnsure = await restarted.Services.GetRequiredService<IStoreAllocation>().EnsureAsync(identity, store, snapshot, default);
+                Assert.AreEqual(StoreAllocationObservation.Missing, lateEnsure);
+            }
+            using var retry = await Send(resumed, HttpMethod.Post, retirementUri, null, observed.Headers.ETag!.ToString());
+            await Status(retry, HttpStatusCode.OK);
+            var completed = (await retry.Content.ReadFromJsonAsync<StoreResource>())!;
+            Assert.AreEqual(store.Uid, completed.Uid);
+            Assert.AreEqual(ProvisioningState.Canceled, completed.Status.ProvisioningState);
+            Assert.AreEqual("retired", completed.Provisioning!.Observation);
+            Assert.IsFalse(root.EnumerateFiles("objects.json", SearchOption.AllDirectories).Any());
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private sealed class RetirementClock : TimeProvider
+    {
+        private DateTimeOffset now = TimeProvider.System.GetUtcNow();
+
+        public override DateTimeOffset GetUtcNow() => now;
+        public void Advance(TimeSpan duration) => now += duration;
+    }
+
+    private sealed class LostDeleteReply(IStoreAllocation inner) : IStoreAllocation
+    {
+        public Task<StoreAllocationObservation> EnsureAsync(InstallationUid installation, StoreResource store,
+            StoreProfileSnapshot profile, CancellationToken ct) => inner.EnsureAsync(installation, store, profile, ct);
+
+        public Task<StoreAllocationObservation> InspectAsync(InstallationUid installation, StoreResource store,
+            StoreProfileSnapshot profile, CancellationToken ct) => inner.InspectAsync(installation, store, profile, ct);
+
+        public async Task<StoreAllocationObservation> DeleteAsync(InstallationUid installation, StoreResource store,
+            StoreProfileSnapshot profile, CancellationToken ct)
+        {
+            var outcome = await inner.DeleteAsync(installation, store, profile, ct);
+            Assert.AreEqual(StoreAllocationObservation.Deleted, outcome);
+            return StoreAllocationObservation.Uncertain;
+        }
+    }
+
+    private static async Task<StoreResource> CreateBoundStoreAsync(HttpClient client, ManualStoreBindingRequest request)
+    {
+        using var response = await client.PostAsJsonAsync("/api/stores/bindings", request);
+        await Status(response, HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<StoreResource>())!;
+    }
+
+    private static void ConfigurePersistentCore(IWebHostBuilder builder, string directory, string? storageDirectory = null) => builder
+        .UseSetting("Data:Directory", directory)
+        .UseSetting("Data:WorkPlanePath", System.IO.Path.Combine(directory, "work.db"))
+        .UseSetting("Data:FlowPath", System.IO.Path.Combine(directory, "flow.db"))
+        .UseSetting("Data:RuntimePath", System.IO.Path.Combine(directory, "runtime.db"))
+        .UseSetting("Data:ControlPlanePath", System.IO.Path.Combine(directory, "control-plane.db"))
+        .UseSetting("ConnectionStrings:Identity", "Data Source=" + System.IO.Path.Combine(directory, "identity.db"))
+        .UseSetting("Agentstration:Authentication:DataProtectionKeysPath", System.IO.Path.Combine(directory, "keys"))
+        .UseSetting(LocalStorageOptions.ConfigurationKey, storageDirectory ?? System.IO.Path.Combine(directory, "storage"));
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task LocalStoreUseRefusesMissingOrReplacedAllocations(bool inspect)
     {
         var root = Directory.CreateTempSubdirectory("store-allocation-");
-        void Configure(IWebHostBuilder builder) => builder
-            .UseSetting("Data:Directory", root.FullName)
-            .UseSetting("Data:WorkPlanePath", System.IO.Path.Combine(root.FullName, "work.db"))
-            .UseSetting("Data:FlowPath", System.IO.Path.Combine(root.FullName, "flow.db"))
-            .UseSetting("Data:RuntimePath", System.IO.Path.Combine(root.FullName, "runtime.db"))
-            .UseSetting("Data:ControlPlanePath", System.IO.Path.Combine(root.FullName, "control-plane.db"))
-            .UseSetting("ConnectionStrings:Identity", "Data Source=" + System.IO.Path.Combine(root.FullName, "identity.db"))
-            .UseSetting("Agentstration:Authentication:DataProtectionKeysPath", System.IO.Path.Combine(root.FullName, "keys"))
-            .UseSetting(LocalStorageOptions.ConfigurationKey, System.IO.Path.Combine(root.FullName, "storage"));
         try
         {
             StoreResource store;
             string directory;
-            await using (var factory = Factory().WithWebHostBuilder(Configure))
+            await using (var factory = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, root.FullName)))
             {
                 using var client = factory.CreateClient();
                 SelectConsoleContext(client, ResourceScopeRef.Instance);
@@ -256,7 +488,7 @@ public sealed class StorageApiTests : ModelManagementApiTestBase
             }
 
             // A new Core with the same control plane must remember the loss and never replay ensure.
-            await using var restarted = Factory().WithWebHostBuilder(Configure);
+            await using var restarted = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, root.FullName));
             using var resumed = restarted.CreateClient();
             SelectConsoleContext(resumed, ResourceScopeRef.Instance);
             await AssertMissingAsync(resumed, store, directory);
