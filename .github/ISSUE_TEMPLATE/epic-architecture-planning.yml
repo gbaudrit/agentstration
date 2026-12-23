@@ -7,7 +7,7 @@ labels:
 body:
   - type: "markdown"
     attributes:
-      value: "Replace CAPABILITY with the explicit Epic capability. Attach one native Stage directly beneath the Epic; do not create an artificial Feature. Each implementation Feature is natively Blocked by this Stage. Existing framing Tasks are reused; preserve evidence and status. The responsible agent coordinates the work and obtains explicit maintainer validation of the framing before closing. Do not prescribe unnecessary detailed Task breakdowns before Feature owners can plan their work."
+      value: "Replace CAPABILITY with the explicit Epic capability. Attach one native Stage directly beneath the Epic; do not create an artificial Feature. Each implementation Feature is natively Blocked by this Stage. Existing framing Tasks are reused; preserve evidence and status. The responsible agent coordinates the work and obtains explicit maintainer validation of the framing before closing. Do not prescribe unnecessary detailed Task breakdowns before Feature owners can plan their work. Each implementation Feature has one implementation Stage; technical sequencing and cross-Feature handoffs depend on the actual prerequisite Tasks, not artificial implementation Stages or opposing Feature dependencies."
   - type: "input"
     id: "epic"
     attributes:
