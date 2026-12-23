@@ -119,10 +119,104 @@ public sealed class McpToolCatalogTests
         Assert.AreEqual("tool_stale", exception.Code);
     }
 
-    private static ToolProviderAdapter Adapter(IResourceStore store, ISecretResolver? secrets = null) =>
+    [TestMethod]
+    public async Task StreamableHttpMapsTheSelectedToolArgumentsAndPreservesStructuredOutput()
+    {
+        using var transport = new ScriptedMcpTransport();
+        var provider = Provider();
+        var adapter = Adapter(RegistrationStore(null), transport: transport);
+
+        var result = await adapter.InvokeAsync(provider, Tool(provider.Name),
+            JsonSerializer.SerializeToElement(new { query = "inventory", limit = 2 }), default);
+
+        var request = await transport.Call.Task;
+        Assert.AreEqual("sample_tool", request.GetProperty("name").GetString());
+        var arguments = request.GetProperty("arguments");
+        Assert.AreEqual("inventory", arguments.GetProperty("query").GetString());
+        Assert.AreEqual(2, arguments.GetProperty("limit").GetInt32());
+        Assert.IsNotNull(result);
+        Assert.AreEqual(2, result.Value.GetProperty("structuredContent").GetProperty("count").GetInt32());
+    }
+
+    [TestMethod]
+    public async Task StreamableHttpPropagatesTheGovernedInvocationCancellation()
+    {
+        using var transport = new ScriptedMcpTransport(waitForCancellation: true);
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(watchdog.Token);
+        var provider = Provider();
+        var adapter = Adapter(RegistrationStore(null), transport: transport);
+        var invocation = adapter.InvokeAsync(provider, Tool(provider.Name), null, cancellation.Token).AsTask();
+        try
+        {
+            await transport.Call.Task.WaitAsync(watchdog.Token);
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+        }
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => invocation);
+        await transport.Cancelled.Task.WaitAsync(watchdog.Token);
+    }
+
+    private sealed class ScriptedMcpTransport(bool waitForCancellation = false) : HttpMessageHandler, IHttpMessageHandlerFactory
+    {
+        public TaskCompletionSource<JsonElement> Call { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public HttpMessageHandler CreateHandler(string name) => this;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            var message = document.RootElement;
+            var method = message.GetProperty("method").GetString();
+            if (method is "notifications/initialized" or "notifications/cancelled")
+                return new(HttpStatusCode.Accepted);
+            if (method == "server/discover")
+                return JsonResponse(new
+                {
+                    jsonrpc = "2.0",
+                    id = message.GetProperty("id"),
+                    error = new { code = -32601, message = "Fixture uses the initialize handshake." }
+                });
+            var parameters = message.TryGetProperty("params", out var value) ? value : default;
+            if (method == "tools/call")
+            {
+                Call.TrySetResult(parameters.Clone());
+                if (waitForCancellation)
+                {
+                    try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken); }
+                    finally { if (cancellationToken.IsCancellationRequested) Cancelled.TrySetResult(); }
+                }
+            }
+
+            object result = method switch
+            {
+                "initialize" => new
+                {
+                    protocolVersion = parameters.GetProperty("protocolVersion").GetString(),
+                    serverInfo = new { name = "fixture", version = "1" },
+                    capabilities = new { tools = new { } }
+                },
+                "tools/list" => new { tools = new[] { new { name = "sample_tool", inputSchema = new { type = "object" } } } },
+                "tools/call" => new { content = Array.Empty<object>(), structuredContent = new { count = 2 } },
+                _ => throw new AssertFailedException($"Unexpected MCP message: {method}")
+            };
+            return JsonResponse(new { jsonrpc = "2.0", id = message.GetProperty("id"), result });
+        }
+
+        private static HttpResponseMessage JsonResponse<T>(T body) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
+        };
+    }
+
+    private static ToolProviderAdapter Adapter(IResourceStore store, ISecretResolver? secrets = null, IHttpMessageHandlerFactory? transport = null) =>
         new(new ResourceAepExtensionRegistrationResolver(store, secrets),
             new ConfigurationToolProviderEnvironmentResolver(new ConfigurationBuilder().Build()),
-            new RejectedTransport(), NullLoggerFactory.Instance);
+            transport ?? new RejectedTransport(), NullLoggerFactory.Instance);
 
     private static IResourceStore RegistrationStore(ExtensionRegistrationResource? stored)
     {
