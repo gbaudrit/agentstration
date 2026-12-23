@@ -68,7 +68,7 @@ Le plan **ne nécessite pas de bibliothèque UX globale**. T-02 commence par `Da
 
 ## Publication et validation
 
-Les neuf descriptions respectent les formulaires du dépôt, avec titres et corps en anglais. Les numéros publiés et les relations natives vérifiées sont consignés ci-dessous. Les FR utilisent `enhancement`, les tâches de socle `technical-task`, avec `triage:agent` et `triage:pending-review` pour la classification proposée ; aucune priorité n’est attribuée.
+Les neuf descriptions respectent les formulaires du dépôt, avec titres et corps en anglais. Les numéros publiés et les relations natives vérifiées sont consignés ci-dessous. Les FR utilisent `enhancement`, les tâches de socle `technical-task`, sans label de triage ; aucune priorité n’est attribuée. La validation de la classification proposée et la disponibilité sont suivies dans l’issue et son statut natif.
 
 La publication a créé FR-00, puis attaché les huit lots par les **Sub-issues natives GitHub** avec leurs dépendances documentées séparément. Les liens textuels ne remplacent pas cette relation. FR-00 suit les scénarios des lots, sans imposer un scénario parent qui dupliquerait tous les parcours.
 

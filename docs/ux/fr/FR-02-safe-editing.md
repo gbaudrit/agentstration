@@ -54,7 +54,7 @@ Scenario children [#1099](https://github.com/gbaudrit/agentstration/issues/1099)
 Routes: `/agents/new`, `/agents/{Name}`, `/agents/{Name}/run`, `/agents`. Fixtures: deterministic Agent, valid local Model Profile, controllable delayed/failed save and failed deployment responses, no live LLM. Actions: edit/revert, filter profiles, switch structured/YAML views with invalid YAML, cancel/confirm departure, retry a failed save and exercise a delayed save. Success: drafts retained, UI-only changes stay clean, successful save distinguished from failed deployment. Expected failures: validation/server rejection preserves values; duplicate save is prevented; late responses do not erase subsequent edits. Run desktop/mobile and both themes; do not repurpose the Flow Designer journey as proof of ordinary-form coverage.
 
 ## Additional context
-Local planning ID: FR-02. This owns editing behavior; FR-03 owns resource page composition. Existing defects can receive separate Bug reports when they require independent tracking rather than becoming additional feature scope. Proposed labels: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-02. This owns editing behavior; FR-03 owns resource page composition. Existing defects can receive separate Bug reports when they require independent tracking rather than becoming additional feature scope. Proposed labels: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Agent observations](../etat-des-lieux-fiche-agent.md), [interactive prototype](../maquette-ecran-type.md).

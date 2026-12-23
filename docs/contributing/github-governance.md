@@ -15,7 +15,7 @@ The repository keeps reviewable governance files in Git:
 - `.github/dependabot.yml` checks the root and autonomous AEP NuGet manifests plus GitHub Actions each week;
 - `.github/CODEOWNERS`, the pull request template, and issue forms provide lightweight contribution ownership and prompts;
 - `.github/rulesets/main.json` is the reproducible source definition for `main` protection;
-- `.github/labels.json` is the reproducible catalog for issue classification, priority, agent-triage, and AI-defect labels.
+- `.github/labels.json` is the reproducible catalog for issue classification, priority, and AI-defect labels.
 
 Documentation validation and publication remain independent in `documentation.yml` and `publish-documentation.yml`. Publication is manual and has the only workflow permissions needed for GitHub Pages.
 
@@ -29,7 +29,7 @@ Blank issues are disabled. Contributors choose one of the structured forms under
 | Feature request | The primary outcome is a new user-facing or product capability | `enhancement` |
 | Technical task | The primary motivation is architecture, refactoring, performance, testing, security, technical debt, technical documentation, or developer experience | `technical-task` |
 
-Issue titles and bodies use English. Titles describe the outcome without `[Bug]`, `[Feature]`, or priority prefixes. The forms collect the affected area and classification as structured fields; maintainers may translate them into more specific labels during triage.
+Issue titles and bodies use English. Use short, explicit noun phrases (typically 2–6 words) for Epics and Features, action-oriented titles for Tasks, and observable incorrect behavior for Bugs. Avoid redundant parent context and type, milestone or priority prefixes. The forms collect the affected area and classification as structured fields; maintainers may translate them into more specific labels during triage.
 
 Priority is assigned through labels after impact, urgency, dependencies, and scope have been reviewed. Do not encode priority in the title.
 
@@ -44,14 +44,7 @@ Use exactly one priority label when evidence is sufficient. The issue's impact m
 
 For feature requests, reserve `priority:P1` for a missing capability that blocks a committed release or essential product use with no safe workaround. Use `priority:P2` for an important committed-roadmap or core-product capability that is not immediately blocking. Use `priority:P3` for optional, exploratory, incremental, or currently uncommitted capabilities.
 
-Agent-led triage uses an explicit lifecycle:
-
-1. Add `triage:agent` and `triage:pending-review` when an agent independently selects classification, area, or priority.
-2. A maintainer reviews the issue and either adjusts the triage or confirms it.
-3. On confirmation, replace `triage:pending-review` with `triage:confirmed`.
-4. Preserve `triage:agent` to retain provenance.
-
-When a maintainer supplied the complete classification and the agent only applied it, agent-triage labels are unnecessary.
+For agent-initiated issues, record the proposed classification, impact and priority in the issue with supporting evidence. Keep incompletely framed proposals in `Draft`, and framed proposals awaiting maintainer confirmation in `Backlog`. Promote to `Todo` only after the maintainer confirms the need or authorizes execution and all prerequisites are satisfied. A decision already supplied by the maintainer needs no additional review. Record material triage and review decisions in the issue history rather than maintaining separate triage or provenance labels. Existing implementation and review statuses reflect actual execution progress.
 
 GitHub API clients do not execute issue forms. Automation and coding agents must therefore reproduce the selected form's required sections, labels, and ordering explicitly. Repository-wide instructions for coding agents are maintained in `AGENTS.md`.
 
@@ -61,21 +54,22 @@ Native GitHub issue types express the delivery role, independently of the form a
 
 | Native type | Role | Delivery target for completion |
 |---|---|---|
-| `Feature` | Overall product capability or standalone feature | `main`, after overall validation |
+| `Epic` | Strategic initiative grouping related Features toward a functional or architectural outcome, potentially across milestones | `main`, after complete scope integration and overall validation |
+| `Feature` | Independently deliverable product or architectural capability, standalone or under an Epic | `main`, after its own complete delivery and validation |
 | `Task` | Independently executable work, including user-facing slices, technical work and deferred UX qualification | Designated temporary integration branch, otherwise `main`, after its own validation |
 | `Bug` | Existing defect | Its designated delivery target, after verification of the fix |
 
-A functional milestone decomposing one coordinated capability into multiple independently executable issues has an outcome-focused Feature umbrella and its genuine implementation Tasks as native Sub-issues, all assigned to the same milestone. Specify the integration branch if any, overall acceptance criteria and consolidated PR when known. A mixed release or unrelated collection of issues does not require an artificial umbrella. A user-facing slice may use the feature form and `enhancement` label while being a native Task; architecture, testing and other technical Tasks use their technical form and label. Preserve those classification labels. Deferred UX Tasks remain independent, linked by execution dependency rather than hierarchy.
+Prefer the native Epic → Feature → Task hierarchy where useful. A milestone represents planning, not a hierarchy level. Create a Feature umbrella for coordinated delivery of a single capability, or an Epic umbrella for several related capabilities. Use native Sub-issues for genuine decomposition and keep standalone work standalone. An Epic may span multiple milestones, and a milestone may contain several initiatives or independent issues. Define overall acceptance criteria, the designated integration branch if any, and the consolidated delivery PR when known. A mixed release or unrelated collection of issues does not require an artificial umbrella. Select the form according to the primary outcome: a user-facing slice may use the feature form and `enhancement` label while being a native Task; technical work uses the technical form and label. Preserve those classification labels. Deferred UX Tasks remain independent, linked by execution dependency rather than hierarchy.
 
 Close a Task when its own acceptance criteria, implementation, required tests, review, validation (including explicit maintainer UX validation when applicable), and integration into its designated delivery target are evidenced, and its genuine Sub-issues and blocking dependencies are resolved or explicitly waived by the maintainer. A required PR must have merged into that target. Do not keep such a Task open only because the milestone's consolidated PR has not merged into `main`. An isolated work branch, an open PR, or an implementation claim is insufficient. Work without an explicit integration branch is delivered into `main`. Apply the same evidence and delivery-target requirements to standalone Bug fixes and technical Tasks.
 
-Close the umbrella Feature only after all genuine Sub-issues are completed or explicitly waived, the overall acceptance criteria, validation and blocking dependencies are satisfied (or the blockers explicitly waived), and the consolidated delivery has merged into `main`. Deferred scenario Tasks do not block Feature closure, but they still count toward milestone completion.
+Close a Feature only after all genuine Sub-issues are completed or explicitly waived, its own acceptance criteria, validation and blocking dependencies are satisfied (or the blockers explicitly waived), and the complete Feature delivery is integrated into `main`. Close an Epic only after the equivalent gates are satisfied for its complete scope, including its required Features. Neither an intermediate Task merge nor completion of one Feature or milestone closes an Epic. A Feature delivered independently to `main` may close before its Epic. Deferred scenario Tasks do not block Feature or Epic closure solely by being linked to implementation, but still count toward milestone completion.
 
-Reference the delivery PR or commit and validation evidence in each Task. Close Tasks explicitly when their non-default integration branch receives the validated change; do not rely on automatic issue closure for a non-default PR target. Use auto-closing keywords in PRs into `main` only when the merge satisfies every closure prerequisite, and never close the umbrella on an intermediate Task PR. Reconcile existing milestones from evidence; a hierarchy or type migration does not establish completion. Report client limitations for native issue types rather than creating replacement labels.
+Reference the delivery PR or commit and validation evidence in each Task. Close Tasks explicitly when their non-default integration branch receives the validated change; do not rely on automatic issue closure for a non-default PR target. Use auto-closing keywords in PRs into `main` only when the merge satisfies every closure prerequisite, and never close a Feature or Epic umbrella on an intermediate Task or Feature PR. Reconcile existing milestones from evidence; a hierarchy or type migration does not establish completion. Report client limitations for native issue types rather than creating replacement labels.
 
 ### Native issue status
 
-Use the native GitHub issue status when available rather than duplicating it with labels or requiring a GitHub Project. Use `Draft` for incomplete framing, `Backlog` for identified but not yet executable work, `Todo` for an actionable issue with satisfied prerequisites, `In progress` for active implementation, and `In review` for implementation awaiting review or required validation. Completed issues are closed as `Done`; `Not planned` and `Duplicate` are distinct closure reasons. A milestone represents planning: backlog issues may already belong to a milestone. An unset native status is unclassified, not evidence of readiness. After each completion, reevaluate native blocking dependencies and move a framed dependent issue from `Backlog` to `Todo` when all prerequisites are satisfied; do not overwrite a status reflecting active implementation or review. Base transitions on observed implementation and validation evidence. Report clients' status-update limitations rather than inventing a label.
+Use the native GitHub issue status as the source of truth when available rather than duplicating it with labels or requiring a GitHub Project. Projects may provide optional planning and reporting views without a second manually maintained execution status. Use `Draft` for incomplete framing, `Backlog` for identified but not yet ready work (including pending confirmation or unmet prerequisites), `Todo` for a framed, validated and actionable issue with satisfied prerequisites, `In progress` for active implementation, and `In review` for implementation awaiting review or required validation. Completed issues are closed as `Done`; `Not planned` and `Duplicate` are distinct closure reasons. A milestone represents planning: backlog issues may already belong to a milestone. An unset native status is unclassified, not evidence of readiness. After each completion, reevaluate native blocking dependencies and move a framed dependent issue from `Backlog` to `Todo` when its scope is validated and all prerequisites are satisfied; do not overwrite a status reflecting active implementation or review. Base transitions on observed implementation and validation evidence. Report clients' status-update limitations rather than inventing a label.
 
 ### Issue hierarchy and relationships
 
@@ -120,7 +114,7 @@ The pull request metadata check runs when labels change and rejects an `ai-defec
 
 ## Apply the issue label catalog
 
-GitHub stores labels remotely. Committing `.github/labels.json` documents the intended classification, priority, and agent-triage labels but does not create them by itself.
+GitHub stores labels remotely. Committing `.github/labels.json` documents the intended classification, priority, and AI-defect labels but does not create them by itself.
 
 Preview the label catalog without changing GitHub:
 
@@ -140,7 +134,9 @@ To target a repository explicitly:
 ./scripts/github/apply-issue-labels.ps1 -Repository "gbaudrit/agentstration"
 ```
 
-The script requires an authenticated GitHub CLI with permission to manage labels. It is idempotent, updates only labels declared in the catalog, and never deletes unrelated labels.
+The script requires an authenticated GitHub CLI with permission to manage labels. It is idempotent, updates only labels declared in the catalog and the generated preview labels, and never deletes unrelated labels.
+
+When retiring the former agent-triage labels, first merge the updated catalog and instructions. Review open issues still marked as awaiting triage review before removing the remote labels: preserve outstanding maintainer decisions in the issue and native readiness status where appropriate, without blindly moving active or reviewed work back to the backlog. Removing labels from the catalog prevents recreation but does not remove existing GitHub labels. Delete the retired labels explicitly only after reconciling outstanding review information. Do not replace them with new status labels.
 
 ## Checks and pull requests
 

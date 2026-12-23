@@ -62,7 +62,7 @@ Scenario children [#1103](https://github.com/gbaudrit/agentstration/issues/1103)
 - Wave D route: `/w/{WorkspaceName}/tasks`. Fixtures: authorized local Workspace with supported Task statuses, a no-match state and a denied Workspace. Actions: change/clear filters and open a permitted task. Assert correct results and localized labels; inaccessible Workspace data must never appear. New filter behavior, if required, is explicitly reviewed rather than silently substituted for the current semantics.
 
 ## Additional context
-Local planning ID: FR-06. The broader inventory includes entries, sources, administration, operational details and account pages; their deferred disposition is required, their migration is not. Concrete audit bugs requiring an independent correction use Bug issues rather than being hidden as new capabilities. Proposed labels: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-06. The broader inventory includes entries, sources, administration, operational details and account pages; their deferred disposition is required, their migration is not. Concrete audit bugs requiring an independent correction use Bug issues rather than being hidden as new capabilities. Proposed labels: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Full audit scope](../unification-des-formulaires.md), [23 additional screens](../analyse-des-ecrans-transverses.md), [reference prototype](../maquette-ecran-type.md).

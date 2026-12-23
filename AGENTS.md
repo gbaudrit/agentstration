@@ -304,8 +304,9 @@ When creating or updating a GitHub issue, treat the forms under `.github/ISSUE_T
 
 ### Native issue status
 
-- Use GitHub's native issue status when available as the source of truth; do not duplicate it with status labels or require GitHub Projects. Projects may provide an optional planning and reporting view of native issue types, hierarchy, status, linked PRs and Sub-issue progress, but must not introduce a second manually maintained execution status. `Draft` is for incomplete framing, `Backlog` for identified but not yet executable work, `Todo` for an actionable issue whose prerequisites are satisfied, `In progress` for active implementation, and `In review` for implementation awaiting review or required validation. Close completed issues as `Done`; use `Not planned` or `Duplicate` only when their meanings apply.
-- Milestones represent planning, not execution readiness. An issue may be in `Backlog` with or without a milestone. A missing status is unclassified, not evidence that an issue is ready. Reevaluate native blocking dependencies after every closure and move an adequately framed dependent issue from `Backlog` to `Todo` when all prerequisites are satisfied; retain the appropriate open status if work is already in progress or awaiting review. Derive status from observable implementation and validation evidence, not from its milestone, native type or presumed branch contents. If a client cannot set the native status, report that limitation rather than inventing a substitute label.
+- Use GitHub's native issue status when available as the source of truth; do not duplicate it with status labels or require GitHub Projects. Projects may provide an optional planning and reporting view of native issue types, hierarchy, status, linked PRs and Sub-issue progress, but must not introduce a second manually maintained execution status. `Draft` is for incomplete framing, `Backlog` for identified work that is not yet ready (including work awaiting confirmation, prioritization, or prerequisites), `Todo` for a framed, validated and actionable issue whose prerequisites are satisfied, `In progress` for active implementation, and `In review` for implementation awaiting review or required validation. Close completed issues as `Done`; use `Not planned` or `Duplicate` only when their meanings apply.
+- For an agent-initiated issue, record the proposed classification, impact and priority with supporting evidence in the issue itself. Keep incompletely framed proposals in `Draft` and framed proposals awaiting maintainer confirmation in `Backlog`. Move the issue to `Todo` only once the maintainer has confirmed the need or authorized execution and all prerequisites are satisfied. If the maintainer already supplied that decision, do not introduce a redundant review gate. Record material review decisions and changes in the issue; do not use separate triage or provenance labels to track readiness. Maintain existing implementation or review statuses based on actual progress.
+- Milestones represent planning, not execution readiness. An issue may be in `Backlog` with or without a milestone. A missing status is unclassified, not evidence that an issue is ready. Reevaluate native blocking dependencies after every closure and move an adequately framed dependent issue from `Backlog` to `Todo` when its scope is validated and all prerequisites are satisfied; retain the appropriate open status if work is already in progress or awaiting review. Derive status from observable implementation and validation evidence, not from its milestone, native type or presumed branch contents. If a client cannot set the native status, report that limitation rather than inventing a substitute label.
 - Keep a deferred UX scenario in `Backlog` while its implementation or validation gate is unmet, then move it to `Todo` when eligible. Track its implementation and review independently. Do not move an already completed implementation issue back to `In progress` solely because its linked scenario is still open.
 
 ### Issue hierarchy and relationships
@@ -333,16 +334,6 @@ For feature requests, interpret the levels as follows:
 - `priority:P3`: the capability is optional, exploratory, incremental, or not committed to the current roadmap.
 
 The issue's `Impact` section must justify the selected priority. Effort, implementation size, or being a dependency does not increase priority by itself. Use the lower priority when evidence does not support the higher one, and never invent impact or urgency.
-
-### Agent triage provenance
-
-When an agent independently chooses any issue classification, area, or priority:
-
-- Add `triage:agent` and `triage:pending-review`.
-- Do not add `triage:confirmed`; only apply it after an explicit maintainer confirmation.
-- On confirmation, replace `triage:pending-review` with `triage:confirmed` and preserve `triage:agent` as provenance.
-- Omit the agent-triage labels when the maintainer supplied the complete classification and the agent only applied it.
-- If the labels are unavailable, report that `scripts/github/apply-issue-labels.ps1` must be applied instead of inventing alternatives.
 
 ### AI defect remediation
 

@@ -55,7 +55,7 @@ Scenario children [#1100](https://github.com/gbaudrit/agentstration/issues/1100)
 Routes: both detail routes above, `/modelprofiles/new`, `/agents/new` and existing family-tab deep links. Fixtures: deterministic saved resources, Instance/Tenant/Workspace ownership cases, one writable and one inherited/read-only case, a restricted user, and differing saved/active Agent generations where supported. Actions: visit overview, edit without saving, switch Access/YAML/family tabs, return, save and reopen via direct link. Success: saved overview and draft are distinct, input survives navigation, rights and extra tabs remain intact. Expected failures: unauthorized edits cannot execute; invalid raw YAML remains available with errors rather than disappearing. Include keyboard tab activation and desktop/mobile/theme smoke.
 
 ## Additional context
-Local planning ID: FR-03. ResourceTabs and ResourceHeader are existing integration points. Proposed labels: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-03. ResourceTabs and ResourceHeader are existing integration points. Proposed labels: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Cross-screen analysis](../analyse-des-ecrans-transverses.md), [reference overview and editor](../maquette-ecran-type.md).
