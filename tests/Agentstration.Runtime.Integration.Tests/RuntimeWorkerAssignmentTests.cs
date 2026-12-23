@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Runtime.ExceptionServices;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -834,6 +835,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public int ToolInvocations => Volatile.Read(ref toolInvocations);
             public bool AllowDeferredValidation { get; set; }
+            public bool CanReplay { get; set; }
+            public Func<RuntimeGovernedToolRequest, JsonElement?>? ToolEffect { get; set; }
+
+            public ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+                RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+                ValueTask.FromResult(CanReplay);
 
             public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) => Unexpected<RuntimeGovernedModelResponse>();
             public IAsyncEnumerable<RuntimeGovernedModelUpdate> StreamModelAsync(
@@ -846,7 +853,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public Task<System.Text.Json.JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
             {
                 Interlocked.Increment(ref toolInvocations);
-                return Unexpected<System.Text.Json.JsonElement?>();
+                return ToolEffect is { } effect
+                    ? Task.FromResult(effect(request))
+                    : Unexpected<JsonElement?>();
             }
             public Task<RuntimeGovernedFlowToolResult> InvokeFlowToolAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,
                 string flowRunId, string stepDefinitionId, System.Text.Json.JsonElement arguments,

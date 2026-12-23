@@ -191,9 +191,9 @@ public sealed partial class ToolDefinitionConsoleTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "The total timeout must cover a full attempt")]
-    [DataRow("fr-FR", "Le délai total doit couvrir une tentative complète")]
-    public async Task ExecutionPolicyRejectsAShortBudgetAndSavesTheConfiguredPolicy(string locale, string validation)
+    [DataRow("en-US", "The total timeout must cover a full attempt", "Publish version")]
+    [DataRow("fr-FR", "Le délai total doit couvrir une tentative complète", "Publier la version")]
+    public async Task ExecutionPolicyRejectsAShortBudgetAndReloadsThePublishedPolicy(string locale, string validation, string publishLabel)
     {
         using var culture = new TestCultureScope(locale);
         var client = new DefinitionClient { Resource = SavedDefinition() };
@@ -201,6 +201,7 @@ public sealed partial class ToolDefinitionConsoleTests
         var cut = context.Render<ToolDefinitionEditor>(parameters => parameters.Add(page => page.Name, client.Resource!.Name));
         await Select(cut, "definition/configuration");
         cut.Find("select[data-testid=tool-execution-mode]").Change("Deferred");
+        cut.FindAll("label").Single(label => label.TextContent.Trim() == publishLabel).QuerySelector("input")!.Change(true);
         cut.Find("input[data-testid=tool-total-timeout]").Change("10");
         await cut.Find("#tool-definition-resource-form").SubmitAsync();
         Assert.IsNull(client.Updated);
@@ -212,6 +213,14 @@ public sealed partial class ToolDefinitionConsoleTests
         Assert.AreEqual(ToolExecutionMode.Deferred, client.Updated.Properties.Execution.Mode);
         Assert.AreEqual(TimeSpan.FromSeconds(90), client.Updated.Properties.Execution.AttemptTimeout);
         Assert.AreEqual(TimeSpan.FromMinutes(10), client.Updated.Properties.Execution.TotalTimeout);
+        Assert.IsTrue(client.Updated.Properties.Publish);
+
+        var reads = client.Reads;
+        await cut.InvokeAsync(() => cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
+        Assert.IsGreaterThan(reads, client.Reads);
+        await Select(cut, "definition/configuration");
+        Assert.AreEqual("Deferred", cut.Find("select[data-testid=tool-execution-mode]").GetAttribute("value"));
+        Assert.AreEqual("600", cut.Find("input[data-testid=tool-total-timeout]").GetAttribute("value"));
     }
 
     [TestMethod]

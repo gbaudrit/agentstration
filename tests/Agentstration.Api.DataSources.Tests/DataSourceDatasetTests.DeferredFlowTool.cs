@@ -1,9 +1,11 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
@@ -201,6 +203,92 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsEmpty(children.Items);
     }
 
+    [TestMethod]
+    public async Task DeferredRunHistorySurvivesReopeningAndCancellationRequiresWriteAccess()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var ct = limit.Token;
+        using var probe = new DeferredKnowledgeProbe();
+        await using var factory = DeferredFlowFactory(probe);
+        await using var worker = await AwpTestWorker.StartAsync(factory);
+        var fixture = await PrepareAsync(factory.Services);
+        var context = await GetBootstrapContextAsync(factory);
+        var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        using var requestScope = scopes.PushInstance(fixture.Context);
+        var flowId = new FlowId("approval-history-echo");
+        var tool = await PublishDeferredFlowEchoAsync(factory.Services, flowId, "approval-history-echo", ct, requiresApproval: true);
+        var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "approval-history-agent", [tool], ct);
+
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, workspace);
+        using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+        {
+            Agent = new(agent.Name, agent.Generation) { ScopeRef = Owner, ResourceUid = agent.Uid },
+            ExecutionScopeRef = workspace,
+            Input = new() { Messages = [new(RuntimeMessageRole.User, "Use the assigned Tool exactly once.\nCase: approval-history\nArguments: {\"message\":\"wait for approval\"}")] }
+        }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+        var assignments = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
+        async Task<RuntimeWorkerAssignment> ReadAssignmentAsync() =>
+            (await assignments.GetByTargetExactAsync(workspace, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct))!.Value;
+
+        var assignment = await ReadAssignmentAsync();
+        while (assignment.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+            assignment = await ReadAssignmentAsync();
+        }
+        Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, assignment.State, assignment.CurrentAttempt?.ErrorMessage);
+
+        var runUri = $"/api/runtime/runs/{run.Id}";
+        var scopeQuery = $"scopeRef={Uri.EscapeDataString(workspace.Value)}";
+        var historyUri = $"{runUri}/eventHistory?{scopeQuery}";
+        var originalHistory = await client.GetFromJsonAsync<RuntimeRunEvent[]>(historyUri, ct);
+        Assert.IsNotNull(originalHistory);
+        var waitingEvent = originalHistory.Single(entry => entry.State == RuntimeRunState.WaitingForTool);
+        Assert.AreEqual(assignment.DeferredBatch!.Id, waitingEvent.DeferredTool?.BatchId);
+
+        CreatedPersonalAccessToken reader;
+        var clock = factory.Services.GetRequiredService<TimeProvider>();
+        using (scopes.Push(context))
+        {
+            reader = await factory.Services.GetRequiredService<PersonalAccessTokenService>().CreateAsync(new(
+                "Deferred Run reader", context.WorkspaceId, [AuthorizationPermissions.WorkspacesRead, AuthorizationPermissions.RunsRead],
+                clock.GetUtcNow().AddHours(1)), ct);
+        }
+        using var readOnly = factory.CreateClient();
+        readOnly.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", reader.Token);
+        SelectConsoleContext(readOnly, workspace);
+        var reopened = await readOnly.GetFromJsonAsync<RuntimeRunEvent[]>(historyUri, ct);
+        Assert.IsNotNull(reopened);
+        Assert.AreEqual(waitingEvent, reopened.Single(entry => entry.EventId == waitingEvent.EventId));
+        var cancelUri = $"{runUri}/cancel?{scopeQuery}";
+        using var forbidden = await readOnly.PostAsync(cancelUri, null, ct);
+        Assert.AreEqual(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, (await ReadAssignmentAsync()).State);
+
+        for (var index = 0; index < 2; index++)
+        {
+            using var cancelled = await client.PostAsync(cancelUri, null, ct);
+            Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode, await cancelled.Content.ReadAsStringAsync(ct));
+        }
+        assignment = await ReadAssignmentAsync();
+        Assert.AreEqual(RuntimeAssignmentState.Cancelled, assignment.State);
+        Assert.HasCount(1, assignment.Attempts);
+        Assert.IsNull(assignment.DeferredBatch!.Next!.ProtectedArguments);
+        var updated = await readOnly.GetFromJsonAsync<RuntimeRunEvent[]>(historyUri, ct);
+        Assert.IsNotNull(updated);
+        Assert.AreEqual(waitingEvent, updated.Single(entry => entry.EventId == waitingEvent.EventId));
+        Assert.HasCount(1, updated.Where(entry => entry.Kind == RuntimeRunEventKind.RunCompleted && entry.State == RuntimeRunState.Cancelled));
+        var sinceWaiting = await readOnly.GetFromJsonAsync<RuntimeRunEvent[]>($"{historyUri}&afterSequence={waitingEvent.Sequence}", ct);
+        Assert.IsNotNull(sinceWaiting);
+        CollectionAssert.AreEqual(updated.Where(entry => entry.Sequence > waitingEvent.Sequence).Select(entry => entry.EventId).ToArray(),
+            sinceWaiting.Select(entry => entry.EventId).ToArray());
+        Assert.IsFalse(probe.Results.ContainsKey("approval-history"));
+    }
+
     private sealed class DeferredCheckpointObserver(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         public TaskCompletionSource<(HttpStatusCode Status, JsonElement Body)> Rejected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -223,7 +311,7 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<ResourceReference> PublishDeferredFlowEchoAsync(IServiceProvider services, FlowId flowId,
-        string toolName, CancellationToken ct)
+        string toolName, CancellationToken ct, bool requiresApproval = false)
     {
         var schema = JsonSerializer.SerializeToElement(new
         {
@@ -258,6 +346,7 @@ public sealed partial class DataSourceDatasetTests
             {
                 DisplayName = "Deferred Flow Echo",
                 Version = "1.0.0",
+                RequiresApproval = requiresApproval,
                 InputSchema = schema,
                 OutputSchema = schema,
                 Flow = new() { Name = flowId.Value, Version = "1.0.0", ScopeRef = Owner, UseActiveVersion = false },
