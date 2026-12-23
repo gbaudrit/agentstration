@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for helping improve Agentstration. Remove secrets and sensitive content from examples, attachments, and logs.
-        For a confirmed defect requiring correction during Feature review, use native Bug, technical evidence suitable for the issue audience, and the bug label. Attach it under the Feature's Remediation Stage, natively mark it as blocking the applicable review Task(s), and optionally relate it to the originating implementation Task. Record the review Task and fix delivery target. Do not publish sensitive security findings; report them through the approved private maintainer channel.
+        For a confirmed defect requiring correction during Feature review, use native Bug, technical evidence suitable for the issue audience, and the bug label. Attach it under the Feature's Remediation Stage, natively mark it as blocking the applicable Review Task(s), and optionally relate it to the originating implementation Task. Record the Review Task and fix delivery target. Do not publish sensitive security findings; report them through the approved private maintainer channel.
   - type: dropdown
     id: area
     attributes:

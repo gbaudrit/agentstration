@@ -7,7 +7,7 @@ labels:
 body:
   - type: "markdown"
     attributes:
-      value: "Replace CAPABILITY with the explicit Feature capability (e.g. Store management security review). Use native Stage as a Sub-issue of the Feature, with a single native Blocked by dependency on its implementation Stage. Keep the same milestone when assigned. The Stage owner selects relevant Tasks and verifies their evidence; do not mechanically create every Task. Run independently of UX review when applicable. Remain In progress throughout review, correction and re-review. Coordinate confirmed defects via the Feature Remediation Stage, not by reopening completed implementation for new findings. Review only authorized repository source, documented design, configuration, approved deterministic local fixtures and existing CI evidence. Do not perform intrusive or external testing, retrieve secrets, expose sensitive data or publish exploit details. Refer sensitive findings privately through approved maintainer channels."
+      value: "Replace CAPABILITY with the explicit Feature capability (e.g. Store management security review). Use native Stage as a Sub-issue of the Feature, with a single native Blocked by dependency on its implementation Stage. Keep the same milestone when assigned. The Stage owner selects relevant Review Tasks and verifies their evidence; do not mechanically create every Review Task. Run independently of UX review when applicable. Remain In progress throughout review, correction and re-review. Coordinate confirmed defects via the Feature Remediation Stage, not by reopening completed implementation for new findings. Review only authorized repository source, documented design, configuration, approved deterministic local fixtures and existing CI evidence. Do not perform intrusive or external testing, retrieve secrets, expose sensitive data or publish exploit details. Refer sensitive findings privately through approved maintainer channels."
   - type: "input"
     id: "feature"
     attributes:
@@ -63,17 +63,17 @@ body:
     id: "selection"
     attributes:
       label: "Review Task selection"
-      description: "Select relevant specialized issue forms and link their native Task issues once created. Record justification for every omitted area."
+      description: "Select relevant specialized issue forms and link their native Review Task issues once created. Record justification for every omitted area."
       value: |-
-        - [ ] Authorization review — security-review-authorization.yml — Task link / applicability
-        - [ ] Isolation review — security-review-isolation.yml — Task link / applicability
-        - [ ] Data protection review — security-review-data-protection.yml — Task link / applicability
-        - [ ] Input validation review — security-review-input-validation.yml — Task link / applicability
-        - [ ] Trust boundary review — security-review-trust-boundary.yml — Task link / applicability
-        - [ ] Execution safety review — security-review-execution-safety.yml — Task link / applicability
-        - [ ] Dependency review — security-review-dependency.yml — Task link / applicability
-        - [ ] Secrets review — security-review-secrets.yml — Task link / applicability
-        - [ ] Auditability review — security-review-auditability.yml — Task link / applicability
+        - [ ] Authorization review — security-review-authorization.yml — Review Task link / applicability
+        - [ ] Isolation review — security-review-isolation.yml — Review Task link / applicability
+        - [ ] Data protection review — security-review-data-protection.yml — Review Task link / applicability
+        - [ ] Input validation review — security-review-input-validation.yml — Review Task link / applicability
+        - [ ] Trust boundary review — security-review-trust-boundary.yml — Review Task link / applicability
+        - [ ] Execution safety review — security-review-execution-safety.yml — Review Task link / applicability
+        - [ ] Dependency review — security-review-dependency.yml — Review Task link / applicability
+        - [ ] Secrets review — security-review-secrets.yml — Review Task link / applicability
+        - [ ] Auditability review — security-review-auditability.yml — Review Task link / applicability
     validations:
       required: true
   - type: "textarea"
@@ -82,9 +82,9 @@ body:
       label: "Acceptance criteria"
       description: "Preserve these mandatory conditions; add Feature-specific conditions if needed."
       value: |-
-        - [ ] Document the scope, responsible reviewer, designated delivery branch, selected Task forms and exclusions.
-        - [ ] Establish the native Stage dependency and attach each selected review Task as a native Sub-issue.
-        - [ ] Verify all required Task outcomes and their evidence against the same reviewed revision; record explicit rationale for exclusions.
+        - [ ] Document the scope, responsible reviewer, designated delivery branch, selected Review Task forms and exclusions.
+        - [ ] Establish the native Stage dependency and attach each selected Review Task as a native Sub-issue.
+        - [ ] Verify all required Review Task outcomes and their evidence against the same reviewed revision; record explicit rationale for exclusions.
         - [ ] Resolve blocking findings through the Feature Remediation Stage and re-review affected changes against the accepted candidate revision, or record the maintainer's explicit scoped exception and remaining risk.
         - [ ] Record the consolidated conclusion, reviewed commit, evidence and limitations; link the final Feature delivery PR when known.
         - [ ] Reassess and reopen affected review work if material changes invalidate the reviewed baseline.
@@ -95,7 +95,7 @@ body:
     id: "result"
     attributes:
       label: "Review result"
-      description: "Update this structured result at completion. Pending is not a successful review. Stage closure requires verified Task results and acceptance criteria; integration into the designated Feature delivery target is a separate Feature gate."
+      description: "Update this structured result at completion. Pending is not a successful review. Stage closure requires verified Review Task results and acceptance criteria; integration into the designated Feature delivery target is a separate Feature gate."
       value: |-
         ```yaml
         review:

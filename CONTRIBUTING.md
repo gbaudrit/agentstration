@@ -45,7 +45,8 @@ Use the structured issue forms instead of a blank issue:
 
 - **Bug report** for reproducible behavior that contradicts an existing expectation;
 - **Feature request** for a new user-facing or product capability;
-- **Technical task** for architecture, refactoring, performance, testing, security, technical debt, technical documentation, or developer-experience work.
+- **Technical task** for architecture, refactoring, performance, testing, security, technical debt, technical documentation, or developer-experience work;
+- **Dedicated review forms** for security and UX review and final Feature delivery validation; their evidence-producing leaf issues use native `Review Task` with `technical-task`, while implementation and reusable Playwright scenario work use native `Task`. Review Stages use `Stage`, and corrective defects use `Bug`. Select the native role independently of labels; use the Technical task form with native `Review Task` for evidence-only reviews without a dedicated form.
 
 Write issue titles and bodies in English, search for duplicates, and keep titles outcome-focused without type or priority prefixes. Maintainers assign `priority:P1`, `priority:P2`, or `priority:P3` during triage according to the criteria in the [GitHub governance guide](docs/contributing/github-governance.md). Agent-led triage remains pending until a maintainer confirms it. Feature requests and technical tasks require testable acceptance criteria; technical tasks also require an explicit validation plan. Report vulnerabilities privately through the Security Advisory link in the issue chooser.
 

@@ -7,7 +7,7 @@ labels:
 body:
   - type: "markdown"
     attributes:
-      value: "Create only when the first confirmed in-scope review defect requires correction for Feature delivery. Reuse an existing Remediation Stage. Attach beneath the Feature and Relates to its implementation Stage. Only native Bug issues are children, using the bug form and label. Individual blocking Bugs block the affected review Tasks; do not make the entire Stage block review or depend on completion of review. Keep the Feature milestone if assigned."
+      value: "Create only when the first confirmed in-scope review defect requires correction for Feature delivery. Reuse an existing Remediation Stage. Attach beneath the Feature and Relates to its implementation Stage. Only native Bug issues are children, using the bug form and label. Individual blocking Bugs block the affected Review Tasks; do not make the entire Stage block review or depend on completion of review. Keep the Feature milestone if assigned."
   - type: "input"
     id: "feature"
     attributes:
@@ -40,7 +40,7 @@ body:
     id: "scope"
     attributes:
       label: "Scope"
-      description: "Describe confirmed authorized correction scope, discovering review Tasks, Bug references and applicable dispositions; do not publish sensitive security finding details."
+      description: "Describe confirmed authorized correction scope, discovering Review Tasks, Bug references and applicable dispositions; do not publish sensitive security finding details."
     validations:
       required: true
   - type: "textarea"
@@ -50,8 +50,8 @@ body:
       description: "Preserve mandatory criteria."
       value: |-
         - [ ] Reuse existing confirmed defects and attach required Bugs as native Sub-issues with bug label and same milestone when assigned.
-        - [ ] Link each blocking Bug natively to its affected review Task(s); optionally relate it to the originating implementation Task. Do not create circular prerequisites.
-        - [ ] Coordinate verified corrections with required tests and merge into the designated target; close each Bug after its own correction gates, not after closure of its blocked review Task.
+        - [ ] Link each blocking Bug natively to its affected Review Task(s); optionally relate it to the originating implementation Task. Do not create circular prerequisites.
+        - [ ] Coordinate verified corrections with required tests and merge into the designated target; close each Bug after its own correction gates, not after closure of its blocked Review Task.
         - [ ] Record delivered corrections, their revisions and any explicit maintainer-approved exceptions; notify discovering reviewers to reassess affected evidence.
         - [ ] Close when all required corrective Bugs are Done or explicitly excepted and the Stage's correction delivery is evidenced; reopen for further required corrections and update final delivery validation prerequisites.
     validations:

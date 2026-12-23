@@ -1,13 +1,13 @@
-name: "Feature delivery validation - Task"
+name: "Feature delivery validation - Review Task"
 description: "Consolidate all required Stage evidence and verify final Feature delivery readiness."
 title: "Validate CAPABILITY delivery"
-type: "Task"
+type: "Review Task"
 labels:
   - "technical-task"
 body:
   - type: "markdown"
     attributes:
-      value: "Replace CAPABILITY with the explicit Feature capability. Attach a single native Task directly under the Feature, not under a Stage. Set it natively Blocked by every required Stage (including dynamically added Remediation), not every lower-level Task or the Feature itself. The Feature owner owns convergence and updates the prerequisite set. This gate does not override PR approval, maintainer acceptance or actual delivery requirements."
+      value: "Replace CAPABILITY with the explicit Feature capability. Attach a single native Review Task directly under the Feature, not under a Stage. Set it natively Blocked by every required Stage (including dynamically added Remediation), not every lower-level issue or the Feature itself. The Feature owner owns convergence and updates the prerequisite set. This gate does not override PR approval, maintainer acceptance or actual delivery requirements."
   - type: "input"
     id: "feature"
     attributes:

@@ -1,13 +1,13 @@
 name: "UX review - Accessibility"
 description: "Review accessibility within an authorized Feature scope."
 title: "Review SCOPE accessibility"
-type: "Task"
+type: "Review Task"
 labels:
   - "technical-task"
 body:
   - type: "markdown"
     attributes:
-      value: "Replace SCOPE with the explicit capability or component. Attach this Task beneath the UX review Stage and align its milestone. Use native Task and technical-task. Inherit the Stage's readiness gate; create only real Task-specific dependencies. Confirmed defects requiring correction belong in the Feature Remediation Stage and blocking Bugs natively block this review Task. Use authorized local or approved preview evidence, documented expectations and sanitized screenshots/manual observations. UX review is separate from Playwright scenario authoring and maintenance; it does not create Playwright-specific Tasks. Implementation retains its required tests and smoke checks."
+      value: "Replace SCOPE with the explicit capability or component. Attach this Review Task beneath the UX review Stage and align its milestone. Use native Review Task and technical-task. Inherit the Stage's readiness gate; create only real Review Task-specific dependencies. Confirmed defects requiring correction belong in the Feature Remediation Stage and blocking Bugs natively block this Review Task. Use authorized local or approved preview evidence, documented expectations and sanitized screenshots/manual observations. UX review is separate from Playwright scenario authoring and maintenance; it does not create Playwright-specific Tasks. Implementation retains its required tests and smoke checks."
   - type: "input"
     id: "stage"
     attributes:
@@ -44,7 +44,7 @@ body:
     id: "dependencies"
     attributes:
       label: "Dependencies"
-      description: "Link real Task-specific prerequisites only."
+      description: "Link real Review Task-specific prerequisites only."
     validations:
       required: false
   - type: "textarea"
