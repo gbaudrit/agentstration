@@ -56,6 +56,70 @@ public sealed class ExecutionUsageRollupTests
     }
 
     [TestMethod]
+    public async Task ToolRelayJoiningPreparationAggregatesUsesTheSameOverlapForBothTotals()
+    {
+        var first = HistoricalPreparation("first-preparation");
+        var second = HistoricalPreparation("second-preparation");
+        var independent = Node(Flow("independent-preparation"), 7);
+        var relayCalls = new[] { first.Direct.ModelCalls.Single(), second.Direct.ModelCalls.Single() };
+        var relayTokens = ExecutionTokenMetrics.FromUnits([new(relayCalls.Select(call => call.Tokens).ToArray(), null, CallsComplete: true)]);
+        var tool = Node(Flow("tool"), 10);
+        tool = tool with { Direct = tool.Direct with { ModelCalls = relayCalls, Tokens = relayTokens } };
+        var root = Node(Flow("root"), 5, facts:
+        [
+            new(ExecutionCausalEvidenceKind.AttributedPreparation, "prep-1", first.Direct.Reference.RunId),
+            new(ExecutionCausalEvidenceKind.AttributedPreparation, "prep-2", second.Direct.Reference.RunId),
+            new(ExecutionCausalEvidenceKind.AttributedPreparation, "prep-3", independent.Direct.Reference.RunId),
+            new(ExecutionCausalEvidenceKind.ToolFlow, "tool", tool.Direct.Reference.RunId)
+        ]);
+        var lookup = new[] { first, second, independent, tool }.ToDictionary(node => node.Direct.Reference);
+
+        var result = await ExecutionUsageRollup.ReadAsync(root,
+            (key, _) => Task.FromResult(lookup.GetValueOrDefault(key)), default);
+
+        Assert.AreEqual(107L, result.Preparation.AttributedTokens.Total.Value);
+        Assert.AreEqual(112L, result.Inclusive.Total.Value);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Preparation.AttributedTokens.Total.Coverage);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Inclusive.Total.Coverage);
+        Assert.AreEqual(3, result.Preparation.AttributedTokens.ObservedModelCalls);
+        Assert.AreEqual(4, result.Inclusive.ObservedModelCalls);
+
+        static ExecutionUsageNode HistoricalPreparation(string name)
+        {
+            var node = Node(Flow(name), 5);
+            var tokens = ExecutionTokenMetrics.FromUnits(
+                [new([node.Direct.ModelCalls.Single().Tokens], new(null, null, 100), CallsComplete: false)]);
+            return node with { Direct = node.Direct with { Tokens = tokens } };
+        }
+    }
+
+    [TestMethod]
+    public async Task PreparationUsesTheSameLowerBoundForAConflictingPhysicalCall()
+    {
+        var physical = Guid.NewGuid();
+        var preparation = Node(Flow("preparation"), 11, physical);
+        var originalCall = preparation.Direct.ModelCalls.Single();
+        var call = originalCall with { Tokens = originalCall.Tokens with { Input = null } };
+        var tokens = ExecutionTokenMetrics.FromUnits([new([call.Tokens], null, CallsComplete: true)]);
+        preparation = preparation with { Direct = preparation.Direct with { ModelCalls = [call], Tokens = tokens } };
+        var tool = Node(Flow("tool"), 5, physical);
+        var root = Node(Flow("root"), 2, facts:
+        [
+            new(ExecutionCausalEvidenceKind.AttributedPreparation, "prep", "preparation"),
+            new(ExecutionCausalEvidenceKind.ToolFlow, "tool", "tool")
+        ]);
+
+        var result = await ExecutionUsageRollup.ReadAsync(root, (key, _) =>
+            Task.FromResult<ExecutionUsageNode?>(key.RunId == "preparation" ? preparation : tool), default);
+
+        Assert.IsNull(result.Preparation.AttributedTokens.Input.Value);
+        Assert.AreEqual(5L, result.Preparation.AttributedTokens.Total.Value);
+        Assert.AreEqual(7L, result.Inclusive.Total.Value);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Preparation.AttributedTokens.Total.Coverage);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Inclusive.Total.Coverage);
+    }
+
+    [TestMethod]
     public async Task IncompleteAndUnauthorizedEvidenceDoesNotExposeDescendantsOrPromotePartialUsage()
     {
         var reference = Flow("root");

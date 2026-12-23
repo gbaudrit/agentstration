@@ -92,9 +92,10 @@ internal static class ExecutionUsageRollup
                 || fact.Kind == ExecutionCausalEvidenceKind.AttributedPreparation && string.IsNullOrWhiteSpace(fact.FlowRunId));
         var collecting = nodes.Any(node => node.Direct.State == ExecutionMetricsState.Collecting);
         var partial = incomplete || unknownPreparation || collecting;
-        var prep = Sum(preparationRefs.Select(key => included[key].Direct).ToArray(), partial, zeroWhenEmpty: true);
+        var components = OverlapComponents(nodes.Select(node => node.Direct));
+        var prep = Sum(components, partial, preparationRefs);
         var (prior, missingPrior) = await PriorPreparationAsync(nodes, loaded, load, token);
-        return new(root.Direct, Sum(nodes.Select(node => node.Direct).ToArray(), partial, zeroWhenEmpty: false),
+        return new(root.Direct, Sum(components, partial),
             collecting ? ExecutionMetricsState.Collecting : ExecutionMetricsState.Final,
             new(prep, partial || missingPrior ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Complete,
                 facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.ReusedPreparation),
@@ -195,12 +196,9 @@ internal static class ExecutionUsageRollup
         return seen;
     }
 
-    private static ExecutionTokenMetrics Sum(IReadOnlyList<ExecutionDirectMetrics> nodes, bool partial, bool zeroWhenEmpty)
+    private static List<List<ExecutionDirectMetrics>> OverlapComponents(IEnumerable<ExecutionDirectMetrics> nodes)
     {
-        if (nodes.Count == 0)
-            return ExecutionTokenMetrics.FromUnits(zeroWhenEmpty ? [new([], null, !partial)] : []);
-
-        // A shared physical call joins any runs whose aggregates could overlap it.
+        // Find overlaps before selecting preparation runs: a non-preparation run can link two aggregates.
         var components = new List<List<ExecutionDirectMetrics>>();
         foreach (var node in nodes)
         {
@@ -214,7 +212,19 @@ internal static class ExecutionUsageRollup
             }
             components.Add(component);
         }
+        return components;
+    }
 
+    private static ExecutionTokenMetrics Sum(List<List<ExecutionDirectMetrics>> components, bool partial,
+        IReadOnlySet<ExecutionRunReference>? selection = null)
+    {
+        var selected = components.Select(component => (All: component,
+                Included: component.Where(node => selection is null || selection.Contains(node.Reference)).ToArray()))
+            .Where(component => component.Included.Length > 0).ToArray();
+        if (selected.Length == 0)
+            return ExecutionTokenMetrics.FromUnits([new([], null, !partial)]);
+
+        var nodes = selected.SelectMany(component => component.Included).ToArray();
         var calls = nodes.SelectMany(node => node.ModelCalls).DistinctBy(call => call.Id).Count();
         var callCoverage = Coverage(calls > 0, !partial && nodes.All(node => node.Tokens.ModelCallCoverage == ExecutionMetricCoverage.Complete));
         return new(Field(metrics => metrics.Input, counts => counts.Input), Field(metrics => metrics.Output, counts => counts.Output),
@@ -222,7 +232,7 @@ internal static class ExecutionUsageRollup
 
         ExecutionTokenMetric Field(Func<ExecutionTokenMetrics, ExecutionTokenMetric> field, Func<ExecutionTokenCounts, long?> count)
         {
-            var fields = components.Select(part => ComponentField(part, field, count)).ToArray();
+            var fields = selected.Select(part => ComponentField(part.All, part.Included, field, count)).ToArray();
             var values = fields.Select(value => value.Value).OfType<long>().ToArray();
             return new(values.Length > 0 ? values.Sum() : null,
                 Coverage(values.Length > 0, !partial && fields.All(value => value.Coverage == ExecutionMetricCoverage.Complete)),
@@ -231,11 +241,15 @@ internal static class ExecutionUsageRollup
     }
 
     private static ExecutionTokenMetric ComponentField(IReadOnlyList<ExecutionDirectMetrics> component,
-        Func<ExecutionTokenMetrics, ExecutionTokenMetric> field, Func<ExecutionTokenCounts, long?> count)
+        IReadOnlyList<ExecutionDirectMetrics> included, Func<ExecutionTokenMetrics, ExecutionTokenMetric> field,
+        Func<ExecutionTokenCounts, long?> count)
     {
         if (component.Count == 1) return field(component[0].Tokens);
-        var fields = component.Select(run => field(run.Tokens)).ToArray();
-        var measured = component.SelectMany(node => node.ModelCalls).GroupBy(call => call.Id)
+        var fields = included.Select(run => field(run.Tokens)).ToArray();
+        var ids = included.SelectMany(node => node.ModelCalls).Where(call => count(call.Tokens) is >= 0)
+            .Select(call => call.Id).ToHashSet();
+        // Reconcile conflicting observations of the same selected physical call against the same evidence.
+        var measured = component.SelectMany(node => node.ModelCalls).Where(call => ids.Contains(call.Id)).GroupBy(call => call.Id)
             .Select(group => group.Select(call => count(call.Tokens)).OfType<long>().Where(value => value >= 0).Distinct().ToArray())
             .Where(values => values.Length > 0).ToArray();
         var observed = measured.Length > 0 ? measured.Sum(values => values.Min()) : (long?)null;
