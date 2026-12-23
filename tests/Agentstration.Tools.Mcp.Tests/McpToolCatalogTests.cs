@@ -175,8 +175,12 @@ public sealed class McpToolCatalogTests
             if (method is "notifications/initialized" or "notifications/cancelled")
                 return new(HttpStatusCode.Accepted);
             if (method == "server/discover")
-                return JsonResponse(new { jsonrpc = "2.0", id = message.GetProperty("id"),
-                    error = new { code = -32601, message = "Fixture uses the initialize handshake." } });
+                return JsonResponse(new
+                {
+                    jsonrpc = "2.0",
+                    id = message.GetProperty("id"),
+                    error = new { code = -32601, message = "Fixture uses the initialize handshake." }
+                });
             var parameters = message.TryGetProperty("params", out var value) ? value : default;
             if (method == "tools/call")
             {

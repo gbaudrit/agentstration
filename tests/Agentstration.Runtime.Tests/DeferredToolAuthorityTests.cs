@@ -217,28 +217,47 @@ public sealed class DeferredToolAuthorityTests
             var workspace = new WorkspaceId(Guid.NewGuid());
             var turn = new RuntimeAssignmentTurn
             {
-                Id = Guid.NewGuid(), CommandId = Guid.NewGuid(), AttemptId = Guid.NewGuid(),
-                RunId = "fixture-run", ParticipantId = "agent", OpenedAt = now
+                Id = Guid.NewGuid(),
+                CommandId = Guid.NewGuid(),
+                AttemptId = Guid.NewGuid(),
+                RunId = "fixture-run",
+                ParticipantId = "agent",
+                OpenedAt = now
             };
             var assignment = new RuntimeWorkerAssignment
             {
-                Id = new(Guid.NewGuid()), WorkspaceId = workspace, TenantId = Guid.NewGuid(),
-                TargetRunId = turn.RunId, RuntimeCapability = "microsoft-agent-framework", RuntimeCapabilityVersion = "1.0",
-                ExecutionMaterialId = "fixture-material", ExecutionMaterialVersion = RuntimeDeferredToolProtocol.MaterialVersion,
-                ExecutionMaterialDigest = "fixture-digest", State = RuntimeAssignmentState.Assigned,
-                CreatedAt = now, UpdatedAt = now, RunDeadline = now.AddSeconds(17), Turns = [turn]
+                Id = new(Guid.NewGuid()),
+                WorkspaceId = workspace,
+                TenantId = Guid.NewGuid(),
+                TargetRunId = turn.RunId,
+                RuntimeCapability = "microsoft-agent-framework",
+                RuntimeCapabilityVersion = "1.0",
+                ExecutionMaterialId = "fixture-material",
+                ExecutionMaterialVersion = RuntimeDeferredToolProtocol.MaterialVersion,
+                ExecutionMaterialDigest = "fixture-digest",
+                State = RuntimeAssignmentState.Assigned,
+                CreatedAt = now,
+                UpdatedAt = now,
+                RunDeadline = now.AddSeconds(17),
+                Turns = [turn]
             };
             stored = new(assignment, "initial");
             Proof = new()
             {
-                WorkspaceId = workspace, AssignmentId = assignment.Id, AttemptId = new(Guid.NewGuid()),
-                WorkerId = new(Guid.NewGuid()), WorkerSessionId = new(Guid.NewGuid()), FencingGeneration = 1, OwnershipToken = "fixture"
+                WorkspaceId = workspace,
+                AssignmentId = assignment.Id,
+                AttemptId = new(Guid.NewGuid()),
+                WorkerId = new(Guid.NewGuid()),
+                WorkerSessionId = new(Guid.NewGuid()),
+                FencingGeneration = 1,
+                OwnershipToken = "fixture"
             };
             var arguments = JsonSerializer.SerializeToElement(new { });
             var tool = new RuntimeExecutionToolMaterial("fixture-tool", default, "Fixture Tool", null, arguments,
                 null, approval, null, null, null)
             {
-                Uid = Guid.NewGuid(), Generation = 1,
+                Uid = Guid.NewGuid(),
+                Generation = 1,
                 Execution = new(!approval, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30))
             };
             Call = new(tool.Id, "original-provider-call", turn.Id, turn.AttemptId, arguments);
@@ -254,7 +273,8 @@ public sealed class DeferredToolAuthorityTests
                 workspace, assignment.TenantId, Guid.NewGuid(), turn.RunId,
                 new() { Messages = [new(RuntimeMessageRole.User, "Fixture request")] }, new(), agent)
             {
-                RunDeadline = assignment.RunDeadline, DeferredToolIds = Sibling is { } sibling ? [sibling.ToolId] : approval ? [] : [tool.Id]
+                RunDeadline = assignment.RunDeadline,
+                DeferredToolIds = Sibling is { } sibling ? [sibling.ToolId] : approval ? [] : [tool.Id]
             };
 
             var store = CreateStore();
