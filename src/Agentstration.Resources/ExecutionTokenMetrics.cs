@@ -49,8 +49,12 @@ public sealed record ExecutionTokenMetrics(ExecutionTokenMetric Input, Execution
         var observed = reported.Length > 0 ? reported.Sum() : (long?)null;
         var detailComplete = unit.CallsComplete && reported.Length == unit.Calls.Count && observed is not null;
         if (aggregate is { } fallback && (observed is null || !detailComplete && fallback >= observed))
-            return new(fallback, unit.AggregateComplete ? ExecutionMetricCoverage.Complete : ExecutionMetricCoverage.Partial,
+        {
+            // A completed Turn or step can have aggregated only the counters its calls reported.
+            var aggregateComplete = unit.AggregateComplete && reported.Length == unit.Calls.Count;
+            return new(fallback, aggregateComplete ? ExecutionMetricCoverage.Complete : ExecutionMetricCoverage.Partial,
                 ExecutionTokenEvidence.RecordedAggregate, reported.Length);
+        }
 
         return observed is null
             ? new(null, ExecutionMetricCoverage.Unavailable, ExecutionTokenEvidence.None, 0)

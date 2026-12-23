@@ -48,6 +48,41 @@ public sealed class RuntimeRunUsageMetricsTests
     }
 
     [TestMethod]
+    [DataRow(12)]
+    [DataRow(16)]
+    public void TurnDiagnosticDoesNotCompleteAMissingCallCounter(int diagnosticTotal)
+    {
+        var turn = Guid.NewGuid();
+        var first = Call(turn, new(5, 0, 12));
+        var second = Call(turn, new(7, 3, null)) with { TurnAttemptId = first.TurnAttemptId };
+        var assignment = new RuntimeWorkerAssignment
+        {
+            Id = new(Guid.NewGuid()),
+            WorkspaceId = new(Guid.NewGuid()),
+            TargetRunId = "run",
+            RuntimeCapability = "runtime",
+            RuntimeCapabilityVersion = "1",
+            ExecutionMaterialVersion = "1",
+            ExecutionMaterialDigest = "digest",
+            ExecutionMaterialId = "material",
+            CreatedAt = DateTimeOffset.UnixEpoch,
+            UpdatedAt = DateTimeOffset.UnixEpoch,
+            ExecutionEvents = [Diagnostic(turn, 1, new(12, 3, diagnosticTotal))]
+        };
+
+        var metrics = RuntimeRunUsageMetrics.Project([first, second], assignment);
+
+        Assert.AreEqual(new ExecutionTokenMetric(diagnosticTotal, ExecutionMetricCoverage.Partial,
+            ExecutionTokenEvidence.RecordedAggregate, 1), metrics.Total);
+        Assert.AreEqual(new ExecutionTokenMetric(12, ExecutionMetricCoverage.Complete,
+            ExecutionTokenEvidence.ModelCalls, 2), metrics.Input);
+        Assert.AreEqual(new ExecutionTokenMetric(3, ExecutionMetricCoverage.Complete,
+            ExecutionTokenEvidence.ModelCalls, 2), metrics.Output);
+        Assert.AreEqual(2, metrics.ObservedModelCalls);
+        Assert.AreEqual(ExecutionMetricCoverage.Complete, metrics.ModelCallCoverage);
+    }
+
+    [TestMethod]
     public void HistoricalSummaryKeepsReportedFieldsIndependentAndNeverInventsCallCounts()
     {
         var status = new RuntimeRunStatus { State = RuntimeRunState.Succeeded, InputTokens = 0, TotalTokens = 6 };

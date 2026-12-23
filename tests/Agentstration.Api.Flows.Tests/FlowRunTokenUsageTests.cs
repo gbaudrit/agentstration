@@ -131,6 +131,32 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
+    public void StepCompletionDoesNotCompleteAMissingCallCounter()
+    {
+        var step = Guid.NewGuid();
+        var turn = Guid.NewGuid();
+        var run = UsageRun("partial-step-total", [AgentStep("collect", FlowStepRunStatus.Succeeded, new(12, 3, 12)) with
+        { UsageStepExecutionId = step }]);
+        var first = new FlowModelCall(Guid.NewGuid(), "agent", turn, Now, true, false, false, new(5, 0, 12))
+        { StepExecutionId = step };
+        var second = first with { Id = Guid.NewGuid(), Usage = new(7, 3, null) };
+        var completion = new FlowRunEvent(run.ExecutionScopeRef, run.Id, 1, FlowRunEventType.StepRunCompleted, "collect",
+            JsonSerializer.SerializeToElement(new { usage = new { inputTokens = 12, outputTokens = 3, totalTokens = 12 } }), Now)
+        { StepExecutionId = step };
+
+        var metrics = FlowRunUsageMetrics.Project(run, [completion], [new("collect", first, Now), new("collect", second, Now)]);
+
+        Assert.AreEqual(new ExecutionTokenMetric(12, ExecutionMetricCoverage.Partial,
+            ExecutionTokenEvidence.RecordedAggregate, 1), metrics.Total);
+        Assert.AreEqual(new ExecutionTokenMetric(12, ExecutionMetricCoverage.Complete,
+            ExecutionTokenEvidence.ModelCalls, 2), metrics.Input);
+        Assert.AreEqual(new ExecutionTokenMetric(3, ExecutionMetricCoverage.Complete,
+            ExecutionTokenEvidence.ModelCalls, 2), metrics.Output);
+        Assert.AreEqual(2, metrics.ObservedModelCalls);
+        Assert.AreEqual(ExecutionMetricCoverage.Complete, metrics.ModelCallCoverage);
+    }
+
+    [TestMethod]
     public async Task FinalTokenUsageIsPersistedWithSeparateDirectAndInclusiveMetrics()
     {
         await using var fixture = await FlowFixture.CreateAsync();
