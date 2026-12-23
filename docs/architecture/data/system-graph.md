@@ -156,9 +156,9 @@ roots are indistinguishable; depth truncation is explicit. The strict inventory
 API retains its direct-neighbour contract. Out-of-order edges and cycles are handled
 within the bounded authorized working set.
 
-Knowledge access relays expose a dynamic link to their fixed KnowledgeSource UID
+Knowledge access relays expose a dynamic link to their fixed Projection UID
 only when their family-owned annotation and exact `/source` binding agree with the
-current source identity. Deletion/recreation never rebinds by name. Literal values
+current Projection identity. Deletion/recreation never rebinds by name. Literal values
 are not exported. Agent drafts expose Tool and selected ToolSet declarations;
 revision pins keep their separate historical evidence.
 
@@ -187,7 +187,7 @@ Unchanged windows and heartbeat frames do not relayout. Disposal prevents a late
 old-context layout from committing. The adapter remains capped at 100 nodes and
 20 seconds. Local assets/shadow-root styles isolate the renderer; no graphical
 field or persisted layout enters the semantic model. Node is a build dependency.
-[ADR-0320](../../decisions/0320-authored-systems-and-replaceable-explorer-rendering.md)
+[ADR-0329](../../decisions/0329-authored-systems-and-replaceable-explorer-rendering.md)
 and [ADR-0323](../../decisions/0323-system-explorer-streams-provisional-authorized-observations.md)
 record authority, progressive delivery and limits. New reusable UX scenario #1201
 remains deferred until explicit UX validation and merged owning UX PRs; existing
@@ -209,7 +209,7 @@ ordered review and revalidation. Its fingerprint covers relevant identity, pin,
 current authoring ETag, relation and choice evidence; unrelated changes do not by
 themselves stale the review. During construction, a final impact observation and
 context check detect concurrent changes. Neighbor-slice hashes are not compared to
-whole-observation hashes. See [ADR-0321](../../decisions/0321-reconciliation-preview-reviews-selected-authorized-evidence.md).
+whole-observation hashes. See [ADR-0330](../../decisions/0330-reconciliation-preview-reviews-selected-authorized-evidence.md).
 Durable selective execution and receipts remain an explicit remaining part of #1199;
 no generic ChangeSet or renderer command substitutes for them. Deferred scenario
 #1202 retains its maintainer-validation and merge gates.
@@ -244,7 +244,7 @@ dimensions are bounded family/coverage, never resource/run/worker IDs.
 Runtime/Flow can retain physical Workspace and explicit logical Instance/Tenant
 coordinates separately. Both are displayed; definition owner remains distinct.
 The accepted ADR-0180 exact-scope drift is recorded without inferring new scope
-or rewriting history. See [ADR-0322](../../decisions/0322-system-operations-is-a-separate-authorized-volatile-overlay.md).
+or rewriting history. See [ADR-0331](../../decisions/0331-system-operations-is-a-separate-authorized-volatile-overlay.md).
 Scenario #1203 retains its explicit UX validation and merge gates.
 
 
@@ -268,7 +268,7 @@ resolver. Consumer Flow state, observed turns and direct-run metrics are separat
 At most 100 binding associations and eight groups per binding are shown; flags
 report truncation. The panel offers scoped Flow/step drill-down in both locales.
 Neither these associations nor their live updates enter semantic graph JSON or
-publication/impact closure. See ADR-0321.
+publication/impact closure. See ADR-0330.
 
 ### Definition photos and Agent deployment views
 

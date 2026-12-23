@@ -54,7 +54,7 @@ else
 
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private string Navigate(string path) => ResourceOwnershipContext.PreserveNavigation(path, Services);
-    private RenderFragment RelatedAction => @<a class="button-secondary" href="@Navigate("/knowledge-sources")">@T("KnowledgeSources")</a>;
+    private RenderFragment RelatedAction => @<a class="button-secondary" href="@Navigate("/data-projections")">@T("KnowledgeSources")</a>;
     private RenderFragment Sections => @<ResourceTabs Label="@T("Sections")"><button type="button" class="@(showDurable ? "active" : null)" disabled="@(!interactive)" @onclick="() => showDurable = true">@T("Durable") @if (durable is not null) { <span>@durable.Count</span> }</button><button type="button" class="@(showDurable ? null : "active")" disabled="@(!interactive)" @onclick="() => showDurable = false">@T("Staged") @if (staged is not null) { <span>@staged.Count</span> }</button></ResourceTabs>;
     private CollectionColumn<FlowRunArtifactResource> DurableIdentity => new("identity", T("Artifact"), item => @<ArtifactReference Href="@DurableUrl(item)" Name="@DurableName(item)" Identifier="@item.ArtifactId.ToString()" IdentifierLabel="@T("Identifier")" />);
     private IReadOnlyList<CollectionColumn<FlowRunArtifactResource>> DurableColumns =>

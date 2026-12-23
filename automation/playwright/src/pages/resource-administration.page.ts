@@ -19,7 +19,7 @@ export const ResourceListRoutes: readonly ResourceAdministrationRoute[] = [
   { path: '/vaults', marker: 'vaults' },
   { path: '/tools', marker: 'tools' },
   { path: '/tools/sets', marker: 'toolSets' },
-  { path: '/knowledge-sources', marker: 'knowledgeSources' },
+  { path: '/data-projections', marker: 'knowledgeSources' },
   { path: '/tools/providers', marker: 'toolProviders' },
   { path: '/tools/definitions', marker: 'toolDefinitions' },
   { path: '/triggers', marker: 'triggers' },

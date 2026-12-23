@@ -16,7 +16,7 @@
   <data name="Command.DiscoverSources" xml:space="preserve"><value>Découvrir des Sources</value></data>
   <data name="Nav.Conversations" xml:space="preserve"><value>Conversations</value></data>
   <data name="Command.CreateToolCategory" xml:space="preserve"><value>Créer une catégorie d’outils</value></data>
-  <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Sources de connaissances</value></data>
+  <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Projections de données</value></data>
   <data name="Nav.Artifacts" xml:space="preserve"><value>Artefacts</value></data>
   <data name="Nav.DataSources" xml:space="preserve"><value>Sources de données</value></data>
   <data name="Nav.Stores" xml:space="preserve"><value>Espaces de stockage</value></data>
@@ -45,6 +45,9 @@
 <data name="NotificationTone.Danger" xml:space="preserve"><value>Erreur</value></data>
 <data name="NotificationTone.Info" xml:space="preserve"><value>Information</value></data>
 <data name="NotificationTone.Neutral" xml:space="preserve"><value>Notification</value></data>
+<data name="NotificationsLoading" xml:space="preserve"><value>Chargement des notifications…</value></data>
+<data name="NotificationsLoadFailed" xml:space="preserve"><value>Impossible de charger les notifications. Rouvrez ce menu pour réessayer.</value></data>
+<data name="NotificationsMarkReadFailed" xml:space="preserve"><value>Impossible de marquer toutes les notifications comme lues. Réessayez.</value></data>
   <data name="Nav.Storages" xml:space="preserve"><value>Stockages</value></data>
   <data name="Command.CreateStorage" xml:space="preserve"><value>Créer un stockage</value></data>
   <data name="Nav.StorageTypes" xml:space="preserve"><value>Types de stockage</value></data>

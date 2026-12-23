@@ -85,20 +85,6 @@ public sealed partial class KnowledgeSystemGraphContributor
                 yield return ConfiguredUnit(contribution, node, part, version.Uid, unit.Uid);
             }
         }
-        await foreach (var stored in ResourceSystemGraph.ReadAsync<ProjectionResource>(resources, scope, ProjectionKinds.Projection, ct))
-        {
-            var value = stored.Value;
-            var node = ResourceSystemGraph.Node(value) with { DisplayName = value.Definition.DisplayName };
-            var builder = new SystemGraphContributionBuilder(node, identities);
-            foreach (var input in value.Composition.DataSources)
-                await builder.PinAsync(input.DataSourceUid, $"composition.dataSources[{input.BindingName}]", ct, input.DataSourceGeneration);
-            if (value.Definition.StructuredOutput is { } structured)
-                await builder.PinAsync(structured.Destination.Uid, "definition.structuredOutput.destination", ct,
-                    kind: "store-producer-output", address: structured.Destination.Address);
-            if (value.Definition.Output is { } output)
-                await builder.PinAsync(output.Storage.StorageUid, "definition.output.storage", ct, output.Storage.Generation, address: output.Storage.Storage);
-            yield return builder.Build();
-        }
     }
 
     private async Task<KnowledgeVersionResource?> ExactVersionAsync(KnowledgeVersionReference reference, CancellationToken ct)

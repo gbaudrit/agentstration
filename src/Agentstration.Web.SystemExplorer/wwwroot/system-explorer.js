@@ -92452,7 +92452,6 @@ const Aue = { forSpecification(e) {
   PrivateMemoryTool: "tool",
   ToolSet: "package",
   ToolProvider: "plug-connected",
-  KnowledgeSource: "brain",
   Knowledge: "brain",
   KnowledgeVersion: "brain",
   KnowledgeUnit: "book",

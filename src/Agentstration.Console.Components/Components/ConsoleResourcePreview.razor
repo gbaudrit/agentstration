@@ -31,7 +31,7 @@
         case "FunctionKind":
             <FunctionKindResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
             break;
-        case "KnowledgeSource":
+        case "Projection":
             <KnowledgeSourceResourcePreview @key="@((Address, Expectation))" Address="Address" Expectation="Expectation" OverviewHref="@EffectiveOverviewHref" DefinitionHref="@EffectiveDefinitionHref" />
             break;
         case "ModelProfile":
@@ -85,7 +85,7 @@
     public static bool SupportsKind(string kind) => kind is
         "Agent" or "Flow" or "ExtensionRegistration" or "ConnectedService"
         or "ConnectedServiceOperation" or "DataSource" or "DataSourceProfile" or "DataSourceQuery"
-        or "FunctionKind" or "KnowledgeSource" or "ModelProfile" or "ModelProvider"
+        or "FunctionKind" or "Projection" or "ModelProfile" or "ModelProvider"
         or "RuntimeProfile" or "Schema" or "Storage" or "StorageType"
         or "Tool" or "ToolDefinition" or "ToolProvider" or "ToolSet"
         or "TransformationFunction" or "Trigger";
@@ -111,7 +111,7 @@
         "DataSource" => "/data-sources",
         "DataSourceProfile" => "/data-source-profiles",
         "FunctionKind" => "/function-kinds",
-        "KnowledgeSource" => "/knowledge-sources",
+        "Projection" => "/data-projections",
         "ModelProfile" => "/modelprofiles",
         "ModelProvider" => "/modelproviders",
         "RuntimeProfile" => "/runtimeprofiles",

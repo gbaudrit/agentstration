@@ -13,7 +13,7 @@ namespace Agentstration.Management.Tests;
 
 internal sealed record SystemGraphChainFixture(AgentResource Agent, AgentRevision Revision, ToolResource Tool,
     ToolProviderResource Provider, ToolSetResource ToolSet, ToolDefinitionVersionResource Relay,
-    KnowledgeSourceResource Knowledge, DataSourceResource DataSource, ConnectedServiceResource Service)
+    ProjectionResource Knowledge, DataSourceResource DataSource, ConnectedServiceResource Service)
 {
     internal static async Task<SystemGraphChainFixture> SeedAsync(IResourceStore store, ResourceScopeRef owner, ResourceNamespace ns, CancellationToken ct,
         StructuredIngestionDesign? structured = null)
@@ -69,10 +69,10 @@ internal sealed record SystemGraphChainFixture(AgentResource Agent, AgentRevisio
                 { Structured = structured }
             }
         });
-        var knowledge = await Save(new KnowledgeSourceResource
+        var knowledge = await Save(new ProjectionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "source-knowledge", Namespace = ns },
             Definition = new() { DisplayName = "Source knowledge", DataSources = [new() { Name = "input", DataSource = new(data.Name, owner, ns) }] },
             Composition = new()

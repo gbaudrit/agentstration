@@ -31,6 +31,11 @@ public sealed record StoreProducerInventory(StoreProducerFreshness State, IReadO
 
 public static class StoreProducerPolicy
 {
+    public static StoreProducerBinding Configure(Guid id, StoreProducerBindingInput input, StoreProducerBinding? previous) =>
+        previous is not null && (previous.Configuration with { Freshness = input.Freshness }) == input
+            ? previous with { Configuration = input, AutomaticallyReserved = false }
+            : new(id, input);
+
     public static StoreProducerPublication? Latest(StoreProducerPublication? current, StoreProducerPublication? candidate)
     {
         if (candidate is null) return current;

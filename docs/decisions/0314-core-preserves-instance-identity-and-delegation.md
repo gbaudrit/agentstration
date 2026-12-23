@@ -5,7 +5,7 @@
 Accepted
 
 On 2026-12-14 the maintainer settled the V1 scope of
-[ADR-0310](0310-initiators-isolate-knowledge-and-store-instances.md) for
+[ADR-0320](0320-initiators-isolate-knowledge-and-store-instances.md) for
 [#1570](https://github.com/gbaudrit/agentstration/issues/1570). This record
 supersedes its assumption that Workers need only bound references. It
 extends [ADR-0070](0070-personal-access-tokens-are-revocable-workspace-delegations.md)

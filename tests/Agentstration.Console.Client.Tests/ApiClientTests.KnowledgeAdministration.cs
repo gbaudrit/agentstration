@@ -101,12 +101,12 @@ public sealed partial class ApiClientTests
         return copy;
     }
 
-    private static KnowledgeSourceResource Source() => new()
+    private static ProjectionResource Source() => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
-        Kind = KnowledgeResourceKinds.KnowledgeSource,
+        Kind = KnowledgeResourceKinds.Projection,
         Metadata = new ResourceMetadata { Name = "docs", Namespace = new ResourceNamespace("shared") },
-        Definition = new KnowledgeSourceProperties { DisplayName = "Documentation", Enabled = true }
+        Definition = new ProjectionDefinition { DisplayName = "Documentation", Enabled = true }
     };
 
     private static StagedArtifactView Staged() => new(

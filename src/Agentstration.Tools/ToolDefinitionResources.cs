@@ -249,7 +249,7 @@ public sealed record ToolDefinitionInvocation(
 }
 
 public sealed record ToolDefinitionKnowledgeReceipt(
-    string KnowledgeSourceId,
+    string ProjectionId,
     Guid KnowledgeSourceUid,
     long KnowledgeSourceGeneration,
     string SnapshotName,
@@ -316,6 +316,7 @@ public sealed record InternalMcpToolInvocation(
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
     public bool Simulation { get; init; }
     [JsonIgnore] public Guid? ContextPreparationId { get; init; }
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 
 public interface IInternalMcpToolDefinitionProvider

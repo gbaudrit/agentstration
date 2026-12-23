@@ -74,7 +74,7 @@ public sealed class SystemGraphDependencyChainApiTests : ModelManagementApiTestB
                     Definition = relay with { Version = version, Bindings = [new LiteralToolArgumentBinding { Path = "/source", Value = source }] }
                 }, lifetime.Token);
             var rejected = await Read(SystemGraphIds.Publication(seed.Relay.DefinitionUid, version));
-            Assert.IsFalse(rejected.SelectMany(frame => frame.Nodes).Any(node => node.Identity.Kind == KnowledgeResourceKinds.KnowledgeSource));
+            Assert.IsFalse(rejected.SelectMany(frame => frame.Nodes).Any(node => node.Identity.Kind == KnowledgeResourceKinds.Projection));
         }
         using (scopes.PushSystem())
         {
@@ -82,7 +82,7 @@ public sealed class SystemGraphDependencyChainApiTests : ModelManagementApiTestB
             _ = await store.PutExactAsync(owner, seed.Knowledge with { Uid = Guid.Empty }, null, true, lifetime.Token);
         }
         var after = await Read(SystemGraphIds.Definition(seed.Agent.Uid));
-        Assert.IsFalse(after.SelectMany(frame => frame.Nodes).Any(node => node.Identity.Kind == KnowledgeResourceKinds.KnowledgeSource));
+        Assert.IsFalse(after.SelectMany(frame => frame.Nodes).Any(node => node.Identity.Kind == KnowledgeResourceKinds.Projection));
         Assert.IsFalse(after.SelectMany(frame => frame.Nodes).Any(node => node.Identity.ResourceUid == seed.Service.Uid));
     }
 }

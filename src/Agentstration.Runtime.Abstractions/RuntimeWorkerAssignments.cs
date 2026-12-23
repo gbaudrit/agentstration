@@ -238,6 +238,7 @@ public static class RuntimeAssignmentErrorCodes
     public const string ReplayConflict = "assignment_replay_conflict";
     public const string LimitExceeded = "assignment_limit_exceeded";
     public const string LeaseTooShort = "assignment_lease_too_short";
+    public const string CancellationRequested = "assignment_cancelled";
 }
 
 public interface IRuntimeWorkerAssignmentStore

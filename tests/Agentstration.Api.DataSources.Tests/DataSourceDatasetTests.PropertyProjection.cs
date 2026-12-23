@@ -75,7 +75,7 @@ public sealed partial class DataSourceDatasetTests
             }, JsonSerializerOptions.Web),
             DerivedProjectionInputHash = JsonProjectionContracts.InputIdentityHash(consumed.Contract)
         };
-        var knowledge = new KnowledgeSourceProperties
+        var knowledge = new ProjectionDefinition
         {
             DisplayName = "Projected preview",
             ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },

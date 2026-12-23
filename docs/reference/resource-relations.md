@@ -27,7 +27,7 @@ flowchart LR
 ```
 
 The host supports Agent, Flow, Extension registration, Connected Service/Operation,
-Data Source/Profile/Query, Knowledge Source, model/runtime profiles, Model Provider,
+Data Source/Profile/Query, Projection, model/runtime profiles, Model Provider,
 Schema, Storage/Type, Tool/Definition/Provider/Set, Function Kind, Transformation
 Function and Trigger. The resource-scope inventory reuses this same dispatch while
 preserving its existing authorized quick-action destinations. Other list families
@@ -70,7 +70,7 @@ Covered canonical roots are `Agent`, `AgentRevision`, `AgentDeployment`, `Flow`,
 `ModelProfile`, `ModelProvider`, `RuntimeProfile`, `ToolProvider`, `ToolDefinition`,
 `Tool`, `ToolSet`, `Schema`, `ConnectedServiceType`, `ConnectedServiceOperationType`,
 `ConnectedService`, `ConnectedServiceOperation`, `StorageType`, `Storage`,
-`DataSourceProfile`, `DataSource`, `DataSourceQuery`, `KnowledgeSource`,
+`DataSourceProfile`, `DataSource`, `DataSourceQuery`,
 `Knowledge`, `KnowledgeBinding`, `KnowledgeInstance`, `Store`, `StoreProfileDefinition`,
 `Projection`, `FunctionKind`, `TransformationFunction`, `Trigger` and `System`.
 

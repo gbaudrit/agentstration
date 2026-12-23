@@ -128,11 +128,23 @@ public sealed record PackCompositionResourceKey
     public ResourceScopeRef? BindingScope { get; init; }
 
     [JsonIgnore]
+    public string? PublishedFlowVersion { get; init; }
+
+    [JsonIgnore]
+    public string? PublishedFlowHash { get; init; }
+
+    [JsonIgnore]
+    public PackCompositionAgentRevision? AgentRevision { get; init; }
+
+    [JsonIgnore]
     public ResourceNamespace NamespaceValue => new(Namespace);
 
     [JsonIgnore]
     public ResourceAddress Address => ResourceAddress.Create(NamespaceValue, Kind, Name);
 }
+
+public sealed record PackCompositionAgentRevision(ResourceScopeRef Scope, Guid AgentUid, long Generation,
+    Guid RevisionUid, string DefinitionHash);
 
 [JsonConverter(typeof(JsonStringEnumConverter<PackCompositionAvailability>))]
 public enum PackCompositionAvailability { Selectable, BindingOnly, Unsupported }
@@ -173,6 +185,12 @@ public interface IPackWorkspaceResourceCatalog
         PackCompositionResourceKey resource,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken cancellationToken);
+
+    Task<JsonElement> ExportAsync(
+        PackCompositionResourceKey resource,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency> dependencies,
+        CancellationToken cancellationToken) => ExportAsync(resource, bindings, cancellationToken);
 }
 
 public sealed record PreviewPackCompositionCommand(

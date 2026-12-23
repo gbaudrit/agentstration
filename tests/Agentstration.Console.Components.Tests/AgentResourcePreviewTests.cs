@@ -44,7 +44,7 @@ public sealed class AgentResourcePreviewTests
         Assert.HasCount(1, cut.FindAll("[data-testid=agent-preview-open]"));
         Assert.HasCount(1, cut.FindAll("[data-testid=agent-preview-edit]"));
         Assert.HasCount(1, cut.FindAll("[data-testid=agent-summary-run]"));
-        Assert.IsEmpty(cut.FindAll("form, [data-testid=agent-summary-reconcile], .declaration-resolution-grid, .collection-view-switch"));
+        Assert.IsEmpty(cut.FindAll("form, [data-testid=agent-header-reconcile], .declaration-resolution-grid, .collection-view-switch"));
         cut.Render(p => p.Add(c => c.Address, Target("agent-a")));
         Assert.AreEqual(1, handler.Reads, "A presentation rerender must not refetch the definition.");
     }
@@ -67,7 +67,7 @@ public sealed class AgentResourcePreviewTests
         using var context = await ContextAsync(handler, selectedScope: "/instance");
         var cut = Render(context, Target("agent-a"));
         Assert.HasCount(1, cut.FindAll("[data-testid=agent-preview-open]"));
-        Assert.IsEmpty(cut.FindAll("[data-testid=agent-preview-edit], [data-testid=agent-summary-reconcile]"));
+        Assert.IsEmpty(cut.FindAll("[data-testid=agent-preview-edit], [data-testid=agent-header-reconcile]"));
         Assert.IsTrue(cut.FindComponent<ManagedResourceBadge>().Instance.IsReadOnly);
     }
 

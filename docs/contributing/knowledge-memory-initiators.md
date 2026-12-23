@@ -2,7 +2,7 @@
 
 [Analysis #1570](https://github.com/gbaudrit/agentstration/issues/1570) ·
 [Implementation plan](knowledge-memory-architecture.md) ·
-[ADR-0310](../decisions/0310-initiators-isolate-knowledge-and-store-instances.md) ·
+[ADR-0320](../decisions/0320-initiators-isolate-knowledge-and-store-instances.md) ·
 [Store profiles](../decisions/0311-store-profiles-select-storage-and-store-type.md) ·
 [Tool exposures](../decisions/0312-agents-bind-tool-exposures-at-admission.md) ·
 [Context preparation](../decisions/0313-store-producers-govern-context-freshness.md) ·
@@ -16,7 +16,7 @@ information to establish the pair. Current Run records do not preserve it across
 all paths. A retry can change the recorded initiator. An independent follow-up
 can have a parent. A real child can acquire its own root assignment.
 
-ADR-0310 assigns Core responsibility for a stable `InitiatorIdentity` and one
+ADR-0320 assigns Core responsibility for a stable `InitiatorIdentity` and one
 `InitiatorRun` per independent launch. The instantiating binding owns the policy.
 A Work case keeps the verified Task anchor across independent submissions.
 Run Now keeps the Trigger as the initiator. ADR-0314 requires both values
@@ -420,6 +420,24 @@ Baseline witnesses include [Runtime admission](https://github.com/gbaudrit/agent
 A fake submitter cannot prove Pending recovery. Serialization alone cannot
 prove cross-Worker continuity. Keep the required lanes offline with SQLite and
 deterministic models. Live providers remain optional.
+
+## Implementation coverage for #1594
+
+| Case | Named witness | Boundary evidence or remaining check |
+|---|---|---|
+| 1 | `SharedKnowledgeAndItsStoreResolveOnlyTheSelectedPartition`, `StoresFromTheSameProfileKeepIndependentContentAfterCoreRestart` | A second Workspace attempting to access the exact Store selected by the first user after restart. |
+| 2 | `RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions`, `OccurrenceStoreIsIdempotentWorkspaceScopedAndSurvivesRestartAsync` | Observe both scheduled launches reuse one durable Store UID. |
+| 3 | `RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions`, `ScheduledFiringSubmitsAtMostOneWorkForTheOccurrenceAsync` | Restart between Work creation and occurrence confirmation and observe the two Store UIDs. |
+| 4 | `AgentsSelectingDifferentOperationsFromTheSameKnowledgeSeeOnlyTheirOwnSelection`, `AssignedFlowCallCreatesOneDurableChildWithInheritedContextAndIdempotentIdentity` | Observe two live participants use the same Knowledge UID and preserve origin through a Tool-created child over AWP. |
+| 5 | `AgentsInTheSameInvocationRetainSeparatePrivateStores`, `BootstrapPinsNamedAgentOperationsAndDefersContextualStoresUntilAdmission` | Write private memory as two Agents on a shared provider, then resume after an Agent revision changes. |
+| 6 | `DeferredKnowledgeApprovalSurvivesAuthorityRestart`, `SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart`, `RequiredDataSourceContextWaitsForApprovalAndResumesOnAnotherWorker`, `RequiredContextSurvivesRestartOnlyWhileThePreparedQueryRemainsAuthorized`, `RetainedQueryContributionRevalidatesItsRights` | The replacement Worker cannot dispatch a suspended Query relay after revocation of its original PAT or removal of the Query's `Use` grant. Case 13 covers both Store pins after reassignment. |
+| 7 | `MissingOriginOrAmbiguousContextFailsClosed`, `HttpEnvelopeAndWorkerAgreeOnInitiatorKind` | Observe that prompt and Tool content naming a different user cannot modify the verified pair at ingress. |
+| 8 | `MissingOriginOrAmbiguousContextFailsClosed`, `StoreResolutionKeysCoverAllLifetimeContextAndIsolationCombinations`, `SharedKnowledgeAndItsStoreResolveOnlyTheSelectedPartition` | Reject a conflicting persisted receipt without dispatching to the provider. |
+| 9 | `WorkspaceUsesTheApprovedInstanceToolAndCannotFallBackToItsLocalCopyAfterRevocation`, `RetainedKnowledgeUsesTheAdmittedStoreAndRequiresCurrentAuthority`, `RetainedQueryContributionRevalidatesItsRights` | The inherited Query is independently authorized even when the relay remains usable. A constrained PAT is rechecked at resume. The combination with a child Run still needs a single trace. |
+| 10 | `RetainedBorrowersLeaveUseSlotsAvailableAndProtectTheStoreAlongsideSuspendedRuns`, `StoreRetirementRecoversALostDeleteReplyWithoutAllowingLateWrites` | Observe a completed durable per-occurrence Store after restart through the full retention interval. |
+| 11 | `ScheduledOccurrenceIdentityIsStablePerTriggerAndInstant`, `TriggerCanPreserveItsOccurrenceWorkItemIdentity` | Replay Run Now between scheduled firings and compare the resulting Stores and recorded operator. |
+| 12 | `RestoredInstallationReusesItsAllocationOnTheSharedBackend`, `HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart` | The SQLite backup restore preserves the Core's protected locator and the existing Hindsight bank. |
+| 13 | `PublishedAliasesOfTheSameStoreToolReadTheirOwnTargetWithIdenticalArguments`, `HindsightRecallApprovalsKeepBothTargetsAfterRebindingAndCoreRestart` | Direct and sequential Flow runs verify two aliases, separate approval decisions, and the original banks after rebinding and Worker replacement. |
 
 ## Technical choices for maintainer review
 

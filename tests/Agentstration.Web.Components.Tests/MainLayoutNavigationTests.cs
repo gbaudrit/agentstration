@@ -25,7 +25,7 @@ public sealed partial class MainLayoutNavigationTests
             ("Operate", [("Conversations", "/conversations"), ("Tasks", "/tasks")]),
             ("Observe", [("Agent instances", "/agent-instances"), ("Agent runs", "/agent-runs"), ("Flow runs", "/flow-runs"), ("Run events", "/run-events")]),
             ("Workplace", [("Configuration", "/workspaces")]),
-            ("Resources", [("Packs", "/packs"), ("Data Sources", "/data-sources"), ("Stores", "/stores"), ("Knowledge Sources", "/knowledge-sources"), ("Artifacts", "/artifacts"), ("Sources", "/settings/sources"), ("Source registries", "/settings/source-registries")]),
+            ("Resources", [("Packs", "/packs"), ("Data Sources", "/data-sources"), ("Stores", "/stores"), ("Data Projections", "/data-projections"), ("Artifacts", "/artifacts"), ("Sources", "/settings/sources"), ("Source registries", "/settings/source-registries")]),
             ("Integrations", [("MCP & Tools", "/tools"), ("Extensions", "/extensions"), ("Connected Services", "/connected-services"), ("Storages", "/storages"), ("Storage types", "/storage-types"), ("Model providers", "/modelproviders"), ("Source providers", "/sourceproviders")]),
             ("Configuration", [("Runtime profiles", "/runtimeprofiles"), ("Secrets", "/secrets"), ("Resource scopes", "/settings/resource-scopes")]),
             ("System", [("Workers", "/settings/runtime-workers"), ("Organization", "/settings/organization"), ("Bootstrap", "/settings/bootstrap"), ("Cleanup", "/cleanup"), ("Settings", "/settings")]));
@@ -80,7 +80,7 @@ public sealed partial class MainLayoutNavigationTests
             rendered.Find(".side-nav a[href='/data-source-profiles'] use").GetAttribute("href"));
         Assert.AreEqual(
             "_content/Agentstration.Web.Components/tabler/tabler-sprite.svg#tabler-brain",
-            rendered.Find(".side-nav a[href='/knowledge-sources'] use").GetAttribute("href"));
+            rendered.Find(".side-nav a[href='/data-projections'] use").GetAttribute("href"));
         Assert.AreEqual(
             "_content/Agentstration.Web.Components/tabler/tabler-sprite.svg#tabler-plug-connected",
             rendered.Find(".side-nav a[href='/sourceproviders'] use").GetAttribute("href"));
@@ -98,7 +98,7 @@ public sealed partial class MainLayoutNavigationTests
             rendered.Find(".side-nav a[href='/data-source-profiles'] svg").InnerHtml);
         Assert.AreNotEqual(
             rendered.Find(".side-nav a[href='/settings/sources'] svg").InnerHtml,
-            rendered.Find(".side-nav a[href='/knowledge-sources'] svg").InnerHtml);
+            rendered.Find(".side-nav a[href='/data-projections'] svg").InnerHtml);
         Assert.AreNotEqual(
             rendered.Find(".side-nav a[href='/data-sources'] svg").InnerHtml,
             rendered.Find(".side-nav a[href='/sourceproviders'] svg").InnerHtml);

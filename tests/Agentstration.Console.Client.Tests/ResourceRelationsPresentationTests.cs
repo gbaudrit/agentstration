@@ -15,7 +15,7 @@ public sealed class ResourceRelationsPresentationTests
     public void VisibleLevelsContractToolDefinitionsAndNeverPromoteUnselectedToolSetMembers()
     {
         var agent = Node("Agent"); var other = Node("Agent"); var tool = Node("Tool"); var definition = Node("ToolDefinition") with { State = "publication" };
-        var knowledge = Node("KnowledgeSource"); var data = Node("DataSource"); var set = Node("ToolSet") with { State = "publication" };
+        var knowledge = Node("Projection"); var data = Node("DataSource"); var set = Node("ToolSet") with { State = "publication" };
         var input = Page([agent, other, tool, definition, knowledge, data, set],
             [new(agent.Id, tool.Id, "toolset-access") { ViaNodeId = set.Id }, new(other.Id, set.Id, "declared-reference"),
              new(set.Id, tool.Id, "exact-dependency"), new(tool.Id, definition.Id, "exact-dependency"),

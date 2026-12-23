@@ -32,7 +32,7 @@ public static class SystemGraphResourceUrls
             "StorageType" => "/storage-types/",
             "DataSource" => "/data-sources/",
             "DataSourceProfile" => "/data-source-profiles/",
-            "KnowledgeSource" => "/knowledge-sources/",
+            "Projection" => "/data-projections/",
             "Knowledge" => "/knowledge/definitions/",
             "Store" => "/stores/",
             "ConnectedService" => "/connected-services/",

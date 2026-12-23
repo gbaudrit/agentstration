@@ -37,9 +37,10 @@ public sealed class HindsightSettings
 
 public static class HindsightProgram
 {
-    public static async Task Main(string[] args)
+    public static Task Main(string[] args) => BuildApplication(WebApplication.CreateBuilder(args)).RunAsync();
+
+    internal static WebApplication BuildApplication(WebApplicationBuilder builder)
     {
-        var builder = WebApplication.CreateBuilder(args);
         builder.Services.AddOptions<HindsightSettings>().BindConfiguration("Hindsight")
             .Validate(settings => settings.IsValid(), "Hindsight requires caller and host allowlists and a stable 32-byte bank identity key.")
             .Validate(settings => !settings.AllowPairedClient || builder.Configuration["Aep:EnrollmentMode"] == nameof(AepEnrollmentMode.PairingCode),
@@ -87,7 +88,7 @@ public static class HindsightProgram
         app.MapAgentstrationAep();
         app.MapAscAepBindings();
         app.MapMcp(HindsightContracts.ServerPath).RequireAuthorization(AepAuthenticationDefaults.Policy);
-        await app.RunAsync();
+        return app;
     }
 }
 

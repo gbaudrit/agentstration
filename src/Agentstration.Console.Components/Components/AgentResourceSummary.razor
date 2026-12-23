@@ -5,12 +5,11 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <div class="agent-resource-summary" data-testid="agent-summary">
-    @if (CanRun || CanApply || QuickActions is not null)
+    @if (CanRun || QuickActions is not null)
     {
-        <ResourceQuickActions Title="@T("QuickActions")" TestId="agent-quick-actions" Busy="Busy">
-                @QuickActions
-                @if (CanRun) { <a class="button-primary" href="@RunHref" data-testid="agent-summary-run"><UiIcon Name="play-circle" />@T("Run")</a> }
-                @if (CanApply) { <button type="button" class="button-secondary" disabled="@(Busy || HasDraft)" title="@(HasDraft ? T("SaveBeforeApply") : null)" @onclick="OnReconcile" data-testid="agent-summary-reconcile"><UiIcon Name="refresh" />@T("ReconcileDeployment")</button> }
+        <ResourceQuickActions Title="@T("QuickActions")" TestId="agent-quick-actions">
+            @QuickActions
+            @if (CanRun) { <a class="button-primary" href="@RunHref" data-testid="agent-summary-run"><UiIcon Name="play-circle" />@T("Run")</a> }
         </ResourceQuickActions>
     }
     @if (AfterQuickActions is not null)
@@ -56,26 +55,21 @@
 @code {
     [Parameter, EditorRequired] public AgentResource Resource { get; set; } = null!;
     [Parameter, EditorRequired] public RenderFragment Identity { get; set; } = null!;
-    [Parameter, EditorRequired] public string RunHref { get; set; } = string.Empty;
+    [Parameter] public string? RunHref { get; set; }
     [Parameter] public AgentRevision? ActiveRevision { get; set; }
     [Parameter] public AgentModelResponse? AgentModel { get; set; }
     [Parameter] public string? ModelResolutionWarning { get; set; }
-    [Parameter] public bool CanReconcile { get; set; }
-    [Parameter] public bool Busy { get; set; }
-    [Parameter] public bool HasDraft { get; set; }
     [CascadingParameter(Name = "ResourceOverviewAfterQuickActions")] public RenderFragment? AfterQuickActions { get; set; }
     [Parameter] public RenderFragment? QuickActions { get; set; }
     [Parameter] public bool ShowRunAction { get; set; } = true;
     [Parameter] public bool ShowModelResolution { get; set; } = true;
     [Parameter] public bool ConfigurationInitiallyCollapsed { get; set; } = true;
     [Parameter] public bool ShowConfigurationViewSwitch { get; set; } = true;
-    [Parameter] public EventCallback OnReconcile { get; set; }
     [Parameter] public RenderFragment? AdditionalContent { get; set; }
     [Parameter] public string? KnownModelProfileHref { get; set; }
     [Parameter] public string? KnownRuntimeProfileHref { get; set; }
     private ConsoleContextState? ContextState => Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState;
-    private bool CanRun => ShowRunAction && AgentResourceActions.CanRun(Resource, ContextState);
-    private bool CanApply => CanReconcile && ContextState?.HasPermission(AuthorizationPermissions.ResourcesWrite) == true;
+    private bool CanRun => ShowRunAction && !string.IsNullOrEmpty(RunHref) && AgentResourceActions.CanRun(Resource, ContextState);
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private sealed record ConfigurationEntry(string Label, string Value, string? Href = null);
     private IReadOnlyList<ConfigurationEntry> ConfigurationEntries

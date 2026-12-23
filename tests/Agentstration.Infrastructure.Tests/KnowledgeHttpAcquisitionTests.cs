@@ -1,6 +1,9 @@
 using System.Net;
+using System.Text.Json;
 using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Infrastructure.Tools;
 using Agentstration.Tools;
+using Moq;
 
 namespace Agentstration.Management.Tests;
 
@@ -61,6 +64,62 @@ public sealed class HttpFetchToolTests
             }, default));
         Assert.AreEqual("http_size_limit", sizeFailure.Code);
     }
+
+    [TestMethod]
+    public async Task HttpGetToolReturnsTheBodyOfANonRssEndpointVerbatim()
+    {
+        const string body = "{ \"city\": \"Nantes\" }\n";
+        using var handler = new Handler(request =>
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual("https://example.test/data?key=one&key=two", request.RequestUri!.AbsoluteUri);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body) { Headers = { ContentType = new("application/json") } }
+            };
+        });
+        var tool = GetTool(handler);
+        var result = await tool.ExecuteAsync(Invocation("https://example.test/data?key=one&key=two"), default);
+
+        Assert.IsNotNull(result);
+        Assert.AreEqual("application/json", result.Value.GetProperty("mediaType").GetString());
+        Assert.AreEqual(body, result.Value.GetProperty("content").GetString());
+    }
+
+    [TestMethod]
+    public async Task HttpGetToolRejectsInvalidOrPrivateUrlsAndReportsUpstreamFailures()
+    {
+        var requests = 0;
+        using var handler = new Handler(_ =>
+        {
+            requests++;
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        });
+        var tool = GetTool(handler);
+
+        var invalid = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() => tool.ExecuteAsync(Invocation("/relative"), default));
+        Assert.AreEqual("http_url_invalid", invalid.Code);
+        var denied = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() => tool.ExecuteAsync(Invocation("http://127.0.0.1/"), default));
+        Assert.AreEqual("http_endpoint_denied", denied.Code);
+        Assert.AreEqual(0, requests);
+
+        var failed = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() =>
+            tool.ExecuteAsync(Invocation("https://example.test/"), default));
+        Assert.AreEqual("http_status_invalid", failed.Code);
+        Assert.IsTrue(failed.IsPublicDiagnostic);
+        Assert.AreEqual(1, requests);
+    }
+
+    private static HttpGetMcpTool GetTool(HttpMessageHandler handler)
+    {
+        var clients = new Mock<IHttpClientFactory>();
+        clients.Setup(factory => factory.CreateClient(HttpGetMcpTool.ClientName))
+            .Returns(() => new HttpClient(handler, disposeHandler: false));
+        return new(clients.Object);
+    }
+
+    private static InternalMcpToolInvocation Invocation(string url) => new(Guid.NewGuid(), new(Guid.NewGuid()), Guid.NewGuid(),
+        "read-http", null, JsonSerializer.SerializeToElement(new { url }), ToolDefinitionCallerKind.Agent);
 
     private static HttpFetchRequest Request(string url) => new(
         new(url), 1024, 3, TimeSpan.FromSeconds(5), JsonMediaType);

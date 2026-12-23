@@ -15,11 +15,17 @@ public sealed partial class KnowledgeSystemGraphContributor(IResourceStore resou
     public async IAsyncEnumerable<SystemGraphContribution> ReadAsync(ResourceScopeRef scope, [EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var contribution in ReadInformationAsync(scope, ct)) yield return contribution;
-        await foreach (var stored in ResourceSystemGraph.ReadAsync<KnowledgeSourceResource>(resources, scope, KnowledgeResourceKinds.KnowledgeSource, ct))
+        await foreach (var stored in ResourceSystemGraph.ReadAsync<ProjectionResource>(resources, scope, KnowledgeResourceKinds.Projection, ct))
         {
             var value = stored.Value;
-            var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Node(value), identities);
-            if (value.Definition.Output is { } output) await builder.PinAsync(output.Storage.StorageUid, "definition.output.storage", ct, output.Storage.Generation);
+            var node = ResourceSystemGraph.Node(value) with { DisplayName = value.Definition.DisplayName };
+            var builder = new SystemGraphContributionBuilder(node, identities);
+            if (value.Definition.StructuredOutput is { } structured)
+                await builder.PinAsync(structured.Destination.Uid, "definition.structuredOutput.destination", ct,
+                    kind: "store-producer-output", address: structured.Destination.Address);
+            if (value.Definition.Output is { } output)
+                await builder.PinAsync(output.Storage.StorageUid, "definition.output.storage", ct,
+                    output.Storage.Generation, address: output.Storage.Storage);
             if (value.Composition is { } composition)
                 foreach (var input in composition.DataSources)
                 {
@@ -39,12 +45,12 @@ public sealed partial class KnowledgeSystemGraphContributor(IResourceStore resou
         await foreach (var stored in ResourceSystemGraph.ReadAsync<KnowledgeSnapshotResource>(resources, scope, KnowledgeResourceKinds.KnowledgeSnapshot, ct))
         {
             var value = stored.Value;
-            var node = ResourceSystemGraph.Publication(value, value.KnowledgeSourceUid, KnowledgeResourceKinds.KnowledgeSource,
+            var node = ResourceSystemGraph.Publication(value, value.KnowledgeSourceUid, KnowledgeResourceKinds.Projection,
                 value.KnowledgeSourceName, value.Name, value.RequestHash, ownerScope: value.KnowledgeSourceScopeRef, generation: value.KnowledgeSourceGeneration, publishedAt: value.PublishedAt)
                 with
             {
                 Identity = new(value.KnowledgeSourceUid, value.KnowledgeSourceScopeRef ?? scope, value.KnowledgeSourceNamespace,
-                    KnowledgeResourceKinds.KnowledgeSource, value.KnowledgeSourceName)
+                    KnowledgeResourceKinds.Projection, value.KnowledgeSourceName)
             };
             var builder = new SystemGraphContributionBuilder(node, identities);
             builder.PublicationOf(value.KnowledgeSourceUid);
@@ -89,7 +95,7 @@ public sealed partial class KnowledgeSystemGraphContributor(IResourceStore resou
                 || !binding.TryGetProperty("namespace", out var ns) || ns.ValueKind != JsonValueKind.String
                 || !binding.TryGetProperty("scopeRef", out var owner) || owner.ValueKind != JsonValueKind.String) continue;
             var identity = await identities.GetIdentityByUidAsync(uid, ct);
-            if (identity is null || identity.Kind != KnowledgeResourceKinds.KnowledgeSource
+            if (identity is null || identity.Kind != KnowledgeResourceKinds.Projection
                 || identity.Name != name.GetString() || identity.Namespace.Value != ns.GetString() || identity.ScopeRef.Value != owner.GetString()) continue;
             var builder = new SystemGraphContributionBuilder(ResourceSystemGraph.Publication(publication, publication.DefinitionUid,
                 ToolResourceKinds.ToolDefinition, publication.DefinitionName, publication.Definition.Version, publishedAt: publication.PublishedAt), identities);

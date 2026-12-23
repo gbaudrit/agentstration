@@ -14,7 +14,8 @@ test('resource focus uses local product icons and native rectangles without chan
  assert.deepEqual(view.nodes.find(n=>n.id===rendererId('data'))?.description,{txt:'Source de données'});
  for(const item of view.nodes){assert.equal(item.shape,'rectangle');assert.match(item.icon??'',/^data:image\/svg\+xml,/);}
  assert.notEqual(view.nodes.find(n=>n.id===rendererId('data'))?.color,view.nodes.find(n=>n.id===rendererId('agent'))?.color);
- assert.notEqual(resourceIcon('Agent'),resourceIcon('Tool'));assert.notEqual(resourceIcon('KnowledgeSource'),resourceIcon('DataSource'));
+ assert.notEqual(resourceIcon('Agent'),resourceIcon('Tool'));
+ assert.equal(resourceIcon('Projection'),resourceIcons.route);
  assert.equal(resourceIcon('Knowledge'),resourceIcons.brain);
  assert.equal(resourceIcon('KnowledgeVersion'),resourceIcons.brain);
  assert.equal(resourceIcon('__proto__'),resourceIcon('unknown-kind'));

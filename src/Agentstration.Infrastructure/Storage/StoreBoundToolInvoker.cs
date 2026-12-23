@@ -109,6 +109,20 @@ internal sealed class StoreBoundToolInvoker(IResourceStore resources, IResourceA
     public async Task ValidateAsync(ToolExecutionContext context, CancellationToken cancellationToken) =>
         _ = await PrepareAsync(context, cancellationToken);
 
+    internal async Task<StoreResource> ValidateRetainedAsync(RuntimeBoundToolExposure proof,
+        RuntimeExecutionToolMaterial tool, string canonicalId, CancellationToken ct)
+    {
+        var store = await RequireReadyTargetAsync(proof, ct);
+        var profile = new StoreProfileVersionReference(proof.Contract.Address, proof.Contract.Uid, proof.Contract.Digest);
+        var operation = new StoreOperationRequirement(proof.Operation, proof.Profile, proof.ProfileVersion);
+        var described = await DescribeAsync(profile, operation, new(proof.Scope, store.Address), tool.ScopeRef, ct);
+        if (described.MappingDigest != proof.MappingDigest || described.Tool.Name != canonicalId
+            || described.Tool.Uid != tool.Uid || described.Tool.Generation != tool.Generation
+            || described.Provider.Uid != tool.ProviderUid || described.Provider.Generation != tool.ProviderGeneration)
+            throw Unavailable("store_tool_evidence_changed");
+        return store;
+    }
+
     public async Task<JsonElement> InvokeAsync(ToolExecutionContext context, DateTimeOffset deadline, CancellationToken cancellationToken)
     {
         var (consumer, store, profile, described, arguments) = await PrepareAsync(context, cancellationToken);

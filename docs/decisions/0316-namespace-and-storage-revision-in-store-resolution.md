@@ -8,7 +8,7 @@ Proposed in [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614).
 
 A manual Store binding can be submitted in two resource namespaces in the
 same administrative scope. The catalogue distinguishes the two addresses.
-The resolution key from [ADR-0310](0310-initiators-isolate-knowledge-and-store-instances.md)
+The resolution key from [ADR-0320](0320-initiators-isolate-knowledge-and-store-instances.md)
 must distinguish them too. Otherwise two allocations have the same logical
 identity.
 

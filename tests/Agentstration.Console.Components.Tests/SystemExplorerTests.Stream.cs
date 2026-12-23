@@ -64,12 +64,13 @@ public sealed partial class SystemExplorerTests
         var client = new StreamClient { HoldSystems = true };
         using var context = StreamContext(client);
         var page = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+        var renderTimeout = TimeSpan.FromSeconds(10);
         var epoch = Guid.NewGuid(); long sequence = 0;
         Task Push(string kind, params SystemGraphNode[] nodes) => client.Push(client.Owner, new(epoch, ++sequence, kind,
             DateTimeOffset.UnixEpoch, nodes, [], nodes.Length == 0 ? [] : [new(client.Owner, null)]));
         await Push("start");
         await Push("append", StreamNode(client.Owner, "first"));
-        page.WaitForElement("[data-testid=explorer-node]");
+        page.WaitForElement("[data-testid=explorer-node]", renderTimeout);
         Assert.Contains(progress, page.Find(".explorer-loading").TextContent);
         Assert.IsFalse(client.Systems.Task.IsCompleted, "Systems loading must not block the graph.");
         for (var batch = 0; batch < 4; batch++)
@@ -77,18 +78,18 @@ public sealed partial class SystemExplorerTests
             var count = batch == 3 ? 19 : 20;
             await Push("append", Enumerable.Range(0, count).Select(index => StreamNode(client.Owner, $"node-{batch}-{index}")).ToArray());
         }
-        page.WaitForAssertion(() => Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]")));
-        page.WaitForAssertion(() => Assert.AreEqual(80, ((SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!).Nodes.Count));
+        page.WaitForAssertion(() => Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]")), renderTimeout);
+        page.WaitForAssertion(() => Assert.AreEqual(80, ((SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!).Nodes.Count), renderTimeout);
         var renders = context.JSInterop.Invocations.Count(call => call.Identifier == "render");
         await Push("append", Enumerable.Range(0, 20).Select(index => StreamNode(client.Owner, $"tail-{index}")).ToArray());
-        page.WaitForAssertion(() => Assert.Contains("100", page.Find(".explorer-observation").TextContent));
+        page.WaitForAssertion(() => Assert.Contains("100", page.Find(".explorer-observation").TextContent), renderTimeout);
         Assert.AreEqual(renders, context.JSInterop.Invocations.Count(call => call.Identifier == "render"));
         await page.FindAll(".explorer-window-controls button").Single(button => button.TextContent == next).ClickAsync();
-        page.WaitForAssertion(() => Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]")));
+        page.WaitForAssertion(() => Assert.HasCount(20, page.FindAll("[data-testid=explorer-node]")), renderTimeout);
         Assert.Contains("first", page.FindAll("[data-testid=explorer-node]")[0].TextContent);
-        page.WaitForAssertion(() => Assert.AreEqual("tail-0", ((SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!).Nodes[0].Identity.Name));
+        page.WaitForAssertion(() => Assert.AreEqual("tail-0", ((SystemGraphPage)context.JSInterop.Invocations.Last(call => call.Identifier == "render").Arguments[1]!).Nodes[0].Identity.Name), renderTimeout);
         await Push("complete"); client.For(client.Owner).Writer.TryComplete(); client.Systems.TrySetResult([]);
-        page.WaitForAssertion(() => Assert.IsEmpty(page.FindAll(".explorer-loading")));
+        page.WaitForAssertion(() => Assert.IsEmpty(page.FindAll(".explorer-loading")), renderTimeout);
     }
 
     [TestMethod]

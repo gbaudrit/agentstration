@@ -416,7 +416,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
 
-310. [ADR-0310 — Initiators isolate Knowledge and Store instances](0310-initiators-isolate-knowledge-and-store-instances.md)
+310. [ADR-0310 — Startup Bootstrap remembers completed compositions](0310-startup-bootstrap-remembers-completed-compositions.md)
 
 311. [ADR-0311 — Store profiles select Storage and StoreType](0311-store-profiles-select-storage-and-store-type.md)
 
@@ -436,11 +436,11 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)
 
-320. [ADR-0320 — Authored systems and replaceable Explorer rendering](0320-authored-systems-and-replaceable-explorer-rendering.md)
+320. [ADR-0320 — Initiators isolate Knowledge and Store instances](0320-initiators-isolate-knowledge-and-store-instances.md)
 
-321. [ADR-0321 — Reconciliation preview reviews selected authorized evidence](0321-reconciliation-preview-reviews-selected-authorized-evidence.md)
+321. [ADR-0321 — Projections own publication and govern Run payloads](0321-projections-own-publication-and-govern-run-payloads.md)
 
-322. [ADR-0322 — System operations is a separate authorized volatile overlay](0322-system-operations-is-a-separate-authorized-volatile-overlay.md)
+322. [ADR-0322 — Disabled Knowledge withholds admitted results](0322-disabled-knowledge-withholds-admitted-results.md)
 
 323. [ADR-0323 — System Explorer streams provisional authorized observations](0323-system-explorer-streams-provisional-authorized-observations.md)
 
@@ -453,3 +453,9 @@ Use **Proposed** when implementation or repository evidence does not establish a
 327. [ADR-0327 — SystemGraph is an authorized rebuildable semantic projection](0327-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
 
 328. [ADR-0328 — SystemGraph impact uses authorized family evidence](0328-system-graph-impact-uses-authorized-family-evidence.md)
+
+329. [ADR-0329 — Authored systems and replaceable Explorer rendering](0329-authored-systems-and-replaceable-explorer-rendering.md)
+
+330. [ADR-0330 — Reconciliation preview reviews selected authorized evidence](0330-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+331. [ADR-0331 — System operations is a separate authorized volatile overlay](0331-system-operations-is-a-separate-authorized-volatile-overlay.md)

@@ -155,6 +155,7 @@ export const TestIds = {
     conversationRow: 'conversation-row',
     notificationsTrigger: 'console-notifications-trigger',
     notificationsPanel: 'console-notifications-panel',
+    notificationsClose: 'console-notifications-close',
   },
   consoleAdministration: {
     storages: 'storages-page',
@@ -231,6 +232,7 @@ export const TestIds = {
     toolDetails: 'resource-tool-details',
     toolProviders: 'resource-tool-providers',
     toolProviderEditor: 'resource-tool-provider-editor',
+    toolProviderTools: 'provider-tools-panel',
     toolDefinitions: 'resource-tool-definitions',
     toolDefinitionEditor: 'resource-tool-definition-editor',
     toolGovernanceAudit: 'resource-tool-governance-audit',
@@ -625,7 +627,6 @@ export const TestIds = {
     agentRunPrompt: 'agent-run-prompt',
     agentRunSubmit: 'agent-run-submit',
     agentRunDetails: 'agent-run-details',
-    agentDefinitionScope: 'agent-definition-scope',
     agentRunDefinitionScope: 'agent-run-definition-scope',
     flowRunDefinitionScope: 'flow-run-definition-scope',
     flowRunExecutionScope: 'flow-run-execution-scope',

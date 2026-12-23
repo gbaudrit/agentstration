@@ -2,7 +2,9 @@
 
 A `ToolProvider` is a configured source of tools. V1 supports AEP extensions and generic MCP servers over STDIO or Streamable HTTP. A provider owns connection and discovery configuration; it does not grant an agent permission to use anything.
 
-Discovery materializes every announced capability as an `Agentstration.Tools/tools` resource. New resources are `discovered = true`, `available = true`, and `enabled = false`. Refresh updates provider-owned descriptions, metadata and MCP schemas while preserving the administrator-owned `enabled` flag. A missing tool remains persisted with `available = false`; reappearance restores availability.
+Discovery materializes every announced capability as an `Agentstration.Tools/tools` resource. New resources are discovered and available. Activation defaults to off, with initial activation for Tools required by an enrollment bundle. Refresh and repeated enrollment preserve the administrator-owned `enabled` flag while discovery updates provider-owned descriptions, metadata and MCP schemas. A missing tool remains persisted with `available = false`. Reappearance restores availability.
+
+Administrators can change a discovered extension Tool's activation from its details, the extension's Contributions section, or the Tool Provider's Tools section. The extension owns the Tool definition. The activation command requires resource write access in the Tool's owning scope and applies to the selected Tool only. API callers can supply the exact owner with the `scopeRef` query parameter on `PUT /api/tools/{toolName}/enabled` and use `If-Match` to protect against concurrent updates.
 
 ```text
 provider enabled

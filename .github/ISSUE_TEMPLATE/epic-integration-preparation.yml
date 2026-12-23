@@ -1,0 +1,73 @@
+name: "Epic integration preparation - Stage"
+description: "Coordinate transverse integration work and prepare the consolidated Epic candidate."
+title: "CAPABILITY integration preparation"
+type: "Stage"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace CAPABILITY with the explicit Epic capability. Attach a single native Stage directly beneath the Epic; use native Tasks for work producing integration deliverables, directly or within justified optional Task Groups using task-group.yml. Preparation may progress as Features deliver usable increments; do not block the entire Stage on every Feature when its children provide prerequisites needed by those Features. Record genuine execution dependencies only. This Stage prepares the candidate; independent final Epic validation remains directly under the Epic."
+  - type: "input"
+    id: "epic"
+    attributes:
+      label: "Parent Epic"
+      description: "Link the native parent Epic."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible integration owner"
+      description: "Identify the accountable integration agent or maintainer."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "context"
+    attributes:
+      label: "Delivery context"
+      description: "Identify candidate or Epic integration branch, final main target, milestone and consolidated PR."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "scope"
+    attributes:
+      label: "Transverse integration scope"
+      description: "Link existing and required Tasks for cross-Feature tests, fixtures, documentation, candidate integration and evidence."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve all applicable conditions."
+      value: |-
+        - [ ] Reuse and attach genuine transverse engineering Tasks directly or in optional Task Groups; retain their native types, dependencies, scope and progress.
+        - [ ] Consolidate applicable cross-Feature test scenarios, environment fixtures and architecture/operational documentation against delivered scope.
+        - [ ] Prepare the complete candidate and consolidate the delivery PR into main; rebase on main as required by repository policy without discarding evidence.
+        - [ ] Record the candidate revision, actual required technical validation and CI results, residual issues and approved exceptions.
+        - [ ] Verify required preparation Tasks, Task Groups and genuine prerequisites are Done or explicitly waived; keep the Stage open until its deliverables are ready for independent Epic validation.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Preparation result"
+      description: "Record the candidate revision and actual evidence."
+      value: |-
+        - Candidate revision and PR:
+        - Transverse Task outcomes:
+        - Integration and CI evidence:
+        - Documentation and fixtures:
+        - Remaining limitations and approved exceptions:
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true

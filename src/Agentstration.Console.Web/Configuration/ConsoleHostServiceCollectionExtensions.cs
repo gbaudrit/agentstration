@@ -68,6 +68,7 @@ public static class ConsoleHostServiceCollectionExtensions
         services.AddScoped<ICleanupApiClient, CleanupApiClient>();
         services.AddScoped<IAgentstrationEventStream, HttpAgentstrationEventStream>();
         AddClient<WorkApiClient, IWorkApiClient>(services, configured.WorkApi, InternalDelegationAudiences.Work);
+        AddClient<ConsoleNotificationSource, IConsoleNotificationSource>(services, configured.WorkApi, InternalDelegationAudiences.Work);
         AddClient<EntryAdministrationApiClient, IEntryAdministrationApiClient>(services, configured.WorkApi, InternalDelegationAudiences.Work);
         AddClient<FlowApiClient, IFlowApiClient>(services, configured.FlowApi, InternalDelegationAudiences.Flow);
         AddClient<ToolGovernanceAuditApiClient, IToolGovernanceAuditClient>(services, configured.RuntimeApi, InternalDelegationAudiences.Runtime);

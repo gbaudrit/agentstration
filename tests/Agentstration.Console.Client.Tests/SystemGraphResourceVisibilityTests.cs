@@ -34,7 +34,7 @@ public sealed class SystemGraphResourceVisibilityTests
     [TestMethod]
     public void FunctionalProfilesContractsAndDeploymentEvidenceStayVisible()
     {
-        foreach (var kind in new[] { "Storage", "ConnectedService", "ConnectedServiceOperation", "ModelProfile", "RuntimeProfile", "DataSourceProfile", "Schema", "AgentRevision", "AgentDeployment", "Tool", "DataSource", "KnowledgeSource", "Flow" })
+        foreach (var kind in new[] { "Storage", "ConnectedService", "ConnectedServiceOperation", "ModelProfile", "RuntimeProfile", "DataSourceProfile", "Schema", "AgentRevision", "AgentDeployment", "Tool", "DataSource", "Projection", "Flow" })
             Assert.IsTrue(SystemGraphResourceVisibility.IsVisible(Node(kind), false, null), kind);
     }
 

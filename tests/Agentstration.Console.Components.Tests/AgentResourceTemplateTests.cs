@@ -12,6 +12,7 @@ using Agentstration.Web.Components.Models;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
+using AngleSharp.Html.Dom;
 using Bunit;
 using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components;
@@ -23,7 +24,7 @@ namespace Agentstration.Web.Tests;
 public sealed class AgentResourceTemplateTests
 {
     [TestMethod]
-    public async Task RelationshipMapFollowsQuickActionsAndLeavesWhenOverviewCloses()
+    public async Task RelationshipMapOpensInOverviewAndLeavesWhenOverviewCloses()
     {
         using var culture = new TestCultureScope("en-US");
         using var handler = new AgentHandler();
@@ -34,8 +35,8 @@ public sealed class AgentResourceTemplateTests
 
         page.WaitForAssertion(() =>
         {
-            var actions = page.Find(".agent-resource-summary > .resource-quick-actions-host");
-            Assert.IsNotNull(actions.NextElementSibling?.QuerySelector("[data-testid=resource-relationship-map]"));
+            Assert.IsNotNull(page.Find(".resource-header-toolbar [data-testid=agent-header-run]"));
+            Assert.IsNotNull(page.Find(".agent-resource-summary > .relationship-map-host [data-testid=resource-relationship-map]"));
             Assert.HasCount(1, page.FindAll("[data-testid=resource-relationship-map]"));
         });
         await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
@@ -64,6 +65,67 @@ public sealed class AgentResourceTemplateTests
         Assert.AreEqual(requirement.ToolOfferDigest, handler.PreviewRequest?.Definition.Knowledge.Single().ToolOfferDigest);
         Assert.AreEqual(ResourceScopeRef.Instance, handler.PreviewRequest?.ScopeRef);
         Assert.IsNull(handler.LastRequest);
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task HeaderActionsStayAvailableAcrossSectionsAndRespectPermissionsAndDrafts(bool canRun, bool canReconcile)
+    {
+        using var handler = new AgentHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        var permissions = new HashSet<string> { AuthorizationPermissions.ResourcesRead };
+        if (canRun) permissions.Add(AuthorizationPermissions.RunsExecute);
+        if (canReconcile) permissions.Add(AuthorizationPermissions.ResourcesWrite);
+        using var context = Context(http, provider: new() { Permissions = permissions });
+        await context.Services.GetRequiredService<ConsoleContextState>().EnsureLoadedAsync(CancellationToken.None);
+        var cut = context.Render<AgentEditor>(p => p.Add(c => c.Name, "welcome"));
+        const string run = ".resource-header-toolbar [data-testid=agent-header-run]";
+        const string reconcile = ".resource-header-toolbar [data-testid=agent-header-reconcile]";
+
+        Assert.HasCount(canRun ? 1 : 0, cut.FindAll(run));
+        Assert.HasCount(canReconcile ? 1 : 0, cut.FindAll(reconcile));
+        Assert.IsEmpty(cut.FindAll("[data-testid=agent-quick-actions]"));
+        if (canRun)
+            Assert.StartsWith("/agents/welcome/run?scopeRef=%2Finstance", cut.Find(run).GetAttribute("href")!);
+
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        Assert.HasCount(canRun ? 1 : 0, cut.FindAll(run));
+        Assert.HasCount(canReconcile ? 1 : 0, cut.FindAll(reconcile));
+        if (canReconcile)
+        {
+            Assert.IsFalse(cut.Find(reconcile).HasAttribute("disabled"));
+            await cut.Find(reconcile).ClickAsync(new());
+            Assert.AreEqual(1, handler.Preparations);
+            cut.Find("[data-testid=agent-display-name]").Input("Pending changes");
+            Assert.IsTrue(cut.Find(reconcile).HasAttribute("disabled"));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("prompt-agent")]
+    [DataRow("legacy-handler")]
+    public async Task ConfigurationShowsTheSavedHandlerAndSavesASelectedHandler(string savedHandler)
+    {
+        using var handler = new AgentHandler();
+        handler.Current = handler.Current with { Definition = handler.Current.Definition with { Handler = savedHandler } };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http);
+        var cut = context.Render<AgentEditor>(p => p.Add(c => c.Name, "welcome"));
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/configuration"));
+
+        var select = (IHtmlSelectElement)cut.Find("select[data-testid=agent-handler]");
+        Assert.AreEqual(savedHandler, select.Value);
+        CollectionAssert.IsSubsetOf(new[] { "prompt-agent", "router-agent", "remote-agent", "custom-agent" },
+            select.Options.Select(option => option.Value).ToArray());
+        Assert.AreEqual("12", cut.Find("textarea[data-testid=agent-instructions]").GetAttribute("rows"));
+
+        await select.ChangeAsync("router-agent");
+        cut.Find("[data-testid=agent-save-draft]").Click();
+        await cut.Find("#agent-resource-form").SubmitAsync();
+        Assert.AreEqual("router-agent", handler.LastRequest!.Definition.Handler);
     }
 
     [TestMethod]
@@ -656,9 +718,9 @@ public sealed class AgentResourceTemplateTests
         }
     }
 
-    private static BunitContext Context(HttpClient http, ResourceScopeRef? scope = null, bool graph = false)
+    private static BunitContext Context(HttpClient http, ResourceScopeRef? scope = null, bool graph = false, ResourceListContextProvider? provider = null)
     {
-        var provider = new ResourceListContextProvider();
+        provider ??= new ResourceListContextProvider();
         if (graph) provider.Permissions = provider.Permissions.Append(AuthorizationPermissions.RunsExecute).ToHashSet(StringComparer.Ordinal);
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext(provider);
         if (graph) context.Services.AddSingleton<ISystemGraphStreamClient>(new SystemExplorerApiClient(http));
@@ -728,10 +790,10 @@ public sealed class AgentResourceTemplateTests
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.AgentRuntimeReadinessResponse("welcome", ReadyGeneration ?? 1, ReadinessError is null, ReadinessState ?? (ReadinessError is null ? "Ready" : "Failed"), "deployment", null, ReadinessError, "maf-builtin")) };
             if (path.EndsWith("/model", StringComparison.Ordinal) && Interlocked.Increment(ref modelLookups) == 1 && ModelLookupGate is not null)
                 await ModelLookupGate.Task.WaitAsync(cancellationToken);
-            if (path == "/api/runtime/agents/new-agent/prepare")
+            if (path is "/api/runtime/agents/new-agent/prepare" or "/api/runtime/agents/welcome/prepare")
             {
                 Preparations++;
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.PrepareAgentRuntimeResponse("new-agent", Current.Generation, "deployment", "revision", "Ready")) };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.PrepareAgentRuntimeResponse(Current.Name, Current.Generation, "deployment", "revision", "Ready")) };
             }
             if (path == "/api/agents/knowledge-preview")
             {

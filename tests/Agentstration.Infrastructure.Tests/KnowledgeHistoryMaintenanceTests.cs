@@ -16,6 +16,45 @@ public sealed partial class KnowledgeMetadataTests
 {
     [TestMethod]
     [TestCategory("Component")]
+    public async Task LocalHistoryPreservesSnapshotsOwnedByAnotherPublicationPartition()
+    {
+        var fixture = new Fixture();
+        using var requestScope = fixture.Push();
+        var clock = new HistoryClock();
+        var source = fixture.Source with { Definition = fixture.Source.Definition with { Lifecycle = new() } };
+        var previous = fixture.Snapshot with { PublishedAt = clock.Now.AddHours(-1) };
+        _ = PublishSuccessor(fixture, source, previous, clock.Now);
+        var publication = previous.Artifacts.Single().Content!;
+        var partition = new ScopedResourceAddress(ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId),
+            source.Namespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState, "alternate-partition");
+        var alternate = previous with
+        {
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "alternate-snapshot" },
+            PublicationPartition = partition,
+            Artifacts = [previous.Artifacts.Single() with { Content = publication with { Key = "alternate" } }]
+        };
+        fixture.Store.Add(alternate);
+        fixture.Store.Add(fixture.Observed with
+        {
+            Metadata = new() { Name = partition.Name },
+            ActiveSnapshotUid = alternate.Uid,
+            ActiveSnapshotName = alternate.Name
+        });
+        var (history, publications) = CreateHistory(fixture, clock, [source], publication.Target);
+        publications.Setup(port => port.RetireAsync(publication, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        await history.MaintainAsync(source, default);
+
+        var local = await ObservedHistoryAsync(fixture);
+        Assert.IsTrue(local.RetiredSnapshots.ContainsKey(previous.Uid));
+        Assert.IsFalse(local.RetiredSnapshots.ContainsKey(alternate.Uid));
+        Assert.IsFalse(local.RetirementPendingSnapshots.Contains(alternate.Uid));
+        publications.Verify(port => port.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task DatasetMaintenanceWaitsForPromotionAndProtectsTheCurrentStoreReceipt()
     {
         var fixture = new Fixture(structured: true);
@@ -279,8 +318,8 @@ public sealed partial class KnowledgeMetadataTests
         Assert.AreNotEqual(address, KnowledgeProjectionService.HistoryAddress(first with { LogicalScopeRef = ResourceScopeRef.Instance }));
         fixture.Store.Add(first);
         fixture.Store.Add(successor);
-        fixture.Store.Add(firstSnapshot);
-        fixture.Store.Add(nextSnapshot);
+        fixture.Store.Add(firstSnapshot with { PublicationPartition = address });
+        fixture.Store.Add(nextSnapshot with { PublicationPartition = address });
         fixture.Store.Add(borrower);
         fixture.Store.Add(fixture.Observed with
         {
@@ -383,6 +422,7 @@ public sealed partial class KnowledgeMetadataTests
                 Metadata = new() { Name = name },
                 PublishedAt = when,
                 KnowledgeSourceUid = definition.Uid,
+                PublicationPartition = KnowledgeProjectionService.HistoryAddress(projection),
                 ProjectionId = projection.Name,
                 ProjectionUid = projection.Uid,
                 Artifacts = [artifact with { Content = reference with { Store = reference.Store! with { PublicationId = name } } }]
@@ -450,7 +490,7 @@ public sealed partial class KnowledgeMetadataTests
         return (definition, first);
     }
 
-    private static KnowledgeSnapshotResource PublishSuccessor(Fixture fixture, KnowledgeSourceResource source,
+    private static KnowledgeSnapshotResource PublishSuccessor(Fixture fixture, ProjectionResource source,
         KnowledgeSnapshotResource previous, DateTimeOffset publishedAt)
     {
         var artifact = previous.Artifacts.Single();

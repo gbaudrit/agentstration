@@ -59,6 +59,8 @@ for your environment.
    the Tool attempt and follow the acquisition Flow link to inspect its outcome.
    The model receives a short pagination identifier in `nextCursor` and passes
    it in `request.cursor` to read another page from the same publication.
+   The standard Tool argument shapes are `{}` for the first page and
+   `{"request":{"cursor":"<nextCursor>"}}` for the next page.
    The producer bindings allow on-demand refresh with a one-hour freshness window.
    Alerts are published in `NantesAlerts`. RSS records in `RssItems` contain
    `title`, `description`, `link` and `publishedAt`.

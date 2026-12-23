@@ -65,12 +65,9 @@ public sealed class RuntimeRunService(
         {
             await executionScopes.ValidateAsync(scope, cancellationToken);
             using var requestScope = executionScopes.Enter(scope);
-            _ = await preparation.PrepareAsync(
-                agentReference.Namespace,
-                agentReference.ResourceId,
-                agentReference.ScopeRef,
-                agentReference.Version,
-                cancellationToken);
+            if (!agentReference.HasExactIdentity)
+                _ = await preparation.PrepareAsync(agentReference.Namespace, agentReference.ResourceId,
+                    agentReference.ScopeRef, agentReference.Version, cancellationToken);
             resolved = await agents.ResolveAsync(agentReference, cancellationToken);
             await agentAccess.ValidateUseAsync(resolved, scope.AccessScopeRef, cancellationToken);
             if (materials is not null)
@@ -78,6 +75,18 @@ public sealed class RuntimeRunService(
         }
         catch (RuntimeAgentResolutionException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
         catch (RuntimeExecutionMaterialException exception) { throw new RuntimeRunValidationException(exception.Code, exception.Message); }
+
+        var admittedAgent = new RuntimeAgentReference(resolved.AgentName, resolved.Generation)
+        {
+            Namespace = resolved.AgentNamespace,
+            ScopeRef = resolved.AgentScopeRef,
+            ResourceUid = resolved.AgentId,
+            RevisionUid = resolved.RevisionUid,
+            DefinitionHash = resolved.Definition.DefinitionHash,
+            Deployment = resolved.Deployment
+        };
+        if (!admittedAgent.HasExactIdentity || agentReference.HasExactIdentity && admittedAgent != agentReference)
+            throw new RuntimeRunValidationException("runtime_agent_identity_unavailable", "The exact Agent revision cannot be admitted for this Run.");
 
         var name = $"run-{Guid.NewGuid():N}";
         var verified = (inherited is null ? ExecutionOriginEvidence.User(scope.PrincipalId, name, LogicalContextKind.RuntimeRun)
@@ -95,17 +104,7 @@ public sealed class RuntimeRunService(
             Name = name,
             Properties = new RuntimeRunProperties
             {
-                Agent = resolved.Deployment is null ? agentReference with { Deployment = null } : agentReference with
-                {
-                    ResourceId = resolved.AgentName,
-                    Version = resolved.Generation,
-                    ScopeRef = resolved.AgentScopeRef,
-                    Namespace = resolved.AgentNamespace,
-                    ResourceUid = resolved.AgentId,
-                    RevisionUid = resolved.RevisionUid,
-                    DefinitionHash = resolved.DefinitionHash,
-                    Deployment = resolved.Deployment
-                },
+                Agent = admittedAgent,
                 Input = input,
                 Execution = execution,
                 DeferredTools = deferredTools,
@@ -134,6 +133,8 @@ public sealed class RuntimeRunService(
         var source = await GetRequiredAsync(scope.ScopeRef, runId, cancellationToken);
         var evidence = source.Value.Properties.VerifiedOrigin
             ?? throw new RuntimeRunValidationException("runtime_origin_required", "The original execution origin is unavailable.");
+        if (!source.Value.Properties.Agent.HasExactIdentity)
+            throw new RuntimeRunValidationException("runtime_agent_identity_unavailable", "The original Run has no exact Agent revision.");
         await executionScopes.ValidateReadAsync(scope, cancellationToken);
         if (source.Value.Scope.PrincipalId != scope.PrincipalId || source.Value.Scope.AccessScopeRef != scope.AccessScopeRef
             || !SameDelegation(evidence.Delegation, scope.Delegation))

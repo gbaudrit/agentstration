@@ -54,10 +54,10 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         _ = await AcquireAsync(client, source.Value.Name);
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "instance-tools" },
             ScopeRef = Owner,
             Definition = new()
@@ -71,7 +71,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         }, default);
         _ = await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(
             new(knowledge.Value.Name, ScopeRef: Owner), new(), default);
-        using var response = await client.PostAsJsonAsync($"/api/knowledgesources/{knowledge.Value.Name}/tool-exposure?scopeRef=/instance",
+        using var response = await client.PostAsJsonAsync($"/api/projections/{knowledge.Value.Name}/tool-exposure?scopeRef=/instance",
             new PublishKnowledgeSourceToolExposureRequest());
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode, await response.Content.ReadAsStringAsync());
         var exposure = (await response.Content.ReadFromJsonAsync<KnowledgeSourceToolExposureResource>())!;
@@ -79,7 +79,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         Assert.AreEqual(Owner, exposure.ToolSet.ScopeRef);
         Assert.HasCount(5, exposure.Operations);
         Assert.IsTrue(exposure.Operations.All(value => value.Tool.ScopeRef == Owner));
-        using var reloaded = await client.GetAsync($"/api/knowledgesources/{knowledge.Value.Name}/tool-exposure?scopeRef=/instance");
+        using var reloaded = await client.GetAsync($"/api/projections/{knowledge.Value.Name}/tool-exposure?scopeRef=/instance");
         Assert.AreEqual(HttpStatusCode.OK, reloaded.StatusCode);
         foreach (var operation in exposure.Operations)
         {
@@ -152,10 +152,10 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         _ = await AcquireAsync(client, input.Value.Name);
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "bounded-knowledge" },
             ScopeRef = Owner,
             Definition = new()
@@ -209,14 +209,9 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 artifacts = new[] { new { artifactId = "normalized-alpha", kind = "inline",
                 disposition = "publishable", mediaType = "application/json", contentBase64 = Convert.ToBase64String(transformedBytes) } }
             }));
-        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
-        var created = await sources.CreateAsync(new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
-            Metadata = new() { Name = "native-retained" },
-            ScopeRef = Owner,
-            Definition = new()
+        var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
+        var created = await factory.Services.GetRequiredService<ProjectionManagementService>().CreateAsync(
+            new("native-retained", new()
             {
                 DisplayName = "Native retained Knowledge",
                 ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
@@ -227,8 +222,10 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                     TransformationFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner, Version = transform.Version, UseActiveVersion = false } },
                     new() { Name = "beta", DataSource = new(second.Value.Name, Owner),
                         RefreshIfNecessary = false, MaximumAge = TimeSpan.FromSeconds(maximumAgeSeconds) }]
-            }
-        }, default);
+            }, Owner), default);
+        var missingOutput = await Assert.ThrowsExactlyAsync<KnowledgeSourceValidationException>(() => sources.PutAsync(
+            new(created.Value.Name, ScopeRef: Owner), created.Value.Definition with { Output = null }, created.ETag, default));
+        Assert.AreEqual("knowledge_projection_dataset_input_unsupported", missingOutput.Code);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         var initialAcquisition = await AcquireAsync(client, first.Value.Name);
@@ -273,7 +270,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Active, activeView.LifecycleState);
         var published = activeView.Snapshot;
         var listedSnapshots = await client.GetFromJsonAsync<KnowledgeSnapshotView[]>(
-            $"/api/knowledgesources/{created.Value.Name}/snapshots?scopeRef=/instance");
+            $"/api/projections/{created.Value.Name}/snapshots?scopeRef=/instance");
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Active, listedSnapshots!.Single().LifecycleState);
         Assert.AreEqual(KnowledgeSnapshotLifecycleState.Active,
             (await snapshots.GetAsync(new(published.Name, published.Namespace), default)).LifecycleState);
@@ -323,7 +320,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var shared = await sources.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "shared-input-view" },
             ScopeRef = Owner,
             Definition = created.Value.Definition with { DisplayName = "Another view", DataSources = [new() { Name = "shared", DataSource = new(first.Value.Name, Owner) }] }
@@ -395,7 +392,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         var input = await sources.CreateAsync(Source("draft-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "draft" })), default);
         using var client = factory.CreateClient();
         SelectConsoleContext(client, knowledgeOwner);
-        var properties = new KnowledgeSourceProperties
+        var properties = new ProjectionDefinition
         {
             DisplayName = "Prepared Knowledge",
             Enabled = false,
@@ -409,35 +406,35 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             [new(workspace, [ResourceAccessAction.Discover, ResourceAccessAction.Use], true)]), null, default);
         if (workspaceOwner)
         {
-            using var denied = await client.PostAsJsonAsync("/api/knowledgesources", new CreateKnowledgeSourceRequest("denied-draft", properties, ScopeRef: knowledgeOwner));
+            using var denied = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest("denied-draft", properties, ScopeRef: knowledgeOwner));
             Assert.AreEqual(HttpStatusCode.UnprocessableEntity, denied.StatusCode, await denied.Content.ReadAsStringAsync());
             Assert.Contains("data_source_not_found", await denied.Content.ReadAsStringAsync());
             await GrantUseAsync(input.Value);
         }
-        using var created = await client.PostAsJsonAsync("/api/knowledgesources", new CreateKnowledgeSourceRequest("native-draft", properties, ScopeRef: knowledgeOwner));
+        using var created = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest("native-draft", properties, ScopeRef: knowledgeOwner));
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode, await created.Content.ReadAsStringAsync());
-        var draft = (await created.Content.ReadFromJsonAsync<KnowledgeSourceResource>())!;
+        var draft = (await created.Content.ReadFromJsonAsync<ProjectionResource>())!;
         Assert.IsFalse(draft.Definition.Enabled);
-        var path = $"/api/knowledgesources/native-draft?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}";
-        var readiness = (await client.GetFromJsonAsync<KnowledgeSourceReadiness>($"/api/knowledgesources/native-draft/readiness?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}"))!;
+        var path = $"/api/projections/native-draft?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}";
+        var readiness = (await client.GetFromJsonAsync<KnowledgeSourceReadiness>($"/api/projections/native-draft/readiness?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}"))!;
         Assert.IsFalse(readiness.Ready);
 
         using var editRequest = new HttpRequestMessage(HttpMethod.Put, path)
-        { Content = JsonContent.Create(new PutKnowledgeSourceRequest(properties with { DisplayName = "Edited draft" })) };
+        { Content = JsonContent.Create(properties with { DisplayName = "Edited draft" }) };
         editRequest.Headers.IfMatch.Add(created.Headers.ETag!);
         using var edited = await client.SendAsync(editRequest);
         Assert.AreEqual(HttpStatusCode.OK, edited.StatusCode, await edited.Content.ReadAsStringAsync());
-        var saved = (await edited.Content.ReadFromJsonAsync<KnowledgeSourceResource>())!;
+        var saved = (await edited.Content.ReadFromJsonAsync<ProjectionResource>())!;
         Assert.AreEqual("Edited draft", saved.Definition.DisplayName);
         using var enableRequest = new HttpRequestMessage(HttpMethod.Put,
-            $"/api/knowledgesources/native-draft/enabled?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}")
+            $"/api/projections/native-draft/enabled?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}")
         { Content = JsonContent.Create(new SetKnowledgeSourceEnabledRequest(true)) };
         enableRequest.Headers.IfMatch.Add(edited.Headers.ETag!);
         using var enabled = await client.SendAsync(enableRequest);
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, enabled.StatusCode, await enabled.Content.ReadAsStringAsync());
         Assert.Contains("knowledge_projection_dataset_input_unsupported", await enabled.Content.ReadAsStringAsync());
         using var enabledPutRequest = new HttpRequestMessage(HttpMethod.Put, path)
-        { Content = JsonContent.Create(new PutKnowledgeSourceRequest(saved.Definition with { Enabled = true })) };
+        { Content = JsonContent.Create(saved.Definition with { Enabled = true }) };
         enabledPutRequest.Headers.IfMatch.Add(edited.Headers.ETag!);
         using var enabledPut = await client.SendAsync(enabledPutRequest);
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, enabledPut.StatusCode, await enabledPut.Content.ReadAsStringAsync());
@@ -450,16 +447,16 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         };
         for (var index = 0; index < invalidDefinitions.Length; index++)
         {
-            using var invalid = await client.PostAsJsonAsync("/api/knowledgesources", new CreateKnowledgeSourceRequest($"invalid-draft-{index}", invalidDefinitions[index], ScopeRef: knowledgeOwner));
+            using var invalid = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest($"invalid-draft-{index}", invalidDefinitions[index], ScopeRef: knowledgeOwner));
             Assert.AreEqual(HttpStatusCode.UnprocessableEntity, invalid.StatusCode, await invalid.Content.ReadAsStringAsync());
             Assert.DoesNotContain("knowledge_projection_dataset_input_unsupported", await invalid.Content.ReadAsStringAsync());
         }
         if (!workspaceOwner) await GrantUseAsync(saved);
         SelectConsoleContext(client, workspace);
-        using var projection = await client.PostAsJsonAsync($"/api/knowledgesources/native-draft/projections?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}", new StartKnowledgeProjectionRequest());
+        using var projection = await client.PostAsJsonAsync($"/api/projections/native-draft/runs?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}", new StartKnowledgeProjectionRequest());
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, projection.StatusCode, await projection.Content.ReadAsStringAsync());
         Assert.Contains("knowledge_projection_source_disabled", await projection.Content.ReadAsStringAsync());
-        Assert.IsEmpty((await client.GetFromJsonAsync<KnowledgeProjectionResource[]>($"/api/knowledgesources/native-draft/projections?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}"))!);
+        Assert.IsEmpty((await client.GetFromJsonAsync<KnowledgeProjectionResource[]>($"/api/projections/native-draft/runs?scopeRef={Uri.EscapeDataString(knowledgeOwner.Value)}"))!);
         SelectConsoleContext(client, knowledgeOwner);
 
         // Replacing the unsupported input resolves a complete fresh graph before enabling.
@@ -479,13 +476,13 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         if (workspaceOwner) await GrantUseAsync(legacy.Value);
         using var supportedRequest = new HttpRequestMessage(HttpMethod.Put, path)
         {
-            Content = JsonContent.Create(new PutKnowledgeSourceRequest(properties with
-            { Enabled = true, DataSources = [properties.DataSources[0] with { DataSource = new(legacy.Value.Name, Owner) }] }))
+            Content = JsonContent.Create(properties with
+            { Enabled = true, DataSources = [properties.DataSources[0] with { DataSource = new(legacy.Value.Name, Owner) }] })
         };
         supportedRequest.Headers.IfMatch.Add(edited.Headers.ETag!);
         using var supported = await client.SendAsync(supportedRequest);
         Assert.AreEqual(HttpStatusCode.OK, supported.StatusCode, await supported.Content.ReadAsStringAsync());
-        var executable = (await supported.Content.ReadFromJsonAsync<KnowledgeSourceResource>())!;
+        var executable = (await supported.Content.ReadFromJsonAsync<ProjectionResource>())!;
         Assert.IsTrue(executable.Definition.Enabled);
         Assert.IsNotNull(executable.Composition);
         Assert.AreEqual(legacy.Value.Uid, executable.Composition.DataSources.Single().DataSourceUid);
@@ -508,7 +505,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
         using var targetsResponse = await client.GetAsync("/api/datasources/first/acquisition-targets?scopeRef=/instance");
         Assert.AreEqual(HttpStatusCode.OK, targetsResponse.StatusCode, await targetsResponse.Content.ReadAsStringAsync());
         Assert.IsEmpty((await targetsResponse.Content.ReadFromJsonAsync<DataSourceAcquisitionTargetView[]>())!);
-        using var knowledge = await client.PostAsJsonAsync("/api/knowledgesources", new CreateKnowledgeSourceRequest("native-knowledge", new()
+        using var knowledge = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest("native-knowledge", new()
         {
             DisplayName = "Native Knowledge",
             Enabled = true,
@@ -725,7 +722,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
             new(InitiatorKind.Trigger, Guid.NewGuid()), [new(LogicalContextKind.Work, Guid.NewGuid())]);
         KnowledgeProjectionResource retainedProjection = null!;
         KnowledgeSnapshotResource retainedSnapshot = null!;
-        KnowledgeSourceResource retainedKnowledge = null!;
+        ProjectionResource retainedKnowledge = null!;
         try
         {
             await using (var first = Factory().WithWebHostBuilder(builder => builder.UseEnvironment("Development").UseSetting("Agentstration:Authentication:Mode", "Development")
@@ -778,10 +775,10 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
                 Assert.AreEqual(source.Uid, completed.DataSourceUid);
                 Assert.AreEqual(fixture.Storage.StorageUid, completed.Dataset!.Definition.Storage!.StorageUid);
                 Assert.AreEqual(fixture.Operation.Uid, completed.Dataset.Operation.Uid);
-                retainedKnowledge = (await second.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+                retainedKnowledge = (await second.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
                 {
                     ApiVersion = ResourceApiVersions.CoreV1,
-                    Kind = KnowledgeResourceKinds.KnowledgeSource,
+                    Kind = KnowledgeResourceKinds.Projection,
                     Metadata = new() { Name = "restart-knowledge" },
                     ScopeRef = Owner,
                     Definition = new()

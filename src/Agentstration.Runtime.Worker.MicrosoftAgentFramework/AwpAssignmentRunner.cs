@@ -84,6 +84,11 @@ internal sealed class AwpAssignmentRunner(
             await TryFailAsync(session, AwpExecutionFailureKind.Cancelled, "assignment_cancelled",
                 "The authoritative server requested cancellation.", stoppingToken);
         }
+        catch (AwpClientException exception) when (exception.Code == AwpErrorCodes.AssignmentCancelled && session.CanStartMutation())
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Code);
+            await TryFailAsync(session, AwpExecutionFailureKind.Cancelled, exception.Code, exception.Message, stoppingToken);
+        }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested && session.CanStartMutation())
         {
             activity?.SetStatus(ActivityStatusCode.Error, "worker_shutdown");

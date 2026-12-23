@@ -5,8 +5,13 @@
     <div class="panel-header"><div><h2>@T("NativeAccessTitle")</h2><p>@T("NativeAccessHelp")</p></div></div>
     <fieldset class="resource-definition-fields" disabled="@(!interactive || busy)" data-testid="knowledge-native-access-fields" data-interactive="@(interactive ? "true" : "false")">
     <div class="form-grid">
-        <FormField Label="@T("Operation")"><ClearableSelect AllowClear="false" TValue="string" @bind-Value="operation" @bind-Value:after="Reset" data-testid="knowledge-retrieval-operation"><option value="read">@T("Operation.Read")</option><option value="search_regex">@T("Operation.SearchRegex")</option>@if (SupportsStructured) { <option value="query_documents">@T("Operation.StructuredQuery")</option> }<option value="get_status">@T("Operation.GetStatus")</option></ClearableSelect></FormField>
-        <FormField Label="@T("SnapshotOptional")"><ClearableSelect TValue="string" @bind-Value="snapshotId" @bind-Value:after="Reset" data-testid="knowledge-retrieval-snapshot"><option value="">@T("NativeAutomaticSnapshot")</option>@foreach (var view in Snapshots) { <option value="@view.Snapshot.Name">@view.Snapshot.Name</option> }</ClearableSelect></FormField>
+        <FormField Label="@T("Operation")"><ClearableSelect AllowClear="false" TValue="string" @bind-Value="operation" @bind-Value:after="Reset" data-testid="knowledge-retrieval-operation">@if (CanReadSnapshot)
+            {
+                <option value="read">@T("Operation.Read")</option>
+                <option value="search_regex">@T("Operation.SearchRegex")</option>
+                @if (SupportsStructured) { <option value="query_documents">@T("Operation.StructuredQuery")</option> }
+            }<option value="get_status">@T("Operation.GetStatus")</option></ClearableSelect></FormField>
+        <FormField Label="@T("SnapshotOptional")"><ClearableSelect TValue="string" @bind-Value="snapshotId" @bind-Value:after="ChangeSnapshot" data-testid="knowledge-retrieval-snapshot"><option value="">@T("NativeAutomaticSnapshot")</option>@foreach (var view in Snapshots) { <option value="@view.Snapshot.Name">@view.Snapshot.Name</option> }</ClearableSelect></FormField>
         @if (operation == "search_regex")
         {
             <FormField Label="@T("NativePattern")" Help="@T("NativePatternHelp")"><ClearableText @bind-Value="pattern" @bind-Value:after="Reset" maxlength="512" data-testid="knowledge-retrieval-text" /></FormField>
@@ -108,7 +113,7 @@
     [Parameter] public ResourceScopeRef? OwnerScopeRef { get; set; }
     private IKnowledgeSourcesClient ScopedClient => Client.WithOwner(OwnerScopeRef);
     [Parameter] public bool SupportsStructured { get; set; }
-    [Parameter] public KnowledgeSourceResource? Source { get; set; }
+    [Parameter] public ProjectionResource? Source { get; set; }
     [Parameter] public ResourceNamespace SourceNamespace { get; set; } = ResourceNamespace.Default;
     [Parameter] public IReadOnlyList<KnowledgeSnapshotView> Snapshots { get; set; } = [];
     private readonly CancellationTokenSource cancellation = new();
@@ -124,7 +129,7 @@
             .Select(input => new KnowledgeContributionSelection(input.BindingName, input.DataSourceUid)).ToArray() ?? [];
     private KnowledgeSnapshotResource? SelectedSnapshotEvidence => Snapshots
         .FirstOrDefault(view => SelectedSnapshot is not null ? view.Snapshot.Name == SelectedSnapshot
-            : view.LifecycleState == KnowledgeSnapshotLifecycleState.Active)?.Snapshot;
+            : view.IsCurrentDestination != false && view.LifecycleState == KnowledgeSnapshotLifecycleState.Active)?.Snapshot;
     private string SelectedContributionName => SelectedContribution?.BindingName ?? string.Empty;
     private KnowledgeContributionSelection? SelectedContribution =>
         Contributions.FirstOrDefault(input => input.BindingName == contributionName) ?? Contributions.FirstOrDefault();
@@ -146,6 +151,18 @@
     private string T(string key, params object[] arguments) => arguments.Length == 0 ? Localizer[key] : Localizer[key, arguments];
     private void Reset() { result = null; status = null; selectedDocument = null; selectedRange = null; errorCode = diagnostic = null; }
     private string? SelectedSnapshot => string.IsNullOrWhiteSpace(snapshotId) ? null : snapshotId;
+    private bool CanReadSnapshot => Source?.CanProduceSnapshot != false || SelectedSnapshot is not null
+        || Snapshots.Any(view => view.IsCurrentDestination != false && view.LifecycleState == KnowledgeSnapshotLifecycleState.Active
+            && view.Snapshot.KnowledgeSourceGeneration == Source?.Generation);
+    protected override void OnParametersSet()
+    {
+        if (!CanReadSnapshot) operation = "get_status";
+    }
+    private void ChangeSnapshot()
+    {
+        if (!CanReadSnapshot) operation = "get_status";
+        Reset();
+    }
     private Task RunAsync() => ExecuteAsync(async () =>
     {
         if (operation == "get_status")

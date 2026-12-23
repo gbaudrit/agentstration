@@ -11,7 +11,7 @@ public sealed class ConsoleResourcePreviewTests
     [TestMethod]
     [DataRow("Agent")]
     [DataRow("Flow")]
-    [DataRow("KnowledgeSource")]
+    [DataRow("Projection")]
     public void CommonPreviewPreservesOwnerNamespaceAndSeparateActorInFamilyActions(string kind)
     {
         using var context = new BunitContext();
@@ -45,7 +45,7 @@ public sealed class ConsoleResourcePreviewTests
             Assert.AreEqual(address, preview.Get(p => p.Address));
             Assert.AreEqual(expectation, preview.Get(p => p.Expectation));
             href = preview.Get(p => p.OverviewHref);
-            StringAssert.Contains(href, "/knowledge-sources/a%20resource?namespace=shared");
+            StringAssert.Contains(href, "/data-projections/a%20resource?namespace=shared");
             StringAssert.EndsWith(preview.Get(p => p.DefinitionHref), "#definition/configuration");
         }
         StringAssert.Contains(href, "scopeRef=" + Uri.EscapeDataString(address.ScopeRef.Value));

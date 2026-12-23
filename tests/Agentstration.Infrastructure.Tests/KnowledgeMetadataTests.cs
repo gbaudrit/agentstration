@@ -260,12 +260,12 @@ public sealed partial class KnowledgeMetadataTests
         public KnowledgeSnapshotService Snapshots { get; }
         public KnowledgeAccessService Access { get; }
         public KnowledgeProjectionService Projections { get; }
-        public KnowledgeSourceManagementService Sources { get; }
-        public KnowledgeSourceResource Source { get; }
+        public ProjectionCompositionService Sources { get; }
+        public ProjectionResource Source { get; }
         public Documents Documents { get; } = new();
         public KnowledgeSnapshotResource Snapshot { get; }
         public KnowledgeSnapshotObservedResource Observed { get; }
-        public KnowledgeSourceId Id { get; }
+        public ProjectionId Id { get; }
         private readonly string owner;
 
         public Fixture(string owner = "workspace", int artifacts = 1, bool structured = false)
@@ -274,10 +274,10 @@ public sealed partial class KnowledgeMetadataTests
             Store = new(Context);
             var execution = ResourceScopeRef.Workspace(Caller.WorkspaceId);
             var ownership = owner switch { "instance" => ResourceScopeRef.Instance, "tenant" => ResourceScopeRef.Tenant(Caller.TenantId), _ => execution };
-            var source = new KnowledgeSourceResource
+            var source = new ProjectionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = KnowledgeResourceKinds.KnowledgeSource,
+                Kind = KnowledgeResourceKinds.Projection,
                 Metadata = new() { Name = "knowledge" },
                 Uid = Guid.NewGuid(),
                 Generation = 1,
@@ -338,7 +338,7 @@ public sealed partial class KnowledgeMetadataTests
                 ActiveSnapshotUid = Snapshot.Uid
             };
             Store.Add(source); Store.Add(Snapshot); Store.Add(Observed);
-            var sources = new KnowledgeSourceManagementService(Store, null!, null!, null!, Context, new Audit(), Clock);
+            var sources = new ProjectionCompositionService(Store, null!, null!, null!, Context, new Audit(), Clock);
             Sources = sources;
             Snapshots = new(Store, sources, Context, Context, Authorization, Resolver, new Audit(), Clock, Publications);
             Projections = new KnowledgeProjectionService(Store, null!, Context, Context, Authorization, sources,

@@ -6,10 +6,12 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentRunsStrings> Localizer
 
 <PageTitle>@T("PageTitle")</PageTitle>
-<ResourceCollectionTemplate TItem="ExecutionSummary" Title="@T("Title")" Description="@T("Description")" TestId="flow-observability-agent-runs"
-                            IdentityColumn="IdentityColumn" Columns="Columns" Items="@(items ?? [])" ContextKey="@contextKey"
-                            Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
-                            EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" OnRefresh="ReloadAsync" OnRetry="RetryAsync" />
+<div class="agent-runs">
+    <ResourceCollectionTemplate TItem="ExecutionSummary" Title="@T("Title")" Description="@T("Description")" TestId="flow-observability-agent-runs"
+                                IdentityColumn="IdentityColumn" Columns="Columns" Items="@(items ?? [])" ContextKey="@contextKey"
+                                Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
+                                EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" OnRefresh="ReloadAsync" OnRetry="RetryAsync" />
+</div>
 
 @code {
     private string T(string key) => Localizer[key].Value;
@@ -22,8 +24,12 @@
         new("agent", T("Agent"), item => @<strong>@item.Agent</strong>),
         new("started", T("Started"), item => @<time datetime="@item.StartedAt.ToString("O")">@item.StartedAt.LocalDateTime.ToString("g")</time>),
         new("duration", T("Duration"), item => @<span>@(item.Duration?.ToString("g") ?? T("Live"))</span>),
-        new("outcome", T("Outcome"), item => @<span>@(item.Error ?? item.Result ?? "—")</span>)
+        new("outcome", T("Outcome"), item => @<span class="agent-run-outcome">@(item.Error ?? item.Result ?? "—")</span>)
     ];
     private string StatusText(string status) => T($"RunState.{(Enum.TryParse<RuntimeRunState>(status, true, out var value) && Enum.IsDefined(value) ? value.ToString() : "Unknown")}");
-    private string RunUrl(ExecutionSummary item) => ResourceOwnershipContext.PreserveNavigation($"/runs/{Uri.EscapeDataString(item.Id)}?scopeRef={Uri.EscapeDataString(Context.Current!.SelectedScopeRef)}", Services);
+    private string RunUrl(ExecutionSummary item)
+    {
+        var executionScope = item.ExecutionScopeRef?.Value ?? Context.Current!.SelectedScopeRef;
+        return ResourceOwnershipContext.PreserveNavigation($"/runs/{Uri.EscapeDataString(item.Id)}?scopeRef={Uri.EscapeDataString(executionScope)}", Services);
+    }
 }

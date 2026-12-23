@@ -90,7 +90,7 @@ A local transaction cannot cover an effect committed by a remote provider.
    evidence before use. Borrowing a Store leaves its ownership unchanged.
 3. The requesting binding determines sharing, lifetime, logical context and
    initiator isolation under
-   [ADR-0310](0310-initiators-isolate-knowledge-and-store-instances.md).
+   [ADR-0320](0320-initiators-isolate-knowledge-and-store-instances.md).
    Many contextual Stores can adopt one publication without creating any
    definitions. Keep Agent, Knowledge and profile versions outside the stable
    resolution key.

@@ -57,8 +57,9 @@ public sealed partial class FlowRunService
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!visited.Add(current.Run.Id)) continue;
-            var events = await ListEventsAsync(scope, current.Run.Id, 0, cancellationToken);
-            result.Add(ProjectCausalityNode(current.Run, current.ParentStepName, events) with { NestingDepth = current.Depth });
+            var events = await PresentEventsAsync(scope, current.Run.Id, 0, cancellationToken);
+            var visible = await PresentAsync(current.Run, scope, cancellationToken);
+            result.Add(ProjectCausalityNode(visible, current.ParentStepName, events) with { NestingDepth = current.Depth });
 
             foreach (var step in current.Run.Steps)
             {

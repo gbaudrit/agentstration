@@ -169,6 +169,52 @@ public sealed class KnowledgeSelectionTests
         Assert.IsTrue(switches[1].HasAttribute("checked"));
     }
 
+    [TestMethod]
+    public void DirectProjectionOffersStatusUntilAHistoricalSnapshotIsSelected()
+    {
+        using var api = new KnowledgeApi();
+        using var context = Console(api);
+        context.Services.AddSingleton<IKnowledgeSourcesClient, KnowledgeSourcesApiClient>();
+        var flow = new ResolvedKnowledgeFlowBinding("project", ResourceNamespace.Default, "1.0.0", false, null, null, "contract");
+        var source = new ProjectionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ProjectionKinds.Projection,
+            Uid = Guid.NewGuid(),
+            Generation = 2,
+            Metadata = new() { Name = "direct" },
+            Definition = new() { DisplayName = "Direct" },
+            Composition = new() { ProjectionFlow = flow, DependencyHash = "composition" }
+        };
+        var snapshot = new KnowledgeSnapshotResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Metadata = new() { Name = "historical" },
+            KnowledgeSourceUid = source.Uid,
+            KnowledgeSourceName = source.Name,
+            KnowledgeSourceNamespace = source.Namespace,
+            KnowledgeSourceGeneration = 1,
+            RequestHash = "request",
+            PublishedAt = DateTimeOffset.UnixEpoch,
+            PublishedBy = Guid.NewGuid(),
+            ProjectionId = "projection",
+            ProjectionUid = Guid.NewGuid(),
+            ProjectionFlow = flow,
+            ProjectionFlowRunId = "flow-run"
+        };
+        var component = context.Render<KnowledgeContentAccess>(p => p.Add(c => c.SourceName, source.Name)
+            .Add(c => c.Source, source).Add(c => c.Snapshots, [new(snapshot, KnowledgeSnapshotLifecycleState.Superseded)]));
+
+        Assert.HasCount(1, component.FindAll("[data-testid=knowledge-retrieval-operation] option"));
+        Assert.IsNotNull(component.Find("[data-testid=knowledge-retrieval-operation] option[value=get_status]"));
+        component.Find("[data-testid=knowledge-retrieval-snapshot]").Change(snapshot.Name);
+        Assert.HasCount(3, component.FindAll("[data-testid=knowledge-retrieval-operation] option"));
+        component.Find("[data-testid=knowledge-retrieval-operation]").Change("read");
+        component.Find("[data-testid=knowledge-retrieval-snapshot]").Change(string.Empty);
+        Assert.HasCount(1, component.FindAll("[data-testid=knowledge-retrieval-operation] option"));
+        Assert.IsEmpty(component.FindAll("[data-testid=knowledge-read-size]"));
+    }
+
     private static BunitContext Console(KnowledgeApi api)
     {
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext();

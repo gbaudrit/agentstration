@@ -19,7 +19,7 @@ public sealed partial class ResourceRelationsTests
     [DataRow("DataSourceProfile")]
     [DataRow("DataSourceQuery")]
     [DataRow("FunctionKind")]
-    [DataRow("KnowledgeSource")]
+    [DataRow("Projection")]
     [DataRow("ModelProfile")]
     [DataRow("ModelProvider")]
     [DataRow("RuntimeProfile")]
@@ -56,7 +56,7 @@ public sealed partial class ResourceRelationsTests
 
     [TestMethod]
     [DataRow("publication", "Agent")]
-    [DataRow("recorded-generation", "KnowledgeSource")]
+    [DataRow("recorded-generation", "Projection")]
     [DataRow("publication", "Flow")]
     [DataRow("definition", "System")]
     public async Task HistoricalStatesAndUnsupportedFamiliesKeepMetadataWithoutReadingCurrentDefinitions(string state, string kind)

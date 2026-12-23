@@ -24,6 +24,10 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
     public Task<KnowledgeToolOfferProposal> PreviewAsync(KnowledgeBindingResource binding, CancellationToken ct) =>
         CompileAsync(binding, ct);
 
+    public Task<KnowledgeToolOfferProposal> PreviewAsync(KnowledgeBindingResource binding,
+        IReadOnlyDictionary<Guid, KnowledgeUnitToolContract> plannedQueries, CancellationToken ct) =>
+        CompileAsync(binding, ct, plannedQueries);
+
     public async Task<KnowledgeToolOfferPublication> PublishAsync(ScopedResourceAddress address, KnowledgeToolOfferReview review,
         string? etag, CancellationToken ct)
     {
@@ -62,7 +66,8 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
         }, ct);
     }
 
-    private async Task<KnowledgeToolOfferProposal> CompileAsync(KnowledgeBindingResource binding, CancellationToken ct)
+    private async Task<KnowledgeToolOfferProposal> CompileAsync(KnowledgeBindingResource binding, CancellationToken ct,
+        IReadOnlyDictionary<Guid, KnowledgeUnitToolContract>? plannedQueries = null)
     {
         var (version, _) = await bindings.ValidateAsync(binding, ct);
         var exact = KnowledgeDefinitionService.Reference(version);
@@ -75,7 +80,9 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
                 if (operations.Count + unavailable.Count >= 64)
                     throw Invalid("The binding has too many Tool operations to review.");
                 var key = declared[unit.UnitUid];
-                var contract = await tools.DescribeAsync(binding, unit, operation, ct);
+                var contract = unit.DataSource is not null && operation is { Operation: "query", Profile: null }
+                    && plannedQueries is not null && plannedQueries.TryGetValue(unit.UnitUid, out var planned)
+                    ? planned : await tools.DescribeAsync(binding, unit, operation, ct);
                 var name = Normalize(operation.Operation);
                 if (contract is null || !ValidName(name))
                 {

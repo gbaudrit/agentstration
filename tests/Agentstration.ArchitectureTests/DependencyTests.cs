@@ -100,25 +100,27 @@ public sealed class DependencyTests
     public void PostgreSqlDocumentImplementationRemainsOutsideProductFamilies()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         var references = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.PostgreSql.csproj", StringComparison.Ordinal)).ToArray();
-        CollectionAssert.AreEqual(new[] { appHostProject }, references);
+        Assert.IsEmpty(references);
+        Assert.Contains("../extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj", appHost, StringComparison.Ordinal);
         var generic = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "asc", "src", "Agentstration.Asc.Abstractions", "Agentstration.Asc.Abstractions.csproj"));
         Assert.DoesNotContain("OData", generic, StringComparison.Ordinal);
         Assert.DoesNotContain("Npgsql", generic, StringComparison.Ordinal);
     }
 
     [TestMethod]
-    public void OnlyAppHostReferencesTheAutonomousOpenDalExtension()
+    public void OpenDalRunsAsAnAutonomousAspireResource()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         var referencingProjects = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.OpenDal.csproj", StringComparison.Ordinal))
             .ToArray();
 
-        CollectionAssert.AreEqual(new[] { appHostProject }, referencingProjects);
+        Assert.IsEmpty(referencingProjects);
+        Assert.Contains("../extensions/Agentstration.Extensions.OpenDal/Agentstration.Extensions.OpenDal.csproj", appHost, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -126,20 +128,17 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.OpenApi", "Agentstration.Extensions.OpenApi.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
         Assert.IsTrue(File.Exists(extensionProject));
         var project = File.ReadAllText(extensionProject);
         Assert.Contains("<PackageReference Include=\"Microsoft.OpenApi\"", project);
         Assert.Contains("<PackageReference Include=\"YamlDotNet\"", project);
-        Assert.Contains("../extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj", File.ReadAllText(appHostProject));
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
             .Select(value => value.Name).ToArray(), "Agentstration.DataSources.Contracts");
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
             .Select(value => value.Name).ToArray(), "Agentstration.Knowledge.Contracts");
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
-            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase))
+            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase))
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.OpenApi", StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(sourceRoot, path))
             .ToArray();
@@ -155,7 +154,8 @@ public sealed class DependencyTests
 
         Assert.Contains("OpenApi:Enabled", appHost, StringComparison.Ordinal);
         Assert.Contains("if (openApiEnabled)", appHost, StringComparison.Ordinal);
-        Assert.Contains("AddProject<Projects.Agentstration_Extensions_OpenApi>(\"openapi-extension\")", appHost, StringComparison.Ordinal);
+        Assert.Contains("\"openapi-extension\", \"../extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj\"",
+            appHost, StringComparison.Ordinal);
         Assert.DoesNotContain("openApiEnabled && openApiAllowedDomains.Length == 0", appHost, StringComparison.Ordinal);
         Assert.Contains("OpenApi__AllowedDomains__{index}", appHost, StringComparison.Ordinal);
         Assert.Contains("Agentstration.Extensions.OpenApi\", \"openapi-extension", appHost, StringComparison.Ordinal);
@@ -169,15 +169,14 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Crawl4AI", "Agentstration.Extensions.Crawl4AI.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         Assert.IsTrue(File.Exists(extensionProject));
-        Assert.Contains("../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", appHost, StringComparison.Ordinal);
         Assert.IsFalse(typeof(Crawl4AiClient).Assembly.GetReferencedAssemblies().Any(reference =>
             reference.Name is "Agentstration.Knowledge" or "Agentstration.Knowledge.Contracts"));
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
-            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase))
+            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase))
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.Crawl4AI", StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(sourceRoot, path))
             .ToArray();
@@ -216,18 +215,17 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var foundryProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Foundry", "Agentstration.Extensions.Foundry.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         Assert.IsTrue(File.Exists(foundryProject));
         Assert.Contains("<PackageReference Include=\"Azure.Identity\"", File.ReadAllText(foundryProject));
-        Assert.Contains("../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", appHost, StringComparison.Ordinal);
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => !string.Equals(path, foundryProject, StringComparison.OrdinalIgnoreCase))
             .Where(path =>
             {
                 var project = File.ReadAllText(path);
-                return (!string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase)
-                        && project.Contains("Agentstration.Extensions.Foundry", StringComparison.Ordinal))
+                return project.Contains("Agentstration.Extensions.Foundry", StringComparison.Ordinal)
                     || project.Contains("<PackageReference Include=\"Azure.Identity\"", StringComparison.Ordinal)
                     || project.Contains("<PackageReference Include=\"Azure.AI.", StringComparison.Ordinal);
             })
@@ -775,7 +773,8 @@ public sealed class DependencyTests
         var appHost = File.ReadAllText(Path.Combine(root, "src", "Agentstration.AppHost", "Program.cs"));
         var compose = File.ReadAllText(Path.Combine(root, "deploy", "compose", "base.yml"));
         Assert.Contains("Agentstration:RuntimeWorkers:Count", appHost, StringComparison.Ordinal);
-        Assert.Contains("AddProject<Projects.Agentstration_Runtime_Worker_MicrosoftAgentFramework>", appHost, StringComparison.Ordinal);
+        Assert.Contains("../Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj",
+            appHost, StringComparison.Ordinal);
         Assert.Contains("runtime-worker-1:", compose, StringComparison.Ordinal);
         Assert.Contains("dockerfile: Dockerfile.worker", compose, StringComparison.Ordinal);
         Assert.DoesNotContain("Agentstration.Runtime.Worker.MicrosoftAgentFramework",
@@ -1053,7 +1052,7 @@ public sealed class DependencyTests
             typeof(AepEnrollmentService).Assembly,
             typeof(ExternalIdentityAdministrationService).Assembly,
             typeof(ModelProviderManagementService).Assembly,
-            typeof(KnowledgeSourceManagementService).Assembly,
+            typeof(ProjectionCompositionService).Assembly,
             typeof(PackManagementService).Assembly,
             typeof(SourceManagementService).Assembly,
             typeof(RuntimeProfileManagementService).Assembly,
@@ -1145,13 +1144,13 @@ public sealed class DependencyTests
     {
         var expected = new[]
         {
-            "Agent", "AgentRevision", "AgentDeployment", "Flow", "Entry", "KnowledgeSource", "KnowledgeSourceToolExposure", "ModelProvider", "ModelProfile", "RuntimeProfile", "Parameter", "ConnectedServiceType", "ConnectedService", "StorageType", "Storage",
+            "Agent", "AgentRevision", "AgentDeployment", "Flow", "Entry", "Projection", "KnowledgeSourceToolExposure", "ModelProvider", "ModelProfile", "RuntimeProfile", "Parameter", "ConnectedServiceType", "ConnectedService", "StorageType", "Storage",
             "Secret", "Vault", "Tool", "ToolDefinition", "ToolProvider", "ToolExecutionHook", "ToolSet", "ToolSetVersion", "Trigger", "Source", "SourceVersion", "SourceProvider"
         };
         var actual = new[]
         {
             AgentResourceKinds.Agent, AgentResourceKinds.AgentRevision, AgentResourceKinds.AgentDeployment, FlowResourceKinds.Flow,
-            EntryResourceKinds.Entry, KnowledgeResourceKinds.KnowledgeSource, KnowledgeResourceKinds.KnowledgeSourceToolExposure, ModelResourceKinds.ModelProvider, ModelResourceKinds.ModelProfile, RuntimeProfileResourceKinds.RuntimeProfile, ParameterResourceKinds.Parameter, ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServiceResourceKinds.ConnectedService, StorageResourceKinds.StorageType, StorageResourceKinds.Storage,
+            EntryResourceKinds.Entry, KnowledgeResourceKinds.Projection, KnowledgeResourceKinds.KnowledgeSourceToolExposure, ModelResourceKinds.ModelProvider, ModelResourceKinds.ModelProfile, RuntimeProfileResourceKinds.RuntimeProfile, ParameterResourceKinds.Parameter, ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServiceResourceKinds.ConnectedService, StorageResourceKinds.StorageType, StorageResourceKinds.Storage,
             SecretResourceKinds.Secret, SecretResourceKinds.Vault, ToolResourceKinds.Tool, ToolResourceKinds.ToolDefinition,
             ToolResourceKinds.ToolProvider, ToolResourceKinds.ToolExecutionHook, ToolResourceKinds.ToolSet, ToolResourceKinds.ToolSetVersion, TriggerResourceKinds.Trigger, SourceResourceKinds.Source,
             SourceResourceKinds.SourceVersion, SourceResourceKinds.SourceProvider
@@ -1170,7 +1169,7 @@ public sealed class DependencyTests
             typeof(Agentstration.Bootstrap.Contracts.BootstrapApplicationResource).Assembly,
             typeof(Agentstration.Extensions.Contracts.ExtensionResponse).Assembly,
             typeof(Agentstration.Identity.Contracts.IdentityConsoleContextResponse).Assembly,
-            typeof(KnowledgeSourceResource).Assembly,
+            typeof(ProjectionResource).Assembly,
             typeof(Agentstration.Models.Contracts.ModelProviderResponse).Assembly,
             typeof(Agentstration.Parameters.Contracts.CreateParameterRequest).Assembly,
             typeof(CreateConnectedServiceRequest).Assembly,
@@ -1793,6 +1792,36 @@ public sealed class DependencyTests
         using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
             Path.Combine(repositoryRoot, "src", "Agentstration.Web", "appsettings.json")));
         Assert.AreEqual("Managed", settings.RootElement.GetProperty("AI").GetProperty("Provider").GetString());
+    }
+
+    [TestMethod]
+    public void AspireCliUsesThePackageBasedAppHost()
+    {
+        var root = FindRepositoryRoot();
+        using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "aspire.config.json")));
+        var appHostPath = settings.RootElement.GetProperty("appHost").GetProperty("path").GetString();
+        Assert.AreEqual("src/Agentstration.AppHost/Agentstration.AppHost.csproj", appHostPath);
+
+        var project = XDocument.Load(Path.Combine(root, appHostPath!));
+        Assert.IsEmpty(project.Descendants("IsAspireHost"));
+        Assert.IsTrue(project.Descendants("PackageReference").Any(reference =>
+            (string?)reference.Attribute("Include") == "Aspire.Hosting.AppHost"));
+
+        var package = XDocument.Load(Path.Combine(root, "Directory.Packages.props"))
+            .Descendants("PackageVersion").Single(version =>
+                (string?)version.Attribute("Include") == "Aspire.Hosting.AppHost");
+        Assert.AreEqual((string?)package.Attribute("Version"),
+            settings.RootElement.GetProperty("sdk").GetProperty("version").GetString());
+    }
+
+    [TestMethod]
+    public void AspireDashboardProductReportingIsOptIn()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
+            Path.Combine(repositoryRoot, "src", "Agentstration.AppHost", "appsettings.json")));
+
+        Assert.IsTrue(settings.RootElement.GetProperty("ASPIRE_DASHBOARD_TELEMETRY_OPTOUT").GetBoolean());
     }
 
     [TestMethod]

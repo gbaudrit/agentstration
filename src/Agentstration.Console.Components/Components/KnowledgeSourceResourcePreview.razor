@@ -25,7 +25,7 @@
     [Parameter] public ResourcePreviewExpectation? Expectation { get; set; }
     [Parameter, EditorRequired] public string OverviewHref { get; set; } = string.Empty;
     [Parameter, EditorRequired] public string DefinitionHref { get; set; } = string.Empty;
-    private KnowledgeSourceResource? resource;
+    private ProjectionResource? resource;
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private CancellationTokenSource? pending;
     private string? requestedKey;
@@ -48,7 +48,7 @@
         var token = pending.Token;
         resource = null; loadState = new(ResourceLoadStatus.Loading);
         if (Context.Error is not null || Expectation?.CanRead(Context) == false || !Context.HasPermission(AuthorizationPermissions.ResourcesRead)) { loadState = new(ResourceLoadStatus.Forbidden); return; }
-        if (target.Kind != KnowledgeResourceKinds.KnowledgeSource || target.ScopeRef == default) { loadState = new(ResourceLoadStatus.Failed); return; }
+        if (target.Kind != KnowledgeResourceKinds.Projection || target.ScopeRef == default) { loadState = new(ResourceLoadStatus.Failed); return; }
         try
         {
             var snapshot = await Client.GetAsync(target.ScopeRef, target.Namespace, target.Name, token);

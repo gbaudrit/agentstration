@@ -283,7 +283,7 @@ public sealed class RuntimeWorkerOperationGateway(
 
     public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false)
     {
-        try { ToolInputSchemaValidator.Validate(tool.InputSchema, arguments); }
+        try { ToolInputSchemaValidator.Validate(tool.InputSchema, NormalizeQueryArguments(tool, arguments)); }
         catch (ToolInputValidationException exception)
         {
             throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.")
@@ -291,6 +291,31 @@ public sealed class RuntimeWorkerOperationGateway(
                 ContractFailure = RuntimeToolInputFailure.Create(exception.Code, tool.Name, redactPath ? null : exception.Path)
             };
         }
+    }
+
+    private static JsonElement NormalizeQueryArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments)
+    {
+        if (!tool.UsesDataSourceQueryCursor || arguments.ValueKind != JsonValueKind.Object)
+            return arguments;
+
+        var argumentCount = arguments.EnumerateObject().Count();
+        if (arguments.TryGetProperty("request", out var request))
+        {
+            // Remove one redundant envelope only when it has no siblings.
+            if (argumentCount == 1 && request.ValueKind == JsonValueKind.Object
+                && request.TryGetProperty("request", out var nested) && nested.ValueKind == JsonValueKind.Object
+                && request.EnumerateObject().Count() == 1)
+                return JsonSerializer.SerializeToElement(new { request = nested });
+
+            return arguments;
+        }
+
+        // Only wrap known pagination fields. Leave duplicates and other fields to schema validation.
+        var paginationFields = (arguments.TryGetProperty("pageSize", out _) ? 1 : 0)
+            + (arguments.TryGetProperty("cursor", out _) ? 1 : 0);
+        return paginationFields > 0 && argumentCount == paginationFields
+            ? JsonSerializer.SerializeToElement(new { request = arguments })
+            : arguments;
     }
 
     public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
@@ -303,8 +328,9 @@ public sealed class RuntimeWorkerOperationGateway(
             ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
             { LogicalScopeRef = material.LogicalScopeRef, Delegation = material.VerifiedOrigin?.Delegation })
             : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
+        var normalized = NormalizeQueryArguments(tool, arguments);
         foreach (var verifier in replayVerifiers)
-            if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;
+            if (await verifier.CanReplayAsync(tool, normalized, cancellationToken)) return true;
         return false;
     }
 
@@ -383,7 +409,9 @@ public sealed class RuntimeWorkerOperationGateway(
                 if (!request.Tool.UsesDataSourceQueryCursor)
                     return await toolExecution.ExecuteAsync(execution, cancellationToken);
 
-                var arguments = await queryContinuations.ResolveAsync(request, cancellationToken);
+                var normalized = request.Arguments is { } input
+                    ? request with { Arguments = NormalizeQueryArguments(request.Tool, input) } : request;
+                var arguments = await queryContinuations.ResolveAsync(normalized, cancellationToken);
                 var queryResult = await toolExecution.ExecuteAsync(execution with { Arguments = arguments }, cancellationToken);
                 return await queryContinuations.ShortenAsync(request, queryResult, cancellationToken);
             }

@@ -29,6 +29,9 @@ public sealed record RuntimeAgentReference(string ResourceId, long Version)
     public Guid? ResourceUid { get; init; }
     public Guid? RevisionUid { get; init; }
     public string? DefinitionHash { get; init; }
+    [JsonIgnore]
+    public bool HasExactIdentity => ScopeRef is not null && ResourceUid is { } uid && uid != Guid.Empty
+        && RevisionUid is { } revision && revision != Guid.Empty && !string.IsNullOrWhiteSpace(DefinitionHash);
 }
 public sealed record RuntimeDeploymentReference(Guid Uid, Guid ConfigurationId, ResourceScopeRef ScopeRef, ResourceNamespace Namespace, string Name);
 public sealed record RuntimeRunMessage(RuntimeMessageRole Role, string Content);

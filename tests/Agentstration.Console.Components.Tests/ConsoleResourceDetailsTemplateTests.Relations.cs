@@ -34,7 +34,6 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
     [DataRow("DataSourceProfile")]
     [DataRow("DataSource")]
     [DataRow("DataSourceQuery")]
-    [DataRow("KnowledgeSource")]
     [DataRow("Knowledge")]
     [DataRow("KnowledgeBinding")]
     [DataRow("KnowledgeInstance")]
@@ -111,8 +110,8 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
     [DataRow("fr-FR", "Agent")]
     [DataRow("en-US", "DataSource")]
     [DataRow("fr-FR", "DataSource")]
-    [DataRow("en-US", "KnowledgeSource")]
-    [DataRow("fr-FR", "KnowledgeSource")]
+    [DataRow("en-US", "Projection")]
+    [DataRow("fr-FR", "Projection")]
     [DataRow("en-US", "Flow")]
     [DataRow("fr-FR", "Flow")]
     public async Task LayoutAddsRelationsLazilyWithoutChangingTheScreen(string culture, string kind)
@@ -219,7 +218,7 @@ public sealed partial class ConsoleResourceDetailsTemplateTests
     [DataRow("Agent")]
     [DataRow("Flow")]
     [DataRow("DataSource")]
-    [DataRow("KnowledgeSource")]
+    [DataRow("Projection")]
     public async Task LayoutPreservesFamilySectionsAndRejectsARelationsCollision(string kind)
     {
         using var context = RelationsContext(out _);

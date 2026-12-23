@@ -21,6 +21,19 @@ namespace Agentstration.Web.Tests;
 public sealed class AgentRunnerScreenTests
 {
     [TestMethod]
+    public void NewRunShowsTheDefinitionScopeInTheHeaderAndAFullSizePrompt()
+    {
+        using var handler = new Handler();
+        using var context = Context(handler);
+        var rendered = NewRunner(context);
+
+        var prompt = rendered.WaitForElement("textarea[data-testid=agent-run-prompt]");
+        Assert.AreEqual("12", prompt.GetAttribute("rows"));
+        Assert.HasCount(1, rendered.FindAll(".resource-header-badges [data-scope-ref='/instance']"));
+        Assert.IsEmpty(rendered.FindAll("#agent-runner-form [data-scope-ref]"));
+    }
+
+    [TestMethod]
     public void RequestInputsAndInvalidNumberRemainMountedAcrossSections()
     {
         using var handler = new Handler(); using var context = Context(handler); var rendered = NewRunner(context);
@@ -80,23 +93,31 @@ public sealed class AgentRunnerScreenTests
     }
 
     [TestMethod]
-    public void RecordedOverviewKeepsHistoricalGenerationAndModelFactsSeparateFromTheCurrentAgent()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RecordedRunShowsItsLogicalScopeInTheHeaderAndKeepsHistoricalDefinitionFacts(bool usesOperationalWorkspace)
     {
-        using var handler = new Handler(); using var context = Context(handler);
+        using var handler = new Handler { RecordedLogicalScope = usesOperationalWorkspace ? Owner : null };
+        using var context = Context(handler);
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#overview");
         var rendered = context.Render<AgentRunner>(p => p.Add(value => value.RunId, "recorded"));
         rendered.WaitForElement(".resource-identity-summary");
         var template = rendered.FindComponent<ResourceDetailsTemplate>().Instance;
-        Assert.IsNull(template.ScopeRef);
+        var executionScope = usesOperationalWorkspace ? Owner : Execution;
+        Assert.AreEqual(executionScope, template.ScopeRef);
         Assert.IsNull(template.Namespace);
         Assert.IsNull(template.Enabled);
+        Assert.AreEqual(executionScope.Value, rendered.Find(".resource-header-badges [data-scope-ref]").GetAttribute("data-scope-ref"));
         StringAssert.Contains(rendered.Find(".resource-configuration-summary").TextContent, "recorded-profile");
         StringAssert.Contains(rendered.Find(".resource-configuration-summary").TextContent, "recorded-model");
         Assert.DoesNotContain("current-profile", rendered.Find(".resource-configuration-summary").TextContent);
         Assert.AreEqual(2, handler.Stored.Properties.Agent.Version);
         Assert.AreEqual(7, handler.Agent.Generation);
+        Select(context, "run");
+        Assert.IsEmpty(rendered.FindAll("#agent-runner-form [data-scope-ref]"));
         Select(context, "execution/details");
         var details = rendered.Find(".runner-details");
+        Assert.AreEqual(Owner.Value, details.QuerySelector("[data-testid=agent-run-definition-scope] [data-scope-ref]")!.GetAttribute("data-scope-ref"));
         StringAssert.Contains(details.TextContent, "35 input");
         StringAssert.Contains(details.TextContent, "11 output");
         StringAssert.Contains(details.TextContent, "46 total");
@@ -315,13 +336,18 @@ public sealed class AgentRunnerScreenTests
             Definition = new() { DisplayName = "Fixture Agent", Description = "Current definition", Instructions = "Respond deterministically", ModelProfile = new("current-profile", Owner), RuntimeProfile = new("maf-builtin", Owner) }
         };
         public RuntimeRunState RecordedState { get; init; } = RuntimeRunState.Succeeded;
+        public ResourceScopeRef? RecordedLogicalScope { get; init; }
         public Agentstration.Schemas.DataContractFailure? ContractFailure { get; init; }
         public RuntimeRun Stored
         {
             get
             {
                 var run = Run("recorded", new("runner", 2) { Namespace = new("team"), ScopeRef = Owner, ResourceUid = Agent.Uid });
-                return run with { Status = run.Status with { State = RecordedState, ContractFailure = ContractFailure } };
+                return run with
+                {
+                    Scope = run.Scope with { LogicalScopeRef = RecordedLogicalScope },
+                    Status = run.Status with { State = RecordedState, ContractFailure = ContractFailure }
+                };
             }
         }
         public CreateRuntimeRunRequest? Created { get; private set; }
