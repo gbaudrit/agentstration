@@ -49,7 +49,7 @@ CSS-only conventions leave accessible wiring repeated. A universal form generato
 Use focused component rendering/behavior tests for associations, states and repeated instances; verify representative fixtures at desktop/mobile sizes and in both themes. Run applicable project/build checks. Product adoption PRs own browser smoke tests and the required offline functional lanes; defer only new reusable UX journeys under the repository workflow.
 
 ## Additional context
-Local planning ID: T-01. Audit evidence includes 35 files using form-section, 33 using form-grid and 28 consumers of ResourceIdentityFields; these are static file counts, not coverage measurements. Proposed labels: technical-task, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: T-01. Audit evidence includes 35 files using form-section, 33 using form-grid and 28 consumers of ResourceIdentityFields; these are static file counts, not coverage measurements. Proposed labels: technical-task; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Component inventory](../unification-des-formulaires.md), [reference prototype](../maquette-ecran-type.md).
