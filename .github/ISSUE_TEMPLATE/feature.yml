@@ -6,7 +6,8 @@ body:
     attributes:
       value: |
         Describe the need and expected result before implementation details. Priorities are assigned during triage.
-        Use native Feature for overall delivery, or native Task for an independently executable user-facing slice under a Feature umbrella. Keep the enhancement label in either case. For a coordinated functional milestone, record the designated integration branch and link the native umbrella and execution prerequisites.
+        Use native Epic for a strategic initiative grouping multiple Features, native Feature for an independently deliverable capability, or native Task for an independently executable delivery slice. Keep the enhancement label in all cases. Use native Sub-issues for genuine decomposition and record the designated integration branch and native execution prerequisites when applicable.
+        Name Epics and Features with short, explicit English noun phrases (typically 2–6 words), such as "Preview environments" or "Protected preview access". Name Tasks after the action to perform. Do not add type, milestone, or priority prefixes.
   - type: dropdown
     id: area
     attributes:
