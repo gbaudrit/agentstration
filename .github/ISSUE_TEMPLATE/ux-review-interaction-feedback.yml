@@ -1,0 +1,103 @@
+name: "UX review - Interaction feedback"
+description: "Review interaction feedback within an authorized Feature scope."
+title: "Review SCOPE interaction feedback"
+type: "Task"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace SCOPE with the explicit capability or component. Attach this Task beneath the UX review Stage and align its milestone. Use native Task and technical-task. Inherit the Stage's readiness gate; create only real Task-specific dependencies. Confirmed defects requiring correction belong in the Feature Remediation Stage and blocking Bugs natively block this review Task. Use authorized local or approved preview evidence, documented expectations and sanitized screenshots/manual observations. UX review is separate from Playwright scenario authoring and maintenance; it does not create Playwright-specific Tasks. Implementation retains its required tests and smoke checks."
+  - type: "input"
+    id: "stage"
+    attributes:
+      label: "Parent UX review Stage"
+      description: "Link the native parent UX review Stage."
+    validations:
+      required: true
+  - type: "dropdown"
+    id: "area"
+    attributes:
+      label: "Area"
+      description: "The affected Agentstration browser application or area."
+      options:
+        - "Console"
+        - "Workplace"
+        - "Cross-cutting"
+    validations:
+      required: true
+  - type: "textarea"
+    id: "scope"
+    attributes:
+      label: "Scope"
+      description: "Identify the changed routes, user contexts, expected behavior, candidate revision and relevant review environment."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "exclusions"
+    attributes:
+      label: "Out of scope"
+      description: "Justify exclusions or use None. Do not remove fixed mandatory objectives."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "dependencies"
+    attributes:
+      label: "Dependencies"
+      description: "Link real Task-specific prerequisites only."
+    validations:
+      required: false
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve these mandatory objectives; add scope-specific checks when needed. Check only after verification."
+      value: |-
+        - [ ] Review the visible loading, empty, success, error and confirmation states applicable to the changed interactions.
+        - [ ] Check that status, validation feedback and recovery guidance are clear and consistent with existing conventions.
+        - [ ] Confirm that user actions have observable feedback and that the reviewed states do not expose sensitive information.
+        - [ ] Record the reviewed revision, sanitized manual/visual evidence, applicable findings, disposition and limitations.
+        - [ ] Resolve blocking findings through Remediation or record an explicit maintainer exception and re-review affected scope.
+        - [ ] The Stage owner accepts the verified review result before closure.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "evidence"
+    attributes:
+      label: "Evidence and validation"
+      description: "Identify approved local/preview observations and sanitized evidence references; do not attach sensitive content."
+      value: |-
+        - Reviewed route(s) and environment:
+        - Observed states / evidence references:
+        - Limitations:
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Review result"
+      description: "Record the actual qualification result, not reusable Playwright development."
+      value: |-
+        ```yaml
+        review:
+          template: ".github/ISSUE_TEMPLATE/ux-review-interaction-feedback.yml"
+          targetCommit: pending
+          conclusion: pending # pending | passed | findings | incomplete
+          areasReviewed: []
+          evidence: []
+          findings: []
+          limitations: []
+        ```
+
+        Record the actual revision, evidence, limitations and decisions. Pending or incomplete is not a successful outcome. Required blocking findings must be resolved and their affected review repeated or explicitly excepted by the maintainer.
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true

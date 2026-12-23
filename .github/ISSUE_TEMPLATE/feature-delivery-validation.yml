@@ -1,0 +1,88 @@
+name: "Feature delivery validation - Task"
+description: "Consolidate all required Stage evidence and verify final Feature delivery readiness."
+title: "Validate CAPABILITY delivery"
+type: "Task"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace CAPABILITY with the explicit Feature capability. Attach a single native Task directly under the Feature, not under a Stage. Set it natively Blocked by every required Stage (including dynamically added Remediation), not every lower-level Task or the Feature itself. The Feature owner owns convergence and updates the prerequisite set. This gate does not override PR approval, maintainer acceptance or actual delivery requirements."
+  - type: "input"
+    id: "feature"
+    attributes:
+      label: "Parent Feature"
+      description: "Link the native parent Feature."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible Feature owner"
+      description: "Identify the accountable agent or maintainer."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "targets"
+    attributes:
+      label: "Delivery context"
+      description: "Record the Feature delivery target (normally inherited Epic integration branch or main), implementation/candidate branch if distinct, applicable Epic, milestone and PR."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "stages"
+    attributes:
+      label: "Required Stages"
+      description: "Link all required Stages and set their native Blocked by relationships. Add Remediation when required."
+      value: |-
+        - Implementation:
+        - Security review:
+        - UX review (if applicable):
+        - Remediation (if applicable):
+        - Other required Stages (if any):
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve all applicable conditions."
+      value: |-
+        - [ ] Verify every required Stage and blocking prerequisite is Done or explicitly waived, with correct native relationships and no unresolved required correction.
+        - [ ] Identify the final candidate revision and confirm the Feature's acceptance criteria, required tests and applicable CI evidence.
+        - [ ] Verify review results and explicit applicable maintainer UX acceptance against the candidate revision; reassess material changes, re-open affected review work and record unaffected evidence validity.
+        - [ ] Record delivered Bugs, review dispositions and explicit scoped exceptions with rationale and remaining risk.
+        - [ ] Record the final accepted revision, delivery target and linked validation/delivery context; state whether actual qualified integration into the Feature target is pending or already evidenced.
+        - [ ] Keep the Feature open until complete qualified delivery into its designated target; if the Epic branch is this target, do not wait solely for the Epic merge into main.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Delivery readiness result"
+      description: "Record the actual accepted candidate, evidence, disposition and target after all gates have been checked."
+      value: |-
+        ```yaml
+        validation:
+          template: ".github/ISSUE_TEMPLATE/feature-delivery-validation.yml"
+          targetCommit: pending
+          deliveryTarget: pending
+          conclusion: pending # pending | ready | incomplete
+          stages: []
+          evidence: []
+          exceptions: []
+          limitations: []
+        ```
+
+        Pending or incomplete is not acceptance. Reassess on subsequent material changes before delivery.
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true

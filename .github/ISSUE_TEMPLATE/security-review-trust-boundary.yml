@@ -7,7 +7,7 @@ labels:
 body:
   - type: "markdown"
     attributes:
-      value: "Replace SCOPE with the explicit capability or component. Use native Task and technical-task. Attach to the Security review Stage as a native Sub-issue and align its milestone. Inherit the Stage's readiness gate; do not duplicate its native dependency. Add only genuine Task-specific prerequisites. Review only authorized repository source, documented design, configuration, approved deterministic local fixtures and existing CI evidence. Do not perform intrusive or external testing, retrieve secrets, expose sensitive data or publish exploit details. Refer sensitive findings privately through approved maintainer channels. Do not remove or weaken the prefilled objectives. Record justified non-applicability explicitly. The review conclusion is distinct from native issue status."
+      value: "Replace SCOPE with the explicit capability or component. Use native Task and technical-task. Attach to the Security review Stage as a native Sub-issue and align its milestone. Inherit the Stage's readiness gate; do not duplicate its native dependency. Add only genuine Task-specific prerequisites. Confirmed defects requiring correction belong to the Feature Remediation Stage as Bugs; the Bug natively blocks the affected review Task and can be related to its originating implementation Task. Do not duplicate the Stage dependency. Review only authorized repository source, documented design, configuration, approved deterministic local fixtures and existing CI evidence. Do not perform intrusive or external testing, retrieve secrets, expose sensitive data or publish exploit details. Refer sensitive findings privately through approved maintainer channels. Do not remove or weaken the prefilled objectives. Record justified non-applicability explicitly. The review conclusion is distinct from native issue status."
   - type: "input"
     id: "stage"
     attributes:
@@ -81,7 +81,7 @@ body:
     id: "result"
     attributes:
       label: "Review result"
-      description: "Record the actual revision, evidence, limitations and conclusion. Pending is not completed; any necessary code remediation follows its own delivery gates."
+      description: "Record the actual revision, evidence, limitations and conclusion. Pending is not completed; any necessary code remediation follows its own delivery gates in the Feature Remediation Stage. Reassess the recorded result after material changes."
       value: |-
         ```yaml
         review:

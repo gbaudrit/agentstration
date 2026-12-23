@@ -51,7 +51,7 @@ Write issue titles and bodies in English, search for duplicates, and keep titles
 
 ## Branches and commits
 
-Development follows trunk-based development with short-lived branches and pull requests into `main`. Useful prefixes include `feature/`, `fix/`, `docs/`, `refactor/`, and `codex/`. GitFlow and long-lived integration branches are not used.
+Development follows trunk-based development with short-lived branches and pull requests into `main`, or a designated temporary Epic integration branch when coordinated delivery requires it. Features use their explicit delivery target (inherited Epic target when assigned, otherwise `main`) and may close there after qualification. The Epic closes only after aggregate validation and integration into `main`. Staged implementation and remediation may use an explicitly designated candidate branch before final Feature delivery. Useful prefixes include `feature/`, `fix/`, `docs/`, `refactor/`, and `codex/`. GitFlow and long-lived integration branches are not used.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) with one of these primary types:
 
@@ -72,7 +72,7 @@ Keep the subject imperative and describe breaking changes explicitly in the comm
 
 ## Pull requests
 
-Open a focused pull request into `main`, complete the short template, and keep it current with the target branch. CI must pass, review conversations must be resolved, and the final merge should use squash merge. Delete the source branch after merge.
+Open a focused pull request into the designated delivery target, complete the short template, and keep it current with the target branch. CI must pass, review conversations must be resolved, and the final merge should use squash merge. Delete the source branch after merge.
 
 Use the same Conventional Commit form for the pull request title: `type(scope): description`, with an optional scope and optional `!` for a breaking change. The allowed types are `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, and `perf`.
 

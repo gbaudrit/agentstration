@@ -1,0 +1,113 @@
+name: "UX review - Stage"
+description: "Coordinate independent user experience qualification and explicit maintainer acceptance."
+title: "CAPABILITY UX review"
+type: "Stage"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace CAPABILITY with the explicit Feature capability. Attach as a native Sub-issue of the Feature; create a native Blocked by dependency on the implementation Stage, not Security review. Keep the delivery milestone. Select only applicable UX review Tasks proportionately. Remain In progress throughout the review, correction and re-review cycle. Use authorized local or approved preview evidence, documented expectations and sanitized screenshots/manual observations. UX review is separate from Playwright scenario authoring and maintenance; it does not create Playwright-specific Tasks. Implementation retains its required tests and smoke checks."
+  - type: "input"
+    id: "feature"
+    attributes:
+      label: "Parent Feature"
+      description: "Link the native parent Feature by issue number."
+    validations:
+      required: true
+  - type: "input"
+    id: "implementation"
+    attributes:
+      label: "Implementation Stage"
+      description: "Link its implementation Stage and create the native Blocked by dependency."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible reviewer"
+      description: "Identify the authorized responsible agent and any independence limitations."
+    validations:
+      required: true
+  - type: "dropdown"
+    id: "area"
+    attributes:
+      label: "Area"
+      description: "The affected Agentstration browser application or area."
+      options:
+        - "Console"
+        - "Workplace"
+        - "Cross-cutting"
+    validations:
+      required: true
+  - type: "textarea"
+    id: "scope"
+    attributes:
+      label: "Scope"
+      description: "Define changed routes, requirements, expected UX, authorized environment and designated candidate/delivery targets."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "exclusions"
+    attributes:
+      label: "Out of scope"
+      description: "Record exclusions and their justification. Reusable Playwright scenario work is always outside this Stage."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "selection"
+    attributes:
+      label: "Review Task selection"
+      description: "Select required native forms and link their Tasks as Sub-issues. Justify omitted areas."
+      value: |-
+        - [ ] User journey - ux-review-user-journey.yml - Task link / applicability
+        - [ ] Visual consistency - ux-review-visual-consistency.yml - Task link / applicability
+        - [ ] Responsive layout - ux-review-responsive-layout.yml - Task link / applicability
+        - [ ] Accessibility - ux-review-accessibility.yml - Task link / applicability
+        - [ ] Interaction feedback - ux-review-interaction-feedback.yml - Task link / applicability
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve the following mandatory objectives."
+      value: |-
+        - [ ] Record scope, reviewed revision, selected Tasks and exclusions.
+        - [ ] Verify each required Task's evidence and conclusion, including renewed assessment after material changes.
+        - [ ] Create/reuse the Feature Remediation Stage for confirmed blocking defects; verify the affected Tasks are natively blocked by relevant Bugs and re-reviewed after correction.
+        - [ ] Record explicit maintainer acceptance of the qualified UX revision in this Stage or referenced PR/comment; merge or agent acceptance alone is insufficient.
+        - [ ] Confirm reusable Playwright coverage is independent and is not included in this Stage.
+        - [ ] Record consolidated conclusion, sanitized evidence, dispositions and limitations for final Feature delivery.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Review result"
+      description: "Update the result with actual evidence and explicit maintainer acceptance before closing."
+      value: |-
+        ```yaml
+        review:
+          template: ".github/ISSUE_TEMPLATE/ux-review-stage.yml"
+          targetCommit: pending
+          conclusion: pending # pending | passed | findings | incomplete
+          tasksReviewed: []
+          maintainerAcceptance: pending
+          evidence: []
+          findings: []
+          limitations: []
+        ```
+
+        Record the actual revision, evidence, limitations and decisions. Pending or incomplete is not a successful outcome. Required blocking findings must be resolved and their affected review repeated or explicitly excepted by the maintainer.
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true
