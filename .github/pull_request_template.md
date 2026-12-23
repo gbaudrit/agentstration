@@ -15,9 +15,9 @@
 - Relevant documentation updated
 - No unnecessary breaking change introduced
 - Desktop and mobile smoke test completed against the local executable
-- UX test scenario follow-up: #<linked technical task> (starts after implementation closure, maintainer UX validation and merge), or Not applicable — <reason>
+- UX test scenario follow-up: #<linked scenario Task> under #<standalone UX coverage Feature> (starts after implementation closure, maintainer UX validation and merge), or Not applicable — <reason>
 
-<!-- Keep only truthful results. Include test totals/skips when known. For checks not run or not applicable, say so explicitly; the smoke-test bullet is expected for UI changes. A Console or Workplace UX PR must link its independent test-scenario-task (blocked by the implementation issue, not a Sub-issue) or explain why an existing journey already covers the change. The UX PR still maintains existing tests. Close the implementation issue on merge only if all implementation closure prerequisites, including explicit maintainer UX validation, are satisfied. -->
+<!-- Keep only truthful results. Include test totals/skips when known. For checks not run or not applicable, say so explicitly; the smoke-test bullet is expected for UI changes. A Console or Workplace UX PR must link its independent test-scenario-task and the standalone UX coverage Feature that owns it, even for a single scenario (the Task is blocked by the implementation issue but is a Sub-issue only of the coverage Feature), or explain why an existing journey already covers the change. The UX PR still maintains existing tests. Close the implementation issue on merge only if all implementation closure prerequisites, including explicit maintainer UX validation, are satisfied. -->
 
 <!-- Identify the delivery target (main or designated temporary milestone integration branch) and link the implemented Tasks. For non-default targets, reference the Task and close it explicitly after verifying its closure gates; do not rely on auto-closing keywords. Only use auto-closing keywords for main when all closure prerequisites will be satisfied by the merge. Do not auto-close a Feature or Epic umbrella from an intermediate Task or Feature PR. Feature and Epic closure requires complete scope integration into main and satisfaction of their respective acceptance and validation gates. -->
 

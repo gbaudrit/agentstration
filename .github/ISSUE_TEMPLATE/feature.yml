@@ -115,9 +115,10 @@ body:
     id: ux-test-followup
     attributes:
       label: UX test scenario follow-up
-      description: For a Console or Workplace UX change, create an independent Technical task labeled test-scenario-task after this request exists. Link both issues before opening the UX PR, set the test task as blocked by this request using a native dependency (not a Sub-issue), and use the same milestone if assigned. The task starts after implementation closure, maintainer UX validation and merge. Otherwise explain why no new scenario is needed.
+      description: For a Console or Workplace UX change requiring deferred coverage, create or reuse a standalone UX coverage Feature using the Technical task form, even for one scenario. Create each native Task with technical-task and test-scenario-task and attach it to the coverage Feature, not this implementation issue. Before opening the UX PR link both issues, set the scenario as natively blocked by this request, and align the milestone if assigned. Start after implementation closure, maintainer UX validation and merge. Otherwise explain why no new scenario is needed.
       placeholder: |
         Scenario to cover: ...
+        UX coverage Feature: pending creation or reuse
         Linked test-scenario task: pending creation after this feature request has a number
         Or: Not applicable — existing journey ... already covers the change.
     validations:

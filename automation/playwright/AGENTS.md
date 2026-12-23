@@ -15,7 +15,7 @@ These instructions apply to `automation/playwright`.
 - A checkpoint represents a stable user-visible or domain state after the relevant wait condition succeeds. Emit checkpoints after meaningful blocks, not after arbitrary sleeps or individual DOM operations.
 - Workspace creation and selection belong to the workspace page object and journey. Other journeys may select a prepared campaign workspace, but must not silently create, delete, or replace one.
 - Treat a campaign Workspace as test-data isolation, not as localization state. Locale, theme, viewport, product revision, and output evidence remain separate campaign dimensions.
-- For a new scenario tracked by an independent `test-scenario-task` issue, verify its native dependency on the implementation issue, that the implementation issue is closed as Done, that explicit maintainer UX validation is recorded, and that the UX implementation pull request has merged before implementing the journey. Continue to maintain existing browser tests and smoke coverage in the UX pull request; this gate applies to the new scenario only.
+- For a new scenario tracked by an independent `test-scenario-task` issue, verify that it is a native Sub-issue of the standalone UX coverage Feature (required even for one deferred scenario), not of the implementation issue; verify its native dependency on the implementation issue, that the implementation issue is closed as Done, that explicit maintainer UX validation is recorded, and that the UX implementation pull request has merged before implementing the journey. Continue to maintain existing browser tests and smoke coverage in the UX pull request; this gate applies to the new scenario only.
 
 ## Validation
 
