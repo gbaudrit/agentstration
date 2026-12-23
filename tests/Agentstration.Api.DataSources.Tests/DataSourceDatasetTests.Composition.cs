@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
@@ -178,6 +179,52 @@ public sealed partial class DataSourceDatasetTests
             request.Headers.IfMatch.Add(created.Headers.ETag!);
             return await client.SendAsync(request);
         }
+    }
+
+    [TestMethod]
+    public async Task ProjectionCannotJoinAnInFlightAcquisitionFromAnotherDataSourceGeneration()
+    {
+        await using var factory = Factory();
+        var services = factory.Services;
+        var fixture = await PrepareAsync(services, discoverOperation: false);
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = limit.Token;
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        var sources = services.GetRequiredService<DataSourceManagementService>();
+        var acquisitions = services.GetRequiredService<DataSourceAcquisitionService>();
+        var resolver = services.GetRequiredService<IKnowledgeProjectionInputResolver>();
+        var source = await sources.CreateAsync(Source("refresh-partition", fixture,
+            JsonSerializer.SerializeToElement(new { dataset = "first generation" })), ct);
+        var pending = (await acquisitions.StartAsync(source.Value.Namespace, source.Value.Name, Owner, Empty,
+            null, "pending-first-generation", ct)).Value;
+        Assert.IsTrue(pending.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running);
+
+        var dataset = source.Value.Definition.Dataset!;
+        var changed = await sources.PutAsync(source.Value.Namespace, source.Value.Name, Owner, source.Value.Definition with
+        {
+            Dataset = dataset with
+            {
+                Acquisition = dataset.Acquisition with
+                {
+                    Parameters = JsonSerializer.SerializeToElement(new { dataset = "second generation" })
+                }
+            }
+        }, source.ETag, ct);
+        Assert.AreEqual(pending.DataSourceUid, changed.Value.Uid);
+        Assert.AreNotEqual(pending.DataSourceGeneration, changed.Value.Generation);
+        var binding = new KnowledgeDataSourceBinding
+        {
+            Name = "input",
+            DataSource = new(changed.Value.Name, Owner, changed.Value.Namespace),
+            RefreshIfNecessary = true
+        };
+        var dependency = await resolver.ResolveDependencyAsync(Owner, changed.Value.Namespace, binding, ct);
+        var refused = await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+            resolver.ResolveAsync(Owner, changed.Value.Namespace, binding, dependency, null, "new-generation-reader", ct));
+        Assert.AreEqual("knowledge_refresh_unavailable", refused.Code);
+        var unchanged = (await acquisitions.ListAsync(changed.Value.Namespace, changed.Value.Name, Owner, ct)).Single();
+        Assert.AreEqual(pending.Uid, unchanged.Uid);
+        Assert.IsEmpty(unchanged.ProjectionLeases);
     }
 
     private static string? ReadProjectionPayload(KnowledgeProjectionArtifact item)
