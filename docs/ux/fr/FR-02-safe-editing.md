@@ -49,12 +49,12 @@ None
 - [ ] Actions remain reachable without obscuring the last field at desktop/mobile widths and browser zoom, in light/dark themes and en-US/fr-FR.
 
 ## UX test scenario follow-up
-Scenario children [#1099](https://github.com/gbaudrit/agentstration/issues/1099) are published and natively attached. Their new reusable journeys wait for explicit maintainer UX validation and merged implementation PR. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
+Scenario children [#1099](https://github.com/gbaudrit/agentstration/issues/1099) were published under the initial hierarchy. Reconcile them as native Tasks under the independent UX coverage Feature, preserving native implementation dependencies. Their reusable Playwright journeys are separate from UX review and wait for implementation closure, completed applicable UX review with explicit maintainer acceptance (or direct acceptance for unstaged work), and implementation PR merge into the relevant delivery branch. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
 
 Routes: `/agents/new`, `/agents/{Name}`, `/agents/{Name}/run`, `/agents`. Fixtures: deterministic Agent, valid local Model Profile, controllable delayed/failed save and failed deployment responses, no live LLM. Actions: edit/revert, filter profiles, switch structured/YAML views with invalid YAML, cancel/confirm departure, retry a failed save and exercise a delayed save. Success: drafts retained, UI-only changes stay clean, successful save distinguished from failed deployment. Expected failures: validation/server rejection preserves values; duplicate save is prevented; late responses do not erase subsequent edits. Run desktop/mobile and both themes; do not repurpose the Flow Designer journey as proof of ordinary-form coverage.
 
 ## Additional context
-Local planning ID: FR-02. This owns editing behavior; FR-03 owns resource page composition. Existing defects can receive separate Bug reports when they require independent tracking rather than becoming additional feature scope. Proposed labels: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-02. This owns editing behavior; FR-03 owns resource page composition. Existing defects can receive separate Bug reports when they require independent tracking rather than becoming additional feature scope. Proposed labels: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Agent observations](../etat-des-lieux-fiche-agent.md), [interactive prototype](../maquette-ecran-type.md).
