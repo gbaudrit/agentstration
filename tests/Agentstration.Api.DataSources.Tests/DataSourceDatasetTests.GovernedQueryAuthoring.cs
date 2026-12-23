@@ -27,11 +27,13 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    [DataRow(false, false, false)]
-    [DataRow(true, false, false)]
-    [DataRow(true, true, false)]
-    [DataRow(true, false, true)]
-    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails, bool doubleWrapped)
+    [DataRow(false, false, QueryArgumentsShape.Wrapped)]
+    [DataRow(true, false, QueryArgumentsShape.Wrapped)]
+    [DataRow(true, true, QueryArgumentsShape.Wrapped)]
+    [DataRow(true, false, QueryArgumentsShape.DoubleWrapped)]
+    [DataRow(true, false, QueryArgumentsShape.Flat)]
+    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails,
+        QueryArgumentsShape argumentsShape)
     {
         var catalog = Directory.CreateTempSubdirectory("agentstration-knowledge-query-bootstrap-");
         try
@@ -91,7 +93,7 @@ public sealed partial class DataSourceDatasetTests
                       version: 1.0.0
                       operations: [{ unit: feed, name: query }]
                 """);
-            var model = new QueryOfferProbeModel(retained, doubleWrapped);
+            var model = new QueryOfferProbeModel(retained, argumentsShape);
             await using var factory = Factory().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName);
@@ -202,7 +204,9 @@ public sealed partial class DataSourceDatasetTests
         finally { catalog.Delete(recursive: true); }
     }
 
-    private sealed class QueryOfferProbeModel(bool invokeTool, bool doubleWrapped) : IChatClientResolver, IChatClient
+    public enum QueryArgumentsShape { Wrapped, DoubleWrapped, Flat }
+
+    private sealed class QueryOfferProbeModel(bool invokeTool, QueryArgumentsShape argumentsShape) : IChatClientResolver, IChatClient
     {
         public IReadOnlyList<JsonElement> Pages { get; private set; } = [];
 
@@ -231,11 +235,19 @@ public sealed partial class DataSourceDatasetTests
             }
             return Call("read-feed", new { pageSize = 1 });
 
-            Task<ChatResponse> Call(string id, object request) =>
-                Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                    [new FunctionCallContent(id, toolName, new Dictionary<string, object?>
-                    { ["request"] = doubleWrapped ? new { request } : request })]))
+            Task<ChatResponse> Call(string id, object request)
+            {
+                var arguments = argumentsShape switch
+                {
+                    QueryArgumentsShape.Flat => JsonSerializer.SerializeToElement(request).EnumerateObject()
+                        .ToDictionary(property => property.Name, property => (object?)property.Value, StringComparer.Ordinal),
+                    QueryArgumentsShape.DoubleWrapped => new Dictionary<string, object?> { ["request"] = new { request } },
+                    _ => new Dictionary<string, object?> { ["request"] = request }
+                };
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new FunctionCallContent(id, toolName, arguments)]))
                 { FinishReason = ChatFinishReason.ToolCalls });
+            }
         }
 
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
@@ -423,6 +435,25 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsFalse(inactive.Definition.Enabled);
         Assert.IsEmpty(inactive.Definition.Members);
         Assert.HasCount(2, (await toolSets.GetVersionExactAsync(Owner, source.Namespace, set.Name, shared.Definition.Version, default))!.Value.Members);
+
+        // An independently published relay retains its own grant when only Query Use is withdrawn.
+        var independent = await tools.PublishAsync(reference, new("retained-titles", "Retained titles", "1.0.0"), default);
+        var relay = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+            new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, independent.Name), default))!.Value;
+        var relayIdentity = new ResourceAccessIdentity(relay.Uid, Owner, relay.Namespace, relay.Kind);
+        _ = await policies.PutAsync(new(relayIdentity,
+            [new(descendant, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
+        var queryGrant = await policies.PutAsync(new(queryIdentity,
+            [new(descendant, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
+        using (contextScopes.Push(fixture.Context))
+            await tools.ValidateRetainedUseAsync(relay, source, default);
+        _ = await policies.PutAsync(new(queryIdentity, [new(descendant, [ResourceAccessAction.Discover])]), queryGrant.ETag, default);
+        Assert.IsTrue((await policies.EvaluateAsync(relayIdentity, descendant, ResourceAccessAction.Use, default)).Allowed);
+        using (contextScopes.Push(fixture.Context))
+        {
+            var denied = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => tools.ValidateRetainedUseAsync(relay, source, default));
+            Assert.AreEqual("data_source_query_access_denied", denied.Code);
+        }
     }
 
     [TestMethod]

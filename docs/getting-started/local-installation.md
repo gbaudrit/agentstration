@@ -1,5 +1,7 @@
 # Local installation
 
+Install the [Aspire CLI 17.0.2](https://github.com/microsoft/aspire/releases/tag/v17.0.2) and put it on your PATH before building the full solution. The AppHost uses the dashboard and orchestrator from that bundle. Run `aspire --version` to check the selected installation. After upgrading the CLI, restart Visual Studio so it picks up the updated PATH.
+
 Clone the repository, restore the solution, and build it:
 
 ```powershell
@@ -8,6 +10,8 @@ cd agentstration
 dotnet restore Agentstration.slnx
 dotnet build Agentstration.slnx --configuration Release --no-restore
 ```
+
+Aspire builds the orchestrated services when the AppHost starts, including when you launch its `https` profile in Visual Studio. Build `Agentstration.slnx` to compile the AppHost and its services together.
 
 Run the operations Console with the offline deterministic provider:
 
@@ -28,6 +32,10 @@ dotnet run --project src/Agentstration.Workplace.Web
 ```
 
 The same `Agentstration.Web` process is the authoritative server for Console and Workplace APIs. The direct server defaults to the persisted managed provider configuration, which is why the explicit environment override is used in the offline commands above.
+
+## Aspire Dashboard product telemetry
+
+The AppHost opts out of Aspire Dashboard product reporting by default. Application OpenTelemetry data still flows to the local dashboard. Set `ASPIRE_DASHBOARD_TELEMETRY_OPTOUT=false` in the AppHost environment to use Aspire’s product reporting, subject to your IDE’s telemetry settings.
 
 ## Optional Aspire LAN profile
 

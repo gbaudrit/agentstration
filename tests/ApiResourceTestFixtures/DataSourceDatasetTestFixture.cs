@@ -42,7 +42,7 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
     private sealed class SealedOutputInterruption(KnowledgeOutputPublisher inner) : IKnowledgeOutputPublisher
     {
         public IReadOnlyList<KnowledgeSnapshotArtifact>? SealedContent { get; private set; }
-        public async Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+        public async Task<KnowledgePublishedOutput> PublishAsync(ProjectionResource source,
             KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
             IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken)
         {

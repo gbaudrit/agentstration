@@ -65,7 +65,7 @@ public static class ResourceScopePolicy
             or "FunctionKind" or "TransformationFunction" or "StorageType" or "Storage" or "Store" or "StoreProfileDefinition"
             or "StoreProfileVersion" or "DataMaterialization" or "Projection" or "Knowledge" or "KnowledgeVersion" or "KnowledgeBinding" or "KnowledgeInstance"
             or "Schema" or "SchemaVersion" or "DataSource"
-            or "KnowledgeToolExposureVersion" or "DataSourceProfile" or "DataSourceProfileRevision" or "DataSourceQuery" or "DataSourceQueryVersion" or "KnowledgeSource" => InstanceTenantWorkspace,
+            or "KnowledgeToolExposureVersion" or "DataSourceProfile" or "DataSourceProfileRevision" or "DataSourceQuery" or "DataSourceQueryVersion" => InstanceTenantWorkspace,
         "ToolProvider" or "Tool" or "ToolSet" or "ToolSetVersion" or "ToolDefinition" or "ToolDefinitionVersion" => InstanceTenantWorkspace,
         "ToolCategory" or "ToolExecutionHook" or "ConnectedServiceOperationDiscovery" or "DataSourceAcquisition"
             or "DataSourceDiscovery" or "DataSourceAcquisitionTarget" => WorkspaceOnly,

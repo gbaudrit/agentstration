@@ -438,10 +438,14 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 320. [ADR-0320 — Initiators isolate Knowledge and Store instances](0320-initiators-isolate-knowledge-and-store-instances.md)
 
-321. [ADR-0321 — Flow transitions name the target input](0321-flow-transitions-name-the-target-input.md)
+321. [ADR-0321 — Projections own publication and govern Run payloads](0321-projections-own-publication-and-govern-run-payloads.md)
 
-322. [ADR-0322 — ForEach admits collection pages before processing](0322-foreach-admits-collection-pages-before-processing.md)
+322. [ADR-0322 — Disabled Knowledge withholds admitted results](0322-disabled-knowledge-withholds-admitted-results.md)
 
 323. [ADR-0323 — Knowledge collection reads retain the exact acquisition](0323-knowledge-collection-reads-retain-the-exact-acquisition.md)
 
-- [ADR-0324 — Tool call constraints on Flow Agent steps](0324-flow-agent-tool-call-constraints.md)
+324. [ADR-0324 — Tool call constraints on Flow Agent steps](0324-flow-agent-tool-call-constraints.md)
+
+325. [ADR-0325 — Flow transitions name the target input](0325-flow-transitions-name-the-target-input.md)
+
+326. [ADR-0326 — ForEach admits collection pages before processing](0326-foreach-admits-collection-pages-before-processing.md)

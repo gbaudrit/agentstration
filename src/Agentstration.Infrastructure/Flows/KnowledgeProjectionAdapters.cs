@@ -148,7 +148,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 throw Error("projection_access_denied", "The exact Projection input is unavailable to this caller.");
         }
         catch (Exception exception) when (exception is DataSourceValidationException or DataSourceAcquisitionException
-            or ResourceScopeAccessDeniedException)
+            or ResourceScopeAccessDeniedException or AuthorizationDeniedException)
         {
             throw Error("projection_access_denied", "The exact Projection input is unavailable to this caller.");
         }
@@ -229,7 +229,7 @@ public sealed class KnowledgeProjectionInputResolver(
             try
             {
                 StoredResource<DataSourceAcquisitionResource> started;
-                var refreshParameters = acquisitionParameters ?? JsonSerializer.SerializeToElement(new { });
+                var refreshParameters = KnowledgeDefinitionSemantics.AcquisitionParameters(acquisitionParameters);
                 try
                 {
                     started = await acquisitions.StartAsync(source.Value.Namespace, source.Value.Name, source.Value.ScopeRef,
@@ -365,7 +365,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 ? (parameters is null || !parameters.Value.EnumerateObject().Any())
                     && JsonElement.DeepEquals(value.Parameters, dataset.Acquisition.Parameters)
                     && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(value.Dataset.Definition), JsonSerializer.SerializeToElement(dataset))
-                : (parameters is null || JsonElement.DeepEquals(value.Parameters, parameters.Value))
+                : JsonElement.DeepEquals(value.Parameters, KnowledgeDefinitionSemantics.AcquisitionParameters(parameters))
                     && JsonElement.DeepEquals(value.SourceConfiguration, source.Definition.Configuration)
                     && value.Composition?.Profile is { } profile
                     && profile.Uid == dependency.ProfileUid && profile.Version == dependency.ProfileVersion
@@ -532,6 +532,7 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
         {
             DefinitionScopeRef = ResourceScopeRef.Instance,
             VerifiedOrigin = projection.VerifiedOrigin,
+            ProtectedPayloadOwner = projection.Address,
             AuthorityCoordinated = true
         }, token);
     }
@@ -573,6 +574,7 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
                 scope)
             {
                 VerifiedOrigin = request.VerifiedOrigin,
+                ProtectedPayloadOwner = request.PayloadOwner,
                 DefinitionScopeRef = request.Flow.ScopeRef,
                 CausalParentStepName = request.Parent?.StepName,
                 Compositions = request.Compositions,

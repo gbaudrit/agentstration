@@ -54,7 +54,7 @@ public sealed class ArtifactStorageReferenceLimitTests
     private static ArtifactStorageMaterialization Reference(bool store, int count = 1)
     {
         var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
-        var source = new ScopedResourceAddress(scope, ResourceNamespace.Default, "KnowledgeSource", "source");
+        var source = new ScopedResourceAddress(scope, ResourceNamespace.Default, "Projection", "source");
         var target = new StorageContentRequest(new(new(scope, ResourceNamespace.Default, "Storage", "output"),
             Guid.NewGuid(), 1, "binding"), new(scope, source.Address), new());
         var digest = StorageRecordSets.Digest("{}"u8);

@@ -484,7 +484,7 @@ public sealed partial class DataSourceEditorTests
         await rendered.InvokeAsync(clock.Tick);
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid=data-source-discovery-choice]")));
         rendered.Find("[data-testid=data-source-discovery-history-tab]").Click();
-        Assert.HasCount(1, rendered.FindAll("[data-testid=data-source-discovery-row]"));
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll("[data-testid=data-source-discovery-row]")));
     }
 
     [TestMethod]

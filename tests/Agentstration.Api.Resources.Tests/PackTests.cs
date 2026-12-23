@@ -712,7 +712,7 @@ public sealed class PackTests
                 "data-source-profiles/pack-profile.yaml",
                 "data-sources/pack-source.yaml",
                 "a-projections/pack-direct.yaml",
-                "knowledge-sources/pack-knowledge.yaml"),
+                "data-projections/pack-knowledge.yaml"),
             ["flows/pack-acquisition.yaml"] = """
                 apiVersion: agentstration.io/v1
                 kind: Flow
@@ -835,9 +835,9 @@ public sealed class PackTests
                       dataSource: { name: pack-source }
                   projectionFlow: { name: pack-projection, version: 1.0.0, useActiveVersion: false }
                 """,
-            ["knowledge-sources/pack-knowledge.yaml"] = """
+            ["data-projections/pack-knowledge.yaml"] = """
                 apiVersion: agentstration.io/v1
-                kind: KnowledgeSource
+                kind: Projection
                 metadata:
                   name: pack-knowledge
                 definition:
@@ -861,7 +861,7 @@ public sealed class PackTests
         Assert.IsTrue(Array.IndexOf(kinds, DataSourceResourceKinds.DataSourceProfile)
             < Array.IndexOf(kinds, DataSourceResourceKinds.DataSource));
         Assert.IsTrue(Array.IndexOf(kinds, DataSourceResourceKinds.DataSource)
-            < Array.IndexOf(kinds, KnowledgeResourceKinds.KnowledgeSource));
+            < Array.IndexOf(kinds, KnowledgeResourceKinds.Projection));
 
         using var installContent = ArchiveContent(bytes, "knowledge.pack.zip");
         using var installedResponse = await client.PostAsync("/api/packs", installContent);
@@ -869,10 +869,11 @@ public sealed class PackTests
         var ns = new ResourceNamespace("agentstration.test-pack");
         var directAddress = new ScopedResourceAddress(ResourceScopeRef.Workspace(requestContext.WorkspaceId), ns, ProjectionKinds.Projection, "pack-direct");
         var direct = await factory.Services.GetRequiredService<ProjectionManagementService>().GetAsync(directAddress, default);
+        Assert.IsNotNull(direct.Value.Composition);
         Assert.AreEqual(ns, direct.Value.Composition.ProjectionFlow.Namespace);
         Assert.AreEqual(ns, direct.Value.Composition.DataSources.Single().DataSourceNamespace);
         Assert.AreEqual("pack-source", direct.Value.Composition.DataSources.Single().DataSourceName);
-        var knowledgeSources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var knowledgeSources = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var source = await knowledgeSources.GetAsync(new("pack-knowledge", ns), default);
         Assert.IsNotNull(source);
         var ready = source.Value.Status.Conditions.Single(value => value.Type == "Ready");

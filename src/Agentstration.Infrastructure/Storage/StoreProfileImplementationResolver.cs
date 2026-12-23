@@ -126,6 +126,17 @@ internal sealed class StoreProfileImplementationResolver(IResourceStore resource
         operations.Any(operation => operation.Profile == AscStoreLifecycle.Profile && operation.Operation == AscStoreLifecycle.Delete)
             ? StoreDeletionGuarantee.ActiveData : StoreDeletionGuarantee.None;
 
+    internal static IReadOnlyList<StoreOperationRequirement> PlannedLocalOperations(string type, string version, JsonElement envelope)
+    {
+        var supported = (type, version) switch
+        {
+            var value when value == (Local.ContributionId, Local.Version) => LocalOperations,
+            var value when value == (RetirableLocal.ContributionId, RetirableLocal.Version) => RetirableOperations,
+            _ => throw new StoreException("store_profile_type_incompatible", "The planned local Store type is unavailable.")
+        };
+        return AvailableLocal(supported, LocalPolicy(envelope));
+    }
+
     internal static void ValidatePlannedLocal(string storeType, string version, JsonElement options,
         IReadOnlyList<StoreOperationRequirement> operations, StoreDeletionGuarantee minimum, JsonElement envelope)
     {

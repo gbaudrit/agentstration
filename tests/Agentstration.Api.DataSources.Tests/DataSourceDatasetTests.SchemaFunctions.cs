@@ -129,10 +129,10 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(parent.Value.Uid, pinnedFlow.Value.Graph!.Steps.OfType<TransformFlowStepDefinition>().Single().FunctionSchemaSnapshots!["itemSchema"].SchemaUid);
             explode = new() { Flow = new("explode-flow", FlowCallVersionStrategy.Exact, "1.0.0", ScopeRef: Owner) };
         }
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "shared-items" },
             Definition = new()
@@ -167,7 +167,7 @@ public sealed partial class DataSourceDatasetTests
                     SchemaResourceKinds.Schema, parent.Value.Name), parent.ETag, token);
             };
         }
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         var projection = await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, projection.Value.State);
         var snapshot = (await factory.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
@@ -190,7 +190,7 @@ public sealed partial class DataSourceDatasetTests
         }
         if (itemMode == "inline")
         {
-            var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+            var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
             var invalid = explode with
             {
                 Parameters = JsonSerializer.SerializeToElement(new

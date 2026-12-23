@@ -4774,7 +4774,7 @@
         "/knowledge-sources"
       ],
       "renderer": "ResourceCollectionTemplate",
-      "itemType": "KnowledgeSourceResource",
+      "itemType": "ProjectionResource",
       "identityLabel": "KnowledgeSource",
       "scope": true,
       "state": true,

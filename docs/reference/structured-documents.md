@@ -318,7 +318,7 @@ active Snapshot in place. Structured JSON outputs are admitted in arrival order
 up to the configured publication limit. The Snapshot records a warning when data
 is omitted. A file output remains available for projected file content.
 
-Use `POST /api/knowledgesources/{name}/content/query-documents` to query a
+Use `POST /api/projections/{name}/content/query-documents` to query a
 contribution. The service validates OData syntax and model binding before
 starting automatic preparation. A historical Snapshot uses its own adopted model
 and reauthorizes access. The API accepts an optional exact profile constraint.
@@ -376,14 +376,14 @@ and [0225](../decisions/0225-structured-storage-does-not-define-memory-policy.md
 
 ### Knowledge Tool proposals and contribution selection
 
-`GET /api/knowledgesources/{name}/tool-proposal` calculates proposed access Tools
+`GET /api/projections/{name}/tool-proposal` calculates proposed access Tools
 from the saved source and metadata. Detailed describe exposes the record schema and exact per-publication profile, options, capabilities and limits independently of Tool argument and response schemas. It returns a `digest`, source identity and
 generation, readiness/issues, and per-Tool route, description, contracts,
 contribution/profile selection and comparison state. It does not publish or read
 content. Existing namespace/scope/context conventions apply.
 
 Send that digest as `proposalDigest` with the version and approval setting to
-`POST /api/knowledgesources/{name}/tool-exposure`. A changed reviewed proposal
+`POST /api/projections/{name}/tool-exposure`. A changed reviewed proposal
 returns `409` with `knowledge_tool_proposal_stale`; refresh and review before
 retrying. Legacy explicit publication calls without a digest still calculate
 current eligibility, but do not assert a previous review.
@@ -436,7 +436,7 @@ The overview returns
 `toolSummaries` and input descriptions while omitting full `tools` contracts,
 contribution schemas and document-ID lists. Detailed selection refuses unknown
 or unassigned inputs with `knowledge_describe_input_not_exposed`. The native REST operation
-is `POST /api/knowledgesources/{name}/content/describe`. Discovery returns recorded
+is `POST /api/projections/{name}/content/describe`. Discovery returns recorded
 metadata and exact published access references, including their callable names.
 Agent calls are filtered by the trusted assigned Tool inventory, not an inventory
 supplied in business arguments. An unavailable or retired Snapshot is reported

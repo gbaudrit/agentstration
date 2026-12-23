@@ -22,7 +22,6 @@ internal static class PacksServiceCollectionExtensions
         services.AddSingleton<IPackResourceHandler, DataMaterializationPackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, DataSourceProfilePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, DataSourcePackResourceHandler>();
-        services.AddSingleton<IPackResourceHandler, KnowledgeSourcePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, KnowledgePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, StoreProfilePackResourceHandler>();
         services.AddSingleton<IPackResourceHandler, ProjectionPackResourceHandler>();

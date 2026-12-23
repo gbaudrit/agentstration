@@ -45,6 +45,7 @@ public sealed record RuntimeExecutionToolMaterial(
     [System.Text.Json.Serialization.JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool UsesDataSourceQueryCursor { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public string? CanonicalToolId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool RequiresBoundApproval => RequiresApproval && CanonicalToolId is not null;
 }
 
 public sealed record RuntimeExecutionAgentMaterial(

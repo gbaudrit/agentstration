@@ -1,4 +1,4 @@
-# ADR-0322 — ForEach admits collection pages before processing
+# ADR-0326 — ForEach admits collection pages before processing
 
 ## Status
 

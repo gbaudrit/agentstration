@@ -56,6 +56,9 @@ export async function exerciseToolExecution(
   expect(afterRealExecution.flowRuns).toBe(beforeSimulation.flowRuns);
   expect(afterRealExecution.runtimeRuns).toBe(beforeSimulation.runtimeRuns);
   await context.checkpoint({ name: Checkpoints.toolExecution.realResult, page: context.pages.page, target: tools.result });
+  await tools.assertNotificationInMenu(
+    'Playwright execution', 'This notification proves the real Tool output.', 'Playwright simulation',
+  );
 
   const fixtures = await tools.createNonSimulableTools(context.consoleUrl);
   await tools.open(context.consoleUrl, fixtures.executable);

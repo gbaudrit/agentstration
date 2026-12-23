@@ -20,7 +20,7 @@ public sealed partial class ApiClientTests
         var selected = client.WithOwner(ResourceScopeRef.Instance);
         Assert.IsNull(await selected.GetExposureAsync(ResourceNamespace.Parse("research"), "sample"));
         Assert.IsNull(await client.GetExposureAsync(ResourceNamespace.Default, "sample"));
-        Assert.AreEqual("/api/knowledgesources/sample/tool-exposure?namespace=research&scopeRef=%2Finstance", paths[0]);
-        Assert.AreEqual("/api/knowledgesources/sample/tool-exposure", paths[1]);
+        Assert.AreEqual("/api/projections/sample/tool-exposure?namespace=research&scopeRef=%2Finstance", paths[0]);
+        Assert.AreEqual("/api/projections/sample/tool-exposure", paths[1]);
     }
 }

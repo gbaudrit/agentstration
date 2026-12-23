@@ -66,8 +66,20 @@ public sealed partial class DataSourceDatasetTests
         {
             type = "object", properties = new { specimens = arraySchema }, required = new[] { "specimens" }
         });
-        var destination = await storage.AdoptAsync(services, Owner, "colored-specimens",
-            StructuredStorageFixture.InlineSchema(sourceSchema), ["label", "edition"], "/specimens", pinProfileModel: true);
+        var logical = StructuredStorageFixture.InlineSchema(sourceSchema);
+        var destination = await storage.AdoptAsync(services, Owner, "colored-specimens", logical,
+            ["label", "edition"], "/specimens", pinProfileModel: true);
+        var freshness = scenario is "initial" or "refresh" or "refresh-disabled";
+        if (freshness)
+        {
+            var mappings = services.GetRequiredService<DataMaterializationService>();
+            var draft = new DataMaterializationPreviewRequest(new(logical, new("/specimens", [new("label"), new("edition")])),
+                Owner, destination.Destination.Address.Namespace);
+            var preview = await mappings.PreviewAsync(draft, ct);
+            Assert.IsNotNull(preview.Fingerprint, JsonSerializer.Serialize(preview.Diagnostics));
+            var mapping = await mappings.PublishAsync(new("specimen-mapping", "Specimen mapping", "1.0.0", draft, preview.Fingerprint), ct);
+            destination = new(destination.Destination, destination.EntitySetUid) { Materialization = mapping };
+        }
         var prepared = Source("colored-specimens", fixture, JsonSerializer.SerializeToElement(new { dataset = "colors" }));
         var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(prepared with
         {
@@ -81,14 +93,14 @@ public sealed partial class DataSourceDatasetTests
             }
         }, ct);
 
-        var freshness = scenario is "initial" or "refresh" or "refresh-disabled";
         if (freshness)
         {
             var destinationAddress = destination.Destination.Address;
             var store = await services.GetRequiredService<StoreService>().GetAsync(Owner, destinationAddress.Namespace, destinationAddress.Name, ct);
             await services.GetRequiredService<StoreProducerRegistry>().ConfigureAsync(destinationAddress, Guid.NewGuid(),
                 new(new(new(Owner, source.Value.Namespace, source.Value.Kind, source.Value.Name), source.Value.Uid, source.Value.Generation),
-                    new(), new(TimeSpan.FromMinutes(1), scenario != "refresh-disabled")), store.ETag, ct);
+                    new(destination.EntitySetUid), new(TimeSpan.FromMinutes(1), scenario != "refresh-disabled"),
+                    destination.Materialization), store.ETag, ct);
         }
         DataSourceAcquisitionResource? initial = null;
         if (scenario != "initial")
@@ -327,6 +339,7 @@ public sealed partial class DataSourceDatasetTests
         using var created = await client.PostAsJsonAsync("/api/projections", new CreateProjectionRequest("project-specimens", new()
         {
             DisplayName = "Project specimens",
+            Output = new(fixture.Storage, new(Write: true)),
             ProjectionFlow = new() { Name = projectionFlow, ScopeRef = Owner },
             DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
         }, Owner), ct);

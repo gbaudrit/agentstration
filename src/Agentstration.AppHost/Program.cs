@@ -1,5 +1,6 @@
 using Agentstration.AppHost;
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
 using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
@@ -164,7 +165,8 @@ var crawl4AiAllowedPorts = builder.Configuration.GetSection("Crawl4AI:AllowedPor
 var aepInferenceTimeout = builder.Configuration["Agentstration:Aep:Inference:Timeout"];
 var ollamaInferenceTimeout = builder.Configuration["Ollama:Inference:Timeout"];
 
-var ollamaExtension = builder.AddProject<Projects.Agentstration_Extensions_Ollama>("ollama-extension")
+var ollamaExtension = builder.AddDotnetProject(
+    "ollama-extension", "../extensions/Agentstration.Extensions.Ollama/Agentstration.Extensions.Ollama.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("Ollama__Endpoint", parsedOllamaEndpoint.AbsoluteUri)
     .WithHttpHealthCheck("/health")
@@ -172,21 +174,25 @@ var ollamaExtension = builder.AddProject<Projects.Agentstration_Extensions_Ollam
 if (ollamaInferenceTimeout is not null)
     ollamaExtension.WithEnvironment("Ollama__Inference__Timeout", ollamaInferenceTimeout);
 
-var llamaCppExtension = builder.AddProject<Projects.Agentstration_Extensions_LlamaCpp>("llama-cpp-extension")
+var llamaCppExtension = builder.AddDotnetProject(
+    "llama-cpp-extension", "../extensions/Agentstration.Extensions.LlamaCpp/Agentstration.Extensions.LlamaCpp.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("LlamaCpp__Endpoint", parsedLlamaCppEndpoint.AbsoluteUri)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
-var localAiExtension = builder.AddProject<Projects.Agentstration_Extensions_LocalAI>("localai-extension")
+var localAiExtension = builder.AddDotnetProject(
+    "localai-extension", "../extensions/Agentstration.Extensions.LocalAI/Agentstration.Extensions.LocalAI.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("LocalAI__Endpoint", parsedLocalAiEndpoint.AbsoluteUri)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
-var gitExtension = builder.AddProject<Projects.Agentstration_Extensions_Git>("git-source-extension")
+var gitExtension = builder.AddDotnetProject(
+    "git-source-extension", "../extensions/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
-var utilitiesExtension = builder.AddProject<Projects.Agentstration_Extensions_Utilities>("utilities-extension")
+var utilitiesExtension = builder.AddDotnetProject(
+    "utilities-extension", "../extensions/Agentstration.Extensions.Utilities/Agentstration.Extensions.Utilities.csproj")
     .WithEnvironment("Agentstration__Slot", slot)
     .WithHttpHealthCheck("/health")
     .WithDynamicHostPorts(dynamicApplicationPorts);
@@ -200,7 +206,8 @@ var developmentExtensions = new List<DevelopmentAepExtension>
 };
 if (foundryEnabled)
 {
-    var foundryExtension = builder.AddProject<Projects.Agentstration_Extensions_Foundry>("foundry-extension")
+    var foundryExtension = builder.AddDotnetProject(
+        "foundry-extension", "../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj")
         .WithEnvironment("Agentstration__Slot", slot)
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts);
@@ -218,7 +225,8 @@ if (foundryEnabled)
 }
 if (openApiEnabled)
 {
-    var openApiExtension = builder.AddProject<Projects.Agentstration_Extensions_OpenApi>("openapi-extension")
+    var openApiExtension = builder.AddDotnetProject(
+        "openapi-extension", "../extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj")
         .WithEnvironment("Agentstration__Slot", slot)
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts);
@@ -248,8 +256,9 @@ var extensionHostingStartupExclusions = DevelopmentHostingStartup.ExcludeApiEndp
     builder.Configuration[DevelopmentHostingStartup.ExclusionsKey]);
 if (openDalEnabled)
 {
-    var openDalExtension = builder.AddProject<Projects.Agentstration_Extensions_OpenDal>(
-            "opendal-extension", options => options.ExcludeLaunchProfile = true)
+    var openDalExtension = builder.AddDotnetProject(
+        "opendal-extension", "../extensions/Agentstration.Extensions.OpenDal/Agentstration.Extensions.OpenDal.csproj",
+        options => options.ExcludeLaunchProfile = true)
         .WithHttpEndpoint(port: 5189, name: "http")
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts)
@@ -268,7 +277,9 @@ if (openDalEnabled)
 }
 if (postgreSqlDocumentsEnabled)
 {
-    var extension = builder.AddProject<Projects.Agentstration_Extensions_PostgreSql>("postgresql-documents-extension", options => options.ExcludeLaunchProfile = true)
+    var extension = builder.AddDotnetProject(
+        "postgresql-documents-extension", "../extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj",
+        options => options.ExcludeLaunchProfile = true)
         .WithHttpEndpoint(port: 5190, name: "http")
         .WithDynamicHostPorts(dynamicApplicationPorts)
         .WithEnvironment("PostgreSqlDocuments__AllowPairedClient", usePairingCode ? "true" : "false")
@@ -291,7 +302,8 @@ if (postgreSqlDocumentsEnabled)
 if (crawl4AiEnabled)
 {
     var crawl4AiTokenFile = builder.Configuration["Crawl4AI:ApiTokenFile"];
-    var crawl4AiExtension = builder.AddProject<Projects.Agentstration_Extensions_Crawl4AI>("crawl4ai-extension")
+    var crawl4AiExtension = builder.AddDotnetProject(
+        "crawl4ai-extension", "../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj")
         .WithEnvironment("Agentstration__Slot", slot)
         .WithEnvironment("Crawl4AI__ContentDirectory", Path.Combine(slotDataPath, "crawl4ai-content"))
         .WithHttpHealthCheck("/health/ready")
@@ -364,8 +376,9 @@ if (hindsight is not null)
     var hindsightSettings = builder.Configuration.GetSection("Hindsight");
     var keyFile = DevelopmentBase64SecretFile.Provision(Path.Combine(slotDataPath, "hindsight-bank-identity"));
     var bankIdentityKey = builder.AddParameter("hindsight-bank-identity-key", () => File.ReadAllText(keyFile).Trim(), secret: true);
-    var extension = builder.AddProject<Projects.Agentstration_Extensions_Hindsight>(
-            extensionName, options => options.ExcludeLaunchProfile = true)
+    var extension = builder.AddDotnetProject(
+        extensionName, "../extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj",
+        options => options.ExcludeLaunchProfile = true)
         .WithHttpEndpoint(port: hindsight.ExtensionPort, name: "http")
         .WithHttpHealthCheck("/health")
         .WithDynamicHostPorts(dynamicApplicationPorts)
@@ -433,7 +446,7 @@ var bffWorkloadCredential = DevelopmentBase64SecretFile.Provision(
 var runtimeWorkerCredentials = AwpDevelopmentWorkerCredentials.Provision(
     Path.Combine(slotDataPath, "awp-workers"), instanceId, runtimeWorkerCount);
 
-var console = builder.AddProject<Projects.Agentstration_Web>("agentstration-console")
+var console = builder.AddDotnetProject("agentstration-console", "../Agentstration.Web/Agentstration.Web.csproj")
     .WithHttpDiagnostics(builder.Configuration)
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("Agentstration__InstanceId", instanceId)
@@ -546,7 +559,8 @@ console
 for (var index = 0; index < runtimeWorkerCredentials.Count; index++)
 {
     var credential = runtimeWorkerCredentials[index];
-    builder.AddProject<Projects.Agentstration_Runtime_Worker_MicrosoftAgentFramework>($"runtime-worker-{index + 1}")
+    builder.AddDotnetProject(
+        $"runtime-worker-{index + 1}", "../Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj")
         .WithHttpDiagnostics(builder.Configuration)
         .WithEnvironment("Agentstration__Slot", slot)
         .WithEnvironment("Agentstration__RuntimeWorker__AuthorityUrl", console.GetEndpoint("http"))
@@ -560,7 +574,8 @@ for (var index = 0; index < runtimeWorkerCredentials.Count; index++)
         .WaitForStart(console);
 }
 
-var workplace = builder.AddProject<Projects.Agentstration_Workplace_Web>("agentstration-workplace")
+var workplace = builder.AddDotnetProject(
+    "agentstration-workplace", "../Agentstration.Workplace.Web/Agentstration.Workplace.Web.csproj")
     .WithHttpDiagnostics(builder.Configuration)
     .WithEnvironment("Agentstration__Slot", slot)
     .WithEnvironment("Agentstration__InstanceId", instanceId)
@@ -583,8 +598,8 @@ if (lanEnabled)
 await builder.Build().RunAsync();
 
 static void ConfigureSharedKeyExtension(
-    IResourceBuilder<ProjectResource> resource,
-    IResourceBuilder<ProjectResource> authority,
+    IResourceBuilder<DotnetProjectResource> resource,
+    IResourceBuilder<DotnetProjectResource> authority,
     string slotDataPath,
     string resourceName,
     string path) => resource
@@ -596,8 +611,8 @@ static void ConfigureSharedKeyExtension(
     .WithEnvironment("Aep__SharedKeyFile__AllowInsecureHttp", "true");
 
 static void ConfigurePairingCode(
-    IResourceBuilder<ProjectResource> extension,
-    IResourceBuilder<ProjectResource> authority,
+    IResourceBuilder<DotnetProjectResource> extension,
+    IResourceBuilder<DotnetProjectResource> authority,
     string slotDataPath,
     string resourceName) => extension
     .WithEnvironment("Aep__EnrollmentMode", "PairingCode")
@@ -607,7 +622,7 @@ static void ConfigurePairingCode(
     .WithEnvironment("Aep__PairingCode__AllowInsecureHttp", "true");
 
 static void ConfigureSharedKey(
-    IResourceBuilder<ProjectResource> resource,
+    IResourceBuilder<DotnetProjectResource> resource,
     string extensionId,
     string registrationName,
     string path)
@@ -623,4 +638,4 @@ static void ConfigureSharedKey(
 sealed record DevelopmentAepExtension(
     string ExtensionId,
     string ResourceName,
-    IResourceBuilder<ProjectResource> Resource);
+    IResourceBuilder<DotnetProjectResource> Resource);

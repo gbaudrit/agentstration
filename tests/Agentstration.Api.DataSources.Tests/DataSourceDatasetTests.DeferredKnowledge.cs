@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Awp.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
@@ -70,7 +71,9 @@ public sealed partial class DataSourceDatasetTests
         using var probe = new DeferredKnowledgeProbe();
         await using var factory = DeferredKnowledgeFactory(probe, ollamaModel, restartDirectory);
         if (ollamaModel is not null) factory.UseKestrel(0);
-        var firstWorker = await StartDeferredKnowledgeWorkerAsync(factory, ollamaModel is not null, ct);
+        var firstOrigin = new AwpOriginProbe();
+        var resumedOrigin = new AwpOriginProbe();
+        var firstWorker = await StartDeferredKnowledgeWorkerAsync(factory, ollamaModel is not null, firstOrigin.Intercept, ct);
         var firstWorkerStopped = false;
         try
         {
@@ -212,9 +215,15 @@ public sealed partial class DataSourceDatasetTests
                 using var conflicting = await approvalsClient.PostAsJsonAsync($"{inputsUri}/{approval.Id}/response", new { value = false }, ct);
                 Assert.AreEqual(HttpStatusCode.Conflict, conflicting.StatusCode, await conflicting.Content.ReadAsStringAsync(ct));
             }
-            await using var otherWorker = await StartDeferredKnowledgeWorkerAsync(restarted ?? factory, ollamaModel is not null, ct);
+            await using var otherWorker = await StartDeferredKnowledgeWorkerAsync(restarted ?? factory, ollamaModel is not null,
+                resumedOrigin.Intercept, ct);
             var resumed = await FinishedAsync(deferred);
             Assert.AreEqual(RuntimeRunState.Succeeded, resumed.Status.State, JsonSerializer.Serialize(resumed.Status));
+            if (ollamaModel is null)
+            {
+                firstOrigin.AssertMatches(deferred.Id, resumed.Properties.VerifiedOrigin);
+                resumedOrigin.AssertMatches(deferred.Id, resumed.Properties.VerifiedOrigin);
+            }
             var completed = await AssignmentAsync(deferred);
             Assert.AreEqual(waiting.Id, completed.Id);
             Assert.HasCount(2, completed.Attempts);
@@ -431,11 +440,45 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<IAsyncDisposable> StartDeferredKnowledgeWorkerAsync(WebApplicationFactory<Program> factory,
-        bool separateProcess, CancellationToken ct) => separateProcess
+        bool separateProcess, Func<HttpMessageHandler, HttpMessageHandler> configureTransport, CancellationToken ct) => separateProcess
         ? await DeferredKnowledgeProcessWorker.StartAsync(factory, ct)
-        : await AwpTestWorker.StartAsync(factory);
+        : await AwpTestWorker.StartAsync(factory, configureTransport);
 
-    private static async Task<(KnowledgeSourceId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
+    private sealed class AwpOriginProbe
+    {
+        private readonly ConcurrentDictionary<string, AwpExecutionOrigin> origins = new(StringComparer.Ordinal);
+
+        public HttpMessageHandler Intercept(HttpMessageHandler inner) => new MaterialTransport(inner, origins);
+
+        public void AssertMatches(string runId, ExecutionOriginEvidence? expected)
+        {
+            Assert.IsNotNull(expected);
+            Assert.IsTrue(origins.TryGetValue(runId, out var actual), "The authenticated Worker did not receive any origin for this Run.");
+            Assert.AreEqual(expected.Identity.Kind.ToString(), actual.InitiatorIdentity.Kind.ToString());
+            Assert.AreEqual(expected.Identity.Uid, actual.InitiatorIdentity.Uid);
+            Assert.AreEqual(expected.Occurrence.Kind.ToString(), actual.InitiatorRun.Kind.ToString());
+            Assert.AreEqual(expected.Occurrence.Uid, actual.InitiatorRun.Uid);
+        }
+
+        private sealed class MaterialTransport(HttpMessageHandler inner, ConcurrentDictionary<string, AwpExecutionOrigin> origins)
+            : DelegatingHandler(inner)
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                var response = await base.SendAsync(request, ct);
+                if (response.IsSuccessStatusCode && request.RequestUri?.AbsolutePath == AwpProtocol.ExecutionMaterialPath)
+                {
+                    var json = await response.Content.ReadAsStringAsync(ct);
+                    var envelope = JsonSerializer.Deserialize<AwpEnvelope<AwpGetExecutionMaterialResponse>>(json, AwpProtocol.JsonOptions);
+                    if (envelope?.Payload.Material is { Origin: { } origin } material)
+                        origins[material.RunId] = origin;
+                }
+                return response;
+            }
+        }
+    }
+
+    private static async Task<(ProjectionId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
         Fixture input, StructuredStorageFixture storage, CancellationToken ct)
     {
         var draft = Source("deferred-structured-input", input, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
@@ -454,10 +497,10 @@ public sealed partial class DataSourceDatasetTests
                     }
                 }
             }));
-        var source = await services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var source = await services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "deferred-structured-knowledge" },
             Definition = new()
@@ -472,7 +515,7 @@ public sealed partial class DataSourceDatasetTests
                     } }]
             }
         }, ct);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var access = services.GetRequiredService<KnowledgeAccessService>();
         var profile = (await access.DescribeDocumentsAsync(id, null, ct)).QueryProfiles.Single();
         var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = Empty, PageSize = 10 };
@@ -483,15 +526,16 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false)
+        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false, ResourceScopeRef? owner = null)
     {
+        var scope = owner ?? Owner;
         var agents = services.GetRequiredService<AgentManagementService>();
         var agent = await agents.PutAgentAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = AgentResourceKinds.Agent,
             Metadata = new() { Name = agentName },
-            ScopeRef = Owner,
+            ScopeRef = scope,
             Definition = new AgentProperties
             {
                 DisplayName = "Deferred Knowledge reader",
@@ -501,7 +545,7 @@ public sealed partial class DataSourceDatasetTests
                 Tools = queryTools
             }
         }, null, true, ct);
-        await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, Owner, agent.Value.Generation, ct);
+        await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, scope, agent.Value.Generation, ct);
         return agent.Value;
     }
 

@@ -32,7 +32,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
         "knowledge_output_document_limit", FormattableString.Invariant(
             $"Knowledge publication: received {received} documents; the effective publication limit is {maximum}."));
 
-    public async Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+    public async Task<KnowledgePublishedOutput> PublishAsync(ProjectionResource source,
         KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
         IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken)
     {

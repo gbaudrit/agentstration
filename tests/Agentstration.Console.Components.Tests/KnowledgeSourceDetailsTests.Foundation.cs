@@ -98,9 +98,9 @@ public sealed partial class KnowledgeSourceEditorTests
         var page = context.Render<KnowledgeSourceDetails>(p => p.Add(x => x.Name, source.Name));
         DataSourceScreenTestSupport.Select(page, "definition/identity");
         page.Find("[data-testid=knowledge-source-display-name]").Input("Private old context draft");
-        var pending = new TaskCompletionSource<ResourceSnapshot<KnowledgeSourceResource>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new TaskCompletionSource<ResourceSnapshot<ProjectionResource>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var next = source with { Uid = Guid.NewGuid(), Metadata = source.Metadata with { Name = "next-source" }, Definition = source.Definition with { DisplayName = "Next resource" } };
-        client.ReadSource = name => name == source.Name ? pending.Task : Task.FromResult(new ResourceSnapshot<KnowledgeSourceResource>(next, "next-etag"));
+        client.ReadSource = name => name == source.Name ? pending.Task : Task.FromResult(new ResourceSnapshot<ProjectionResource>(next, "next-etag"));
         var refresh = page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
         page.Render(p => p.Add(x => x.Name, next.Name));
         pending.SetResult(new(source, "obsolete-etag")); await refresh;

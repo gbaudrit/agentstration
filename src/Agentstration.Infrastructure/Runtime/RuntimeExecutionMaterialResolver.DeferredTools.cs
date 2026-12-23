@@ -28,7 +28,7 @@ public sealed partial class RuntimeExecutionMaterialResolver
         }
         if (knowledge is not null)
         {
-            try { selected.AddRange(await knowledge.DeferredDataSourceToolsAsync(agent, cancellationToken)); }
+            try { selected.AddRange(await knowledge.DeferredBoundToolsAsync(agent, cancellationToken)); }
             catch (AgentDefinitionValidationException exception)
             { throw new RuntimeExecutionMaterialException(exception.Code, exception.Message); }
         }
@@ -47,12 +47,17 @@ public sealed partial class RuntimeExecutionMaterialResolver
             var knowledgeTool = pin.Id.StartsWith(RuntimeKnowledgeAdmission.DeferredReferencePrefix, StringComparison.Ordinal);
             var tool = material.Agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
                 && value.Generation == pin.Generation && value.ScopeRef == pin.ScopeRef
-                && value.Namespace == pin.Namespace && value.Execution?.Deferred == true
-                && (knowledgeTool ? value.KnowledgeDataSource is not null
-                    && RuntimeKnowledgeAdmission.DeferredReferencePrefix + value.Name == pin.Id : value.Id == pin.Id));
+                && value.Namespace == pin.Namespace
+                && (knowledgeTool
+                    ? (value.RequiresBoundApproval || value.KnowledgeDataSource is not null && value.Execution?.Deferred == true)
+                        && RuntimeKnowledgeAdmission.DeferredReferencePrefix + value.Name == pin.Id
+                    : value.Execution?.Deferred == true && value.Id == pin.Id));
             if (tool is null) throw InvalidSelection();
             deferredIds.Add(tool.Id);
         }
+
+        if (material.Agent.Tools.Any(tool => tool.RequiresBoundApproval && !deferredIds.Contains(tool.Id, StringComparer.Ordinal)))
+            throw InvalidSelection();
 
         return material with { DeferredToolIds = deferredIds, DeferredResume = ReadDeferredToolResume(assignment) };
     }
@@ -74,7 +79,8 @@ public sealed partial class RuntimeExecutionMaterialResolver
         CancellationToken cancellationToken)
     {
         if (resources is null) throw InvalidSelection();
-        foreach (var tool in agents.SelectMany(agent => agent.Tools).Where(tool => tool.Execution?.Deferred == true))
+        foreach (var tool in agents.SelectMany(agent => agent.Tools)
+                     .Where(tool => tool.Execution?.Deferred == true && !(tool.RequiresBoundApproval && tool.BoundExposure is not null)))
         {
             if (tool is not { ScopeRef: { } scope, Uid: { } uid, Generation: { } generation }) throw InvalidSelection();
             var name = tool.CanonicalToolId ?? ToolResourceIdentity.ParseCatalogId(tool.Id).Name;

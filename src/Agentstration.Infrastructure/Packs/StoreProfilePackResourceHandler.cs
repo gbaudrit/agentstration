@@ -3,6 +3,7 @@ using Agentstration.Packs;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
@@ -102,7 +103,8 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
         {
             Description = portable.Description,
             Enabled = portable.Enabled,
-            MinimumDeletionGuarantee = portable.MinimumDeletionGuarantee
+            MinimumDeletionGuarantee = portable.MinimumDeletionGuarantee,
+            ExpectedModel = portable.ExpectedModel
         };
         var snapshot = await profiles.PreviewAsync(new(name, definition, scope, ns), ct);
         return (definition, snapshot);
@@ -123,14 +125,19 @@ internal sealed class StoreProfilePackResourceHandler(StoreProfileManagementServ
     private ScopedResourceAddress Address(ResourceNamespace ns, string name) =>
         new(scopes.DefaultScopeRef(Kind), ns, Kind, name);
 
-    private static Declaration Read(PackResourceDocument resource) =>
-        ResourceManifestSerializer.FromJson<Declaration>(resource.Manifest.GetRawText()) is { Definition.Storage: not null } declaration ? declaration
-            : throw Invalid("A Store profile requires a named Storage binding and provider options.");
+    private static Declaration Read(PackResourceDocument resource)
+    {
+        if (ResourceManifestSerializer.FromJson<Declaration>(resource.Manifest.GetRawText()) is not { Definition.Storage: not null } declaration)
+            throw Invalid("A Store profile requires a named Storage binding and provider options.");
+        if (declaration.Definition.ExpectedModel is { } model && model is not { Inline: not null, Reference: null })
+            throw Invalid("A portable expected Store model requires an inline schema.");
+        return declaration;
+    }
 
     private static PackValidationException Invalid(string message) => new("pack_store_profile_invalid", message);
 
     internal sealed record Declaration(PortableStoreProfile Definition, string? Publication = null);
     internal sealed record PortableStoreProfile(string DisplayName, ResourceReference Storage, StoreTypeVersionReference StoreType,
         JsonElement Options, IReadOnlyList<StoreOperationRequirement> Operations, string? Description = null, bool Enabled = true,
-        StoreDeletionGuarantee MinimumDeletionGuarantee = StoreDeletionGuarantee.None);
+        StoreDeletionGuarantee MinimumDeletionGuarantee = StoreDeletionGuarantee.None, SchemaBinding? ExpectedModel = null);
 }

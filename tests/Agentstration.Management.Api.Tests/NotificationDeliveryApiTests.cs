@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Agentstration.Extensions;
@@ -15,7 +17,9 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Core;
 using Agentstration.Sources;
 using Agentstration.Tools;
+using Agentstration.Tools.Contracts;
 using Agentstration.Work;
+using Agentstration.Work.Contracts;
 using Agentstration.Work.Storage.Abstractions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +31,55 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
 {
+    [TestMethod]
+    public async Task InstanceNotificationToolDeliversOnlyToTheInstanceInbox()
+    {
+        await using var factory = Factory();
+        var business = await GetBootstrapContextAsync(factory);
+        using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(business);
+        using var instanceClient = factory.CreateClient();
+        SelectConsoleContext(instanceClient, ResourceScopeRef.Instance);
+        using var workspaceClient = factory.CreateClient();
+        SelectConsoleContext(workspaceClient, ResourceScopeRef.Workspace(business.WorkspaceId));
+        const string inboxPath = "/api/work/notifications";
+        const string toolPath = "/api/tools/agentstration.work.notification.create/run?scopeRef=%2Finstance";
+        var arguments = JsonSerializer.SerializeToElement(new { title = "Instance notice", message = "A notification from the Console." });
+
+        using var simulation = await instanceClient.PostAsJsonAsync(toolPath, new RunToolRequest(arguments, ToolRunMode.Simulate));
+        Assert.AreEqual(HttpStatusCode.OK, simulation.StatusCode, await simulation.Content.ReadAsStringAsync());
+        var preview = await simulation.Content.ReadFromJsonAsync<RunToolResponse>();
+        Assert.IsTrue(preview?.Output?.GetProperty("dryRun").GetBoolean() == true);
+        Assert.IsEmpty((await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!.Items);
+
+        using var unauthorizedScope = await workspaceClient.PostAsJsonAsync(toolPath, new RunToolRequest(arguments, ToolRunMode.Execute));
+        Assert.AreEqual(HttpStatusCode.Forbidden, unauthorizedScope.StatusCode);
+
+        var missingTitle = JsonSerializer.SerializeToElement(new { message = "A title is required." });
+        using var invalid = await instanceClient.PostAsJsonAsync(toolPath, new RunToolRequest(missingTitle, ToolRunMode.Execute));
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
+
+        using var executed = await instanceClient.PostAsJsonAsync(toolPath, new RunToolRequest(arguments, ToolRunMode.Execute));
+        Assert.AreEqual(HttpStatusCode.OK, executed.StatusCode, await executed.Content.ReadAsStringAsync());
+        var result = await executed.Content.ReadFromJsonAsync<RunToolResponse>();
+        Assert.IsNotNull(result?.Output);
+        var inbox = await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath);
+        Assert.IsNotNull(inbox);
+        var item = inbox.Items.Single();
+        Assert.AreEqual(result.Output.Value.GetProperty("notificationId").GetGuid(), item.Id);
+        Assert.AreEqual("Instance notice", item.Title);
+        Assert.AreEqual("A notification from the Console.", item.Message);
+        Assert.IsFalse(item.IsRead);
+        Assert.AreEqual(1, inbox.UnreadCount);
+        Assert.IsEmpty((await workspaceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!.Items);
+
+        using var marked = await instanceClient.PostAsync(inboxPath + "/read-all", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, marked.StatusCode, await marked.Content.ReadAsStringAsync());
+        var readInbox = await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath);
+        Assert.IsNotNull(readInbox);
+        Assert.IsTrue(readInbox.Items.Single().IsRead);
+        Assert.AreEqual(0, readInbox.UnreadCount);
+    }
+
     [TestMethod]
     public async Task InternalNotificationContractExposesEffectiveArgumentConstraints()
     {

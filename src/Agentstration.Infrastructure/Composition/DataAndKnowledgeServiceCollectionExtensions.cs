@@ -45,13 +45,15 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IDataSourceDocumentToolResolver, DataSourceDocumentToolResolver>();
         services.AddSingleton<DataSourceDiscoveryService>();
         services.AddSingleton<DataSourceAcquisitionTargetService>();
-        services.AddSingleton<KnowledgeSourceManagementService>();
+        services.AddSingleton<ProjectionCompositionService>();
         services.AddSingleton<KnowledgeProjectionService>();
+        services.AddSingleton<Agentstration.Flows.Application.IFlowRunPayloadAccess, ProjectionFlowPayloadAccess>();
         services.AddSingleton<ProjectionManagementService>();
         services.AddSingleton<KnowledgeDefinitionService>();
         services.AddSingleton<KnowledgeBindingService>();
         services.AddSingleton<KnowledgeInstanceService>();
-        services.AddSingleton<IKnowledgeUnitOperationTools, KnowledgeUnitOperationTools>();
+        services.AddSingleton<KnowledgeUnitOperationTools>();
+        services.AddSingleton<IKnowledgeUnitOperationTools>(provider => provider.GetRequiredService<KnowledgeUnitOperationTools>());
         services.AddSingleton<KnowledgeCollectionSourceReader>();
         services.AddSingleton<Agentstration.Flows.Application.IFlowCollectionSourceReader>(services => services.GetRequiredService<KnowledgeCollectionSourceReader>());
         services.AddSingleton<Agentstration.Flows.Application.IFlowCollectionSourceCatalog>(services => services.GetRequiredService<KnowledgeCollectionSourceReader>());

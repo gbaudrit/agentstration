@@ -156,10 +156,25 @@ public sealed class HindsightBankClientTests
         var query = JsonSerializer.SerializeToElement(new { query = "preference" });
         var recall = await client.ReadAsync(Select(target, HindsightContracts.Recall, ready.Locator), query, default);
         Assert.AreEqual("A persistent test preference", recall.GetProperty("text").GetString());
-        var other = Request();
+        var other = target with
+        {
+            OperationSelection = target.OperationSelection! with
+            { Target = target.OperationSelection.Target! with { StoreUid = Guid.NewGuid() } }
+        };
         var otherBank = await client.EnsureAsync(other, default);
+        Assert.AreNotEqual(ready.Locator, otherBank.Locator);
         var isolated = await client.ReadAsync(Select(other, HindsightContracts.Recall, otherBank.Locator), query, default);
         Assert.AreEqual("", isolated.GetProperty("text").GetString());
+
+        await client.RetainAsync(Select(other, HindsightContracts.Retain, otherBank.Locator, Guid.NewGuid()),
+            JsonSerializer.SerializeToElement(new { text = "A preference in the other Store" }), default);
+        var restarted = Client(remote);
+        var firstRecall = await restarted.ReadAsync(Select(target, HindsightContracts.Recall, ready.Locator), query, default);
+        var otherRecall = await restarted.ReadAsync(Select(other, HindsightContracts.Recall, otherBank.Locator), query, default);
+        Assert.AreEqual("A persistent test preference", firstRecall.GetProperty("text").GetString());
+        Assert.AreEqual("A preference in the other Store", otherRecall.GetProperty("text").GetString());
+        await Assert.ThrowsExactlyAsync<AscException>(() =>
+            restarted.ReadAsync(Select(other, HindsightContracts.Recall, ready.Locator), query, default).AsTask());
     }
 
     [TestMethod]

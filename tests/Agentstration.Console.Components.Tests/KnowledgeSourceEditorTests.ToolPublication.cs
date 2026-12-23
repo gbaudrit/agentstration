@@ -93,7 +93,7 @@ public sealed partial class KnowledgeSourceEditorTests
         context.Services.AddSingleton<IConsoleNavigationContext>(new KnowledgeNavigationContext(DataSourceScope.Value));
 
         var href = await KnowledgeToolNavigation.SourceHrefAsync(context.Services, toolSet, CancellationToken.None);
-        Assert.AreEqual($"/knowledge-sources/{source.Name}?namespace=default&scopeRef=%2Finstance&context={Uri.EscapeDataString(DataSourceScope.Value)}&toolsView=published#tools", href);
+        Assert.AreEqual($"/data-projections/{source.Name}?namespace=default&scopeRef=%2Finstance&context={Uri.EscapeDataString(DataSourceScope.Value)}&toolsView=published#tools", href);
 
         using var replacementContext = CreateContext(new KnowledgeClientStub(source with { Uid = Guid.NewGuid() }));
         Assert.IsNull(await KnowledgeToolNavigation.SourceHrefAsync(replacementContext.Services, toolSet, CancellationToken.None));

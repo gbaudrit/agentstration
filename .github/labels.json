@@ -35,21 +35,6 @@
     "description": "Work to add or improve an automated user scenario with explicit setup, actions, and assertions."
   },
   {
-    "name": "triage:agent",
-    "color": "5319E7",
-    "description": "Issue triage was performed by an automated or coding agent."
-  },
-  {
-    "name": "triage:pending-review",
-    "color": "1D76DB",
-    "description": "Agent triage is awaiting maintainer review."
-  },
-  {
-    "name": "triage:confirmed",
-    "color": "0E8A16",
-    "description": "A maintainer confirmed the issue triage."
-  },
-  {
     "name": "ai-defect",
     "color": "A371F7",
     "description": "Structural, architectural, or code-quality defect introduced by AI."

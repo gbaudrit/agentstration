@@ -9,10 +9,12 @@ using Agentstration.Flows.Application;
 using Agentstration.Infrastructure.Declarative;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Models;
+using Agentstration.Packs;
 using Agentstration.Parameters;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
@@ -46,8 +48,6 @@ public sealed class WorkspacePackResourceCatalog(
             .Select(value => ModelProviderItem(value.Value)));
         resources.AddRange((await store.ListAsync<ParameterResource>(ResourceNamespace.Default, ParameterResourceKinds.Parameter, 0, 1000, cancellationToken))
             .Select(value => ParameterItem(value.Value)));
-        resources.AddRange((await store.ListAsync<KnowledgeSourceResource>(ResourceNamespace.Default, KnowledgeResourceKinds.KnowledgeSource, 0, 1000, cancellationToken))
-            .Select(value => KnowledgeSourceItem(value.Value)));
         resources.AddRange((await store.ListAsync<KnowledgeResource>(ResourceNamespace.Default, KnowledgeKinds.Knowledge, 0, 1000, cancellationToken))
             .Select(value => KnowledgeItem(value.Value)));
         resources.AddRange((await store.ListAsync<StoreProfileDefinitionResource>(ResourceNamespace.Default, StoreProfileKinds.Definition, 0, 1000, cancellationToken))
@@ -88,7 +88,6 @@ public sealed class WorkspacePackResourceCatalog(
             ModelResourceKinds.ModelProfile => await GetModelProfileAsync(resource, cancellationToken),
             ModelResourceKinds.ModelProvider => await GetModelProviderAsync(resource, cancellationToken),
             ParameterResourceKinds.Parameter => await GetParameterAsync(resource, cancellationToken),
-            KnowledgeResourceKinds.KnowledgeSource => await GetKnowledgeSourceAsync(resource, cancellationToken),
             StoreProfileKinds.Definition when resource.BindingScope is not null =>
                 await GetBindingAsync<StoreProfileDefinitionResource>(resource, PackBindingTargetKind.StoreProfile, cancellationToken),
             StoreProfileKinds.Definition => await GetStoreProfileAsync(resource, cancellationToken),
@@ -103,18 +102,29 @@ public sealed class WorkspacePackResourceCatalog(
         };
     }
 
-    public async Task<JsonElement> ExportAsync(
+    public Task<JsonElement> ExportAsync(
         PackCompositionResourceKey resource,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        CancellationToken cancellationToken) => ExportCoreAsync(resource, bindings, null, cancellationToken);
+
+    public Task<JsonElement> ExportAsync(
+        PackCompositionResourceKey resource,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency> dependencies,
+        CancellationToken cancellationToken) => ExportCoreAsync(resource, bindings, dependencies, cancellationToken);
+
+    private async Task<JsonElement> ExportCoreAsync(
+        PackCompositionResourceKey resource,
+        IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency>? dependencies,
         CancellationToken cancellationToken) => resource.Kind switch
         {
             AgentResourceKinds.Agent => await ExportAgentAsync(resource, bindings, cancellationToken),
-            FlowResourceKinds.Flow => await ExportFlowAsync(resource, bindings, cancellationToken),
+            FlowResourceKinds.Flow => await ExportFlowAsync(resource, bindings, dependencies, cancellationToken),
             EntryResourceKinds.Entry => await ExportEntryAsync(resource, cancellationToken),
             ModelResourceKinds.ModelProfile => await ExportModelProfileAsync(resource, bindings, cancellationToken),
             ModelResourceKinds.ModelProvider => await ExportModelProviderAsync(resource, bindings, cancellationToken),
             ParameterResourceKinds.Parameter => await ExportParameterAsync(resource, cancellationToken),
-            KnowledgeResourceKinds.KnowledgeSource => await ExportKnowledgeSourceAsync(resource, cancellationToken),
             KnowledgeKinds.Knowledge => await ExportKnowledgeAsync(resource, cancellationToken),
             StoreProfileKinds.Definition => await ExportStoreProfileAsync(resource, bindings, cancellationToken),
             ProjectionKinds.Projection => await ExportProjectionAsync(resource, bindings, cancellationToken),
@@ -124,9 +134,19 @@ public sealed class WorkspacePackResourceCatalog(
 
     private async Task<PackCompositionResourceSnapshot?> GetAgentAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var stored = await store.GetAsync<AgentResource>(ResourceKey.Create(AgentResourceKinds.Agent, key.Name, key.NamespaceValue), token);
-        if (stored is null) return null;
-        var agent = stored.Value;
+        AgentResource? agent;
+        try { agent = await ReadAgentForExportAsync(key, token); }
+        catch (PackValidationException exception)
+        {
+            return new(new()
+            {
+                Resource = key,
+                DisplayName = key.Name,
+                Availability = PackCompositionAvailability.Unsupported,
+                AvailabilityReason = exception.Message
+            }, []);
+        }
+        if (agent is null) return null;
         var dependencies = new List<PackCompositionDependency>
         {
             BindingDependency(agent.Definition.ModelProfile, agent.Namespace, ModelResourceKinds.ModelProfile, PackBindingTargetKind.ModelProfile, "modelProfile"),
@@ -149,34 +169,100 @@ public sealed class WorkspacePackResourceCatalog(
             dependencies.Add(BindingDependency(new(local.Name, local.ScopeRef, local.Namespace), local.Namespace,
                 StoreProfileKinds.Definition, PackBindingTargetKind.StoreProfile, $"privateStores.{requirement.Key}"));
         }
-        return new(AgentItem(agent) with { DependencyCount = dependencies.Count }, dependencies);
+        return new(AgentItem(agent) with { Resource = key, DependencyCount = dependencies.Count }, dependencies);
     }
+
+    private async Task<AgentResource?> ReadAgentForExportAsync(PackCompositionResourceKey key, CancellationToken ct)
+    {
+        if (key.AgentRevision is not { } pin)
+            return (await store.GetAsync<AgentResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct))?.Value;
+        var workspace = ResourceScopeRef.Workspace(workplaceContext.WorkspaceId.Value);
+        if (pin.Scope != workspace)
+            throw AgentRevisionUnavailable(key.Name, "The revision belongs to a different Workspace.");
+        var address = new ScopedResourceAddress(workspace, key.NamespaceValue, AgentResourceKinds.AgentRevision,
+            AgentRevision.NameFor(key.Name, pin.Generation));
+        var revision = (await store.GetExactAsync<AgentRevision>(address, ct))?.Value;
+        if (revision?.Uid != pin.RevisionUid)
+            revision = (await store.GetExactAsync<AgentRevision>(
+                address with { Name = AgentRevision.NameFor(key.Name, pin.Generation, pin.AgentUid) }, ct))?.Value;
+        if (revision?.Uid != pin.RevisionUid || revision.ScopeRef != workspace || revision.AgentUid != pin.AgentUid
+            || revision.AgentVersion != pin.Generation || revision.AgentName != key.Name || revision.AgentNamespace != key.NamespaceValue
+            || revision.DefinitionHash != pin.DefinitionHash)
+            throw AgentRevisionUnavailable(key.Name, "The exact published revision is unavailable.");
+        var definition = revision.Definition;
+        if (definition.EffectiveToolNames.Count > 0 || definition.ToolPins.Count > 0 || definition.ToolSetAssignments.Count > 0)
+            throw AgentRevisionUnavailable(key.Name, "The revision uses Tools that the Pack Composer cannot export.");
+        return new AgentResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = key.Kind,
+            Uid = pin.AgentUid,
+            ScopeRef = workspace,
+            Generation = pin.Generation,
+            Metadata = revision.Metadata with { Name = key.Name, Namespace = key.NamespaceValue },
+            Definition = new()
+            {
+                DisplayName = definition.DisplayName,
+                Description = definition.Description,
+                Instructions = definition.EffectiveInstructions,
+                Handler = definition.Handler,
+                ModelProfile = new(definition.ModelProfileName, definition.ModelProfilePin?.ScopeRef, definition.ModelProfileNamespace),
+                RuntimeProfile = new(definition.RuntimeProfileName, definition.RuntimeProfilePin?.ScopeRef, definition.RuntimeProfileNamespace),
+                Behaviors = definition.Capabilities.ToArray(),
+                Middleware = definition.MiddlewareIds.ToArray(),
+                ContextProviders = definition.ContextProviderIds.ToArray(),
+                Knowledge = definition.Knowledge,
+                PrivateStores = definition.PrivateStores,
+                InputSchema = definition.InputSchema,
+                OutputSchema = definition.OutputSchema,
+                OutputContract = definition.OutputContract
+            }
+        };
+    }
+
+    private static PackValidationException AgentRevisionUnavailable(string name, string reason) =>
+        new("pack_composition_agent_revision_unavailable", $"Agent '{name}' cannot be exported. {reason}");
 
     private async Task<PackCompositionResourceSnapshot?> GetFlowAsync(PackCompositionResourceKey key, CancellationToken token)
     {
-        var flow = (await flows.GetAsync(workplaceContext.WorkspaceId, new(key.Name, key.NamespaceValue), token))?.Value;
+        var flow = await ReadFlowForExportAsync(key, token);
         if (flow is null) return null;
-        var dependencies = FlowDependencies(flow).DistinctBy(value => (value.Target.Address, value.Relationship)).ToArray();
-        return new(FlowItem(flow) with { DependencyCount = dependencies.Length }, dependencies);
+        try
+        {
+            var dependencies = (await FlowDependenciesAsync(flow, token)).Distinct().ToArray();
+            return new(FlowItem(flow) with { Resource = key, DependencyCount = dependencies.Length }, dependencies);
+        }
+        catch (PackValidationException exception)
+        {
+            return new(FlowItem(flow) with
+            {
+                Resource = key,
+                Availability = PackCompositionAvailability.Unsupported,
+                AvailabilityReason = exception.Message
+            }, []);
+        }
     }
 
-    private async Task<PackCompositionResourceSnapshot?> GetKnowledgeSourceAsync(PackCompositionResourceKey key, CancellationToken token)
+    private async Task<FlowResource?> ReadFlowForExportAsync(PackCompositionResourceKey key, CancellationToken ct)
     {
-        var stored = await store.GetAsync<KnowledgeSourceResource>(
-            ResourceKey.Create(KnowledgeResourceKinds.KnowledgeSource, key.Name, key.NamespaceValue), token);
-        if (stored is null) return null;
-        var source = stored.Value;
-        var dependencies = new List<PackCompositionDependency>();
-        if (source.Definition.ProjectionFlow is { } projection)
-            dependencies.Add(IncludeDependency(projection.Name, projection.Namespace ?? source.Namespace, FlowResourceKinds.Flow, "projectionFlow"));
-        if (source.Definition.RetrievalFlow is { } retrieval)
-            dependencies.Add(IncludeDependency(retrieval.Name, retrieval.Namespace ?? source.Namespace, FlowResourceKinds.Flow, "retrievalFlow"));
-        dependencies.AddRange(source.Definition.DataSources
-            .Where(binding => binding.TransformationFlow is not null)
-            .Select(binding => IncludeDependency(binding.TransformationFlow!.Name,
-                binding.TransformationFlow.Namespace ?? source.Namespace, FlowResourceKinds.Flow,
-                $"dataSources.{binding.Name}.transformationFlow")));
-        return new(KnowledgeSourceItem(source) with { DependencyCount = dependencies.Count }, dependencies);
+        var id = new FlowId(key.Name, key.NamespaceValue);
+        var draft = (await flows.GetAsync(workplaceContext.WorkspaceId, id, ct))?.Value;
+        if (key.PublishedFlowVersion is not { } version || draft is null) return draft;
+        var scope = ResourceScopeRef.Workspace(workplaceContext.WorkspaceId.Value);
+        var publication = (await flows.GetVersionExactAsync(scope, id, version, ct))?.Value;
+        if (publication is null || publication.ScopeRef != scope || publication.FlowId != id || publication.Version != version)
+            return null;
+        var hash = PublishedHash(publication);
+        if (hash != key.PublishedFlowHash) return null;
+        return draft with
+        {
+            Version = publication.Version,
+            ActiveVersion = publication.Version,
+            Definition = publication.Definition,
+            Graph = publication.Graph,
+            Metadata = publication.Metadata,
+            Description = publication.Description
+        };
     }
 
     private async Task<PackCompositionResourceSnapshot?> GetEntryAsync(PackCompositionResourceKey key, CancellationToken token)
@@ -262,7 +348,7 @@ public sealed class WorkspacePackResourceCatalog(
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
         CancellationToken token)
     {
-        var agent = (await store.GetAsync<AgentResource>(ResourceKey.Create(AgentResourceKinds.Agent, key.Name, key.NamespaceValue), token))?.Value
+        var agent = await ReadAgentForExportAsync(key, token)
             ?? throw new KeyNotFoundException($"Agent '{key.Name}' was not found.");
         var clean = agent with
         {
@@ -360,10 +446,29 @@ public sealed class WorkspacePackResourceCatalog(
     private async Task<JsonElement> ExportFlowAsync(
         PackCompositionResourceKey key,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings,
+        IReadOnlyList<PackCompositionDependency>? dependencies,
         CancellationToken token)
     {
-        var flow = (await flows.GetAsync(workplaceContext.WorkspaceId, new(key.Name, key.NamespaceValue), token))?.Value
-            ?? throw new KeyNotFoundException($"Flow '{key.Name}' was not found.");
+        var flow = await ReadFlowForExportAsync(key, token)
+            ?? throw new PackValidationException("pack_composition_flow_unavailable", $"Flow '{key.Name}' or its exact publication was not found.");
+        dependencies ??= await FlowDependenciesAsync(flow, token);
+        var children = dependencies.Where(dependency => dependency.Target is { Kind: FlowResourceKinds.Flow, PublishedFlowVersion: not null })
+            .Select(dependency => dependency.Target).Distinct().ToDictionary(target => target.Address);
+        var graph = flow.Graph is { } definitionGraph ? definitionGraph with
+        {
+            Steps = definitionGraph.Steps.Select(step => step switch
+            {
+                FlowCallStepDefinition call => call with { Flow = PortableCall(call.Flow) },
+                RepeatFlowStepDefinition repeat => repeat with { Flow = PortableCall(repeat.Flow) },
+                AgentFlowStepDefinition agent => agent with { Agent = PortableAgent(agent.Agent) },
+                RouterFlowStepDefinition router => router with
+                {
+                    Candidates = router.Candidates.Select(candidate => candidate with { Agent = PortableAgent(candidate.Agent) }).ToArray(),
+                    Fallback = router.Fallback is { } fallback ? PortableAgent(fallback) : null
+                },
+                _ => step
+            }).ToArray()
+        } : null;
         var envelope = new DeclarativeResourceEnvelope<DeclarativeFlowDefinition>
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -375,9 +480,9 @@ public sealed class WorkspacePackResourceCatalog(
                 Description = flow.Description,
                 Version = flow.Version,
                 Enabled = flow.Enabled,
-                Spec = flow.Definition,
+                Spec = PortableDefinition(flow.Definition),
                 Metadata = WithoutProvenance(flow.Metadata),
-                Graph = flow.Graph,
+                Graph = graph,
                 Publish = true,
                 Activate = true
             }
@@ -394,6 +499,56 @@ public sealed class WorkspacePackResourceCatalog(
             }
         }
         return ToElement(node);
+
+        string PublishedVersion(string name, ResourceNamespace? ns, ResourceScopeRef? scope, string? exact)
+        {
+            var address = ResourceAddress.Create(ns ?? flow.Id.Namespace, FlowResourceKinds.Flow, name);
+            if ((scope is null || scope == flow.ScopeRef) && children.TryGetValue(address, out var child)
+                && child.PublishedFlowVersion is { } version && (exact is null || version == exact))
+                return version;
+            throw new PackValidationException("pack_composition_flow_unavailable", $"Flow '{name}' has no portable publication in the Pack.");
+        }
+
+        FlowCallReference PortableCall(FlowCallReference call) => new(call.ResourceId, FlowCallVersionStrategy.Exact,
+            PublishedVersion(call.ResourceId, call.Namespace, call.ScopeRef,
+                call.VersionStrategy == FlowCallVersionStrategy.Exact ? call.Version : null));
+
+        FlowResourceReference PortableAgent(FlowResourceReference reference) => Dynamic(reference.ResourceId)
+            ? reference : new(reference.ResourceId);
+
+        FlowTargetReference PortableTarget(FlowTargetReference target) => Dynamic(target.Id) ? target : target.Kind switch
+        {
+            FlowTargetKind.Flow => new(FlowTargetKind.Flow, target.Id, PublishedVersion(target.Id, target.Namespace, target.ScopeRef, target.Version)),
+            FlowTargetKind.Agent => new(FlowTargetKind.Agent, target.Id),
+            _ => target
+        };
+
+        FlowDefinition PortableDefinition(FlowDefinition definition) => definition switch
+        {
+            DirectFlowDefinition direct => direct with { Target = PortableTarget(direct.Target) },
+            RoutingFlowDefinition routing => routing with
+            {
+                Destinations = routing.Destinations.Select(PortableTarget).ToArray(),
+                Fallback = routing.Fallback is { } fallback ? PortableTarget(fallback) : null
+            },
+            WorkflowFlowDefinition workflow => workflow with
+            {
+                Nodes = workflow.Nodes.Select(item => item.Target is { } target ? item with { Target = PortableTarget(target) } : item).ToArray()
+            },
+            OrchestrationFlowDefinition orchestration => orchestration with
+            {
+                Participants = orchestration.Participants.Select(PortableTarget).ToArray(),
+                Pattern = orchestration.Pattern is MagenticOrchestrationPattern magentic
+                    ? magentic with { Manager = PortableTarget(magentic.Manager) } : orchestration.Pattern
+            },
+            CompositeFlowDefinition composite => composite with
+            {
+                Flows = composite.Flows.Select(child => new FlowReference(new(child.FlowId.Value),
+                    PublishedVersion(child.FlowId.Value, child.Namespace ?? child.FlowId.Namespace, child.ScopeRef,
+                        child.UseActiveVersion ? null : child.Version), UseActiveVersion: false)).ToArray()
+            },
+            _ => definition
+        };
     }
 
     private async Task<JsonElement> ExportKnowledgeAsync(PackCompositionResourceKey key, CancellationToken ct)
@@ -441,13 +596,24 @@ public sealed class WorkspacePackResourceCatalog(
         var projection = stored.Value;
         var dependencies = projection.Definition.DataSources.Select(source => BindingDependency(source.DataSource, projection.Namespace,
             DataSourceResourceKinds.DataSource, PackBindingTargetKind.DataSource, $"dataSources.{source.Name}")).ToList();
-        if (projection.Definition.ProjectionFlow is { } flow)
-            dependencies.Add(IncludeDependency(flow.Name, flow.Namespace ?? projection.Namespace, FlowResourceKinds.Flow, "projectionFlow"));
-        dependencies.AddRange(projection.Definition.DataSources.Where(source => source.TransformationFlow is not null).Select(source =>
-            IncludeDependency(source.TransformationFlow!.Name, source.TransformationFlow.Namespace ?? projection.Namespace,
-                FlowResourceKinds.Flow, $"dataSources.{source.Name}.transformationFlow")));
+        if (CanExportProjection(projection))
+        {
+            var composition = projection.Composition!;
+            dependencies.Add(IncludePublishedFlow(composition.ProjectionFlow, "projectionFlow"));
+            if (composition.RetrievalFlow is { } retrieval)
+                dependencies.Add(IncludePublishedFlow(retrieval, "retrievalFlow"));
+            dependencies.AddRange(composition.TransformationFlows.Select(pair => IncludePublishedFlow(pair.Value,
+                $"dataSources.{pair.Key}.transformationFlow")));
+        }
         return new(ProjectionItem(projection) with { DependencyCount = dependencies.Count }, dependencies);
     }
+
+    private static PackCompositionDependency IncludePublishedFlow(ResolvedKnowledgeFlowBinding flow, string relationship) => new()
+    {
+        Target = new(FlowResourceKinds.Flow, flow.Name, flow.Namespace)
+        { PublishedFlowVersion = flow.Version, PublishedFlowHash = flow.DefinitionHash },
+        Relationship = relationship
+    };
 
     private async Task<JsonElement> ExportProjectionAsync(PackCompositionResourceKey key,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
@@ -455,17 +621,20 @@ public sealed class WorkspacePackResourceCatalog(
         var stored = await store.GetAsync<ProjectionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
             ?? throw new KeyNotFoundException($"Projection '{key.Name}' was not found.");
         var definition = stored.Value.Definition;
-        if (!ProjectionPackResourceHandler.IsPortable(definition))
+        if (!CanExportProjection(stored.Value))
             throw new InvalidOperationException("The selected Projection requires installation-specific output or acquisition targets.");
+        var composition = stored.Value.Composition!;
         var envelope = new DeclarativeResourceEnvelope<ProjectionDefinition>
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ProjectionKinds.Projection,
-            Metadata = new() { Name = stored.Value.Name },
+            Metadata = CleanMetadata(stored.Value.Metadata),
             Definition = definition with
             {
-                ProjectionFlow = Relative(definition.ProjectionFlow),
-                DataSources = definition.DataSources.Select(source => source with { TransformationFlow = Relative(source.TransformationFlow) }).ToArray()
+                ProjectionFlow = Relative(composition.ProjectionFlow),
+                RetrievalFlow = Relative(composition.RetrievalFlow),
+                DataSources = definition.DataSources.Select(source => source with
+                { TransformationFlow = Relative(composition.TransformationFlows.GetValueOrDefault(source.Name)) }).ToArray()
             }
         };
         var json = JsonSerializer.SerializeToNode(envelope, JsonOptions)!.AsObject();
@@ -479,8 +648,25 @@ public sealed class WorkspacePackResourceCatalog(
         return ToElement(json);
     }
 
-    private static KnowledgeFlowTarget? Relative(KnowledgeFlowTarget? target) =>
-        target is null ? null : target with { ScopeRef = null, Namespace = null };
+    private static KnowledgeFlowTarget? Relative(ResolvedKnowledgeFlowBinding? target) =>
+        target is null ? null : new() { Name = target.Name, Version = target.Version, UseActiveVersion = false };
+
+    private bool CanExportProjection(ProjectionResource projection)
+    {
+        var definition = projection.Definition;
+        var composition = projection.Composition;
+        var workspace = ResourceScopeRef.Workspace(workplaceContext.WorkspaceId.Value);
+        return composition is not null && ProjectionPackResourceHandler.IsPortable(definition)
+            && IsLocal(definition.ProjectionFlow?.ScopeRef) && IsLocal(definition.RetrievalFlow?.ScopeRef)
+            && definition.DataSources.All(source => IsLocal(source.TransformationFlow?.ScopeRef))
+            && IsPublishedLocal(composition.ProjectionFlow)
+            && (definition.RetrievalFlow is null || composition.RetrievalFlow is { } retrieval && IsPublishedLocal(retrieval))
+            && definition.DataSources.Where(source => source.TransformationFlow is not null).All(source =>
+                composition.TransformationFlows.TryGetValue(source.Name, out var flow) && IsPublishedLocal(flow));
+
+        bool IsLocal(ResourceScopeRef? scope) => scope is null || scope == workspace;
+        bool IsPublishedLocal(ResolvedKnowledgeFlowBinding flow) => flow.ScopeRef == workspace && !string.IsNullOrWhiteSpace(flow.DefinitionHash);
+    }
 
     private async Task<JsonElement> ExportStoreProfileAsync(PackCompositionResourceKey key,
         IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken ct)
@@ -488,13 +674,14 @@ public sealed class WorkspacePackResourceCatalog(
         var stored = await store.GetAsync<StoreProfileDefinitionResource>(ResourceKey.Create(key.Kind, key.Name, key.NamespaceValue), ct)
             ?? throw new KeyNotFoundException($"Store profile '{key.Name}' was not found.");
         var definition = stored.Value.Definition;
-        if (definition.ExpectedModel is not null)
+        if (!CanExportStoreProfile(definition))
             throw new InvalidOperationException("The selected Store profile requires an installation-specific schema binding.");
         var storage = definition.Storage.Storage;
         var versions = await PublicationsAsync<StoreProfileVersionResource>(stored.Value.ScopeRef!.Value, StoreProfileKinds.Version,
             item => item.DefinitionUid == stored.Value.Uid, ct);
         var publication = versions.Where(item => item.Snapshot.Storage == definition.Storage && item.Snapshot.StoreType == definition.StoreType
-            && item.Snapshot.ExpectedModel is null && item.Snapshot.MinimumDeletionGuarantee == definition.MinimumDeletionGuarantee
+            && MatchesModel(item.Snapshot.ExpectedModel, definition.ExpectedModel?.Inline)
+            && item.Snapshot.MinimumDeletionGuarantee == definition.MinimumDeletionGuarantee
             && item.Snapshot.Implementation.Operations.SequenceEqual(definition.Operations) && JsonElement.DeepEquals(item.Snapshot.Options, definition.Options))
             .MaxBy(item => item.PublishedAt);
         if (publication is null && versions.Count > 0)
@@ -514,10 +701,19 @@ public sealed class WorkspacePackResourceCatalog(
                 ["storeType"] = JsonSerializer.SerializeToNode(definition.StoreType, JsonOptions),
                 ["options"] = JsonNode.Parse(definition.Options.GetRawText()),
                 ["operations"] = JsonSerializer.SerializeToNode(definition.Operations, JsonOptions),
-                ["minimumDeletionGuarantee"] = JsonSerializer.SerializeToNode(definition.MinimumDeletionGuarantee, JsonOptions)
+                ["minimumDeletionGuarantee"] = JsonSerializer.SerializeToNode(definition.MinimumDeletionGuarantee, JsonOptions),
+                ["expectedModel"] = JsonSerializer.SerializeToNode(definition.ExpectedModel, JsonOptions)
             }
         });
     }
+
+    private static bool CanExportStoreProfile(StoreProfileProperties definition) =>
+        definition.ExpectedModel is null or { Inline: not null, Reference: null };
+
+    private static bool MatchesModel(SchemaBindingSnapshot? published, InlineSchemaBinding? inline) =>
+        inline is null ? published is null : published is { Source: null }
+            && published.Format == inline.Format && published.Dialect == inline.Dialect
+            && JsonElement.DeepEquals(published.Content, inline.Content);
 
     private static bool SameJson<T>(T left, T right) =>
         JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
@@ -606,23 +802,6 @@ public sealed class WorkspacePackResourceCatalog(
         return JsonSerializer.SerializeToElement(clean, JsonOptions);
     }
 
-    private async Task<JsonElement> ExportKnowledgeSourceAsync(PackCompositionResourceKey key, CancellationToken token)
-    {
-        var source = (await store.GetAsync<KnowledgeSourceResource>(
-            ResourceKey.Create(KnowledgeResourceKinds.KnowledgeSource, key.Name, key.NamespaceValue), token))?.Value
-            ?? throw new KeyNotFoundException($"KnowledgeSource '{key.Name}' was not found.");
-        var clean = source with
-        {
-            Uid = Guid.Empty,
-            ScopeRef = null,
-            Generation = 1,
-            ETag = null,
-            Metadata = CleanMetadata(source.Metadata),
-            Status = new ResourceStatus { ProvisioningState = ProvisioningState.Accepted }
-        };
-        return JsonSerializer.SerializeToElement(clean, JsonOptions);
-    }
-
     private async Task<JsonElement> ExportRuntimeProfileAsync(PackCompositionResourceKey key, CancellationToken token)
     {
         var runtime = (await store.GetAsync<RuntimeProfileResource>(ResourceKey.Create(RuntimeProfileResourceKinds.RuntimeProfile, key.Name, key.NamespaceValue), token))?.Value
@@ -662,44 +841,98 @@ public sealed class WorkspacePackResourceCatalog(
         return JsonSerializer.SerializeToElement(envelope, JsonOptions);
     }
 
-    private IEnumerable<PackCompositionDependency> FlowDependencies(FlowResource flow)
+    private async Task<IReadOnlyList<PackCompositionDependency>> FlowDependenciesAsync(FlowResource flow, CancellationToken ct)
     {
+        var result = new List<PackCompositionDependency>();
         foreach (var target in DefinitionTargets(flow.Definition))
-            if (!Dynamic(target.Id)) yield return IncludeDependency(target.Id, target.Namespace ?? flow.Id.Namespace, target.Kind == FlowTargetKind.Agent ? AgentResourceKinds.Agent : FlowResourceKinds.Flow, "flowTarget");
-        if (flow.Graph is null) yield break;
-        foreach (var step in flow.Graph.Steps)
+        {
+            if (Dynamic(target.Id) && target.Kind == FlowTargetKind.Agent) continue;
+            if (target.Kind == FlowTargetKind.Flow)
+                result.Add(await PublishedChildAsync(new(target.Id, target.Version is null ? FlowCallVersionStrategy.Active : FlowCallVersionStrategy.Exact,
+                    target.Version, target.Namespace, target.ScopeRef)
+                { DefinitionHash = target.DefinitionHash, ResourceUid = target.ResourceUid },
+                    "flowTarget"));
+            else
+                result.Add(AgentDependency(new(target.Id, Version: long.TryParse(target.Version, out var generation) ? generation : null,
+                    Namespace: target.Namespace, ScopeRef: target.ScopeRef, ResourceUid: target.ResourceUid, RevisionUid: target.RevisionUid,
+                    DefinitionHash: target.DefinitionHash), "flowTarget", target.Version is not null));
+        }
+        foreach (var step in flow.Graph?.Steps ?? [])
         {
             if (step is AgentFlowStepDefinition agent)
             {
-                if (!Dynamic(agent.Agent.ResourceId)) yield return IncludeDependency(agent.Agent.ResourceId, agent.Agent.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "graphAgent");
+                if (!Dynamic(agent.Agent.ResourceId)) result.Add(AgentDependency(agent.Agent, "graphAgent"));
                 if (agent.ModelProfileOverride is { } profile && !Dynamic(profile.ResourceId))
-                    yield return BindingDependency(new(profile.ResourceId, @namespace: profile.Namespace), flow.Id.Namespace, ModelResourceKinds.ModelProfile, PackBindingTargetKind.ModelProfile, "modelProfileOverride");
+                    result.Add(BindingDependency(new(profile.ResourceId, @namespace: profile.Namespace), flow.Id.Namespace, ModelResourceKinds.ModelProfile, PackBindingTargetKind.ModelProfile, "modelProfileOverride"));
             }
             else if (step is RouterFlowStepDefinition router)
             {
                 foreach (var candidate in router.Candidates.Where(candidate => !Dynamic(candidate.Agent.ResourceId)))
-                    yield return IncludeDependency(candidate.Agent.ResourceId, candidate.Agent.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "routerAgent");
+                    result.Add(AgentDependency(candidate.Agent, "routerAgent"));
                 if (router.Fallback is { } fallback && !Dynamic(fallback.ResourceId))
-                    yield return IncludeDependency(fallback.ResourceId, fallback.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, "routerFallback");
+                    result.Add(AgentDependency(fallback, "routerFallback"));
             }
             else if (step is FlowCallStepDefinition flowCall)
             {
-                yield return IncludeDependency(flowCall.Flow.ResourceId, flowCall.Flow.Namespace ?? flow.Id.Namespace, FlowResourceKinds.Flow, "graphFlow");
+                result.Add(await PublishedChildAsync(flowCall.Flow, "graphFlow"));
             }
             else if (step is RepeatFlowStepDefinition repeat)
             {
-                yield return IncludeDependency(repeat.Flow.ResourceId, repeat.Flow.Namespace ?? flow.Id.Namespace, FlowResourceKinds.Flow, "graphRepeatFlow");
+                result.Add(await PublishedChildAsync(repeat.Flow, "graphRepeatFlow"));
             }
             else if (step is ToolFlowStepDefinition tool)
             {
-                yield return UnsupportedDependency(
+                result.Add(UnsupportedDependency(
                     new ResourceReference(tool.Tool.ResourceId, @namespace: tool.Tool.Namespace),
                     flow.Id.Namespace,
                     ToolResourceKinds.Tool,
-                    "graphTool");
+                    "graphTool"));
             }
         }
+        return result;
+
+        PackCompositionDependency AgentDependency(FlowResourceReference reference, string relationship, bool requiresGeneration = false)
+        {
+            var dependency = IncludeDependency(reference.ResourceId, reference.Namespace ?? flow.Id.Namespace, AgentResourceKinds.Agent, relationship);
+            if (reference is { Version: > 0, ResourceUid: { } agent, RevisionUid: { } revision, DefinitionHash: { Length: > 0 } hash }
+                && agent != Guid.Empty && revision != Guid.Empty)
+                return dependency with
+                {
+                    Target = dependency.Target with
+                    {
+                        AgentRevision = new(reference.ScopeRef ?? flow.ScopeRef, agent, reference.Version.Value, revision, hash)
+                    }
+                };
+            if (reference.Version is not null || requiresGeneration || reference.ResourceUid is not null || reference.RevisionUid is not null
+                || reference.DefinitionHash is not null || reference.ScopeRef is { } scope && scope != flow.ScopeRef)
+                throw AgentRevisionUnavailable(reference.ResourceId, "The Flow does not identify a portable Agent revision.");
+            return dependency;
+        }
+
+        async Task<PackCompositionDependency> PublishedChildAsync(FlowCallReference reference, string relationship)
+        {
+            var id = reference.Resolve(flow.Id.Namespace);
+            var dependency = IncludeDependency(id.Value, id.Namespace, FlowResourceKinds.Flow, relationship);
+            var unsupported = dependency with { Mode = PackCompositionDependencyMode.Unsupported };
+            if (Dynamic(id.Value) || !id.Namespace.IsDefault || (reference.ScopeRef ?? flow.ScopeRef) != flow.ScopeRef)
+                return unsupported;
+            var current = (await flows.GetAsync(workplaceContext.WorkspaceId, id, ct))?.Value;
+            if (current is null || current.ScopeRef != flow.ScopeRef || !current.Enabled
+                || reference.ResourceUid is { } uid && uid != current.Uid)
+                return unsupported;
+            var version = reference.VersionStrategy == FlowCallVersionStrategy.Active ? current.ActiveVersion : reference.Version;
+            if (string.IsNullOrWhiteSpace(version)) return unsupported;
+            var child = (await flows.GetVersionExactAsync(flow.ScopeRef, id, version, ct))?.Value;
+            if (child is null || child.ScopeRef != flow.ScopeRef || child.FlowId != id || child.Version != version)
+                return unsupported;
+            var hash = PublishedHash(child);
+            if (reference.DefinitionHash is { } expected && expected != hash) return unsupported;
+            return dependency with { Target = dependency.Target with { PublishedFlowVersion = version, PublishedFlowHash = hash } };
+        }
     }
+
+    private static string PublishedHash(FlowVersion publication) => publication.DefinitionHash ?? (publication.Graph is null
+        ? FlowDefinitionHash.Compute(publication.Definition) : FlowDefinitionHash.Compute(publication.Graph));
 
     private static IEnumerable<FlowTargetReference> DefinitionTargets(FlowDefinition definition) => definition switch
     {
@@ -707,7 +940,8 @@ public sealed class WorkspacePackResourceCatalog(
         RoutingFlowDefinition routing => routing.Destinations.Concat(routing.Fallback is null ? [] : [routing.Fallback]),
         WorkflowFlowDefinition workflow => workflow.Nodes.Where(node => node.Target is not null).Select(node => node.Target!),
         OrchestrationFlowDefinition orchestration => orchestration.Participants.Concat(orchestration.Pattern is MagenticOrchestrationPattern magentic ? [magentic.Manager] : []),
-        CompositeFlowDefinition composite => composite.Flows.Select(flow => new FlowTargetReference(FlowTargetKind.Flow, flow.FlowId.Value, flow.Version, flow.Namespace ?? flow.FlowId.Namespace)),
+        CompositeFlowDefinition composite => composite.Flows.Select(flow => new FlowTargetReference(FlowTargetKind.Flow,
+            flow.FlowId.Value, flow.UseActiveVersion ? null : flow.Version, flow.Namespace ?? flow.FlowId.Namespace, flow.ScopeRef)),
         _ => []
     };
 
@@ -723,7 +957,6 @@ public sealed class WorkspacePackResourceCatalog(
     private static PackCompositionCatalogItem ModelProfileItem(ModelProfileResource value) => new() { Resource = new(ModelResourceKinds.ModelProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem ModelProviderItem(ModelProviderResource value) => new() { Resource = new(ModelResourceKinds.ModelProvider, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"AEP contribution: {value.Definition.ContributionId}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem ParameterItem(ParameterResource value) => new() { Resource = new(ParameterResourceKinds.Parameter, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = "Visible nonsecret configuration. Explicit selection includes its reviewed value in the Pack.", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
-    private static PackCompositionCatalogItem KnowledgeSourceItem(KnowledgeSourceResource value) => new() { Resource = new(KnowledgeResourceKinds.KnowledgeSource, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Definition.Enabled ? "Enabled" : "Disabled" };
     private static PackCompositionCatalogItem KnowledgeItem(KnowledgeResource value) => new()
     {
         Resource = new(KnowledgeKinds.Knowledge, value.Name, value.Namespace),
@@ -739,19 +972,23 @@ public sealed class WorkspacePackResourceCatalog(
         Description = value.Definition.Description,
         Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
         Status = value.Status.ProvisioningState.ToString(),
-        Availability = value.Definition.ExpectedModel is null ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
-        AvailabilityReason = value.Definition.ExpectedModel is null ? null : "The Store profile requires an installation-specific schema binding."
+        Availability = CanExportStoreProfile(value.Definition) ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
+        AvailabilityReason = CanExportStoreProfile(value.Definition) ? null : "The Store profile requires an installation-specific schema binding."
     };
-    private static PackCompositionCatalogItem ProjectionItem(ProjectionResource value) => new()
+    private PackCompositionCatalogItem ProjectionItem(ProjectionResource value)
     {
-        Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace),
-        DisplayName = value.Definition.DisplayName,
-        Description = value.Definition.Description,
-        Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        Status = value.Status.ProvisioningState.ToString(),
-        Availability = ProjectionPackResourceHandler.IsPortable(value.Definition) ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
-        AvailabilityReason = ProjectionPackResourceHandler.IsPortable(value.Definition) ? null : "The Projection requires installation-specific output or acquisition targets."
-    };
+        var portable = CanExportProjection(value);
+        return new()
+        {
+            Resource = new(ProjectionKinds.Projection, value.Name, value.Namespace),
+            DisplayName = value.Definition.DisplayName,
+            Description = value.Definition.Description,
+            Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Status = value.Status.ProvisioningState.ToString(),
+            Availability = portable ? PackCompositionAvailability.Selectable : PackCompositionAvailability.Unsupported,
+            AvailabilityReason = portable ? null : "The Projection requires installation-specific output or acquisition targets."
+        };
+    }
     private static PackCompositionCatalogItem RuntimeProfileItem(RuntimeProfileResource value) => new() { Resource = new(RuntimeProfileResourceKinds.RuntimeProfile, value.Name, value.Namespace), DisplayName = value.Definition.DisplayName, Description = $"Runtime type: {value.Definition.RuntimeType}", Version = value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), Status = value.Status.ProvisioningState.ToString() };
     private static PackCompositionCatalogItem BindingItem(Resource value, string displayName, string reason) => new() { Resource = new(value.Kind, value.Name, value.Namespace), DisplayName = displayName, Status = value.Status.ProvisioningState.ToString(), Availability = PackCompositionAvailability.BindingOnly, AvailabilityReason = reason };
     private static PackCompositionDependency IncludeDependency(string name, ResourceNamespace @namespace, string kind, string relationship) => new() { Target = new(kind, name, @namespace), Relationship = relationship };
@@ -797,6 +1034,6 @@ public sealed class WorkspacePackResourceCatalog(
         PackBindingTargetKind.ExtensionRegistration => "Extension registration",
         _ => "Model Profile"
     };
-    private static int KindOrder(string kind) => kind switch { EntryResourceKinds.Entry => 10, KnowledgeResourceKinds.KnowledgeSource => 15, FlowResourceKinds.Flow => 20, AgentResourceKinds.Agent => 30, ModelResourceKinds.ModelProfile => 40, ModelResourceKinds.ModelProvider => 50, RuntimeProfileResourceKinds.RuntimeProfile => 60, ParameterResourceKinds.Parameter => 65, SecretResourceKinds.Secret => 70, _ => 100 };
+    private static int KindOrder(string kind) => kind switch { EntryResourceKinds.Entry => 10, KnowledgeResourceKinds.Projection => 15, FlowResourceKinds.Flow => 20, AgentResourceKinds.Agent => 30, ModelResourceKinds.ModelProfile => 40, ModelResourceKinds.ModelProvider => 50, RuntimeProfileResourceKinds.RuntimeProfile => 60, ParameterResourceKinds.Parameter => 65, SecretResourceKinds.Secret => 70, _ => 100 };
     private static JsonSerializerOptions CreateJsonOptions() { var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }; options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)); return options; }
 }

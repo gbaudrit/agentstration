@@ -1,4 +1,4 @@
-@page "/knowledge-sources/{Name}"
+@page "/data-projections/{Name}"
 @implements IAsyncDisposable
 @inject IKnowledgeSourcesClient Client
 @inject IFlowApiClient Flows
@@ -11,8 +11,8 @@
 
 <PageTitle>@(source?.Definition.DisplayName ?? Name) · Agentstration</PageTitle>
 @{ var presentations = Presentations; }
-<ConsoleResourceDetailsTemplate CollectionHref="/knowledge-sources" CollectionLabel="@T("Title")" Resource="source" RequestedAddress="@ResourceAddress.Create(SourceNamespace, KnowledgeResourceKinds.KnowledgeSource, Name)"
-    ResourceIdentity="@($"{loadedKey}|{source?.Uid}")" Name="@(source?.Definition.DisplayName ?? Name)" ResourceType="@T("KnowledgeSource")" Domain="knowledge" IconName="database"
+<ConsoleResourceDetailsTemplate CollectionHref="/data-projections" CollectionLabel="@T("Title")" Resource="source" RequestedAddress="@ResourceAddress.Create(SourceNamespace, KnowledgeResourceKinds.Projection, Name)"
+    ResourceIdentity="@($"{loadedKey}|{source?.Uid}")" Name="@(source?.Definition.DisplayName ?? Name)" ResourceType="@T("Projection")" Domain="knowledge" IconName="database"
     Description="@source?.Definition.Description" SectionState="sectionState" SelectionChanged="CloseToolPreviewOutsideTools" SectionPresentations="presentations" DefinitionSections="DefinitionSections" AdditionalSections="BusinessSections" LoadState="loadState"
     OnRetry="RefreshResourceAsync" OnRefresh="RefreshResourceAsync" HasDraft="HasDraft" HasAdditionalDraft="businessTouched" Busy="@(busy || resourceRefreshing)"
     DefinitionReadOnlyReason="@(CanEdit ? null : ResourceReadOnlyReason.InsufficientPermissions)" Feedback="Feedback"
@@ -85,7 +85,7 @@
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRef { get; set; }
     [SupplyParameterFromQuery(Name = "toolsView")] public string? ToolsView { get; set; }
     private readonly CancellationTokenSource cancellation = new();
-    private KnowledgeSourceResource? source;
+    private ProjectionResource? source;
     private KnowledgeSourceReadiness? readiness;
     private KnowledgeSourceToolExposureResource? exposure;
     private KnowledgeSourceToolProposal? toolProposal;
@@ -151,7 +151,8 @@
     private bool CanStartProjection => interactive && readiness?.Ready == true && projectionParametersValid && !busy && !HasActiveProjection;
     private JsonElement? ProjectionParametersSchema => JsonSchemaInputSchema.ObjectProperty(
         readiness?.Projection?.InputSchema, "parameters");
-    private KnowledgeSnapshotView? ActiveSnapshot => snapshots.FirstOrDefault(value => value.LifecycleState == KnowledgeSnapshotLifecycleState.Active);
+    private KnowledgeSnapshotView? ActiveSnapshot => snapshots.FirstOrDefault(value =>
+        value.IsCurrentDestination != false && value.LifecycleState == KnowledgeSnapshotLifecycleState.Active);
     private string SnapshotsUrl => SectionUrl("snapshots");
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     protected override void OnInitialized() => polling = PollProjectionsAsync();
@@ -175,7 +176,7 @@
     }
     private readonly ResourceSectionState sectionState = new();
     private KnowledgeSourceEditor? editor;
-    private ResourceSnapshot<KnowledgeSourceResource>? snapshot, newerSnapshot;
+    private ResourceSnapshot<ProjectionResource>? snapshot, newerSnapshot;
     private string? loadedKey, yamlEtag, destination;
     private string yamlBaseline = "";
     private bool definitionDirty, resourceRefreshing, businessTouched, disposed;
@@ -269,7 +270,7 @@
     }
     private static ResourceLoadState Failure(Exception exception) => new(exception is AgentstrationApiException api ? api.StatusCode switch
     { System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized => ResourceLoadStatus.Forbidden, System.Net.HttpStatusCode.NotFound => ResourceLoadStatus.NotFound, _ => ResourceLoadStatus.Failed } : ResourceLoadStatus.Failed);
-    private void Adopt(ResourceSnapshot<KnowledgeSourceResource> current)
+    private void Adopt(ResourceSnapshot<ProjectionResource> current)
     {
         var keepYaml = YamlDirty;
         source = current.Value; snapshot = current; etag = current.ETag;
@@ -293,7 +294,7 @@
         if (editor is not null) await editor.DiscardAsync();
     }
     private void EditorUnavailable(Exception exception) { ClearPrivate(); loadState = Failure(exception); }
-    private async Task SourceProjectionSaved(KnowledgeSourceResource saved)
+    private async Task SourceProjectionSaved(ProjectionResource saved)
     {
         if (source is null || saved.Uid != source.Uid || saved.ScopeRef != source.ScopeRef) return;
         var revision = sourceRevision;
@@ -301,14 +302,14 @@
         await ReadResourceAsync(true);
         if (revision == sourceRevision && source is not null) { message = T("SourceSaved"); failed = false; }
     }
-    private KnowledgeSourceProperties? ReadYaml()
+    private ProjectionDefinition? ReadYaml()
     {
         rawError = null;
         try
         {
             var manifest = ResourceManifestSerializer.FromYaml<KnowledgeSourceManifest>(rawYaml);
             if (KnowledgeSourceDetailsModel.IdentityError(manifest, source!) is { } key)
-                throw new ArgumentException(T(key, key == "ApiVersionRequired" ? ResourceApiVersions.CoreV1 : KnowledgeResourceKinds.KnowledgeSource));
+                throw new ArgumentException(T(key, key == "ApiVersionRequired" ? ResourceApiVersions.CoreV1 : KnowledgeResourceKinds.Projection));
             return manifest.Definition;
         }
         catch (Exception exception) { rawError = exception.Message; return null; }
@@ -321,7 +322,7 @@
         ShowSection("definition/identity");
         await InvokeAsync(StateHasChanged);
     }
-    private KnowledgeSourceProperties? pendingYamlProperties;
+    private ProjectionDefinition? pendingYamlProperties;
     private async Task SaveRawAsync()
     {
         if (!CanEdit || DefinitionDirty || busy || ReadYaml() is not { } properties) return;
@@ -675,7 +676,7 @@
         if (busy || !CanEdit) return;
         busy = true; failed = false; message = null; confirmDelete = false;
         var revision = sourceRevision;
-        try { await ScopedClient.DeleteAsync(SourceNamespace, Name, etag!, cancellation.Token); if (revision != sourceRevision || disposed) return; ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); destination = "/knowledge-sources"; }
+        try { await ScopedClient.DeleteAsync(SourceNamespace, Name, etag!, cancellation.Token); if (revision != sourceRevision || disposed) return; ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); destination = "/data-projections"; }
         catch (Exception exception) { if (revision == sourceRevision) { CommandFailure(exception); busy = false; } }
     }
     private void CommandFailure(Exception exception)
@@ -834,13 +835,16 @@
         <Identity Context="view">
 <button class="text-button knowledge-snapshot-link" type="button" title="@view.Snapshot.Name" aria-expanded="@(selectedSnapshot?.Snapshot.Name == view.Snapshot.Name ? "true" : "false")" @onclick="() => selectedSnapshot = view"><code>@view.Snapshot.Name</code></button></Identity>
         <State Context="view">
-<StatusBadge Text="@T($"SnapshotState.{view.LifecycleState}")" Status="@(view.LifecycleState == KnowledgeSnapshotLifecycleState.Active ? UiStatus.Success : UiStatus.Neutral)" /></State>
+            <StatusBadge Text="@T(view.LifecycleState == KnowledgeSnapshotLifecycleState.Active && view.IsCurrentDestination == false
+                ? "SnapshotState.PreviousDestinationActive" : $"SnapshotState.{view.LifecycleState}")"
+                Status="@(view.IsCurrentDestination != false && view.LifecycleState == KnowledgeSnapshotLifecycleState.Active ? UiStatus.Success : UiStatus.Neutral)" />
+        </State>
         <Information Context="view">
             <CollectionValue Label="@T("Published")">@view.Snapshot.PublishedAt.ToLocalTime().ToString("g")</CollectionValue>
             <CollectionValue Label="@T("Artifacts")"><button class="text-button" type="button" @onclick="() => selectedSnapshot = view">@view.Snapshot.Artifacts.Count</button></CollectionValue>
         </Information>
         <Actions Context="view">
-@if (CanManage && view.LifecycleState == KnowledgeSnapshotLifecycleState.Superseded) { <CollectionActions ResourceName="@(view.Snapshot.Name)"> <button class="text-button" type="button" @onclick="() => SelectSnapshotAsync(view)">@T("MakeActive")</button> </CollectionActions> }</Actions>
+@if (CanManage && view.IsCurrentDestination != false && view.LifecycleState == KnowledgeSnapshotLifecycleState.Superseded) { <CollectionActions ResourceName="@(view.Snapshot.Name)"> <button class="text-button" type="button" @onclick="() => SelectSnapshotAsync(view)">@T("MakeActive")</button> </CollectionActions> }</Actions>
     </CollectionView>
             @if (selectedSnapshot is { } selectedSnapshotView)
             {

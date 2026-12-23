@@ -5,7 +5,7 @@ namespace Agentstration.Knowledge;
 
 public sealed class KnowledgeSourceResourceGraphFamily : IResourceGraphFamily
 {
-    public string Kind => "KnowledgeSource";
+    public string Kind => "Projection";
     public ResourceGraphDescription Describe(JsonElement definition)
     {
         var requirements = new List<ResourceGraphRequirement>

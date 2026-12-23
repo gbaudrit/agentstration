@@ -140,6 +140,7 @@ public sealed partial class AgentstrationDocumentationEndToEndTests
         Assert.AreEqual("ready", matches.State);
         StringAssert.Contains(JsonSerializer.Serialize(matches.Matches), "governed ownership");
 
+        const string documentationAgentRun = "documentation-agent-run";
         var legacyExecution = services.GetRequiredService<AssistantDocumentationMcpTool>().ExecuteAsync(
             new InternalMcpToolInvocation(
                 tenant.Id,
@@ -149,7 +150,9 @@ public sealed partial class AgentstrationDocumentationEndToEndTests
                 "legacy-documentation-correlation",
                 JsonSerializer.SerializeToElement(new { query = "Workspace", maximumResults = 5 }),
                 ToolDefinitionCallerKind.Agent,
-                "assistant-help"), default);
+                "assistant-help",
+                documentationAgentRun)
+            { VerifiedOrigin = ExecutionOriginEvidence.User(principal.Id, documentationAgentRun, LogicalContextKind.RuntimeRun) }, default);
         var legacy = await worker.AwaitAsync(legacyExecution);
         Assert.AreEqual("available", legacy!.Value.GetProperty("availability").GetString());
         StringAssert.Contains(legacy.Value.GetRawText(), "governed ownership");

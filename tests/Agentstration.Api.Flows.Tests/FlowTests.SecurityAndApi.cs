@@ -324,7 +324,7 @@ public sealed partial class FlowTests
             UpdatedAt = Now
         };
         var resolver = new RuntimeExecutionMaterialResolver(null!, fixture.Repository, null!,
-            new DeniedFlowRunExecutionScope(), null!, null!, null!,
+            new DeniedFlowRunExecutionScope(), null!, null!, null!, null!,
             Options.Create(new FlowRunExecutionOptions()));
 
         // The resolver translates the Flow denial to the Runtime error that AWP maps to HTTP 403.

@@ -4,6 +4,6 @@ metadata:
   name: agentstration-documentation
 definition:
   version: 1.0.0
-  displayName: Agentstration documentation Knowledge Source
+  displayName: Agentstration documentation Projection
   description: Projects the governed documentation Data Source into a retrievable Knowledge Snapshot.
   targetScope: workspace

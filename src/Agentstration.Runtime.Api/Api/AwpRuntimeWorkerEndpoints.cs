@@ -651,6 +651,7 @@ public static class AwpRuntimeWorkerEndpoints
                 RuntimeAssignmentErrorCodes.ReplayConflict => AwpErrorCodes.ReplayConflict,
                 RuntimeAssignmentErrorCodes.LimitExceeded => AwpErrorCodes.LimitExceeded,
                 RuntimeAssignmentErrorCodes.LeaseTooShort => AwpErrorCodes.AssignmentLeaseTooShort,
+                RuntimeAssignmentErrorCodes.CancellationRequested => AwpErrorCodes.AssignmentCancelled,
                 _ => AwpErrorCodes.AssignmentNotOwned
             };
             return Problem(StatusCodes.Status409Conflict, code, exception.Message);
@@ -697,6 +698,7 @@ public static class AwpRuntimeWorkerEndpoints
                 RuntimeAssignmentErrorCodes.ReplayConflict => AwpErrorCodes.ReplayConflict,
                 RuntimeAssignmentErrorCodes.LimitExceeded => AwpErrorCodes.LimitExceeded,
                 RuntimeAssignmentErrorCodes.LeaseTooShort => AwpErrorCodes.AssignmentLeaseTooShort,
+                RuntimeAssignmentErrorCodes.CancellationRequested => AwpErrorCodes.AssignmentCancelled,
                 _ => AwpErrorCodes.AssignmentNotOwned
             };
             return Problem(StatusCodes.Status409Conflict, code, exception.Message);
@@ -911,7 +913,7 @@ public static class AwpRuntimeWorkerEndpoints
         }).ToArray())
     {
         AgentNamespace = agent.AgentNamespace.ToString(),
-        DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true).Select(tool => tool.Id).ToArray(),
+        DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval).Select(tool => tool.Id).ToArray(),
         InputSchema = agent.InputSchema,
         OutputSchema = agent.OutputSchema,
         OutputContract = agent.OutputContract is null ? null : JsonSerializer.SerializeToElement(agent.OutputContract, ContractJson),

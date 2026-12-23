@@ -113,6 +113,8 @@ export class ConsoleAdministrationPage {
 
   public async createAndRevokeToken(name: string): Promise<void> {
     const row = await this.createToken(name);
+    // The form renders the row before the deferred collection module binds its keyboard handlers.
+    await this.page.waitForLoadState('domcontentloaded');
     const trigger = row.locator('.collection-actions-menu > summary');
     await trigger.focus();
     await trigger.press('ArrowDown');

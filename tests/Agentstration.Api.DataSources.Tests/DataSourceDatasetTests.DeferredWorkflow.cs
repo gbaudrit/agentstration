@@ -26,6 +26,8 @@ public sealed partial class DataSourceDatasetTests
         using var probe = new DeferredKnowledgeProbe();
         using var model = new DeferredWorkflowModel();
         var directory = Directory.CreateTempSubdirectory("agentstration-deferred-workflow-");
+        var firstOrigin = new AwpOriginProbe();
+        var resumedOrigin = new AwpOriginProbe();
         try
         {
             var flowId = new FlowId("deferred-sequence");
@@ -33,7 +35,7 @@ public sealed partial class DataSourceDatasetTests
             RuntimeWorkerAssignment waiting;
             await using (var factory = DeferredFlowFactory(probe, directory.FullName, model))
             {
-                await using var worker = await AwpTestWorker.StartAsync(factory);
+                await using var worker = await AwpTestWorker.StartAsync(factory, firstOrigin.Intercept);
                 var fixture = await PrepareAsync(factory.Services);
                 using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
                 var flows = factory.Services.GetRequiredService<FlowService>();
@@ -73,7 +75,7 @@ public sealed partial class DataSourceDatasetTests
             }
 
             await using var restarted = DeferredFlowFactory(probe, directory.FullName, model);
-            await using var otherWorker = await AwpTestWorker.StartAsync(restarted);
+            await using var otherWorker = await AwpTestWorker.StartAsync(restarted, resumedOrigin.Intercept);
             var runs = restarted.Services.GetRequiredService<FlowRunService>();
             while (!run.Status.IsTerminal())
             {
@@ -81,6 +83,8 @@ public sealed partial class DataSourceDatasetTests
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
             Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
+            firstOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
+            resumedOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
             var completed = (await restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>()
                 .GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
             Assert.AreEqual(waiting.Id, completed.Id);

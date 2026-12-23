@@ -81,10 +81,10 @@ public sealed partial class DataSourceDatasetTests
             StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
                 {"type":"array","items":{"type":"object","properties":{"status":{"type":"string"},"value":{"type":"number"}}}}
                 """)), ["status", "value"]);
-        var knowledge = await services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "record-knowledge-" + suffix },
             Definition = new()
@@ -97,7 +97,7 @@ public sealed partial class DataSourceDatasetTests
                 Transformations = point == "postAggregate" ? [explode] : []
             }
         }, default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         await services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
         var snapshot = (await services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
         Assert.HasCount(1, snapshot.Artifacts);

@@ -127,6 +127,8 @@ public sealed class RuntimeDeferredToolExecutor(
             var available = provider is null ? agent.Tools : [provider.Tool];
             var tool = available.Single(value => value.Id == claim.ToolId
                 && value.Uid == claim.ToolUid && value.Generation == claim.ToolGeneration);
+            if (tool.BoundExposure is { } exposure && exposure.Id != claim.ToolId)
+                throw new RuntimeExecutionMaterialException("deferred_tool_target_changed", "The suspended Tool target has changed.");
             if (provider is null && (tool.Execution is not { } policy || policy.Deferred != claim.Deferred
                 || policy.AttemptTimeout != claim.AttemptTimeout || policy.TotalTimeout != claim.TotalTimeout
                 || tool.RequiresApproval != (claim.Approval is not null)))

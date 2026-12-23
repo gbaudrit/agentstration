@@ -6,6 +6,7 @@ using Agentstration.Runtime.Core;
 using Agentstration.Stores;
 using Agentstration.Tools;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -330,6 +331,85 @@ public sealed partial class RuntimeWorkerAssignmentTests
         return RuntimeKnowledgeAdmission.Material(restored, proof.AssignmentId.Value);
     }
 
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ResultCommitFailureAfterAnEffectOnlyReplaysVerifiedWork(bool postgres, bool replaySafe)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        var effects = new List<RuntimeGovernedToolRequest>();
+        fixture.Operations.CanReplay = replaySafe;
+        fixture.Operations.DeferredResponse = request =>
+        {
+            effects.Add(request);
+            return JsonSerializer.SerializeToElement(new { answer = 42 });
+        };
+        var suspension = await PrepareSuspensionAsync(fixture);
+        await suspension.SendAsync(default);
+
+        var stored = fixture.Assignments;
+        var faultedStore = new Mock<IRuntimeWorkerAssignmentStore>(MockBehavior.Strict);
+        faultedStore.Setup(store => store.ListDueDeferredToolsAsync(It.IsAny<DateTimeOffset>(), 50, It.IsAny<CancellationToken>()))
+            .Returns((DateTimeOffset now, int take, CancellationToken ct) => stored.ListDueDeferredToolsAsync(now, take, ct));
+        faultedStore.Setup(store => store.GetExactAsync(suspension.Proof.ExecutionScopeRef, fixture.AssignmentId, It.IsAny<CancellationToken>()))
+            .Returns((ResourceScopeRef scope, RuntimeAssignmentId id, CancellationToken ct) => stored.GetExactAsync(scope, id, ct));
+        faultedStore.Setup(store => store.TryUpdateDeferredToolAsync(It.IsAny<StoredRuntimeWorkerAssignment>(),
+            It.IsAny<RuntimeDeferredToolWork>(), RuntimeAssignmentState.WaitingForTool, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Returns((StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork call, RuntimeAssignmentState state,
+                DateTimeOffset now, CancellationToken ct) => stored.TryUpdateDeferredToolAsync(expected, call, state, now, ct));
+        var commitFailure = new IOException("Injected result write failure.");
+        faultedStore.Setup(store => store.TryUpdateDeferredToolAsync(It.IsAny<StoredRuntimeWorkerAssignment>(),
+            It.Is<RuntimeDeferredToolWork>(call => call.ProtectedResult != null), RuntimeAssignmentState.Pending,
+            It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(commitFailure);
+        var scopes = new ControlledExecutionScope((_, _) => ValueTask.CompletedTask);
+
+        var failure = await Assert.ThrowsExactlyAsync<IOException>(() =>
+            DeferredExecutor(fixture, suspension.Materials, scopes, faultedStore.Object).DrainAsync(default));
+
+        Assert.AreSame(commitFailure, failure);
+        var firstEffect = effects.Single();
+        var abandoned = (await stored.GetExactAsync(suspension.Proof.ExecutionScopeRef, fixture.AssignmentId, default))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, abandoned.State);
+        var lease = abandoned.DeferredBatch!.Calls.Single();
+        Assert.AreEqual(firstEffect.DeferredInvocationId, lease.ExecutionId);
+        Assert.IsNull(lease.ProtectedResult);
+        Assert.IsNotNull(lease.LeaseExpiresAt);
+
+        var reconciler = DeferredExecutor(fixture, suspension.Materials, scopes);
+        await reconciler.DrainAsync(default);
+        Assert.HasCount(1, effects);
+        fixture.Clock.Advance(lease.LeaseExpiresAt.Value - fixture.Clock.GetUtcNow());
+        await reconciler.DrainAsync(default);
+        await reconciler.DrainAsync(default);
+
+        var recovered = (await stored.GetExactAsync(suspension.Proof.ExecutionScopeRef, fixture.AssignmentId, default))!.Value;
+        Assert.AreEqual(RuntimeAssignmentState.Pending, recovered.State);
+        var result = recovered.DeferredBatch!.Calls.Single();
+        Assert.AreEqual(lease.Id, result.Id);
+        Assert.IsNotNull(result.ProtectedResult);
+        using var body = JsonDocument.Parse(result.ProtectedResult);
+        if (replaySafe)
+        {
+            Assert.HasCount(2, effects);
+            Assert.AreEqual(firstEffect.ToolCallId, effects[1].ToolCallId);
+            Assert.AreNotEqual(firstEffect.DeferredInvocationId, effects[1].DeferredInvocationId);
+            Assert.AreEqual(42, body.RootElement.GetProperty("answer").GetInt32());
+        }
+        else
+        {
+            Assert.HasCount(1, effects);
+            Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
+            Assert.AreEqual(result.OutcomeCode, body.RootElement.GetProperty("code").GetString());
+        }
+
+        var events = await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default);
+        Assert.HasCount(1, events.Where(entry => entry.DeferredTool?.CallNumber is not null).ToArray());
+    }
+
     private static async Task<DeferredSuspension> PrepareSuspensionAsync(AssignmentFixture fixture, bool requiresApproval = false,
         Action? beforeResolve = null)
     {
@@ -365,8 +445,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
         new(fixture.Service, materials, fixture.Operations, new(), fixture.LeaseGuards, new FixturePayloads(), fixture.Clock);
 
     private static RuntimeDeferredToolExecutor DeferredExecutor(AssignmentFixture fixture, ControlledSuspensionMaterials materials,
-        IRuntimeRunExecutionScope scopes) =>
-        new(fixture.Assignments, materials, fixture.Operations, new FixturePayloads(), fixture.Availability, fixture.LeaseGuards,
+        IRuntimeRunExecutionScope scopes, IRuntimeWorkerAssignmentStore? store = null) =>
+        new(store ?? fixture.Assignments, materials, fixture.Operations, new FixturePayloads(), fixture.Availability, fixture.LeaseGuards,
             scopes, fixture.Clock, NullLogger<RuntimeDeferredToolExecutor>.Instance);
 
     private sealed record DeferredSuspension(RuntimeWorkerExecutionService Execution, ControlledSuspensionMaterials Materials,

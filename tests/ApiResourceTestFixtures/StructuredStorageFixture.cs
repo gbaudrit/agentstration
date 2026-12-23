@@ -246,6 +246,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     {
         private readonly ConcurrentDictionary<string, MemoryDocumentProvider> providers = new(StringComparer.Ordinal);
         public int Configurations { get; private set; }
+        public HttpClient SecretClient { get; set; } = secrets;
         public bool UseWrongDocumentSchema { get; set; }
         public AscDocumentError? Failure { get; set; }
         public AepStorageBindingRequest? Last { get; private set; }
@@ -258,7 +259,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             if (BeforeBindAsync is { } beforeBind) await beforeBind(request, ct);
             if (Failure is { } failure)
                 throw new AscException(failure.Code, failure.Message) { ProviderFailure = failure.ProviderFailure };
-            var production = new PostgreSqlBindingFactory(new Options(), new Clients(secrets), clock, limits);
+            var production = new PostgreSqlBindingFactory(new Options(), new Clients(SecretClient), clock, limits);
             var binding = await production.CreateAsync(request, caller, ct);
             if (postgres) return binding;
             if (binding.ModelBinding is { } model)
