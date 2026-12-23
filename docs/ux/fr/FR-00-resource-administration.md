@@ -44,13 +44,13 @@ None
 - [ ] The FR-06 adoption matrix records completed, adapted and deferred surfaces.
 - [ ] No mandatory external service or global UI library is introduced by this program.
 - [ ] Shared components accept semantic token overrides, demonstrated with a test theme without a markup rewrite; existing Light/Dark/System preferences remain compatible.
-- [ ] All native Sub-issues and required scenario children are complete, or explicit maintainer exceptions are recorded before closure.
+- [ ] All required implementation Sub-issues and applicable qualification Stages and final delivery validation are complete, or explicit maintainer exceptions are recorded before closure; the independent deferred UX coverage Feature retains its own gates.
 
 ## UX test scenario follow-up
-The parent introduces no separate route or implementation PR. The changed journeys and deterministic scenarios are owned by FR-01 through FR-06. Delivery issues #1090–#1097 are published and natively attached; scenario children #1098–#1106 are also attached to their FRs. Each UX delivery creates its own scenario child before its UX PR; no blanket claim of existing browser coverage is made. Keep this parent open until the delivery and scenario children are closed or explicitly waived.
+The parent introduces no separate route or implementation PR. The changed journeys and deterministic scenarios are owned by FR-01 through FR-06. Delivery issues #1090–#1097 and scenarios #1098–#1106 were published under the initial hierarchy. Reconcile existing scenarios under the independent UX coverage Feature, not this implementation parent; retain their native implementation prerequisites. Create/reuse each independent scenario before the corresponding UX PR. Implementation closure is independent from scenario completion; close each delivery issue according to its own designated target and qualification gates. No blanket claim of existing browser coverage is made.
 
 ## Additional context
-Local planning ID: FR-00, not a GitHub issue number. Source baseline: main at 8a9fafd7432e28c7aab23109c43593cc90b35c66. Reconcile newer merged/integration work before implementation. Proposed labels on publication: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-00, not a GitHub issue number. Source baseline: main at 8a9fafd7432e28c7aab23109c43593cc90b35c66. Reconcile newer merged/integration work before implementation. Proposed labels on publication: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Audit and component inventory](../unification-des-formulaires.md), [cross-screen audit](../analyse-des-ecrans-transverses.md), [prototype guide](../maquette-ecran-type.md).
