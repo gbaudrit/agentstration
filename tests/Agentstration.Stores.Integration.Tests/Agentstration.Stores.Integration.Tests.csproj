@@ -1,6 +1,7 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
     <ProjectReference Include="../../src/Agentstration.Web/Agentstration.Web.csproj" />
+    <ProjectReference Include="../../src/extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj" />
     <ProjectReference Include="../../src/Agentstration.Infrastructure/Agentstration.Infrastructure.csproj" />
     <ProjectReference Include="../../src/Agentstration.Models.Application/Agentstration.Models.Application.csproj" />
     <ProjectReference Include="../../src/Agentstration.Models.Contracts/Agentstration.Models.Contracts.csproj" />
