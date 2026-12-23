@@ -23,7 +23,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Agentstration.Management.Tests;
 
 [TestClass]
-public sealed class StorageApiTests : ModelManagementApiTestBase
+public sealed partial class StorageApiTests : ModelManagementApiTestBase
 {
     private static readonly JsonElement Empty = JsonSerializer.SerializeToElement(new { });
     private static readonly JsonElement Schema = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
