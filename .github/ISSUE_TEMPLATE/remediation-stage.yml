@@ -1,5 +1,5 @@
 name: "Remediation - Stage"
-description: "Coordinate confirmed corrective Bugs discovered during Feature qualification."
+description: "Coordinate confirmed corrective Bugs discovered during Feature or transverse Epic qualification."
 title: "CAPABILITY remediation"
 type: "Stage"
 labels:
@@ -7,19 +7,19 @@ labels:
 body:
   - type: "markdown"
     attributes:
-      value: "Create only when the first confirmed in-scope review defect requires correction for Feature delivery. Reuse an existing Remediation Stage. Attach beneath the Feature and Relates to its implementation Stage. Only native Bug issues are children, using the bug form and label. Individual blocking Bugs block the affected Review Tasks; do not make the entire Stage block review or depend on completion of review. Keep the Feature milestone if assigned."
+      value: "Create only when the first confirmed in-scope review defect requires correction for Feature or Epic delivery. Reuse an existing Remediation Stage. Attach beneath the owning Feature and relate it to its implementation Stage, or beneath the Epic only for transverse defects without a single owning Feature and relate it to integration preparation. Only native Bug issues are children, using the bug form and label. Individual blocking Bugs block the affected Review Tasks; do not make the entire Stage block review or depend on completion of review. Keep the applicable parent milestone if assigned."
   - type: "input"
     id: "feature"
     attributes:
-      label: "Parent Feature"
-      description: "Link the native Feature."
+      label: "Parent Feature or Epic"
+      description: "Link the native owning Feature or Epic."
     validations:
       required: true
   - type: "input"
     id: "implementation"
     attributes:
-      label: "Implementation Stage"
-      description: "Link the implementation Stage and create a non-blocking Relates to relationship."
+      label: "Implementation or integration preparation Stage"
+      description: "Link the implementation or Epic integration preparation Stage and create a non-blocking Relates to relationship."
     validations:
       required: true
   - type: "input"
@@ -33,7 +33,7 @@ body:
     id: "target"
     attributes:
       label: "Correction delivery target"
-      description: "Identify the designated implementation/remediation branch, relevant Feature delivery target and integration context."
+      description: "Identify the designated implementation/remediation branch, relevant Feature or Epic delivery target and integration context."
     validations:
       required: true
   - type: "textarea"

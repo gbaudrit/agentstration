@@ -1,0 +1,74 @@
+name: "Epic architecture and planning - Stage"
+description: "Frame an Epic, its delivery architecture, prerequisites and Feature plan before development."
+title: "CAPABILITY architecture and planning"
+type: "Stage"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace CAPABILITY with the explicit Epic capability. Attach one native Stage directly beneath the Epic; do not create an artificial Feature. Each implementation Feature is natively Blocked by this Stage. Existing framing Tasks are reused; preserve evidence and status. The responsible agent coordinates the work and obtains explicit maintainer validation of the framing before closing. Do not prescribe unnecessary detailed Task breakdowns before Feature owners can plan their work."
+  - type: "input"
+    id: "epic"
+    attributes:
+      label: "Parent Epic"
+      description: "Link the native parent Epic."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible planning owner"
+      description: "Identify the accountable architecture/planning agent or maintainer."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "context"
+    attributes:
+      label: "Delivery context"
+      description: "Record outcome, applicable milestones, designated integration target or direct-to-main strategy and final main delivery context."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "scope"
+    attributes:
+      label: "Architecture and planning scope"
+      description: "Identify existing framing work, architecture baseline, constraints, decisions, Feature responsibilities and prerequisites."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve the mandatory criteria."
+      value: |-
+        - [ ] Define the Epic outcome, scope, non-goals and acceptance criteria.
+        - [ ] Review the existing architecture and identify impacts, constraints and required decisions; record or link accepted ADRs as applicable.
+        - [ ] Define genuine Features, ownership, milestone alignment, delivery targets and inter-Feature prerequisites without speculative Tasks or artificial Features.
+        - [ ] Attach framing work as native children and set every implementation Feature natively Blocked by this Stage; verify relationships.
+        - [ ] Define aggregate validation, integration preparation and final delivery validation strategy, including maintenance of independent deferred UX coverage when applicable.
+        - [ ] Record explicit maintainer approval of the framing, verified child results and applicable exceptions; close only when these gates are satisfied.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Planning result"
+      description: "Record approved scope, architecture decisions, decomposition, prerequisites and evidence."
+      value: |-
+        - Approved framing and revision:
+        - Architecture decisions and constraints:
+        - Feature plan and dependencies:
+        - Delivery and qualification strategy:
+        - Maintainer acceptance and exceptions:
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true
