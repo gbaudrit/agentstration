@@ -104,6 +104,10 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         catch (HttpRequestException) when (shutdown.IsCancellationRequested)
         {
         }
+        catch (IOException) when (shutdown.IsCancellationRequested)
+        {
+            // TestServer can abort the response body after the claim headers have been read.
+        }
     }
 
     public async ValueTask DisposeAsync()
