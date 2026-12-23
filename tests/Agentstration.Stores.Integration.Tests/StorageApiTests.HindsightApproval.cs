@@ -21,6 +21,7 @@ using Agentstration.Runtime.Contracts;
 using Agentstration.Stores;
 using Agentstration.Tools;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -100,13 +101,12 @@ public sealed partial class StorageApiTests
                 var offered = await offers.PublishAsync(address, new(proposal.Digest,
                     [new(firstUnit, operation, "recall"), new(secondUnit, operation, "recall")]), binding.ETag, ct);
                 Assert.IsTrue(offered.Operations.All(offer => offer.Contract.RequiresApproval && offer.Contract.Source.Uid == sourceUid));
-                var agents = first.Services.GetRequiredService<AgentManagementService>();
-                var agent = await CreateAgentAsync("memory-reader",
+                var agent = await CreateHindsightAgentAsync(first.Services, scope, "memory-reader",
                     [new("notes", true, new(address, binding.Value.Uid), ToolOfferDigest: offered.Digest,
-                        Operations: [new(firstUnit, "recall"), new(secondUnit, "recall")])]);
+                        Operations: [new(firstUnit, "recall"), new(secondUnit, "recall")])], ct);
                 if (workflow)
                 {
-                    var firstParticipant = await CreateAgentAsync("prepare-recall", []);
+                    var firstParticipant = await CreateHindsightAgentAsync(first.Services, scope, "prepare-recall", [], ct);
                     var flows = first.Services.GetRequiredService<FlowService>();
                     const string flowName = "read-memories";
                     var flow = await flows.CreateExactAsync(scope, new(flowName, null, "1.0.0", true,
@@ -154,23 +154,6 @@ public sealed partial class StorageApiTests
                 {
                     Units = [Bind(firstUnit, replacementStore), Bind(secondUnit, secondStore)]
                 }, current.ETag, ct);
-
-                async Task<AgentResource> CreateAgentAsync(string name, IReadOnlyList<RuntimeKnowledgeRequirement> knowledge) =>
-                    (await agents.PutAgentAsync(new()
-                    {
-                        ApiVersion = ResourceApiVersions.CoreV1,
-                        Kind = AgentResourceKinds.Agent,
-                        ScopeRef = scope,
-                        Metadata = new() { Name = name },
-                        Definition = new()
-                        {
-                            DisplayName = name,
-                            Instructions = "Read both memories.",
-                            ModelProfile = new("reasoning-default", scope),
-                            RuntimeProfile = new("maf-builtin", scope),
-                            Knowledge = knowledge
-                        }
-                    }, null, true, ct)).Value;
 
                 KnowledgeUnitBinding Bind(Guid unit, StoreResource store) =>
                     new(unit, [operation], ExistingStore: new(Exact(store), store.Uid), StorePolicy: policy);
@@ -228,6 +211,9 @@ public sealed partial class StorageApiTests
             StringAssert.Contains(model.ReceivedResults!, "memory 2");
             Assert.IsFalse(provider.Creations.Any(bank => model.ReceivedResults!.Contains(bank, StringComparison.Ordinal)));
 
+            if (!workflow)
+                await VerifyHindsightContextPreparationAsync(restarted, resumed, model, provider, secondStore, scope);
+
             void ConfigureCore(IWebHostBuilder builder)
             {
                 ConfigurePersistentCore(builder
@@ -239,12 +225,88 @@ public sealed partial class StorageApiTests
         finally { root.Delete(recursive: true); }
     }
 
+    private static async Task VerifyHindsightContextPreparationAsync(WebApplicationFactory<Program> application,
+        HttpClient client, HindsightRecallModel model, HindsightProvider provider, StoreResource store, ResourceScopeRef scope)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = limit.Token;
+        var actor = await GetBootstrapContextAsync(application);
+        var services = application.Services;
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
+        var bindings = services.GetRequiredService<KnowledgeBindingService>();
+        var template = await bindings.GetAsync(new(scope, ResourceNamespace.Default, KnowledgeKinds.Binding, "recall-local"), ct);
+        var binding = await bindings.CreateAsync(new("context-local", template.Value.Definition, scope), ct);
+        var address = Exact(binding.Value);
+        var unit = binding.Value.Definition.Units.Single(unit => unit.ExistingStore?.Uid == store.Uid);
+        var prepared = await services.GetRequiredService<KnowledgeContextProviderService>().PublishAsync(address,
+            new("reference", unit.UnitUid, new(HindsightContracts.Recall), JsonSerializer.SerializeToElement(new { query = "prepare this context" }),
+                "/text", 256), binding.ETag, ct);
+        var agent = await CreateHindsightAgentAsync(services, scope, "context-reader",
+            [new("notes", true, new(address, binding.Value.Uid), ContextProviders: [prepared.Digest])], ct);
+        using var submitted = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+        {
+            Agent = new(agent.Name, agent.Generation) { ScopeRef = scope, ResourceUid = agent.Uid },
+            ExecutionScopeRef = scope,
+            Input = new() { Messages = [new(RuntimeMessageRole.User, "Read prepared memory.")] }
+        }, ct);
+        await Status(submitted, HttpStatusCode.Accepted);
+        var run = (await submitted.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+        var assignments = services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
+        RuntimeWorkerAssignment waiting;
+        do
+        {
+            await Task.Delay(25, ct);
+            waiting = (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct))!.Value;
+        } while (waiting.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned
+            || waiting.State == RuntimeAssignmentState.WaitingForTool && waiting.DeferredBatch?.Next?.Approval is null);
+        Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
+        Assert.IsNotNull(waiting.DeferredBatch!.PreparationKey);
+        Assert.IsEmpty(waiting.Turns);
+        Assert.IsNull(model.PreparedContext);
+        Assert.HasCount(2, provider.Recalls);
+        var approval = waiting.DeferredBatch.Calls.Single();
+        Assert.IsNotNull(approval.Approval);
+        using (var approved = await client.PostAsJsonAsync($"/api/runtime/runs/{run.Id}/inputs/{approval.Id}/response", new { value = true }, ct))
+            await Status(approved, HttpStatusCode.Accepted);
+
+        var runs = services.GetRequiredService<IRuntimeRunStore>();
+        while (!run.Status.State.IsTerminal())
+        {
+            await Task.Delay(25, ct);
+            run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
+        }
+        Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
+        Assert.HasCount(3, provider.Recalls);
+        Assert.AreEqual((provider.Creations.ToArray()[1], "prepare this context"), provider.Recalls.Last());
+        StringAssert.Contains(model.PreparedContext!, "memory 2");
+        Assert.IsFalse(provider.Creations.Any(bank => model.PreparedContext!.Contains(bank, StringComparison.Ordinal)));
+    }
+
+    private static async Task<AgentResource> CreateHindsightAgentAsync(IServiceProvider services, ResourceScopeRef scope, string name,
+        IReadOnlyList<RuntimeKnowledgeRequirement> knowledge, CancellationToken ct) =>
+        (await services.GetRequiredService<AgentManagementService>().PutAgentAsync(new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = AgentResourceKinds.Agent,
+            ScopeRef = scope,
+            Metadata = new() { Name = name },
+            Definition = new()
+            {
+                DisplayName = name,
+                Instructions = "Read the available memories.",
+                ModelProfile = new("reasoning-default", scope),
+                RuntimeProfile = new("maf-builtin", scope),
+                Knowledge = knowledge
+            }
+        }, null, true, ct)).Value;
+
     private static ScopedResourceAddress Exact(Resource resource) =>
         new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name);
 
     private sealed class HindsightRecallModel : IChatClientResolver, IChatClient
     {
         public string? ReceivedResults { get; private set; }
+        public string? PreparedContext { get; private set; }
 
         public ValueTask<IChatClient> ResolveAsync(string name, CancellationToken ct = default) =>
             ValueTask.FromResult<IChatClient>(this);
@@ -262,8 +324,11 @@ public sealed partial class StorageApiTests
 
             var names = options?.Tools?.OfType<AIFunctionDeclaration>().Select(tool => tool.Name).ToArray() ?? [];
             if (names.Length == 0)
+            {
+                PreparedContext = string.Join("\n", messages.Select(message => message.Text));
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Ready to recall."))
                 { FinishReason = ChatFinishReason.Stop });
+            }
 
             CollectionAssert.AreEquivalent(new[] { "notes_first_recall", "notes_second_recall" }, names);
             var arguments = new Dictionary<string, object?> { ["query"] = "same question" };
