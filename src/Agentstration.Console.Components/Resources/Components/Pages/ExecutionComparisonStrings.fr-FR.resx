@@ -95,5 +95,6 @@
   <data name="RunLabel"><value>Libellé de comparaison</value></data>
   <data name="SaveLabel"><value>Enregistrer</value></data>
   <data name="CancelLabel"><value>Annuler</value></data>
-  <data name="LabeledRun"><value>{0} · {1}</value></data>
+  <data name="DefaultRunTitle"><value>Exécution</value></data>
+  <data name="ColumnLabel"><value>{0} · {1} · {2} · {3} · {4}</value></data>
 </root>

@@ -14,10 +14,10 @@ namespace Agentstration.Web.Tests;
 public sealed class ExecutionComparisonComponentTests
 {
     [TestMethod]
-    [DataRow("en-US", "Partial", "Not measured", "Failed", "No calls")]
-    [DataRow("fr-FR", "Partiel", "Non mesuré", "Échec", "Aucun appel")]
+    [DataRow("en-US", "Partial", "Not measured", "Failed", "No calls", "Execution")]
+    [DataRow("fr-FR", "Partiel", "Non mesuré", "Échec", "Aucun appel", "Exécution")]
     public void RendersMixedSelectionWithLocalizedCoverageAndRecalculatesTheReference(string cultureName, string partial,
-        string unavailable, string failed, string noCalls)
+        string unavailable, string failed, string noCalls, string defaultTitle)
     {
         using var culture = new CultureScope(cultureName);
         using var context = new BunitContext();
@@ -33,6 +33,7 @@ public sealed class ExecutionComparisonComponentTests
         cut.WaitForAssertion(() =>
         {
             Assert.HasCount(3, cut.FindAll("thead th a"));
+            Assert.IsTrue(cut.FindAll(".comparison-heading-title").All(title => title.TextContent == defaultTitle));
             Assert.AreEqual("/runs/agent-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[0].GetAttribute("href"));
             Assert.AreEqual("/flow-runs/flow-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[1].GetAttribute("href"));
             StringAssert.Contains(cut.Find("tbody").TextContent, partial);
@@ -96,28 +97,62 @@ public sealed class ExecutionComparisonComponentTests
         var client = new ComparisonClient();
         var selection = Configure(context, provider, client);
         var scope = provider.Snapshot.SelectedScopeRef;
-        selection.Add(Option("AgentRun", scope, "agent-one"));
-        selection.Add(Option("FlowRun", scope, "flow-one"));
+        selection.Add(Option("AgentRun", scope, "agent-run-e744539f68") with { Name = "agent-one" });
+        selection.Add(Option("FlowRun", scope, "flow-run-513ba3660c") with { Name = "flow-one", Version = "2.0.0" });
+        context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true);
         var cut = context.Render<ExecutionComparisonPage>();
         cut.WaitForAssertion(() => Assert.IsNotNull(client.Last));
         var query = client.Last;
 
-        cut.Find(".comparison-label-action").Click();
+        Assert.AreEqual("Exécution", cut.Find(".comparison-heading-title").TextContent);
+        CollectionAssert.AreEqual(new[] { "A", "B" }, cut.FindAll(".comparison-marker").Select(marker => marker.TextContent).ToArray());
+        var edit = cut.Find(".comparison-label-action");
+        Assert.AreEqual("Ajouter un libellé", edit.GetAttribute("aria-label"));
+        Assert.AreEqual("", edit.TextContent.Trim());
+        Assert.IsNotNull(edit.QuerySelector("svg"));
+        AssertIdentity();
+
+        edit.Click();
+        Assert.IsNull(cut.Find("thead [data-series='0']").QuerySelector(".comparison-heading-title"));
+        Assert.AreEqual("Exécution", cut.Find(".comparison-label-editor input").GetAttribute("placeholder"));
+        AssertIdentity();
+
         cut.Find(".comparison-label-editor input").Input("  RSS direct  ");
         cut.Find(".comparison-label-editor").Submit();
-        var header = cut.Find("thead [data-series='0']");
-        Assert.AreEqual("RSS direct", header.QuerySelector("a")!.TextContent);
-        Assert.AreEqual("agent-one", header.QuerySelector(".comparison-heading-definition")!.TextContent);
-        Assert.AreEqual("/runs/agent-one?scopeRef=" + Uri.EscapeDataString(scope), header.QuerySelector("a")!.GetAttribute("href"));
-        Assert.AreEqual("Modifier le libellé", header.QuerySelector(".comparison-label-action")!.TextContent.Trim());
+        Assert.AreEqual("RSS direct", cut.Find(".comparison-heading-title").TextContent);
+        Assert.AreEqual("/runs/agent-run-e744539f68?scopeRef=" + Uri.EscapeDataString(scope),
+            cut.Find(".comparison-heading-title").GetAttribute("href"));
+        Assert.AreEqual("Modifier le libellé", cut.Find(".comparison-label-action").GetAttribute("aria-label"));
+
+        cut.Find(".comparison-label-action").Click();
+        cut.Find(".comparison-label-editor input").Input("Annulé");
+        cut.Find(".comparison-label-editor [type=button]").Click();
+        Assert.AreEqual("RSS direct", cut.Find(".comparison-heading-title").TextContent);
 
         cut.Find(".comparison-label-action").Click();
         cut.Find(".comparison-label-editor input").Input("");
         cut.Find(".comparison-label-editor").Submit();
-        Assert.AreEqual("agent-one", cut.Find(".comparison-heading-title").TextContent);
-        Assert.HasCount(0, cut.FindAll(".comparison-heading-definition"));
+        Assert.AreEqual("Exécution", cut.Find(".comparison-heading-title").TextContent);
+        AssertIdentity();
         Assert.AreSame(query, client.Last);
         Assert.AreEqual(selection.Runs[0].Reference, selection.Baseline);
+
+        void AssertIdentity()
+        {
+            var headers = cut.FindAll("thead [data-series]");
+            CollectionAssert.AreEqual(new[] { "agent-one", "flow-one" },
+                headers.Select(header => header.QuerySelector(".comparison-heading-definition")!.TextContent).ToArray());
+            CollectionAssert.AreEqual(new[] { "v. 1.0", "v. 2.0.0" },
+                headers.Select(header => header.QuerySelector(".comparison-heading-version")!.TextContent).ToArray());
+            var shortIds = new[] { "e744539f68", "513ba3660c" };
+            for (var index = 0; index < headers.Count; index++)
+            {
+                var removeLabel = headers[index].QuerySelector(".comparison-remove")!.GetAttribute("aria-label");
+                Assert.IsNotNull(removeLabel);
+                Assert.DoesNotContain(shortIds[index], removeLabel);
+                Assert.DoesNotContain(shortIds[index], headers[index].TextContent);
+            }
+        }
     }
 
     [TestMethod]

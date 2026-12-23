@@ -7,6 +7,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Web.Console;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 
 namespace Agentstration.Web.Components.Pages;
 
@@ -36,6 +37,8 @@ public partial class ExecutionComparisonPage
     private string pickId = "";
     private ExecutionComparisonReference? editingLabel;
     private string? labelDraft;
+    private ClearableText? labelInput;
+    private bool focusLabelInput;
     private UsageView view = UsageView.Inclusive;
     private IReadOnlyList<ComparisonRunOption> candidates = [];
 
@@ -56,6 +59,12 @@ public partial class ExecutionComparisonPage
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (focusLabelInput && !disposed && editingLabel is not null && labelInput is not null)
+        {
+            focusLabelInput = false;
+            await labelInput.FocusAsync();
+        }
+
         if (!firstRender) return;
         ready = true;
         await Context.EnsureLoadedAsync(lifetime.Token);
@@ -87,7 +96,7 @@ public partial class ExecutionComparisonPage
             activeContext = next;
             lastEntry = null;
             Selection.SetContext(snapshot);
-            editingLabel = null;
+            CancelLabel();
             comparisonRequest?.Cancel();
             pickerRequest?.Cancel();
             result = null;
@@ -240,7 +249,7 @@ public partial class ExecutionComparisonPage
     {
         if (!CanRead) return;
         Selection.Remove(reference);
-        if (editingLabel == reference) editingLabel = null;
+        if (editingLabel == reference) CancelLabel();
         entryError = null;
         await CompareAsync();
     }
@@ -248,7 +257,7 @@ public partial class ExecutionComparisonPage
     private async Task ClearAsync()
     {
         Selection.Clear();
-        editingLabel = null;
+        CancelLabel();
         entryError = null;
         await CompareAsync();
     }
@@ -257,13 +266,25 @@ public partial class ExecutionComparisonPage
     {
         editingLabel = option.Reference;
         labelDraft = option.Label ?? "";
+        focusLabelInput = true;
+    }
+
+    private void HandleLabelKeys(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") CancelLabel();
+    }
+
+    private void CancelLabel()
+    {
+        editingLabel = null;
+        focusLabelInput = false;
     }
 
     private void SaveLabel(ExecutionComparisonReference reference)
     {
         if (!CanRead || editingLabel != reference) return;
         Selection.SetLabel(reference, labelDraft);
-        editingLabel = null;
+        CancelLabel();
     }
 
     private async Task SetBaselineAsync(ExecutionComparisonReference reference)
@@ -329,8 +350,12 @@ public partial class ExecutionComparisonPage
     private string OptionLabel(ComparisonRunOption option) =>
         T("OptionLabel", option.Name, option.Version ?? T("Unknown"), OptionDate(option), ShortId(option.Reference.RunId));
 
-    private string ColumnLabel(ComparisonRunOption option) => option.Label is { } label
-        ? T("LabeledRun", label, OptionLabel(option)) : OptionLabel(option);
+    private string ColumnTitle(ComparisonRunOption option) => option.Label ?? T("DefaultRunTitle");
+
+    private string VersionLabel(ComparisonRunOption option) => T("Version", option.Version ?? T("Unknown"));
+
+    private string ColumnLabel(ComparisonRunOption option, char marker) =>
+        T("ColumnLabel", ColumnTitle(option), option.Name, VersionLabel(option), OptionDate(option), marker);
 
     private static string OptionDate(ComparisonRunOption option) => option.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
 

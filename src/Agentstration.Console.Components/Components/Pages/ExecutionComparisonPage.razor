@@ -116,43 +116,48 @@
                             @for (var index = 0; index < Selection.Runs.Count; index++)
                             {
                                 var option = Selection.Runs[index];
+                                var marker = (char)('A' + index);
+                                var columnLabel = ColumnLabel(option, marker);
                                 <th scope="col" @key="option.Reference" data-series="@(index % 4)">
                                     <div class="comparison-heading">
-                                        <span class="comparison-marker" aria-hidden="true">@((char)('A' + index))</span>
-                                        <a class="comparison-heading-title" href="@DetailsHref(option.Reference)" title="@option.Reference.RunId">@(option.Label ?? option.Name)</a>
-                                        <button type="button" class="comparison-remove" aria-label="@T("Remove", ColumnLabel(option))"
-                                                @onclick="() => RemoveAsync(option.Reference)"><UiIcon Name="close" /></button>
-                                        @if (option.Label is not null)
+                                        <span class="comparison-marker">@marker</span>
+                                        @if (editingLabel == option.Reference)
                                         {
-                                            <small class="comparison-heading-definition">@option.Name</small>
+                                            <form class="comparison-label-editor" @onsubmit="() => SaveLabel(option.Reference)" @onsubmit:preventDefault
+                                                  @onkeydown="HandleLabelKeys">
+                                                <ClearableText @ref="labelInput" @bind-Value="labelDraft" AllowClear="false"
+                                                               size="1" maxlength="@ExecutionComparisonSelection.MaxLabelLength" aria-label="@T("RunLabel")"
+                                                               placeholder="@T("DefaultRunTitle")" />
+                                                <button type="submit" class="button-primary" aria-label="@T("SaveLabel")" title="@T("SaveLabel")">
+                                                    <UiIcon Name="check" />
+                                                </button>
+                                                <button type="button" class="button-secondary" aria-label="@T("CancelLabel")" title="@T("CancelLabel")"
+                                                        @onclick="CancelLabel"><UiIcon Name="close" /></button>
+                                            </form>
                                         }
-                                        <small class="comparison-heading-meta">
-                                            <span>@T(option.Reference.Kind) · @T("Version", option.Version ?? T("Unknown"))</span>
-                                            <span>@OptionDate(option) · @ShortId(option.Reference.RunId)</span>
-                                        </small>
+                                        else
+                                        {
+                                            var editAction = T(option.Label is null ? "AddLabel" : "EditLabel");
+                                            <div class="comparison-heading-label">
+                                                <a class="comparison-heading-title" href="@DetailsHref(option.Reference)">@ColumnTitle(option)</a>
+                                                <button type="button" class="comparison-label-action" aria-label="@editAction" title="@editAction"
+                                                        @onclick="() => EditLabel(option)"><UiIcon Name="pencil" /></button>
+                                            </div>
+                                        }
+                                        <button type="button" class="comparison-remove" aria-label="@T("Remove", columnLabel)"
+                                                @onclick="() => RemoveAsync(option.Reference)"><UiIcon Name="close" /></button>
+                                        <div class="comparison-heading-identity">
+                                            <span class="comparison-heading-definition">@option.Name</span>
+                                            <span class="comparison-heading-version">@VersionLabel(option)</span>
+                                        </div>
+                                        <small class="comparison-heading-meta">@T(option.Reference.Kind) · @OptionDate(option)</small>
                                         <div class="comparison-heading-actions">
                                             @{ var isBaseline = option.Reference == Selection.Baseline; }
                                             <button type="button" class="@(isBaseline ? "comparison-baseline" : "comparison-set-baseline")"
                                                     data-testid="execution-comparison-set-baseline" aria-pressed="@(isBaseline ? "true" : "false")"
-                                                    aria-label="@T(isBaseline ? "CurrentBaselineFor" : "SetBaselineFor", ColumnLabel(option))"
+                                                    aria-label="@T(isBaseline ? "CurrentBaselineFor" : "SetBaselineFor", columnLabel)"
                                                     @onclick="() => SetBaselineAsync(option.Reference)">@T(isBaseline ? "Baseline" : "SetBaseline")</button>
-                                            @if (editingLabel != option.Reference)
-                                            {
-                                                <button type="button" class="comparison-label-action" @onclick="() => EditLabel(option)">
-                                                    <UiIcon Name="pencil" /> @T(option.Label is null ? "AddLabel" : "EditLabel")
-                                                </button>
-                                            }
                                         </div>
-                                        @if (editingLabel == option.Reference)
-                                        {
-                                            <form class="comparison-label-editor" @onsubmit="() => SaveLabel(option.Reference)" @onsubmit:preventDefault>
-                                                <FormField Label="@T("RunLabel")">
-                                                    <ClearableText @bind-Value="labelDraft" maxlength="@ExecutionComparisonSelection.MaxLabelLength" autofocus="autofocus" />
-                                                </FormField>
-                                                <button type="submit" class="button-primary">@T("SaveLabel")</button>
-                                                <button type="button" class="button-secondary" @onclick="() => editingLabel = null">@T("CancelLabel")</button>
-                                            </form>
-                                        }
                                     </div>
                                 </th>
                             }
