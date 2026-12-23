@@ -215,11 +215,22 @@ public sealed class DeferredToolAuthorityTests
         {
             var now = Clock.GetUtcNow();
             var workspace = new WorkspaceId(Guid.NewGuid());
+            var attempt = new RuntimeAssignmentAttempt
+            {
+                Id = new(Guid.NewGuid()),
+                WorkerId = new(Guid.NewGuid()),
+                WorkerSessionId = new(Guid.NewGuid()),
+                FencingGeneration = 1,
+                AcquiredAt = now,
+                LeaseExpiresAt = now.AddSeconds(45),
+                LastHeartbeatAt = now,
+                State = RuntimeAssignmentAttemptState.Active
+            };
             var turn = new RuntimeAssignmentTurn
             {
                 Id = Guid.NewGuid(),
                 CommandId = Guid.NewGuid(),
-                AttemptId = Guid.NewGuid(),
+                AttemptId = attempt.Id.Value,
                 RunId = "fixture-run",
                 ParticipantId = "agent",
                 OpenedAt = now
@@ -236,9 +247,11 @@ public sealed class DeferredToolAuthorityTests
                 ExecutionMaterialVersion = RuntimeDeferredToolProtocol.MaterialVersion,
                 ExecutionMaterialDigest = "fixture-digest",
                 State = RuntimeAssignmentState.Assigned,
+                FencingGeneration = attempt.FencingGeneration,
                 CreatedAt = now,
                 UpdatedAt = now,
                 RunDeadline = now.AddSeconds(17),
+                Attempts = [attempt],
                 Turns = [turn]
             };
             stored = new(assignment, "initial");
@@ -246,10 +259,10 @@ public sealed class DeferredToolAuthorityTests
             {
                 WorkspaceId = workspace,
                 AssignmentId = assignment.Id,
-                AttemptId = new(Guid.NewGuid()),
-                WorkerId = new(Guid.NewGuid()),
-                WorkerSessionId = new(Guid.NewGuid()),
-                FencingGeneration = 1,
+                AttemptId = attempt.Id,
+                WorkerId = attempt.WorkerId,
+                WorkerSessionId = attempt.WorkerSessionId,
+                FencingGeneration = attempt.FencingGeneration,
                 OwnershipToken = "fixture"
             };
             var arguments = JsonSerializer.SerializeToElement(new { });
