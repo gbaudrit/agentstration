@@ -101,12 +101,46 @@ public sealed class HindsightBankClientTests
         var results = await Task.WhenAll(restarted.EnsureAsync(request, default).AsTask(), restarted.EnsureAsync(request, default).AsTask());
 
         Assert.AreEqual(1, remote.Creations);
+        Assert.AreEqual(1, remote.CreateRequests);
         Assert.IsTrue(results.All(item => item.Status == AscStoreLifecycleStatus.Ready));
         Assert.AreEqual(results[0].Locator, results[1].Locator);
         Assert.AreNotEqual(first.BankId(request.OperationSelection!.Target!.InstallationUid, "/another-scope", request.OperationSelection.Target.StoreUid),
             results[0].Locator);
         Assert.AreNotEqual(first.BankId(Guid.NewGuid(), request.OperationSelection.Target.OwningScope, request.OperationSelection.Target.StoreUid),
             results[0].Locator);
+    }
+
+    [TestMethod]
+    [DataRow("foreign", AscStoreLifecycleStatus.Conflict)]
+    [DataRow("overridden", AscStoreLifecycleStatus.Conflict)]
+    [DataRow("missing", AscStoreLifecycleStatus.Missing)]
+    public async Task ChangedOrMissingReadyBankBlocksOrdinaryUseWithoutReplacement(string observation, AscStoreLifecycleStatus expected)
+    {
+        using var remote = new ProviderStub();
+        var client = Client(remote);
+        var target = Request();
+        var ready = await client.EnsureAsync(target, default);
+        Assert.AreEqual(AscStoreLifecycleStatus.Ready, ready.Status);
+        remote.Observation = observation;
+        var inspect = target with
+        {
+            OperationSelection = target.OperationSelection! with
+            {
+                Operation = AscStoreLifecycle.Inspect,
+                Target = target.OperationSelection.Target! with { Locator = ready.Locator }
+            }
+        };
+        Assert.AreEqual(expected, (await client.InspectAsync(inspect, default)).Status);
+        if (expected == AscStoreLifecycleStatus.Conflict)
+            Assert.AreEqual(expected, (await client.EnsureAsync(target, default)).Status);
+        await Assert.ThrowsExactlyAsync<AscException>(() =>
+            client.ReadAsync(Select(target, HindsightContracts.Recall, ready.Locator),
+                JsonSerializer.SerializeToElement(new { query = "notes" }), default).AsTask());
+        await Assert.ThrowsExactlyAsync<AscException>(() =>
+            client.RetainAsync(Select(target, HindsightContracts.Retain, ready.Locator, Guid.NewGuid()),
+                JsonSerializer.SerializeToElement(new { text = "notes" }), default).AsTask());
+        Assert.AreEqual(1, remote.CreateRequests);
+        Assert.AreEqual(0, remote.RetainRequests);
     }
 
     [TestMethod]
@@ -241,6 +275,9 @@ public sealed class HindsightBankClientTests
         private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> allocations = new(StringComparer.Ordinal);
         private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Bank, Guid Document), string> documents = new();
         private int bankRequests;
+        private int createRequests;
+        public int CreateRequests => Volatile.Read(ref createRequests);
+        public string? Observation { get; set; }
         private int retainRequests;
         public int Creations => allocations.Count;
         public int Documents => documents.Count;
@@ -260,6 +297,7 @@ public sealed class HindsightBankClientTests
             var bankId = segments[3];
             if (request.Method == HttpMethod.Put)
             {
+                Interlocked.Increment(ref createRequests);
                 Assert.AreEqual("{}", await request.Content!.ReadAsStringAsync(ct));
                 Assert.AreEqual(64, request.Headers.GetValues(HindsightContracts.BankCreationHeader).Single().Length);
                 if (allocations.TryAdd(bankId, 0) && LoseFirstCreateResponse) throw new HttpRequestException("Response was lost.");
@@ -290,7 +328,9 @@ public sealed class HindsightBankClientTests
                         results = documents.Where(item => item.Key.Bank == bankId).Select(item => new { text = item.Value }).ToArray()
                     })
                 };
-            return allocations.ContainsKey(bankId)
+            if (Observation == "foreign") return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { bank_id = "other", overrides = new { } }) };
+            if (Observation == "overridden") return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { bank_id = bankId, overrides = new { name = "other" } }) };
+            return Observation != "missing" && allocations.ContainsKey(bankId)
                 ? new(HttpStatusCode.OK) { Content = JsonContent.Create(new { bank_id = bankId, overrides = new { } }) }
                 : new(HttpStatusCode.NotFound);
         }

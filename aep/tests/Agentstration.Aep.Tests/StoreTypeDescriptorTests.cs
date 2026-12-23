@@ -50,6 +50,39 @@ public sealed class StoreTypeDescriptorTests
     }
 
     [TestMethod]
+    public void StoreTypePublicationKeepsBackendAndSiblingLimitsAndGuaranteesIndependent()
+    {
+        const string lifecycle = AepStoreTypeProtocol.LifecycleProfile;
+        var small = TypeVersion([Profile(lifecycle, "1.0.0", Ensure with { MaximumArgumentBytes = 512 })]);
+        var delete = Operation("store.delete", "remove") with { DeletionGuarantee = AepStoreDeletionGuarantee.ActiveData };
+        var managed = TypeVersion([Profile(lifecycle, "1.0.0", Operation("store.ensure", "prepare"), delete)]);
+        var original = Manifest(Storage, Type("small", small), Type("managed", managed));
+        Assert.IsEmpty(AepDescriptorValidator.Validate(original));
+
+        var next = managed with
+        {
+            Version = "4.0.0",
+            Profiles = [Profile(lifecycle, "1.0.0",
+            Operation("store.ensure", "prepare_v4"), delete)]
+        };
+        var revised = Manifest(Storage, Type("small", small), Type("managed", next) with { Versions = [managed, next] });
+        var copy = JsonSerializer.Deserialize<AepManifest>(JsonSerializer.Serialize(revised, AepProtocol.JsonOptions), AepProtocol.JsonOptions)!;
+        Assert.IsEmpty(AepDescriptorValidator.Validate(copy));
+        Assert.AreEqual(AepStorageProtocol.Digest(original.Contributions.StorageTypes!.Single().Versions.Single()),
+            AepStorageProtocol.Digest(copy.Contributions.StorageTypes!.Single().Versions.Single()));
+        var sibling = copy.Contributions.StoreTypes!.Single(type => type.Id == "small").Versions.Single();
+        Assert.AreEqual(AepStoreTypeProtocol.Digest(small), AepStoreTypeProtocol.Digest(sibling));
+        Assert.AreEqual(512, sibling.FindOperation(lifecycle, "1.0.0", Ensure.Operation)!.MaximumArgumentBytes);
+        Assert.IsNull(sibling.FindOperation(lifecycle, "1.0.0", delete.Operation));
+        var versions = copy.Contributions.StoreTypes!.Single(type => type.Id == "managed").Versions;
+        Assert.AreEqual(AepStoreTypeProtocol.Digest(managed), AepStoreTypeProtocol.Digest(versions.Single(item => item.Version == managed.Version)));
+        var published = versions.Single(item => item.Version == next.Version);
+        Assert.AreEqual("prepare_v4", published.FindOperation(lifecycle, "1.0.0", Ensure.Operation)!.Mcp.Tool);
+        Assert.AreEqual(16_384, published.FindOperation(lifecycle, "1.0.0", Ensure.Operation)!.MaximumArgumentBytes);
+        Assert.AreEqual(AepStoreDeletionGuarantee.ActiveData, published.FindOperation(lifecycle, "1.0.0", delete.Operation)!.DeletionGuarantee);
+    }
+
+    [TestMethod]
     public void MissingEnsureUnsupportedProfilesAndUnpinnedStorageAreRejected()
     {
         var lifecycle = Profile(AepStoreTypeProtocol.LifecycleProfile, "1.0.0", Ensure);

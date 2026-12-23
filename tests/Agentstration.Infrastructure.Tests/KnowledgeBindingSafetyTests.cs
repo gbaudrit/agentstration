@@ -25,6 +25,55 @@ public sealed class KnowledgeBindingSafetyTests
     private static readonly StoreBindingPolicy Shared = new(StoreVisibility.Shared, StoreLifetime.Durable, InitiatorIsolationMode.None);
 
     [TestMethod]
+    public async Task TwoInitiatorsShareOnlyBorrowedDocumentationAndKeepTheirOwnPreferences()
+    {
+        var fixture = new Fixture();
+        var profile = await fixture.PublishAsync("1.0.0");
+        var common = await fixture.Allocations.ResolveManualAsync(new(Guid.NewGuid(), "Common", Profile: profile, ScopeRef: Scope), default);
+        var target = new BorrowedStoreReference(new(Scope, Namespace, common.Kind, common.Name), common.Uid);
+        fixture.Provider.Invocations.Clear();
+        var policy = Shared with { Isolation = InitiatorIsolationMode.PerInitiatorIdentity };
+        var definition = await fixture.Definitions.CreateAsync(new("guide", new("Guide",
+            [new("docs", "Documentation", true, new([])), new("prefs", "Preferences", true, new([], policy.Isolation))]), Scope), default);
+        var version = (await fixture.Definitions.PublishAsync(new(Scope, Namespace, KnowledgeKinds.Knowledge, "guide"),
+            "1.0.0", definition.ETag, default)).Value;
+        var docs = new KnowledgeUnitBinding(version.Units[0].Uid, [], ExistingStore: target, StorePolicy: Shared);
+        var prefs = new KnowledgeUnitBinding(version.Units[1].Uid, [], StoreProfile: profile, StorePolicy: policy);
+        var selection = new KnowledgeBindingDefinition(KnowledgeDefinitionService.Reference(version), policy, [docs, prefs]);
+        await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() => fixture.Bindings.CreateAsync(new("invalid",
+            selection with { Units = [docs, docs with { UnitUid = prefs.UnitUid }] }, Scope), default));
+        await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() => fixture.Bindings.CreateAsync(new("private",
+            selection with { Policy = policy with { Visibility = StoreVisibility.Private } }, Scope), default));
+        fixture.Provider.VerifyNoOtherCalls();
+
+        var binding = (await fixture.Bindings.CreateAsync(new("guide-local", selection, Scope), default)).Value;
+        var alice = new InitiatorIdentity(InitiatorKind.User, Guid.NewGuid());
+        var first = await ResolveAsync(alice);
+        var second = await ResolveAsync(new(InitiatorKind.User, Guid.NewGuid()));
+        var again = await ResolveAsync(alice);
+        Assert.AreEqual(first.Uid, again.Uid);
+        Assert.AreNotEqual(first.Uid, second.Uid);
+        foreach (var instance in new[] { first, second, again })
+        {
+            Assert.AreEqual(ProvisioningState.Succeeded, instance.Status.ProvisioningState);
+            Assert.AreEqual(target, instance.Units.Single(unit => unit.UnitUid == docs.UnitUid).Store);
+            Assert.IsNotNull(Preferences(instance));
+        }
+        Assert.AreNotEqual(Preferences(first), Preferences(second));
+        Assert.AreEqual(Preferences(first), Preferences(again));
+        fixture.Provider.Verify(provider => provider.EnsureAsync(It.IsAny<InstallationUid>(),
+            It.Is<StoreResource>(store => store.Uid != common.Uid), It.IsAny<StoreProfileSnapshot>(),
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+        fixture.Provider.VerifyNoOtherCalls();
+
+        BorrowedStoreReference? Preferences(KnowledgeInstanceResource instance) =>
+            instance.Units.Single(unit => unit.UnitUid == prefs.UnitUid).Store;
+
+        Task<KnowledgeInstanceResource> ResolveAsync(InitiatorIdentity user) =>
+            fixture.Instances.ResolveAsync(binding, Scope, user, new(InitiatorKind.User, Guid.NewGuid()), [], false, default);
+    }
+
+    [TestMethod]
     public async Task RetainedBorrowersLeaveUseSlotsAvailableAndProtectTheStoreAlongsideSuspendedRuns()
     {
         var fixture = new Fixture();
@@ -266,6 +315,133 @@ public sealed class KnowledgeBindingSafetyTests
     }
 
     [TestMethod]
+    public async Task PrivateTriggerMemoryPartitionsOccurrencesAndRequiresExplicitProfileAdoption()
+    {
+        var fixture = new Fixture();
+        var profile = await fixture.PublishAsync("1.0.0");
+        var next = await fixture.PublishAsync("2.0.0");
+        var trigger = new InitiatorIdentity(InitiatorKind.Trigger, Guid.NewGuid());
+        var first = new StoreBindingResolutionContext(new(AgentResourceKinds.Agent, Guid.NewGuid()), Guid.NewGuid(), [],
+            trigger, new(InitiatorKind.Trigger, Guid.NewGuid()));
+        var other = first with { Occurrence = new(InitiatorKind.Trigger, Guid.NewGuid()) };
+        var durable = new StoreBindingSelection(null, profile,
+            new(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity));
+        var independent = durable with { Policy = durable.Policy with { Isolation = InitiatorIsolationMode.PerInitiatorRun } };
+        var shared = await ResolveAsync(durable, first);
+        Assert.AreEqual(shared.Uid, (await ResolveAsync(durable, other)).Uid);
+        var original = await ResolveAsync(independent, first);
+        var separate = await ResolveAsync(independent, other);
+        Assert.AreNotEqual(original.Uid, separate.Uid);
+        Assert.AreEqual(original.Uid, (await ResolveAsync(independent, first)).Uid);
+        var borrowed = new BorrowedStoreReference(new(Scope, Namespace, original.Kind, original.Name), original.Uid);
+        var mismatch = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            ResolveAsync(new(borrowed, null, independent.Policy), other));
+        Assert.AreEqual("store_binding_partition_mismatch", mismatch.Code);
+        var updated = durable with { Profile = next };
+        var conflict = await Assert.ThrowsExactlyAsync<StoreException>(() => ResolveAsync(updated, first));
+        Assert.AreEqual("store_binding_conflict", conflict.Code);
+        var stored = await fixture.Stores.GetAsync(Scope, Namespace, shared.Name, default);
+        await fixture.Stores.AdoptProfileAsync(Scope, Namespace, shared.Name, next, stored.ETag, default);
+        Assert.AreEqual(shared.Uid, (await ResolveAsync(updated, other)).Uid);
+        fixture.Provider.Verify(provider => provider.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
+            It.IsAny<StoreProfileSnapshot>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+
+        Task<StoreResource> ResolveAsync(StoreBindingSelection selection, StoreBindingResolutionContext context) =>
+            fixture.Allocations.ResolveAsync(selection, Scope, Namespace, context, "Notes", default);
+    }
+
+    [TestMethod]
+    public async Task UnboundOptionalKnowledgeContributesNothingAndCannotCarryASelection()
+    {
+        var fixture = new Fixture();
+        var optional = new RuntimeKnowledgeRequirement("support", false, null);
+        var preview = await PreviewAsync(optional);
+        Assert.IsEmpty(preview.KnowledgeTools);
+        Assert.IsEmpty(preview.MandatoryContextProviders);
+        foreach (var invalid in new[]
+        {
+            optional with { Required = true },
+            optional with { Operations = [new(Guid.NewGuid(), "recall")] },
+            optional with { ContextProviders = ["context"] }
+        })
+        {
+            var failure = await Assert.ThrowsExactlyAsync<AgentDefinitionValidationException>(() => PreviewAsync(invalid));
+            Assert.AreEqual("agent_knowledge_invalid", failure.Code);
+        }
+        fixture.Provider.VerifyNoOtherCalls();
+
+        Task<AgentKnowledgePreview> PreviewAsync(RuntimeKnowledgeRequirement requirement) =>
+            fixture.Planning.PreviewAsync(Agent([requirement], []), Scope, [], default);
+    }
+
+    [TestMethod]
+    public async Task OptionalKnowledgeRequiresItsSelectedContextWithoutGrantingTheSourceTool()
+    {
+        var fixture = new Fixture(new StoreOperationRequirement("recall"));
+        var profile = await fixture.PublishAsync("1.0.0");
+        var stored = await fixture.BindAsync(profile);
+        var address = new ScopedResourceAddress(Scope, Namespace, stored.Value.Kind, stored.Value.Name);
+        var unit = stored.Value.Definition.Units.Single();
+        var operation = unit.Operations.Single();
+        var contract = new KnowledgeUnitToolContract(
+            new(new(Scope, Namespace, "Tool", "recall"), Guid.NewGuid(), 1,
+                new(Scope, Namespace, "ToolProvider", "memory"), Guid.NewGuid(), 1, "recall"),
+            "mapping", JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false }),
+            JsonSerializer.SerializeToElement(new { type = "object", properties = new { text = new { type = "string" } } }),
+            "Recall", "Read notes", true, profile, new(false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)));
+        var source = new Mock<IKnowledgeUnitOperationTools>(MockBehavior.Strict);
+        source.Setup(value => value.DescribeAsync(It.IsAny<KnowledgeBindingResource>(), unit, operation, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => contract);
+        var contexts = new KnowledgeContextProviderService(fixture.Bindings, source.Object, fixture, fixture.Resources, fixture.Clock);
+        var definition = new KnowledgeContextProviderDefinition("notes", unit.UnitUid, operation,
+            JsonSerializer.SerializeToElement(new { }), "/text", 20);
+        foreach (var invalid in new[]
+        {
+            definition with { Operation = new("store.ensure", "asc.store/1", "1.0.0") },
+            definition with { Operation = new("retain") },
+            definition with { UnitUid = Guid.NewGuid() },
+            definition with { MaximumBytes = 0 },
+            definition with { MaximumBytes = 65_537 }
+        })
+        {
+            var rejected = await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+                contexts.PublishAsync(address, invalid, stored.ETag, default));
+            Assert.AreEqual("knowledge_context_provider_invalid", rejected.Code);
+        }
+        source.VerifyNoOtherCalls();
+        var context = await contexts.PublishAsync(address, definition, stored.ETag, default);
+        var published = (await fixture.Bindings.GetAsync(address, default)).Value;
+        Assert.AreEqual(context, await contexts.ResolveAsync(published, context.Digest, default));
+        Assert.IsTrue(context.Source.RequiresApproval);
+        var selected = new RuntimeKnowledgeRequirement("support", false, new(address, published.Uid), ContextProviders: [context.Digest]);
+        var preview = await fixture.Planning.PreviewAsync(Agent([selected], []), Scope, [], default);
+        Assert.AreEqual("support/notes", preview.MandatoryContextProviders.Single());
+        Assert.IsEmpty(preview.KnowledgeTools);
+
+        var offers = new KnowledgeToolOfferService(fixture.Bindings, source.Object, fixture, fixture.Resources, fixture.Clock);
+        var proposal = await offers.PreviewAsync(address, default);
+        var offer = await offers.PublishAsync(address, new(proposal.Digest, [new(unit.UnitUid, operation)]),
+            (await fixture.Bindings.GetAsync(address, default)).ETag, default);
+        var unchanged = await fixture.Planning.PreviewAsync(Agent([selected], []), Scope, [], default);
+        Assert.IsEmpty(unchanged.KnowledgeTools);
+        var callable = selected with { ToolOfferDigest = offer.Digest, Operations = [new(unit.UnitUid, "recall")] };
+        var agent = Agent([callable], []);
+        var expanded = await fixture.Planning.PreviewAsync(agent, Scope, [], default);
+        Assert.AreEqual("support_docs_recall", expanded.KnowledgeTools.Single().Name);
+        var collision = await Assert.ThrowsExactlyAsync<AgentDefinitionValidationException>(() =>
+            fixture.Planning.PreviewAsync(agent, Scope, ["SUPPORT_docs_recall"], default));
+        Assert.AreEqual("agent_tool_name_collision", collision.Code);
+
+        var duplicate = selected with { ContextProviders = [context.Digest, context.Digest] };
+        await Assert.ThrowsExactlyAsync<AgentDefinitionValidationException>(() =>
+            fixture.Planning.PreviewAsync(Agent([duplicate], []), Scope, [], default));
+        contract = contract with { MappingDigest = "revised" };
+        await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+            contexts.ResolveAsync(published, context.Digest, default));
+        fixture.Provider.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
     public async Task ProviderLimitAppliesToTheCombinedPlanBeforeProvisioning()
     {
         var fixture = new Fixture();
@@ -446,10 +622,13 @@ public sealed class KnowledgeBindingSafetyTests
         public AgentKnowledgeBindings Planning { get; }
         private readonly StorageRevisionReference storage = new(new(Scope, Namespace, StorageResourceKinds.Storage, "docs"), Guid.NewGuid(), 1, "digest");
         private readonly StoreTypeVersionReference storeType = new("test", "1.0.0", "version");
-        private readonly StoreOperationRequirement[] operations = [new("store.ensure", "asc.store/1", "1.0.0"), new("store.delete", "asc.store/1", "1.0.0")];
+        private readonly StoreOperationRequirement[] operations;
+        private readonly StoreOperationRequirement[] selected;
 
-        public Fixture()
+        public Fixture(params StoreOperationRequirement[] unitOperations)
         {
+            selected = unitOperations;
+            operations = [new("store.ensure", "asc.store/1", "1.0.0"), new("store.delete", "asc.store/1", "1.0.0"), .. selected];
             var context = new CurrentRequestContext();
             Resources = new(context);
             var installation = new InstallationUid(Guid.NewGuid());
@@ -499,11 +678,11 @@ public sealed class KnowledgeBindingSafetyTests
             var policy = instancePolicy ?? Shared with
             { Isolation = existing is null ? InitiatorIsolationMode.PerInitiatorIdentity : InitiatorIsolationMode.PerInitiatorRun };
             var units = Enumerable.Range(0, unitCount).Select(index => new KnowledgeUnitDefinition(
-                index == 0 ? "docs" : $"docs-{index}", "Documents", true, new([]))).ToArray();
+                index == 0 ? "docs" : $"docs-{index}", "Documents", true, new(selected))).ToArray();
             var knowledge = await Definitions.CreateAsync(new("notes", new("Notes", units), Scope), default);
             var version = (await Definitions.PublishAsync(new(Scope, Namespace, KnowledgeKinds.Knowledge, "notes"), "1.0.0", knowledge.ETag, default)).Value;
             return await Bindings.CreateAsync(new("notes", new(KnowledgeDefinitionService.Reference(version), policy,
-                version.Units.Select(unit => new KnowledgeUnitBinding(unit.Uid, [], ExistingStore: existing, StoreProfile: profile,
+                version.Units.Select(unit => new KnowledgeUnitBinding(unit.Uid, selected, ExistingStore: existing, StoreProfile: profile,
                     StorePolicy: existing is null ? policy : Shared)).ToArray()), Scope), default);
         }
 

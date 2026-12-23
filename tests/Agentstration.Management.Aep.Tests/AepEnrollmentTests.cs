@@ -17,12 +17,14 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Infrastructure.Declarative;
+using Agentstration.Infrastructure.Storage;
 using Agentstration.Infrastructure.Tools;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
+using Agentstration.Storage;
 using Agentstration.Tools;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -332,16 +334,31 @@ public sealed partial class AepEnrollmentTests
     }
 
     [TestMethod]
-    public async Task PairingReadyProvisionsResourcesFromTheAuthenticatedManifestAndExactRegistration()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PairingReadyProvisionsResourcesFromTheAuthenticatedManifestAndExactRegistration(bool nativeOnly)
     {
         var recorder = new RecordingResourceProvisioner();
-        var handler = new EnrollmentLifecycleHandler("extension.tools-test", advertiseTool: true);
+        var schema = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
+        var native = new AepStorageOperationBinding("read", new("protected-storage", "native_read"),
+            AepStorageProtocol.McpProtocolVersion, AepStorageOperationSchema.From(schema), AepStorageOperationSchema.From(schema), []);
+        var backend = new AepStorageTypeVersion("1.0.0", AepSchemaDigest.Compute(schema), schema,
+            AepSchemaDigest.Compute(schema), schema, false, [], new(false, false, false, false), new(1, 1, 1), null)
+        { NativeOperations = [native] };
+        var handler = new EnrollmentLifecycleHandler("extension.tools-test", advertiseTool: true)
+        {
+            DiscoveryManifest = nativeOnly ? new(AepProtocol.Version, new("extension.tools-test", "Tools test", "1.0.0"),
+                new Dictionary<string, AepCapabilityDescriptor> { [AepStorageProtocol.Capability] = new(AepStorageProtocol.Version) },
+                new([], StorageTypes: [new("backend", "Backend", backend.Version, [backend])]), new([new("protected-storage", "/mcp")])) : null
+        };
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<IHttpClientFactory>();
             services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(handler));
             services.RemoveAll<IAepEnrollmentResourceProvisioner>();
             services.AddSingleton<IAepEnrollmentResourceProvisioner>(recorder);
+            if (nativeOnly)
+                services.AddSingleton<IAepEnrollmentResourceProvisioner, AepStorageTypeProvisioner>();
         }));
         var context = await GetBootstrapContextAsync(factory);
         var service = factory.Services.GetRequiredService<AepEnrollmentService>();
@@ -363,8 +380,23 @@ public sealed partial class AepEnrollmentTests
         Assert.IsNotNull(recorder.Registration);
         Assert.AreEqual(target, recorder.Registration.ScopeRef);
         Assert.AreEqual($"paired-{instanceId:N}", recorder.Registration.Name);
-        Assert.HasCount(1, recorder.Manifest!.Contributions.Tools!);
-        Assert.AreEqual("lookup", recorder.Manifest.Contributions.Tools![0].Id);
+        if (nativeOnly)
+        {
+            using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+            var installed = await factory.Services.GetRequiredService<StorageTypeManagementService>()
+                .GetExactAsync(target, ResourceNamespace.Parse("extension.tools-test"), "backend", default);
+            Assert.IsNotNull(installed);
+            var version = installed.Value.Definition.Versions.Single();
+            Assert.IsNull(version.Asc);
+            Assert.AreEqual(AepStorageProtocol.Digest(backend), version.Contribution!.Digest);
+            Assert.AreEqual(recorder.Registration!.Uid, version.Contribution.ProviderUid);
+            Assert.IsEmpty(recorder.Manifest!.Contributions.StoreTypes ?? []);
+        }
+        else
+        {
+            Assert.HasCount(1, recorder.Manifest!.Contributions.Tools!);
+            Assert.AreEqual("lookup", recorder.Manifest.Contributions.Tools![0].Id);
+        }
     }
 
     [TestMethod]

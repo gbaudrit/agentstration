@@ -178,6 +178,63 @@ public sealed partial class KnowledgeMetadataTests
 
     [TestMethod]
     [TestCategory("Component")]
+    public async Task SharedAcquisitionDoesNotExposeAnotherCallersEnrichedProjection()
+    {
+        var fixture = new Fixture(structured: true);
+        using var request = fixture.Push();
+        var (_, initial) = CreateAutonomousProjection(fixture, new HistoryClock());
+        var scope = ResourceScopeRef.Workspace(fixture.Caller.WorkspaceId);
+        var shared = Input("documentation", "common-acquisition", scope);
+        var inputs = new Mock<IKnowledgeProjectionInputResolver>(MockBehavior.Strict);
+        inputs.Setup(resolver => resolver.AuthorizeDeliveryAsync(scope, shared, default)).Returns(Task.CompletedTask);
+        var projections = new KnowledgeProjectionService(fixture.Store, null!, fixture.Context, fixture.Context,
+            fixture.Authorization, fixture.Sources, null!, inputs.Object, null!, null!, fixture.Resolver, new Audit(), fixture.Clock, null!);
+        var other = new RequestContext(Guid.NewGuid(), fixture.Caller.TenantId, fixture.Caller.WorkspaceId);
+        var personal = Save(fixture.Caller, "personal");
+        var common = Save(other, "common");
+
+        await VerifyAsync(personal, common);
+        using (fixture.Context.Push(other))
+            await VerifyAsync(common, personal);
+        inputs.Verify(resolver => resolver.AuthorizeDeliveryAsync(scope, shared, default), Times.Exactly(2));
+
+        KnowledgeProjectionResource Save(RequestContext caller, string name)
+        {
+            var artifact = new KnowledgeProjectionArtifact
+            {
+                ArtifactId = name,
+                Kind = KnowledgeArtifactKind.Inline,
+                Disposition = KnowledgeArtifactDisposition.Publishable,
+                ContentBase64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(name))
+            };
+            var run = initial with
+            {
+                Uid = Guid.NewGuid(),
+                Metadata = new() { Name = name },
+                CreatedBy = caller.PrincipalId,
+                ProjectionFlowRunId = "flow-" + name,
+                Inputs = [shared],
+                SnapshotName = null,
+                DestinationEvidence = null,
+                Manifest = new() { Artifacts = [artifact] }
+            };
+            fixture.Store.Add(run);
+            return run;
+        }
+
+        async Task VerifyAsync(KnowledgeProjectionResource visible, KnowledgeProjectionResource hidden)
+        {
+            var result = (await projections.GetAsync(visible.Name, visible.Namespace, default)).Value;
+            Assert.AreEqual(shared.AcquisitionUid, result.Inputs.Single().AcquisitionUid);
+            Assert.AreEqual(visible.Name, result.Manifest!.Artifacts.Single().ArtifactId);
+            var failure = await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+                projections.GetAsync(hidden.Name, hidden.Namespace, default));
+            Assert.AreEqual("projection_access_denied", failure.Code);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task EachProjectionFlowUsesTheInputEvidenceForItsOwnPayload()
     {
         var fixture = new Fixture(structured: true);

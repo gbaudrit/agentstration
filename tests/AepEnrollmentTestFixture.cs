@@ -331,6 +331,7 @@ public sealed partial class AepEnrollmentTests
         bool advertiseBundle = false,
         AepDataSourceProfileBundleContribution? bundleOverride = null) : HttpMessageHandler
     {
+        public AepManifest? DiscoveryManifest { get; init; }
         public AepCredentialRotation? Rotation { get; private set; }
         public int PreviousRevocationCount { get; private set; }
         public int UnenrollmentCount { get; private set; }
@@ -346,7 +347,7 @@ public sealed partial class AepEnrollmentTests
 
             if (request.RequestUri?.AbsolutePath != AepProtocol.DiscoveryPath)
                 return new(HttpStatusCode.OK);
-            var manifest = Manifest();
+            var manifest = DiscoveryManifest ?? Manifest();
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(manifest, options: AepProtocol.JsonOptions) };
         }
 
