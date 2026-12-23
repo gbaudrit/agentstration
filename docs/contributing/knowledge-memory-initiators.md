@@ -436,8 +436,8 @@ deterministic models. Live providers remain optional.
 | 9 | `WorkspaceUsesTheApprovedInstanceToolAndCannotFallBackToItsLocalCopyAfterRevocation`, `RetainedKnowledgeUsesTheAdmittedStoreAndRequiresCurrentAuthority` | Combine the child, constrained PAT and suspended Worker in one authorization trace. |
 | 10 | `RetainedBorrowersLeaveUseSlotsAvailableAndProtectTheStoreAlongsideSuspendedRuns`, `StoreRetirementRecoversALostDeleteReplyWithoutAllowingLateWrites` | Observe a completed durable per-occurrence Store after restart through the full retention interval. |
 | 11 | `ScheduledOccurrenceIdentityIsStablePerTriggerAndInstant`, `TriggerCanPreserveItsOccurrenceWorkItemIdentity` | Replay Run Now between scheduled firings and compare the resulting Stores and recorded operator. |
-| 12 | `RestoredInstallationReusesItsAllocationOnTheSharedBackend`, `BootstrapPinsNamedAgentOperationsAndDefersContextualStoresUntilAdmission` | Qualify restoring the Core's protected locator and provider allocation together. |
-| 13 | `PublishedAliasesOfTheSameStoreToolReadTheirOwnTargetWithIdenticalArguments`, `ApprovedLocalStoreReadsUseOnlyTheirAdmittedTarget` | Check two Hindsight recall aliases over AWP and per-call approval after rebinding a unit and resuming on another Worker. |
+| 12 | `RestoredInstallationReusesItsAllocationOnTheSharedBackend`, `HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart` | The SQLite backup restore preserves the Core's protected locator and the existing Hindsight bank. |
+| 13 | `PublishedAliasesOfTheSameStoreToolReadTheirOwnTargetWithIdenticalArguments`, `HindsightRecallApprovalsKeepBothTargetsAfterRebindingAndCoreRestart` | Direct and sequential Flow runs verify two aliases, separate approval decisions, and the original banks after rebinding and Worker replacement. |
 
 ## Technical choices for maintainer review
 

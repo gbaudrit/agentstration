@@ -38,7 +38,9 @@ public sealed partial class StorageApiTests
     private const string HindsightFixtureToken = "public-disposable-hindsight-store-fixture";
 
     [TestMethod]
-    public async Task HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart(bool restoreBackup)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
@@ -48,29 +50,12 @@ public sealed partial class StorageApiTests
             var provider = new HindsightProvider();
             var selections = new ConcurrentQueue<AepStorageOperationSelection>();
             HttpMessageInvoker? secretAuthority = null;
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            builder.Logging.ClearProviders();
-            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Aep:EnrollmentMode"] = "Disabled",
-                ["Hindsight:AllowedClients:0"] = "store-fixture",
-                ["Hindsight:AllowedHosts:0"] = "127.0.0.1",
-                ["Hindsight:AllowLoopbackWithoutTls"] = "true",
-                ["Hindsight:ReflectEnabled"] = "false",
-                ["Hindsight:BankIdentityKey"] = Convert.ToBase64String(new byte[32])
-            });
-            builder.Services.AddAepStaticBearerAuthentication(options => options.AddToken("fixture", "store-fixture", HindsightFixtureToken));
-            builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight", options => options.HttpMessageHandlerBuilderActions.Add(
-                handler => handler.PrimaryHandler = new FixtureForwarder(provider.SendAsync)));
-            builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight-secret", options => options.HttpMessageHandlerBuilderActions.Add(
-                handler => handler.PrimaryHandler = new FixtureForwarder((request, token) => secretAuthority!.SendAsync(request, token))));
-            builder.Services.AddSingleton<IStartupFilter>(new HindsightBindingObserver(selections));
-            await using var extension = HindsightProgram.BuildApplication(builder);
+            await using var extension = HindsightExtension(provider, selections, (request, token) => secretAuthority!.SendAsync(request, token));
             await extension.StartAsync(ct);
             var endpoint = new Uri(extension.Urls.Single());
 
             var scope = ResourceScopeRef.Instance;
+            var dataDirectory = root.CreateSubdirectory("original");
             StoreResource original;
             await using (var first = Factory().WithWebHostBuilder(ConfigureCore))
             {
@@ -86,6 +71,18 @@ public sealed partial class StorageApiTests
                 await Status(created, HttpStatusCode.OK);
                 original = (await created.Content.ReadFromJsonAsync<StoreResource>(ct))!;
                 Assert.AreEqual(ProvisioningState.Succeeded, original.Status.ProvisioningState);
+            }
+
+            if (restoreBackup)
+            {
+                var restored = root.CreateSubdirectory("restored");
+                foreach (var file in dataDirectory.EnumerateFiles("*", SearchOption.AllDirectories))
+                {
+                    var path = System.IO.Path.Combine(restored.FullName, System.IO.Path.GetRelativePath(dataDirectory.FullName, file.FullName));
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                    file.CopyTo(path);
+                }
+                dataDirectory = restored;
             }
 
             var bank = provider.Creations.Single();
@@ -119,13 +116,37 @@ public sealed partial class StorageApiTests
             Assert.HasCount(1, provider.Creations, "Restarting the Core must not create another Hindsight bank.");
 
             void ConfigureCore(IWebHostBuilder core) => ConfigurePersistentCore(
-                core.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost"), root.FullName);
+                core.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost"), dataDirectory.FullName);
         }
         finally { root.Delete(recursive: true); }
     }
 
+    private static WebApplication HindsightExtension(HindsightProvider provider, ConcurrentQueue<AepStorageOperationSelection> selections,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> secretAuthority)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aep:EnrollmentMode"] = "Disabled",
+            ["Hindsight:AllowedClients:0"] = "store-fixture",
+            ["Hindsight:AllowedHosts:0"] = "127.0.0.1",
+            ["Hindsight:AllowLoopbackWithoutTls"] = "true",
+            ["Hindsight:ReflectEnabled"] = "false",
+            ["Hindsight:BankIdentityKey"] = Convert.ToBase64String(new byte[32])
+        });
+        builder.Services.AddAepStaticBearerAuthentication(options => options.AddToken("fixture", "store-fixture", HindsightFixtureToken));
+        builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight", options => options.HttpMessageHandlerBuilderActions.Add(
+            handler => handler.PrimaryHandler = new FixtureForwarder(provider.SendAsync)));
+        builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight-secret", options => options.HttpMessageHandlerBuilderActions.Add(
+            handler => handler.PrimaryHandler = new FixtureForwarder((request, token) => secretAuthority(request, token))));
+        builder.Services.AddSingleton<IStartupFilter>(new HindsightBindingObserver(selections));
+        return HindsightProgram.BuildApplication(builder);
+    }
+
     private static async Task<StoreProfileVersionReference> CreateHindsightProfileAsync(IServiceProvider services,
-        Uri endpoint, ResourceScopeRef scope, CancellationToken ct)
+        Uri endpoint, ResourceScopeRef scope, CancellationToken ct, bool includeTools = false)
     {
         using var http = new HttpClient();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", HindsightFixtureToken);
@@ -168,7 +189,8 @@ public sealed partial class StorageApiTests
             }
         }, null, true, ct)).Value;
         foreach (var provisioner in services.GetServices<IAepEnrollmentResourceProvisioner>()
-            .Where(item => item is AepStorageTypeProvisioner or AepEnrollmentConnectedServiceTypeProvisioner))
+            .Where(item => item is AepStorageTypeProvisioner or AepEnrollmentConnectedServiceTypeProvisioner
+                || includeTools && item is Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner))
             await provisioner.ProvisionAsync(registration, manifest, ct);
 
         var ns = ResourceNamespace.Parse(manifest.Extension.Id);
@@ -252,8 +274,9 @@ public sealed partial class StorageApiTests
     {
         public ConcurrentQueue<string> Creations { get; } = new();
         public ConcurrentQueue<string> Inspections { get; } = new();
+        public ConcurrentQueue<(string Bank, string? Query)> Recalls { get; } = new();
 
-        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Assert.AreEqual(HindsightFixtureToken, request.Headers.Authorization?.Parameter);
@@ -268,14 +291,21 @@ public sealed partial class StorageApiTests
                 Creations.Enqueue(id);
                 return Reply(new { bank_id = id });
             }
+            if (request.Method == HttpMethod.Post && parts is [_, _, _, _, _, "memories", "recall"])
+            {
+                var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                Recalls.Enqueue((id, body.GetProperty("query").GetString()));
+                var memory = Array.IndexOf(Creations.ToArray(), id) + 1;
+                return Reply(new { results = new[] { new { text = $"memory {memory}" } } });
+            }
             Assert.AreEqual(HttpMethod.Get, request.Method);
             Assert.AreEqual("config", parts[5]);
             Inspections.Enqueue(id);
             return Creations.Contains(id) ? Reply(new { bank_id = id, overrides = new { } })
-                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        private static Task<HttpResponseMessage> Reply<T>(T body) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body) });
+        private static HttpResponseMessage Reply<T>(T body) =>
+            new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
     }
 }

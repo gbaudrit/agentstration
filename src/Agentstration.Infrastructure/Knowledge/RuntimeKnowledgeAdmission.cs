@@ -24,7 +24,7 @@ public interface IRuntimeKnowledgeAdmission
     Task ValidateRetainedAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
         string participantId, ResolvedRuntimeAgent agent, CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct);
+    Task<IReadOnlyList<RuntimeToolReference>> DeferredBoundToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct);
 }
 
 internal sealed class RuntimeKnowledgeAdmission(
@@ -40,26 +40,42 @@ internal sealed class RuntimeKnowledgeAdmission(
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal const string DeferredReferencePrefix = "knowledge:";
 
-    public async Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct)
+    public async Task<IReadOnlyList<RuntimeToolReference>> DeferredBoundToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct)
     {
-        if (!agent.Definition.KnowledgeRequirements.Any(requirement => requirement.Operations is { Count: > 0 })) return [];
+        if (!agent.Definition.HasPrivateStores
+            && !agent.Definition.KnowledgeRequirements.Any(requirement => requirement.Operations is { Count: > 0 })) return [];
         var consumer = current.AccessMode switch
         {
             ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
             ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.Current.TenantId),
             _ => ResourceScopeRef.Workspace(current.Current.WorkspaceId)
         };
-        var plan = await bindings.PlanAsync(agent.Definition.KnowledgeRequirements, consumer, agent.Definition.EffectiveToolNames, ct);
+        var aliases = agent.Definition.EffectiveToolNames;
+        var plan = await bindings.PlanAsync(agent.Definition.KnowledgeRequirements, consumer, aliases, ct);
         var result = new List<RuntimeToolReference>();
         foreach (var use in plan)
             foreach (var tool in use.Tools)
             {
                 var unit = use.Binding.Definition.Units.Single(item => item.UnitUid == tool.Offer.UnitUid);
-                if (await AcquisitionTargetAsync(unit.DataSource, consumer, ct) is null) continue;
+                if (!tool.Offer.Contract.RequiresApproval && await AcquisitionTargetAsync(unit.DataSource, consumer, ct) is null) continue;
                 var source = tool.Offer.Contract.Source;
                 result.Add(new(DeferredReferencePrefix + tool.Alias, source.Address.Namespace, source.Address.ScopeRef,
                     source.Uid, source.Generation));
             }
+        if (agent.Definition.HasPrivateStores)
+        {
+            var revision = (await agents.GetRevisionAsync(agent.AgentNamespace, agent.AgentName, agent.RevisionId, agent.AgentScopeRef, ct)).Value;
+            if (revision.AgentUid != agent.AgentId || revision.Uid != agent.RevisionUid || revision.DefinitionHash != agent.Definition.DefinitionHash)
+                throw Invalid("agent_revision_changed", "The protected information binding cannot resolve the pinned Agent revision.");
+            var local = await privateStores.PlanAsync(agent.AgentId, new(agent.AgentNamespace, AgentResourceKinds.Agent, agent.AgentName),
+                revision.Definition.PrivateStores, plan.Select(use => use.Key).ToArray(), consumer,
+                [.. aliases, .. plan.SelectMany(use => use.Tools).Select(tool => tool.Alias)], ct);
+            foreach (var tool in local.SelectMany(use => use.Tools).Where(tool => tool.Contract.Tool.Definition.RequiresApproval))
+            {
+                var source = tool.Contract.Tool;
+                result.Add(new(DeferredReferencePrefix + tool.Alias, source.Namespace, source.ScopeRef!.Value, source.Uid, source.Generation));
+            }
+        }
         return result;
     }
 
@@ -149,8 +165,9 @@ internal sealed class RuntimeKnowledgeAdmission(
         foreach (var use in local)
             _ = await stores.PreviewAsync(use.Requirement.Target, consumer, agent.AgentNamespace,
                 Owner(new(AgentResourceKinds.Agent, agent.AgentId), use.Requirement.BindingUid, evidence), null, ct);
-        if (shared.SelectMany(use => use.Tools).Any(tool => tool.Offer.Contract.RequiresApproval)
-            || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval))
+        if (assignment.ExecutionMaterialVersion is not (RuntimeDeferredToolProtocol.MaterialVersion or RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
+            && (shared.SelectMany(use => use.Tools).Any(tool => tool.Offer.Contract.RequiresApproval)
+                || local.SelectMany(use => use.Tools).Any(tool => tool.Contract.Tool.Definition.RequiresApproval)))
             throw Invalid("bound_tool_approval_unavailable", "This assignment cannot execute an approval-required bound Tool.");
         var admittedTools = new List<AdmittedTool>();
         var preparations = new List<PreparedSource>();
@@ -276,6 +293,7 @@ internal sealed class RuntimeKnowledgeAdmission(
         var provider = (await resources.GetExactAsync<ToolProviderResource>(
             new(providerScope, providerNamespace, ToolResourceKinds.ToolProvider, providerId), ct))?.Value;
         if (tool is null || tool.Uid != material.Uid || tool.Generation != material.Generation || !tool.Definition.Enabled
+            || tool.Definition.RequiresApproval != material.RequiresApproval
             || tool.Definition.Provider != new ResourceReference(providerId, providerScope, providerNamespace)
             || provider is null || provider.Uid != material.ProviderUid || provider.Generation != material.ProviderGeneration || !provider.Definition.Enabled)
             throw Invalid("knowledge_tool_changed", "The admitted Tool or its provider is unavailable.");

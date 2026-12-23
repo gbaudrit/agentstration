@@ -316,8 +316,12 @@ canonical Tool and a pinned target.
 
 Context Providers prepare required contributions before inference. A protected
 refresh can suspend preparation for approval. Resumption checks the same
-targets and current rights before reusing completed contributions. Runtime still
-rejects approval-required callable bound Tools during admission.
+targets and current rights before reusing completed contributions. Callable
+Tools that require approval use the durable Tool batch for an Agent Run or a
+sequential Flow configured for deferred Tools. Each decision applies to a
+single call and its exact exposure. Rebinding a unit leaves that call's
+Store selection fixed. Core checks current authority before dispatch and
+before delivering the retained result to a replacement Worker.
 [#1583](https://github.com/gbaudrit/agentstration/issues/1583) ·
 [#1589](https://github.com/gbaudrit/agentstration/issues/1589)
 
