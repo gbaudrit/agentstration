@@ -13,6 +13,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Schemas;
 using Agentstration.Tools;
+using Agentstration.Web.Hosting;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -206,25 +207,35 @@ public sealed partial class DataSourceDatasetTests
     [TestMethod]
     public async Task DeferredRunHistorySurvivesReopeningAndCancellationRequiresWriteAccess()
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        var ct = limit.Token;
         using var probe = new DeferredKnowledgeProbe();
-        await using var factory = DeferredFlowFactory(probe);
+        await using var factory = DeferredFlowFactory(probe).WithWebHostBuilder(builder =>
+            builder.UseSetting("Agentstration:Authentication:Mode", "Local"));
         await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services);
         var context = await GetBootstrapContextAsync(factory);
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = limit.Token;
+        await WorkspaceStartupData.InitializeAsync(factory.Services, context, includeInteractiveDemo: false, ct);
         var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
         var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
-        using var requestScope = scopes.PushInstance(fixture.Context);
+        using var requestScope = scopes.Push(context);
         var flowId = new FlowId("approval-history-echo");
-        var tool = await PublishDeferredFlowEchoAsync(factory.Services, flowId, "approval-history-echo", ct, requiresApproval: true);
-        var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "approval-history-agent", [tool], ct);
+        var tool = await PublishDeferredFlowEchoAsync(factory.Services, flowId, "approval-history-echo", ct,
+            requiresApproval: true, owner: workspace);
+        var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "approval-history-agent", [tool], ct, owner: workspace);
+        var expiresAt = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddHours(1);
+        var tokens = factory.Services.GetRequiredService<PersonalAccessTokenService>();
+        var reader = await tokens.CreateAsync(new("Deferred Run reader", context.WorkspaceId,
+            [AuthorizationPermissions.WorkspacesRead, AuthorizationPermissions.RunsRead], expiresAt), ct);
+        var operatorToken = await tokens.CreateAsync(new("Deferred Run operator", context.WorkspaceId,
+            [AuthorizationPermissions.WorkspacesRead, AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsRead,
+                AuthorizationPermissions.RunsExecute], expiresAt), ct);
 
         using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", operatorToken.Token);
         SelectConsoleContext(client, workspace);
         using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
         {
-            Agent = new(agent.Name, agent.Generation) { ScopeRef = Owner, ResourceUid = agent.Uid },
+            Agent = new(agent.Name, agent.Generation) { ScopeRef = workspace, ResourceUid = agent.Uid },
             ExecutionScopeRef = workspace,
             Input = new() { Messages = [new(RuntimeMessageRole.User, "Use the assigned Tool exactly once.\nCase: approval-history\nArguments: {\"message\":\"wait for approval\"}")] }
         }, ct);
@@ -250,14 +261,6 @@ public sealed partial class DataSourceDatasetTests
         var waitingEvent = originalHistory.Single(entry => entry.State == RuntimeRunState.WaitingForTool);
         Assert.AreEqual(assignment.DeferredBatch!.Id, waitingEvent.DeferredTool?.BatchId);
 
-        CreatedPersonalAccessToken reader;
-        var clock = factory.Services.GetRequiredService<TimeProvider>();
-        using (scopes.Push(context))
-        {
-            reader = await factory.Services.GetRequiredService<PersonalAccessTokenService>().CreateAsync(new(
-                "Deferred Run reader", context.WorkspaceId, [AuthorizationPermissions.WorkspacesRead, AuthorizationPermissions.RunsRead],
-                clock.GetUtcNow().AddHours(1)), ct);
-        }
         using var readOnly = factory.CreateClient();
         readOnly.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", reader.Token);
         SelectConsoleContext(readOnly, workspace);
@@ -311,8 +314,9 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<ResourceReference> PublishDeferredFlowEchoAsync(IServiceProvider services, FlowId flowId,
-        string toolName, CancellationToken ct, bool requiresApproval = false)
+        string toolName, CancellationToken ct, bool requiresApproval = false, ResourceScopeRef? owner = null)
     {
+        var scope = owner ?? Owner;
         var schema = JsonSerializer.SerializeToElement(new
         {
             type = "object",
@@ -321,7 +325,7 @@ public sealed partial class DataSourceDatasetTests
             additionalProperties = false
         });
         var flows = services.GetRequiredService<FlowService>();
-        await flows.CreateExactAsync(Owner, new(flowId.Value, null, "1.0.0", true,
+        await flows.CreateExactAsync(scope, new(flowId.Value, null, "1.0.0", true,
             new WorkflowFlowDefinition("input", [new FlowNode("input", FlowNodeKind.Input)], []),
             Graph: new FlowGraphDefinition
             {
@@ -334,14 +338,14 @@ public sealed partial class DataSourceDatasetTests
                 ],
                 Transitions = [new FlowTransitionDefinition("input-output", "input", "completed", "output")]
             }), ResourceNamespace.Default, ct);
-        await flows.PublishVersionExactAsync(Owner, flowId, "1.0.0", true, ct);
+        await flows.PublishVersionExactAsync(scope, flowId, "1.0.0", true, ct);
         var definitions = services.GetRequiredService<ToolDefinitionService>();
         await definitions.PutAsync(new ToolDefinitionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.ToolDefinition,
             Metadata = new() { Name = toolName },
-            ScopeRef = Owner,
+            ScopeRef = scope,
             Definition = new FlowToolDefinitionProperties
             {
                 DisplayName = "Deferred Flow Echo",
@@ -349,12 +353,12 @@ public sealed partial class DataSourceDatasetTests
                 RequiresApproval = requiresApproval,
                 InputSchema = schema,
                 OutputSchema = schema,
-                Flow = new() { Name = flowId.Value, Version = "1.0.0", ScopeRef = Owner, UseActiveVersion = false },
+                Flow = new() { Name = flowId.Value, Version = "1.0.0", ScopeRef = scope, UseActiveVersion = false },
                 Execution = new() { Mode = ToolExecutionMode.Deferred }
             }
         }, null, true, ct);
-        var published = await definitions.PublishAsync(Owner, toolName, ResourceNamespace.Default, "1.0.0", ct);
-        return new(AgentstrationToolProvider.ToolResourceName(published.Name), Owner);
+        var published = await definitions.PublishAsync(scope, toolName, ResourceNamespace.Default, "1.0.0", ct);
+        return new(AgentstrationToolProvider.ToolResourceName(published.Name), scope);
     }
 
     private static WebApplicationFactory<Program> DeferredFlowFactory(DeferredKnowledgeProbe probe, string? restartDirectory = null,
