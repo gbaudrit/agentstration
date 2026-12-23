@@ -1,0 +1,100 @@
+name: "Task Group"
+description: "Group related Tasks or Review Tasks into a cohesive, delegable unit within a Stage."
+title: "OUTCOME"
+type: "Task Group"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace OUTCOME with the explicit shared result (e.g. Context Provider contracts). Attach this optional native Task Group directly beneath a non-Remediation Stage; use it only for a meaningful shared result, prerequisite or delegation boundary. Normally group multiple related leaves; justify a single-child group. Do not nest Task Groups, mix child roles, or replace a Stage, Feature, Remediation Bug or direct final delivery Review Task. Attach only native Tasks for engineering, or only native Review Tasks for qualification, consistent with the Stage. Preserve each child's own form, labels, history and closure gates. The group owner may coordinate bounded delegated work while the Stage owner retains accountability."
+  - type: "input"
+    id: "stage"
+    attributes:
+      label: "Parent Stage"
+      description: "Link its native parent Stage and align the milestone when assigned."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible Task Group owner"
+      description: "Identify the accountable group coordinator and Stage owner; record planned delegation when applicable."
+    validations:
+      required: true
+  - type: "dropdown"
+    id: "role"
+    attributes:
+      label: "Child delivery role"
+      description: "Select one role matching the Stage; do not mix roles."
+      options:
+        - "Task - engineering deliverables"
+        - "Review Task - evidence-based qualification"
+    validations:
+      required: true
+  - type: "textarea"
+    id: "outcome"
+    attributes:
+      label: "Shared outcome and grouping rationale"
+      description: "Define the bounded outcome, scope, grouping rationale and handoff. Justify a single-child group explicitly."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "children"
+    attributes:
+      label: "Child issues"
+      description: "List existing or planned Tasks or Review Tasks; create and verify native Sub-issues. Reuse existing issues rather than creating replacements."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "prerequisites"
+    attributes:
+      label: "Prerequisites and handoffs"
+      description: "Identify genuine shared prerequisites and consumers of the complete result. Set native Blocked by / Blocking links only where appropriate. Stage and Group gates apply to children without duplicate links; use a leaf dependency for partial consumption. Avoid circular dependencies."
+      value: |-
+        - Shared prerequisites:
+        - Leaf-specific prerequisites:
+        - Consumers and handoff:
+    validations:
+      required: true
+  - type: "textarea"
+    id: "target"
+    attributes:
+      label: "Delivery or qualification context"
+      description: "Record the inherited implementation target or reviewed revision, applicable milestone, PR/evidence context and required validation."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve the following mandatory criteria; add concrete criteria for the shared outcome."
+      value: |-
+        - [ ] Verify native parent, child roles, scope, ownership and prerequisite relationships.
+        - [ ] Verify required child work and its own acceptance, evidence, delivery and prerequisite gates are Done or explicitly waived.
+        - [ ] Verify the shared group outcome, applicable delivery target or reviewed revision, consolidated evidence and dispositions; record any scoped maintainer exceptions.
+        - [ ] Record the handoff and reevaluate dependent work. Close only when the shared outcome is verified; reopen invalidated group, ancestors and affected dependents as needed.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Task Group result"
+      description: "Record actual child results, shared outcome, delivery/evidence, exceptions and handoff; pending is not completion."
+      value: |-
+        - Child issue outcomes:
+        - Shared result and delivery target / reviewed revision:
+        - Verification evidence:
+        - Explicit exceptions and limitations:
+        - Handoff and affected dependents:
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing group or issues and avoided redundant grouping."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true

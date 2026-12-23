@@ -7,7 +7,7 @@ labels:
 body:
   - type: "markdown"
     attributes:
-      value: "Replace CAPABILITY with the explicit Feature capability. Attach as a native Sub-issue of the Feature; create a native Blocked by dependency on the implementation Stage, not Security review. Keep the delivery milestone. Select only applicable Review Tasks proportionately. Remain In progress throughout the review, correction and re-review cycle. Use authorized local or approved preview evidence, documented expectations and sanitized screenshots/manual observations. UX review is separate from Playwright scenario authoring and maintenance; it does not create Playwright-specific Tasks. Implementation retains its required tests and smoke checks."
+      value: "Replace CAPABILITY with the explicit Feature capability. Attach as a native Sub-issue of the Feature; create a native Blocked by dependency on the implementation Stage, not Security review. Keep the delivery milestone. Select only applicable Review Tasks proportionately, directly or in justified optional native Task Groups using task-group.yml. Remain In progress throughout the review, correction and re-review cycle. Use authorized local or approved preview evidence, documented expectations and sanitized screenshots/manual observations. UX review is separate from Playwright scenario authoring and maintenance; it does not create Playwright-specific Tasks. Implementation retains its required tests and smoke checks."
   - type: "input"
     id: "feature"
     attributes:
@@ -58,7 +58,7 @@ body:
     id: "selection"
     attributes:
       label: "Review Task selection"
-      description: "Select required native forms and link their Review Tasks as Sub-issues. Justify omitted areas."
+      description: "Select required native forms and link their Review Tasks directly or under optional native Task Groups as Sub-issues. Justify omitted areas."
       value: |-
         - [ ] User journey - ux-review-user-journey.yml - Review Task link / applicability
         - [ ] Visual consistency - ux-review-visual-consistency.yml - Review Task link / applicability
@@ -74,7 +74,7 @@ body:
       description: "Preserve the following mandatory objectives."
       value: |-
         - [ ] Record scope, reviewed revision, selected Review Tasks and exclusions.
-        - [ ] Verify each required Review Task's evidence and conclusion, including renewed assessment after material changes.
+        - [ ] Verify required Task Groups and each Review Task's evidence and conclusion, including renewed assessment after material changes.
         - [ ] Create/reuse the Feature Remediation Stage for confirmed blocking defects; verify the affected Review Tasks are natively blocked by relevant Bugs and re-reviewed after correction.
         - [ ] Record explicit maintainer acceptance of the qualified UX revision in this Stage or referenced PR/comment; merge or agent acceptance alone is insufficient.
         - [ ] Confirm reusable Playwright coverage is independent and is not included in this Stage.
