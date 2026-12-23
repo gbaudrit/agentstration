@@ -232,7 +232,6 @@ public sealed partial class DataSourceDatasetTests
 
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", operatorToken.Token);
-        SelectConsoleContext(client, workspace);
         using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
         {
             Agent = new(agent.Name, agent.Generation) { ScopeRef = workspace, ResourceUid = agent.Uid },
@@ -263,7 +262,6 @@ public sealed partial class DataSourceDatasetTests
 
         using var readOnly = factory.CreateClient();
         readOnly.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", reader.Token);
-        SelectConsoleContext(readOnly, workspace);
         var reopened = await readOnly.GetFromJsonAsync<RuntimeRunEvent[]>(historyUri, ct);
         Assert.IsNotNull(reopened);
         Assert.AreEqual(waitingEvent, reopened.Single(entry => entry.EventId == waitingEvent.EventId));
