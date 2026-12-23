@@ -299,7 +299,7 @@ public sealed class KnowledgeBindingSafetyTests
     public async Task BootstrapRejectsInvalidOrCollidingUnitAliasesBeforeCreatingABinding(string alias)
     {
         var fixture = new Fixture();
-        var handler = new KnowledgeBindingBootstrapResourceHandler(fixture.Definitions, fixture.Bindings, null!, fixture.Profiles, fixture.Resources, null!, null!, null!);
+        var handler = new KnowledgeBindingBootstrapResourceHandler(fixture.Definitions, fixture.Bindings, null!, fixture.Profiles, fixture.Resources, null!, null!, null!, null!);
         var read = new StoreOperationRequirement("read_text", "asc.content/1", "1.0.0");
         var list = new StoreOperationRequirement("list", "asc.content/1", "1.0.0");
         var document = new BootstrapResourceDocument
@@ -324,6 +324,100 @@ public sealed class KnowledgeBindingSafetyTests
         Assert.AreEqual(planError.Message, applyError.Message);
         Assert.IsFalse(planning.Contains(document.Kind, document.Metadata.Name, Namespace.Value));
         Assert.AreEqual(0, fixture.Resources.Writes);
+    }
+
+    [TestMethod]
+    [DataRow(null, InitiatorIsolationMode.None)]
+    [DataRow(null, InitiatorIsolationMode.PerInitiatorIdentity)]
+    [DataRow(null, InitiatorIsolationMode.PerInitiatorRun)]
+    [DataRow(LogicalContextKind.Interaction, InitiatorIsolationMode.None)]
+    [DataRow(LogicalContextKind.Interaction, InitiatorIsolationMode.PerInitiatorIdentity)]
+    [DataRow(LogicalContextKind.Interaction, InitiatorIsolationMode.PerInitiatorRun)]
+    [DataRow(LogicalContextKind.Work, InitiatorIsolationMode.None)]
+    [DataRow(LogicalContextKind.Work, InitiatorIsolationMode.PerInitiatorIdentity)]
+    [DataRow(LogicalContextKind.Work, InitiatorIsolationMode.PerInitiatorRun)]
+    [DataRow(LogicalContextKind.FlowRun, InitiatorIsolationMode.None)]
+    [DataRow(LogicalContextKind.FlowRun, InitiatorIsolationMode.PerInitiatorIdentity)]
+    [DataRow(LogicalContextKind.FlowRun, InitiatorIsolationMode.PerInitiatorRun)]
+    [DataRow(LogicalContextKind.RuntimeRun, InitiatorIsolationMode.None)]
+    [DataRow(LogicalContextKind.RuntimeRun, InitiatorIsolationMode.PerInitiatorIdentity)]
+    [DataRow(LogicalContextKind.RuntimeRun, InitiatorIsolationMode.PerInitiatorRun)]
+    public async Task SharedKnowledgeAndItsStoreResolveOnlyTheSelectedPartition(
+        LogicalContextKind? kind, InitiatorIsolationMode isolation)
+    {
+        var fixture = new Fixture();
+        var profile = await fixture.PublishAsync("1.0.0");
+        var policy = Shared with
+        {
+            Lifetime = kind is null ? StoreLifetime.Durable : StoreLifetime.Contextual,
+            ContextScope = kind,
+            Isolation = isolation
+        };
+        var binding = (await fixture.BindAsync(profile, instancePolicy: policy)).Value;
+        var initiator = new InitiatorIdentity(InitiatorKind.User, Guid.NewGuid());
+        var occurrence = new InitiatorRun(InitiatorKind.User, Guid.NewGuid());
+        LogicalContextIdentity[] context = kind is { } contextual ? [new(contextual, Guid.NewGuid())] : [];
+
+        var original = await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, context, false, default);
+        var repeated = await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, context, false, default);
+        Assert.AreEqual(ProvisioningState.Succeeded, original.Status.ProvisioningState);
+        Assert.AreEqual(original.Uid, repeated.Uid);
+        Assert.AreEqual(original.Units.Single().Store, repeated.Units.Single().Store);
+        Assert.IsNotNull(original.Units.Single().Store);
+
+        var changedInitiator = await fixture.Instances.ResolveAsync(binding, Scope, initiator with { Uid = Guid.NewGuid() },
+            occurrence, context, false, default);
+        var changedRun = await fixture.Instances.ResolveAsync(binding, Scope, initiator,
+            occurrence with { Uid = Guid.NewGuid() }, context, false, default);
+        AssertPartition(changedInitiator, isolation == InitiatorIsolationMode.PerInitiatorIdentity);
+        AssertPartition(changedRun, isolation == InitiatorIsolationMode.PerInitiatorRun);
+        if (kind is { } contextKind)
+        {
+            var changedContext = await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence,
+                [new(contextKind, Guid.NewGuid())], false, default);
+            AssertPartition(changedContext, separate: true);
+        }
+
+        void AssertPartition(KnowledgeInstanceResource resolved, bool separate)
+        {
+            Assert.AreEqual(separate, resolved.Uid != original.Uid);
+            Assert.AreEqual(separate, resolved.Units.Single().Store != original.Units.Single().Store);
+        }
+    }
+
+    [TestMethod]
+    public async Task RequiredUnitsReuseReservationsAfterOneProviderReplyIsLost()
+    {
+        var fixture = new Fixture();
+        var profile = await fixture.PublishAsync("1.0.0");
+        var binding = (await fixture.BindAsync(profile, unitCount: 2)).Value;
+        var attempts = new List<Guid>();
+        fixture.Provider.Setup(provider => provider.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
+            It.IsAny<StoreProfileSnapshot>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((InstallationUid _, StoreResource store, StoreProfileSnapshot _, CancellationToken _) =>
+            {
+                attempts.Add(store.Uid);
+                return attempts.Count == 2 ? StoreAllocationObservation.Uncertain : StoreAllocationObservation.Ready;
+            });
+        var initiator = new InitiatorIdentity(InitiatorKind.User, Guid.NewGuid());
+        var occurrence = new InitiatorRun(InitiatorKind.User, Guid.NewGuid());
+
+        var partial = await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, [], false, default);
+        Assert.AreEqual(ProvisioningState.Accepted, partial.Status.ProvisioningState);
+        Assert.HasCount(1, partial.Units.Where(unit => unit.Ready).ToArray());
+        var ready = partial.Units.Single(unit => unit.Ready).Store;
+        var pending = partial.Units.Single(unit => !unit.Ready).Store;
+        Assert.IsNotNull(ready);
+        Assert.IsNotNull(pending);
+        Assert.AreNotEqual(ready.Uid, pending.Uid);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+
+        var completed = await fixture.Instances.ResolveAsync(binding, Scope, initiator, occurrence, [], false, default);
+        Assert.AreEqual(partial.Uid, completed.Uid);
+        Assert.AreEqual(ProvisioningState.Succeeded, completed.Status.ProvisioningState);
+        Assert.IsTrue(completed.Units.All(unit => unit.Ready));
+        CollectionAssert.AreEqual(new[] { ready.Uid, pending.Uid, pending.Uid }, attempts);
+        CollectionAssert.AreEqual(partial.Units.Select(unit => unit.Store).ToArray(), completed.Units.Select(unit => unit.Store).ToArray());
     }
 
     private static AgentResource Agent(IReadOnlyList<RuntimeKnowledgeRequirement> knowledge,
@@ -399,13 +493,18 @@ public sealed class KnowledgeBindingSafetyTests
             return StoreProfileManagementService.Reference(publication.Value);
         }
 
-        public async Task<StoredResource<KnowledgeBindingResource>> BindAsync(StoreProfileVersionReference? profile, BorrowedStoreReference? existing = null)
+        public async Task<StoredResource<KnowledgeBindingResource>> BindAsync(StoreProfileVersionReference? profile,
+            BorrowedStoreReference? existing = null, StoreBindingPolicy? instancePolicy = null, int unitCount = 1)
         {
-            var policy = Shared with { Isolation = existing is null ? InitiatorIsolationMode.PerInitiatorIdentity : InitiatorIsolationMode.PerInitiatorRun };
-            var knowledge = await Definitions.CreateAsync(new("notes", new("Notes", [new("docs", "Documents", true, new([]))]), Scope), default);
+            var policy = instancePolicy ?? Shared with
+            { Isolation = existing is null ? InitiatorIsolationMode.PerInitiatorIdentity : InitiatorIsolationMode.PerInitiatorRun };
+            var units = Enumerable.Range(0, unitCount).Select(index => new KnowledgeUnitDefinition(
+                index == 0 ? "docs" : $"docs-{index}", "Documents", true, new([]))).ToArray();
+            var knowledge = await Definitions.CreateAsync(new("notes", new("Notes", units), Scope), default);
             var version = (await Definitions.PublishAsync(new(Scope, Namespace, KnowledgeKinds.Knowledge, "notes"), "1.0.0", knowledge.ETag, default)).Value;
             return await Bindings.CreateAsync(new("notes", new(KnowledgeDefinitionService.Reference(version), policy,
-                [new(version.Units.Single().Uid, [], ExistingStore: existing, StoreProfile: profile, StorePolicy: existing is null ? policy : Shared)]), Scope), default);
+                version.Units.Select(unit => new KnowledgeUnitBinding(unit.Uid, [], ExistingStore: existing, StoreProfile: profile,
+                    StorePolicy: existing is null ? policy : Shared)).ToArray()), Scope), default);
         }
 
         public Task<T> WriteAsync<T>(Resource resource, ResourceScopeRef scopeRef, string permission,

@@ -58,12 +58,10 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, StoreToolActivationBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceQueryExposureBootstrapHandler>();
-        services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ProjectionBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, StoreProducerBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeDefinitionBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, KnowledgeBindingBootstrapResourceHandler>();
-        services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceToolExposureBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, EntryBootstrapResourceHandler>();
         return services;
     }

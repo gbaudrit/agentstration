@@ -26,6 +26,17 @@ internal static class InternalToolsServiceCollectionExtensions
         AddInternalTool<AssistantDocumentationMcpTool>(services);
         AddInternalTool<AssistantDiagnosticsMcpTool>(services);
         AddInternalTool<DateTimeMcpTool>(services);
+        services.AddHttpClient(HttpGetMcpTool.ClientName, client =>
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Agentstration/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var handler = SafeHttpContentFetcher.CreatePrimaryHandler();
+            handler.UseProxy = false;
+            return handler;
+        });
+        AddInternalTool<HttpGetMcpTool>(services);
         AddInternalTool<Agentstration.Infrastructure.Functions.TransformationInvokeTool>(services);
         AddInternalTool<ConnectedServiceDiscoveryMcpTool>(services);
         services.AddSingleton<ConnectedServiceDiscoveryExecutor>();

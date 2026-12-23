@@ -67,8 +67,7 @@ public sealed partial class ToolDefinitionService
             : await store.GetAsync<ToolDefinitionVersionResource>(new(ToolResourceKinds.ToolDefinitionVersion, name, @namespace), cancellationToken);
         if (publication is null) return null;
         var version = publication.Value;
-        var owner = await GetExactAsync(version.DefinitionName, @namespace, version.ScopeRef!.Value, cancellationToken);
-        if (owner is null || owner.Value.Uid != version.DefinitionUid || !owner.Value.Definition.Enabled)
+        if (!await IsPublicationOwnerEnabledAsync(version, cancellationToken))
             throw new ToolDefinitionInvocationException("tool_definition_disabled", "The owning ToolDefinition is disabled, removed or replaced.");
         if (!await IsPublishedRelayAvailableAsync(version.Definition, cancellationToken))
             throw new ToolDefinitionInvocationException("tool_definition_not_found", "The Tool dependency is unavailable or not authorized.");
@@ -82,6 +81,13 @@ public sealed partial class ToolDefinitionService
             Generation = version.Generation,
             Definition = version.Definition
         }, publication.ETag, publication.UpdatedAt);
+    }
+
+    public async Task<bool> IsPublicationOwnerEnabledAsync(ToolDefinitionVersionResource version, CancellationToken cancellationToken)
+    {
+        if (version.ScopeRef is not { } scope) return false;
+        var owner = await GetExactAsync(version.DefinitionName, version.Namespace, scope, cancellationToken);
+        return owner?.Value.Uid == version.DefinitionUid && owner.Value.Definition.Enabled;
     }
 
     public Task<StoredResource<ToolDefinitionVersionResource>?> GetPublicationAsync(string name,

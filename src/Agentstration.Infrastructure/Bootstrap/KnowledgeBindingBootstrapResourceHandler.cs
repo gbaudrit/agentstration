@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -16,7 +17,8 @@ namespace Agentstration.Infrastructure.Bootstrap;
 
 internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefinitionService definitions, KnowledgeBindingService bindings,
     KnowledgeToolOfferService offers, StoreProfileManagementService profiles, IResourceStore resources,
-    DataSourceQueryToolService queryTools, IOperationalTopologyProvisioner topology, IRequestContextScopeFactory scopes) : IBootstrapResourceHandler
+    DataSourceQueryToolService queryTools, IOperationalTopologyProvisioner topology, IRequestContextScopeFactory scopes,
+    KnowledgeUnitOperationTools operationTools) : IBootstrapResourceHandler
 {
     public string Kind => KnowledgeKinds.Binding;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -28,7 +30,7 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         var (owner, declaration) = Read(resource, operation);
         var context = await ResolveQueryReviewContextAsync(declaration, operation, ct);
         using var execution = context is null ? null : BootstrapOperationalScope.Push(scopes, operation.ProfileScope, context);
-        var definition = await ResolveAsync(owner, declaration, planning, ct);
+        var (definition, plannedQueries) = await ResolveAsync(owner, declaration, planning, ct);
         var existing = await resources.GetExactAsync<KnowledgeBindingResource>(owner, ct);
         if (definition is not null)
         {
@@ -36,14 +38,15 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             var (_, status) = await bindings.ValidateAsync(candidate, ct);
             if (!status.CanInstantiate) throw Invalid("required_unit_missing");
             if (existing is null && declaration.ToolOffers is { } choices)
-                _ = ChooseOffers(await offers.PreviewAsync(candidate, ct), choices);
+                _ = ChooseOffers(await offers.PreviewAsync(candidate, plannedQueries, ct), choices);
         }
         if (existing is not null)
         {
             if (definition is null || !Same(existing.Value.Definition, definition)) return new(BootstrapResourceDisposition.Conflict);
             if (declaration.ToolOffers is not null)
             {
-                var (proposal, desired) = await ReviewOfferAsync(owner, declaration.ToolOffers, ct);
+                var proposal = await offers.PreviewAsync(existing.Value, plannedQueries, ct);
+                var desired = ChooseOffers(proposal, declaration.ToolOffers);
                 if (!MatchesOffer(existing.Value, proposal, desired))
                     return new(existing.Value.ActiveToolOffer is null ? BootstrapResourceDisposition.Create : BootstrapResourceDisposition.Conflict);
             }
@@ -64,7 +67,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         var (owner, declaration) = Read(resource, operation);
         var context = await ResolveQueryReviewContextAsync(declaration, operation, ct);
         using var execution = context is null ? null : BootstrapOperationalScope.Push(scopes, operation.ProfileScope, context);
-        var definition = await ResolveAsync(owner, declaration, null, ct) ?? throw Invalid("dependency_missing");
+        var (resolved, _) = await ResolveAsync(owner, declaration, null, ct);
+        var definition = resolved ?? throw Invalid("dependency_missing");
         var candidate = CreateCandidate(owner, definition);
         var (_, status) = await bindings.ValidateAsync(candidate, ct);
         if (!status.CanInstantiate) throw Invalid("required_unit_missing");
@@ -90,8 +94,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     private async Task<RequestContext?> ResolveQueryReviewContextAsync(Declaration declaration, BootstrapResourceOperationContext operation, CancellationToken ct)
     {
         // A Bootstrap application normally runs in system scope. Query Tool review uses the actor's operational context.
-        return operation.ActorPrincipalId is { } actor && declaration.ToolOffers is { Count: > 0 }
-            && declaration.Units.Any(unit => unit.DataSource is not null)
+        return operation.ActorPrincipalId is { } actor && declaration.Units.Any(unit => unit.DataSource is not null
+            && (unit.PublishedQueryTool is not null || declaration.ToolOffers is { Count: > 0 }))
             ? await BootstrapOperationalScope.ResolveAsync(operation, actor, topology, ct) : null;
     }
 
@@ -121,8 +125,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     && candidate.Contract.MappingDigest == operation.Contract.MappingDigest && candidate.Contract.Source == operation.Contract.Source)));
     }
 
-    private async Task<KnowledgeBindingDefinition?> ResolveAsync(ScopedResourceAddress owner, Declaration declaration,
-        BootstrapPlanningContext? planned, CancellationToken ct)
+    private async Task<(KnowledgeBindingDefinition? Definition, IReadOnlyDictionary<Guid, KnowledgeUnitToolContract> PlannedQueries)>
+        ResolveAsync(ScopedResourceAddress owner, Declaration declaration, BootstrapPlanningContext? planned, CancellationToken ct)
     {
         var source = Address(owner, declaration.Knowledge, KnowledgeKinds.Knowledge);
         KnowledgeVersionResource? version = null;
@@ -144,6 +148,7 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             throw Invalid("required_unit_missing");
         var selected = new List<KnowledgeUnitBinding>(declaration.Units.Count);
         var pending = version is null;
+        var plannedQueries = new Dictionary<Guid, KnowledgeUnitToolContract>();
         foreach (var selection in declaration.Units)
         {
             var unit = units.SingleOrDefault(value => value.Key == selection.Unit) ?? throw Invalid("unit_unknown");
@@ -157,6 +162,12 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             var unitUid = version?.Units.Single(value => value.Definition.Key == selection.Unit).Uid ?? Guid.Empty;
             if (selection.DataSource is { } dataSource)
             {
+                if (!KnowledgeBindingService.SupportsDirectSelection(unit.Requirements, selection.Operations, selection.StorePolicy))
+                    throw Invalid("source_incompatible");
+                if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
+                    && (!KnowledgeUnitOperationTools.SupportsDirectTool(offer.Operation) || !selection.Operations.Contains(offer.Operation)
+                        || selection.PublishedQueryTool is null && !selection.UseDefaultQueryTool)) == true)
+                    throw Invalid("offered_operation_unavailable");
                 var target = Address(owner, dataSource, DataSourceResourceKinds.DataSource);
                 var local = (await resources.GetExactAsync<DataSourceResource>(target, ct))?.Value;
                 pending |= MissingDependency(local, target, owner, planned);
@@ -181,17 +192,52 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                         pending = true;
                     }
                 }
-                if (local is not null)
-                    selected.Add(new(unitUid, selection.Operations, DataSource: new(target, local.Uid, local.Generation),
-                        PublishedQueryTool: queryTool));
+                var sourceReference = local is null ? null : new KnowledgeDataSourceReference(target, local.Uid, local.Generation);
+                if (selection.PublishedQueryTool is { } explicitTool)
+                {
+                    if (sourceReference is null) throw Invalid("offered_operation_unavailable");
+                    var operation = new StoreOperationRequirement("query");
+                    if (await operationTools.DescribeDirectAsync(owner.ScopeRef, sourceReference, explicitTool, operation, ct) is null)
+                    {
+                        var exposure = target with { Kind = DataSourceQueryExposureBootstrapHandler.ResourceKind };
+                        if (planned is null || !StoreBootstrapResourceHandler.Planned(planned, exposure, owner.ScopeRef)
+                            || await operationTools.DescribeForReactivationAsync(owner.ScopeRef, sourceReference, explicitTool, operation, ct)
+                                is not { } reactivated)
+                            throw Invalid("offered_operation_unavailable");
+                        if (version is not null) plannedQueries.Add(unitUid, reactivated);
+                    }
+                }
+                if (sourceReference is not null)
+                    selected.Add(new(unitUid, selection.Operations, DataSource: sourceReference, PublishedQueryTool: queryTool));
             }
             else if (selection.ExistingStore is { } existingStore)
             {
                 var target = Address(owner, existingStore, StoreResourceKinds.Store);
                 var local = (await resources.GetExactAsync<StoreResource>(target, ct))?.Value;
                 pending |= MissingDependency(local, target, owner, planned);
-                if (local is not null)
+                if (planned is not null && target.ScopeRef == owner.ScopeRef
+                    && planned.TryGetDocument(target.Kind, target.Name, target.Namespace.Value, out var storeDocument)
+                    && local?.Status.ProvisioningState != ProvisioningState.Succeeded)
+                {
+                    await ValidatePlannedBorrowAsync(storeDocument, target.ScopeRef, selection,
+                        declaration.ToolOffers?.Where(offer => offer.Unit == selection.Unit).Select(offer => offer.Operation).ToArray() ?? [],
+                        planned, ct);
+                    pending = true;
+                }
+                else if (local is not null)
+                {
+                    if (planned is not null && local.Status.ProvisioningState == ProvisioningState.Succeeded)
+                    {
+                        if (!local.Definition.Enabled || !KnowledgeBindingService.CanBorrow(selection.StorePolicy!, local.Provisioning?.Policy))
+                            throw Invalid("store_policy_incompatible");
+                        if (local.Definition.ProfileVersion is not { } exact) throw Invalid("profile_version_missing");
+                        var adopted = await profiles.ResolveAsync(exact, new(owner.ScopeRef, owner.Address), ct);
+                        ValidateBorrowOperations(selection,
+                            declaration.ToolOffers?.Where(offer => offer.Unit == selection.Unit).Select(offer => offer.Operation).ToArray() ?? [],
+                            adopted.Snapshot.Implementation.Operations, adopted.Snapshot.Implementation.Extension is null);
+                    }
                     selected.Add(new(unitUid, selection.Operations, ExistingStore: new(target, local.Uid), StorePolicy: selection.StorePolicy));
+                }
             }
             else
             {
@@ -232,7 +278,9 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     continue;
                 }
                 if (local is null) throw Invalid("profile_version_missing");
-                if (local.Snapshot.Implementation.DeletionGuarantee < selection.StorePolicy!.MinimumRemoval)
+                if (!selection.Operations.All(local.Snapshot.Implementation.Operations.Contains)
+                    || !local.Snapshot.Implementation.Operations.Any(operation => operation is { Profile: "asc.store/1", Operation: "store.ensure" })
+                    || local.Snapshot.Implementation.DeletionGuarantee < selection.StorePolicy!.MinimumRemoval)
                     throw Invalid("profile_capability_unavailable");
                 if (local.Snapshot.Implementation.Extension is null
                     && declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
@@ -241,7 +289,55 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                 selected.Add(new(unitUid, selection.Operations, StoreProfile: StoreProfileManagementService.Reference(local), StorePolicy: selection.StorePolicy));
             }
         }
-        return pending ? null : new(KnowledgeDefinitionService.Reference(version!), declaration.Policy, selected);
+        return (pending ? null : new(KnowledgeDefinitionService.Reference(version!), declaration.Policy, selected), plannedQueries);
+    }
+
+    private async Task ValidatePlannedBorrowAsync(BootstrapResourceDocument store, ResourceScopeRef scope, UnitDeclaration selection,
+        IReadOnlyList<StoreOperationRequirement> offered, BootstrapPlanningContext planned, CancellationToken ct)
+    {
+        if (!KnowledgeBindingService.CanBorrow(selection.StorePolicy!, null))
+            throw Invalid("store_policy_incompatible");
+        IReadOnlyList<StoreOperationRequirement> operations;
+        bool local;
+        if (StoreBootstrapResourceHandler.PlannedProfile(store, scope) is not { } profile)
+        {
+            if (await StoreBootstrapResourceHandler.PlannedInlineOperationsAsync(store, scope, planned, resources, profiles, ct) is not { } inline)
+                return;
+            (operations, local) = inline;
+        }
+        else
+        {
+            try
+            {
+                var reference = (await profiles.GetVersionAsync(profile.Address.ScopeRef, profile.Address.Namespace, profile.Address.Name, profile.Version, ct)).Value;
+                operations = reference.Snapshot.Implementation.Operations;
+                local = reference.Snapshot.Implementation.Extension is null;
+            }
+            catch (StoreException error) when (error.Code is "store_profile_not_found" or "store_profile_version_unavailable")
+            {
+                if (profile.Address.ScopeRef != scope || !planned.TryGetDocument(profile.Address.Kind, profile.Address.Name,
+                        profile.Address.Namespace.Value, out var document)
+                    || ResourceManifestSerializer.FromJson<StoreProfileBootstrapResourceHandler.Declaration>(document.Definition.GetRawText())
+                        is not { Publish: var publication } declaration || publication != profile.Version)
+                    throw Invalid("profile_version_missing");
+                operations = declaration.Operations;
+                var address = Address(profile.Address, declaration.Storage, StorageResourceKinds.Storage);
+                var configured = (await resources.GetExactAsync<StorageResource>(address, ct))?.Value;
+                local = configured is not null
+                    ? (await StoreProfileBootstrapResourceHandler.PreviewAsync(profiles, profile.Address, address, configured, declaration, ct)).Implementation.Extension is null
+                    : address.ScopeRef == scope && planned.TryGetDocument(address.Kind, address.Name, address.Namespace.Value, out var storage)
+                        && StoreProfileBootstrapResourceHandler.IsPlannedLocalStorage(storage.Definition);
+            }
+        }
+        ValidateBorrowOperations(selection, offered, operations, local);
+    }
+
+    private static void ValidateBorrowOperations(UnitDeclaration selection, IReadOnlyList<StoreOperationRequirement> offered,
+        IReadOnlyList<StoreOperationRequirement> operations, bool local)
+    {
+        if (!selection.Operations.All(operations.Contains)) throw Invalid("profile_capability_unavailable");
+        if (local && offered.Any(operation => StoreReadTool.LocalDefinition(operation, operations) is null))
+            throw Invalid("offered_operation_unavailable");
     }
 
     private static bool MissingDependency(Resource? actual, ScopedResourceAddress target, ScopedResourceAddress owner,

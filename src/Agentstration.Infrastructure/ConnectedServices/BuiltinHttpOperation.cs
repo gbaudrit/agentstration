@@ -21,6 +21,12 @@ internal static class BuiltinHttpOperation
     internal const int MaximumParameters = 64;
     internal const int MaximumParameterNameLength = 128;
 
+    private static readonly IReadOnlySet<string> AllowedMediaTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "application/json", "application/xml", "text/xml", "application/rss+xml", "application/atom+xml",
+        "text/plain", "text/html", "text/markdown"
+    };
+
     internal static JsonElement DefinitionSchema { get; } = JsonSerializer.SerializeToElement(new
     {
         type = "object",
@@ -131,18 +137,20 @@ internal static class BuiltinHttpOperation
         return url;
     }
 
+    internal static async Task<JsonElement> FetchTextAsync(IHttpContentFetcher fetcher, Uri url, int maximumBytes,
+        CancellationToken cancellationToken)
+    {
+        var response = await fetcher.FetchAsync(new(url, maximumBytes, 0, TimeSpan.FromSeconds(20), AllowedMediaTypes), cancellationToken);
+        var content = new UTF8Encoding(false, true).GetString(response.Content);
+        return JsonSerializer.SerializeToElement(new { mediaType = response.MediaType, content });
+    }
+
     private static ConnectedServiceOperationDiscoveryException Invalid(string code) =>
         new(code, "The HTTP request URL or query parameter structure is invalid.");
 }
 
 internal sealed class BuiltinHttpOperationExecutor(IConnectedServiceResolver resolver, IHttpContentFetcher fetcher, DataSourceContentOptions? options = null)
 {
-    private static readonly IReadOnlySet<string> AllowedMediaTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "application/json", "application/xml", "text/xml", "application/rss+xml", "application/atom+xml",
-        "text/plain", "text/html", "text/markdown"
-    };
-
     internal async Task<JsonElement> DiscoverAsync(ConnectedServiceResource service,
         ConnectedServiceTypeVersionDescriptor version, ConnectedServiceResolutionContext context,
         CancellationToken cancellationToken)
@@ -165,12 +173,10 @@ internal sealed class BuiltinHttpOperationExecutor(IConnectedServiceResolver res
         var url = BuiltinHttpOperation.RequestUri(expected.Definition, parameters);
         // Redirects cannot change the selected service authority. Reuse the existing public-network,
         // timeout, media-type and bounded-body transport rather than introducing another HTTP client.
-        var response = await fetcher.FetchAsync(new(url, (options ?? new()).MaximumHttpResponseBytes, 0, TimeSpan.FromSeconds(20), AllowedMediaTypes), cancellationToken);
-        string content;
-        try { content = new UTF8Encoding(false, true).GetString(response.Content); }
+        JsonElement result;
+        try { result = await BuiltinHttpOperation.FetchTextAsync(fetcher, url, (options ?? new()).MaximumHttpResponseBytes, cancellationToken); }
         catch (DecoderFallbackException)
         { throw new DataSourceAcquisitionException("http_encoding_invalid", "The HTTP response must contain UTF-8 text."); }
-        var result = JsonSerializer.SerializeToElement(new { mediaType = response.MediaType, content });
         DataSourceDatasetCompositionService.ValidateValue(BuiltinHttpOperation.OutputSchema, result, (options ?? new()).MaximumValueBytes);
         return result;
     }

@@ -43,7 +43,7 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
             var history = await HistoryAsync(source, caller, ct);
             if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } fresh)
             {
-                await RecordPreparationAsync(context, fresh, key, caller.PrincipalId, ExecutionCausalEvidenceKind.ReusedPreparation, ct);
+                await RecordPreparationAsync(context, fresh, key, caller, ExecutionCausalEvidenceKind.ReusedPreparation, ct);
                 return;
             }
             if (producer is { RefreshOnDemand: false })
@@ -65,7 +65,7 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
                 history = await HistoryAsync(source, caller, ct);
                 if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } concurrentPublication)
                 {
-                    await RecordPreparationAsync(context, concurrentPublication, key, caller.PrincipalId, ExecutionCausalEvidenceKind.SharedPreparation, ct);
+                    await RecordPreparationAsync(context, concurrentPublication, key, caller, ExecutionCausalEvidenceKind.SharedPreparation, ct);
                     return;
                 }
                 started = history.FirstOrDefault(item => CanJoin(item, caller)) ?? throw Failure(
@@ -73,7 +73,7 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
             }
             activity?.SetTag("agentstration.data_source.acquisition_id", started.Name);
             activity?.SetTag("agentstration.flow.run_id", started.FlowRunId);
-            await RecordPreparationAsync(context, started, key, caller.PrincipalId, ExecutionCausalEvidenceKind.SharedPreparation, ct);
+            await RecordPreparationAsync(context, started, key, caller, ExecutionCausalEvidenceKind.SharedPreparation, ct);
             foreach (var sink in events)
                 await sink.PublishAsync(new ToolExecutionAcquisitionStarted(context, clock.GetUtcNow(), started.Name, started.FlowRunId), ct);
             await AwaitPublicationAsync(started, deadline, ct);
@@ -86,9 +86,11 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
     }
 
     private Task RecordPreparationAsync(ToolExecutionContext context, DataSourceAcquisitionResource acquisition, string key,
-        Guid principalId, ExecutionCausalEvidenceKind otherOwner, CancellationToken token)
+        RequestContext caller, ExecutionCausalEvidenceKind otherOwner, CancellationToken token)
     {
-        var owned = acquisition.IdempotencyKey == key && acquisition.CreatedBy == principalId && acquisition.ScopeRef == context.ScopeRef;
+        var owned = acquisition.IdempotencyKey == key && acquisition.CreatedBy == caller.PrincipalId
+            && acquisition.ScopeRef == context.ScopeRef
+            && ExecutionOriginEvidence.SameInvocation(acquisition.VerifiedOrigin, caller.VerifiedOrigin);
         return usageEvidence.RecordPreparationAsync(context,
             owned ? ExecutionCausalEvidenceKind.AttributedPreparation : otherOwner, acquisition.FlowRunId, token);
     }

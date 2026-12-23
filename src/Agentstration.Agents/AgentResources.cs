@@ -104,6 +104,12 @@ public sealed record AgentRevision : Resource
     public required string DefinitionHash { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required ProvisioningState ProvisioningState { get; init; }
+
+    public static string NameFor(string agentName, long generation, Guid? agentUid = null)
+    {
+        var name = $"{agentName}--{generation:000000}";
+        return agentUid is { } uid ? $"{name}--{uid:N}" : name;
+    }
 }
 
 public sealed record ResolvedAgentDefinition

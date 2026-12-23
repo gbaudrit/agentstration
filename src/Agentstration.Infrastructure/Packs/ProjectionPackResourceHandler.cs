@@ -29,8 +29,11 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
         var address = Address(plan.Namespace, resource.Name);
         ProjectionManagementService.ValidateStructure(address, definition);
         await ValidateFlowAsync(definition.ProjectionFlow ?? throw Invalid(), KnowledgeFlowContracts.Projection);
+        if (definition.RetrievalFlow is { } retrieval)
+            await ValidateFlowAsync(retrieval, KnowledgeFlowContracts.Retrieval);
         var hasStoreInput = false;
         var pending = false;
+        var allowDirectResult = ProjectionCompositionService.AllowsDirectResult(definition);
         foreach (var binding in definition.DataSources)
         {
             if (binding.TransformationFlow is { } transformation)
@@ -48,16 +51,20 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
             {
                 var dataset = DataSourcePackResourceHandler.Parse(planned).Definition.Dataset;
                 KnowledgeInputFreshness.ValidateFallback(binding, dataset);
+                if (dataset is not null)
+                    ProjectionCompositionService.ValidateNativeInput(definition, allowDirectResult, dataset.Structured?.Destination is not null);
                 hasStoreInput |= dataset?.Structured?.Destination is not null;
             }
             else
             {
                 var resolved = await inputs.ResolveDependencyAsync(address.ScopeRef, plan.Namespace, binding, ct);
+                if (resolved.DatasetDependencyHash is not null)
+                    ProjectionCompositionService.ValidateNativeInput(definition, allowDirectResult, resolved.Store is not null);
                 hasStoreInput |= resolved.Store is not null;
             }
         }
-        if (!pending && definition.Lifecycle is not null && !hasStoreInput)
-            throw Invalid();
+        if (!pending)
+            ProjectionCompositionService.ValidateLifecycle(definition, hasStoreInput);
 
         PackResourceDocument? Planned(string kind, string name, ResourceScopeRef? scope, ResourceNamespace? ns) =>
             (scope ?? address.ScopeRef) == address.ScopeRef && (ns ?? plan.Namespace) == plan.Namespace
@@ -85,27 +92,31 @@ internal sealed class ProjectionPackResourceHandler(ProjectionManagementService 
     public async Task<bool> ExistsAsync(ResourceNamespace ns, string name, CancellationToken ct) =>
         await resources.GetExactAsync<ProjectionResource>(Address(ns, name), ct) is not null;
 
-    public Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace ns,
-        string version, CancellationToken ct) => SaveAsync(resource, ns, null, ct);
+    public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace ns,
+        string version, CancellationToken ct)
+    {
+        var address = Address(ns, resource.Name);
+        var metadata = ResourceManifestSerializer.FromJson<ResourceMetadata>(resource.Manifest.GetProperty("metadata").GetRawText());
+        var saved = await projections.CreateAsync(new(resource.Name, Read(resource), address.ScopeRef, ns),
+            PackProvenance.Add(metadata, pack, ns, version), ct);
+        return Managed(resource, ns, saved.ETag);
+    }
 
-    public Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack,
-        string version, CancellationToken ct) => SaveAsync(resource, current.Namespace, current.VersionToken, ct);
+    public async Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack,
+        string version, CancellationToken ct)
+    {
+        var saved = await projections.UpdateAsync(Address(current.Namespace, resource.Name), Read(resource), current.VersionToken, ct);
+        return Managed(resource, current.Namespace, saved.ETag);
+    }
 
     public async Task<string?> GetVersionTokenAsync(ResourceNamespace ns, string name, CancellationToken ct) =>
         (await resources.GetExactAsync<ProjectionResource>(Address(ns, name), ct))?.ETag;
 
     public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken ct) =>
-        resources.DeleteExactAsync(Address(resource.Namespace, resource.Name), resource.VersionToken, ct);
+        projections.DeleteAsync(Address(resource.Namespace, resource.Name), resource.VersionToken, ct);
 
-    private async Task<ManagedPackResource> SaveAsync(PackResourceDocument resource, ResourceNamespace ns, string? etag, CancellationToken ct)
-    {
-        var address = Address(ns, resource.Name);
-        var definition = Read(resource);
-        var saved = etag is null
-            ? await projections.CreateAsync(new(resource.Name, definition, address.ScopeRef, ns), ct)
-            : await projections.UpdateAsync(address, definition, etag, ct);
-        return new() { Name = resource.Name, Namespace = ns, Kind = Kind, Path = resource.Path, VersionToken = saved.ETag };
-    }
+    private static ManagedPackResource Managed(PackResourceDocument resource, ResourceNamespace ns, string etag) =>
+        new() { Name = resource.Name, Namespace = ns, Kind = resource.Kind, Path = resource.Path, VersionToken = etag };
 
     internal static bool IsPortable(ProjectionDefinition definition) =>
         definition is { Output: null, StructuredOutput: null, Orchestration: null, Transformations.Count: 0, Compositions.Count: 0 }

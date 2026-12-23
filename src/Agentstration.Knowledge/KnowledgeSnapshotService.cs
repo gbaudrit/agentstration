@@ -43,7 +43,7 @@ public interface IKnowledgeSnapshotArtifactResolver
 
 public sealed class KnowledgeSnapshotService(
     IResourceStore store,
-    KnowledgeSourceManagementService sources,
+    ProjectionCompositionService sources,
     ICurrentRequestContext requestContext,
     IRequestContextScopeFactory requestScopes,
     IAuthorizationService authorization,
@@ -67,7 +67,7 @@ public sealed class KnowledgeSnapshotService(
     }
 
     public async Task<IReadOnlyList<KnowledgeSnapshotView>> ListAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
@@ -77,15 +77,19 @@ public sealed class KnowledgeSnapshotService(
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
         var values = await InWorkspaceAsync(() => store.ListExactAsync<KnowledgeSnapshotResource>(scopeRef,
             KnowledgeResourceKinds.KnowledgeSnapshot, 0, 1000, cancellationToken));
+        var current = CurrentHistoryAddress(scopeRef, source.Value, context);
         var result = new List<KnowledgeSnapshotView>();
-        foreach (var snapshot in values.Where(value => value.Value.KnowledgeSourceUid == source.Value.Uid)
+        foreach (var snapshot in values.Where(value => value.Value.KnowledgeSourceUid == source.Value.Uid && IsVisible(value.Value, context))
                      .OrderByDescending(value => value.Value.PublishedAt))
-            result.Add(await ViewAsync(snapshot.Value, scopeRef, cancellationToken));
+        {
+            var view = await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
+            result.Add(view with { IsCurrentDestination = SnapshotHistoryAddress(snapshot.Value, scopeRef) == current });
+        }
         return result;
     }
 
     public async Task<KnowledgeSnapshotView?> GetActiveAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
@@ -93,17 +97,17 @@ public sealed class KnowledgeSnapshotService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
-        var observed = await LoadObservedAsync(scopeRef, source.Value, cancellationToken);
+        var address = CurrentHistoryAddress(scopeRef, source.Value, context);
+        var observed = await LoadObservedAsync(address, cancellationToken);
         if (observed?.Value.ActiveSnapshotName is null) return null;
-        var snapshot = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotResource>(Scoped(scopeRef, sourceId.Namespace,
-            KnowledgeResourceKinds.KnowledgeSnapshot, observed.Value.ActiveSnapshotName), cancellationToken));
-        return snapshot is null
-            ? throw Error("knowledge_snapshot_active_unavailable", "The active Knowledge Snapshot record is unavailable.")
-            : await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
+        var snapshot = await RequireSnapshotAsync(scopeRef, observed.Value.ActiveSnapshotName, sourceId.Namespace, cancellationToken);
+        if (snapshot.Value.Uid != observed.Value.ActiveSnapshotUid || SnapshotHistoryAddress(snapshot.Value, scopeRef) != address)
+            throw Error("knowledge_snapshot_active_unavailable", "The active Knowledge Snapshot record is unavailable.");
+        return (await ViewAsync(snapshot.Value, scopeRef, cancellationToken)) with { IsCurrentDestination = true };
     }
 
     public async Task<KnowledgeSnapshotResource> ResolveForRetrievalAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         string? snapshotName,
         CancellationToken cancellationToken)
     {
@@ -114,12 +118,15 @@ public sealed class KnowledgeSnapshotService(
         StoredResource<KnowledgeSnapshotResource> snapshot;
         if (string.IsNullOrWhiteSpace(snapshotName))
         {
-            var observed = await LoadObservedAsync(scopeRef, source.Value, cancellationToken);
+            var address = CurrentHistoryAddress(scopeRef, source.Value, context);
+            var observed = await LoadObservedAsync(address, cancellationToken);
             if (observed?.Value.ActiveSnapshotName is null)
                 throw Error("knowledge_snapshot_active_not_found",
                     $"KnowledgeSource '{source.Value.Address}' has no active Knowledge Snapshot.");
             snapshot = await RequireSnapshotAsync(scopeRef, observed.Value.ActiveSnapshotName,
                 sourceId.Namespace, cancellationToken);
+            if (snapshot.Value.Uid != observed.Value.ActiveSnapshotUid || SnapshotHistoryAddress(snapshot.Value, scopeRef) != address)
+                throw Error("knowledge_snapshot_active_unavailable", "The active Knowledge Snapshot record is unavailable.");
         }
         else
         {
@@ -130,14 +137,17 @@ public sealed class KnowledgeSnapshotService(
                 && pinnedScope != source.Value.ScopeRef)
             throw Error("knowledge_snapshot_source_mismatch",
                 "The selected Knowledge Snapshot belongs to another KnowledgeSource.");
-        var state = await LoadObservedAsync(scopeRef, source.Value, cancellationToken);
+        // Existing content cursors may finish while their Snapshot is retiring.
+        var state = await LoadObservedAsync(SnapshotHistoryAddress(snapshot.Value, scopeRef), cancellationToken);
+        if (snapshot.Value.PublicationPartition is not null && state is null)
+            throw Error("knowledge_snapshot_active_unavailable", "The Snapshot publication state is unavailable.");
         if (state?.Value.RetiredSnapshots.ContainsKey(snapshot.Value.Uid) == true)
             throw Error("knowledge_snapshot_content_retired", "The Snapshot content has been retired.");
         return snapshot.Value;
     }
 
     public async Task<KnowledgeSnapshotView> SelectActiveAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         string snapshotName,
         CancellationToken cancellationToken)
     {
@@ -148,22 +158,31 @@ public sealed class KnowledgeSnapshotService(
         var snapshot = await RequireSnapshotAsync(scopeRef, snapshotName, sourceId.Namespace, cancellationToken);
         if (snapshot.Value.KnowledgeSourceUid != source.Value.Uid
             || snapshot.Value.KnowledgeSourceScopeRef is { } pinnedScope
-                && pinnedScope != source.Value.ScopeRef)
-            throw Error("knowledge_snapshot_source_mismatch", "The Knowledge Snapshot belongs to another KnowledgeSource.");
-        _ = await InWorkspaceAsync(() => artifacts.ResolveAsync(context.WorkspaceId,
-            snapshot.Value.Artifacts.Where(value => value.Content is null).Select(value => value.ArtifactId).ToArray(), cancellationToken));
+                && pinnedScope != source.Value.ScopeRef
+            || SnapshotHistoryAddress(snapshot.Value, scopeRef) != CurrentHistoryAddress(scopeRef, source.Value, context))
+            throw Error("knowledge_snapshot_source_mismatch", "The Snapshot belongs to another Projection or output partition.");
+        await EnsureNewReadAllowedAsync(source.Value, snapshot.Value, cancellationToken);
+        var unresolved = snapshot.Value.Artifacts.Where(value => value.Content is null).Select(value => value.ArtifactId).ToArray();
+        if (unresolved.Length > 0)
+            _ = await InWorkspaceAsync(() => artifacts.ResolveAsync(context.WorkspaceId, unresolved, cancellationToken));
         await ValidateContentAsync(snapshot.Value, cancellationToken);
         await SaveObservedAsync(scopeRef, source.Value, snapshot.Value, cancellationToken);
         await audit.WriteAsync(new(SecurityAuditActions.KnowledgeSnapshotActivated,
             ActorPrincipalId: context.PrincipalId, TenantId: context.TenantId,
             WorkspaceId: context.WorkspaceId, ReasonCode: snapshotName), cancellationToken);
-        return new(snapshot.Value, KnowledgeSnapshotLifecycleState.Active);
+        return new(snapshot.Value, KnowledgeSnapshotLifecycleState.Active) { IsCurrentDestination = true };
     }
 
-    public async Task EnsureNewReadAllowedAsync(KnowledgeSourceResource source, KnowledgeSnapshotResource snapshot, CancellationToken cancellationToken)
+    public async Task EnsureNewReadAllowedAsync(ProjectionResource source, KnowledgeSnapshotResource snapshot, CancellationToken cancellationToken)
     {
-        var observed = await LoadObservedAsync(ResourceScopeRef.Workspace(RequireContext().WorkspaceId), source, cancellationToken);
-        if (observed?.Value.RetiringSnapshots.Contains(snapshot.Uid) == true || observed?.Value.RetiredSnapshots.ContainsKey(snapshot.Uid) == true)
+        var context = RequireContext();
+        if (!IsVisible(snapshot, context) || snapshot.KnowledgeSourceUid != source.Uid)
+            throw Error("knowledge_snapshot_not_found", "The Snapshot is unavailable to this caller.");
+        var observed = await LoadObservedAsync(SnapshotHistoryAddress(snapshot, ResourceScopeRef.Workspace(context.WorkspaceId)), cancellationToken);
+        if (snapshot.PublicationPartition is not null && observed is null)
+            throw Error("knowledge_snapshot_active_unavailable", "The Snapshot publication state is unavailable.");
+        if (observed?.Value.RetiringSnapshots.Contains(snapshot.Uid) == true || observed?.Value.RetiredSnapshots.ContainsKey(snapshot.Uid) == true
+            || observed?.Value.RetirementPendingSnapshots.Contains(snapshot.Uid) == true)
             throw Error("knowledge_snapshot_content_retired", "This Snapshot no longer accepts new content leases.");
     }
 
@@ -172,20 +191,13 @@ public sealed class KnowledgeSnapshotService(
         ResourceScopeRef scopeRef,
         CancellationToken cancellationToken)
     {
-        var observed = await LoadObservedAsync(scopeRef, new KnowledgeSourceResource
-        {
-            Metadata = new() { Name = snapshot.KnowledgeSourceName, Namespace = snapshot.KnowledgeSourceNamespace },
-            Definition = new() { DisplayName = snapshot.KnowledgeSourceName },
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
-            Uid = snapshot.KnowledgeSourceUid
-        }, cancellationToken);
+        var observed = await LoadObservedAsync(SnapshotHistoryAddress(snapshot, scopeRef), cancellationToken);
         if (observed?.Value.RetiredSnapshots.TryGetValue(snapshot.Uid, out var retiredAt) == true)
         {
             return new(snapshot with { ContentRetiredAt = retiredAt }, KnowledgeSnapshotLifecycleState.Retired)
             { ContentAvailability = KnowledgeContentAvailability.Retired };
         }
-        if (observed?.Value.RetiringSnapshots.Contains(snapshot.Uid) == true)
+        if (observed?.Value.RetiringSnapshots.Contains(snapshot.Uid) == true || observed?.Value.RetirementPendingSnapshots.Contains(snapshot.Uid) == true)
             return new(snapshot, KnowledgeSnapshotLifecycleState.Retiring);
         return new(snapshot, observed?.Value.ActiveSnapshotUid == snapshot.Uid
             ? KnowledgeSnapshotLifecycleState.Active
@@ -194,11 +206,6 @@ public sealed class KnowledgeSnapshotService(
 
     private async Task ValidateContentAsync(KnowledgeSnapshotResource snapshot, CancellationToken cancellationToken)
     {
-        var observed = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotObservedResource>(
-            Scoped(snapshot.ScopeRef!.Value, snapshot.KnowledgeSourceNamespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState,
-                ObservedName(snapshot.KnowledgeSourceUid)), cancellationToken));
-        if (observed?.Value.RetiredSnapshots.ContainsKey(snapshot.Uid) == true)
-            throw Error("knowledge_snapshot_content_retired", "The Snapshot content has been retired.");
         foreach (var item in snapshot.Artifacts.Where(value => value.Content is not null))
         {
             if (item.Content!.Length != item.Length || item.Content.Sha256 != item.Sha256)
@@ -210,14 +217,18 @@ public sealed class KnowledgeSnapshotService(
 
     private async Task SaveObservedAsync(
         ResourceScopeRef scopeRef,
-        KnowledgeSourceResource source,
+        ProjectionResource source,
         KnowledgeSnapshotResource active,
         CancellationToken cancellationToken)
     {
+        var address = SnapshotHistoryAddress(active, scopeRef);
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            var current = await LoadObservedAsync(scopeRef, source, cancellationToken);
-            if (current?.Value.RetiringSnapshots.Contains(active.Uid) == true || current?.Value.RetiredSnapshots.ContainsKey(active.Uid) == true)
+            var current = await LoadObservedAsync(address, cancellationToken);
+            if (active.PublicationPartition is not null && current is null)
+                throw Error("knowledge_snapshot_active_unavailable", "The Snapshot publication state is unavailable.");
+            if (current?.Value.RetiringSnapshots.Contains(active.Uid) == true || current?.Value.RetiredSnapshots.ContainsKey(active.Uid) == true
+                || current?.Value.RetirementPendingSnapshots.Contains(active.Uid) == true)
                 throw Error("knowledge_snapshot_content_retired", "The selected Snapshot content has been retired.");
             var value = new KnowledgeSnapshotObservedResource
             {
@@ -226,7 +237,7 @@ public sealed class KnowledgeSnapshotService(
                 RetirementPendingSnapshots = current?.Value.RetirementPendingSnapshots ?? [],
                 ApiVersion = ResourceApiVersions.CoreV1,
                 Kind = KnowledgeResourceKinds.KnowledgeSnapshotObservedState,
-                Metadata = new() { Name = ObservedName(source.Uid), Namespace = source.Namespace },
+                Metadata = new() { Name = address.Name, Namespace = address.Namespace },
                 ScopeRef = scopeRef,
                 Uid = current?.Value.Uid ?? Guid.Empty,
                 Generation = current is null ? 1 : checked(current.Value.Generation + 1),
@@ -251,14 +262,29 @@ public sealed class KnowledgeSnapshotService(
     }
 
     private Task<StoredResource<KnowledgeSnapshotObservedResource>?> LoadObservedAsync(
-        ResourceScopeRef scopeRef,
-        KnowledgeSourceResource source,
-        CancellationToken cancellationToken) => InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotObservedResource>(Scoped(scopeRef,
-            source.Namespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState, ObservedName(source.Uid)), cancellationToken));
+        ScopedResourceAddress address, CancellationToken cancellationToken) =>
+        InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotObservedResource>(address, cancellationToken));
 
-    private async Task<StoredResource<KnowledgeSourceResource>> RequireSourceAsync(
+    internal static ScopedResourceAddress DefaultHistoryAddress(ResourceScopeRef scope, ResourceNamespace ns, Guid sourceUid) =>
+        Scoped(scope, ns, KnowledgeResourceKinds.KnowledgeSnapshotObservedState, $"snapshot-state-{sourceUid:N}");
+
+    private static ScopedResourceAddress SnapshotHistoryAddress(KnowledgeSnapshotResource snapshot, ResourceScopeRef scope) =>
+        snapshot.PublicationPartition is { } partition && partition.ScopeRef == scope ? partition
+            : DefaultHistoryAddress(scope, snapshot.KnowledgeSourceNamespace, snapshot.KnowledgeSourceUid);
+
+    private ScopedResourceAddress CurrentHistoryAddress(ResourceScopeRef scope, ProjectionResource source, RequestContext context) =>
+        source.Definition.StructuredOutput is { } output
+            ? KnowledgeProjectionService.StructuredHistoryAddress(scope, new(source.ScopeRef!.Value, source.Namespace, source.Kind, source.Name),
+                source.Uid, KnowledgeOperationalRead.AdministrativeScope(requestContext), context.PrincipalId, output.Destination, output.EntitySetUid)
+            : DefaultHistoryAddress(scope, source.Namespace, source.Uid);
+
+    private bool IsVisible(KnowledgeSnapshotResource snapshot, RequestContext context) =>
+        snapshot.PublicationPartition is not { } partition || (partition.ScopeRef == ResourceScopeRef.Workspace(context.WorkspaceId)
+            && snapshot.PublishedBy == context.PrincipalId && snapshot.LogicalScopeRef == KnowledgeOperationalRead.AdministrativeScope(requestContext));
+
+    private async Task<StoredResource<ProjectionResource>> RequireSourceAsync(
         ResourceScopeRef executionScopeRef,
-        KnowledgeSourceId id,
+        ProjectionId id,
         CancellationToken cancellationToken)
     {
         try { return await sources.ResolveForUseAsync(id, executionScopeRef, cancellationToken); }
@@ -272,9 +298,13 @@ public sealed class KnowledgeSnapshotService(
         ResourceScopeRef scopeRef,
         string name,
         ResourceNamespace @namespace,
-        CancellationToken cancellationToken) => await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotResource>(Scoped(scopeRef,
-            @namespace, KnowledgeResourceKinds.KnowledgeSnapshot, name), cancellationToken))
-        ?? throw Error("knowledge_snapshot_not_found", $"Knowledge Snapshot '{@namespace}/{name}' was not found.");
+        CancellationToken cancellationToken)
+    {
+        var stored = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotResource>(Scoped(scopeRef,
+            @namespace, KnowledgeResourceKinds.KnowledgeSnapshot, name), cancellationToken));
+        return stored is not null && IsVisible(stored.Value, RequireContext()) ? stored
+            : throw Error("knowledge_snapshot_not_found", $"Knowledge Snapshot '{@namespace}/{name}' was not found.");
+    }
 
     private async Task<T> InWorkspaceAsync<T>(Func<Task<T>> action)
     {
@@ -286,7 +316,6 @@ public sealed class KnowledgeSnapshotService(
     private RequestContext RequireContext() => KnowledgeOperationalRead.AdministrativeContext(requestContext) ?? (requestContext.IsInitialized
         ? requestContext.Current
         : throw Error("knowledge_snapshot_context_required", "A Workspace request context is required."));
-    private static string ObservedName(Guid sourceUid) => $"snapshot-state-{sourceUid:N}";
     private static bool SameDigest(string left, string right) =>
         string.Equals(left.Replace("sha256:", string.Empty, StringComparison.OrdinalIgnoreCase),
             right.Replace("sha256:", string.Empty, StringComparison.OrdinalIgnoreCase), StringComparison.OrdinalIgnoreCase);

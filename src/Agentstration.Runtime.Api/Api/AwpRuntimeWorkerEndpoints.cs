@@ -618,6 +618,7 @@ public static class AwpRuntimeWorkerEndpoints
                 RuntimeAssignmentErrorCodes.ReplayConflict => AwpErrorCodes.ReplayConflict,
                 RuntimeAssignmentErrorCodes.LimitExceeded => AwpErrorCodes.LimitExceeded,
                 RuntimeAssignmentErrorCodes.LeaseTooShort => AwpErrorCodes.AssignmentLeaseTooShort,
+                RuntimeAssignmentErrorCodes.CancellationRequested => AwpErrorCodes.AssignmentCancelled,
                 _ => AwpErrorCodes.AssignmentNotOwned
             };
             return Problem(StatusCodes.Status409Conflict, code, exception.Message);
@@ -664,6 +665,7 @@ public static class AwpRuntimeWorkerEndpoints
                 RuntimeAssignmentErrorCodes.ReplayConflict => AwpErrorCodes.ReplayConflict,
                 RuntimeAssignmentErrorCodes.LimitExceeded => AwpErrorCodes.LimitExceeded,
                 RuntimeAssignmentErrorCodes.LeaseTooShort => AwpErrorCodes.AssignmentLeaseTooShort,
+                RuntimeAssignmentErrorCodes.CancellationRequested => AwpErrorCodes.AssignmentCancelled,
                 _ => AwpErrorCodes.AssignmentNotOwned
             };
             return Problem(StatusCodes.Status409Conflict, code, exception.Message);

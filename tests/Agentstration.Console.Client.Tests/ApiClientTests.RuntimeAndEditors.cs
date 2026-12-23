@@ -180,7 +180,7 @@ public sealed partial class ApiClientTests
     }
 
     [TestMethod]
-    public async Task RuntimeClientKeepsReportedTokenTotalsInExecutionList()
+    public async Task RuntimeClientKeepsReportedTokenTotalsAndExecutionScopesInExecutionList()
     {
         var measured = CreateRun("run-with-tokens");
         var zero = CreateRun("run-with-zero");
@@ -198,6 +198,7 @@ public sealed partial class ApiClientTests
         var actual = await client.GetExecutionsPageAsync(ResourceScopeRef.Instance, 0, 20, default);
 
         CollectionAssert.AreEqual(new long?[] { 1000, 0, null }, actual.Items.Select(run => run.TotalTokens).ToArray());
+        Assert.IsTrue(actual.Items.All(run => run.ExecutionScopeRef == measured.ExecutionScopeRef && run.Version == "1"));
     }
 
     [TestMethod]

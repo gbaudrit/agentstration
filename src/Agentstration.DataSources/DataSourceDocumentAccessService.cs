@@ -150,7 +150,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             if (next?.Length > documentOptions.DocumentQueryMaximumCursorCharacters) throw Error("data_source_document_cursor_limit");
             if (next is null) await ChangeLeaseAsync(acquisition, session.LeaseId, session.Expires, true, ct);
             if (observePreparation is not null && (contextPreparationId is not { } preparation
-                || acquisition.IdempotencyKey != DataSourceAcquisitionService.ContextAcquisitionKey(preparation)))
+                || !IsOwnedPreparation(acquisition, preparation, caller)))
                 await observePreparation(ExecutionCausalEvidenceKind.ReusedPreparation, acquisition.FlowRunId, ct);
             return new(acquisition.Name, acquisition.Uid, publicationId, selection.Contract,
                 page with { Cursor = null }, next, next is null ? null : session.Expires)
@@ -206,6 +206,11 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         acquisition.DataSourceGeneration == source.Generation && acquisition.CompletedAt is { } completed
         && !policy.IsExpired(completed, clock.GetUtcNow());
 
+    private static bool IsOwnedPreparation(DataSourceAcquisitionResource acquisition, Guid preparationId, RequestContext caller) =>
+        caller.VerifiedOrigin is { IsValid: true } && acquisition.CreatedBy == caller.PrincipalId
+        && acquisition.IdempotencyKey == DataSourceAcquisitionService.ContextAcquisitionKey(preparationId)
+        && ExecutionOriginEvidence.SameInvocation(acquisition.VerifiedOrigin, DataSourceExecutionContext.AdmissionOrigin(caller, acquisition.FlowRunId));
+
     private async Task<DataSourceAcquisitionResource> ResolveContextInputAsync(DataSourceResource source,
         DataSourceAcquisitionPolicy policy, DataSourceDocumentSelection selection, string? requested, Stream workspace,
         Guid preparationId, Func<ExecutionCausalEvidenceKind, string, CancellationToken, Task>? observePreparation, CancellationToken ct)
@@ -219,7 +224,7 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
             var previous = await ResolveAcquisitionAsync(selection, requested, workspace, ct);
             if (IsCurrentInput(previous, source, policy))
             {
-                if (observePreparation is not null && previous.IdempotencyKey == DataSourceAcquisitionService.ContextAcquisitionKey(preparationId))
+                if (observePreparation is not null && IsOwnedPreparation(previous, preparationId, current.Current))
                     await observePreparation(ExecutionCausalEvidenceKind.AttributedPreparation, previous.FlowRunId, ct);
                 return previous;
             }

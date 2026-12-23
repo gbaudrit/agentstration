@@ -47,10 +47,10 @@ public sealed partial class DataSourceDatasetTests
         var content = await factory.Services.GetRequiredService<DataSourceDatasetAcquisitionService>().ReadAsync(acquired, 0, 65536, default);
         Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(items), JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(content.ContentBase64))));
         var explode = new FlowCompositionCall { Function = new("artifact-explode-builtin", "1.0.0", Owner), Parameters = JsonSerializer.SerializeToElement(new { path = "", mode = "arrayItems" }) };
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "root-explosion" },
             Definition = new()
@@ -62,7 +62,7 @@ public sealed partial class DataSourceDatasetTests
                 Transformations = onBinding ? [] : [explode]
             }
         }, default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         var projected = await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, projected.Value.State);
         var snapshot = (await factory.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;
@@ -128,14 +128,14 @@ public sealed partial class DataSourceDatasetTests
                 }
             }, JsonSerializerOptions.Web)
         };
-        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var bindings = new List<KnowledgeDataSourceBinding> { new() { Name = "selected", DataSource = new(input.Value.Name, Owner), RefreshIfNecessary = true,
             Transformations = onBinding ? [new() { Flow = normalize }, explode, new() { Flow = identity }] : [new() { Flow = normalize }] } };
         if (onBinding) bindings.Add(new() { Name = "untouched", DataSource = new(untouched.Value.Name, Owner), RefreshIfNecessary = true });
         var source = await sources.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "function-knowledge" },
             Definition = new()
@@ -147,7 +147,7 @@ public sealed partial class DataSourceDatasetTests
                 Transformations = onBinding ? [] : [explode, new() { Flow = identity }]
             }
         }, default);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var projected = await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, projected.Value.State);
         var snapshot = (await factory.Services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;

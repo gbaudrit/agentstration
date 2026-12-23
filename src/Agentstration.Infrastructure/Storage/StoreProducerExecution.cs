@@ -98,7 +98,7 @@ internal sealed class StoreProducerExecution(IResourceStore resources, DataSourc
             var definition = (await definitions.GetAsync(address, ct)).Value;
             Verify(definition, producer, definition.Definition.StructuredOutput, store, binding.Configuration);
             var started = await projections.AdmitProjectionAsync(ProjectionManagementService.Reference(definition),
-                new() { IdempotencyKey = key }, ct);
+                new() { IdempotencyKey = key, Parameters = definition.Definition.ProjectionParameters }, ct);
             var value = started.Value;
             if (onExecutionStarted is not null && value.IdempotencyKey == key)
                 await onExecutionStarted(value.OrchestrationFlowRunId ?? value.ProjectionFlowRunId, ct);

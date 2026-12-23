@@ -8,6 +8,7 @@ using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -21,6 +22,7 @@ using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -320,6 +322,8 @@ public sealed class RuntimeRunTests
         {
             builder.UseEnvironment("Testing");
             builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.ConfigureTestServices(services => services.Replace(
+                ServiceDescriptor.Singleton<IRuntimeKnowledgeAdmission, ReadOnlyObservationAdmission>()));
         });
         using var client = factory.CreateClient();
         const string agentPath = "/api/agents/sql-expert";
@@ -339,6 +343,9 @@ public sealed class RuntimeRunTests
         var created = await createdResponse.Content.ReadFromJsonAsync<RuntimeRun>();
         Assert.IsNotNull(created);
         Assert.AreEqual("agentstration.io/v1", created.ApiVersion);
+        Assert.IsTrue(created.Properties.Agent.HasExactIdentity);
+        Assert.AreEqual(agent.Uid, created.Properties.Agent.ResourceUid);
+        Assert.AreEqual(agent.ScopeRef, created.Properties.Agent.ScopeRef);
         using var payload = JsonDocument.Parse(await createdResponse.Content.ReadAsStringAsync());
         Assert.AreEqual("agentstration.io/v1", payload.RootElement.GetProperty("apiVersion").GetString());
         var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
@@ -356,6 +363,7 @@ public sealed class RuntimeRunTests
             .GetByTargetAsync(new(current.WorkspaceId), RuntimeAssignmentTargetKind.RuntimeRun, created.Id, default);
 
         Assert.AreEqual("agentstration.io/v1", dispatched!.ApiVersion);
+        Assert.AreEqual(created.Properties.Agent, dispatched.Properties.Agent);
         Assert.AreEqual(RuntimeRunState.Pending, dispatched.Status.State);
         Assert.IsNotNull(assignment);
         Assert.AreEqual(RuntimeAssignmentState.Pending, assignment.Value.State);
@@ -523,6 +531,20 @@ public sealed class RuntimeRunTests
         Assert.AreEqual(HttpStatusCode.NotFound, foreignCapture.StatusCode);
         Assert.AreEqual(new AgentExecutionUsage(12, 4, 16), call.Usage);
         Assert.IsTrue(call.Succeeded);
+    }
+
+    private sealed class ReadOnlyObservationAdmission : IRuntimeKnowledgeAdmission
+    {
+        public Task ValidateRetainedAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
+            string participantId, ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Agent instance observation must not read execution receipts.");
+
+        public Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId,
+            ResourceScopeRef consumer, RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Agent instance observation must not admit information bindings.");
+
+        public Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
     }
 
     private sealed class UsageReportingModel : IChatClientResolver, IChatClient

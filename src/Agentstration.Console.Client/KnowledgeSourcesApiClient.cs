@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using Agentstration.Api.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
@@ -8,14 +9,14 @@ namespace Agentstration.Web.Console;
 public interface IKnowledgeSourcesClient
 {
     IKnowledgeSourcesClient WithOwner(ResourceScopeRef? owner) => this;
-    Task<IReadOnlyList<KnowledgeSourceResource>> GetAsync(CancellationToken cancellationToken = default);
-    Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default);
-    Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default) =>
+    Task<IReadOnlyList<ProjectionResource>> GetAsync(CancellationToken cancellationToken = default);
+    Task<ResourceSnapshot<ProjectionResource>> GetAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default);
+    Task<ResourceSnapshot<ProjectionResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default) =>
         throw new NotSupportedException("This client does not support exact scoped Knowledge Source reads.");
-    Task<ResourceSnapshot<KnowledgeSourceResource>> CreateAsync(CreateKnowledgeSourceRequest request, CancellationToken cancellationToken = default);
-    Task<ResourceSnapshot<KnowledgeSourceResource>> UpdateAsync(ResourceNamespace @namespace, string name,
+    Task<ResourceSnapshot<ProjectionResource>> CreateAsync(CreateProjectionRequest request, CancellationToken cancellationToken = default);
+    Task<ResourceSnapshot<ProjectionResource>> UpdateAsync(ResourceNamespace @namespace, string name,
         PutKnowledgeSourceRequest request, string etag, CancellationToken cancellationToken = default);
-    Task<ResourceSnapshot<KnowledgeSourceResource>> SetEnabledAsync(ResourceNamespace @namespace, string name,
+    Task<ResourceSnapshot<ProjectionResource>> SetEnabledAsync(ResourceNamespace @namespace, string name,
         bool enabled, string etag, CancellationToken cancellationToken = default);
     Task DeleteAsync(ResourceNamespace @namespace, string name, string etag, CancellationToken cancellationToken = default);
     Task<KnowledgeSourceReadiness> GetReadinessAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default);
@@ -45,10 +46,20 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
 {
     private ResourceScopeRef? Owner { get; init; }
     public IKnowledgeSourcesClient WithOwner(ResourceScopeRef? owner) => new KnowledgeSourcesApiClient(httpClient) { Owner = owner };
-    public Task<IReadOnlyList<KnowledgeSourceResource>> GetAsync(CancellationToken cancellationToken = default) =>
-        ApiResponse.ReadAsync<IReadOnlyList<KnowledgeSourceResource>>(httpClient, "api/knowledgesources", cancellationToken);
+    public async Task<IReadOnlyList<ProjectionResource>> GetAsync(CancellationToken cancellationToken = default)
+    {
+        const int pageSize = 100;
+        var resources = new List<ProjectionResource>();
+        for (var skip = 0; ; skip += pageSize)
+        {
+            var page = await ApiResponse.ReadAsync<PagedResponse<ProjectionResource>>(httpClient,
+                $"api/projections?skip={skip}&take={pageSize}", cancellationToken);
+            resources.AddRange(page.Value);
+            if (page.NextLink is null) return resources;
+        }
+    }
 
-    public async Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(
+    public async Task<ResourceSnapshot<ProjectionResource>> GetAsync(
         ResourceNamespace @namespace,
         string name,
         CancellationToken cancellationToken = default)
@@ -56,32 +67,37 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
         using var response = await httpClient.GetAsync(Path(@namespace, name), cancellationToken);
         await ApiResponse.EnsureSuccessAsync(response, cancellationToken);
         return new(
-            (await response.Content.ReadFromJsonAsync<KnowledgeSourceResource>(cancellationToken))!,
+            (await response.Content.ReadFromJsonAsync<ProjectionResource>(cancellationToken))!,
             response.Headers.ETag?.ToString() ?? throw new InvalidOperationException("Missing ETag."));
     }
 
-    public Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default) =>
+    public Task<ResourceSnapshot<ProjectionResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default) =>
         new KnowledgeSourcesApiClient(httpClient) { Owner = owner }.GetAsync(ns, name, ct);
 
-    public Task<ResourceSnapshot<KnowledgeSourceResource>> CreateAsync(
-        CreateKnowledgeSourceRequest request,
-        CancellationToken cancellationToken = default) => SendResourceAsync<KnowledgeSourceResource>(
-            HttpMethod.Post, "api/knowledgesources", request, null, null, cancellationToken);
+    public Task<ResourceSnapshot<ProjectionResource>> CreateAsync(
+        CreateProjectionRequest request,
+        CancellationToken cancellationToken = default) => SendResourceAsync<ProjectionResource>(
+            HttpMethod.Post, "api/projections", request, null, null, cancellationToken);
 
-    public Task<ResourceSnapshot<KnowledgeSourceResource>> UpdateAsync(
+    public Task<ResourceSnapshot<ProjectionResource>> UpdateAsync(
         ResourceNamespace @namespace,
         string name,
         PutKnowledgeSourceRequest request,
         string etag,
-        CancellationToken cancellationToken = default) => SendResourceAsync<KnowledgeSourceResource>(
-            HttpMethod.Put, Path(@namespace, name), request, etag, null, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        var path = Path(@namespace, name);
+        if (request.RebindDependencies)
+            path += (path.Contains('?') ? "&" : "?") + "rebindDependencies=true";
+        return SendResourceAsync<ProjectionResource>(HttpMethod.Put, path, request.Properties, etag, null, cancellationToken);
+    }
 
-    public Task<ResourceSnapshot<KnowledgeSourceResource>> SetEnabledAsync(
+    public Task<ResourceSnapshot<ProjectionResource>> SetEnabledAsync(
         ResourceNamespace @namespace,
         string name,
         bool enabled,
         string etag,
-        CancellationToken cancellationToken = default) => SendResourceAsync<KnowledgeSourceResource>(
+        CancellationToken cancellationToken = default) => SendResourceAsync<ProjectionResource>(
             HttpMethod.Put, ChildPath(@namespace, name, "enabled"), new SetKnowledgeSourceEnabledRequest(enabled), etag, null, cancellationToken);
 
     public async Task DeleteAsync(ResourceNamespace @namespace, string name, string etag, CancellationToken cancellationToken = default)
@@ -127,14 +143,14 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
         string name,
         CancellationToken cancellationToken = default) =>
         ApiResponse.ReadAsync<IReadOnlyList<KnowledgeProjectionResource>>(httpClient,
-            ChildPath(@namespace, name, "projections"), cancellationToken);
+            ChildPath(@namespace, name, "runs"), cancellationToken);
 
     public Task<ResourceSnapshot<KnowledgeProjectionResource>> StartProjectionAsync(
         ResourceNamespace @namespace,
         string name,
         StartKnowledgeProjectionRequest request,
         CancellationToken cancellationToken = default) => SendResourceAsync<KnowledgeProjectionResource>(
-            HttpMethod.Post, ChildPath(@namespace, name, "projections"), request, null, null, cancellationToken);
+            HttpMethod.Post, ChildPath(@namespace, name, "runs"), request, null, null, cancellationToken);
 
     public Task<IReadOnlyList<KnowledgeSnapshotView>> GetSnapshotsAsync(
         ResourceNamespace @namespace,
@@ -205,13 +221,13 @@ public sealed class KnowledgeSourcesApiClient(HttpClient httpClient) : IKnowledg
     private string Qualify(string path) => Owner is null ? path : $"{path}{(path.Contains('?') ? "&" : "?")}scopeRef={Uri.EscapeDataString(Owner.Value.Value)}";
     private string Path(ResourceNamespace @namespace, string name)
     {
-        var path = $"api/knowledgesources/{Uri.EscapeDataString(name)}";
+        var path = $"api/projections/{Uri.EscapeDataString(name)}";
         return Qualify(@namespace.IsDefault ? path : $"{path}?namespace={Uri.EscapeDataString(@namespace.Value)}");
     }
 
     private string ChildPath(ResourceNamespace @namespace, string name, string child)
     {
-        var path = $"api/knowledgesources/{Uri.EscapeDataString(name)}/{child}";
+        var path = $"api/projections/{Uri.EscapeDataString(name)}/{child}";
         return Qualify(@namespace.IsDefault ? path : $"{path}?namespace={Uri.EscapeDataString(@namespace.Value)}");
     }
 

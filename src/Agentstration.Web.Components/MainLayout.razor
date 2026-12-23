@@ -4,6 +4,7 @@
 @inject NavigationState Navigation
 @inject UserPreferencesState Preferences
 @inject NotificationState Notifications
+@inject IConsoleNotificationSource NotificationSource
 @inject PlatformStatusState PlatformStatus
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JS
@@ -127,7 +128,7 @@
                 }
                 <EnvironmentSwitcher />
                 <button class="icon-button" @onclick="ToggleThemeAsync" disabled="@Preferences.IsSaving" aria-label="@T("ToggleColorTheme")" data-testid="theme-toggle" title="@(Preferences.Error ?? F("ThemeValue", Preferences.Theme))"><UiIcon Name="@(Preferences.IsDarkTheme ? "theme-light" : "theme-dark")" /></button>
-                <button class="icon-button notification-button" @onclick="Notifications.TogglePanel" aria-label="@T("Notifications")" data-testid="console-notifications-trigger"><span aria-hidden="true">♢</span>@if (Notifications.UnreadCount > 0) { <span class="notification-count">@Notifications.UnreadCount</span> }</button>
+                <button class="icon-button notification-button" @onclick="ToggleNotificationsAsync" aria-label="@T("Notifications")" aria-expanded="@(Notifications.IsPanelOpen ? "true" : "false")" data-testid="console-notifications-trigger"><span aria-hidden="true">♢</span>@if (UnreadNotifications > 0) { <span class="notification-count">@UnreadNotifications</span> }</button>
                 <a class="icon-button" href="/settings/profile" aria-label="@T("Nav.Profile")" title="@T("Nav.Profile")"><UiIcon Name="user-circle" /></a>
                 <a class="icon-button" href="/account/security" aria-label="@T("AccountSecurity")" title="@T("AccountSecurity")"><UiIcon Name="shield-check" /></a>
                 <a class="icon-button" href="/logout" aria-label="@T("SignOut")" title="@T("SignOut")"><UiIcon Name="log-out" /></a>
@@ -182,9 +183,30 @@
     @if (Notifications.IsPanelOpen)
     {
         <aside class="notification-panel" aria-label="@T("Notifications")" data-testid="console-notifications-panel">
-            <header><div><p class="eyebrow">@T("Activity")</p><h2>@T("Notifications")</h2></div><button class="icon-button" @onclick="Notifications.TogglePanel" aria-label="@T("CloseNotifications")">×</button></header>
-            @if (Notifications.Items.Count == 0) { <EmptyState Title="@T("AllQuiet")" Message="@T("OperationalNotices")" /> }
-            else { <button class="text-button" @onclick="Notifications.MarkAllRead">@T("MarkAllRead")</button>@foreach (var item in Notifications.Items) { <article class="notification-item"><strong>@item.Title</strong><StatusBadge Text="@T($"NotificationTone.{item.Status}")" Status="@item.Status" /><p>@item.Message</p><time datetime="@item.Timestamp.ToString("O")">@item.Timestamp.LocalDateTime.ToString("g")</time></article> } }
+            <header><div><p class="eyebrow">@T("Activity")</p><h2>@T("Notifications")</h2></div><button class="icon-button" @onclick="Notifications.TogglePanel" aria-label="@T("CloseNotifications")" data-testid="console-notifications-close">×</button></header>
+            @if (CurrentNotificationError is { } error)
+            {
+                <p class="error-panel" role="alert">@T(error)</p>
+            }
+            @if (CanMarkNotificationsRead)
+            {
+                <button class="text-button" disabled="@markingNotificationsRead" @onclick="MarkNotificationsReadAsync">@T("MarkAllRead")</button>
+            }
+            @foreach (var item in VisibleNotifications)
+            {
+                <article class="notification-item" @key="item.Id"><strong>@item.Title</strong><StatusBadge Text="@T($"NotificationTone.{item.Status}")" Status="@item.Status" /><p>@item.Message</p><time datetime="@item.Timestamp.ToString("O")">@item.Timestamp.LocalDateTime.ToString("g")</time></article>
+            }
+            @if (Notifications.Items.Count == 0 && CurrentInbox is not { Items.Count: > 0 } && CurrentNotificationError is null)
+            {
+                @if (NotificationScope is not null && refreshingNotifications)
+                {
+                    <p class="muted" role="status">@T("NotificationsLoading")</p>
+                }
+                else
+                {
+                    <EmptyState Title="@T("AllQuiet")" Message="@T("OperationalNotices")" />
+                }
+            }
         </aside>
     }
 

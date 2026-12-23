@@ -17,6 +17,21 @@ public sealed class StoreProducerPolicyTests
     }
 
     [TestMethod]
+    public void FreshnessEditsPreserveReceiptsOnlyForTheSameProducerAndWriteScope()
+    {
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var producer = new StoreProducerReference(new(scope, ResourceNamespace.Default, "Projection", "feed"), Guid.NewGuid(), 1);
+        var input = new StoreProducerBindingInput(producer, new(Guid.NewGuid()), new(TimeSpan.FromMinutes(5), false));
+        var publication = new StoreProducerPublication(Guid.NewGuid(), "receipt", "digest", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
+        var previous = new StoreProducerBinding(Guid.NewGuid(), input, publication);
+        var freshness = input with { Freshness = new(TimeSpan.FromMinutes(10), false) };
+
+        Assert.AreEqual(publication, StoreProducerPolicy.Configure(previous.Uid, freshness, previous).Publication);
+        Assert.IsNull(StoreProducerPolicy.Configure(previous.Uid, freshness with { Scope = new(Guid.NewGuid()) }, previous).Publication);
+        Assert.IsNull(StoreProducerPolicy.Configure(previous.Uid, freshness with { Producer = producer with { Generation = 2 } }, previous).Publication);
+    }
+
+    [TestMethod]
     public void PublishingOneProducerDoesNotRefreshOthers()
     {
         var now = DateTimeOffset.UnixEpoch.AddDays(1);

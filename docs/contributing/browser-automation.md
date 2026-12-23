@@ -53,7 +53,7 @@ npx playwright test --ui
 - Wait for URL, health, enabled controls, and visible domain state. Do not add arbitrary sleeps to functional journeys.
 - Use typed scenario input. Keep release copy, storyboards, and publication-specific data outside this repository.
 
-For a new Console or Workplace UX journey, the [UX test scenario follow-up](github-governance.md#ux-test-scenario-follow-up) is a separate technical task. It starts after maintainer UX validation and the UX pull request merge. The UX pull request still maintains existing browser tests and runs the required smoke checks.
+For a new Console or Workplace UX journey, the [UX test scenario follow-up](github-governance.md#ux-test-scenario-follow-up) is an independent technical task blocked by the implementation issue, not a Sub-issue. It starts after the implementation issue is closed, explicit maintainer UX validation is recorded, and the UX implementation pull request has merged. The UX pull request still maintains existing browser tests and runs the required smoke checks.
 
 ## Stable automation contracts
 
@@ -126,8 +126,8 @@ activates a compatible revision, and verifies that historical acquisitions retai
 their exact original composition. Disabling a profile exposes unavailable-binding
 feedback and prevents acquisition.
 
-`project-knowledge-sources` visits `/knowledge-sources`, `/knowledge-sources/new`,
-`/knowledge-sources/{Name}/edit`, and `/knowledge-sources/{Name}` with the
+`project-knowledge-sources` visits `/data-projections`, `/data-projections/new`,
+`/data-projections/{Name}/edit`, and `/data-projections/{Name}` with the
 `projections`, `snapshots`, and `retrieval` views. It exercises a single input,
 a required input without an acquisition, optional partial failure, and successful
 aggregation. It checks Snapshot input, acquisition, profile, Flow, artifact, storage,
@@ -177,14 +177,14 @@ provide an equivalent deterministic response transport themselves.
 `administer-governed-knowledge` implements [#647](https://github.com/gbaudrit/agentstration/issues/647)
 on the current Data Source-backed UX delivered by merged PRs #648, #739 and #745.
 It composes the shared ToolSet journey with minimal ready-source preparation:
-one durable artifact, one Data Source acquisition, one Console-configured Knowledge
-Source, one projection, and bounded retrieval. It shares page-object operations with
+one durable artifact, one Data Source acquisition, one Console-configured Projection,
+one Projection Run, and bounded retrieval. It shares page-object operations with
 `project-knowledge-sources` from #732 without replaying its three acquisitions and
 four projections. The dedicated lifecycle scenario retains multi-input readiness,
 partial failure, aggregation, historical provenance and scope-denial assertions. Implementation was requested by the maintainer on 2026-11-01; the
 Data Source and projection UX validation is recorded above. The final routes are
-`/data-sources/{Name}`, `/knowledge-sources`, `/knowledge-sources/new`,
-`/knowledge-sources/{Name}/edit`, `/knowledge-sources/{Name}` (including `tools`),
+`/data-sources/{Name}`, `/data-projections`, `/data-projections/new`,
+`/data-projections/{Name}/edit`, `/data-projections/{Name}` (including `tools`),
 `/tools/sets`, `/tools/sets/{Name}`, `/agents/new`, `/agents/{Name}`, `/artifacts`,
 `/artifacts/durable/{Id}`, and `/artifacts/staged/{Id}`.
 

@@ -19,9 +19,10 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task ContextPreparationReacquiresAtSourceExpiryWhileOrdinaryQueriesReadRetainedData()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ContextPreparationReacquiresAtSourceExpiryWhileOrdinaryQueriesReadRetainedData(bool postgres)
     {
-        StructuredStorageFixture.RequirePostgreSql();
         var clock = new NativeAccessClock(TimeProvider.System.GetUtcNow());
         var ttl = TimeSpan.FromMinutes(5);
         await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureServices(services =>
@@ -36,7 +37,7 @@ public sealed partial class DataSourceDatasetTests
         var fixture = await PrepareAsync(factory.Services);
         using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
         using var client = factory.CreateClient(); SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, postgres, legacyCollections: false);
         var schema = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
         var design = await storage.AdoptAsync(factory.Services, Owner, "named-query-space", schema, ["dataset"]);
         var desired = Source("named-query-source", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));

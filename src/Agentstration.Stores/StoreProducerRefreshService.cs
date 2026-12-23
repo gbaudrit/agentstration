@@ -33,6 +33,7 @@ public sealed class StoreProducerRefreshService(StoreService stores, StoreProduc
             if (observed.State is StoreProducerFreshness.Fresh or StoreProducerFreshness.Refreshing) return observed;
             if (!binding.Configuration.Freshness.RefreshOnDemand)
                 throw new StoreException("store_producer_refresh_disabled", "This binding does not permit on-demand refresh.", 403);
+            StoreProducerRegistry.RequirePublishedMapping(binding.Configuration);
             var id = binding.RefreshUid ?? Guid.NewGuid();
             var reserving = binding with { RefreshUid = id, RetryAfter = now.AddMinutes(3), Failure = null };
             try { await ReplaceAsync(stored, reserving, token); }

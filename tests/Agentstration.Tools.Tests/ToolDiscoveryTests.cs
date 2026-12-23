@@ -22,7 +22,7 @@ public sealed class ToolDiscoveryTests
             [Descriptor("a", "A"), Descriptor("b", "B"), Descriptor("c", "C")],
             [Descriptor("a", "A changed"), Descriptor("b", "B"), Descriptor("d", "D")],
             [Descriptor("a", "A changed"), Descriptor("b", "B"), Descriptor("c", "C"), Descriptor("d", "D")]);
-        var service = new ToolManagementService(store, new UnusedReferenceResolver(), new TestScopeOperations(), [discovery], new FixedTimeProvider());
+        var service = new ToolManagementService(store, new UnusedReferenceResolver(), new TestScopeOperations(), [discovery], new FixedTimeProvider(), new ResourceGovernanceContext());
 
         var first = await service.RefreshDiscoveryAsync(provider.Metadata.Name, default);
         var tools = await service.ListToolsAsync(default);
@@ -56,7 +56,8 @@ public sealed class ToolDiscoveryTests
             new UnusedReferenceResolver(),
             new TestScopeOperations(),
             [new SequenceDiscovery([descriptor], [descriptor])],
-            new FixedTimeProvider());
+            new FixedTimeProvider(),
+            new ResourceGovernanceContext());
 
         _ = await service.RefreshDiscoveryExactAsync(WorkspaceScope, provider.Name, provider.Namespace, default);
         var firstProvider = await service.GetProviderExactAsync(WorkspaceScope, provider.Name, provider.Namespace, default);
@@ -94,7 +95,8 @@ public sealed class ToolDiscoveryTests
             new TestReferenceResolver(extension),
             new TestScopeOperations(),
             [new SequenceDiscovery([])],
-            new FixedTimeProvider());
+            new FixedTimeProvider(),
+            new ResourceGovernanceContext());
 
         var stored = await service.PutProviderAsync(AepProvider() with { ScopeRef = scopeRef }, null, true, default);
 
@@ -112,7 +114,8 @@ public sealed class ToolDiscoveryTests
             new TestReferenceResolver(ExtensionRegistration(ResourceScopeRef.Instance)),
             new TestScopeOperations(),
             [new SequenceDiscovery([])],
-            new FixedTimeProvider());
+            new FixedTimeProvider(),
+            new ResourceGovernanceContext());
         var disabled = new ToolManagementService(
             new MemoryStore(),
             new TestReferenceResolver(ExtensionRegistration(WorkspaceScope) with
@@ -121,7 +124,8 @@ public sealed class ToolDiscoveryTests
             }),
             new TestScopeOperations(),
             [new SequenceDiscovery([])],
-            new FixedTimeProvider());
+            new FixedTimeProvider(),
+            new ResourceGovernanceContext());
 
         var ancestorException = await Assert.ThrowsAsync<ToolResourceValidationException>(async () =>
             await ancestor.PutProviderAsync(AepProvider(), null, true, default));
@@ -140,7 +144,8 @@ public sealed class ToolDiscoveryTests
             new AmbiguousReferenceResolver(),
             new TestScopeOperations(),
             [new SequenceDiscovery([])],
-            new FixedTimeProvider());
+            new FixedTimeProvider(),
+            new ResourceGovernanceContext());
 
         var exception = await Assert.ThrowsAsync<ToolResourceValidationException>(async () =>
             await service.PutProviderAsync(AepProvider(), null, true, default));
@@ -158,7 +163,8 @@ public sealed class ToolDiscoveryTests
             new UnusedReferenceResolver(),
             new TestScopeOperations(),
             [new SequenceDiscovery([])],
-            new FixedTimeProvider());
+            new FixedTimeProvider(),
+            new ResourceGovernanceContext());
 
         var exception = await Assert.ThrowsAsync<ToolResourceValidationException>(async () =>
             await service.PutProviderAsync(Provider() with { ScopeRef = Scope(scopeKind) }, null, true, default));
@@ -176,7 +182,8 @@ public sealed class ToolDiscoveryTests
             new UnusedReferenceResolver(),
             new TestScopeOperations(),
             [new SequenceDiscovery([])],
-            new FixedTimeProvider());
+            new FixedTimeProvider(),
+            new ResourceGovernanceContext());
         var tool = new ToolResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,

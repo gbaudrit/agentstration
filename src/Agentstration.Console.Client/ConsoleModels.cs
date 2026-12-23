@@ -147,6 +147,7 @@ public sealed record ExecutionSummary(string Id, string Agent, string? Flow, Gui
 {
     public long? TotalTokens { get; init; }
     public string? Version { get; init; }
+    public ResourceScopeRef? ExecutionScopeRef { get; init; }
 }
 public sealed record ManagementSummary(int Agents, int Configurations, int Revisions, int Policies, string DesiredState);
 public sealed record PlatformSnapshot

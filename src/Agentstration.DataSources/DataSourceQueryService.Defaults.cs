@@ -22,24 +22,8 @@ public sealed partial class DataSourceQueryService
         try
         {
             var existing = await resources.GetExactAsync<DataSourceQueryResource>(new(scope, ns, DataSourceResourceKinds.DataSourceQuery, name), ct);
-            DataSourceDocumentDescription description;
-            try { description = await documents.AuthoringSourceAsync(source, sourceUid, scope, null, ct); }
-            catch (DataSourceValidationException error) when (error.Code == "data_source_document_acquisition_unavailable")
-            { return existing?.Value; }
-
-            var definition = new DataSourceQueryProperties
-            {
-                DisplayName = "get",
-                Selection = description.Selection,
-                Query = JsonSerializer.SerializeToElement(new { })
-            };
-            var shape = DescribeShape(definition, description.Documents);
-            if (shape is null) return existing?.Value;
-            definition = Normalize(definition with
-            {
-                Fields = shape.AvailableFields.Select(field =>
-                new DataSourceQueryField(field.Name, Filter: field.FilterOperators.Count > 0, Sort: field.CanSort)).ToArray()
-            });
+            var definition = await ReviewDefaultDefinitionAsync(scope, source, sourceUid, ct);
+            if (definition is null) return existing?.Value;
             if (existing is not null && existing.Value.Definition.Selection.SourceUid != sourceUid)
                 throw Error("data_source_query_source_immutable");
             var saved = existing is null ? await CreateAsync(new()
@@ -58,5 +42,27 @@ public sealed partial class DataSourceQueryService
             return saved.Value;
         }
         finally { gate.Release(); }
+    }
+
+    internal async Task<DataSourceQueryProperties?> ReviewDefaultDefinitionAsync(ResourceScopeRef scope, ResourceReference source,
+        Guid sourceUid, CancellationToken ct)
+    {
+        DataSourceDocumentDescription description;
+        try { description = await documents.AuthoringSourceAsync(source, sourceUid, scope, null, ct); }
+        catch (DataSourceValidationException error) when (error.Code == "data_source_document_acquisition_unavailable")
+        { return null; }
+
+        var definition = new DataSourceQueryProperties
+        {
+            DisplayName = "get",
+            Selection = description.Selection,
+            Query = JsonSerializer.SerializeToElement(new { })
+        };
+        var shape = DescribeShape(definition, description.Documents);
+        return shape is null ? null : Normalize(definition with
+        {
+            Fields = shape.AvailableFields.Select(field =>
+                new DataSourceQueryField(field.Name, Filter: field.FilterOperators.Count > 0, Sort: field.CanSort)).ToArray()
+        });
     }
 }

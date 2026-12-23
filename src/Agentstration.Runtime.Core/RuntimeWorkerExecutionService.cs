@@ -21,15 +21,24 @@ public sealed partial class RuntimeWorkerExecutionService(
         RuntimeAssignmentOwnershipProof proof,
         CancellationToken cancellationToken)
     {
-        var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
-        var material = await materials.ResolveAsync(authorization.Assignment, cancellationToken);
+        var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
+        return await WithMaterialLeaseAsync(proof, authorization,
+            token => ResolveAssignedMaterialAsync(proof, authorization.Assignment, token), cancellationToken);
+    }
+
+    private async Task<RuntimeExecutionMaterial> ResolveAssignedMaterialAsync(RuntimeAssignmentOwnershipProof proof,
+        RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var material = await materials.ResolveAsync(assignment, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (material.WorkspaceId != proof.WorkspaceId
-            || authorization.Assignment.TenantId != Guid.Empty && material.TenantId != authorization.Assignment.TenantId
-            || material.TargetKind != authorization.Assignment.TargetKind
-            || !string.Equals(material.RunId, authorization.Assignment.TargetRunId, StringComparison.Ordinal)
-            || !string.Equals(material.MaterialId, authorization.Assignment.ExecutionMaterialId, StringComparison.Ordinal)
-            || !string.Equals(material.SchemaVersion, authorization.Assignment.ExecutionMaterialVersion, StringComparison.Ordinal)
-            || !string.Equals(material.Digest, authorization.Assignment.ExecutionMaterialDigest, StringComparison.Ordinal))
+            || assignment.TenantId != Guid.Empty && material.TenantId != assignment.TenantId
+            || material.TargetKind != assignment.TargetKind
+            || !string.Equals(material.RunId, assignment.TargetRunId, StringComparison.Ordinal)
+            || !string.Equals(material.MaterialId, assignment.ExecutionMaterialId, StringComparison.Ordinal)
+            || !string.Equals(material.SchemaVersion, assignment.ExecutionMaterialVersion, StringComparison.Ordinal)
+            || !string.Equals(material.Digest, assignment.ExecutionMaterialDigest, StringComparison.Ordinal))
             throw new RuntimeExecutionMaterialException("execution_material_drift", "Resolved execution material does not match the assigned immutable reference.");
         return material;
     }
@@ -59,12 +68,21 @@ public sealed partial class RuntimeWorkerExecutionService(
         string? participantId,
         CancellationToken cancellationToken)
     {
-        var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
+        var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
+        return await WithMaterialLeaseAsync(proof, authorization,
+            token => OpenAuthorizedTurnAsync(proof, authorization.Assignment, commandId, runId, stepExecutionId, participantId, token), cancellationToken);
+    }
+
+    private async Task<RuntimeAssignmentTurn> OpenAuthorizedTurnAsync(RuntimeAssignmentOwnershipProof proof,
+        RuntimeWorkerAssignment assignment, Guid commandId, string runId, Guid? stepExecutionId, string? participantId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         RuntimeExecutionMaterial selectedMaterial;
         RuntimeExecutionAgentMaterial selected;
-        if (authorization.Assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
         {
-            selectedMaterial = await GetMaterialAsync(proof, cancellationToken);
+            selectedMaterial = await ResolveAssignedMaterialAsync(proof, assignment, cancellationToken);
             if (selectedMaterial is not RuntimeDirectAgentExecutionMaterial direct || direct.RunId != runId
                 || participantId is not null && participantId != direct.Agent.ParticipantId)
                 throw InvalidParticipant();
@@ -72,14 +90,15 @@ public sealed partial class RuntimeWorkerExecutionService(
         }
         else
         {
-            var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId && value.FlowRunId == runId)
+            var step = assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId && value.FlowRunId == runId)
                 ?? throw InvalidParticipant();
-            var flow = await materials.ResolveFlowRunAsync(authorization.Assignment, step.FlowRunId, cancellationToken);
-            selected = RequireFlowParticipant(flow, authorization.Assignment, step.Id, participantId);
+            var flow = await materials.ResolveFlowRunAsync(assignment, step.FlowRunId, cancellationToken);
+            selected = RequireFlowParticipant(flow, assignment, step.Id, participantId);
             selectedMaterial = flow;
         }
+        cancellationToken.ThrowIfCancellationRequested();
         if (selected.ContextPreparations.Count > 0)
-            await PrepareContextAsync(proof, authorization.Assignment, selectedMaterial, selected, stepExecutionId, cancellationToken);
+            await PrepareContextAsync(proof, assignment, selectedMaterial, selected, stepExecutionId, cancellationToken);
         return await assignments.OpenTurnAsync(proof, commandId, runId, stepExecutionId, participantId, cancellationToken);
     }
 
@@ -384,14 +403,17 @@ public sealed partial class RuntimeWorkerExecutionService(
             throw new RuntimeExecutionMaterialException("child_flow_not_allowed", "Only a root Flow assignment can create a child Flow.");
         var step = authorization.Assignment.StepExecutions.SingleOrDefault(value => value.Id == stepExecutionId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The child Flow does not reference an authorized StepExecution.");
-        using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        var child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
-            step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, lease.Token);
-        await assignments.RegisterChildFlowAsync(proof, child.RunId, lease.Token);
-        var terminal = child.Status is "Succeeded" or "Failed" or "Cancelled" or "TimedOut";
-        var material = terminal && authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.V1
-            ? null : await materials.ResolveFlowRunAsync(authorization.Assignment, child.RunId, lease.Token);
-        return child with { Material = material };
+        return await WithMaterialLeaseAsync(proof, authorization, async token =>
+        {
+            var child = await operations.AdmitProcessUnitAsync(proof.ExecutionScopeRef, proof.WorkspaceId, step.FlowRunId,
+                step.StepDefinitionId, step.Id, input, purpose, iteration, processUnit, token);
+            await assignments.RegisterChildFlowAsync(proof, child.RunId, token);
+            var terminal = child.Status is "Succeeded" or "Failed" or "Cancelled" or "TimedOut";
+            var material = terminal && authorization.Assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.V1
+                ? null : await materials.ResolveFlowRunAsync(authorization.Assignment, child.RunId, token);
+            token.ThrowIfCancellationRequested();
+            return child with { Material = material };
+        }, cancellationToken);
     }
 
     public async Task CloseProcessAsync(RuntimeAssignmentOwnershipProof proof, Guid stepExecutionId, CancellationToken token)
@@ -412,11 +434,11 @@ public sealed partial class RuntimeWorkerExecutionService(
         var authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
         var turn = authorization.Assignment.Turns.SingleOrDefault(value => value.Id == turnId)
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The model or Tool call references an unknown Turn.");
-        var material = authorization.Assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
-            && turn.StepExecutionId is { } stepId
-            ? await materials.ResolveFlowRunAsync(authorization.Assignment,
-                authorization.Assignment.StepExecutions.Single(value => value.Id == stepId).FlowRunId, cancellationToken)
-            : await materials.ResolveAsync(authorization.Assignment, cancellationToken);
+        var assignment = authorization.Assignment;
+        var material = await WithMaterialLeaseAsync(proof, authorization, async token =>
+            assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun && turn.StepExecutionId is { } stepId
+            ? await materials.ResolveFlowRunAsync(assignment, assignment.StepExecutions.Single(value => value.Id == stepId).FlowRunId, token)
+            : await ResolveAssignedMaterialAsync(proof, assignment, token), cancellationToken);
         authorization = await AuthorizeSideEffectAsync(proof, cancellationToken);
         var agent = material switch
         {
@@ -433,10 +455,29 @@ public sealed partial class RuntimeWorkerExecutionService(
     {
         leaseOptions.Validate();
         var authorization = await assignments.AuthorizeAsync(proof, cancellationToken);
-        if (authorization.CancellationRequested || authorization.LeaseRemaining <= leaseOptions.MinimumSideEffectLeaseRemaining)
+        if (authorization.CancellationRequested)
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.CancellationRequested, "The assignment has been cancelled.");
+        if (authorization.LeaseRemaining <= leaseOptions.MinimumSideEffectLeaseRemaining)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LeaseTooShort,
                 "The assignment lease is too close to expiry to start a governed side effect.");
         return authorization;
+    }
+
+    private async Task<T> WithMaterialLeaseAsync<T>(RuntimeAssignmentOwnershipProof proof, RuntimeAssignmentAuthorization authorization,
+        Func<CancellationToken, Task<T>> resolve, CancellationToken cancellationToken)
+    {
+        using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
+        try
+        {
+            lease.Token.ThrowIfCancellationRequested();
+            return await resolve(lease.Token);
+        }
+        catch (OperationCanceledException) when (lease.Token.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            _ = await AuthorizeSideEffectAsync(proof, cancellationToken);
+            throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.LeaseTooShort,
+                "The assignment lease ended during material resolution.");
+        }
     }
 
     private static RuntimeAssignmentStepExecution AuthorizedFlowStep(

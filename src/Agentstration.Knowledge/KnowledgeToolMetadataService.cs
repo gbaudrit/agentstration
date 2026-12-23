@@ -14,7 +14,7 @@ public sealed record KnowledgeBusinessDescription(string? Description, string Or
 
 /// <summary>Live editorial metadata over immutable execution selections. Never resolves content or providers.</summary>
 public sealed class KnowledgeToolMetadataService(IResourceStore resources,
-    KnowledgeSourceManagementService sources, ICurrentRequestContext current)
+    ProjectionCompositionService sources, ICurrentRequestContext current)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public const string SelectionAnnotation = "agentstration.io/knowledge-contribution";
@@ -28,7 +28,7 @@ public sealed class KnowledgeToolMetadataService(IResourceStore resources,
 
     public const string FlatODataQueryGuidance = " Query encoding: odata-options+json. query is an object whose option names include the dollar prefix: $filter, $select, $orderby or $apply, with string values. Use OData operators eq/ne/gt/ge/lt/le and and/or. Omit unused options. A filter may compare a field with a value, for example field eq value. Example shape: {\"pageSize\":10,\"query\":{}}. Use exact field paths from the contribution's describe result and values from the user request or observed data; do not invent business values. Preserve nesting: array item fields are not root columns. Array any/all filters select parent documents without filtering or sorting the returned array elements. If structure or values are uncertain, inspect a bounded page with query: {} first. Use pageSize for pages; continue with cursor only. The supported aggregate/groupby subset uses $apply; $top/$skip, joins and expansion are unsupported.";
 
-    public async Task<KnowledgeSourceResource?> ResolveSourceAsync(ToolDefinitionVersionResource publication, CancellationToken ct)
+    public async Task<ProjectionResource?> ResolveSourceAsync(ToolDefinitionVersionResource publication, CancellationToken ct)
     {
         var literal = publication.Definition.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(b => b.Path == "/source");
         if (literal is null || !publication.Metadata.Annotations.TryGetValue("agentstration.io/knowledge-source-uid", out var identity)
@@ -36,14 +36,14 @@ public sealed class KnowledgeToolMetadataService(IResourceStore resources,
         var value = literal.Value;
         var consumer = KnowledgeOperationalRead.AdministrativeScope(current)
             ?? ResourceScopeRef.Workspace(current.Current.WorkspaceId);
-        var id = new KnowledgeSourceId(value.GetProperty("name").GetString()!,
+        var id = new ProjectionId(value.GetProperty("name").GetString()!,
             ResourceNamespace.Parse(value.GetProperty("namespace").GetString()!),
             ResourceScopeRef.Parse(value.GetProperty("scopeRef").GetString()!));
         var source = (await sources.ResolveForUseAsync(id, consumer, ct)).Value;
         return source.Uid == uid && value.GetProperty("uid").GetGuid() == uid ? source : null;
     }
 
-    public async Task<KnowledgeBusinessDescription> DescriptionAsync(KnowledgeSourceResource source,
+    public async Task<KnowledgeBusinessDescription> DescriptionAsync(ProjectionResource source,
         KnowledgeContributionSelection? selection, string? fallback, CancellationToken ct)
     {
         if (selection is null || selection == new KnowledgeContributionSelection("derived", source.Uid))
@@ -60,7 +60,7 @@ public sealed class KnowledgeToolMetadataService(IResourceStore resources,
             ? new(dataSource.Definition.Description, "data_source") : new(fallback, "published");
     }
 
-    public async Task<KnowledgeToolProposal> PresentAsync(KnowledgeSourceResource source, KnowledgeToolProposal tool, CancellationToken ct)
+    public async Task<KnowledgeToolProposal> PresentAsync(ProjectionResource source, KnowledgeToolProposal tool, CancellationToken ct)
     {
         var business = await DescriptionAsync(source, tool.Contribution, tool.BusinessDescription, ct);
         var name = tool.Contribution?.BindingName ?? source.Definition.DisplayName;

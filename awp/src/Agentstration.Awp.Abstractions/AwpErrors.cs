@@ -18,6 +18,7 @@ public static class AwpErrorCodes
     public const string TurnAttemptUnsupported = "turn_attempt_unsupported";
     public const string TerminalConflict = "terminal_conflict";
     public const string AssignmentLeaseTooShort = "assignment_lease_too_short";
+    public const string AssignmentCancelled = "assignment_cancelled";
     public const string ExecutionCoordinateInvalid = "execution_coordinate_invalid";
     public const string ReplayConflict = "replay_conflict";
     public const string LimitExceeded = "limit_exceeded";

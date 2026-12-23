@@ -219,13 +219,13 @@ public sealed class AgentManagementService(
             modelProfilePin, runtimeProfilePin) with
         { SchemaBindings = contracts.Snapshots };
         var number = agent.Value.Generation;
-        var revisionName = $"{agentName}--{number:000000}";
+        var revisionName = AgentRevision.NameFor(agentName, number);
         var revisionAddress = ScopedResourceAddress.Create(ownerScopeRef, @namespace, AgentResourceKinds.AgentRevision, revisionName);
         var existing = await GetRevisionInternalAsync(revisionAddress, cancellationToken);
         if (existing is not null)
         {
             if (Matches(existing.Value, agent.Value, resolved)) return existing;
-            revisionName = $"{revisionName}--{agent.Value.Uid:N}";
+            revisionName = AgentRevision.NameFor(agentName, number, agent.Value.Uid);
             revisionAddress = ScopedResourceAddress.Create(ownerScopeRef, @namespace, AgentResourceKinds.AgentRevision, revisionName);
             existing = await GetRevisionInternalAsync(revisionAddress, cancellationToken);
             if (existing is not null)

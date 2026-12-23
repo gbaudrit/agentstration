@@ -135,7 +135,7 @@ export class SourceCompositionPage {
     await global.locator('[data-schema-path="$.tag"] input').fill('reject-publication');
     await editor.saveKnowledge(knowledge, api);
     await editor.project(base, knowledge, api, true);
-    expect((await api.api('POST', `/api/knowledgesources/${knowledge}/content/status?scopeRef=%2Finstance`, {})).value.activeSnapshotId).toBe(projection.snapshotName);
+    expect((await api.api('POST', `/api/projections/${knowledge}/content/status?scopeRef=%2Finstance`, {})).value.activeSnapshotId).toBe(projection.snapshotName);
     await this.page.getByTitle(projection.metadata.name, { exact: true }).click();
     await expect(this.evidence).toBeVisible();
     await editor.assertResponsive();
@@ -145,7 +145,7 @@ export class SourceCompositionPage {
     locale: SupportedTestLocale, onDraftCreated?: () => Promise<void>): Promise<void> {
     const editor = new SourcePoliciesPage(this.page);
     await editor.openKnowledge(base, source);
-    const before = (await api.api('GET', `/api/knowledgesources/${source}?scopeRef=%2Finstance`)).value;
+    const before = (await api.api('GET', `/api/projections/${source}?scopeRef=%2Finstance`)).value;
     await selectResourceSection(this.page, 'definition/identity');
     const displayName = this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceDisplayName);
     const pendingName = `${before.definition.displayName}-unsaved`;
@@ -173,12 +173,12 @@ export class SourceCompositionPage {
       expect(draft.definition.inputSchema.properties).not.toHaveProperty('parameters');
       expect(draft.definition.steps.some((step: any) => step.type === 'transform')).toBe(true);
       await expect(displayName).toHaveValue(pendingName);
-      expect((await api.api('GET', `/api/knowledgesources/${source}?scopeRef=%2Finstance`)).value.generation).toBe(before.generation);
+      expect((await api.api('GET', `/api/projections/${source}?scopeRef=%2Finstance`)).value.generation).toBe(before.generation);
       await onDraftCreated?.();
       await new SourceCompositionPage(designer).publishDesigner('1.0.0');
     } finally { await designer.close(); }
     await expect(displayName).toHaveValue(pendingName);
-    const unchanged = (await api.api('GET', `/api/knowledgesources/${source}?scopeRef=%2Finstance`)).value;
+    const unchanged = (await api.api('GET', `/api/projections/${source}?scopeRef=%2Finstance`)).value;
     expect(unchanged.generation).toBe(before.generation);
     expect(unchanged.definition.displayName).toBe(before.definition.displayName);
     const refresh = sequence.getByTestId(TestIds.sourcePolicies.refreshFlows);

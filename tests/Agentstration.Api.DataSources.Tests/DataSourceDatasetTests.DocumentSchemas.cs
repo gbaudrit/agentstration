@@ -76,10 +76,10 @@ public sealed partial class DataSourceDatasetTests
             StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
                 {"type":"array","items":{"type":"object","required":["results"],"properties":{"results":{"type":"array","items":{"type":"object","properties":{"status":{"type":"string"}}}}}}}
                 """)), [], selectedFields: [new("results", [new("status")])]);
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = source.ApiVersion,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "alerts-response-knowledge" },
             Definition = new()
@@ -90,7 +90,7 @@ public sealed partial class DataSourceDatasetTests
                 DataSources = [new() { Name = "alerts", DataSource = new(saved.Value.Name, Owner), RefreshIfNecessary = true, MaximumAge = TimeSpan.FromHours(1) }]
             }
         }, default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var description = await access.DescribeDocumentsAsync(id, null, default);
         var query = new KnowledgeDocumentQueryRequest

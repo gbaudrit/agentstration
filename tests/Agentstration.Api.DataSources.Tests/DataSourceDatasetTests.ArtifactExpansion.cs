@@ -98,10 +98,10 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(2, consumed.Value!.Value.GetProperty("artifacts").GetArrayLength());
         Assert.AreEqual("object", consumed.Contract!.ArtifactContent!.Content.GetProperty("type").GetString());
 
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "expanded-news-knowledge" },
             Definition = new()
@@ -113,7 +113,7 @@ public sealed partial class DataSourceDatasetTests
                     new() { Name = "direct", DataSource = new(direct.Name, Owner) }]
             }
         }, default);
-        var knowledgeId = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var knowledgeId = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
 
         var projected = await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(knowledgeId, new(), default);
 

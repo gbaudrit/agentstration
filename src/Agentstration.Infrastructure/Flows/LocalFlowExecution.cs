@@ -93,7 +93,7 @@ public sealed class WorkspaceFlowRunExecutionScope(
     }
 
     private static FlowValidationException Denied() =>
-        new("flow_run_authorization_denied", "The Principal is no longer authorized to execute this Flow Run in its exact scope.");
+        new("flow_run_authorization_denied", "The Principal is not authorized for this Flow Run operation in its exact scope.");
 
     private sealed class ExecutionScopeLease(IDisposable requestScope, Action restore) : IDisposable
     {

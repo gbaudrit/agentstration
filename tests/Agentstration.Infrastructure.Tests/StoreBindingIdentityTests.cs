@@ -61,6 +61,37 @@ public sealed class StoreBindingIdentityTests
     }
 
     [TestMethod]
+    [DataRow(StoreVisibility.Shared)]
+    [DataRow(StoreVisibility.Private)]
+    public void StoreResolutionKeysCoverAllLifetimeContextAndIsolationCombinations(StoreVisibility visibility)
+    {
+        var installation = new InstallationUid(Guid.NewGuid());
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var initiator = new InitiatorIdentity(InitiatorKind.User, Guid.NewGuid());
+        var occurrence = new InitiatorRun(InitiatorKind.User, Guid.NewGuid());
+        var contexts = Enum.GetValues<LogicalContextKind>().Select(kind => new LogicalContextIdentity(kind, Guid.NewGuid())).ToArray();
+        var evidence = new StoreBindingResolutionContext(new(visibility == StoreVisibility.Shared ? "KnowledgeUnit" : "Agent", Guid.NewGuid()),
+            Guid.NewGuid(), contexts, initiator, occurrence);
+        var resolved = new HashSet<InstanceResolutionKey>();
+        var contextOptions = new LogicalContextKind?[] { null }.Concat(contexts.Select(value => (LogicalContextKind?)value.Kind));
+        foreach (var contextKind in contextOptions)
+        {
+            foreach (var isolation in Enum.GetValues<InitiatorIsolationMode>())
+            {
+                var policy = new StoreBindingPolicy(visibility, contextKind is null ? StoreLifetime.Durable : StoreLifetime.Contextual,
+                    isolation, contextKind);
+                var key = StoreBindingIdentity.Resolve(installation, scope, policy, evidence);
+                Assert.IsTrue(resolved.Add(key), $"Resolution key collision for {policy}.");
+                Assert.AreEqual(contextKind is { } kind ? contexts.Single(value => value.Kind == kind) : (LogicalContextIdentity?)null, key.Context);
+                Assert.AreEqual(isolation == InitiatorIsolationMode.PerInitiatorIdentity ? initiator : (InitiatorIdentity?)null, key.InitiatorIdentity);
+                Assert.AreEqual(isolation == InitiatorIsolationMode.PerInitiatorRun ? occurrence : (InitiatorRun?)null, key.InitiatorRun);
+                Assert.AreEqual(key, StoreBindingIdentity.Resolve(installation, scope, policy, evidence));
+            }
+        }
+        Assert.HasCount(15, resolved);
+    }
+
+    [TestMethod]
     public void AgentsInTheSameInvocationRetainSeparatePrivateStores()
     {
         var installation = new InstallationUid(Guid.NewGuid());

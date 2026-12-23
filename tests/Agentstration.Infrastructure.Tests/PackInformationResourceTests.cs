@@ -292,14 +292,22 @@ public sealed class PackInformationResourceTests
         var repository = new Mock<IFlowRepository>();
         var user = new Mock<IWorkplaceContext>();
         user.SetupGet(ctx => ctx.WorkspaceId).Returns(new WorkspaceId(workspace));
-        var flow = new FlowResource(owner, new("format"), "format", null, "1.0.0", true, "1.0.0",
+        var flow = new FlowResource(owner, new("format"), "format", "Unpublished edit", "2.0.0", true, "1.0.0",
             new WorkflowFlowDefinition("start", [], []), new Dictionary<string, string>(), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch);
         repository.Setup(repo => repo.GetAsync(new WorkspaceId(workspace), It.IsAny<FlowId>(), default))
-            .ReturnsAsync(new StoredFlow(flow, "etag", DateTimeOffset.UnixEpoch));
+            .ReturnsAsync((WorkspaceId _, FlowId id, CancellationToken _) => new StoredFlow(flow with { Id = id, Name = id.Value }, "etag", DateTimeOffset.UnixEpoch));
+        repository.Setup(repo => repo.GetVersionExactAsync(owner, It.IsAny<FlowId>(), It.IsAny<string>(), default))
+            .ReturnsAsync((ResourceScopeRef _, FlowId id, string version, CancellationToken _) =>
+                new StoredFlowVersion(new(owner, id, version, "Published definition", flow.Definition, flow.Metadata,
+                    DateTimeOffset.UnixEpoch, DefinitionHash: "published-" + version), "etag", DateTimeOffset.UnixEpoch));
         var catalog = new WorkspacePackResourceCatalog(sources, new FlowService(repository.Object, TimeProvider.System, [], null!), null!, user.Object);
         var composer = new PackCompositionService(null!, null!, null!, catalog, TimeProvider.System);
         var preview = await composer.PreviewAsync(new([teamOnly, combined]), default);
         Assert.IsTrue(preview.CanCreate);
+        var format = preview.Resources.Single(item => item.Resource.Name == "format");
+        var flowManifest = await catalog.ExportAsync(format.Resource, new Dictionary<PackCompositionResourceKey, string>(), default);
+        Assert.AreEqual("1.0.0", flowManifest.GetProperty("definition").GetProperty("version").GetString());
+        Assert.AreEqual("Published definition", flowManifest.GetProperty("definition").GetProperty("description").GetString());
         Assert.HasCount(2, preview.Bindings);
         var global = preview.Bindings.Single(binding => binding.WorkspaceResource.BindingScope == Scope);
         var team = preview.Bindings.Single(binding => binding.WorkspaceResource.BindingScope == owner);
@@ -311,6 +319,15 @@ public sealed class PackInformationResourceTests
         Assert.AreEqual(global.Name, selectors[0].GetProperty("dataSource").GetProperty("binding").GetString());
         Assert.AreEqual(team.Name, selectors[1].GetProperty("dataSource").GetProperty("binding").GetString());
         Assert.DoesNotContain(workspace.ToString(), manifest.GetRawText());
+        var metadata = manifest.GetProperty("metadata");
+        Assert.AreEqual("documentation", metadata.GetProperty("tags").GetProperty("category").GetString());
+        Assert.DoesNotContain(PackProvenanceAnnotations.Name, metadata.GetRawText());
+        var retrieval = manifest.GetProperty("definition").GetProperty("retrievalFlow");
+        Assert.AreEqual("retrieve", retrieval.GetProperty("name").GetString());
+        Assert.AreEqual("1.0.0", retrieval.GetProperty("version").GetString());
+        Assert.IsFalse(retrieval.GetProperty("useActiveVersion").GetBoolean());
+        Assert.IsTrue(!retrieval.TryGetProperty("scopeRef", out var flowScope) || flowScope.ValueKind == JsonValueKind.Null);
+        Assert.IsTrue(!retrieval.TryGetProperty("namespace", out var flowNamespace) || flowNamespace.ValueKind == JsonValueKind.Null);
 
         var imported = Archive(combined.Kind, combined.Name, manifest, preview.Bindings.Select(item =>
             new PackBindingRequirement { Name = item.Name, TargetKind = item.TargetKind }).ToArray());
@@ -318,7 +335,9 @@ public sealed class PackInformationResourceTests
         scopes.Setup(value => value.DefaultScopeRef(ProjectionKinds.Projection)).Returns(owner);
         var flows = new Mock<IKnowledgeFlowResolver>();
         flows.Setup(value => value.ResolveAsync(owner, Identity.Namespace, It.IsAny<KnowledgeFlowTarget>(), default))
-            .ReturnsAsync(new ResolvedKnowledgeFlowBinding("format", Identity.Namespace, "1.0.0", true, null, null, KnowledgeFlowContracts.Projection));
+            .ReturnsAsync((ResourceScopeRef _, ResourceNamespace ns, KnowledgeFlowTarget target, CancellationToken _) =>
+                new ResolvedKnowledgeFlowBinding(target.Name, ns, "1.0.0", true, null, null,
+                    target.Name == "retrieve" ? KnowledgeFlowContracts.Retrieval : KnowledgeFlowContracts.Projection));
         var inputs = new Mock<IKnowledgeProjectionInputResolver>();
         var selected = new Dictionary<string, ResourceScopeRef>();
         inputs.Setup(value => value.ResolveDependencyAsync(owner, Identity.Namespace, It.IsAny<KnowledgeDataSourceBinding>(), default))
@@ -345,6 +364,21 @@ public sealed class PackInformationResourceTests
         Assert.AreEqual(owner, selected["source-0"]);
         Assert.AreEqual(Scope, selected["source-1"]);
 
+        var local = (await sources.GetExactAsync<ProjectionResource>(new(owner, ResourceNamespace.Default, ProjectionKinds.Projection, combined.Name), default))!.Value;
+        sources.Add(local with
+        {
+            Composition = local.Composition! with
+            {
+                ProjectionFlow = local.Composition!.ProjectionFlow with { Version = "2.0.0", DefinitionHash = "published-2.0.0" }
+            }
+        });
+        var conflict = await composer.PreviewAsync(new([teamOnly, combined]), default);
+        Assert.IsFalse(conflict.CanCreate);
+        Assert.IsTrue(conflict.Issues.Any(issue => issue.Code == "pack_composition_flow_version_conflict"));
+        sources.Add(local with { Definition = local.Definition with { RetrievalFlow = local.Definition.RetrievalFlow! with { ScopeRef = Scope } } });
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => catalog.ExportAsync(combined,
+            preview.Bindings.ToDictionary(binding => binding.WorkspaceResource, binding => binding.Name), default));
+
         PackCompositionResourceKey AddProjection(string name, params ResourceScopeRef[] scopes)
         {
             sources.Add(new ProjectionResource
@@ -353,13 +387,28 @@ public sealed class PackInformationResourceTests
                 ScopeRef = owner,
                 Kind = ProjectionKinds.Projection,
                 Uid = Guid.NewGuid(),
-                Metadata = new() { Name = name },
+                Metadata = new()
+                {
+                    Name = name,
+                    Tags = new Dictionary<string, string> { ["category"] = "documentation" },
+                    Annotations = new Dictionary<string, string> { [PackProvenanceAnnotations.Name] = "origin" }
+                },
                 Digest = "digest",
-                Composition = null!,
+                Composition = new()
+                {
+                    DependencyHash = "dependencies",
+                    ProjectionFlow = new("format", ResourceNamespace.Default, "1.0.0", true, null, null,
+                        KnowledgeFlowContracts.Projection, DefinitionHash: "published-1.0.0")
+                    { ScopeRef = owner },
+                    RetrievalFlow = new("retrieve", ResourceNamespace.Default, "1.0.0", true, null, null,
+                        KnowledgeFlowContracts.Retrieval, DefinitionHash: "published-1.0.0")
+                    { ScopeRef = owner }
+                },
                 Definition = new ProjectionDefinition
                 {
                     DisplayName = name,
                     ProjectionFlow = new() { Name = "format" },
+                    RetrievalFlow = new() { Name = "retrieve", ScopeRef = owner, Namespace = ResourceNamespace.Default },
                     DataSources = scopes.Select((scope, index) => new KnowledgeDataSourceBinding
                     {
                         Name = $"source-{index}",

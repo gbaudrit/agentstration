@@ -63,7 +63,7 @@ Both paths use the same Tool execution boundary.
 
 At admission of a logical Agent invocation, Core validates the published
 selection, local bindings, scope, initiator isolation and current authority
-under [ADR-0310](0310-initiators-isolate-knowledge-and-store-instances.md).
+under [ADR-0320](0320-initiators-isolate-knowledge-and-store-instances.md).
 An absent optional binding contributes no Tool. Reject a missing required
 binding or an ambiguous, incompatible or unauthorized selection.
 

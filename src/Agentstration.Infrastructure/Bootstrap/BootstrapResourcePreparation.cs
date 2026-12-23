@@ -183,7 +183,7 @@ public sealed class BootstrapResourcePreparation(
                 fingerprints.Add(root["connectedServiceType"]!.ToJsonString());
             }
         }
-        if (resource.Kind is "DataSource" or "KnowledgeSource")
+        if (resource.Kind is "DataSource" or "Projection")
         {
             var output = root[resource.Kind == "DataSource" ? "dataset" : "output"] as JsonObject;
             if (output is not null && Selector(output["storage"]) is { } storageSelector)
@@ -390,7 +390,7 @@ public sealed class BootstrapResourcePreparation(
             Add("ConnectedServiceOperationDiscovery", root["dataset"]?["acquisition"]?["operation"]);
         }
         else if (document.Kind == "Storage") Add("ConnectedService", root["connectedService"]);
-        else if (document.Kind == "KnowledgeSource") Add("Storage", root["output"]?["storage"]);
+        else if (document.Kind == "Projection") Add("Storage", root["output"]?["storage"]);
         else if (document.Kind == "ConnectedService")
             foreach (var binding in (root["bindings"] as JsonArray ?? []).OfType<JsonObject>()) Add("Secret", binding["secret"]);
         return result;
@@ -431,7 +431,7 @@ public sealed class BootstrapResourcePreparation(
 
     private static void ValidateLocalShape(string kind, JsonObject definition)
     {
-        if (kind is "ConnectedService" or "Storage" or "DataSource" or "KnowledgeSource")
+        if (kind is "ConnectedService" or "Storage" or "DataSource" or "Projection")
         {
             _ = Text(definition, "displayName");
             if (definition["displayName"]!.GetValue<string>().Length > 200

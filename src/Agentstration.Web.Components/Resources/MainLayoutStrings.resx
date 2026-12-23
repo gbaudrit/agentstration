@@ -16,7 +16,7 @@
   <data name="Command.DiscoverSources" xml:space="preserve"><value>Discover Sources</value></data>
   <data name="Nav.Conversations" xml:space="preserve"><value>Conversations</value></data>
   <data name="Command.CreateToolCategory" xml:space="preserve"><value>Create Tool category</value></data>
-  <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Knowledge Sources</value></data>
+  <data name="Nav.KnowledgeSources" xml:space="preserve"><value>Data Projections</value></data>
   <data name="Nav.Artifacts" xml:space="preserve"><value>Artifacts</value></data>
   <data name="Nav.DataSources" xml:space="preserve"><value>Data Sources</value></data>
   <data name="Nav.Stores" xml:space="preserve"><value>Stores</value></data>
@@ -45,6 +45,9 @@
 <data name="NotificationTone.Danger" xml:space="preserve"><value>Error</value></data>
 <data name="NotificationTone.Info" xml:space="preserve"><value>Information</value></data>
 <data name="NotificationTone.Neutral" xml:space="preserve"><value>Notice</value></data>
+<data name="NotificationsLoading" xml:space="preserve"><value>Loading notifications…</value></data>
+<data name="NotificationsLoadFailed" xml:space="preserve"><value>Could not load notifications. Reopen this menu to try again.</value></data>
+<data name="NotificationsMarkReadFailed" xml:space="preserve"><value>Could not mark all notifications as read. Try again.</value></data>
   <data name="Nav.Storages" xml:space="preserve"><value>Storages</value></data>
   <data name="Command.CreateStorage" xml:space="preserve"><value>Create Storage</value></data>
   <data name="Nav.StorageTypes" xml:space="preserve"><value>Storage types</value></data>

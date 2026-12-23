@@ -75,10 +75,10 @@ public sealed partial class DataSourceDatasetTests
                             item.Values.Select(value => new { value }).ToArray()))
                     }).ToArray()
             }));
-        var source = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var source = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "capped-knowledge" },
             ScopeRef = Owner,
             Definition = new()
@@ -93,7 +93,7 @@ public sealed partial class DataSourceDatasetTests
                 }]
             }
         }, default);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
         var request = new StartKnowledgeProjectionRequest { IdempotencyKey = "arrival-order" };
         var projection = (await projections.StartAsync(id, request, default)).Value;
@@ -152,11 +152,11 @@ public sealed partial class DataSourceDatasetTests
                 } }
             }));
         var firstFlow = await Normalize("normalize-structured-a", 42);
-        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var source = await sources.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "structured-knowledge" },
             Definition = new()
@@ -168,7 +168,7 @@ public sealed partial class DataSourceDatasetTests
                     TransformationFlow = new() { Name = firstFlow.Flow.Name, ScopeRef = Owner, Version = firstFlow.Version, UseActiveVersion = false } }]
             }
         }, default);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var description = await access.DescribeDocumentsAsync(id, null, default);
         var profile = description.QueryProfiles.Single();
@@ -282,11 +282,11 @@ public sealed partial class DataSourceDatasetTests
             return new() { Name = flow.Flow.Name, ScopeRef = Owner, Version = flow.Version, UseActiveVersion = false };
         }
 
-        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var source = await sources.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "atomic-knowledge" },
             ScopeRef = Owner,
             Definition = new()
@@ -298,7 +298,7 @@ public sealed partial class DataSourceDatasetTests
                     TransformationFlow = await TransformAsync("atomic-valid", """{"value":1}""") }]
             }
         }, default);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
         var query = new KnowledgeDocumentQueryRequest { Query = Empty };
@@ -352,7 +352,7 @@ public sealed partial class DataSourceDatasetTests
             StructuredStorageFixture.Json("""{"type":"array","items":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}}""")), ["value"]);
         var input = await factory.Services.GetRequiredService<DataSourceManagementService>().CreateAsync(
             Source("artifact-budget-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "artifact-budget" })), default);
-        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
 
@@ -377,7 +377,7 @@ public sealed partial class DataSourceDatasetTests
         var source = await sources.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "artifact-budget-knowledge" },
             ScopeRef = Owner,
             Definition = new()
@@ -392,7 +392,7 @@ public sealed partial class DataSourceDatasetTests
                 }]
             }
         }, default);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var accepted = (await projections.StartAsync(id, new() { IdempotencyKey = "accepted" }, default)).Value;
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, accepted.State, accepted.ErrorMessage);
         var snapshot = (await snapshots.GetActiveAsync(id, default))!.Snapshot;

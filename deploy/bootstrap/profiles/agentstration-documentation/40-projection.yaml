@@ -1,9 +1,9 @@
 apiVersion: agentstration.io/v1
-kind: KnowledgeSource
+kind: Projection
 metadata:
   name: agentstration-documentation
   tags:
-    agentstration.io/category: knowledge-source
+    agentstration.io/category: data-projection
 definition:
   displayName: Agentstration documentation
   description: Public Agentstration product and operator documentation.

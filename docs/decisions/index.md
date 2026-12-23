@@ -416,7 +416,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
 
-310. [ADR-0310 — Initiators isolate Knowledge and Store instances](0310-initiators-isolate-knowledge-and-store-instances.md)
+310. [ADR-0310 — Startup Bootstrap remembers completed compositions](0310-startup-bootstrap-remembers-completed-compositions.md)
 
 311. [ADR-0311 — Store profiles select Storage and StoreType](0311-store-profiles-select-storage-and-store-type.md)
 
@@ -436,6 +436,12 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 319. [ADR-0319 — Core shortens Knowledge Query continuations for models](0319-core-shortens-knowledge-query-continuations.md)
 
-320. [ADR-0320 — Project direct execution metrics from durable evidence](0320-project-direct-execution-metrics-from-durable-evidence.md)
+320. [ADR-0320 — Initiators isolate Knowledge and Store instances](0320-initiators-isolate-knowledge-and-store-instances.md)
 
-321. [ADR-0321 — Attribute inclusive execution usage through durable links](0321-attribute-inclusive-execution-usage-through-durable-links.md)
+321. [ADR-0321 — Projections own publication and govern Run payloads](0321-projections-own-publication-and-govern-run-payloads.md)
+
+322. [ADR-0322 — Disabled Knowledge withholds admitted results](0322-disabled-knowledge-withholds-admitted-results.md)
+
+323. [ADR-0323 — Project direct execution metrics from durable evidence](0323-project-direct-execution-metrics-from-durable-evidence.md)
+
+324. [ADR-0324 — Attribute inclusive execution usage through durable links](0324-attribute-inclusive-execution-usage-through-durable-links.md)

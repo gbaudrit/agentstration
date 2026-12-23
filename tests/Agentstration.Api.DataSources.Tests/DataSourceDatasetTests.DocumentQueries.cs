@@ -173,6 +173,12 @@ public sealed partial class DataSourceDatasetTests
         await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, true, legacyCollections: false);
         var logical = StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""{"type":"object","properties":{"dataset":{"type":"string"}}}"""));
         var design = await storage.AdoptAsync(services, Owner, "registered-dataset", logical, ["dataset"], pinProfileModel: true);
+        var mappings = services.GetRequiredService<DataMaterializationService>();
+        var draft = new DataMaterializationPreviewRequest(new(logical, new("", [new("dataset")])), Owner, design.Destination.Address.Namespace);
+        var preview = await mappings.PreviewAsync(draft, default);
+        Assert.IsNotNull(preview.Fingerprint);
+        var mapping = await mappings.PublishAsync(new("registered-dataset-mapping", "Registered dataset mapping", "1.0.0", draft, preview.Fingerprint), default);
+        design = new(design.Destination, design.EntitySetUid) { Materialization = mapping };
         var desired = Source("registered-dataset", fixture, JsonSerializer.SerializeToElement(new { dataset = "alpha" }));
         var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
         {
@@ -190,7 +196,7 @@ public sealed partial class DataSourceDatasetTests
             var producer = new StoreProducerReference(new(Owner, source.Value.Namespace, source.Value.Kind, source.Value.Name),
                 source.Value.Uid, source.Value.Generation);
             await services.GetRequiredService<StoreProducerRegistry>().ConfigureAsync(address, binding,
-                new(producer, new(), new(TimeSpan.FromHours(1), true)), store.ETag, default);
+                new(producer, new(), new(TimeSpan.FromHours(1), true), mapping), store.ETag, default);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var status = await services.GetRequiredService<StoreProducerRefreshService>().RefreshAsync(address, binding, timeout.Token);
             Assert.AreEqual(StoreProducerFreshness.Fresh, status.State, status.Binding.Failure);
@@ -258,11 +264,29 @@ public sealed partial class DataSourceDatasetTests
         var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(
             Source("projection-input", fixture, JsonSerializer.SerializeToElement(new { dataset = "projected" })), default);
         var acquired = await AcquireAsync(client, source.Value.Name);
+        var transform = await PublishAsync(services, "projection-with-parameters", KnowledgeFlowContracts.Projection,
+            JsonSerializer.SerializeToElement(new
+            {
+                artifacts = new[]
+                {
+                    new
+                    {
+                        artifactId = "filtered-result", kind = "inline", disposition = "publishable", mediaType = "application/json",
+                        contentBase64 = "${input.parameters.filteredResult}"
+                    }
+                }
+            }));
+        var parameters = JsonSerializer.SerializeToElement(new
+        {
+            region = "north",
+            filteredResult = Convert.ToBase64String("""[{"dataset":"selected"}]"""u8)
+        });
         var projection = await services.GetRequiredService<ProjectionManagementService>().CreateAsync(new("queryable-projection", new()
         {
             DisplayName = "Queryable projection",
+            ProjectionParameters = parameters,
             StructuredOutput = new(design.Destination, design.EntitySetUid) { Materialization = mapping },
-            ProjectionFlow = new() { Name = "knowledge-projection-builtin", ScopeRef = Owner },
+            ProjectionFlow = new() { Name = transform.Flow.Name, ScopeRef = Owner },
             DataSources = [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]
         }, Owner), default);
         var exact = ProjectionManagementService.Reference(projection.Value);
@@ -283,6 +307,7 @@ public sealed partial class DataSourceDatasetTests
                 KnowledgeResourceKinds.KnowledgeProjection, 0, 10, default);
             var run = runs.Single(item => item.Value.Projection == exact).Value;
             Assert.AreEqual(KnowledgeProjectionState.Succeeded, run.State, $"{run.ErrorCode} {run.ErrorMessage}");
+            Assert.IsTrue(JsonElement.DeepEquals(projection.Value.Definition.ProjectionParameters, run.Parameters));
             Assert.IsFalse(run.ProducerPublicationPending);
             Assert.AreEqual(StoreProducerFreshness.Fresh, result.State, result.Binding.Failure);
             Assert.IsNotNull(result.Binding.Publication);
@@ -295,7 +320,7 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(receipt.PublicationDigest, result.Binding.Publication.Digest);
         }
         var current = await stores.GetAsync(Owner, address.Namespace, address.Name, default);
-        await VerifyBoundStoreQueryAsync(services, current.Value, address, Empty, "projected");
+        await VerifyBoundStoreQueryAsync(services, current.Value, address, Empty, "selected");
     }
 
     [TestMethod]

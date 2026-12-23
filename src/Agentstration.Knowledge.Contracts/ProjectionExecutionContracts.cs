@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -10,7 +11,7 @@ namespace Agentstration.Knowledge.Contracts;
 
 public static class KnowledgeResourceKinds
 {
-    public const string KnowledgeSource = "KnowledgeSource";
+    public const string Projection = ProjectionKinds.Projection;
     public const string KnowledgeToolExposureVersion = "KnowledgeToolExposureVersion";
     public const string KnowledgeSourceToolExposure = "KnowledgeSourceToolExposure";
     public const string KnowledgeProjection = ProjectionKinds.Run;
@@ -39,7 +40,7 @@ public static class KnowledgeFlowContracts
 
 public enum KnowledgeSourceOperation { Search, Query, Read, SearchRegex, GetStatus, StructuredQuery, Describe }
 
-public readonly record struct KnowledgeSourceId(
+public readonly record struct ProjectionId(
     string Value,
     ResourceNamespace Namespace = default,
     ResourceScopeRef? ScopeRef = null)
@@ -66,11 +67,6 @@ public sealed record KnowledgeFlowTarget
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record KnowledgeOutputStorage(StorageRevisionReference Storage, StorageContentPolicy Rule);
 
-public sealed record KnowledgeSourceProperties : ProjectionDefinition
-{
-    public KnowledgeFlowTarget? RetrievalFlow { get; init; }
-}
-
 public sealed record KnowledgeDataSourceBinding
 {
     public string? Description { get; init; }
@@ -87,12 +83,6 @@ public sealed record KnowledgeDataSourceBinding
     public bool RefreshIfNecessary { get; init; }
     public bool AllowStaleOnRefreshFailure { get; init; }
     public TimeSpan? MaximumFallbackAge { get; init; }
-}
-
-public sealed record KnowledgeSourceResource : Resource
-{
-    public KnowledgeSourceProperties Definition { get; init; } = null!;
-    public ResolvedKnowledgeSourceComposition? Composition { get; init; }
 }
 
 public sealed record ResolvedKnowledgeFlowBinding(
@@ -140,7 +130,7 @@ public sealed record ResolvedKnowledgeDataSourceBinding
     public string? ProfileDependencyHash { get; init; }
 }
 
-public sealed record ResolvedKnowledgeSourceComposition
+public sealed record ResolvedProjectionComposition
 {
     public required ResolvedKnowledgeFlowBinding ProjectionFlow { get; init; }
     public ResolvedKnowledgeFlowBinding? RetrievalFlow { get; init; }
@@ -193,11 +183,11 @@ public sealed record KnowledgeSourceToolExposureResource : Resource
 
 public sealed record CreateKnowledgeSourceRequest(
     string Name,
-    KnowledgeSourceProperties Properties,
+    ProjectionDefinition Properties,
     string? Namespace = null,
     ResourceScopeRef? ScopeRef = null);
 
-public sealed record PutKnowledgeSourceRequest(KnowledgeSourceProperties Properties, bool RebindDependencies = false);
+public sealed record PutKnowledgeSourceRequest(ProjectionDefinition Properties, bool RebindDependencies = false);
 public sealed record SetKnowledgeSourceEnabledRequest(bool Enabled);
 public sealed record PublishKnowledgeSourceToolExposureRequest
 {
@@ -294,6 +284,13 @@ public sealed record KnowledgePublicationLimitWarning(int ReceivedDocuments, int
     [JsonIgnore] public int OmittedDocuments => ReceivedDocuments - PublishedDocuments;
 }
 
+public sealed record ProjectionInputAccessEvidence(ScopedResourceAddress Source, Guid SourceUid, string AcquisitionId, Guid AcquisitionUid)
+{
+    public static ProjectionInputAccessEvidence From(KnowledgeProjectionInputEvidence input) =>
+        new(new(input.DataSourceScopeRef, input.DataSourceNamespace, DataSourceResourceKinds.DataSource, input.DataSourceName),
+            input.DataSourceUid, input.AcquisitionId, input.AcquisitionUid);
+}
+
 public sealed record KnowledgeProjectionResource : Resource, IExecutionOriginRecord
 {
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
@@ -325,6 +322,8 @@ public sealed record KnowledgeProjectionResource : Resource, IExecutionOriginRec
     public ResolvedFlowComposition? ProjectionComposition { get; init; }
     public ResolvedKnowledgeFlowBinding? RetrievalFlow { get; init; }
     public IReadOnlyList<KnowledgeProjectionInputEvidence> Inputs { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, ProjectionInputAccessEvidence>? TransformationInputAccess { get; init; }
     public IReadOnlyList<KnowledgeProjectionInputIssue> InputIssues { get; init; } = [];
     public required string ProjectionFlowRunId { get; init; }
     public required KnowledgeProjectionState State { get; init; }
@@ -351,7 +350,7 @@ public sealed record KnowledgeProjectionCaller(
 public sealed record KnowledgeProjectionFlowInput
 {
     [JsonPropertyName("knowledgeSourceId")]
-    public required string KnowledgeSourceId { get; init; }
+    public required string ProjectionDefinitionId { get; init; }
     [JsonPropertyName("knowledgeSourceUid")]
     public required Guid KnowledgeSourceUid { get; init; }
     [JsonPropertyName("knowledgeSourceGeneration")]
@@ -413,6 +412,10 @@ public sealed record KnowledgeSnapshotArtifact
 public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ScopedResourceAddress? PublicationPartition { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceScopeRef? LogicalScopeRef { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public KnowledgePublicationLimitWarning? PublicationWarning { get; init; }
     public string? OrchestrationFlowRunId { get; init; }
     [JsonIgnore] public DateTimeOffset? ContentRetiredAt { get; init; }
@@ -453,6 +456,7 @@ public sealed record KnowledgeSnapshotView(
     KnowledgeSnapshotLifecycleState LifecycleState)
 {
     public KnowledgeContentAvailability ContentAvailability { get; init; } = KnowledgeContentAvailability.Unknown;
+    public bool? IsCurrentDestination { get; init; }
 }
 
 public sealed record SelectActiveKnowledgeSnapshotRequest(string SnapshotName);
@@ -520,7 +524,7 @@ public sealed record KnowledgeRetrievalCaller
 public sealed record KnowledgeRetrievalInput
 {
     [JsonPropertyName("knowledgeSourceId")]
-    public required string KnowledgeSourceId { get; init; }
+    public required string ProjectionId { get; init; }
     [JsonPropertyName("knowledgeSourceUid")]
     public required Guid KnowledgeSourceUid { get; init; }
     [JsonPropertyName("knowledgeSourceGeneration")]
@@ -569,7 +573,7 @@ public sealed record KnowledgeRetrievalFlowOutput
 public sealed record KnowledgeRetrievalResult
 {
     public required KnowledgeSourceOperation Operation { get; init; }
-    public required string KnowledgeSourceId { get; init; }
+    public required string ProjectionId { get; init; }
     public required Guid KnowledgeSourceUid { get; init; }
     public required long KnowledgeSourceGeneration { get; init; }
     public required string SnapshotName { get; init; }

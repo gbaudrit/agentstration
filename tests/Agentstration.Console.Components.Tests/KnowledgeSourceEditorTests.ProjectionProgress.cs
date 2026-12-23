@@ -29,7 +29,7 @@ public sealed partial class KnowledgeSourceEditorTests
         await using var context = CreateContext(client);
         var clock = new ProjectionClock();
         context.Services.AddSingleton<TimeProvider>(clock);
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
         var start = rendered.Find("[data-testid='knowledge-start-projection']").ClickAsync(new MouseEventArgs());
         rendered.WaitForAssertion(() => Assert.Contains(label, rendered.Find("[data-testid='knowledge-start-projection']").TextContent));
@@ -66,7 +66,7 @@ public sealed partial class KnowledgeSourceEditorTests
             throw new HttpRequestException("The projection request failed.");
         };
         await using var context = CreateContext(client);
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
         await rendered.Find("[data-testid='knowledge-start-projection']").ClickAsync(new MouseEventArgs());
         rendered.WaitForAssertion(() => Assert.AreEqual(1, rendered.FindAll("[data-testid='knowledge-projection-row']").Count));
@@ -88,7 +88,7 @@ public sealed partial class KnowledgeSourceEditorTests
         await using var context = CreateContext(client);
         var clock = new ProjectionClock();
         context.Services.AddSingleton<TimeProvider>(clock);
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
         Assert.IsNotNull(rendered.Find("[data-testid='knowledge-projection-progress']"));
         client.RejectProjectionRefresh = true;
@@ -115,7 +115,7 @@ public sealed partial class KnowledgeSourceEditorTests
         client.Projections.Clear();
         client.ProjectionStarter = (_, _) => { client.Projections.Add(failed); return Task.FromResult(new ResourceSnapshot<KnowledgeProjectionResource>(failed, "etag")); };
         await using var context = CreateContext(client);
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/" + source.Name + "#projections");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
         await rendered.Find("[data-testid='knowledge-start-projection']").ClickAsync(new MouseEventArgs());
         Assert.Contains("Anonymization failed.", rendered.Markup);

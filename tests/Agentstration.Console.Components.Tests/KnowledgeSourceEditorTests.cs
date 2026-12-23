@@ -135,9 +135,9 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.Find("[data-testid=knowledge-source-editor-enabled-option] input").Change(false);
         rendered.Find("form").Submit();
         rendered.WaitForAssertion(() => Assert.IsNotNull(client.CreatedRequest));
-        Assert.IsFalse(client.CreatedRequest!.Properties.Enabled);
-        Assert.AreEqual("Still interactive", client.CreatedRequest.Properties.DisplayName);
-        Assert.AreEqual("documentation", client.CreatedRequest.Properties.DataSources.Single().DataSource.Name);
+        Assert.IsFalse(client.CreatedRequest!.Definition.Enabled);
+        Assert.AreEqual("Still interactive", client.CreatedRequest.Definition.DisplayName);
+        Assert.AreEqual("documentation", client.CreatedRequest.Definition.DataSources.Single().DataSource.Name);
         Assert.IsEmpty(rendered.FindAll("[role=alert]"));
     }
 
@@ -220,12 +220,12 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForAssertion(() =>
         {
             Assert.IsNotNull(client.CreatedRequest);
-            Assert.HasCount(1, client.CreatedRequest.Properties.DataSources);
-            Assert.IsTrue(client.CreatedRequest.Properties.DataSources[0].RefreshIfNecessary);
-            Assert.AreEqual("documentation", client.CreatedRequest.Properties.DataSources[0].DataSource.Name);
-            Assert.AreEqual("markdown", client.CreatedRequest.Properties.DataSources[0].Configuration.GetProperty("format").GetString());
+            Assert.HasCount(1, client.CreatedRequest.Definition.DataSources);
+            Assert.IsTrue(client.CreatedRequest.Definition.DataSources[0].RefreshIfNecessary);
+            Assert.AreEqual("documentation", client.CreatedRequest.Definition.DataSources[0].DataSource.Name);
+            Assert.AreEqual("markdown", client.CreatedRequest.Definition.DataSources[0].Configuration.GetProperty("format").GetString());
             Assert.AreEqual(TimeSpan.FromHours(25) + TimeSpan.FromMinutes(30) + TimeSpan.FromSeconds(45),
-                client.CreatedRequest.Properties.DataSources[0].MaximumAge);
+                client.CreatedRequest.Definition.DataSources[0].MaximumAge);
         });
     }
 
@@ -246,7 +246,7 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.Find("[data-testid=knowledge-source-save]").Click();
 
         rendered.WaitForAssertion(() =>
-            Assert.AreEqual("documents", client.CreatedRequest?.Properties.DataSources.Single().AcquisitionTarget?.Name));
+            Assert.AreEqual("documents", client.CreatedRequest?.Definition.DataSources.Single().AcquisitionTarget?.Name));
     }
 
     [TestMethod]
@@ -292,7 +292,7 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.Find("[data-testid=knowledge-source-save]").Click();
 
         rendered.WaitForAssertion(() => Assert.AreEqual("markdown",
-            client.CreatedRequest?.Properties.DataSources[0].Configuration.GetProperty("format").GetString()));
+            client.CreatedRequest?.Definition.DataSources[0].Configuration.GetProperty("format").GetString()));
     }
 
     [TestMethod]
@@ -320,7 +320,7 @@ public sealed partial class KnowledgeSourceEditorTests
         using var culture = new TestCultureScope("en-US");
         using var context = CreateContext(new KnowledgeClientStub(ProjectedSource()));
         context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
-            .NavigateTo("/knowledge-sources/agentstration-documentation/edit?namespace=default");
+            .NavigateTo("/data-projections/agentstration-documentation/edit?namespace=default");
 
         var rendered = context.Render<KnowledgeSourceEditor>(parameters => parameters
             .Add(component => component.Name, "agentstration-documentation"));
@@ -359,7 +359,7 @@ public sealed partial class KnowledgeSourceEditorTests
         var client = new KnowledgeClientStub(existing);
         using var context = CreateContext(client);
         context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
-            .NavigateTo("/knowledge-sources/agentstration-documentation/edit?namespace=default");
+            .NavigateTo("/data-projections/agentstration-documentation/edit?namespace=default");
         var rendered = context.Render<KnowledgeSourceEditor>(parameters => parameters
             .Add(component => component.Name, "agentstration-documentation"));
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
@@ -384,7 +384,7 @@ public sealed partial class KnowledgeSourceEditorTests
         rendered.WaitForAssertion(() => Assert.IsNotNull(client.UpdatedRequest));
         Assert.IsFalse(client.UpdatedRequest!.RebindDependencies);
         var ordinarySave = client.UpdatedRequest;
-        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/knowledge-sources/agentstration-documentation/edit?namespace=default#definition/configuration");
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/agentstration-documentation/edit?namespace=default#definition/configuration");
         rendered.Render(p => p.Add(x => x.Name, "agentstration-documentation"));
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         rendered.Find("[data-testid=knowledge-rebind-dependencies]").Click();
@@ -528,6 +528,27 @@ public sealed partial class KnowledgeSourceEditorTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Active in previous destination")]
+    [DataRow("fr-FR", "Actif dans la destination précédente")]
+    public void DetailsDistinguishesActiveSnapshotsInAPreviousDestination(string cultureName, string label)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        var snapshot = ExistingSnapshot() with
+        {
+            LifecycleState = KnowledgeSnapshotLifecycleState.Active,
+            IsCurrentDestination = false
+        };
+        using var context = CreateContext(new KnowledgeClientStub(ProjectedSource(), snapshots: [snapshot]));
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
+            .NavigateTo("/data-projections/agentstration-documentation#snapshots");
+        var page = context.Render<KnowledgeSourceDetails>(parameters => parameters
+            .Add(component => component.Name, "agentstration-documentation"));
+
+        page.WaitForAssertion(() =>
+            Assert.Contains(label, page.Find("[data-testid='knowledge-snapshot-row']").TextContent));
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Not checked")]
     [DataRow("fr-FR", "Non vérifiée")]
     public void DetailsExposesSnapshotArtifactsForConsultation(string cultureName, string availability)
@@ -536,7 +557,7 @@ public sealed partial class KnowledgeSourceEditorTests
         var snapshot = ExistingSnapshot();
         using var context = CreateContext(new KnowledgeClientStub(ProjectedSource(), snapshots: [snapshot]));
         context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
-            .NavigateTo("/knowledge-sources/agentstration-documentation#snapshots");
+            .NavigateTo("/data-projections/agentstration-documentation#snapshots");
 
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters
             .Add(component => component.Name, "agentstration-documentation"));
@@ -571,7 +592,7 @@ public sealed partial class KnowledgeSourceEditorTests
             retrievalResult: ExistingRetrievalResult(snapshot));
         using var context = CreateContext(client);
         context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
-            .NavigateTo("/knowledge-sources/agentstration-documentation#retrieval");
+            .NavigateTo("/data-projections/agentstration-documentation#retrieval");
 
         var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters
             .Add(component => component.Name, "agentstration-documentation"));
@@ -660,7 +681,7 @@ public sealed partial class KnowledgeSourceEditorTests
             Assert.HasCount(1, client.UpdatedRequest.Properties.DataSources);
             Assert.AreEqual("knowledge-projection-builtin", client.UpdatedRequest.Properties.ProjectionFlow?.Name);
             Assert.AreEqual("knowledge-retrieval-builtin", client.UpdatedRequest.Properties.RetrievalFlow?.Name);
-            StringAssert.Contains(rendered.Markup, "The Knowledge Source definition was saved.");
+            StringAssert.Contains(rendered.Markup, "The Data Projection definition was saved.");
         });
 
         DataSourceScreenTestSupport.Select(rendered, "tools");
@@ -679,7 +700,7 @@ public sealed partial class KnowledgeSourceEditorTests
             var yaml = rendered.Find("[data-testid='knowledge-source-yaml-source']");
             Assert.IsFalse(yaml.HasAttribute("readonly"));
             var value = yaml.GetAttribute("value") ?? yaml.TextContent;
-            StringAssert.Contains(value, "kind: KnowledgeSource");
+            StringAssert.Contains(value, "kind: Projection");
             StringAssert.Contains(value, "displayName: Updated documentation");
         });
 
@@ -708,7 +729,7 @@ public sealed partial class KnowledgeSourceEditorTests
         {
             var link = rendered.Find("[data-testid='knowledge-source-name-link']");
             Assert.AreEqual("Agentstration documentation", link.TextContent);
-            Assert.AreEqual($"/knowledge-sources/agentstration-documentation?namespace=default&scopeRef={Uri.EscapeDataString(DataSourceScope.Value)}&context={Uri.EscapeDataString(DataSourceScope.Value)}#overview", link.GetAttribute("href"));
+            Assert.AreEqual($"/data-projections/agentstration-documentation?namespace=default&scopeRef={Uri.EscapeDataString(DataSourceScope.Value)}&context={Uri.EscapeDataString(DataSourceScope.Value)}#overview", link.GetAttribute("href"));
             var headers = rendered.FindAll("th").Select(value => value.TextContent).ToArray();
             CollectionAssert.Contains(headers, "Data Sources");
             CollectionAssert.Contains(headers, "Projection Flow");
@@ -776,7 +797,7 @@ public sealed partial class KnowledgeSourceEditorTests
         page.WaitForAssertion(() =>
         {
             Assert.IsNotNull(client.CreatedRequest);
-            Assert.IsNull(client.CreatedRequest.Properties.Output);
+            Assert.IsNull(client.CreatedRequest.Definition.Output);
         });
     }
 
@@ -822,11 +843,11 @@ public sealed partial class KnowledgeSourceEditorTests
             }
         }
     });
-    private static KnowledgeSourceResource ProjectedSource() => new()
+    private static ProjectionResource ProjectedSource() => new()
     {
         Uid = Guid.Parse("11111111-2222-3333-4444-555555555555"),
         ApiVersion = ResourceApiVersions.CoreV1,
-        Kind = KnowledgeResourceKinds.KnowledgeSource,
+        Kind = KnowledgeResourceKinds.Projection,
         Metadata = new() { Name = "agentstration-documentation" },
         ScopeRef = DataSourceScope,
         Definition = new()
@@ -899,7 +920,7 @@ public sealed partial class KnowledgeSourceEditorTests
     private static KnowledgeRetrievalResult ExistingRetrievalResult(KnowledgeSnapshotView snapshot) => new()
     {
         Operation = KnowledgeSourceOperation.Search,
-        KnowledgeSourceId = "default/agentstration-documentation",
+        ProjectionId = "default/agentstration-documentation",
         KnowledgeSourceUid = snapshot.Snapshot.KnowledgeSourceUid,
         KnowledgeSourceGeneration = snapshot.Snapshot.KnowledgeSourceGeneration,
         SnapshotName = snapshot.Snapshot.Name,
@@ -920,7 +941,7 @@ public sealed partial class KnowledgeSourceEditorTests
         ]
     };
 
-    private sealed class KnowledgeClientStub(KnowledgeSourceResource? source = null, KnowledgeSourceToolExposureResource? exposure = null, IReadOnlyList<KnowledgeSnapshotView>? snapshots = null, KnowledgeRetrievalResult? retrievalResult = null) : IKnowledgeSourcesClient
+    private sealed class KnowledgeClientStub(ProjectionResource? source = null, KnowledgeSourceToolExposureResource? exposure = null, IReadOnlyList<KnowledgeSnapshotView>? snapshots = null, KnowledgeRetrievalResult? retrievalResult = null) : IKnowledgeSourcesClient
     {
         public List<KnowledgeProjectionResource> Projections { get; } = [];
         public Func<StartKnowledgeProjectionRequest, CancellationToken, Task<ResourceSnapshot<KnowledgeProjectionResource>>>? ProjectionStarter { get; set; }
@@ -931,11 +952,11 @@ public sealed partial class KnowledgeSourceEditorTests
         public bool RejectNativeDataset { get; set; }
         public bool DependenciesStale { get; set; }
         public int ReadinessCalls { get; private set; }
-        public CreateKnowledgeSourceRequest? CreatedRequest { get; private set; }
+        public CreateProjectionRequest? CreatedRequest { get; private set; }
         public PutKnowledgeSourceRequest? UpdatedRequest { get; private set; }
-        public ResourceSnapshot<KnowledgeSourceResource>? ReadOverride { get; set; }
+        public ResourceSnapshot<ProjectionResource>? ReadOverride { get; set; }
         public Exception? ReadFailure { get; set; }
-        public Func<string, Task<ResourceSnapshot<KnowledgeSourceResource>>>? ReadSource { get; set; }
+        public Func<string, Task<ResourceSnapshot<ProjectionResource>>>? ReadSource { get; set; }
         public Exception? WriteFailure { get; set; }
         public string CurrentEtag { get; set; } = "\"etag-1\"";
         public string? UpdatedEtag { get; private set; }
@@ -957,41 +978,41 @@ public sealed partial class KnowledgeSourceEditorTests
             });
         }
 
-        public Task<IReadOnlyList<KnowledgeSourceResource>> GetAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<KnowledgeSourceResource>>(source is null ? [] : [source]);
-        public Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) =>
-            ReadSource is not null ? ReadSource(name) : ReadFailure is not null ? Task.FromException<ResourceSnapshot<KnowledgeSourceResource>>(ReadFailure) : ReadOverride is not null ? Task.FromResult(ReadOverride) : source is not null ? Task.FromResult(new ResourceSnapshot<KnowledgeSourceResource>(source, CurrentEtag)) : throw new NotSupportedException();
-        public Task<ResourceSnapshot<KnowledgeSourceResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default)
+        public Task<IReadOnlyList<ProjectionResource>> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProjectionResource>>(source is null ? [] : [source]);
+        public Task<ResourceSnapshot<ProjectionResource>> GetAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default) =>
+            ReadSource is not null ? ReadSource(name) : ReadFailure is not null ? Task.FromException<ResourceSnapshot<ProjectionResource>>(ReadFailure) : ReadOverride is not null ? Task.FromResult(ReadOverride) : source is not null ? Task.FromResult(new ResourceSnapshot<ProjectionResource>(source, CurrentEtag)) : throw new NotSupportedException();
+        public Task<ResourceSnapshot<ProjectionResource>> GetAsync(ResourceScopeRef owner, ResourceNamespace ns, string name, CancellationToken ct = default)
         {
             Assert.AreEqual(source?.ScopeRef, owner);
             return GetAsync(ns, name, ct);
         }
-        public Task<ResourceSnapshot<KnowledgeSourceResource>> CreateAsync(CreateKnowledgeSourceRequest request, CancellationToken cancellationToken = default)
+        public Task<ResourceSnapshot<ProjectionResource>> CreateAsync(CreateProjectionRequest request, CancellationToken cancellationToken = default)
         {
-            if (RejectNativeDataset && request.Properties.Enabled) throw new AgentstrationApiException("private-response-detail", "test-error", System.Net.HttpStatusCode.UnprocessableEntity)
+            if (RejectNativeDataset && request.Definition.Enabled) throw new AgentstrationApiException("private-response-detail", "test-error", System.Net.HttpStatusCode.UnprocessableEntity)
             { ProblemType = "https://agentstration.dev/problems/knowledge_projection_dataset_input_unsupported" };
             CreatedRequest = request;
-            var created = new KnowledgeSourceResource
+            var created = new ProjectionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = KnowledgeResourceKinds.KnowledgeSource,
-                Metadata = new() { Name = request.Name, Namespace = ResourceNamespace.Parse(request.Namespace) },
+                Kind = KnowledgeResourceKinds.Projection,
+                Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
                 ScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()),
-                Definition = request.Properties
+                Definition = request.Definition
             };
-            return Task.FromResult(new ResourceSnapshot<KnowledgeSourceResource>(created, "\"etag-created\""));
+            return Task.FromResult(new ResourceSnapshot<ProjectionResource>(created, "\"etag-created\""));
         }
-        public Task<ResourceSnapshot<KnowledgeSourceResource>> UpdateAsync(ResourceNamespace @namespace, string name, PutKnowledgeSourceRequest request, string etag, CancellationToken cancellationToken = default)
+        public Task<ResourceSnapshot<ProjectionResource>> UpdateAsync(ResourceNamespace @namespace, string name, PutKnowledgeSourceRequest request, string etag, CancellationToken cancellationToken = default)
         {
-            if (WriteFailure is not null) return Task.FromException<ResourceSnapshot<KnowledgeSourceResource>>(WriteFailure);
+            if (WriteFailure is not null) return Task.FromException<ResourceSnapshot<ProjectionResource>>(WriteFailure);
             UpdatedRequest = request; UpdatedEtag = etag; CurrentEtag = "\"etag-2\""; ReadOverride = null;
             if (source is not null) source = source with { Definition = request.Properties };
             if (request.RebindDependencies) DependenciesStale = false;
             return source is not null
-                ? Task.FromResult(new ResourceSnapshot<KnowledgeSourceResource>(source, "\"etag-2\""))
+                ? Task.FromResult(new ResourceSnapshot<ProjectionResource>(source, "\"etag-2\""))
                 : throw new NotSupportedException();
         }
-        public Task<ResourceSnapshot<KnowledgeSourceResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string etag, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ResourceSnapshot<ProjectionResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string etag, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task DeleteAsync(ResourceNamespace @namespace, string name, string etag, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<KnowledgeSourceReadiness> GetReadinessAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default)
         {

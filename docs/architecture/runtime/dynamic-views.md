@@ -159,7 +159,7 @@ Structural anchors: **Tool execution pipeline**, **Resource-family services**, *
 
 ## Acquire, project, and retrieve Knowledge
 
-Data Sources own governed acquisition. Knowledge Sources consume the resulting durable Artifacts through a separate projection and expose only immutable Snapshot content to retrieval.
+Data Sources own governed acquisition. A Projection can consume retained acquisitions and publish retained results independently. The following path shows a Flow-backed Projection that publishes an Artifact Snapshot for retrieval.
 
 ```mermaid
 sequenceDiagram
@@ -168,7 +168,7 @@ sequenceDiagram
     participant Flow as Flow engine
     participant Tools as Tool execution pipeline
     participant Artifacts as Artifact services
-    participant Knowledge as Knowledge services
+    participant Knowledge as Projection services
     Caller->>Data: Start acquisition in a Workspace
     Data->>Data: Resolve visible active profile revision
     Data->>Data: Pin Flow, Tool, provider, limits, and policies
@@ -223,7 +223,7 @@ sequenceDiagram
 
 Structural anchors: **Runtime execution**, **Tool execution pipeline**, the external **AEP extensions** system, and optional provider services. Decisions: [ADR-0026](../../decisions/0026-out-of-process-aep-model-provider-extensions.md), [ADR-0027](../../decisions/0027-aep-tool-contributions-resolve-to-mcp.md), [ADR-0028](../../decisions/0028-tool-providers-governed-catalog.md), [ADR-0065](../../decisions/0065-model-providers-bind-extension-contributions.md), and [ADR-0094](../../decisions/0094-aep-extensions-initiate-enrollment.md).
 
-## Native Knowledge content access
+## Native Projection snapshot access
 
 ```mermaid
 sequenceDiagram

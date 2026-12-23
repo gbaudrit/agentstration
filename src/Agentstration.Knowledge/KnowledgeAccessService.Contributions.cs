@@ -32,7 +32,7 @@ public sealed partial class KnowledgeAccessService
         if (token.Contribution != selection) throw Error("knowledge_access_cursor_contribution_mismatch");
     }
 
-    public async Task<KnowledgeStructureDescription> DescribeAsync(KnowledgeSourceId id, KnowledgeDescribeRequest request, CancellationToken ct, IReadOnlyCollection<ResourceReference>? exposedTools = null, bool agent = false)
+    public async Task<KnowledgeStructureDescription> DescribeAsync(ProjectionId id, KnowledgeDescribeRequest request, CancellationToken ct, IReadOnlyCollection<ResourceReference>? exposedTools = null, bool agent = false)
     {
         var source = await SourceAsync(id, false, ct);
         var address = new ScopedResourceAddress(request.ExposureScope is null ? Consumer() : ResourceScopeRef.Parse(request.ExposureScope), source.Namespace, KnowledgeResourceKinds.KnowledgeToolExposureVersion, request.Exposure);
