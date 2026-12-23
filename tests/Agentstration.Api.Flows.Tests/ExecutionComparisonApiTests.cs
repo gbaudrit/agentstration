@@ -397,7 +397,10 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
-    public async Task ExecutionComparisonSharesTheDependencyBudgetAcrossTheSelection()
+    [DataRow(33, 33, 1)]
+    [DataRow(64, 0, -1)]
+    [DataRow(65, 0, 0)]
+    public async Task ExecutionComparisonReportsSharedAndPerRunDependencyLimits(int firstCount, int secondCount, int boundedIndex)
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
         using var client = factory.CreateClient();
@@ -405,9 +408,9 @@ public sealed partial class FlowTests
         var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
         var flows = factory.Services.GetRequiredService<IFlowRepository>();
         var selection = new List<ExecutionComparisonReference>();
-        foreach (var name in new[] { "first", "second" })
+        foreach (var (name, count) in new[] { ("first", firstCount), ("second", secondCount) })
         {
-            var children = Enumerable.Range(0, 33).Select(index => $"{name}-{index}").ToArray();
+            var children = Enumerable.Range(0, count).Select(index => $"{name}-{index}").ToArray();
             var root = ComparisonFlow(caller, name,
                 [new() { StepName = "attached", StepType = "flowCall", Status = FlowStepRunStatus.Succeeded, ChildFlowRunIds = children }]);
             await flows.CreateRunAsync(root with { AuthorityCoordinated = true }, default);
@@ -418,18 +421,21 @@ public sealed partial class FlowTests
             selection.Add(new("FlowRun", scope.Value, name));
         }
 
-        using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(selection, 0));
+        using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(selection, boundedIndex == 0 ? 1 : 0));
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         var result = (await response.Content.ReadFromJsonAsync<ExecutionComparison>())!;
-        Assert.IsFalse(result.Runs[0].DependencyReadLimitReached);
-        Assert.AreEqual("Complete", result.Runs[0].Inclusive.ProviderTotal.Coverage);
-        var bounded = result.Runs[1];
-        Assert.IsTrue(bounded.DependencyReadLimitReached);
-        Assert.IsTrue(bounded.HasIncompleteCausalEvidence);
-        Assert.AreEqual("Complete", bounded.Direct.ProviderTotal.Coverage);
-        Assert.AreEqual("Partial", bounded.Inclusive.ProviderTotal.Coverage);
-        Assert.AreEqual("Partial", bounded.Preparation.EvidenceCoverage);
-        Assert.AreEqual(new ExecutionMetricDelta(null, null, "partial_coverage"), bounded.Deltas!.Inclusive.ProviderTotal);
+        for (var index = 0; index < result.Runs.Count; index++)
+        {
+            var row = result.Runs[index];
+            var bounded = index == boundedIndex;
+            Assert.AreEqual(bounded, row.DependencyReadLimitReached);
+            Assert.AreEqual(bounded, row.HasIncompleteCausalEvidence);
+            Assert.AreEqual("Complete", row.Direct.ProviderTotal.Coverage);
+            Assert.AreEqual(bounded ? "Partial" : "Complete", row.Inclusive.ProviderTotal.Coverage);
+            Assert.AreEqual(bounded ? "Partial" : "Complete", row.Preparation.EvidenceCoverage);
+            if (bounded)
+                Assert.AreEqual(new ExecutionMetricDelta(null, null, "partial_coverage"), row.Deltas!.Inclusive.ProviderTotal);
+        }
     }
 
     [TestMethod]

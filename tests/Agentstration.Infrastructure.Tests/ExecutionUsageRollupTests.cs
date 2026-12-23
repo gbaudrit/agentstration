@@ -169,9 +169,30 @@ public sealed class ExecutionUsageRollupTests
         }, default);
 
         Assert.AreEqual(64, reads);
+        Assert.IsTrue(result.DependencyReadLimitReached);
         Assert.IsEmpty(result.Dependencies);
         Assert.AreEqual(5L, result.Inclusive.Total.Value);
         Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Inclusive.Total.Coverage);
+    }
+
+    [TestMethod]
+    public async Task PriorPreparationReadLimitDoesNotLowerInclusiveCoverage()
+    {
+        var publications = Enumerable.Range(0, 65).Select(index => Node(Flow($"prior-{index}"), 1)).ToArray();
+        var root = Node(Flow("root"), 5, facts: publications
+            .Select(node => new ExecutionCausalEvidence(ExecutionCausalEvidenceKind.ReusedPreparation,
+                node.Direct.Reference.RunId, node.Direct.Reference.RunId)).ToArray());
+        var lookup = publications.ToDictionary(node => node.Direct.Reference);
+
+        var result = await ExecutionUsageRollup.ReadAsync(root,
+            (key, _) => Task.FromResult(lookup.GetValueOrDefault(key)), default);
+
+        Assert.IsTrue(result.DependencyReadLimitReached);
+        Assert.IsFalse(result.HasIncompleteEvidence);
+        Assert.HasCount(64, result.Preparation.PriorObservations);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Preparation.EvidenceCoverage);
+        Assert.AreEqual(5L, result.Inclusive.Total.Value);
+        Assert.AreEqual(ExecutionMetricCoverage.Complete, result.Inclusive.Total.Coverage);
     }
 
     [TestMethod]

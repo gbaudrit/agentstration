@@ -109,7 +109,8 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
                     .Select(item => new ComparedPriorPreparation(PublicReference(item.Run, direct.LogicalScope),
                         item.Kind.ToString(), Tokens(item.ObservedDirectTokens))).ToArray()),
             ProjectTools(tools),
-            metrics.HasIncompleteEvidence || row.LimitReached, metrics.HasUnknownToolConsumption, row.LimitReached,
+            metrics.HasIncompleteEvidence || row.LimitReached, metrics.HasUnknownToolConsumption,
+            row.LimitReached || metrics.DependencyReadLimitReached,
             Evidence(direct), baseline is null ? null : Deltas(row, baseline));
     }
 

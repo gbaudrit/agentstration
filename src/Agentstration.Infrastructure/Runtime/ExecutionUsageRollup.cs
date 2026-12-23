@@ -16,7 +16,10 @@ public sealed record ExecutionPreparationMetrics(ExecutionTokenMetrics Attribute
 
 public sealed record ExecutionInclusiveMetrics(ExecutionDirectMetrics Direct, ExecutionTokenMetrics Inclusive,
     ExecutionMetricsState State, ExecutionPreparationMetrics Preparation, IReadOnlyList<ExecutionUsageDependency> Dependencies,
-    bool HasIncompleteEvidence, bool HasUnknownToolConsumption);
+    bool HasIncompleteEvidence, bool HasUnknownToolConsumption)
+{
+    internal bool DependencyReadLimitReached { get; init; }
+}
 
 internal sealed record ExecutionUsageNode(ExecutionDirectMetrics Direct, ExactExecutionScope? Scope, FlowRun? Flow,
     IReadOnlyList<ExecutionCausalEvidence> Facts, bool HasLegacyPreparation, bool HasUnclassifiedTools)
@@ -42,6 +45,7 @@ internal static class ExecutionUsageRollup
         var edges = new HashSet<ExecutionUsageDependency>();
         pending.Enqueue((root, 0));
         var incomplete = false;
+        var readLimitReached = false;
         var remainingEdges = MaxEdges;
         while (pending.TryDequeue(out var current))
         {
@@ -65,6 +69,7 @@ internal static class ExecutionUsageRollup
                     if (loaded.Count > MaxDependencyReads)
                     {
                         incomplete = true;
+                        readLimitReached = true;
                         continue;
                     }
                     child = await LoadAsync(reference, load, token);
@@ -94,16 +99,17 @@ internal static class ExecutionUsageRollup
         var partial = incomplete || unknownPreparation || collecting;
         var components = OverlapComponents(nodes.Select(node => node.Direct));
         var prep = Sum(components, partial, preparationRefs);
-        var (prior, missingPrior) = await PriorPreparationAsync(nodes, loaded, load, token);
+        var (prior, missingPrior, priorReadLimitReached) = await PriorPreparationAsync(nodes, loaded, load, token);
         return new(root.Direct, Sum(components, partial),
             collecting ? ExecutionMetricsState.Collecting : ExecutionMetricsState.Final,
             new(prep, partial || missingPrior ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Complete,
                 facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.ReusedPreparation),
                 facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.SharedPreparation), unknownPreparation || incomplete, prior),
-            edges.ToArray(), partial, nodes.Any(node => node.HasUnclassifiedTools));
+            edges.ToArray(), partial, nodes.Any(node => node.HasUnclassifiedTools))
+        { DependencyReadLimitReached = readLimitReached || priorReadLimitReached };
     }
 
-    private static async Task<(IReadOnlyList<ExecutionPriorPreparation> Observations, bool Incomplete)> PriorPreparationAsync(
+    private static async Task<(IReadOnlyList<ExecutionPriorPreparation> Observations, bool Incomplete, bool ReadLimitReached)> PriorPreparationAsync(
         IReadOnlyList<ExecutionUsageNode> nodes, Dictionary<ExecutionRunReference, ExecutionUsageNode?> loaded,
         Func<ExecutionRunReference, CancellationToken, Task<ExecutionUsageNode?>> load, CancellationToken token)
     {
@@ -117,7 +123,7 @@ internal static class ExecutionUsageRollup
                 var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, node.Direct.Reference.Scope, fact.FlowRunId);
                 if (!loaded.TryGetValue(reference, out var publication))
                 {
-                    if (loaded.Count > MaxDependencyReads) return (result.Values.ToArray(), true);
+                    if (loaded.Count > MaxDependencyReads) return (result.Values.ToArray(), true, true);
                     publication = await LoadAsync(reference, load, token);
                     loaded.Add(reference, publication);
                 }
@@ -128,7 +134,7 @@ internal static class ExecutionUsageRollup
                 }
                 result.TryAdd((reference, fact.Kind), new(reference, fact.Kind, publication.Direct.Tokens));
             }
-        return (result.Values.ToArray(), incomplete);
+        return (result.Values.ToArray(), incomplete, false);
     }
 
     private static async Task<ExecutionUsageNode?> LoadAsync(ExecutionRunReference reference,
