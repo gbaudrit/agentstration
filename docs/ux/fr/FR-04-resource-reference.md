@@ -51,12 +51,12 @@ None
 - [ ] The two themes, en-US/fr-FR, mobile layout and focus behavior pass; no external UI library is required.
 
 ## UX test scenario follow-up
-Scenario children [#1101](https://github.com/gbaudrit/agentstration/issues/1101) are published and natively attached. Their new reusable journeys wait for explicit maintainer UX validation and merged implementation PR. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
+Scenario children [#1101](https://github.com/gbaudrit/agentstration/issues/1101) were published under the initial hierarchy. Reconcile them as native Tasks under the independent UX coverage Feature, preserving native implementation dependencies. Their reusable Playwright journeys are separate from UX review and wait for implementation closure, completed applicable UX review with explicit maintainer acceptance (or direct acceptance for unstaged work), and implementation PR merge into the relevant delivery branch. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
 
 Routes: `/agents/new`, `/agents/{Name}`. Fixtures: a deterministic authorized catalog spanning several result pages (the prototype uses 72 profiles), repeated display/technical names in distinct scopes/namespaces, several providers/models, inaccessible profiles, a selected profile outside the filtered page and an unavailable current profile. Actions: expand inline, search by each field, narrow filters, page, select, clear, save/reopen and simulate late/failed lookup responses. Success: exact selection persists, search leaves the draft clean and bounded queries are observed. Expected failures: no matches can be cleared; unavailable selection is retained and explained; inaccessible results/counts are absent; a late response cannot replace the newest results. No live provider calls are needed.
 
 ## Additional context
-Local planning ID: FR-04. The prototype validates interaction intent, not production query scalability. Any API addition stays in the Models family and uses its existing authorization/service boundary. Proposed labels: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-04. The prototype validates interaction intent, not production query scalability. Any API addition stays in the Models family and uses its existing authorization/service boundary. Proposed labels: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Inline catalog prototype](../maquette-ecran-type.md), [field inventory](../unification-des-formulaires.md).

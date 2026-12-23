@@ -45,13 +45,18 @@ Use the structured issue forms instead of a blank issue:
 
 - **Bug report** for reproducible behavior that contradicts an existing expectation;
 - **Feature request** for a new user-facing or product capability;
-- **Technical task** for architecture, refactoring, performance, testing, security, technical debt, technical documentation, or developer-experience work.
+- **Technical task** for architecture, refactoring, performance, testing, security, technical debt, technical documentation, or developer-experience work;
+- **Dedicated review forms** for security and UX review and final Feature delivery validation; their evidence-producing leaf issues use native `Review Task` with `technical-task`, while implementation and reusable Playwright scenario work use native `Task`. Review Stages use `Stage`, and corrective defects use `Bug`;
+- **Task Group** for an optional, non-recursive group of related Tasks or Review Tasks under a Stage. Use the dedicated form with native `Task Group` and `technical-task` for a meaningful shared outcome or delegation boundary; leave simple work directly under its Stage. Keep Bugs as direct children of Remediation and final validation directly under its Epic or Feature;
+- **Epic architecture and planning, integration preparation, and Epic delivery validation** are mandatory dedicated native forms for every Epic. The first two are direct Stages and the last is a direct Review Task. Group transverse work under these Stages without artificial Features. Select the native role independently of labels; use the Technical task form with native `Review Task` for evidence-only reviews without a dedicated form.
+
+Each staged implementation Feature has exactly one implementation Stage. Use Tasks for technical or functional slices, optional Task Groups for independently coordinable shared outcomes, and native dependencies on the smallest necessary prerequisite for sequencing and cross-Feature handoffs. Stages distinguish delivery responsibilities such as implementation, security review, UX review and remediation; they do not subdivide implementation by component, contract, agent or workstream.
 
 Write issue titles and bodies in English, search for duplicates, and keep titles outcome-focused without type or priority prefixes. Maintainers assign `priority:P1`, `priority:P2`, or `priority:P3` during triage according to the criteria in the [GitHub governance guide](docs/contributing/github-governance.md). Agent-led triage remains pending until a maintainer confirms it. Feature requests and technical tasks require testable acceptance criteria; technical tasks also require an explicit validation plan. Report vulnerabilities privately through the Security Advisory link in the issue chooser.
 
 ## Branches and commits
 
-Development follows trunk-based development with short-lived branches and pull requests into `main`. Useful prefixes include `feature/`, `fix/`, `docs/`, `refactor/`, and `codex/`. GitFlow and long-lived integration branches are not used.
+Development follows trunk-based development with short-lived branches and pull requests into `main`, or a designated temporary Epic integration branch when coordinated delivery requires it. Features use their explicit delivery target (inherited Epic target when assigned, otherwise `main`) and may close there after qualification. The Epic closes only after aggregate validation and integration into `main`. Staged implementation and remediation may use an explicitly designated candidate branch before final Feature delivery. Useful prefixes include `feature/`, `fix/`, `docs/`, `refactor/`, and `codex/`. GitFlow and long-lived integration branches are not used.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) with one of these primary types:
 
@@ -72,7 +77,7 @@ Keep the subject imperative and describe breaking changes explicitly in the comm
 
 ## Pull requests
 
-Open a focused pull request into `main`, complete the short template, and keep it current with the target branch. CI must pass, review conversations must be resolved, and the final merge should use squash merge. Delete the source branch after merge.
+Open a focused pull request into the designated delivery target, complete the short template, and keep it current with the target branch. CI must pass, review conversations must be resolved, and the final merge should use squash merge. Delete the source branch after merge.
 
 Use the same Conventional Commit form for the pull request title: `type(scope): description`, with an optional scope and optional `!` for a breaking change. The allowed types are `feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`, and `perf`.
 
