@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Http.Diagnostics;
+using Agentstration.Runtime.Worker.Core;
 using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,7 +27,8 @@ public sealed partial class AwpWorkerClientTests
         using var handler = new UnavailableEnrollmentHandler();
         var factory = new EnrollmentHttpFactory(handler);
         var provider = new AwpWorkerCredentialProvider(configured, factory, NullLogger<AwpWorkerCredentialProvider>.Instance);
-        using var service = new AwpRuntimeWorkerService(configured, provider,
+        using var service = new AwpRuntimeWorkerService(configured,
+            new("fixture", [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1"])]), provider,
             new AwpAssignmentRunner(new AwpAssignmentExecutor(NullLoggerFactory.Instance, NullLogger<AwpAssignmentExecutor>.Instance),
                 TimeProvider.System, NullLogger<AwpRuntimeWorkerService>.Instance),
             new RuntimeWorkerReadiness(), TimeProvider.System, factory, NullLogger<AwpRuntimeWorkerService>.Instance);

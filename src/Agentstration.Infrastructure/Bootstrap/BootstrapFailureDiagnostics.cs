@@ -4,6 +4,7 @@ using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Models;
 using Agentstration.Resources;
+using Agentstration.Web.Hosting;
 
 namespace Agentstration.Infrastructure.Bootstrap;
 
@@ -14,6 +15,13 @@ internal static class BootstrapFailureDiagnostics
     {
         var (category, code) = exception switch
         {
+            DeclarativeBootstrapException { InnerException: BootstrapDependencyException dependency } =>
+                (dependency.Code.EndsWith("denied", StringComparison.Ordinal) ? "access" : "dependency", dependency.Code),
+            BootstrapDependencyException value => (value.Code.EndsWith("denied", StringComparison.Ordinal) ? "access" : "dependency", value.Code),
+            Agentstration.ResourceManagement.ResourceAccessPolicyException value =>
+                (value.Code.Contains("denied", StringComparison.Ordinal) ? "access" : "validation", value.Code),
+            Agentstration.ResourceManagement.ResourceScopeAccessDeniedException => ("access", "bootstrap_access_denied"),
+            _ when exception.Message.StartsWith("[bootstrap_dependency_timeout]", StringComparison.Ordinal) => ("timeout", "bootstrap_dependency_timeout"),
             DataSourceAcquisitionException value => ("dependency", value.Code),
             Agentstration.Storage.StorageException value => ("dependency", value.Code),
             Agentstration.Schemas.SchemaValidationException value => ("validation", value.Code),

@@ -11,6 +11,29 @@ namespace Agentstration.Web.Tests;
 public sealed partial class ApiClientTests
 {
     [TestMethod]
+    public async Task ConnectedServiceTypeExactReadPreservesScopeNamespaceAndEtag()
+    {
+        var value = new ConnectedServiceTypeResource
+        {
+            Uid = Guid.NewGuid(), ApiVersion = ResourceApiVersions.CoreV1, Kind = "ConnectedServiceType",
+            Metadata = new() { Name = "type", Namespace = new("catalog") }, ScopeRef = ResourceScopeRef.Instance,
+            Definition = new() { DisplayName = "Type", PreferredVersion = "1.0.0", Versions = [] }
+        };
+        string? path = null;
+        using var http = new HttpClient(new StubHandler(request =>
+        {
+            path = request.RequestUri!.PathAndQuery;
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
+            response.Headers.ETag = new EntityTagHeaderValue("\"type-1\"");
+            return response;
+        })) { BaseAddress = new("http://localhost/") };
+        var result = await new ConnectedServicesApiClient(http).GetTypeAsync(new(ResourceScopeRef.Instance, value.Namespace, value.Kind, value.Name), default);
+        Assert.AreEqual("/api/connected-service-types/type?scopeRef=%2Finstance&namespace=catalog", path);
+        Assert.AreEqual(value.Uid, result.Value.Uid);
+        Assert.AreEqual("\"type-1\"", result.ETag);
+    }
+
+    [TestMethod]
     public async Task ConnectedServicesClientReadsGovernedTypeResources()
     {
         var type = new ConnectedServiceTypeResource

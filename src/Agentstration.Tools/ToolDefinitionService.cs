@@ -26,7 +26,7 @@ public sealed partial class ToolDefinitionService(
     IParameterResolver? parameters = null,
     ISecretAccessAuthorizer? secretAccess = null,
     IResourceScopeOperations? scopeOperations = null,
-    IToolRelayContract? relayContract = null)
+    ToolAccessService? toolAccess = null, IToolRelayContract? relayContract = null)
 {
     private const string JsonSchemaFormat = "json-schema";
 
@@ -82,9 +82,7 @@ public sealed partial class ToolDefinitionService(
         bool fromAcquisition,
         CancellationToken cancellationToken)
     {
-        Validate(resource);
-        if ((internalTools ?? []).Any(value => string.Equals(value.Definition.Name, resource.Name, StringComparison.Ordinal)))
-            throw new ToolDefinitionValidationException("tool_definition_name_reserved", $"ToolDefinition name '{resource.Name}' is reserved by an internal Agentstration MCP Tool.");
+        ValidateForWrite(resource);
         var scopeRef = resource.ScopeRef!.Value;
         if (resource.Definition is RelayToolDefinitionProperties relay)
         {
@@ -256,12 +254,26 @@ public sealed partial class ToolDefinitionService(
         return JsonNode.DeepEquals(JsonNode.Parse(left.Value.GetRawText()), JsonNode.Parse(right.Value.GetRawText()));
     }
 
+    private void ValidateForWrite(ToolDefinitionResource resource)
+    {
+        Validate(resource);
+        if ((internalTools ?? []).Any(value => string.Equals(value.Definition.Name, resource.Name, StringComparison.Ordinal)))
+            throw new ToolDefinitionValidationException("tool_definition_name_reserved", $"ToolDefinition name '{resource.Name}' is reserved by an internal Agentstration MCP Tool.");
+    }
+
     private static void Validate(ToolDefinitionResource resource)
     {
         if (resource.Definition is null)
             throw new ToolDefinitionValidationException("tool_definition_invalid", "A ToolDefinition requires a typed definition.");
         if (resource.Definition.Bindings is null || resource.Definition is RelayToolDefinitionProperties { Target: null })
             throw new ToolDefinitionValidationException("tool_definition_binding_invalid", "A relay requires its target and binding collection.");
+        if (resource.Definition.Metadata is null || resource.Definition.Metadata.Count > 32
+            || resource.Definition.Metadata.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 128
+                || pair.Key.StartsWith("agentstration.toolDefinition", StringComparison.Ordinal)
+                || pair.Key is "agentstration.toolPublicationUid" or "agentstration.relayDepth"
+                || pair.Value.ValueKind == JsonValueKind.Undefined)
+            || JsonSerializer.SerializeToUtf8Bytes(resource.Definition.Metadata).Length > 16 * 1024)
+            throw new ToolDefinitionValidationException("tool_definition_metadata_invalid", "Tool declaration metadata must be bounded and cannot override platform identity.");
         if (resource.Kind != ToolResourceKinds.ToolDefinition || resource.ApiVersion != ResourceApiVersions.CoreV1)
             throw new ToolDefinitionValidationException("tool_definition_identity_invalid", "ToolDefinition kind and apiVersion are required.");
         if (resource.ScopeRef is null)
@@ -418,7 +430,7 @@ public sealed partial class ToolDefinitionService(
                 ExternalId = definition.Name,
                 Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = firstSeen, LastSeenAt = now },
                 Schema = new ToolSchema { Input = definition.Definition.InputSchema.Clone(), Output = definition.Definition.OutputSchema?.Clone() },
-                Metadata = new Dictionary<string, JsonElement>
+                Metadata = new Dictionary<string, JsonElement>(definition.Definition.Metadata, StringComparer.Ordinal)
                 {
                     ["agentstration.toolDefinitionUid"] = JsonSerializer.SerializeToElement(definitionUid ?? definition.Uid),
                     ["agentstration.toolPublicationUid"] = JsonSerializer.SerializeToElement(definition.Uid),

@@ -16,7 +16,7 @@ foreach ($path in @('src/Agentstration.ResourcePlanning.Storage.PostgreSql/Migra
 $result = & (Join-Path $PSScriptRoot 'classify-changes.ps1') -Paths @('docs/contributing/testing.md')
 Require (-not ($result.storage -or $result.dotnet -or $result.aep -or $result.container -or $result.extensionImages)) 'Documentation should skip expensive jobs.'
 $extensions = & (Join-Path $PSScriptRoot 'extensions/classify-changes.ps1') -RunEverything
-foreach ($path in @('src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Program.cs', 'Dockerfile.worker', 'deploy/images/workers/maf-worker.json', 'scripts/packaging/worker_smoke.py', 'scripts/packaging/maf-worker.smoke.compose.yml', 'awp/src/Agentstration.Awp.Abstractions/AwpProtocol.cs')) {
+foreach ($path in @('src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Program.cs', 'src/Agentstration.Runtime.Worker.Core/AwpAssignmentRunner.cs', 'Dockerfile.worker', 'deploy/images/workers/maf-worker.json', 'scripts/packaging/worker_smoke.py', 'scripts/packaging/maf-worker.smoke.compose.yml', 'awp/src/Agentstration.Awp.Abstractions/AwpProtocol.cs')) {
     $selection = & (Join-Path $PSScriptRoot 'classify-changes.ps1') -Paths @($path)
     Require ($selection.extensionImages -and ($selection.imageIds -join ',') -eq 'maf-worker,server') "Worker inputs must validate the Worker and its real preview composition: $path"
 }

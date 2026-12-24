@@ -1,13 +1,16 @@
 using Agentstration.Aep.Abstractions;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.Tools;
 
-public sealed class AepEnrollmentToolProvisioner(
+public sealed partial class AepEnrollmentToolProvisioner(
     ToolManagementService tools,
+    ToolSetService toolSets,
+    IResourceStore store,
     IResourceGovernanceContext governance) : IAepEnrollmentResourceProvisioner
 {
     public async Task ProvisionAsync(
@@ -15,15 +18,21 @@ public sealed class AepEnrollmentToolProvisioner(
         AepManifest? authenticatedManifest,
         CancellationToken cancellationToken)
     {
+        if (authenticatedManifest is not null)
+        {
+            var errors = AepToolSetDescriptorValidator.Validate(authenticatedManifest);
+            if (errors.Count > 0) throw new ToolResourceValidationException(string.Join(" ", errors));
+        }
         var scopeRef = registration.ScopeRef
             ?? throw new ToolResourceValidationException("The Extension Registration has no ownership scope.");
         var extensionId = authenticatedManifest?.Extension.Id
             ?? registration.Definition.ExpectedExtensionId
             ?? registration.Name;
-        using var governanceScope = governance.Push(ResourceGovernance.Extension(
+        var authority = ResourceGovernance.Extension(
             $"{scopeRef.Value}/{registration.Kind}/{registration.Namespace}/{registration.Name}",
             extensionId,
-            authenticatedManifest?.Extension.Version));
+            authenticatedManifest?.Extension.Version, registration.Uid);
+        using var governanceScope = governance.Push(authority);
         var extensionReference = new ResourceReference(registration.Name, scopeRef, registration.Namespace);
         var provider = new ToolProviderResource
         {
@@ -63,6 +72,15 @@ public sealed class AepEnrollmentToolProvisioner(
             .SelectMany(value => value.RequiredTools ?? [])
             .ToHashSet(StringComparer.Ordinal);
         _ = await tools.RefreshDiscoveryExactAsync(scopeRef, provider.Name, provider.Namespace, requiredTools, cancellationToken);
+
+        if (requiredTools.Count == 0 && (authenticatedManifest?.Contributions.ToolSets?.Count ?? 0) == 0) return;
+        var materialized = (await store.ListExactAsync<ToolResource>(scopeRef,
+                ToolResourceKinds.Tool, 0, int.MaxValue, cancellationToken))
+            .Where(value => value.Value.Namespace == provider.Namespace
+                && value.Value.Definition.Provider?.Name == provider.Name
+                && value.Value.Definition.Provider.ScopeRef == scopeRef)
+            .ToArray();
+        await ProvisionToolSetsAsync(registration, authenticatedManifest, scopeRef, authority, materialized, cancellationToken);
     }
 
     private static bool IsOwnedBy(ToolProviderResource provider, ResourceReference extension) =>

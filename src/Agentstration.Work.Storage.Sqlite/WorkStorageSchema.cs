@@ -42,6 +42,13 @@ public static class SqliteWorkServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         services.AddDbContextFactory<WorkDbContext>(options => options.UseSqlite(connectionString));
         services.AddSingleton<IWorkItemRepository, SqliteWorkItemRepository>();
+        services.AddSingleton<IWorkPlanRepository, SqliteWorkPlanRepository>();
+        services.AddSingleton<IWorkProjectRepository, SqliteWorkProjectRepository>();
+        services.AddSingleton<IWorkProjectSharingRepository, SqliteWorkProjectSharingRepository>();
+        services.AddSingleton<IWorkDataRepository, SqliteWorkDataRepository>();
+        services.AddSingleton<IWorkUsageRepository, SqliteWorkUsageRepository>();
+        services.AddSingleton<IWorkTaskDeliveryRepository, SqliteWorkTaskDeliveryRepository>();
+        services.AddSingleton<IWorkTaskOperationRepository, SqliteWorkTaskOperationRepository>();
         services.AddSingleton<IWorkplaceRepository, SqliteWorkplaceRepository>();
         return services;
     }

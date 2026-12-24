@@ -8,6 +8,9 @@ public enum SecurityAuditOutcome
 
 public static class SecurityAuditActions
 {
+    public const string WorkPlanningToolInvoked = "work.planning.tool.invoked";
+    public const string WorkTaskProviderInvoked = "work.task-provider.invoked";
+
     public const string ExtensionConfigurationSaved = "extension-configuration.saved";
     public const string ExtensionConfigurationApplied = "extension-configuration.applied";
     public const string ExtensionConfigurationFailed = "extension-configuration.failed";
@@ -99,6 +102,8 @@ public static class SecurityAuditActions
     public const string SchemaCreated = "schema.created";
     public const string SchemaUpdated = "schema.updated";
     public const string SchemaVersionPublished = "schema.version-published";
+    public const string ResourceCollectionDefaultsSet = "resource.collection-defaults-set";
+    public const string ResourceOperationalStateSet = "resource.operational-state-set";
     public const string ResourceAccessPolicySet = "resource-access.policy-set";
     public const string ResourceAccessPolicyDeleted = "resource-access.policy-deleted";
     public const string ResourceAccessEvaluated = "resource-access.evaluated";

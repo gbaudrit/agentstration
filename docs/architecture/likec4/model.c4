@@ -115,12 +115,16 @@ model {
             description 'Tool catalog, providers, hooks, governance audit, and MCP transport'
           }
 
+          codingApi = component 'Coding.Api' {
+            description 'Authorized Project/task repository selection and provider-specific PR transport'
+          }
+
           workApi = component 'Work.Api' {
             description 'Work resource lifecycle and interaction transport'
           }
 
           workplaceApi = component 'Workplace.Api' {
-            description 'Workplace administration, task operations, notifications, and realtime transport'
+            description 'Workplace administration, task operations, Project sharing, notifications, and realtime transport'
           }
         }
       }
@@ -134,11 +138,15 @@ model {
       }
 
       distribution = component 'Distribution and bootstrap' {
-        description 'API-driven Bootstrap profiles, Pack and Source distribution, plus bounded startup initialization'
+        description 'API-driven Bootstrap profiles, Pack and Source distribution, pinned Workspace seed acquisition and explicit Project-sharing handover, plus bounded startup initialization'
+      }
+
+      coding = component 'Coding application' {
+        description 'Private Project/task repository selection and recoverable delivery from frozen native evidence through protected Git and draft PR connections to shared progress and usage'
       }
 
       work = component 'Work and Workplace application' {
-        description 'Functional Work Item lifecycle, interactions, notifications, projections, and execution submission'
+        description 'Functional Work Item lifecycle, interactions, notifications, projections, portable Project sharing, allocation and native issue prerequisite admission, native HarnessProfile publication/export, revision-pinned task execution evidence, terminal canonical usage capture/corrections/shared rollups, and execution submission'
       }
 
       flow = component 'Flow engine' {
@@ -146,7 +154,7 @@ model {
       }
 
       runtime = component 'Runtime execution' {
-        description 'Durable technical Runs, agent materialization, model resolution, attempts, and normalized events'
+        description 'Durable technical Runs, AWP capability placement and pinned material, governed model resolution, fenced attempts, and normalized events'
       }
 
       tools = component 'Tool execution pipeline' {
@@ -160,6 +168,14 @@ model {
       scheduling = component 'Scheduling and background processing' {
         description 'API-driven Trigger administration and run-now commands, plus internal scheduling, reconciliation, refresh, and recovery workers'
       }
+    }
+
+    mafWorker = container 'MAF AWP worker' {
+      description 'Independent Microsoft Agent Framework execution using shared Worker Core enrollment, claims, leases and fencing; no server database access'
+    }
+
+    codingWorker = container 'Native Coding AWP worker' {
+      description 'Optional single-assignment coding-cli worker and Bubblewrap-isolated native helper; pinned local bare cache, bounded patch/check/usage and optional staged UTF-8 file evidence, no server storage'
     }
 
     console = container 'Operations Console host' {
@@ -179,7 +195,7 @@ model {
     }
 
     workData = container 'Work data' {
-      description 'Functional Work Items, interactions, notifications, events, and results'
+      description 'Functional Work Items, interactions, notifications, events, results, indexed task attempt receipts, frozen delivery intents/CAS receipts and immutable usage ledger, and private Project sharing intents/projections'
     }
 
     flowData = container 'Flow data' {
@@ -196,7 +212,7 @@ model {
   }
 
   aepExtensions = softwareSystem 'AEP extensions' {
-    description 'Independently deployable provider and utility adapters enrolled with Agentstration, including optional PostgreSQL JSONB ASC document/query storage'
+    description 'Independently deployable provider and utility adapters enrolled with Agentstration, including optional PostgreSQL JSONB ASC document/query storage and generic authenticated Git reads/CAS publication used by the Project sharing adapter'
   }
 
   providerServices = softwareSystem 'Optional provider services' {
@@ -217,6 +233,9 @@ model {
   endUser -> agentstration.workplace 'Uses'
   operator -> agentstration.console 'Administers and supervises'
   apiConsumer -> agentstration.server 'Invokes governed APIs'
+  agentstration.mafWorker -> agentstration.server 'Claims AWP assignments and invokes governed operations'
+  agentstration.codingWorker -> agentstration.server 'Claims compatible AWP assignments and reports fenced evidence'
+
   agentstration.console -> agentstration.server 'Uses Management, Work, Flow, and Runtime APIs'
   agentstration.workplace -> agentstration.server 'Uses Entry, Work, interaction, and realtime APIs'
   apiConsumer -> agentstration.server.transport 'Invokes REST, MCP, and realtime APIs'
@@ -234,6 +253,9 @@ model {
   agentstration.server.transport -> agentstration.server.distribution 'Delegates Bootstrap, Pack, and Source distribution use cases'
   agentstration.server.transport -> agentstration.server.scheduling 'Delegates Trigger administration and run-now commands'
   agentstration.server.transport -> agentstration.server.resources 'Delegates resource use cases'
+  agentstration.server.transport -> agentstration.server.coding 'Delegates repository and PR use cases'
+  agentstration.server.coding -> agentstration.server.work 'Checks private Project and task association'
+  agentstration.server.coding -> agentstration.server.tools 'Invokes authorized protected connections'
   agentstration.server.transport -> agentstration.server.work 'Delegates Work and interaction use cases'
   agentstration.server.transport -> agentstration.server.flow 'Delegates Flow use cases'
   agentstration.server.transport -> agentstration.server.runtime 'Delegates Runtime use cases'
@@ -258,6 +280,7 @@ model {
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.platformApis.sourcesApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.executionApis.toolsApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.platformApis.triggersApi 'Composes'
+  agentstration.server.transport.apiAggregator -> agentstration.server.transport.executionApis.codingApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.executionApis.workApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.executionApis.workplaceApi 'Composes'
   agentstration.server.distribution -> agentstration.server.resources 'Applies manifests through owning services'

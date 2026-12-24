@@ -1,4 +1,5 @@
 using Agentstration.Agents;
+using Agentstration.Coding.Contracts;
 using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
 using Agentstration.DataSources.Contracts;
@@ -148,6 +149,7 @@ internal static class OpenApiSuccessResponseCatalog
         if (path == "/api/tasks") return Json<WorkTaskOperationsPageResponse>(200, "List operational Tasks");
         if (path == "/api/tasks/summary") return Json<WorkTaskOperationsCountersResponse>(200, "Get operational Task counters");
         if (path.EndsWith("/activities", StringComparison.OrdinalIgnoreCase)) return Json<IReadOnlyList<WorkTaskActivity>>(200, "List Task activities");
+        if (path.EndsWith("/flow-runs/page", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskFlowRunPageResponse>(200, "List a page of Task Flow Runs");
         if (path.EndsWith("/flow-runs/{runId}", StringComparison.OrdinalIgnoreCase)) return Json<FlowRun>(200, "Get a Task Flow Run");
         if (path.EndsWith("/flow-runs", StringComparison.OrdinalIgnoreCase)) return Json<IReadOnlyList<WorkTaskFlowRunResponse>>(200, "List Task Flow Runs");
         if (path.EndsWith("/pending-actions/{actionId}/respond", StringComparison.OrdinalIgnoreCase)) return Json<PendingActionContract>(200, "Respond to a Task pending action");
@@ -162,6 +164,10 @@ internal static class OpenApiSuccessResponseCatalog
 
     private static OpenApiSuccessResponse? Workplace(string method, string path)
     {
+        if (path.EndsWith("/execution-history", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskExecutionPage>(200, "List exact Task attempts and execution evidence");
+        if (path.Contains("/attempts/{attemptId}/evidence", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskExecutionReceipt>(200, "Record revision-pinned execution evidence");
+        if (path.EndsWith("/results/page", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskHistoryPage<WorkTaskResult>>(200, "List Task result history");
+        if (path.EndsWith("/artifacts/page", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskHistoryPage<WorkTaskArtifactResponse>>(200, "List Task artifact history");
         if (path == "/api/workplace/workspaces") return Json<IReadOnlyList<WorkplaceWorkspaceResponse>>(200, "List Workplace workspaces");
         if (path.StartsWith("/api/entries", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/entries", StringComparison.OrdinalIgnoreCase)
@@ -170,7 +176,64 @@ internal static class OpenApiSuccessResponseCatalog
         if (path.StartsWith("/api/management/workspaces/", StringComparison.OrdinalIgnoreCase)) return DashboardAdministration(method, path);
         if (!path.StartsWith("/api/workspaces/{workspaceName}", StringComparison.OrdinalIgnoreCase)) return null;
 
+        if (path.Contains("/projects/{projectId}/usage", StringComparison.OrdinalIgnoreCase))
+        {
+            if (path.EndsWith("/captures", StringComparison.OrdinalIgnoreCase)) return Json<WorkUsageCapture>(200, "Capture terminal Work usage from durable execution evidence");
+            if (path.EndsWith("/summary", StringComparison.OrdinalIgnoreCase)) return Json<WorkUsageSummary>(200, "Read canonical and quality-separated Work usage rollups");
+            if (path.EndsWith("/publication", StringComparison.OrdinalIgnoreCase)) return Json<WorkSharingOperationResponse>(202, "Publish or recover immutable Work usage");
+            if (path.TrimEnd('/').EndsWith("/usage", StringComparison.OrdinalIgnoreCase)) return Json<WorkUsagePage>(200, "List immutable Work usage history");
+            return Json<WorkUsageEntry>(200, "Read or append an immutable Work usage correction");
+        }
+        if (path.Contains("/coding/", StringComparison.OrdinalIgnoreCase))
+        {
+            if (path.Contains("/coding/deliveries", StringComparison.OrdinalIgnoreCase))
+            {
+                if (method == "POST") return Json<WorkTaskDeliveryOperation>(202, "Accept or recover exact Coding delivery effects");
+                if (path.TrimEnd('/').EndsWith("/deliveries", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskDeliveryPage>(200, "List private Coding delivery receipts");
+                return Json<WorkTaskDeliveryOperation>(200, "Read a private Coding delivery receipt");
+            }
+            if (method == "POST" && path.EndsWith("/harness-configurations", StringComparison.OrdinalIgnoreCase)) return Json<HarnessNativeConfigurationResource>(201, "Publish an immutable native harness configuration");
+            if (method == "GET" && path.Contains("/harness-configurations/", StringComparison.OrdinalIgnoreCase)) return Json<HarnessNativeConfigurationResource>(200, "Get an exact native harness configuration");
+            if (method == "POST" && path.EndsWith("/harness-profiles", StringComparison.OrdinalIgnoreCase)) return Json<HarnessProfileResource>(201, "Create a Workspace HarnessProfile draft");
+            if (path.Contains("/harness-profiles/", StringComparison.OrdinalIgnoreCase))
+            {
+                if (method == "POST" && path.EndsWith("/versions", StringComparison.OrdinalIgnoreCase)) return Json<HarnessProfileVersionResource>(201, "Publish an immutable HarnessProfile version");
+                if (method == "GET" && path.Contains("/versions/", StringComparison.OrdinalIgnoreCase)) return Json<HarnessProfileVersionResource>(200, "Get an exact HarnessProfile version");
+                return Json<HarnessProfileResource>(200, "Get or update a Workspace HarnessProfile draft");
+            }
+            if (method == "POST" && path.EndsWith("/harness-preview", StringComparison.OrdinalIgnoreCase)) return Json<HarnessExportPreview>(200, "Preview pinned native harness files and ownership");
+            if (method == "POST" && path.EndsWith("/harness-export", StringComparison.OrdinalIgnoreCase)) return new(200, typeof(string), "Export pinned native harness files", "Deterministic native configuration archive.", "application/zip");
+        }
+        if (method == "POST" && path.EndsWith("/coding/issues/acknowledge", StringComparison.OrdinalIgnoreCase)) return Json<CodingIssueIntakeResponse>(202, "Acknowledge a uniquely associated repository issue and shared plan");
+        if (method == "GET" && path.EndsWith("/issue-readiness", StringComparison.OrdinalIgnoreCase)) return Json<CodingIssueReadiness>(200, "Observe authoritative repository prerequisites before dispatch");
+        if (method == "POST" && path.EndsWith("/coding/repositories/resolve", StringComparison.OrdinalIgnoreCase)) return Json<CodingRepositorySelection>(200, "Resolve authorized Coding repositories");
+        if (method == "POST" && path.EndsWith("/coding/pull-requests", StringComparison.OrdinalIgnoreCase)) return Json<CodingPullRequestResponse>(202, "Invoke or recover a Coding pull request operation");
         if (path == "/api/workspaces/{workspaceName}") return Json<WorkplaceWorkspaceResponse>(200, "Get a Workplace workspace");
+        if (path.Contains("/sharing/", StringComparison.OrdinalIgnoreCase))
+        {
+            if (method == "POST" && path.EndsWith("/pull", StringComparison.OrdinalIgnoreCase)) return Json<WorkSharingStateResponse>(200, "Synchronize an authorized Project sharing projection");
+            if (method == "POST" && path.EndsWith("/import", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(200, "Explicitly import a shared plan as local draft Work");
+            if (method == "POST") return Json<WorkSharingOperationResponse>(202, "Accept or resume a durable sharing publication");
+            if (method == "GET" && path.EndsWith("/operations", StringComparison.OrdinalIgnoreCase)) return Json<WorkSharingOperationPageResponse>(200, "List private sharing publication receipts");
+            if (method == "GET") return Json<WorkSharingOperationResponse>(200, "Get a private sharing publication receipt");
+        }
+        if (method == "GET" && path.EndsWith("/projects", StringComparison.OrdinalIgnoreCase)) return Json<WorkProjectPageResponse>(200, "List private Workspace Projects");
+        if (method == "POST" && path.EndsWith("/projects", StringComparison.OrdinalIgnoreCase)) return Json<WorkProjectResponse>(201, "Create a private Workspace Project");
+        if (path.EndsWith("/projects/{projectId}", StringComparison.OrdinalIgnoreCase)) return Json<WorkProjectResponse>(200, method == "PUT" ? "Update Project work associations" : "Get a Workspace Project");
+        if (method == "GET" && path.EndsWith("/projects/{projectId}/task-provider", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskProviderRoute>(200, "Discover an explicitly bound external task operation");
+        if (method == "POST" && path.Contains("/projects/{projectId}/task-operations", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskOperationResponse>(202, "Accept or resume an external task operation");
+        if (method == "GET" && path.EndsWith("/task-operations", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskOperationPageResponse>(200, "List private external task operation receipts");
+        if (method == "GET" && path.EndsWith("/task-operations/{operationId}", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskOperationResponse>(200, "Get an external task operation receipt");
+        if (method == "GET" && path.EndsWith("/projects/{projectId}/context", StringComparison.OrdinalIgnoreCase)) return Json<WorkProjectContextResponse>(200, "Resolve current Project binding availability");
+        if (method == "POST" && path.Contains("/work-plans/{planId}/execution", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(202, "Configure or advance durable WorkPlan execution");
+        if (method == "POST" && path.EndsWith("/work-plans", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(201, "Create a WorkPlan");
+        if (method == "POST" && path.EndsWith("/work-plans/{planId}/revisions", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(201, "Revise an inactive WorkPlan");
+        if (method == "GET" && path.EndsWith("/work-plans/{planId}", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(200, "Get a WorkPlan and task readiness");
+        if (method == "GET" && path.EndsWith("/work-plans/{planId}/revisions/{revision}", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanRevisionResponse>(200, "Get an immutable WorkPlan revision");
+        if (method == "GET" && path.EndsWith("/work-plans/{planId}/commands/{commandId}", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanCommandResponse>(200, "Get a WorkPlan command receipt");
+        if (method == "POST" && path.EndsWith("/work-plans/{planId}/validate", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(200, "Validate a WorkPlan revision");
+        if (method == "POST" && path.EndsWith("/work-plans/{planId}/activate", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(200, "Activate a validated WorkPlan");
+        if (method == "POST" && path.EndsWith("/work-plans/{planId}/deactivate", StringComparison.OrdinalIgnoreCase)) return Json<WorkPlanResponse>(200, "Deactivate an idle WorkPlan");
         if (path.EndsWith("/dashboards", StringComparison.OrdinalIgnoreCase)) return Json<IReadOnlyList<WorkplaceDashboardResponse>>(200, "List Workplace dashboards");
         if (path.EndsWith("/dashboard", StringComparison.OrdinalIgnoreCase)
             || path.Contains("/dashboards/", StringComparison.OrdinalIgnoreCase)) return Json<WorkplaceDashboardResponse>(200, "Get a Workplace dashboard");
@@ -180,6 +243,9 @@ internal static class OpenApiSuccessResponseCatalog
             return method == "POST" ? Json<AddConversationMessageResponse>(202, "Add a conversation message") : Json<IReadOnlyList<ConversationMessage>>(200, "List conversation messages");
         if (path.EndsWith("/pending-actions/{pendingActionId}/responses", StringComparison.OrdinalIgnoreCase)) return Json<PendingActionResolutionResponse>(200, "Respond to a pending action");
         if (path.EndsWith("/pending-actions", StringComparison.OrdinalIgnoreCase)) return Json<IReadOnlyList<PendingActionContract>>(200, "List pending actions");
+        if (method == "POST" && path.EndsWith("/tasks/tree", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskTreeResponse>(201, "Create a functional task tree");
+        if (method == "POST" && path.EndsWith("/tasks/{taskId}/outcome", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskTreeResponse>(200, "Record a functional task outcome");
+        if (method == "GET" && path.EndsWith("/tasks/{taskId}/tree", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskTreeResponse>(200, "Get a functional task subtree");
         if (path.EndsWith("/tasks", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskPageResponse>(200, "List Workplace Tasks");
         if (path.EndsWith("/tasks/{taskId}", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskResponse>(200, "Get a Workplace Task");
         if (path.EndsWith("/tasks/{taskId}/pause", StringComparison.OrdinalIgnoreCase)) return Json<WorkTaskResponse>(200, "Pause a Workplace Task");

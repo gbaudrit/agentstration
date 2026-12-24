@@ -17,6 +17,37 @@ namespace Agentstration.Web.Tests;
 public sealed class BootstrapProgressComponentTests
 {
     [TestMethod]
+    [DataRow("en-US", "Preview application", "Requested activation: enabled.", "Requested activation: disabled.", "Collection access default.", "Validation follows access and activation administration.")]
+    [DataRow("fr-FR", "Prévisualiser l’application", "Activation demandée : activée.", "Activation demandée : désactivée.", "Règle d’accès de la collection.", "Validation après application des accès et de l’activation.")]
+    public void FeatureAdministrationPreviewUsesLocalizedResourceDetailsInsteadOfConnectionRequirements(string cultureName,
+        string previewAction, string enabled, string disabled, string access, string deferred)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        var client = new StubClient { ExposeCatalog = true, PreviewResources =
+        [
+            new("base", "activation.yaml", "ResourceActivation", "features", BootstrapResourceDisposition.Create, Details:
+            [new("Tool", "first", BootstrapResourceDisposition.Create, "bootstrap_feature_enabled"),
+             new("Tool", "second", BootstrapResourceDisposition.Skip, "bootstrap_feature_disabled")]),
+            new("base", "access.yaml", "ResourceAccessPolicy", "feature-access", BootstrapResourceDisposition.Create, Details:
+            [new("Tool", "first", BootstrapResourceDisposition.Create, "bootstrap_feature_access_default")]),
+            new("base", "consumer.yaml", "Agent", "consumer", BootstrapResourceDisposition.Create, "bootstrap_validation_after_administration") { ValidationDeferred = true }
+        ] };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.Find("[data-profile-name='base']").Change(true);
+        cut.FindAll("button").Single(button => button.TextContent == previewAction).Click();
+        cut.WaitForAssertion(() =>
+        {
+            var text = string.Join(" ", cut.FindAll(".bootstrap-detail-list, .bootstrap-resource-diagnostic").Select(element => element.TextContent));
+            foreach (var expected in new[] { enabled, disabled, access, deferred }) StringAssert.Contains(text, expected);
+            Assert.HasCount(0, cut.FindComponents<BootstrapConnectionReview>());
+            Assert.DoesNotContain("bootstrap_feature_", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("bootstrap_validation_after_administration", text, StringComparison.Ordinal);
+        });
+        Assert.AreEqual(0, client.Submissions);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "View YAML files", "Profile file")]
     [DataRow("fr-FR", "Voir les fichiers YAML", "Fichier du profil")]
     public void OriginalProfileYamlIsLoadedOnDemandAndRemainsReadOnly(string cultureName, string button, string fileLabel)
@@ -238,6 +269,48 @@ public sealed class BootstrapProgressComponentTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Remote bootstrapping")]
+    [DataRow("fr-FR", "Bootstraping distant")]
+    public void RemoteBootstrapOpensFromTheCatalogHeaderAndKeepsInspectionSeparateFromApplication(string cultureName, string action)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        var client = new StubClient { MixedCatalog = true };
+        using var context = Context(client, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        Assert.HasCount(0, cut.FindAll("textarea"));
+        cut.FindAll(".page-header button").Single(button => button.TextContent == action).Click();
+        Assert.HasCount(1, cut.FindAll("[data-testid='remote-bootstrap-dialog']"));
+        cut.Find("[data-testid='remote-bootstrap-target']").Change(StubClient.WorkspaceId.ToString());
+        cut.Find("textarea").Change("formatVersion: '2.0'");
+        cut.Find("dialog button.button-primary").Click();
+        cut.WaitForAssertion(() => Assert.HasCount(0, cut.FindAll("dialog")));
+        Assert.AreEqual(new BootstrapApplicationTarget(StubClient.TenantId, StubClient.WorkspaceId), client.LastSeedRequest!.Target);
+        Assert.AreEqual("formatVersion: '2.0'", client.LastSeedRequest.Document);
+        Assert.HasCount(1, cut.FindAll("[data-testid='workspace-seed-selection']"));
+        Assert.AreEqual(0, client.Previews);
+        Assert.AreEqual(0, client.Submissions);
+        Assert.Contains("seedId=", context.Services.GetRequiredService<NavigationManager>().Uri);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Remote bootstrapping", "4.5 MiB")]
+    [DataRow("fr-FR", "Bootstraping distant", "4,5 Mio")]
+    public void IntroductoryHelpAndUploadUseTheSameServerLimit(string cultureName, string action, string expected)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var context = Context(new StubClient
+        {
+            MixedCatalog = true,
+            ContentLimits = new() { MaximumArchiveBytes = 4718592 }
+        }, application: false);
+        var cut = context.Render<BootstrapProfiles>();
+        cut.FindAll(".page-header button").Single(button => button.TextContent == action).Click();
+        Assert.Contains(expected, cut.Find(".remote-bootstrap-content > p").TextContent);
+        Assert.Contains(expected, cut.Find(".remote-bootstrap-upload-help").TextContent);
+        Assert.DoesNotContain("4 Mio", cut.Find(".remote-bootstrap-content > p").TextContent);
+    }
+
+    [TestMethod]
     public void CatalogUsesTheSharedListAndPreviewStillPrecedesConfirmedSubmission()
     {
         using var culture = new TestCultureScope("en-US");
@@ -309,6 +382,48 @@ public sealed class BootstrapProgressComponentTests
         Assert.AreEqual(0, cut.FindAll(".bootstrap-preview-summary").Count);
         Assert.IsFalse(string.IsNullOrEmpty(cut.Find("[data-target-profile='workspace']").GetAttribute("value")));
         Assert.HasCount(3, cut.FindAll("input[data-profile-name]:checked"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Installed prerequisites", "Missing or unavailable", "Synchronized")]
+    [DataRow("fr-FR", "Prérequis installés", "Absent ou indisponible", "Synchronisé")]
+    public void SeedReviewLocalizesPrerequisitesAndRetainsExactProjectAndRevisionLinks(string cultureName, string title, string missing, string synchronized)
+    {
+        using var culture = new TestCultureScope(cultureName);
+        using var context = Context(new StubClient(), application: false);
+        var target = new BootstrapApplicationTarget(StubClient.TenantId, StubClient.WorkspaceId);
+        var provenance = new WorkspaceSeedProvenance(Guid.NewGuid(), target, Guid.NewGuid(), "1.0.0", "release-one", new string('a', 64), "seed", "bootstrap", null, null, null, DateTimeOffset.UnixEpoch)
+        { ImportPlans = [new(Guid.NewGuid(), new string('b', 64))] };
+        var project = Guid.NewGuid();
+        var handover = new WorkspaceSeedHandover(provenance.Id, WorkspaceSeedHandoverStatus.Succeeded, project, "fixture", default, "revision-1", [], DateTimeOffset.UnixEpoch)
+        { RequirementsPublicationId = Guid.NewGuid(), RequirementsDigest = new string('c', 64) };
+        var cut = context.Render<WorkspaceSeedReview>(p => p.Add(x => x.Provenance, provenance).Add(x => x.Handover, handover)
+            .Add(x => x.Prerequisites, [new("Worker", "coding-cli", false, "seed_native_worker_missing")]));
+        Assert.Contains(title, cut.Markup); Assert.Contains(missing, cut.Markup); Assert.Contains(synchronized, cut.Markup);
+        Assert.Contains("seed_native_worker_missing", cut.Markup); Assert.Contains("revision-1", cut.Markup);
+        Assert.Contains(provenance.ImportPlans[0].PlanId.ToString(), cut.Markup);
+        Assert.Contains(provenance.ImportPlans[0].ExpectedDigest, cut.Markup);
+        var labels = context.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<BootstrapProfilesStrings>>();
+        Assert.AreEqual(cultureName == "fr-FR" ? "Invalide" : "Invalid", labels["Disposition.Invalid"].Value);
+        Assert.AreEqual($"/api/workspaces/{target.WorkspaceId:D}/projects/{project:D}", cut.FindAll("a")[0].GetAttribute("href"));
+        Assert.AreEqual($"/api/workspaces/{target.WorkspaceId:D}/projects/{project:D}/sharing/operations/{handover.RequirementsPublicationId:D}", cut.FindAll("a")[1].GetAttribute("href"));
+        Assert.Contains(handover.RequirementsDigest, cut.Markup);
+        Assert.Contains(cultureName == "fr-FR" ? "Déclarations de connexion partagées vérifiées" : "Shared connection declarations verified", cut.Markup);
+        Assert.Contains(cultureName == "fr-FR" ? "Publication des déclarations de connexion" : "Connection declaration publication", cut.Markup);
+    }
+
+    [TestMethod]
+    public void SeedSourceViewerCarriesTheExactTargetAndPinAndDropsPreviousFilesWhenThePinChanges()
+    {
+        var api = new StubClient(); using var context = Context(api, application: false);
+        var pin = new WorkspaceSeedSelection(Guid.NewGuid(), new string('a', 64));
+        var target = new BootstrapApplicationTarget(StubClient.TenantId, StubClient.WorkspaceId);
+        var cut = context.Render<BootstrapProfileSourceViewer>(p => p.Add(x => x.Profile, "seed").Add(x => x.Seed, pin).Add(x => x.Target, target));
+        cut.Find("button").Click(); cut.WaitForAssertion(() => Assert.IsNotNull(api.LastFileRequest?.File));
+        Assert.AreEqual(pin, api.LastFileRequest!.Seed); Assert.AreEqual(target, api.LastFileRequest.Target);
+        cut.Render(p => p.Add(x => x.Seed, pin with { Id = Guid.NewGuid() }));
+        Assert.IsFalse(cut.FindAll("textarea").Any());
+        Assert.AreEqual("false", cut.Find("button").GetAttribute("aria-expanded"));
     }
 
     [TestMethod]
@@ -480,11 +595,21 @@ public sealed class BootstrapProgressComponentTests
 
     private sealed class StubClient : IBootstrapProfilesApiClient
     {
+        public IngestWorkspaceSeedRequest? LastSeedRequest { get; private set; }
+        public Task<WorkspaceSeedReceipt> IngestSeedAsync(IngestWorkspaceSeedRequest request, CancellationToken cancellationToken)
+        {
+            LastSeedRequest = request;
+            return Task.FromResult(new WorkspaceSeedReceipt(new(request.RequestId, request.Target, Guid.NewGuid(), "2.1.0", "fixture", new string('a', 64), "workspace", "bootstrap", null, null, null, DateTimeOffset.UnixEpoch),
+                new(WorkspaceSeedFormat.Version, "2.1.0", "fixture", "workspace", "bootstrap", new("fixture", default), new([], [], [], new("coding-cli", "1.0", "1.0"))),
+                MixedProfiles.Single(profile => profile.Name == "workspace")));
+        }
+        public Task<WorkspaceSeedReceipt> GetSeedAsync(Guid id, BootstrapApplicationTarget target, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public BootstrapProfileFilesRequest? LastFileRequest { get; private set; }
         public int FileReads { get; private set; }
         public bool FailFiles { get; set; }
         public Task<BootstrapProfileFiles> GetFilesAsync(BootstrapProfileFilesRequest request, CancellationToken cancellationToken)
         {
-            FileReads++;
+            FileReads++; LastFileRequest = request;
             if (FailFiles) throw new HttpRequestException("private-transport-sentinel");
             return Task.FromResult(new BootstrapProfileFiles(request.Profile, "digest", ["profile.yaml"], request.File,
                 request.File is null ? null : "kind: BootstrapProfile"));
@@ -505,7 +630,9 @@ public sealed class BootstrapProgressComponentTests
                 CurrentResource = new("load-test", "10-parameters.yaml#2", "Parameter", "bootstrap-load-test-002", BootstrapResourceDisposition.Create)
             }
         };
+        public BootstrapContentOptions ContentLimits { get; init; } = new();
         public bool ExposeCatalog { get; init; }
+        public IReadOnlyList<BootstrapResourcePreview>? PreviewResources { get; init; }
         public bool MixedCatalog { get; init; }
         public IReadOnlyList<AppliedBootstrapProfile> AppliedProfiles { get; init; } = [];
         public IReadOnlyList<AppliedBootstrapVersion> AppliedVersions { get; init; } = [];
@@ -537,7 +664,7 @@ public sealed class BootstrapProgressComponentTests
         public int Observations { get; private set; }
         public string? CancelledId { get; private set; }
         public Task<BootstrapManagementView> GetAsync(CancellationToken cancellationToken) => Task.FromResult(
-            new BootstrapManagementView(new(null, false, [], MixedCatalog ? MixedProfiles : ExposeCatalog ? [CatalogProfile] : []), MixedCatalog ? [new(TenantId, "current", "Current Tenant")] : [], MixedCatalog ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [], IncludeNewerApplication ? [Newer, application] : [application]));
+            new BootstrapManagementView(new(null, false, [], MixedCatalog ? MixedProfiles : ExposeCatalog ? [CatalogProfile] : []), MixedCatalog ? [new(TenantId, "current", "Current Tenant")] : [], MixedCatalog ? [new(TenantId, "current", "Current Tenant", WorkspaceId, "current", "Current Workspace")] : [], IncludeNewerApplication ? [Newer, application] : [application], ContentLimits));
         public Task<IReadOnlyList<AppliedBootstrapProfile>> ListAppliedProfilesAsync(CancellationToken cancellationToken) => Task.FromResult(AppliedProfiles);
         public Task<IReadOnlyList<AppliedBootstrapVersion>> ListVersionsAsync(string profileId, CancellationToken cancellationToken) => Task.FromResult(AppliedVersions);
         public Task<IReadOnlyList<ScopedBootstrapApplication>> ListHistoryAsync(string profileId, string version, ResourceScopeRef scope, CancellationToken cancellationToken)
@@ -593,7 +720,7 @@ public sealed class BootstrapProgressComponentTests
                     applications.Select(item => new BootstrapResourcePreview(item.Profile, item.Profile + ".yaml", "Parameter", item.Profile, BootstrapResourceDisposition.Create)).ToArray())
                 { Applications = applications.Select(item => new BootstrapProfileApplicationPreview(item.Profile, MixedProfiles.Single(profile => profile.Name == item.Profile).Scope, item.PlannedTarget?.TenantName ?? item.Target?.TenantId?.ToString() ?? "/instance", item.PlannedTarget is not null)).ToArray() });
             return Task.FromResult(new BootstrapCompositionPreview([CatalogProfile], BootstrapProfileScope.Instance, null, [], new string('a', 64),
-                [new("base", "one.yaml", "Parameter", "one", BootstrapResourceDisposition.Create)]));
+                PreviewResources ?? [new("base", "one.yaml", "Parameter", "one", BootstrapResourceDisposition.Create)]));
         }
     }
 }

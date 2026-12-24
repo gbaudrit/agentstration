@@ -25,6 +25,7 @@
             <MetricCard Label="@T("Applications")" Value="@view.Applications.Count.ToString()" Detail="@T("LatestRetainedRuns")" Status="@(view.Applications.Any(item => item.Definition.Status is BootstrapApplicationStatus.Failed or BootstrapApplicationStatus.PartiallyApplied or BootstrapApplicationStatus.Interrupted) ? UiStatus.Warning : UiStatus.Success)" />
         }
     </Metrics>
+    <PrimaryActions><button type="button" class="button-primary" disabled="@(!interactive || busy)" @onclick="OpenRemoteBootstrap">@T("Remote.Title")</button></PrimaryActions>
     <Actions><a class="button-secondary" href="/settings/bootstrap/applied">@T("AppliedProfiles")</a><button type="button" class="button-secondary" @onclick="() => configurationOpen = true">@T("CatalogConfiguration")</button></Actions>
     <Feedback>
         @if (view is not null && !denied && error is not null) { <p class="error-panel" role="alert">@error</p> }
@@ -44,6 +45,14 @@ else
     <div class="bootstrap-workflow">
     @if (screen == BootstrapScreen.Prepare)
     {
+        @if (seedReceipt is not null)
+        {
+            <FormSection Title="@T("Remote.Selected")" TestId="workspace-seed-selection"><ChildContent>
+                <p>@T("Seed.Pinned", seedReceipt.Provenance.Version, seedReceipt.Provenance.ProviderRevision)</p>
+                <code class="bootstrap-resource-diagnostic">@seedReceipt.Provenance.ArchiveDigest</code>
+                <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="ClearSeed">@T("Seed.Clear")</button></FormActions>
+            </ChildContent></FormSection>
+        }
         @if (selectedProfiles.Count > 0)
         {
             <FormSection Title="@T("SelectProfiles")" Class="bootstrap-preparation"><ChildContent><div class="bootstrap-preparation-content">
@@ -63,7 +72,7 @@ else
                             else
                             {
                                 <FormField Label="@T("TargetForProfile", profile.DisplayName)" Class="bootstrap-target">
-                                    <ClearableSelect TValue="string" Value="@targetChoices.GetValueOrDefault(name, string.Empty)" ValueChanged="value => SelectProfileTargetAsync(name, value)" disabled="@busy" data-target-profile="@name">
+                                    <ClearableSelect TValue="string" Value="@targetChoices.GetValueOrDefault(name, string.Empty)" ValueChanged="value => SelectProfileTargetAsync(name, value)" disabled="@(busy || seedReceipt is not null)" data-target-profile="@name">
                                         <option value="">@(profile.Scope == BootstrapProfileScope.Tenant ? T("SelectTenant") : T("SelectWorkspace"))</option>
                                         @foreach (var target in TargetOptions(name)) { <option value="@target.Value">@target.Label</option> }
                                     </ClearableSelect>
@@ -73,7 +82,7 @@ else
                                 <button type="button" class="text-button" disabled="@(busy || !CanMove(index, -1))" @onclick="() => Move(index, -1)">@T("Up")</button>
                                 <button type="button" class="text-button" disabled="@(busy || !CanMove(index, 1))" @onclick="() => Move(index, 1)">@T("Down")</button>
                             </span>
-                            <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
+                            <div class="bootstrap-profile-source"><BootstrapProfileSourceViewer Profile="@name" Source="@sourceSelection" Seed="@SeedPin" Target="@seedReceipt?.Provenance.Target" ExpectedDigest="@profile.Digest" /></div>
                         </li>
                     }
                     </ol></div>
@@ -129,10 +138,11 @@ else
     }
     else if (screen == BootstrapScreen.Preview && preview is not null)
     {
+        <WorkspaceSeedReview Provenance="@preview.SeedProvenance" Prerequisites="@preview.SeedPrerequisites" />
         <FormSection Title="@T("ViewSourceFiles")"><ChildContent>
             @foreach (var profile in preview.Profiles)
             {
-                <div><strong>@profile.DisplayName</strong><BootstrapProfileSourceViewer @key="profile.Name" Profile="@profile.Name" Source="@sourceSelection" ExpectedDigest="@profile.Digest" /></div>
+                <div><strong>@profile.DisplayName</strong><BootstrapProfileSourceViewer @key="profile.Name" Profile="@profile.Name" Source="@sourceSelection" Seed="@SeedPin" Target="@seedReceipt?.Provenance.Target" ExpectedDigest="@profile.Digest" /></div>
             }
         </ChildContent></FormSection>
         @if (preview.Inputs.Count > 0)
@@ -154,7 +164,7 @@ else
         <Information Context="item">
             <CollectionValue Label="@T("Profile")"><code>@item.Profile</code></CollectionValue>
             <CollectionValue Label="@T("Target")">@item.TargetLabel</CollectionValue>
-            <CollectionValue Label="@T("Details")">@if (item.Message is not null) { <StatusBadge Text="@PreviewMessage(item.Message)" Status="UiStatus.Warning" /> }@if (item.Details is { Count: > 0 }) { <ul class="bootstrap-detail-list">@foreach (var detail in item.Details) { <li><span>@detail.Kind/@detail.Name</span><StatusBadge Text="@DispositionLabel(detail.Disposition)" Status="@DispositionTone(detail.Disposition)" /><small>@(detail.Description is null ? null : PreviewMessage(detail.Description))</small></li> }</ul> }</CollectionValue>
+            <CollectionValue Label="@T("Details")">@if (item.Message is not null) { <span class="bootstrap-resource-diagnostic">@PreviewMessage(item.Message)</span> }@if (item.Details is { Count: > 0 }) { <ul class="bootstrap-detail-list">@foreach (var detail in item.Details) { <li>@if (detail.Contract is not null) { <BootstrapConnectionReview Detail="@detail" /> } else { <span>@detail.Kind/@detail.Name</span><StatusBadge Text="@DispositionLabel(detail.Disposition)" Status="@DispositionTone(detail.Disposition)" /><small>@(detail.Description is null ? null : PreviewMessage(detail.Description))</small> }</li> }</ul> }</CollectionValue>
         </Information>
     </CollectionView>
             <CollectionPager Page="@previewPage" Total="@preview.Resources.Count" PageSize="25" HasMore="@(previewPage * 25 < preview.Resources.Count)" SupportsDirectNavigation="true" PageChanged="value => previewPage = value" />
@@ -176,6 +186,7 @@ else
                 @if (observationInterrupted) { <p class="inline-warning" role="status">@T("ObservationInterrupted")</p> }
                 @if (selectedApplication.Definition.Error is not null && selectedApplication.Definition.Status is not BootstrapApplicationStatus.Failed and not BootstrapApplicationStatus.PartiallyApplied) { <p class="error-panel" role="alert">@ApplicationError(selectedApplication.Definition.Error)</p> }
                 <BootstrapApplicationProgress Application="@selectedApplication" TargetLabel="@ApplicationTargetLabel(selectedApplication)" />
+                <WorkspaceSeedReview Provenance="@selectedApplication.Definition.SeedProvenance" Prerequisites="@selectedApplication.Definition.SeedPrerequisites" Handover="@selectedApplication.Definition.SeedHandover" />
                 <details class="bootstrap-application-audit"><summary>@T("ApplicationDetail")</summary>
             <dl class="resource-details">
                 <dt>@T("ApplicationDetail")</dt><dd><code>@selectedApplication.Metadata.Name</code></dd>
@@ -201,6 +212,23 @@ else
 
     }
     </div>
+}
+@if (view is not null && !denied)
+{
+    <RemoteBootstrapDialog IsOpen="@remoteBootstrapOpen" Busy="@busy" CanInspect="@(!string.IsNullOrEmpty(seedWorkspace))"
+                           ContentLimits="@view.ContentLimits"
+                           TargetKey="@seedWorkspace" CompletedRequestId="@seedReceipt?.Provenance.Id" Error="@seedError"
+                           OnInspect="IngestSeedAsync" OnClose="() => remoteBootstrapOpen = false">
+        <Guidance><p>@T("Seed.Help", BootstrapContentPresentation.FormatSize(view.ContentLimits.MaximumArchiveBytes, Localizer))</p></Guidance>
+        <TargetSelector>
+            <FormField Label="@T("Seed.Workspace")">
+                <ClearableSelect TValue="string" @bind-Value="seedWorkspace" disabled="@busy" data-testid="remote-bootstrap-target">
+                    <option value="">@T("SelectWorkspace")</option>
+                    @foreach (var workspace in view.Workspaces) { <option value="@workspace.WorkspaceId.ToString()">@workspace.TenantDisplayName / @workspace.WorkspaceDisplayName</option> }
+                </ClearableSelect>
+            </FormField>
+        </TargetSelector>
+    </RemoteBootstrapDialog>
 }
 <ModalFrame IsOpen="@configurationOpen" TitleId="bootstrap-catalog-settings-title" OnClose="() => configurationOpen = false">
     <h2 id="bootstrap-catalog-settings-title">@T("CatalogConfiguration")</h2>
@@ -230,6 +258,45 @@ else
     {
         inputSelections = inputSelections.Where(item => item.Profile != input.Profile || item.Configuration != input.Configuration).Append(input).ToArray();
         inputsChanged = true;
+    }
+    [SupplyParameterFromQuery(Name = "seedId")] public Guid? SeedId { get; set; }
+    [SupplyParameterFromQuery(Name = "seedTenantId")] public Guid? SeedTenantId { get; set; }
+    [SupplyParameterFromQuery(Name = "seedWorkspaceId")] public Guid? SeedWorkspaceId { get; set; }
+    private WorkspaceSeedReceipt? seedReceipt;
+    private WorkspaceSeedSelection? SeedPin => seedReceipt is { } receipt ? new(receipt.Provenance.Id, receipt.Provenance.ArchiveDigest) : null;
+    private string seedWorkspace = string.Empty;
+    private bool remoteBootstrapOpen;
+    private bool interactive;
+    private string? seedError;
+    private void OpenRemoteBootstrap() { seedError = null; remoteBootstrapOpen = true; }
+    private async Task IngestSeedAsync(RemoteBootstrapInput input)
+    {
+        var target = view?.Workspaces.SingleOrDefault(item => item.WorkspaceId.ToString() == seedWorkspace);
+        if (target is null) { seedError = T("Seed.InputInvalid"); return; }
+        busy = true; seedError = null;
+        try
+        {
+            var receipt = await Client.IngestSeedAsync(new(input.RequestId, new(target.TenantId, target.WorkspaceId), input.ArchiveBase64, input.Document, input.DocumentUrl), lifetime.Token);
+            SelectSeed(receipt); remoteBootstrapOpen = false;
+            Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["seedId"] = receipt.Provenance.Id,
+                ["seedTenantId"] = target.TenantId, ["seedWorkspaceId"] = target.WorkspaceId, ["stage"] = null, ["applicationId"] = null }), replace: true);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException) { seedError = ApplicationError(exception.Message); }
+        finally { busy = false; }
+    }
+    private void SelectSeed(WorkspaceSeedReceipt receipt)
+    {
+        seedReceipt = receipt; sourceSelection = null; sourceProfile = receipt.Profile;
+        seedWorkspace = receipt.Provenance.Target.WorkspaceId!.Value.ToString();
+        selectedProfiles.Clear(); selectedProfiles.Add(receipt.Profile.Name); targetChoices.Clear();
+        targetChoices[receipt.Profile.Name] = seedWorkspace; bindingOptions.Clear(); inputSelections = [];
+        preview = null; previewSelection = null; SyncBindings();
+    }
+    private void ClearSeed()
+    {
+        seedReceipt = null; sourceProfile = null; selectedProfiles.Clear(); targetChoices.Clear(); bindingTargets.Clear();
+        preview = null; previewSelection = null; inputSelections = [];
+        Navigation.NavigateTo(Navigation.GetUriWithQueryParameters(new Dictionary<string, object?> { ["seedId"] = null, ["seedTenantId"] = null, ["seedWorkspaceId"] = null, ["stage"] = null }), replace: true);
     }
     [SupplyParameterFromQuery(Name = "stage")] public string? Stage { get; set; }
     [SupplyParameterFromQuery(Name = "applicationId")] public string? ApplicationId { get; set; }
@@ -311,6 +378,13 @@ else
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender) return;
+        interactive = true;
+        StateHasChanged();
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         screen = ApplicationId is not null ? BootstrapScreen.Application : Stage == "preview" && preview is not null ? BootstrapScreen.Preview : BootstrapScreen.Prepare;
@@ -338,7 +412,9 @@ else
                 selectedApplication ??= lastApplication;
             }
             observation ??= ObserveApplicationsAsync();
-            if (TrySourceSelection() is { } selection)
+            if (SeedId is { } seed && SeedTenantId is { } tenant && SeedWorkspaceId is { } workspace)
+                SelectSeed(await Client.GetSeedAsync(seed, new(tenant, workspace), lifetime.Token));
+            else if (TrySourceSelection() is { } selection)
             {
                 sourceSelection = selection;
                 sourceProfile = await Client.GetSourceProfileAsync(selection, lifetime.Token);
@@ -355,11 +431,11 @@ else
 
     private void Deny()
     {
-        denied = true; view = null; selectedApplication = lastApplication = null; sourceProfile = null; sourceSelection = null; preview = null;
-        selectedProfiles.Clear(); targetChoices.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = false; screen = BootstrapScreen.Prepare;
+        denied = true; view = null; selectedApplication = lastApplication = null; sourceProfile = null; sourceSelection = null; seedReceipt = null; preview = null;
+        selectedProfiles.Clear(); targetChoices.Clear(); bindingTargets.Clear(); bindingOptions.Clear(); confirmApply = configurationOpen = remoteBootstrapOpen = false; seedError = null; screen = BootstrapScreen.Prepare;
     }
 
-    private bool CanSelect(BootstrapProfileSummary profile) => sourceSelection is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
+    private bool CanSelect(BootstrapProfileSummary profile) => seedReceipt is null && sourceSelection is null && profile.Valid && (selectedProfiles.Contains(profile.Name) || selectedProfiles.Count < 16);
     private async Task ToggleProfile(BootstrapProfileSummary profile, ChangeEventArgs args)
     {
         if (args.Value is true && !selectedProfiles.Contains(profile.Name)) selectedProfiles.Add(profile.Name);
@@ -429,7 +505,7 @@ else
                 var target = SelectedTarget(item.Profile)?.Target;
                 var request = sourceSelection is null && selectedProfiles.Count > 1
                     ? new BootstrapBindingTargetsRequest(null, item.TargetKind, [], Applications: Applications(), ConsumerProfile: item.Profile)
-                    : new(target, item.TargetKind, sourceSelection is null ? [item.Profile] : [], sourceSelection);
+                    : new(target, item.TargetKind, sourceSelection is null && seedReceipt is null ? [item.Profile] : [], sourceSelection) { Seed = SeedPin };
                 if (request.Applications is not null || target?.WorkspaceId is not null || item.TargetKind == BootstrapBindingTargetKind.ConnectedService)
                     bindingOptions[item.Profile + "\n" + item.TargetKind] = await Client.GetBindingTargetsAsync(request, lifetime.Token);
             }
@@ -582,13 +658,13 @@ else
         if (message == "bootstrap_validation_after_dependencies") return T("ValidationDeferredLabel");
         var parts = message.Split(':', 2);
         var value = Localizer["Diagnostic." + parts[0]];
-        return value.ResourceNotFound ? message : value.Value + (parts.Length == 2 ? ":" + parts[1] : string.Empty);
+        return value.ResourceNotFound ? SeedPin is not null || message.StartsWith("bootstrap_tool_", StringComparison.Ordinal) ? T("Seed.ResourceInvalid") + " (" + message + ")" : message : value.Value + (parts.Length == 2 ? ":" + parts[1] : string.Empty);
     }
     private BootstrapProfileSelection Selection()
     {
         if (sourceSelection is not null || selectedProfiles.Count == 1)
-            return new(sourceSelection is null ? selectedProfiles.ToArray() : [], SelectedTarget(selectedProfiles[0])?.Target, Bindings(), sourceSelection,
-                Inputs: inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray());
+            return new(sourceSelection is null && seedReceipt is null ? selectedProfiles.ToArray() : [], seedReceipt?.Provenance.Target ?? SelectedTarget(selectedProfiles[0])?.Target, Bindings(), sourceSelection,
+                Inputs: inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray()) { Seed = SeedPin };
         return new([], Applications: Applications(), Inputs: inputSelections.Where(input => selectedProfiles.Contains(input.Profile)).ToArray());
     }
     private IReadOnlyList<BootstrapProfileApplication> Applications() => selectedProfiles.Select(name => new BootstrapProfileApplication(name,
@@ -615,6 +691,7 @@ else
         "bootstrap_application_invalid" or "bootstrap_request_identity_required" or "bootstrap_selection_invalid" => T("ApplicationInvalid"),
         "bootstrap_request_identity_conflict" => T("RequestIdentityConflict"),
         "bootstrap_request_identity_limit" or "bootstrap_application_queue_full" => T("ApplicationQueueFull"),
+        _ when code.StartsWith("seed_", StringComparison.Ordinal) => T("Seed.Failed") + " (" + code + ")",
         _ => code
     };
     private string ScopeLabel(BootstrapProfileScope scope) => T($"Scope.{scope}");

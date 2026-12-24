@@ -21,6 +21,7 @@ public partial class FlowDetails
     private readonly CancellationToken lifetimeToken;
     private readonly ResourceSectionState sectionState = new();
     private FlowResponse? flow;
+    private Agentstration.ResourceManagement.Contracts.ResourceActivationResponse? activation;
     private FlowResourceSnapshot? snapshot, newerSnapshot;
     private FlowOrchestrationEditor? orchestrationEditor;
     private IReadOnlyList<FlowVersionResponse> versions = [];
@@ -50,8 +51,10 @@ public partial class FlowDetails
     private ResourceScopeRef FlowScopeRef => flow!.ScopeRef!.Value;
     private bool IsOwnerContext => ResourceOwnershipContext.CanManage(flow?.ScopeRef, Services);
     private bool IsEditable => !disposed && flow is { Governance.IsManaged: false } && IsOwnerContext && ContextState.HasPermission("resources/write");
-    private bool CanExecute => !disposed && ContextState.HasPermission("runs/execute");
+    private bool CanActivate => !disposed && flow is not null && IsOwnerContext && ContextState.HasPermission("resources/write");
+    private bool CanExecute => !disposed && activation?.Enabled == true && flow?.Definition is not RuntimeFlowDefinition && ContextState.HasPermission("runs/execute");
     private bool Busy => loading || busy || definitionSaving || orchestrationSaving;
+    private bool HasWorkflowDesigner => flow?.Definition is not (OrchestrationFlowDefinition or RuntimeFlowDefinition);
     private bool IsOrchestration => flow?.Definition is OrchestrationFlowDefinition;
     private OrchestrationFlowDefinition? Orchestration => flow?.Definition as OrchestrationFlowDefinition;
     private string? PublishedVersion => flow?.ActiveVersion ?? versions.OrderByDescending(value => value.PublishedAt).FirstOrDefault()?.Version;
@@ -66,10 +69,10 @@ public partial class FlowDetails
     private bool HasDefinitionDraft => DefinitionDirty || definitionInvalid || definitionContext?.GetValidationMessages().Any() == true || orchestrationDirty || orchestrationEditor?.HasUnsavedChanges == true;
     private bool HasNewerSnapshot => newerSnapshot is not null || newerDefinitionDraft is not null;
     private bool HasRunDraft => showRun && (runInput.GetRawText() != runInputBaseline || !runInputValid || retainToolArguments || retainToolResponses || retainModelPrompt);
-    private bool CanEditDefinition => IsEditable && definitionDraft is not null;
+    private bool CanEditDefinition => IsEditable && flow?.Definition is not RuntimeFlowDefinition && definitionDraft is not null;
     private ResourceReadOnlyReason? ReadOnlyReason => flow is null ? null : !IsOwnerContext ? ResourceReadOnlyReason.Inherited
         : flow.Governance.IsManaged ? ResourceReadOnlyReason.Managed : !ContextState.HasPermission("resources/write") ? ResourceReadOnlyReason.InsufficientPermissions
-        : !IsOrchestration && definitionLoaded && definitionDraft is null ? ResourceReadOnlyReason.Unspecified : null;
+        : flow.Definition is RuntimeFlowDefinition || !IsOrchestration && definitionLoaded && definitionDraft is null ? ResourceReadOnlyReason.Unspecified : null;
     private static string? NormalizeDescription(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private FlowVersionResponse? SelectedRunVersion => versions.SingleOrDefault(version => version.Version == runVersion);
     private FlowTopologyGraph Topology => flow is null ? new([], [], "horizontal", T("FlowTopology")) : FlowTopologyProjector.Project(flow.Definition, flow.Graph);
@@ -121,7 +124,7 @@ public partial class FlowDetails
     } : ResourceLoadStatus.Failed;
     private void ClearPrivate()
     {
-        flow = null; snapshot = newerSnapshot = null; versions = []; runs = []; versionsKnown = runsKnown = false;
+        activation = null; flow = null; snapshot = newerSnapshot = null; versions = []; runs = []; versionsKnown = runsKnown = false;
         definitionDraft = newerDefinitionDraft = null; definitionForm = null; orchestrationEditor = null;
         DetachDefinitionContext(); definitionModel = new(); definitionBaseline = null;
         error = definitionError = null; definitionLoaded = definitionLoading = definitionSaving = definitionSaved = definitionInvalid = false;
@@ -151,6 +154,9 @@ public partial class FlowDetails
             if (!Current(revision, key)) return;
             ValidateIdentity(saved.Value, id, resourceNamespace, owner);
             if (flow is not null && !SameIdentity(saved.Value, flow)) { ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); return; }
+            var state = await Client.GetActivationAsync(saved.Value, lifetimeToken);
+            if (!Current(revision, key)) return;
+            activation = state;
             var changed = snapshot is null || snapshot.ETag != saved.ETag || !Equivalent(saved.Value, snapshot.Value);
             if (HasDefinitionDraft) newerSnapshot = changed ? saved : null;
             else if (changed)
@@ -239,6 +245,7 @@ public partial class FlowDetails
     private async Task RefreshDefinitionAsync(long revision, string? key)
     {
         var current = flow; if (current is null) return;
+        if (current.Definition is RuntimeFlowDefinition) { if (definitionContext is null) ResetDefinition(null); return; }
         if (!IsEditable) { if (definitionContext is null) ResetDefinition(null); return; }
         FlowDraftResponse? incoming;
         try { incoming = await Client.GetDraftAsync(current.Namespace, current.Id, current.ScopeRef!.Value, lifetimeToken); }
@@ -315,17 +322,16 @@ public partial class FlowDetails
     }
     private async Task ToggleEnabledAsync(bool value)
     {
-        if (Busy || !IsEditable || snapshot is null) return;
+        if (Busy || !CanActivate || snapshot is null || activation is null) return;
         var current = snapshot; var revision = loadVersion; var key = loadedKey; busy = true; error = null;
         try
         {
-            var saved = await Client.UpdateFlowAsync(current.Value.Namespace, current.Value.Id, current.Value.ScopeRef!.Value,
-                new(current.Value.Description, current.Value.Version, value, current.Value.Definition, current.Value.Metadata) { DisplayName = current.Value.DisplayName }, current.ETag, lifetimeToken);
+            var state = await Client.SetActivationAsync(current.Value, value, activation.ETag, lifetimeToken);
             if (!Current(revision, key)) return;
-            if (!SameIdentity(saved.Value, current.Value)) { ClearPrivate(); loadState = new(ResourceLoadStatus.NotFound); return; }
-            snapshot = saved; flow = saved.Value; newerSnapshot = null; orchestrationEditor?.ApplyActivationSnapshot(saved);
+            activation = state;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = exception.Message; }
+        catch (Exception exception) when (exception is not OperationCanceledException) { if (Current(revision, key)) error = Shared[exception is AgentstrationApiException { StatusCode: HttpStatusCode.Conflict } ? "ResourceActivationConflict"
+            : exception is AgentstrationApiException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized } ? "ResourceForbidden" : "ResourceActivationFailed"]; }
         finally { if (Current(revision, key)) busy = false; }
     }
     private string? CurrentRenderIdentity => flow is null ? null : $"{loadedKey}|{flow.Uid}|{loadVersion}";

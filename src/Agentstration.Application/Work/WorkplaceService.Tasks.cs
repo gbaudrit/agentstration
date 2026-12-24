@@ -131,7 +131,9 @@ public sealed partial class WorkplaceService
 
     private static WorkTask ProjectTask(WorkItem anchor, WorkItem latest, WorkTaskId publicId)
     {
-        var projected = ToTask(latest, publicId);
+        RequireWorkplaceTask(anchor, publicId);
+        RequireWorkspace(latest, anchor.WorkspaceId);
+        var projected = ProjectTaskExecution(latest, publicId);
         return projected with { Title = anchor.Title ?? anchor.Instruction, Description = anchor.Description, CreatedAt = anchor.CreatedAt };
     }
 
@@ -142,7 +144,24 @@ public sealed partial class WorkplaceService
         if (!WorkplaceTaskIdentity.IsTask(item)) throw new KeyNotFoundException($"Task '{taskId}' was not found.");
     }
 
-    internal static WorkTask ToTask(WorkItem item, WorkTaskId? publicId = null) { if (!WorkplaceTaskIdentity.IsTask(item)) throw new InvalidOperationException($"Work item '{item.Id}' is not a Workplace Task."); item.Metadata.TryGetValue(EntryMetadata, out var entryId); item.Metadata.TryGetValue(InteractionMetadata, out var interactionId); item.Metadata.TryGetValue(FlowRunMetadata, out var flowRunId); if (flowRunId is null) item.Result?.Metadata.TryGetValue(FlowRunMetadata, out flowRunId); return new WorkTask(publicId ?? WorkTaskId.FromWorkItem(item.Id), item.WorkspaceId, entryId is null ? null : new(entryId), Guid.TryParse(interactionId, out var interactionGuid) ? new(interactionGuid) : null, item.Title ?? item.Instruction, item.Description, ToTaskStatus(item.Status), item.CreatedAt, item.UpdatedAt, flowRunId, item.Messages, item.Interactions, item.Result?.Artifacts ?? [], item.Result, item.Error, item.Version); }
+    internal static WorkTask ToTask(WorkItem item, WorkTaskId? publicId = null)
+    {
+        if (!WorkplaceTaskIdentity.IsTask(item))
+            throw new InvalidOperationException($"Work item '{item.Id}' is not a Workplace Task.");
+        return ProjectTaskExecution(item, publicId);
+    }
+
+    private static WorkTask ProjectTaskExecution(WorkItem item, WorkTaskId? publicId)
+    {
+        item.Metadata.TryGetValue(EntryMetadata, out var entryId);
+        item.Metadata.TryGetValue(InteractionMetadata, out var interactionId);
+        item.Metadata.TryGetValue(FlowRunMetadata, out var flowRunId);
+        if (flowRunId is null) item.Result?.Metadata.TryGetValue(FlowRunMetadata, out flowRunId);
+        return new WorkTask(publicId ?? WorkTaskId.FromWorkItem(item.Id), item.WorkspaceId,
+            entryId is null ? null : new(entryId), Guid.TryParse(interactionId, out var interactionGuid) ? new(interactionGuid) : null,
+            item.Title ?? item.Instruction, item.Description, ToTaskStatus(item.Status), item.CreatedAt, item.UpdatedAt,
+            flowRunId, item.Messages, item.Interactions, item.Result?.Artifacts ?? [], item.Result, item.Error, item.Version);
+    }
 
     internal static WorkTaskStatus ToTaskStatus(WorkItemStatus status) => status switch { WorkItemStatus.Pending or WorkItemStatus.Queued => WorkTaskStatus.Pending, WorkItemStatus.Running => WorkTaskStatus.Running, WorkItemStatus.WaitingForInput or WorkItemStatus.WaitingForApproval => WorkTaskStatus.ActionRequired, WorkItemStatus.Paused => WorkTaskStatus.Paused, WorkItemStatus.Completed => WorkTaskStatus.Completed, WorkItemStatus.Failed => WorkTaskStatus.Failed, WorkItemStatus.Cancelled => WorkTaskStatus.Cancelled, _ => throw new ArgumentOutOfRangeException(nameof(status), status, null) };
 }

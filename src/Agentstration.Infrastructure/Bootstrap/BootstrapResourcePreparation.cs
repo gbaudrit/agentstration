@@ -2,22 +2,25 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Agentstration.Application.Work;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Parameters;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Tools;
 using Microsoft.Extensions.Configuration;
 
 namespace Agentstration.Infrastructure.Bootstrap;
 
 /// <summary>Resolves only the typed Bootstrap initializer/reference fields; native resources never retain selectors.</summary>
-public sealed class BootstrapResourcePreparation(
+public sealed partial class BootstrapResourcePreparation(
     IConfiguration configuration,
     ConnectedServiceManagementService services,
     ConnectedServiceTypeManagementService serviceTypes,
@@ -26,7 +29,9 @@ public sealed class BootstrapResourcePreparation(
     StorageManagementService storages,
     StorageTypeManagementService storageTypes,
     SecretManagementService secrets,
-    IParameterResolver parameters)
+    IParameterResolver parameters,
+    IResourceStore resources,
+    WorkProjectContextService projectContexts)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string ParametersRoot = "Agentstration:Bootstrap:Parameters:";
@@ -56,7 +61,7 @@ public sealed class BootstrapResourcePreparation(
             var configured = status == SecretValueStatus.Configured;
             _ = await InputAsync(initializer, secured: true, configured, null);
         }
-        else if (resource.Kind is "Parameter" or "DataSource")
+        else if (resource.Kind is "Parameter" or "DataSource" or "ProjectSharing" or "ResourceAccessPolicy")
             await InitializeAsync(root);
 
         if (resource.Kind is "ConnectedService" or "Storage")
@@ -97,7 +102,7 @@ public sealed class BootstrapResourcePreparation(
                 fingerprints.Add(root["type"]!.ToJsonString());
             }
         }
-        if (resource.Kind == "ConnectedService" && root["bindings"] is JsonArray bindings)
+        if (resource.Kind is "ConnectedService" or "ToolDefinition" && root["bindings"] is JsonArray bindings)
             foreach (var binding in bindings.OfType<JsonObject>())
                 if (Selector(binding["secret"]) is { } secretSelector)
                 {
@@ -218,6 +223,7 @@ public sealed class BootstrapResourcePreparation(
                 }
             }
         }
+        if (resource.Kind == "ProjectSharing") deferred |= await PrepareProjectConnectionsAsync(root, resource, operation, planning, applying, fingerprints, cancellationToken);
         ValidateLocalShape(resource.Kind, root);
         var result = resource with { Definition = JsonSerializer.SerializeToElement(root, Json) };
         if (deferred && resource.Kind == "ConnectedService")
@@ -233,6 +239,9 @@ public sealed class BootstrapResourcePreparation(
             if (selectedExports is not null)
                 StorageManagementService.ValidateExportBindings(version, root["bindings"]?.Deserialize<StorageExportBinding[]>(Json) ?? [], selectedExports);
         }
+        if (deferred && resource.Kind == ToolResourceKinds.ToolDefinition)
+            planning.Register(ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(
+                ToolDefinitionService.VersionName(resource.Metadata.Name, root["version"]?.GetValue<string>() ?? "1.0.0")), resource.Metadata.Namespace.Value, resource);
         return (result, deferred);
 
         void ResolveExports(IReadOnlyList<ConnectedServiceExportDescriptor> exports)

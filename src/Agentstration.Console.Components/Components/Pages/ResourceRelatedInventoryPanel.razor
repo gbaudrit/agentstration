@@ -1,0 +1,103 @@
+@implements IDisposable
+@inject IResourceAccessPolicyClient Policies
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ResourceAccessPanelStrings> Localizer
+
+<section class="related-inventory" data-testid="governed-resource-inventory" data-parent-uid="@ParentUid">
+    @if (loading && snapshot is null) { <LoadingState Message="@T("Loading")" /> }
+    else if (failed) { <p role="alert">@T("UnableToLoadMessage")</p><button type="button" class="button-secondary" @onclick="LoadAsync">@T("Retry")</button> }
+    else if (snapshot is { } current)
+    {
+        <div class="feature-metrics">
+            <MetricCard Label="@T("FeatureTotal")" Value="@Features.Count.ToString(System.Globalization.CultureInfo.CurrentCulture)" />
+            <MetricCard Label="@T("FeatureActivation")" Value="@($"{Features.Count(item => item.CanActivate && item.Enabled == true)}/{Features.Count(item => item.CanActivate)}")" Detail="@T("FeatureActivatableHelp")" />
+        </div>
+        <div class="feature-toolbar">
+            <SearchBox Value="@search" ValueChanged="value => search = value" Label="@T("ResourceSearch")" Placeholder="@T("ResourceSearch")" />
+            @if (!string.IsNullOrWhiteSpace(search)) { <small role="status">@T("ResourceResults", Matches, Features.Count)</small> }
+            @if (Features.Any(item => item.CanActivate)) {
+                <CollectionActions ResourceName="@T("FeatureAll")"><Secondary>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(Features.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), true)">@T("FeatureActivateAll")</button>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(Features.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), false)">@T("FeatureDeactivateAll")</button>
+                </Secondary></CollectionActions>
+            }
+        </div>
+        <details class="feature-help"><summary>@T("FeatureActivationHelpTitle")</summary><p class="muted">@T("FeatureActivationHelp")</p></details>
+        <RelatedResourceCollection Snapshot="current" Search="@search" ControlsLabel="@T("FeatureActivation")">
+            <Controls Context="item">
+                @if (item.CanActivate) { <label class="resource-enabled-toggle"><FormCheckbox role="switch" Value="@(item.Enabled == true)" disabled="@(busy || !current.CanManage)" aria-label="@T("FeatureActivateNamed", item.DisplayName ?? item.Name)" ValueChanged="value => ActivateAsync([item.Resource.Uid], value)" /></label> }
+                else { <span class="muted">@T("FeatureActivationNotApplicable")</span> }
+            </Controls>
+            <GroupActions Context="group">
+                @if (group.Items.Any(item => item.CanActivate))
+                {
+                    <CollectionActions IconOnly ResourceName="@(group.Root?.DisplayName ?? group.Root?.Name ?? T("Kind." + group.Kind))"><Secondary>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), true)">@T("FeatureActivateGroup")</button>
+                    <button type="button" disabled="@(busy || !current.CanManage)" @onclick="() => ActivateAsync(group.Items.Where(item => item.CanActivate).Select(item => item.Resource.Uid).ToArray(), false)">@T("FeatureDeactivateGroup")</button>
+                    </Secondary></CollectionActions>
+                }
+            </GroupActions>
+        </RelatedResourceCollection>
+        @if (conflict) { <p class="form-alert form-alert-warning" role="alert">@T("FeatureActivationConflict")</p> }
+        @if (Technical.Count > 0)
+        {
+            <details class="feature-technical"><summary>@T("FeatureTechnical") <span>@Technical.Count</span></summary>
+                <CollectionView TItem="ResourceRelatedAccessItem" Items="Technical" IdentityLabel="@T("ResourceIdentity")" ScopeLabel="@T("Scope")" InformationLabels="@(new[] { T("ResourceType") })">
+                    <Identity Context="item"><CollectionIdentity DisplayName="@(item.DisplayName ?? item.Name)" Name="@item.Name" Namespace="@item.Resource.Namespace.Value" IconName="@RelatedResourcePresentation.IconName(item.Resource.Kind)" /></Identity>
+                    <Scope Context="item"><ResourceScopeBadge ScopeRef="item.Resource.OwnerScopeRef" /></Scope>
+                    <Information Context="item"><CollectionValue Label="@T("ResourceType")">@T("Kind." + item.Resource.Kind)</CollectionValue></Information>
+                </CollectionView>
+            </details>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Guid ParentUid { get; set; }
+    [Parameter] public Guid? FocusUid { get; set; }
+    [Parameter] public EventCallback ActivationChanged { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private ResourceRelatedAccessSnapshot? snapshot;
+    private Guid loadedUid;
+    private Guid? appliedFocusUid;
+    private bool focusApplied;
+    private int revision;
+    private bool loading, failed, busy, conflict;
+    private string search = string.Empty;
+    private string T(string key, params object[] values) => Localizer[key, values];
+    private IReadOnlyList<ResourceRelatedAccessItem> Features => snapshot?.Resources.Where(item => !RelatedResourcePresentation.IsTechnical(item)).ToArray() ?? [];
+    private IReadOnlyList<ResourceRelatedAccessItem> Technical => snapshot?.Resources.Where(RelatedResourcePresentation.IsTechnical).ToArray() ?? [];
+    private int Matches => Features.Count(item => $"{item.DisplayName} {item.Name} {item.Resource.Namespace.Value} {item.Resource.Kind}".Contains(search, StringComparison.CurrentCultureIgnoreCase));
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedUid != ParentUid) { loadedUid = ParentUid; snapshot = null; search = string.Empty; focusApplied = false; await LoadAsync(); }
+        else ApplyFocus();
+    }
+    private void ApplyFocus()
+    {
+        if (snapshot is null || focusApplied && appliedFocusUid == FocusUid) return;
+        if (FocusUid is { } uid) search = snapshot.Resources.SingleOrDefault(item => item.Resource.Uid == uid)?.Name ?? string.Empty;
+        else if (appliedFocusUid is not null) search = string.Empty;
+        appliedFocusUid = FocusUid; focusApplied = true;
+    }
+    private async Task LoadAsync()
+    {
+        var version = ++revision; var uid = ParentUid; loading = true; failed = false;
+        try { var current = await Policies.GetRelatedAsync(uid, cancellation.Token); if (version == revision && uid == ParentUid) { snapshot = current; ApplyFocus(); } }
+        catch (Exception exception) when (exception is not OperationCanceledException) { if (version == revision) failed = true; }
+        finally { if (version == revision) loading = false; }
+    }
+    private async Task ActivateAsync(IReadOnlyList<Guid> resources, bool enabled)
+    {
+        if (busy || snapshot?.CanManage != true) return;
+        var uid = ParentUid; var current = snapshot; busy = true; conflict = false;
+        try
+        {
+            var results = await Policies.ActivateRelatedAsync(uid, new(current.MembershipToken, enabled,
+                current.Resources.ToDictionary(item => item.Resource.Uid, item => item.OperationalETag), resources), cancellation.Token);
+            if (uid == ParentUid) conflict = results.Any(result => !result.Applied);
+        }
+        catch (AgentstrationApiException) { if (uid == ParentUid) conflict = true; }
+        finally { busy = false; if (uid == ParentUid) { await LoadAsync(); await ActivationChanged.InvokeAsync(); } }
+    }
+    public void Dispose() { ++revision; cancellation.Cancel(); cancellation.Dispose(); }
+}

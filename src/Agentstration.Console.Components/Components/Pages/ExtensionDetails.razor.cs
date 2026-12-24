@@ -24,6 +24,7 @@ public partial class ExtensionDetails
     [Parameter] public Guid? EnrollmentInstanceId { get; set; }
     [SupplyParameterFromQuery(Name = "namespace")] public string? ResourceNamespaceValue { get; set; }
     [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRefValue { get; set; }
+    [SupplyParameterFromQuery(Name = "featureUid")] public Guid? FeatureUid { get; set; }
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private readonly CancellationTokenSource cancellation = new();
     private readonly ResourceSectionState sectionState = new();
@@ -36,7 +37,9 @@ public partial class ExtensionDetails
     private bool installationDraft;
     private bool refreshing, saving, migrating, invalidInput, confirmDelete, confirmUnenroll, disposed;
     private long loadVersion;
+    private int operationalRevision;
     private IReadOnlyList<ToolResource> extensionTools = [];
+    private IReadOnlyList<ToolOperationalStatus> extensionToolStates = [];
     private ToolProviderResource? extensionToolProvider;
     private ResourceSnapshot<ModelProfileOptionMigrationPreviewResponse>? migrationPreview;
     private ExtensionRegistrationEditorModel form = new();
@@ -53,7 +56,9 @@ public partial class ExtensionDetails
     private bool CanEditRegistration => RegistrationName is not null && CanAdminister && registration is { Value.ScopeRef: not null }
         && registration.Value.Definition.Source == ExtensionRegistrationSource.Manual && !registration.Value.Governance.IsManaged
         && ResourceOwnershipContext.CanManage(registration.Value.ScopeRef, Services);
-    private bool CanChangeToolActivation(ToolResource tool) => CanAdminister && tool.SupportsActivation
+    private ToolOperationalStatus? ToolActivation(ToolResource tool) => extensionToolStates.SingleOrDefault(state => state.ToolUid == tool.Uid);
+    private bool IsToolEnabled(ToolResource tool) => ToolActivation(tool)?.Enabled ?? tool.Definition.Enabled;
+    private bool CanChangeToolActivation(ToolResource tool) => CanAdminister && tool.SupportsActivation && ToolActivation(tool) is not null
         && tool.ScopeRef is { } owner && ResourceOwnershipContext.CanManage(owner, Services);
     private bool CanDeleteRegistration => CanEditRegistration && contextState?.HasPermission(AuthorizationPermissions.ResourcesDelete) == true;
     private string ContextKey => $"{ResourceOwnershipContext.TryGetCurrent(Services)}|{contextState?.Current?.UserId}|{contextState?.Current?.SelectedScopeRef}";
@@ -230,6 +235,7 @@ public partial class ExtensionDetails
                 throw new IdentityMismatchException(T("IdentityMismatch"));
         }
         IReadOnlyList<ToolResource> tools = []; ToolProviderResource? provider = null;
+        var toolStates = new List<ToolOperationalStatus>();
         if (selected.RegistrationName is not null && Services.GetService<IToolsClient>() is { } toolsClient)
         {
             try
@@ -237,6 +243,13 @@ public partial class ExtensionDetails
                 var candidates = selected.RegistrationScopeRef is { } scope ? await toolsClient.GetToolsAsync(scope, cancellationToken: cancellation.Token) : await toolsClient.GetToolsAsync(cancellationToken: cancellation.Token);
                 if (!Current(revision, key)) return null;
                 tools = candidates.Where(value => ToolBelongsToExtension(value, selected)).ToArray();
+                foreach (var batch in tools.Where(value => value.ScopeRef is not null).DistinctBy(value => value.Uid).Chunk(32))
+                {
+                    var states = await Task.WhenAll(batch.Select(tool => toolsClient.GetOperationalStateAsync(tool, cancellation.Token)));
+                    if (!Current(revision, key)) return null;
+                    foreach (var (tool, state) in batch.Zip(states))
+                        if (state.ToolUid == tool.Uid) toolStates.Add(state);
+                }
                 var providers = await toolsClient.GetProvidersAsync(cancellation.Token);
                 if (!Current(revision, key)) return null;
                 provider = providers.SingleOrDefault(value => value.Name == selected.RegistrationName && value.Namespace.Value == selected.RegistrationNamespace && value.ScopeRef == selected.RegistrationScopeRef
@@ -245,15 +258,15 @@ public partial class ExtensionDetails
             }
             catch (AgentstrationApiException) { /* This optional inventory does not grant registration or execution access. */ }
         }
-        return new(selected, saved, request, tools, provider, enrollmentState);
+        return new(selected, saved, request, tools, toolStates, provider, enrollmentState);
     }
-    private sealed record ExtensionBundle(ExtensionInventoryItemResponse Item, ResourceSnapshot<ExtensionRegistrationResource>? Registration, AepEnrollmentRequestResource? Enrollment, IReadOnlyList<ToolResource> Tools, ToolProviderResource? Provider, ResourceLoadState? EnrollmentState);
+    private sealed record ExtensionBundle(ExtensionInventoryItemResponse Item, ResourceSnapshot<ExtensionRegistrationResource>? Registration, AepEnrollmentRequestResource? Enrollment, IReadOnlyList<ToolResource> Tools, IReadOnlyList<ToolOperationalStatus> ToolStates, ToolProviderResource? Provider, ResourceLoadState? EnrollmentState);
     private sealed class IdentityMismatchException(string message) : Exception(message);
     private static bool SameIdentity(Resource expected, Resource actual) => expected.Kind == actual.Kind && expected.Name == actual.Name && expected.Namespace == actual.Namespace && expected.ScopeRef == actual.ScopeRef
         && (expected.Uid == Guid.Empty || expected.Uid == actual.Uid);
     private static string ResourceFingerprint(Resource? value) => value switch
     { ExtensionRegistrationResource registration => JsonSerializer.Serialize(registration), AepEnrollmentRequestResource enrollment => JsonSerializer.Serialize(enrollment), _ => string.Empty };
-    private void ApplyObservation(ExtensionBundle bundle) { item = bundle.Item; enrollment = bundle.Enrollment; enrollmentLoadState = bundle.EnrollmentState; extensionTools = bundle.Tools; extensionToolProvider = bundle.Provider; }
+    private void ApplyObservation(ExtensionBundle bundle) { item = bundle.Item; enrollment = bundle.Enrollment; enrollmentLoadState = bundle.EnrollmentState; extensionTools = bundle.Tools; extensionToolStates = bundle.ToolStates; extensionToolProvider = bundle.Provider; }
     private void Adopt(ExtensionBundle bundle)
     {
         registration = bundle.Registration; ApplyObservation(bundle);
@@ -263,7 +276,7 @@ public partial class ExtensionDetails
     private void ClearPrivate()
     {
         installationDraft = false;
-        item = null; registration = null; enrollment = null; enrollmentLoadState = null; newerBundle = null; migrationPreview = null; extensionTools = []; extensionToolProvider = null;
+        item = null; registration = null; enrollment = null; enrollmentLoadState = null; newerBundle = null; migrationPreview = null; extensionTools = []; extensionToolStates = []; extensionToolProvider = null;
         form = new(); editContext = null; baseline = null; invalidInput = false; confirmDelete = confirmUnenroll = false; saving = migrating = false;
     }
     private IReadOnlyList<ConfigurationEntry> EnrollmentConfiguration => enrollment is not { } request ? [] :
@@ -281,7 +294,7 @@ public partial class ExtensionDetails
     {
         if (Busy || SavedResource is null) return;
         if (newerBundle is { } newer) Adopt(newer);
-        else if (item is { } selected) Adopt(new(selected, registration, enrollment, extensionTools, extensionToolProvider, enrollmentLoadState));
+        else if (item is { } selected) Adopt(new(selected, registration, enrollment, extensionTools, extensionToolStates, extensionToolProvider, enrollmentLoadState));
         commandError = null;
     }
     private async Task SaveAsync()
@@ -323,7 +336,7 @@ public partial class ExtensionDetails
     private async Task SetToolEnabledAsync(ToolResource tool, bool enabled)
     {
         if (Busy || !CanChangeToolActivation(tool) || tool.ScopeRef is not { } owner
-            || Services.GetService<IToolsClient>() is not { } client) return;
+            || ToolActivation(tool) is not { } previous || Services.GetService<IToolsClient>() is not { } client) return;
 
         var revision = loadVersion;
         var key = RouteKey;
@@ -331,13 +344,21 @@ public partial class ExtensionDetails
         commandError = null;
         try
         {
-            var saved = await client.SetEnabledAsync(owner, tool.Namespace, tool.Name, enabled, tool.ETag, cancellation.Token);
+            var saved = await client.SetEnabledAsync(owner, tool.Namespace, tool.Name, enabled, previous.ETag, cancellation.Token);
             if (!Current(revision, key)) return;
             if (!SameIdentity(tool, saved.Value)) throw new IdentityMismatchException(T("IdentityMismatch"));
+            var state = await client.GetOperationalStateAsync(saved.Value, cancellation.Token);
+            if (!Current(revision, key)) return;
+            if (state.ToolUid != tool.Uid) throw new IdentityMismatchException(T("IdentityMismatch"));
 
             extensionTools = extensionTools.Select(row => row == tool ? saved.Value : row).ToArray();
+            extensionToolStates = extensionToolStates.Select(row => row.ToolUid == state.ToolUid ? state : row).ToArray();
             if (newerBundle is { } newer)
-                newerBundle = newer with { Tools = newer.Tools.Select(row => SameIdentity(tool, row) ? saved.Value : row).ToArray() };
+                newerBundle = newer with
+                {
+                    Tools = newer.Tools.Select(row => SameIdentity(tool, row) ? saved.Value : row).ToArray(),
+                    ToolStates = newer.ToolStates.Select(row => row.ToolUid == state.ToolUid ? state : row).ToArray()
+                };
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (Current(revision, key)) commandError = exception.Message; }
@@ -434,7 +455,7 @@ public partial class ExtensionDetails
         0 => "NotMaterialized",
         > 1 => "Conflict",
         _ => item?.AvailabilityStatus == "available" && item.RegistrationEnabled
-            && tools[0].Definition.Enabled && tools[0].Definition.Discovery?.Available == true ? "Available" : "Unavailable"
+            && IsToolEnabled(tools[0]) && tools[0].Definition.Discovery?.Available == true ? "Available" : "Unavailable"
     };
     private IReadOnlyList<ExtensionManagedResourceResponse> MaterializedResources(ExtensionContributionResponse contribution) =>
         string.Equals(contribution.Kind, "data-source-profile-bundle", StringComparison.Ordinal)
@@ -462,7 +483,7 @@ public partial class ExtensionDetails
                 if (tools.Length == 0 || tools[0].Name != binding.Value.Name
                     || tools[0].Namespace != (binding.Value.Namespace ?? ResourceNamespace.Default)
                     || tools[0].ScopeRef != (binding.Value.ScopeRef ?? installation.ScopeRef)
-                    || !tools[0].Definition.Enabled || tools[0].Definition.Discovery?.Available != true) return "Unavailable";
+                    || !IsToolEnabled(tools[0]) || tools[0].Definition.Discovery?.Available != true) return "Unavailable";
             }
         return installations.All(value => value.State == ExtensionBundleInstallationState.Installed)
             && item?.AvailabilityStatus == "available" && item.RegistrationEnabled ? "Available" : "Unavailable";

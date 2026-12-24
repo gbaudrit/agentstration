@@ -16,6 +16,7 @@ public sealed record WorkExecutionRequest(
     FlowReference? Flow = null,
     FlowRunScope? ExecutionScope = null)
 {
+    public WorkExecutionId? RequestedExecutionId { get; init; }
     public ToolInvocationOwner? RootToolInvocationOwner { get; init; }
     public DateTimeOffset? RootToolExecutionDeadline { get; init; }
 }

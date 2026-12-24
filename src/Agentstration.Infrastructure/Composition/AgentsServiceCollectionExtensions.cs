@@ -18,6 +18,7 @@ internal static class AgentsServiceCollectionExtensions
         var useManagedProfileResolver = context.UseManagedProfileResolver;
         services.AddSingleton<IAgentDefinitionCompiler, AgentDefinitionCompiler>();
         services.AddSingleton<IRuntimeAgentResolver, ResourceRuntimeAgentResolver>();
+        services.AddSingleton<Agentstration.ResourceManagement.IResourceAccessRelationshipProvider, AgentAccessRelationships>();
         services.AddSingleton<IRuntimeAgentAccessValidator, RuntimeAgentAccessValidator>();
         services.TryAddSingleton<IModelProfileReferenceValidator, DeferredModelProfileReferenceValidator>();
         if (!useManagedProfileResolver)

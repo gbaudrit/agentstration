@@ -69,7 +69,7 @@ public static class ResourceScopePolicy
             or "DataSourceDiscovery" or "DataSourceAcquisitionTarget" => WorkspaceOnly,
         "Flow" or "FlowVersion" or "Agent" or "AgentRevision" => InstanceTenantWorkspace,
         "AgentDeployment" or "Trigger" => WorkspaceOnly,
-        "InstalledPack" or "ExtensionRegistration" => InstanceTenantWorkspace,
+        "InstalledPack" or "ExtensionRegistration" or "ExtensionBundleInstallation" => InstanceTenantWorkspace,
         "PackProject" or "PackProjectBuild" => WorkspaceOnly,
         _ => WorkspaceOnly
     };

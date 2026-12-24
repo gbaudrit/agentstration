@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/tests/integration/">
+    <Project Path="afc/tests/Agentstration.Afc.Tests/Agentstration.Afc.Tests.csproj" />
+    <Project Path="atc/tests/Agentstration.Atc.Tests/Agentstration.Atc.Tests.csproj" />
     <Project Path="asc/tests/Agentstration.Asc.Integration.Tests/Agentstration.Asc.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.ResourcePlanning.Integration.Tests/Agentstration.ResourcePlanning.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.Console.Web.Tests/Agentstration.Console.Web.Tests.csproj" />

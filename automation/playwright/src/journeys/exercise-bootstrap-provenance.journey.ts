@@ -45,11 +45,21 @@ export const exerciseBootstrapProvenance: Journey<ExerciseBootstrapProvenanceInp
   const applicationResponse = await page.request.post(`${context.consoleUrl}/api/bootstrap/applications`, {
     data: { ...selection, expectedDigest: preview.digest },
   });
-  expect(applicationResponse.status(), await applicationResponse.text()).toBe(201);
-  const application = await applicationResponse.json() as { definition: { status: string; error: string | null; profiles: string[] } };
-  expect(application.definition.status).toBe('succeeded');
+  expect(applicationResponse.status(), await applicationResponse.text()).toBe(202);
+  type Application = { metadata: { name: string }; definition: { status: string; error: string | null; profiles: string[]; target: typeof target } };
+  let application = await applicationResponse.json() as Application;
+  const applicationName = application.metadata.name;
+  expect(applicationName).toBeTruthy();
+  await expect.poll(async () => {
+    const response = await page.request.get(`${context.consoleUrl}/api/bootstrap/applications/${encodeURIComponent(applicationName)}`);
+    expect(response.status(), await response.text()).toBe(200);
+    application = await response.json() as Application;
+    return application.definition.status;
+  }, { timeout: 60_000 }).not.toBe('running');
+  expect(application.definition.status, JSON.stringify(application.definition)).toBe('succeeded');
   expect(application.definition.error).toBeNull();
   expect(application.definition.profiles).toEqual(profiles);
+  expect(application.definition.target).toEqual(target);
   const namespace = 'agentstration.assistant';
 
   await context.pages.entryEditor.open(context.consoleUrl, namespace, 'ask-agentstration');

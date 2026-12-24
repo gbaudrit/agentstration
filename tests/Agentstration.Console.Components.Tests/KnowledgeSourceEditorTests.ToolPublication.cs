@@ -179,6 +179,12 @@ public sealed partial class KnowledgeSourceEditorTests
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.RequestUri?.AbsolutePath.EndsWith("/activation", StringComparison.Ordinal) == true)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new ToolOperationalStatus(tool.Uid, tool.Definition.Enabled, null))
+                });
+
             RequestedTool = request.RequestUri;
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(tool) };
             response.Headers.ETag = new("\"tool-preview\"");

@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup><PackageReference Include="ModelContextProtocol.AspNetCore" /></ItemGroup>
+
   <PropertyGroup>
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/version.txt').Trim())</Version>
   </PropertyGroup>

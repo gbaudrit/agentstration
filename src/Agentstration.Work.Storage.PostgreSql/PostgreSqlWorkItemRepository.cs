@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Work.Storage.PostgreSql;
 
-public sealed class WorkDbContext(DbContextOptions<WorkDbContext> options) : DbContext(options)
+public sealed partial class WorkDbContext(DbContextOptions<WorkDbContext> options) : DbContext(options)
 {
     internal DbSet<WorkItemDocument> WorkItems => Set<WorkItemDocument>();
     internal DbSet<WorkplaceDashboardDocument> Dashboards => Set<WorkplaceDashboardDocument>();
@@ -41,6 +41,8 @@ public sealed class WorkDbContext(DbContextOptions<WorkDbContext> options) : DbC
         item.Property(value => value.InteractionId).HasMaxLength(36);
         item.Property(value => value.EntryId).HasMaxLength(512);
         item.Property(value => value.AnchorTaskId).HasMaxLength(36);
+        item.Property(value => value.TaskTreeId).HasMaxLength(36);
+        item.HasIndex(value => new { value.WorkspaceId, value.OwnerPrincipalId, value.TaskTreeId });
         item.Property(value => value.FlowRunId).HasMaxLength(128);
         item.HasIndex(value => new { value.WorkspaceId, value.OwnerPrincipalId, value.IsWorkplaceTask, value.UpdatedAt });
         item.Property(value => value.CreatedAt).HasConversion(value => value.UtcTicks, value => new DateTimeOffset(value, TimeSpan.Zero));
@@ -98,6 +100,14 @@ public sealed class WorkDbContext(DbContextOptions<WorkDbContext> options) : DbC
         ConfigureTaskEntity(modelBuilder.Entity<WorkTaskActivityDocument>(), "WorkTaskActivities");
         ConfigureTaskEntity(modelBuilder.Entity<WorkTaskResultDocument>(), "WorkTaskResults");
         ConfigureTaskEntity(modelBuilder.Entity<WorkTaskArtifactDocument>(), "WorkTaskArtifacts");
+        ConfigureWorkPlans(modelBuilder);
+        ConfigureTaskAttempts(modelBuilder);
+        ConfigureWorkProjects(modelBuilder);
+        ConfigureWorkSharing(modelBuilder);
+        ConfigureWorkTracking(modelBuilder);
+        ConfigureWorkUsage(modelBuilder);
+        ConfigureWorkTaskDeliveries(modelBuilder);
+        ConfigureWorkTaskOperations(modelBuilder);
     }
 
     private static void ConfigureConversationMessage(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<ConversationMessageDocument> entity)
@@ -255,6 +265,7 @@ internal sealed class WorkItemDocument
     public string? InteractionId { get; set; }
     public string? EntryId { get; set; }
     public string? AnchorTaskId { get; set; }
+    public string? TaskTreeId { get; set; }
     public string? FlowRunId { get; set; }
     public bool IsWorkplaceTask { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -266,6 +277,33 @@ internal sealed class WorkItemDocument
 public sealed class PostgreSqlWorkItemRepository(IDbContextFactory<WorkDbContext> contextFactory) : IWorkItemRepository
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public async Task<bool> TryCreateTaskTreeAsync(IReadOnlyList<WorkItem> items, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        context.WorkItems.AddRange(items.Select(ToDocument));
+        try { await context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException
+        { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            return false;
+        }
+        return true;
+    }
+
+    public async Task<IReadOnlyList<StoredWorkItem>> ListTaskTreeAsync(WorkspaceId workspaceId, Guid ownerPrincipalId,
+        WorkTaskId treeId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workspaceKey = workspaceId.ToString();
+        var ownerKey = ownerPrincipalId.ToString("D");
+        var treeKey = treeId.ToString();
+        var documents = await context.WorkItems.AsNoTracking()
+            .Where(item => item.WorkspaceId == workspaceKey && item.OwnerPrincipalId == ownerKey && item.TaskTreeId == treeKey)
+            .OrderBy(item => item.Id).Take(WorkTaskTreeDefinition.MaximumTasks + 1).ToArrayAsync(cancellationToken);
+        return documents.Select(FromDocument).ToArray();
+    }
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -304,6 +342,34 @@ public sealed class PostgreSqlWorkItemRepository(IDbContextFactory<WorkDbContext
         var scopeKey = scopeRef.Value;
         var document = await context.WorkItems.AsNoTracking().SingleOrDefaultAsync(value => value.ScopeRef == scopeKey && value.Id == id.ToString(), cancellationToken);
         return document is null ? null : FromDocument(document);
+    }
+
+    public async Task SaveTaskTreeOutcomeAsync(WorkspaceId workspaceId, Guid ownerPrincipalId, WorkTaskId treeId,
+            IReadOnlyList<WorkTaskTreeUpdate> updates, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(updates);
+        if (updates.Count is < 1 or > WorkTaskTreeDefinition.MaximumDepth + 1
+            || !updates.Any(update => update.Value.Id == treeId.ToWorkItemId())
+            || updates.Select(update => update.Value.Id).Distinct().Count() != updates.Count
+            || updates.Any(update => update.Value.WorkspaceId != workspaceId
+                || update.Value.OwnerPrincipalId != ownerPrincipalId || update.Value.TaskHierarchy?.TreeId != treeId
+                || update.Value.Version <= update.ExpectedVersion))
+            throw new WorkItemConcurrencyException("A bounded task-family update with its root version is required.");
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workspaceKey = workspaceId.ToString();
+        var ownerKey = ownerPrincipalId.ToString("D");
+        var treeKey = treeId.ToString();
+        var documents = await context.WorkItems
+            .Where(item => item.WorkspaceId == workspaceKey && item.OwnerPrincipalId == ownerKey && item.TaskTreeId == treeKey)
+            .OrderBy(item => item.Id).Take(WorkTaskTreeDefinition.MaximumTasks + 1).ToDictionaryAsync(item => item.Id, cancellationToken);
+        foreach (var update in updates)
+        {
+            if (!documents.TryGetValue(update.Value.Id.ToString(), out var document) || document.Version != update.ExpectedVersion)
+                throw new WorkItemConcurrencyException("The task family changed before its outcome was saved.");
+            Apply(document, update.Value);
+        }
+        try { await context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateConcurrencyException exception) { throw new WorkItemConcurrencyException(exception.Message); }
     }
 
     public async Task<StoredWorkItem> SaveAsync(WorkItem workItem, long expectedVersion, CancellationToken cancellationToken)
@@ -420,6 +486,8 @@ public sealed class PostgreSqlWorkItemRepository(IDbContextFactory<WorkDbContext
         var anchor = workItems.SingleOrDefault(value => value.Id == taskKey && value.AnchorTaskId == null)
             ?? throw new KeyNotFoundException($"Task '{taskId}' was not found.");
         var latest = workItems.OrderByDescending(value => value.CreatedAt).ThenBy(value => value.Id, StringComparer.Ordinal).First();
+        if (anchor.TaskTreeId is not null)
+            throw new WorkTransitionException("task_tree_delete_not_supported", "Task tree membership must be preserved.");
         if (!string.Equals(ETag(latest.Version), expectedETag, StringComparison.Ordinal))
             throw new WorkItemConcurrencyException("The supplied ETag does not match the current Task version.");
         if (latest.Status is not (WorkItemStatus.Completed or WorkItemStatus.Failed or WorkItemStatus.Cancelled))
@@ -500,6 +568,7 @@ public sealed class PostgreSqlWorkItemRepository(IDbContextFactory<WorkDbContext
         InteractionId = Metadata(item, "workplace.interactionId"),
         EntryId = Metadata(item, "workplace.entryId"),
         AnchorTaskId = Metadata(item, "workplace.taskId"),
+        TaskTreeId = item.TaskHierarchy?.TreeId.ToString(),
         FlowRunId = Metadata(item, "flowRunId"),
         IsWorkplaceTask = WorkplaceTaskIdentity.IsTask(item),
         CreatedAt = item.CreatedAt,
@@ -508,8 +577,11 @@ public sealed class PostgreSqlWorkItemRepository(IDbContextFactory<WorkDbContext
         Payload = JsonSerializer.Serialize(item.ToSnapshot(), JsonOptions)
     };
 
-    private static void Apply(WorkItemDocument document, WorkItem item)
+    internal static void Apply(WorkItemDocument document, WorkItem item)
     {
+        if ((document.TaskTreeId is not null || item.TaskHierarchy is not null)
+            && FromDocument(document).Value.TaskHierarchy != item.TaskHierarchy)
+            throw new WorkItemConcurrencyException("Task tree membership and kind are immutable.");
         var updated = ToDocument(item);
         document.Type = updated.Type;
         if (!string.Equals(document.ScopeRef, updated.ScopeRef, StringComparison.Ordinal))
@@ -546,7 +618,7 @@ public sealed class PostgreSqlWorkItemRepository(IDbContextFactory<WorkDbContext
     private static string ETag(long version) => $"\"{version}\"";
 }
 
-public sealed class PostgreSqlWorkplaceRepository(IDbContextFactory<WorkDbContext> contextFactory) : IWorkplaceRepository
+public sealed partial class PostgreSqlWorkplaceRepository(IDbContextFactory<WorkDbContext> contextFactory) : IWorkplaceRepository
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -969,6 +1041,13 @@ public static class PostgreSqlWorkServiceCollectionExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         services.AddDbContextFactory<WorkDbContext>(options => options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "work").EnableRetryOnFailure()).AddInterceptors(new UtcDateTimeOffsetInterceptor()));
         services.AddSingleton<IWorkItemRepository, PostgreSqlWorkItemRepository>();
+        services.AddSingleton<IWorkPlanRepository, PostgreSqlWorkPlanRepository>();
+        services.AddSingleton<IWorkProjectRepository, PostgreSqlWorkProjectRepository>();
+        services.AddSingleton<IWorkProjectSharingRepository, PostgreSqlWorkProjectSharingRepository>();
+        services.AddSingleton<IWorkDataRepository, PostgreSqlWorkDataRepository>();
+        services.AddSingleton<IWorkUsageRepository, PostgreSqlWorkUsageRepository>();
+        services.AddSingleton<IWorkTaskDeliveryRepository, PostgreSqlWorkTaskDeliveryRepository>();
+        services.AddSingleton<IWorkTaskOperationRepository, PostgreSqlWorkTaskOperationRepository>();
         services.AddSingleton<IWorkplaceRepository, PostgreSqlWorkplaceRepository>();
         return services;
     }

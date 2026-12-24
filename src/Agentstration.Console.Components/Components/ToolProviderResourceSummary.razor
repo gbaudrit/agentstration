@@ -23,6 +23,7 @@
 </ResourceSummary>
 
 @code {
+    [Parameter] public bool? OperationalEnabled { get; set; }
     [Parameter, EditorRequired] public ToolProviderResource Resource { get; set; } = null!;
     [Parameter] public RenderFragment? AdditionalContent { get; set; }
     [Parameter] public RenderFragment? Identity { get; set; }
@@ -38,7 +39,7 @@
         {
             if (Resource is null) return [];
             var definition = Resource.Definition;
-            var rows = new List<ConfigurationEntry> { new(T("ProviderType"), ProviderLabels[$"Type.{definition.ProviderType}"]), new(T("Enabled"), BooleanLabel(definition.Enabled)) };
+            var rows = new List<ConfigurationEntry> { new(T("ProviderType"), ProviderLabels[$"Type.{definition.ProviderType}"]), new(T("Enabled"), BooleanLabel(OperationalEnabled ?? definition.Enabled)) };
             if (definition.Mcp is { } mcp)
             {
                 rows.Add(new(T("Transport"), mcp.Transport.ToString()));

@@ -31,6 +31,12 @@
                         <span class="nav-icon nav-icon-desktop" aria-hidden="true"><UiIcon Name="tasks" /></span><span class="nav-icon nav-icon-mobile" aria-hidden="true"><UiIcon Name="activity" /></span><span class="nav-label">@T("Activity")</span>
                     </NavLink>
                 }
+                @if (CurrentWorkspace is not null)
+                {
+                    <NavLink href="@($"/w/{Uri.EscapeDataString(CurrentWorkspace)}/projects")" data-testid="workplace-projects-link">
+                        <span class="nav-icon" aria-hidden="true"><UiIcon Name="folder" /></span><span class="nav-label">@T("Projects")</span>
+                    </NavLink>
+                }
                 @if (recentConversations.Count > 0)
                 {
                     <div class="recent-conversation-navigation">

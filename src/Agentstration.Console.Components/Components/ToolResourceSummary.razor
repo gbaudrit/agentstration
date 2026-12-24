@@ -24,6 +24,7 @@
 
 @code {
     [Parameter, EditorRequired] public ToolResource Resource { get; set; } = null!;
+    [Parameter] public bool? OperationalEnabled { get; set; }
     [Parameter] public ToolProviderResource? Provider { get; set; }
     [Parameter] public ExtensionInventoryItemResponse? ManagingExtension { get; set; }
     [Parameter] public RenderFragment? Identity { get; set; }
@@ -59,7 +60,7 @@
                     }
                     <dt>@T("TechnicalProvider")</dt><dd>@if (Provider is not null) { <a href="@ProviderUrl"><code>@Resource.Definition.Provider?.ResourceId</code></a> } else { <code>@Resource.Definition.Provider?.ResourceId</code> }</dd>
                     <dt>@T("ExternalName")</dt><dd><code>@Resource.Definition.ExternalId</code></dd>
-                    <dt>@T("Enabled")</dt><dd>@BooleanLabel(Resource.Definition.Enabled)</dd>
+                    <dt>@T("Enabled")</dt><dd>@BooleanLabel(OperationalEnabled ?? Resource.Definition.Enabled)</dd>
                     <dt>@T("RequiresApproval")</dt><dd>@BooleanLabel(Resource.Definition.RequiresApproval)</dd>
                     <dt>@T("AvailableLabel")</dt><dd>@(Resource.Definition.Discovery is { } observed ? BooleanLabel(observed.Available) : "—")</dd>
                     <dt>@T("FirstSeen")</dt><dd>@Resource.Definition.Discovery?.FirstSeenAt.ToString("g")</dd>

@@ -7552,6 +7552,130 @@
       }
     },
     {
+      "id": "extension-governed-resource-inventory",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ResourceRelatedInventoryPanel.razor",
+      "line": 35,
+      "host": "console",
+      "routes": [
+        "/extensions/{RegistrationName}",
+        "/extensions/enrollment/{EnrollmentInstanceId:guid}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "ResourceRelatedAccessItem",
+      "identityLabel": "ResourceIdentity",
+      "scope": true,
+      "state": false,
+      "actions": false,
+      "informationKeys": [
+        "ResourceType"
+      ],
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 1437,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / collection-ui.test.ts",
+        "domainSpecifications": [
+          "tests/governed-extension-inventory.spec.ts"
+        ],
+        "interpretation": "Technical inventory evidence for Features in #1436. Activation and per-scope resource administration use the shared related-feature collection. The combined reusable journey remains blocked in #1437 pending maintainer UX approval and merge."
+      }
+    },
+    {
+      "id": "related-feature-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/RelatedResourceCollection.razor",
+      "line": 86,
+      "host": "console",
+      "routes": [
+        "/extensions/{RegistrationName}",
+        "/tools/sets/{Name}",
+        "/tools/providers/{Name}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "ResourceRelatedAccessItem",
+      "identityLabel": "ResourceIdentity",
+      "scope": false,
+      "state": true,
+      "actions": false,
+      "informationKeys": [
+        "FeatureState",
+        "RelatedAccessColumn",
+        "ControlsLabel"
+      ],
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 1437,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / ResourceRelatedAccessPanelTests",
+        "domainSpecifications": [
+          "tests/governed-extension-inventory.spec.ts",
+          "tests/resource-access.spec.ts"
+        ],
+        "interpretation": "Native member/family collection; ToolSets themselves use the separate expandable ToolSet collection in this component. Access remains scoped, with badge and rule in separate columns. Combined reusable UX scenario remains gated in #1437."
+      }
+    },
+    {
+      "id": "related-toolset-collection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/RelatedResourceCollection.razor",
+      "line": 10,
+      "host": "console",
+      "routes": [
+        "/extensions/{RegistrationName}",
+        "/tools/sets/{Name}",
+        "/tools/providers/{Name}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "FeatureSection",
+      "identityLabel": "ResourceIdentity",
+      "scope": false,
+      "state": true,
+      "actions": false,
+      "informationKeys": [
+        "FeatureState",
+        "RelatedAccessColumn",
+        "ControlsLabel"
+      ],
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 1437,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / ResourceRelatedAccessPanelTests",
+        "domainSpecifications": [
+          "tests/governed-extension-inventory.spec.ts",
+          "tests/resource-access.spec.ts"
+        ],
+        "interpretation": "One native ToolSet collection with independent expandable member rows, shared table/card identity and aligned status/access/rule columns. Combined reusable UX coverage remains blocked in #1437."
+      }
+    },
+    {
+      "id": "workplace-projects",
+      "source": "src/Agentstration.Workplace.Web/Components/Pages/Projects.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "WorkProjectResponse",
+      "identityLabel": "Projects.Title",
+      "scope": true,
+      "state": false,
+      "actions": true,
+      "informationKeys": [
+        "Projects.Plans",
+        "Projects.Updated"
+      ],
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 930,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionView / CollectionIdentity / CollectionActions",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "Bounded owner-scoped Project page, actual loaded count and HasMore. Reusable scenario remains blocked in #930; this entry does not claim reusable browser coverage."
+      }
+    },
+    {
       "id": "data-source-query-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/DataSourceQueryConfigurationSummary.razor",
       "line": 6,
@@ -18241,6 +18365,69 @@
       }
     },
     {
+      "id": "workplace-project-plans",
+      "source": "src/Agentstration.Workplace.Web/Components/Planning/ProjectPlansPanel.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects/{ProjectId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Project membership bounds the plan cards; only the selected 25 members are resolved. Draft authoring and explicit associations retain canonical command identities.",
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 930,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "FormSection / shared controls / canonical Work contracts",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "New reusable journey remains blocked pending maintainer UX validation and implementation merge in #930. Ad hoc implementation smoke checks are documented separately."
+      }
+    },
+    {
+      "id": "workplace-plan-tasks",
+      "source": "src/Agentstration.Workplace.Web/Components/Pages/WorkPlanDetails.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects/{ProjectId}/plans/{PlanId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "At most 100 plan members retain hierarchy, live readiness, reviewed acceptance and separate technical attempts. Exact Flow targets and outputs reuse canonical services and TaskResultView.",
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 928,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "FormSection / shared controls / canonical Work contracts",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "New reusable journey remains blocked pending maintainer UX validation and implementation merge in #928. Ad hoc implementation smoke checks are documented separately."
+      }
+    },
+    {
+      "id": "workplace-coding-deliveries",
+      "source": "src/Agentstration.Workplace.Web/Components/Planning/ProjectCodingPanel.razor",
+      "host": "workplace",
+      "routes": [
+        "/w/{WorkspaceName}/projects/{ProjectId}?section=coding"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Owner-scoped deliveries use 25-item pages, retained checks, native review links and explicit recovery of original operations.",
+      "validation": "source-reviewed-ux-scenario-blocked",
+      "trackingIssue": 943,
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "FormSection / shared controls / canonical Work contracts",
+        "domainSpecifications": [],
+        "componentTests": [
+          "tests/Agentstration.Workplace.Web.Tests/ProjectPlanningTests.cs"
+        ],
+        "interpretation": "New reusable journey remains blocked pending maintainer UX validation and implementation merge in #943. Ad hoc implementation smoke checks are documented separately."
+      }
+    },
+    {
       "id": "operation-content-contract-schema-choices",
       "source": "src/Agentstration.Console.Components/Components/Pages/OperationContentContractEditor.razor",
       "host": "console",
@@ -19426,6 +19613,21 @@
       "reason": "Saved Data Source Query configuration is shared by the native embedded query overview and exact-address Preview. Draft JSON remains in the existing native editor."
     },
     {
+      "source": "src/Agentstration.Console.Components/Components/Pages/ResourceRelatedAccessPanel.razor",
+      "classification": "non-collection-control",
+      "reason": "Tenant/Workspace switches and expanded unit rule controls administer exact consumer scopes. The embedded resource lists delegate to the inventoried RelatedResourceCollection; no detached selection retargets scope switches. The new reusable journey remains blocked in #1437 pending UX approval and merge."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Bootstrap/WorkspaceSeedReview.razor",
+      "classification": "non-collection-control",
+      "reason": "Embedded Bootstrap seed review displays a prerequisite checklist and pinned import-plan summary as read-only form review controls, not a standalone collection. Reconciled while validating #1436 against the shared #1347 baseline; the component and Bootstrap journey are unchanged."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/ConnectedServiceTypeDetails.razor",
+      "classification": "non-collection-control",
+      "reason": "The exact saved Connected Service type uses the native detail template. Its version selector inspects immutable schema contracts; it is not a resource collection. Reusable route coverage is deferred in #1437."
+      },
+      {
       "source": "src/Agentstration.Console.Components/Components/Pages/OperationContentContractEditor.razor",
       "classification": "inventoried",
       "reason": "Native functional surface is explicitly inventoried; implementation checks and gated reusable coverage under #1374 remain distinct."

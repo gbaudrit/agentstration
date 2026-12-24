@@ -16,7 +16,10 @@ internal sealed record BootstrapResourceSource(
 internal sealed record LoadedBootstrapProfile(
     BootstrapProfileSummary Summary,
     string DirectoryPath,
-    IReadOnlyList<BootstrapResourceSource> Resources);
+    IReadOnlyList<BootstrapResourceSource> Resources)
+{
+    public IReadOnlyList<string> ManifestFiles { get; init; } = [];
+}
 
 internal sealed record BootstrapProfileFilesSnapshot(
     string Name,
@@ -42,6 +45,7 @@ internal sealed record BootstrapProfileDefinition
     public string? Version { get; init; }
     public string TargetScope { get; init; } = "workspace";
     public IReadOnlyList<BootstrapProfileBindingDefinition> Bindings { get; init; } = [];
+    public IReadOnlyList<string>? Resources { get; init; }
 }
 
 public sealed class BootstrapProfileCatalog(
@@ -66,9 +70,7 @@ public sealed class BootstrapProfileCatalog(
         CancellationToken cancellationToken)
     {
         // Only the manifests belonging to the already validated profile are exposed.
-        var files = Directory.EnumerateFiles(profile.DirectoryPath, "*", SearchOption.TopDirectoryOnly)
-            .Where(IsManifest).Select(Path.GetFileName).OfType<string>()
-            .Order(StringComparer.Ordinal).ToArray();
+        var files = profile.ManifestFiles;
         string? yaml = null;
         if (file is not null)
         {
@@ -223,7 +225,7 @@ public sealed class BootstrapProfileCatalog(
             totalBytes += length;
             if (totalBytes > MaximumProfileBytes)
                 throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' exceeds {MaximumProfileBytes} bytes.");
-            var isManifest = !relativePath.Contains('/') && IsManifest(file);
+            var isManifest = IsManifest(file);
             if (isManifest && length > MaximumManifestBytes)
                 throw new DeclarativeBootstrapException($"Bootstrap file '{profile}/{relativePath}' exceeds {MaximumManifestBytes} bytes.");
             var manifest = includeManifests && isManifest ? new byte[(int)length] : null;
@@ -257,6 +259,7 @@ public sealed class BootstrapProfileCatalog(
         var version = "1.0.0";
         var scope = BootstrapProfileScope.Workspace;
         IReadOnlyList<BootstrapProfileBinding> bindings = [];
+        IReadOnlyList<string>? selectedFiles = null;
         if (manifests.TryGetValue(DescriptorFileName, out var descriptorBytes))
         {
             var descriptor = ReadDocuments(descriptorBytes, DescriptorFileName, profile);
@@ -289,10 +292,18 @@ public sealed class BootstrapProfileCatalog(
             displayName = string.IsNullOrWhiteSpace(definition.DisplayName) ? profile : definition.DisplayName.Trim();
             description = string.IsNullOrWhiteSpace(definition.Description) ? null : definition.Description.Trim();
             bindings = ValidateBindings(profile, scope, definition.Bindings);
+            selectedFiles = definition.Resources;
         }
 
-        var resourceFiles = manifests.Keys.Where(name => !string.Equals(name, DescriptorFileName, StringComparison.OrdinalIgnoreCase))
-            .Order(StringComparer.Ordinal).ToArray();
+        var available = manifests.Keys.ToHashSet(StringComparer.Ordinal);
+        if (available.Any(path => path.Contains('/') && Path.GetFileName(path).Equals(DescriptorFileName, StringComparison.OrdinalIgnoreCase)))
+            throw new DeclarativeBootstrapException("bootstrap_nested_profile_invalid");
+        var selected = selectedFiles ?? available.Where(path => !path.Contains('/') && path != DescriptorFileName).Order(StringComparer.Ordinal).ToArray();
+        if (selected.Count > MaximumResourceFilesPerProfile || selected.Distinct(StringComparer.Ordinal).Count() != selected.Count
+            || selected.Any(path => string.IsNullOrEmpty(path) || path.Length > 512 || path.Contains('\\') || path.Contains(':') || path.StartsWith('/')
+                || path.Split('/').Any(segment => segment is "" or "." or "..") || path == DescriptorFileName || !available.Contains(path)))
+            throw new DeclarativeBootstrapException("bootstrap_resource_files_invalid");
+        var resourceFiles = selected.ToArray();
         if (resourceFiles.Length > MaximumResourceFilesPerProfile)
             throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' contains more than {MaximumResourceFilesPerProfile} resource files.");
         var resources = new List<BootstrapResourceSource>();
@@ -302,7 +313,7 @@ public sealed class BootstrapProfileCatalog(
             var documents = ReadDocuments(manifests[file], file, profile);
             for (var index = 0; index < documents.Count; index++)
             {
-                var location = $"{profile}/{Path.GetFileName(file)} document {index + 1}";
+                var location = $"{profile}/{file} document {index + 1}";
                 ValidateEnvelope(documents[index], location);
                 resources.Add(new(documents[index], location));
                 if (resources.Count > MaximumDocumentsPerProfile)
@@ -310,6 +321,8 @@ public sealed class BootstrapProfileCatalog(
             }
         }
 
+        if (resources.GroupBy(item => (item.Resource.Kind, item.Resource.Metadata.Namespace, item.Resource.Metadata.Name)).Any(group => group.Count() > 1))
+            throw new DeclarativeBootstrapException("bootstrap_resource_identity_duplicate");
         return new(
             new(profile, displayName, description, scope, resourceFiles.Length, resources.Count, digest, bindings)
             {
@@ -319,7 +332,10 @@ public sealed class BootstrapProfileCatalog(
                         item.Resource.Definition.TryGetProperty("tenantRef", out var tenant) && tenant.TryGetProperty("name", out var name) ? name.GetString() : null)).ToArray()
             },
             profilePath,
-            resources);
+            resources)
+        {
+            ManifestFiles = (manifests.ContainsKey(DescriptorFileName) ? new[] { DescriptorFileName }.Concat(selected) : selected).ToArray()
+        };
     }
 
     internal static bool IsVersion(string value)

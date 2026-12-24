@@ -190,56 +190,83 @@ public sealed class ToolProviderAdapter(
         ToolProviderResource provider,
         ToolResource tool,
         JsonElement? arguments,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? expectedProviderRouteDigest = null,
+        string? expectedToolSchemaDigest = null,
+        IReadOnlyDictionary<string, string>? expectedProviderToolContracts = null,
+        Func<CancellationToken, Task>? beforeProviderInvoke = null,
+        Func<CancellationToken, Task<ResolvedSecretInputs>>? resolveProviderHeaders = null)
     {
-        McpClient client;
-        string externalId;
-        if (provider.Definition.ProviderType == ToolProviderType.Mcp)
+        ResolvedSecretInputs? protectedHeaders = null;
+        try
         {
-            client = await ConnectMcpAsync(provider, cancellationToken, governedInvocation: true);
-            externalId = tool.Definition.ExternalId
-                ?? throw new ToolResolutionException("tool_mapping_invalid", $"Tool resource '{tool.Metadata.Name}' has no external Tool identity.");
-        }
-        else
-        {
-            var (descriptor, extension) = await DiscoverAepAsync(provider, cancellationToken);
-            var mapping = (descriptor.Contributions.Tools ?? []).FirstOrDefault(value => value.Id == tool.Definition.ExternalId)
-                ?? throw new ToolResolutionException("aep_tool_not_found", $"AEP contribution '{tool.Definition.ExternalId}' was not found.");
-            var server = descriptor.Mcp?.Servers.FirstOrDefault(value => value.Id == mapping.Mcp.Server)
-                ?? throw new ToolResolutionException("aep_mcp_server_not_found", $"AEP MCP server '{mapping.Mcp.Server}' was not found.");
-            client = await ConnectHttpAsync(
-                AepDescriptorValidator.ResolveMcpEndpoint(extension.Registration.Definition.Endpoint, server),
-                server.Id,
-                extension.AccessTokenProvider,
-                cancellationToken, governedInvocation: true);
-            externalId = mapping.Mcp.Tool;
-        }
+            McpClient client;
+            string externalId;
+            if (provider.Definition.ProviderType == ToolProviderType.Mcp)
+            {
+                if (expectedProviderRouteDigest is not null) throw new ToolResolutionException("tool_provider_route_changed", "The pinned provider route is no longer available.");
+                client = await ConnectMcpAsync(provider, cancellationToken, governedInvocation: true);
+                externalId = tool.Definition.ExternalId
+                    ?? throw new ToolResolutionException("tool_mapping_invalid", $"Tool resource '{tool.Metadata.Name}' has no external Tool identity.");
+            }
+            else
+            {
+                var (descriptor, extension) = await DiscoverAepAsync(provider, cancellationToken);
+                var mapping = (descriptor.Contributions.Tools ?? []).FirstOrDefault(value => value.Id == tool.Definition.ExternalId)
+                    ?? throw new ToolResolutionException("aep_tool_not_found", $"AEP contribution '{tool.Definition.ExternalId}' was not found.");
+                var server = descriptor.Mcp?.Servers.FirstOrDefault(value => value.Id == mapping.Mcp.Server)
+                    ?? throw new ToolResolutionException("aep_mcp_server_not_found", $"AEP MCP server '{mapping.Mcp.Server}' was not found.");
+                if (expectedProviderRouteDigest is not null
+                    && ToolInvocationFingerprint.AepRoute(extension.Registration, descriptor, mapping) != expectedProviderRouteDigest)
+                    throw new ToolResolutionException("tool_provider_route_changed", "The pinned provider route has changed.");
+                protectedHeaders = resolveProviderHeaders is null ? null : await resolveProviderHeaders(cancellationToken);
+                var headers = protectedHeaders?.Value.EnumerateObject().ToDictionary(property => property.Name, property => property.Value.GetString()!, StringComparer.Ordinal);
+                client = await aepTransport.ConnectAsync(
+                    AepDescriptorValidator.ResolveMcpEndpoint(extension.Registration.Definition.Endpoint, server), server.Id,
+                    extension.AccessTokenProvider, cancellationToken, headers, transportTimeout: Timeout.InfiniteTimeSpan);
+                externalId = mapping.Mcp.Tool;
+            }
 
-        await using (client)
-        {
-            var native = (await client.ListToolsAsync(cancellationToken: cancellationToken))
-                .FirstOrDefault(value => value.ProtocolTool.Name == externalId)
-                ?? throw new ToolResolutionException("mcp_tool_not_found", $"Provider '{provider.Metadata.Name}' no longer exposes tool '{externalId}'.");
-            var values = arguments is { ValueKind: JsonValueKind.Object }
-                ? arguments.Value.EnumerateObject().ToDictionary(value => value.Name, value => (object?)value.Value.Clone(), StringComparer.Ordinal)
-                : new Dictionary<string, object?>();
-            JsonElement result;
-            try
+            await using (client)
             {
-                result = JsonSerializer.SerializeToElement(
-                    await native.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(values), cancellationToken));
+                var nativeTools = await client.ListToolsAsync(cancellationToken: cancellationToken);
+                foreach (var expected in expectedProviderToolContracts ?? new Dictionary<string, string>())
+                {
+                    var matches = nativeTools.Where(value => value.ProtocolTool.Name == expected.Key).ToArray();
+                    if (matches.Length != 1 || ToolInvocationFingerprint.Schemas(matches[0].ProtocolTool.InputSchema,
+                        matches[0].ProtocolTool.OutputSchema) != expected.Value)
+                        throw new ToolResolutionException("tool_contract_changed", "The pinned provider Tool contracts have changed.");
+                }
+                var native = nativeTools.FirstOrDefault(value => value.ProtocolTool.Name == externalId)
+                    ?? throw new ToolResolutionException("mcp_tool_not_found", $"Provider '{provider.Metadata.Name}' no longer exposes tool '{externalId}'.");
+                if (expectedToolSchemaDigest is not null
+                    && ToolInvocationFingerprint.Schemas(native.ProtocolTool.InputSchema, native.ProtocolTool.OutputSchema) != expectedToolSchemaDigest)
+                    throw new ToolResolutionException("tool_contract_changed", "The pinned Tool contract has changed.");
+                var values = arguments is { ValueKind: JsonValueKind.Object }
+                    ? arguments.Value.EnumerateObject().ToDictionary(value => value.Name, value => (object?)value.Value.Clone(), StringComparer.Ordinal)
+                    : new Dictionary<string, object?>();
+                if (beforeProviderInvoke is not null) await beforeProviderInvoke(cancellationToken);
+                JsonElement result;
+                try
+                {
+                    result = JsonSerializer.SerializeToElement(
+                        await native.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(values), cancellationToken));
+                }
+                catch (HttpRequestException exception) when ((int?)exception.StatusCode == 499 && cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException("The governed Tool invocation was cancelled.", exception, cancellationToken);
+                }
+                result = protectedHeaders?.Protect(result) ?? result;
+                if (result.ValueKind == JsonValueKind.Object
+                    && result.TryGetProperty("isError", out var isError)
+                    && isError.ValueKind == JsonValueKind.True)
+                    throw new ToolResolutionException("mcp_tool_failed", McpErrorMessage(result));
+                return result;
             }
-            catch (HttpRequestException exception) when ((int?)exception.StatusCode == 499 && cancellationToken.IsCancellationRequested)
-            {
-                // Streamable HTTP can return the server's cancellation response before the client observes its cancelled token.
-                throw new OperationCanceledException("The governed Tool invocation was cancelled.", exception, cancellationToken);
-            }
-            if (result.ValueKind == JsonValueKind.Object
-                && result.TryGetProperty("isError", out var isError)
-                && isError.ValueKind == JsonValueKind.True)
-                throw new ToolResolutionException("mcp_tool_failed", McpErrorMessage(result));
-            return result;
         }
+        catch (ModelContextProtocol.McpException) when (protectedHeaders?.IsSensitive == true)
+        { throw new ToolResolutionException("mcp_tool_failed", "The protected MCP Tool invocation failed."); }
+        finally { protectedHeaders?.Dispose(); }
     }
 
     private static string McpErrorMessage(JsonElement result)
@@ -259,7 +286,7 @@ public sealed class ToolProviderAdapter(
     }
 }
 
-public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter providers) : IToolCatalog
+public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter providers, ToolAccessService? access = null) : IToolCatalog
 {
     public async ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(IEnumerable<string> toolIds, CancellationToken cancellationToken = default)
     {
@@ -268,9 +295,11 @@ public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter pro
         {
             var identity = ToolResourceIdentity.ParseCatalogId(id);
             var tool = await store.GetAsync<ToolResource>(new ResourceKey(ToolResourceKinds.Tool, identity.Name, identity.Namespace), cancellationToken) ?? throw new ToolResolutionException("tool_not_found", $"Tool resource '{id}' was not found.");
-            if (!tool.Value.Definition.Enabled) throw new ToolResolutionException("tool_disabled", $"Tool resource '{id}' is disabled.");
+            if (!(access is null ? tool.Value.Definition.Enabled : await access.IsEnabledAsync(tool.Value, cancellationToken))) throw new ToolResolutionException("tool_disabled", $"Tool resource '{id}' is disabled.");
             if (tool.Value.Definition.Discovery?.Available != true) throw new ToolResolutionException("tool_unavailable", $"Tool resource '{id}' is no longer available from its provider.");
             if (tool.Value.Definition.Provider is null) throw new ToolResolutionException("tool_mapping_invalid", $"Tool resource '{id}' has no ToolProvider mapping.");
+            if (access is not null && !(await access.CanUseAsync(tool.Value, access.ConsumerScope, cancellationToken)).Allowed)
+                throw new ToolResolutionException("tool_access_denied", "The consumer scope is not authorized to use this Tool.");
             resources.Add(tool.Value);
         }
 
@@ -290,9 +319,11 @@ public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter pro
                 ?? throw new ToolResolutionException("tool_not_found", $"Tool resource '{reference.Id}' was not found.");
             if (tool.Value.Uid != reference.Uid || tool.Value.Generation != reference.Generation)
                 throw new ToolResolutionException("tool_stale", $"Tool resource '{reference.Id}' no longer matches the Agent revision.");
-            if (!tool.Value.Definition.Enabled) throw new ToolResolutionException("tool_disabled", $"Tool resource '{reference.Id}' is disabled.");
+            if (!(access is null ? tool.Value.Definition.Enabled : await access.IsEnabledAsync(tool.Value, cancellationToken))) throw new ToolResolutionException("tool_disabled", $"Tool resource '{reference.Id}' is disabled.");
             if (tool.Value.Definition.Discovery?.Available != true) throw new ToolResolutionException("tool_unavailable", $"Tool resource '{reference.Id}' is no longer available from its provider.");
             if (tool.Value.Definition.Provider is null) throw new ToolResolutionException("tool_mapping_invalid", $"Tool resource '{reference.Id}' has no ToolProvider mapping.");
+            if (access is not null && !(await access.CanUseAsync(tool.Value, access.ConsumerScope, cancellationToken)).Allowed)
+                throw new ToolResolutionException("tool_access_denied", "The consumer scope is not authorized to use this Tool.");
             resources.Add(tool.Value);
         }
 
@@ -315,7 +346,7 @@ public sealed class McpToolCatalog(IResourceStore store, ToolProviderAdapter pro
                 : await store.GetAsync<ToolProviderResource>(new ResourceKey(
                     ToolResourceKinds.ToolProvider, providerAddress.Name, providerAddress.Namespace), cancellationToken);
             if (provider is null) throw new ToolResolutionException("tool_provider_not_found", $"ToolProvider '{providerAddress.Name}' was not found.");
-            if (!provider.Value.Definition.Enabled) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{provider.Value.Metadata.Name}' is disabled.");
+            if (!(access is null ? provider.Value.Definition.Enabled : await access.IsEnabledAsync(provider.Value, cancellationToken))) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{provider.Value.Metadata.Name}' is disabled.");
             mappings.Add((tool, provider.Value));
         }
 
@@ -409,7 +440,7 @@ public sealed class McpToolInvoker(
     ICurrentRequestContext? requestContext = null,
     Lazy<ISecretInputResolver>? secretInputs = null,
     AepMcpTransport? aepTransport = null,
-    TimeProvider? timeProvider = null) : IToolInvoker
+    ToolAccessService? access = null, TimeProvider? timeProvider = null) : IToolInvoker
 {
     public async ValueTask<JsonElement?> InvokeAsync(ToolExecutionContext context, CancellationToken cancellationToken = default) =>
         (await InvokeDetailedAsync(context, cancellationToken)).Output;
@@ -527,7 +558,7 @@ public sealed class McpToolInvoker(
             }
             return new ToolInvocationResult(resolved.Protect(result.Output), receipt);
         }
-        return new ToolInvocationResult(resolved.Protect(await providers.InvokeAsync(provider, tool, resolved.Value, cancellationToken)), null);
+        return new ToolInvocationResult(resolved.Protect(await providers.InvokeAsync(provider, tool, resolved.Value, cancellationToken, context.ExpectedProviderRouteDigest, context.ExpectedToolSchemaDigest, context.ExpectedProviderToolContracts, context.BeforeProviderInvoke, context.ResolveProviderHeaders)), null);
     }
 
     public async ValueTask<ToolInvocationResult> SimulateDetailedAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
@@ -538,6 +569,7 @@ public sealed class McpToolInvoker(
             return await InvokeCoreAsync(context, cancellationToken);
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
         ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
+
         if (context.TenantId is not { } tenantId || context.WorkspaceId is not { } workspaceId || context.PrincipalId is not { } principalId)
             throw new ToolResolutionException("tool_execution_scope_required", "An internal Tool invocation requires trusted Tenant, Workspace, and Principal scope.");
         var externalId = tool.Definition.ExternalId ?? tool.Name;
@@ -570,6 +602,14 @@ public sealed class McpToolInvoker(
         ToolExecutionContext context,
         CancellationToken cancellationToken)
     {
+        var consumerScope = context.AuthorizationScopeRef ?? access?.ConsumerScope;
+        if (access is not null && consumerScope is { } pinnedConsumer && context.ToolUid is { } pinnedUid
+            && context.ToolScopeRef is { } pinnedScope)
+        {
+            var decision = await access.CanUseAsync(new Agentstration.ResourceManagement.Contracts.ResourceAccessIdentity(pinnedUid, pinnedScope, context.ToolNamespace ?? default,
+                ToolResourceKinds.Tool, context.ToolGeneration), pinnedConsumer, cancellationToken);
+            if (!decision.Allowed) throw new ToolResolutionException("tool_access_denied", $"Tool access denied: {decision.ReasonCode}.");
+        }
         using var exactResolutionScope = ExactResolutionScope(context);
         var toolNamespace = context.ToolNamespace ?? default;
         var tool = context.ToolScopeRef is { } toolScopeRef
@@ -578,10 +618,13 @@ public sealed class McpToolInvoker(
             : await store.GetAsync<ToolResource>(new ResourceKey(ToolResourceKinds.Tool, context.ToolId, toolNamespace), cancellationToken);
         if (tool is null)
             throw new ToolResolutionException("tool_not_found", $"Tool resource '{context.ToolId}' was not found.");
+        if (access is not null && consumerScope is { } consumer
+            && !(await access.CanUseAsync(tool.Value, consumer, cancellationToken)).Allowed)
+            throw new ToolResolutionException("tool_access_denied", "The consumer scope is not authorized to use this Tool.");
         if (context.ToolUid is { } toolUid && tool.Value.Uid != toolUid
             || context.ToolGeneration is { } toolGeneration && tool.Value.Generation != toolGeneration)
             throw new ToolResolutionException("tool_stale", $"Tool resource '{context.ToolId}' no longer matches the resolved execution material.");
-        if (!tool.Value.Definition.Enabled) throw new ToolResolutionException("tool_disabled", $"Tool resource '{context.ToolId}' is disabled.");
+        if (!(access is null ? tool.Value.Definition.Enabled : await access.IsEnabledAsync(tool.Value, cancellationToken))) throw new ToolResolutionException("tool_disabled", $"Tool resource '{context.ToolId}' is disabled.");
         if (tool.Value.Definition.Discovery?.Available != true) throw new ToolResolutionException("tool_unavailable", $"Tool resource '{context.ToolId}' is no longer available from its provider.");
         var providerId = tool.Value.Definition.Provider?.Name
             ?? throw new ToolResolutionException("tool_mapping_invalid", $"Tool resource '{context.ToolId}' has no ToolProvider mapping.");
@@ -599,7 +642,7 @@ public sealed class McpToolInvoker(
         if (context.ToolProviderUid is { } providerUid && provider.Value.Uid != providerUid
             || context.ToolProviderGeneration is { } providerGeneration && provider.Value.Generation != providerGeneration)
             throw new ToolResolutionException("tool_provider_stale", $"ToolProvider '{providerId}' no longer matches the resolved execution material.");
-        if (!provider.Value.Definition.Enabled) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{providerId}' is disabled.");
+        if (!(access is null ? provider.Value.Definition.Enabled : await access.IsEnabledAsync(provider.Value, cancellationToken))) throw new ToolResolutionException("tool_provider_disabled", $"ToolProvider '{providerId}' is disabled.");
         return (tool.Value, provider.Value);
     }
 
@@ -648,6 +691,7 @@ public sealed class McpToolInvoker(
     {
         ToolExecutionOwnerKind.Console => ToolDefinitionCallerKind.Console,
         ToolExecutionOwnerKind.Mcp => ToolDefinitionCallerKind.Mcp,
+        ToolExecutionOwnerKind.WorkOperation => ToolDefinitionCallerKind.WorkOperation,
         ToolExecutionOwnerKind.FlowRun => ToolDefinitionCallerKind.Flow,
         _ when context.AgentId is not null => ToolDefinitionCallerKind.Agent,
         _ => ToolDefinitionCallerKind.Agent

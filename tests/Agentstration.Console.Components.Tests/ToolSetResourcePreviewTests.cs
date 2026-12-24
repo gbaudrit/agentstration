@@ -52,6 +52,27 @@ public sealed class ToolSetResourcePreviewTests
     }
 
     [TestMethod]
+    public async Task ToolSetDetailsKeepAccessOnTheLiveIdentityInsteadOfTheDefinitionVersion()
+    {
+        using var handler = new Handler((request, _) => Task.FromResult(
+            request.RequestUri!.AbsolutePath.EndsWith("/versions", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Api.Contracts.ValueResponse<ToolSetVersionResource>([])) }
+                : Response(Resource("tool-set-a"))));
+        using var context = await ContextAsync(handler);
+        var location = $"http://localhost/tools/sets/tool-set-a?namespace=default&scopeRef={Uri.EscapeDataString(Scope.Value)}&context={Uri.EscapeDataString(Scope.Value)}#overview";
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo(location);
+        var navigation = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
+        navigation.Mode = JSRuntimeMode.Loose;
+        navigation.Setup<string>("currentLocation", _ => true).SetResult(location);
+        navigation.Setup<string>("navigate", _ => true).SetResult(location);
+        var page = context.Render<Agentstration.Web.Components.Pages.ToolSetDetails>(p => p.Add(c => c.Name, "tool-set-a"));
+        page.WaitForAssertion(() => Assert.IsNotNull(page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.Resource));
+        var frame = page.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
+        Assert.IsNull(frame.AccessVersion, "A ToolSet definition version is not a top-level catalog identity version.");
+        Assert.AreEqual("1.0.0", ((ToolSetResource)frame.Resource!).Definition.Version);
+    }
+
+    [TestMethod]
     public async Task OwnerMismatchNeverRendersTheOtherWorkspacesResource()
     {
         using var handler = new Handler((_, _) => Task.FromResult(Response(Resource("tool-set-a") with { ScopeRef = ResourceScopeRef.Instance })));

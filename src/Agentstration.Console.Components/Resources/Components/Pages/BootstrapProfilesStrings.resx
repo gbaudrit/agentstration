@@ -132,5 +132,72 @@
   <data name="ReloadSourceFiles" xml:space="preserve"><value>Reload files</value></data>
   <data name="LoadingSourceFiles" xml:space="preserve"><value>Loading profile files…</value></data>
   <data name="SourceFile" xml:space="preserve"><value>Profile file</value></data>
+  <data name="Seed.Help" xml:space="preserve"><value>Select an existing Workspace and supply exactly one input: a ZIP package (up to {0}), a raw YAML pointer document, or its public HTTPS URL. Installed capabilities and access grants must already be available.</value></data>
+  <data name="Seed.Workspace" xml:space="preserve"><value>Target Workspace</value></data>
+  <data name="Seed.Document" xml:space="preserve"><value>Raw seed document (YAML)</value></data>
+  <data name="Seed.Url" xml:space="preserve"><value>Seed document URL (HTTPS .yaml/.yml)</value></data>
+  <data name="Seed.Archive" xml:space="preserve"><value>Complete seed package (.zip)</value></data>
+  <data name="Seed.Ingest" xml:space="preserve"><value>Inspect seed</value></data>
+  <data name="Seed.Clear" xml:space="preserve"><value>Change seed</value></data>
+  <data name="Seed.Pinned" xml:space="preserve"><value>Version {0} · provider revision {1}</value></data>
+  <data name="Seed.InputInvalid" xml:space="preserve"><value>Select a Workspace and supply one valid input within the documented size limit.</value></data>
+  <data name="Seed.Failed" xml:space="preserve"><value>The seed could not be inspected or applied. Check its content, target and prerequisites, then retry.</value></data>
+  <data name="Seed.Review" xml:space="preserve"><value>Seed provenance and synchronization</value></data>
+  <data name="Seed.ArchiveDigest" xml:space="preserve"><value>Archive SHA-256</value></data>
+  <data name="Seed.Prerequisites" xml:space="preserve"><value>Installed prerequisites</value></data>
+  <data name="Seed.Available" xml:space="preserve"><value>Available</value></data>
+  <data name="Seed.Missing" xml:space="preserve"><value>Missing or unavailable</value></data>
+  <data name="Seed.PrerequisiteHelp" xml:space="preserve"><value>An administrator must configure this capability and its Workspace access before applying.</value></data>
+  <data name="Seed.Kind.Tool" xml:space="preserve"><value>Extension Tool</value></data>
+  <data name="Seed.Kind.ModelProvider" xml:space="preserve"><value>Instance Model Provider</value></data>
+  <data name="Seed.Kind.RuntimeProfile" xml:space="preserve"><value>Instance Runtime Profile</value></data>
+  <data name="Seed.Kind.Worker" xml:space="preserve"><value>Compatible local worker</value></data>
+  <data name="Seed.Handover" xml:space="preserve"><value>First Project synchronization</value></data>
+  <data name="Seed.Handover.Pending" xml:space="preserve"><value>Synchronization in progress</value></data>
+  <data name="Seed.Handover.Succeeded" xml:space="preserve"><value>Synchronized</value></data>
+  <data name="Seed.Handover.Failed" xml:space="preserve"><value>Synchronization incomplete</value></data>
+  <data name="Seed.ProjectRecord" xml:space="preserve"><value>Inspect Project {0}/{1} (YAML)</value></data>
+  <data name="Seed.Revision" xml:space="preserve"><value>Sharing revision</value></data>
+  <data name="Seed.ImportedPlans" xml:space="preserve"><value>{0} plans explicitly imported as drafts</value></data>
+  <data name="Seed.HandoverHelp" xml:space="preserve"><value>Created resources are retained. Review the connection and submit a new preview/application to retry; existing local changes are preserved.</value></data>
+  <data name="Seed.Kind.Extension" xml:space="preserve"><value>Extension capability</value></data>
+  <data name="Seed.PlannedImports" xml:space="preserve"><value>{0} plans to import as drafts (identities and SHA-256)</value></data>
+  <data name="Seed.ResourceInvalid" xml:space="preserve"><value>Check the resource declaration, installed source, access grants and protected bindings.</value></data>
+  <data name="Disposition.Invalid" xml:space="preserve"><value>Invalid</value></data>
   <data name="BindingTargetKind.ConnectedService" xml:space="preserve"><value>Connected Service</value></data>
+  <data name="Connection.Name" xml:space="preserve"><value>Connection need</value></data>
+  <data name="Connection.Contract" xml:space="preserve"><value>Required contract</value></data>
+  <data name="Connection.Target" xml:space="preserve"><value>External target</value></data>
+  <data name="Connection.Service" xml:space="preserve"><value>Local connected service</value></data>
+  <data name="Connection.Unassigned" xml:space="preserve"><value>Not assigned; configure before use</value></data>
+  <data name="Diagnostic.bootstrap_project_connections_invalid" xml:space="preserve"><value>The Project connection declarations or assignments are invalid.</value></data>
+  <data name="Diagnostic.bootstrap_work_project_definition_invalid" xml:space="preserve"><value>Check connection names, contracts and the four export mappings.</value></data>
+  <data name="Diagnostic.bootstrap_work_project_connection_incompatible" xml:space="preserve"><value>The selected service or adapter does not support the required contract.</value></data>
+  <data name="Diagnostic.bootstrap_work_project_connection_target_mismatch" xml:space="preserve"><value>The selected service points to a different external target. Choose a compatible service.</value></data>
+  <data name="Diagnostic.bootstrap_work_project_binding_denied" xml:space="preserve"><value>Access to the selected service or adapter is denied.</value></data>
+  <data name="Diagnostic.bootstrap_work_project_binding_unavailable" xml:space="preserve"><value>The selected service or adapter is unavailable in this Workspace.</value></data>
+  <data name="Diagnostic.bootstrap_work_project_bindings_invalid" xml:space="preserve"><value>The selected local connection references are invalid.</value></data>
+  <data name="Seed.ConnectionRequirements" xml:space="preserve"><value>Shared connection declarations verified</value></data>
+  <data name="Seed.ConnectionPublication" xml:space="preserve"><value>Connection declaration publication</value></data>
+  <data name="Diagnostic.bootstrap_work_project_contract_missing" xml:space="preserve"><value>The selected contribution does not expose the required connection contract.</value></data>
+  <data name="Remote.Title" xml:space="preserve"><value>Remote bootstrapping</value></data>
+  <data name="Remote.Inspecting" xml:space="preserve"><value>Inspecting…</value></data>
+  <data name="Remote.Selected" xml:space="preserve"><value>Selected remote bootstrap</value></data>
+  <data name="Remote.ChooseArchive" xml:space="preserve"><value>Choose a ZIP package</value></data>
+  <data name="Remote.NoArchive" xml:space="preserve"><value>No package selected</value></data>
+  <data name="Stage_administration" xml:space="preserve"><value>Feature access and activation</value></data>
+  <data name="Diagnostic.bootstrap_validation_after_administration" xml:space="preserve"><value>Validation follows access and activation administration.</value></data>
+  <data name="Diagnostic.bootstrap_administration_invalid" xml:space="preserve"><value>The administration declaration is invalid. Check its exact target, selection and explicit values.</value></data>
+  <data name="Diagnostic.contribution_access_denied" xml:space="preserve"><value>This feature does not authorize use in the target scope.</value></data>
+  <data name="Diagnostic.contribution_disabled" xml:space="preserve"><value>The feature or its provider is disabled.</value></data>
+  <data name="Diagnostic.contribution_unavailable" xml:space="preserve"><value>The required contribution is not yet materialized or available.</value></data>
+  <data name="Diagnostic.bootstrap_feature_enabled" xml:space="preserve"><value>Requested activation: enabled.</value></data>
+  <data name="Diagnostic.bootstrap_feature_disabled" xml:space="preserve"><value>Requested activation: disabled.</value></data>
+  <data name="Diagnostic.bootstrap_feature_access_default" xml:space="preserve"><value>Collection access default.</value></data>
+  <data name="Remote.ArchiveLimit" xml:space="preserve"><value>.zip file · up to {0}</value></data>
+  <data name="Size.Byte" xml:space="preserve"><value>1 byte</value></data>
+  <data name="Size.Bytes" xml:space="preserve"><value>{0:N0} bytes</value></data>
+  <data name="Size.KiB" xml:space="preserve"><value>{0:0.##} KiB</value></data>
+  <data name="Size.MiB" xml:space="preserve"><value>{0:0.##} MiB</value></data>
+  <data name="Size.GiB" xml:space="preserve"><value>{0:0.##} GiB</value></data>
 </root>

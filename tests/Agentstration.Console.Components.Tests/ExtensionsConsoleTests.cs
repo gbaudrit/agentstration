@@ -654,7 +654,7 @@ public sealed partial class ExtensionsConsoleTests
         rendered.WaitForAssertion(() =>
         {
             Assert.AreEqual(ResourceScopeRef.Instance, client.RequestedProviderScope);
-            Assert.AreEqual(managed, rendered.Find(".resource-header input[role=switch]").HasAttribute("disabled"));
+            Assert.IsFalse(rendered.Find(".resource-header input[role=switch]").HasAttribute("disabled"));
             Assert.IsEmpty(rendered.FindAll(".resource-form"));
             Assert.IsEmpty(rendered.FindAll(".unsaved-changes-bar"));
             Assert.IsNotNull(rendered.Find("a[href='/extensions/crawl4ai?namespace=default&scopeRef=%2Finstance&context=%2Finstance']"));
@@ -672,7 +672,7 @@ public sealed partial class ExtensionsConsoleTests
         var activation = rendered.Find("[data-testid=provider-tools-panel] input[role=switch]");
         Assert.IsFalse(activation.HasAttribute("disabled"));
         await activation.ChangeAsync(false);
-        Assert.AreEqual((ResourceScopeRef.Instance, ResourceNamespace.Default, tool.Name, tool.ETag), client.ActivationRequest!.Value);
+        Assert.AreEqual((ResourceScopeRef.Instance, ResourceNamespace.Default, tool.Name, BundleToolsClient.InitialActivationETag), client.ActivationRequest!.Value);
         Assert.IsFalse(rendered.Find("[data-testid=provider-tools-panel] input[role=switch]").HasAttribute("checked"));
     }
 
@@ -707,9 +707,10 @@ public sealed partial class ExtensionsConsoleTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Published versions")]
-    [DataRow("fr-FR", "Versions publiées")]
-    public async Task BundleInventoryKeepsPublicationsInTechnicalDetailsWithoutLinks(string cultureName, string publicationsLabel)
+    [DataRow("en-US", "Published versions", "inspect their verified groups")]
+    [DataRow("fr-FR", "Versions publiées", "regroupements vérifiés")]
+    public async Task BundleInventoryKeepsPublicationsInTechnicalDetailsWithoutLinks(string cultureName, string publicationsLabel,
+        string inventoryDescription)
     {
         using var culture = new TestCultureScope(cultureName);
         using var context = new BunitContext().WithCollectionPresentation();
@@ -724,6 +725,7 @@ public sealed partial class ExtensionsConsoleTests
             parameters.Add(value => value.RegistrationName, "crawl4ai"));
         await SelectExtensionSectionAsync(rendered, "resources");
 
+        StringAssert.Contains(rendered.Find(".extension-managed-resources .panel-header").TextContent, inventoryDescription);
         var grid = rendered.Find(".extension-bundle-grid");
         Assert.HasCount(3, grid.QuerySelectorAll("tbody tr"));
         Assert.HasCount(3, grid.QuerySelectorAll("a"));
@@ -884,18 +886,26 @@ public sealed partial class ExtensionsConsoleTests
         }
         public Task<ResourceSnapshot<ToolResource>> GetToolAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(string name, bool enabled, string? etag, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public const string InitialActivationETag = "\"initial-activation-etag\"";
+        private readonly Dictionary<Guid, ToolOperationalStatus> activationStates = [];
+        private ToolOperationalStatus Activation(ToolResource tool) => activationStates.GetValueOrDefault(tool.Uid)
+            ?? new(tool.Uid, tool.Definition.Enabled, InitialActivationETag);
+        public Task<ToolOperationalStatus> GetOperationalStateAsync(ToolResource tool, CancellationToken token) =>
+            Task.FromResult(Activation(tool));
+        public Task<ToolProviderAdministration> GetProviderAdministrationAsync(ToolProviderResource provider, CancellationToken token) =>
+            Task.FromResult(new ToolProviderAdministration([], Values.Select(Activation).ToArray()));
         public (ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, string? ETag)? ActivationRequest { get; private set; }
         public Task<ResourceSnapshot<ToolResource>> SetEnabledAsync(ResourceScopeRef scopeRef, ResourceNamespace @namespace, string name, bool enabled, string? etag, CancellationToken cancellationToken)
         {
             ActivationRequest = (scopeRef, @namespace, name, etag);
             var tool = Values.Single(value => value.ScopeRef == scopeRef && value.Namespace == @namespace && value.Name == name);
-            var updated = tool with { ETag = "\"updated-etag\"", Definition = tool.Definition with { Enabled = enabled } };
-            Catalog = Values.Select(value => value == tool ? updated : value).ToArray();
-            return Task.FromResult(new ResourceSnapshot<ToolResource>(updated, updated.ETag!));
+            activationStates[tool.Uid] = new(tool.Uid, enabled, "\"updated-activation-etag\"");
+            return Task.FromResult(new ResourceSnapshot<ToolResource>(tool, tool.ETag ?? "\"tool-etag\""));
         }
 
         public static ToolResource Tool(string externalId) => new()
         {
+            Uid = Guid.NewGuid(),
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.Tool,
             Metadata = new ResourceMetadata { Name = $"paired-crawl4ai.{externalId}" },

@@ -18,7 +18,7 @@ public sealed class ToolManagementService(
     IResourceScopeOperations scopeOperations,
     IEnumerable<IToolProviderDiscovery> discoveries,
     TimeProvider timeProvider,
-    IResourceGovernanceContext governance)
+    IResourceOperationalStateStore? operationalStates = null)
 {
     public static string ToolProviderId(string name) => name;
     public static string ToolId(string name) => name;
@@ -225,29 +225,25 @@ public sealed class ToolManagementService(
     public async Task<StoredResource<ToolResource>> SetToolEnabledAsync(string name, bool enabled, string? ifMatch, CancellationToken cancellationToken)
         => await SetToolEnabledAsync(name, default, enabled, ifMatch, cancellationToken);
 
-    public async Task<StoredResource<ToolResource>> SetToolEnabledAsync(string name, ResourceNamespace @namespace, bool enabled, string? ifMatch, CancellationToken cancellationToken, ResourceScopeRef? owner = null)
-    {
-        var stored = await (owner is { } exact
-            ? GetToolExactAsync(exact, name, @namespace, cancellationToken)
-            : GetToolAsync(name, @namespace, cancellationToken))
-            ?? throw new ResourceNotFoundException(new(ToolResourceKinds.Tool, name, @namespace));
-        var tool = stored.Value;
-        var scopeRef = tool.ScopeRef
-            ?? throw new ToolResourceValidationException("The Tool has no ownership scope.");
-        return await scopeOperations.WriteAsync(stored.Value, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
-        {
-            if (ifMatch is not null && !string.Equals(ifMatch, stored.ETag, StringComparison.Ordinal))
-                throw new ResourceConcurrencyException("The supplied ETag does not match the current resource version.");
+    public Task<StoredResource<ToolResource>> SetToolEnabledAsync(string name, ResourceNamespace @namespace, bool enabled, string? ifMatch, CancellationToken cancellationToken) =>
+        SetToolEnabledExactAsync(null, name, @namespace, enabled, ifMatch, cancellationToken);
 
-            // The management authority is borrowed only for this exact, authorized activation write.
-            using var activation = tool.Governance.IsManaged && tool.SupportsActivation ? governance.Push(tool.Governance) : null;
-            return await store.PutExactAsync(scopeRef, tool with
-            {
-                Generation = checked(tool.Generation + 1),
-                Definition = tool.Definition with { Enabled = enabled }
-            }, stored.ETag, false, token);
+    public async Task<StoredResource<ToolResource>> SetToolEnabledExactAsync(ResourceScopeRef? owner, string name, ResourceNamespace @namespace, bool enabled, string? ifMatch, CancellationToken cancellationToken)
+    {
+        var stored = await (owner is { } exact ? GetToolExactAsync(exact, name, @namespace, cancellationToken) : GetToolAsync(name, @namespace, cancellationToken)) ?? throw new ResourceNotFoundException(new(ToolResourceKinds.Tool, name, @namespace));
+        var scopeRef = stored.Value.ScopeRef
+            ?? throw new ToolResourceValidationException("The Tool has no ownership scope.");
+        if (operationalStates is null) throw new InvalidOperationException("Operational state storage is unavailable.");
+        var identity = ToolAccessService.Identity(stored.Value);
+        return await scopeOperations.WriteAsync(stored.Value.Kind, scopeRef, AuthorizationPermissions.ResourcesWrite, async token =>
+        {
+            await operationalStates.PutAsync(identity, enabled, ifMatch, token);
+            return stored;
         }, cancellationToken);
     }
+
+    public async Task<ResourceOperationalState?> GetToolOperationalStateAsync(ToolResource tool, CancellationToken cancellationToken) =>
+        operationalStates is null ? null : await operationalStates.GetAsync(ToolAccessService.Identity(tool), cancellationToken);
 
     public async Task<StoredResource<ToolResource>> PutToolAsync(ToolResource resource, string? ifMatch, bool ifNoneMatch, CancellationToken cancellationToken)
     {

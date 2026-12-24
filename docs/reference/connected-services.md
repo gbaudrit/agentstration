@@ -14,6 +14,12 @@ They may be:
 - materialized from an authenticated AEP contribution and governed by its exact
   Extension Registration.
 
+A service may consume a type from its own scope or an ancestor. Type consumption evaluates the
+same live `ResourceAccessPolicy` graph as discovery and administration, including verified extension
+eligibility, collection defaults and explicit denials. An administrative grant does not require editing
+the type's governed definition. Exact type UID, version, schema digest and effective operational
+activation remain independent checks.
+
 The builtin `http-endpoint` type is Instance-scoped and Core-owned. Its required
 standard `baseUrl` input is also exposed as a standard `baseUrl` export.
 

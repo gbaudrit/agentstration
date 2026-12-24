@@ -31,4 +31,5 @@
   <data name="AnswerPendingQuestion" xml:space="preserve"><value>Answer the question above to continue.</value></data>
   <data name="ConversationClosed" xml:space="preserve"><value>This conversation is closed.</value></data>
   <data name="ConversationReconnect" xml:space="preserve"><value>The conversation will be available again after reconnecting.</value></data>
+  <data name="Projects" xml:space="preserve"><value>Projects</value></data>
 </root>

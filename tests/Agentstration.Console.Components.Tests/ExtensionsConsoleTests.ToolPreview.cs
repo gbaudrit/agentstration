@@ -41,7 +41,7 @@ public sealed partial class ExtensionsConsoleTests
         Assert.IsFalse(toggle.HasAttribute("disabled"));
         await toggle.ChangeAsync(false);
 
-        Assert.AreEqual((ResourceScopeRef.Instance, ResourceNamespace.Default, tool.Name, tool.ETag), tools.ActivationRequest!.Value);
+        Assert.AreEqual((ResourceScopeRef.Instance, ResourceNamespace.Default, tool.Name, BundleToolsClient.InitialActivationETag), tools.ActivationRequest!.Value);
         Assert.IsFalse(cut.Find($"{card} input[role=switch]").HasAttribute("checked"));
         StringAssert.Contains(cut.Find(card).TextContent, disabled);
         StringAssert.Contains(cut.Find(card).TextContent, unavailable);

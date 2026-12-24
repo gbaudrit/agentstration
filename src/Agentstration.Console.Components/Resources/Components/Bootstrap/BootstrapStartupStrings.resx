@@ -244,4 +244,7 @@
   <data name="DiscoveryFlowRun" xml:space="preserve"><value>Open the discovery Flow Run</value></data>
   <data name="FailureDiscoveryActorRequired" xml:space="preserve"><value>Operation discovery requires an authorized execution identity. Initial Bootstrap must create or retain a Platform administrator in its structure phase.</value></data>
   <data name="FailureDiscoveryTimeout" xml:space="preserve"><value>The discovery deadline expired. Check that a compatible Worker is connected and that the discovery provider is reachable, then retry Bootstrap. Dependent resources have not been applied.</value></data>
+  <data name="Stage_administration" xml:space="preserve"><value>Feature access and activation</value></data>
+  <data name="bootstrap_validation_after_administration" xml:space="preserve"><value>Validation follows access and activation administration.</value></data>
+  <data name="Family_ResourceActivation" xml:space="preserve"><value>Feature activation</value></data>
 </root>

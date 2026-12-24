@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Agentstration.Application.Work;
 using Agentstration.Extensions;
 using Agentstration.Extensions.Aep;
@@ -63,6 +64,61 @@ public static partial class WorkplaceEndpoints
         workspaces.MapGet("/interactions/{interactionId:guid}/pending-actions", GetPendingActionsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         workspaces.MapPost("/interactions/{interactionId:guid}/pending-actions/{pendingActionId:guid}/responses", RespondPendingActionAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
         workspaces.MapGet("/tasks", ListTasksAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        MapTaskExecutionEvidence(workspaces);
+        workspaces.MapPost("/work-plans", CreateWorkPlanAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(256 * 1024)).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        MapWorkProjectSharing(workspaces);
+        MapWorkData(workspaces);
+        MapWorkOrganization(workspaces);
+        MapWorkUsage(workspaces);
+        workspaces.MapGet("/work-capabilities", async (HttpContext http, Microsoft.AspNetCore.Authorization.IAuthorizationService authorization) =>
+            Results.Ok(new WorkplaceWorkCapabilities(
+                (await authorization.AuthorizeAsync(http.User, null, AgentstrationPolicies.CanReadRuns)).Succeeded,
+                (await authorization.AuthorizeAsync(http.User, null, AgentstrationPolicies.CanRunFlows)).Succeeded,
+                (await authorization.AuthorizeAsync(http.User, null, AgentstrationPolicies.CanExecuteRuns)).Succeeded)))
+            .RequireAuthorization(AgentstrationPolicies.WorkspaceReader)
+            .WithSummary("Read current Workspace work permissions for Workplace presentation")
+            .Produces<WorkplaceWorkCapabilities>();
+        workspaces.MapGet("/projects", ListWorkProjectsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapGet("/projects/{projectId:guid}", GetWorkProjectAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapGet("/projects/{projectId:guid}/task-provider", DiscoverTaskProviderAsync).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/projects/{projectId:guid}/task-operations", BeginTaskProviderOperationAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(512 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/projects/{projectId:guid}/task-operations/{operationId:guid}/resume", ResumeTaskProviderOperationAsync)
+            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapGet("/projects/{projectId:guid}/task-operations", ListTaskProviderOperationsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapGet("/projects/{projectId:guid}/task-operations/{operationId:guid}", GetTaskProviderOperationAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapGet("/projects/{projectId:guid}/context", GetWorkProjectContextAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapPost("/projects", CreateWorkProjectAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64 * 1024)).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        workspaces.MapPut("/projects/{projectId:guid}", UpdateWorkProjectAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapGet("/work-plans/{planId:guid}", GetWorkPlanAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapGet("/work-plans/{planId:guid}/revisions/{revision:long}", GetWorkPlanRevisionAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapGet("/work-plans/{planId:guid}/commands/{commandId:guid}", GetWorkPlanCommandAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/revisions", ReviseWorkPlanAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(256 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/validate", ValidateWorkPlanAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/activate", ActivateWorkPlanAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/deactivate", DeactivateWorkPlanAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/execution", StartWorkPlanExecutionAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/execution/advance", AdvanceWorkPlanExecutionAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/execution/cancel", CancelWorkPlanExecutionAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/work-plans/{planId:guid}/execution/retry", RetryWorkPlanTaskAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024)).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        workspaces.MapPost("/tasks/tree", CreateTaskTreeAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8 * 1024 * 1024))
+            .RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        workspaces.MapGet("/tasks/{taskId:guid}/tree", GetTaskTreeAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        workspaces.MapPost("/tasks/{taskId:guid}/outcome", RecordTaskOutcomeAsync)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(64 * 1024))
+            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         workspaces.MapGet("/tasks/{taskId:guid}", GetTaskAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         workspaces.MapPost("/tasks/{taskId:guid}/pause", PauseTaskAsync).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         workspaces.MapPost("/tasks/{taskId:guid}/resume", ResumeTaskAsync).RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);

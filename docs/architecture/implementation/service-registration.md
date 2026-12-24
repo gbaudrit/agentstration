@@ -25,7 +25,7 @@ Each row assigns the **complete registration body** of its methods, including al
 | `TriggerScheduling` | `AddAgentstrationTriggerScheduling` | Schedule/context/target/authorization/Work adapters, management/firing, Quartz persistence and ordered optional scheduler hosting. |
 | `RuntimeRuns` | `AddAgentstrationRuntimeRuns` | AWP queue/scope, Run state/lifecycle, Worker lease/dispatch options/signals/guards, assignment projection, execution material/operation gateways and observability. |
 | `Artifacts` | `AddAgentstrationArtifacts` | Artifact filesystems, staging executor, management/materialization, built-in provisioners, cleanup options and optional worker. |
-| `WorkPlane` | `AddAgentstrationWorkPlane` | Execution gateway/queue aliases, Work/Workplace lifecycle/projections/discovery/operations, Task deletion, Entries/Dashboards, concrete Entry deletion guard and its resource-guard alias, and Flow input projection/response. |
+| `WorkPlane` | `AddAgentstrationWorkPlane` | Execution gateway/queue aliases, Work/Workplace lifecycle/projections/discovery/operations, task trees, WorkPlan revision and execution services with the authorized Flow outcome observer, Task deletion, Entries/Dashboards, concrete Entry deletion guard and its resource-guard alias, and Flow input projection/response. The authoritative host runs a bounded WorkPlan scheduling worker. |
 | `InternalTools` | `AddAgentstrationInternalTools` | Notification Tool, documentation catalog, all explicit diagnostics/time/planning/artifact/acquisition/retrieval Tool contributions, projection and lazy collection. `AddInternalTool<TTool>` owns each concrete Tool and its definition/handler aliases. |
 | `DataAndKnowledge` | `AddAgentstrationDataAndKnowledge` | Data Source profiles/discovery/targets/acquisition, HTTP fetcher, Knowledge management/projection/retrieval/Snapshots/exposure, Flow/artifact adapters, AEP bundle installer and optional recovery worker. |
 | `FlowPlane` | `AddAgentstrationFlowPlane` | Scope/discovery/Agent/Tool resolution, guards/retention, Run queue/cancellation/scope/accessor, root submission, default sink, expression parser aliases, validation/artifact capture/drafts/Runs. |
@@ -49,7 +49,7 @@ The following extensions retain their complete registration bodies. Calling them
 | `ResourcePlanning.Storage.PostgreSql/PostgreSqlResourcePlanRepository.cs` | `AddPostgreSqlResourcePlanning` | PostgreSQL EF factory and Plan/ChangeSet persistence. |
 | `Runtime.Storage.Sqlite/SqliteRuntimeRunStore.cs` | `AddSqliteRuntimeRuns` | Runtime EF factory and Run/event/assignment persistence. |
 | `Runtime.Storage.PostgreSql/PostgreSqlRuntimeRunStore.cs` | `AddPostgreSqlRuntimeRuns` | Equivalent PostgreSQL Runtime persistence. |
-| `Work.Storage.Sqlite/WorkStorageSchema.cs` | `AddSqliteWorkPlane` | Work EF factory and Work/Interaction/Task/Entry/Dashboard/notification persistence. |
+| `Work.Storage.Sqlite/WorkStorageSchema.cs` | `AddSqliteWorkPlane` | Work EF factory and Work/Interaction/Task/Entry/Dashboard/notification persistence, plus WorkPlan and private Project repositories. |
 | `Work.Storage.PostgreSql/PostgreSqlWorkItemRepository.cs` | `AddPostgreSqlWorkPlane` | Equivalent PostgreSQL Work persistence. |
 | `Flows.Storage.Sqlite/SqliteFlowRepository.cs` | `AddSqliteFlowStorage` | Flow EF factory and definition/Run persistence. |
 | `Flows.Storage.PostgreSql/PostgreSqlFlowRepository.cs` | `AddPostgreSqlFlowStorage` | Equivalent PostgreSQL Flow persistence. |

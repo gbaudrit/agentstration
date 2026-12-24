@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Identity.Contracts;
-using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
+using Agentstration.Runtime.Worker.Core;
 
 namespace Agentstration.Runtime.Tests;
 

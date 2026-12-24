@@ -1,5 +1,9 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <ProjectReference Include="../../src/Agentstration.Runtime.Worker.Coding/Agentstration.Runtime.Worker.Coding.csproj" Aliases="codingworker" />
+    <ProjectReference Include="../fixtures/NativeCodingCli/NativeCodingCli.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/Agentstration.Schemas/Agentstration.Schemas.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Flows.Storage.Sqlite/Agentstration.Flows.Storage.Sqlite.csproj" />
     <PackageReference Include="Moq" />
     <Compile Include="../RuntimeTestFixtures/AgentFrameworkRuntimeFactoryTests.Fixture.cs" Link="AgentFrameworkRuntimeFactoryTests.Fixture.cs" />
     <Compile Include="../RuntimeTestFixtures/ToolExecutionLifecycleTests.Fixture.cs" Link="ToolExecutionLifecycleTests.Fixture.cs" />

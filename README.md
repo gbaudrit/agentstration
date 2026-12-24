@@ -24,6 +24,10 @@ It is built on the Microsoft .NET AI stack and currently executes agents through
 
 - editable Flow drafts, immutable published versions and observable Flow Runs;
 - structured Direct, Routing and Workflow Flows with typed steps and transitions;
+- explicit [Workspace seed initialization](docs/reference/workspace-seeds.md) with pinned Bootstrap review, installed prerequisites and Project connector handover;
+- durable [terminal Work usage](docs/reference/work-usage.md) with canonical token coverage, immutable corrections and recoverable shared accounting;
+- recoverable [Coding issue delivery](docs/reference/coding-delivery.md) from retained native checks to one code commit, draft PR and shared progress/accounting;
+- optional [local native Coding execution](docs/reference/coding-worker.md) through an isolated, compatible AWP worker with pinned harness/repository inputs and retained result/usage evidence;
 - Microsoft Agent Framework orchestration modes, including Sequential, Concurrent, Handoff, Group Chat and Magentic;
 - durable interactive execution for text, choice, confirmation and tool-approval requests;
 - persisted checkpoints, selected revisions and run traces so supported executions can be reconstructed after a restart.
@@ -31,6 +35,9 @@ It is built on the Microsoft .NET AI stack and currently executes agents through
 ### Work Plane and Workplace
 
 - durable Work Items, interactions, Tasks, Pending Actions, results, artifacts and notifications;
+- atomic creation and bounded retrieval of durable functional task trees through the [Work API](docs/reference/task-trees.md), with retry-safe identities, Workspace/principal isolation and evidence-based consolidation of required children;
+- durable [WorkPlan revisions](docs/reference/work-plans.md), validated dependency graphs, explicit activation and task readiness based on functional acceptance;
+- reviewed [YAML Work data import](docs/reference/work-data.md) from local files or a protected exact-revision tracking connector, with draft-only preparation, optional logical epics and durable partial/restart receipts;
 - Entries as governed user-facing access points to immutable Flow versions;
 - workspace Dashboards that organize published Entries without exposing runtime details;
 - a responsive, conversation-first Workplace that projects agent turns, progress, human input and outcomes;
@@ -61,6 +68,8 @@ Packs form a distribution layer above these boundaries. The repository produces 
 
 The Agentstration Extension Protocol SDK, conformance validator, CLI, samples and standalone Inspector are staged autonomously in [`aep/`](aep/README.md). AEP gives extensions versioned discovery, capability and option contracts without leaking provider-specific concerns into portable Agentstration resources.
 
+The independent [Tracking Contract (ATC) SDK](atc/README.md) defines versioned tracking semantics over MCP, with typed client/server adapters, optional AEP declarations and deterministic conformance fixtures. It supports repository and non-repository targets without an agent or LLM; product/provider adoption is tracked separately. The optional [GitHub extension](docs/reference/coding-github.md) now implements service-backed ATC/AFC through named Project connections and protected per-service credentials.
+
 The ten autonomous extension executables live in [`src/extensions/`](src/extensions/),
 with their existing project names and independent packaging. Product-owned extension
 management modules remain directly under `src/`; the MAF AWP Worker is a separate
@@ -69,6 +78,8 @@ executable outside the extension directory.
 Connected Services, their service types and their protocol-specific operation types are scoped product resources. A type may be bootstrapped by Core, authored by a user or materialized from an AEP contribution with extension governance; a configured service pins one exact type revision, while durable Flow-backed discovery materializes validated read-only operations. The REST surfaces and localized Console journeys are documented in [Connected Services API](docs/reference/connected-services.md); consumer bindings such as Storage/OpenDAL remain explicit and do not couple extensions together.
 
 The standalone Agentstration Storage Contract SDK is staged in [`asc/`](asc/README.md): neutral bounded content and document contracts, MCP client/server adapters, offline samples and conformance tests. Its `ASC.mcp.v1` exposure integrates product Storage resources through explicit AEP mappings; it does not promise durable Snapshot retention.
+
+The independent [Forge Contract (AFC) SDK](afc/README.md) exposes repository resolution, change requests and revision-bound review/check observations over MCP. It supplies typed client/server adapters, optional AEP declarations and an authenticated offline fixture; Git transport, tracking authority and product delivery orchestration retain their separate owners.
 
 Read the [architecture overview](https://docs.agentstration.io/architecture/overview) and [current capabilities reference](https://docs.agentstration.io/reference/current-capabilities) for the detailed boundaries and guarantees.
 
@@ -116,6 +127,23 @@ An enabled startup skips a composition that already succeeded for the same targe
 When `Agentstration.AppHost` is the Visual Studio startup project, select its `https` profile for the default bootstrap or `https-NoBootstrap` to disable it for the orchestrated Console resource.
 
 For occasional access from another machine on your private network, select the AppHost's `https-LAN` profile (`https-LAN-NoBootstrap` without initial bootstrap). It adds HTTPS access to the Console on port `7101` and Workplace on port `7181`. See the [LAN profile setup](docs/getting-started/local-installation.md#optional-aspire-lan-profile) for certificate and firewall configuration.
+
+The AppHost's `appsettings.json` controls Git and GitHub extension startup independently:
+
+```json
+{
+  "Git": { "Enabled": true },
+  "GitHub": { "Enabled": true }
+}
+```
+
+Git remains enabled by default; GitHub is disabled by default. Enabled extensions join the usual AEP
+enrollment and health checks, with journals isolated under the development slot. Set either flag to
+`false` to omit its process and enrollment configuration. AppHost forwards technical `GitSourceProvider`,
+`GitOperations` and `GitHub` policy settings to the corresponding extension. Git writes still require
+`GitOperations:Enabled=true` and explicit `GitOperations:AllowedRepositories`; starting an extension
+does not grant repository access. Account credentials and repository-specific configuration belong
+to the [Connected Services](docs/reference/coding-github.md), supplied during Bootstrap.
 
 Aspire also starts one independent Microsoft Agent Framework Runtime Worker by default. Set
 `Agentstration:RuntimeWorkers:Count` on the AppHost to start between 1 and 16 independently
@@ -181,7 +209,7 @@ definition:
   bindings: []
 ```
 
-A Bootstrap profile may create ordinary resources directly from their normal YAML manifests. `ModelProvider` and `RuntimeProfile` are Instance-only and must be declared in an Instance profile. `ModelProfile`, `Agent`, and Flow follow the profile target and may be Instance-, Tenant-, or Workspace-owned; `Entry` remains Workspace-owned. Narrower consumers require explicit access grants to protected ancestor resources. Unlike resources installed from a Pack, directly created resources have no Pack provenance and remain editable through their usual Console and API surfaces. Files and YAML documents are evaluated in lexical order, and an Instance infrastructure profile must be applied before a narrower consumer profile. A published Entry targeting a Flow requires that Flow to already have, or create earlier in the same application, an active published version.
+A Bootstrap profile may create ordinary resources directly from their normal YAML manifests. `ModelProvider` and `RuntimeProfile` are Instance-only and must be declared in an Instance profile. `ModelProfile`, `Agent`, and Flow follow the profile target and may be Instance-, Tenant-, or Workspace-owned; `Entry` remains Workspace-owned. Narrower consumers require explicit access grants to protected ancestor resources. Unlike resources installed from a Pack, directly created resources have no Pack provenance and remain editable through their usual Console and API surfaces. Flat profiles evaluate root files in lexical order. A descriptor may select nested manifests explicitly with ordered `definition.resources` paths (for example `flows/coding.yaml`); only those files are applied. An Instance infrastructure profile must be applied before a narrower consumer profile. A published Entry targeting a Flow requires that Flow to already have, or create earlier in the same application, an active published version.
 
 For example, this creates an editable Agent using resources declared earlier in the same profile:
 

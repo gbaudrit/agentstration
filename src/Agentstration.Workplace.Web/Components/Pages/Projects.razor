@@ -1,0 +1,106 @@
+@page "/w/{WorkspaceName}/projects"
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject WorkplaceContextState WorkplaceContext
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+
+<UnsavedNavigationGuard HasUnsavedChanges="@(() => creating && (createIntent is not null || name.Length > 0 || displayName.Length > 0 || description.Length > 0))" />
+<PageTitle>@T("Projects.Title") · Agentstration</PageTitle>
+<PageHeader Title="@T("Projects.Title")" Description="@T("Projects.Description")">
+    <Actions>
+        <button class="button-secondary" disabled="@busy" @onclick="RefreshAsync">@T("Projects.Refresh")</button>
+        @if (capabilities?.CanCreate == true) { <button class="button-primary" disabled="@busy" @onclick="() => creating = !creating">@T("Projects.Create")</button> }
+    </Actions>
+</PageHeader>
+@if (error is not null) { <p class="work-feedback error-banner" role="alert">@error</p> }
+@if (loading) { <LoadingState /> }
+else if (page is not null)
+{
+    @if (creating && capabilities?.CanCreate == true)
+    {
+        <FormSection Title="@T("Projects.Create")" Description="@T("Projects.CreateHelp")">
+            <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
+                <fieldset class="work-form-fields" disabled="@(busy || createIntent is not null)">
+                    <FormField Label="@T("Projects.Name")" Id="project-name"><ClearableText id="project-name" required pattern="[a-z0-9]([a-z0-9.-]*[a-z0-9])?" maxlength="128" @bind-Value="name" /></FormField>
+                    <FormField Label="@T("Projects.DisplayName")" Id="project-display-name"><ClearableText id="project-display-name" required maxlength="200" @bind-Value="displayName" /></FormField>
+                    <FormField Label="@T("Projects.Notes")" Id="project-description"><ClearableText Multiline="true" id="project-description" maxlength="2000" @bind-Value="description" /></FormField>
+                </fieldset>
+                <div class="work-actions"><button class="button-primary" type="submit" disabled="@busy">@(createIntent is null ? T("Projects.Create") : T("Projects.RetryOriginal"))</button><button type="button" class="button-secondary" disabled="@busy" @onclick="() => creating = false">@T("Projects.Close")</button></div>
+                @if (createIntent is not null) { <p class="muted">@T("Projects.RetainedIntent")</p> }
+            </form>
+        </FormSection>
+    }
+    <CollectionView TItem="WorkProjectResponse" Items="page.Items" ShowItems="@(page.Items.Count > 0)" InformationLabels="@(new[] { T("Projects.Plans"), T("Projects.Updated") })" RowTestId="workplace-project-row">
+        <Identity Context="project"><CollectionIdentity DisplayName="@project.DisplayName" Name="@project.Name" Href="@ProjectUrl(project.Id)" IconName="folder" /></Identity>
+        <Information Context="project"><CollectionValue Label="@T("Projects.Plans")">@project.PlanIds.Count</CollectionValue><CollectionValue Label="@T("Projects.Updated")">@project.UpdatedAt.LocalDateTime.ToString("g")</CollectionValue></Information>
+        <Actions Context="project"><CollectionActions ResourceName="@project.DisplayName"><a href="@ProjectUrl(project.Id)">@T("Projects.Open")</a></CollectionActions></Actions>
+        <ContentState><EmptyState Title="@T("Projects.Empty")" Message="@T("Projects.EmptyHelp")" /></ContentState>
+    </CollectionView>
+    <div class="work-pagination" aria-label="@T("Projects.Pages")">
+        <button class="button-secondary" disabled="@(busy || page.Skip == 0)" @onclick="PreviousAsync">@T("Projects.Previous")</button>
+        <span>@Localizer["Projects.Loaded", page.Items.Count]</span>
+        <button class="button-secondary" disabled="@(busy || !page.HasMore)" @onclick="NextAsync">@T("Projects.Next")</button>
+    </div>
+}
+
+@code {
+    [Parameter] public string WorkspaceName { get; set; } = "";
+    private CancellationTokenSource lifetime = new();
+    private long loadRevision;
+    private string? loadedWorkspace;
+    private WorkProjectPageResponse? page;
+    private WorkplaceWorkCapabilities? capabilities;
+    private CreateWorkProjectRequest? createIntent;
+    private bool loading = true, busy, creating;
+    private string name = "", displayName = "", description = "";
+    private string? error;
+    protected override async Task OnParametersSetAsync()
+    {
+        if (loadedWorkspace == WorkspaceName) return;
+        loadedWorkspace = WorkspaceName;
+        lifetime.Cancel(); lifetime.Dispose(); lifetime = new();
+        page = null; capabilities = null; createIntent = null; creating = false;
+        await LoadAsync(0);
+    }
+    private Task RefreshAsync() => LoadAsync(page?.Skip ?? 0);
+    private Task PreviousAsync() => LoadAsync(Math.Max(0, (page?.Skip ?? 0) - 25));
+    private Task NextAsync() => LoadAsync((page?.Skip ?? 0) + 25);
+    private async Task LoadAsync(int skip)
+    {
+        var revision = ++loadRevision; var workspace = WorkspaceName; var token = lifetime.Token;
+        busy = true; loading = page is null; error = null;
+        try
+        {
+            var current = await Api.GetWorkspaceAsync(workspace, token);
+            var access = await Api.GetWorkCapabilitiesAsync(workspace, token);
+            var result = await Api.ListProjectsAsync(workspace, skip, 25, token);
+            if (revision != loadRevision || token.IsCancellationRequested) return;
+            WorkplaceContext.SetWorkspace(current.Name, current.DisplayName, current.OrganizationName, current.OrganizationDisplayName, current.UserDisplayName, current.Id);
+            capabilities = access; page = result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            if (revision != loadRevision) return;
+            error = Failure(exception);
+            if (exception is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Unauthorized }) { page = null; capabilities = null; }
+        }
+        finally { if (revision == loadRevision) { loading = false; busy = false; } }
+    }
+    private async Task CreateAsync()
+    {
+        if (busy || capabilities?.CanCreate != true) return;
+        createIntent ??= new(Guid.NewGuid(), Guid.NewGuid(), name.Trim(), new(displayName.Trim(), description, [], []));
+        busy = true; error = null;
+        try { var result = await Api.CreateProjectAsync(WorkspaceName, createIntent, lifetime.Token); creating = false; createIntent = null; Navigation.NavigateTo(ProjectUrl(result.Id)); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { error = Failure(exception); if (exception is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest }) createIntent = null; }
+        finally { busy = false; }
+    }
+    private string ProjectUrl(Guid id) => $"/w/{Uri.EscapeDataString(WorkspaceName)}/projects/{id:D}";
+    private string Failure(Exception value) => value is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized } ? T("Projects.Denied")
+        : value is WorkplaceApiException { Code: var code } && !Localizer["WorkError." + code].ResourceNotFound ? T("WorkError." + code) : T("Projects.RequestFailed");
+    private string T(string key) => Localizer[key];
+    public void Dispose() { ++loadRevision; lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}

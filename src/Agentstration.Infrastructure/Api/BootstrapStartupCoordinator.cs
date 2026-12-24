@@ -86,7 +86,8 @@ public sealed class BootstrapStartupCoordinator(
                 foreach (var source in profile.Resources)
                     startup.RegisterResource(application.TargetLevel, profile.Summary.Name, source.Location,
                         source.Resource.Kind is "PlatformAdministrator" or "Tenant" or "Workspace" or "PrincipalDefaultContext" ? "topology"
-                            : source.Resource.Kind == ExtensionKinds.ExtensionEnrollmentPolicy ? "extensions" : "resources",
+                            : source.Resource.Kind == ExtensionKinds.ExtensionEnrollmentPolicy ? "extensions"
+                            : bootstrap.IsAdministration(source.Resource) ? "administration" : "resources",
                         source.Resource.Kind, source.Resource.Metadata.Name, source.Resource.Metadata.Namespace.Value);
 
         var correlation = Guid.NewGuid();
@@ -121,7 +122,19 @@ public sealed class BootstrapStartupCoordinator(
             var requirements = new List<BootstrapExtensionRequirement>();
             for (var index = 0; index < applications.Count; index++)
                 requirements.AddRange(await bootstrap.GetExtensionRequirementsAsync(targets[index].Selection, cancellationToken, applications[index].Paths));
-            await WaitForContributionsAsync(requirements, options.ExtensionDependencyTimeout, cancellationToken);
+            await WaitForContributionsAsync(requirements, options.ExtensionDependencyTimeout, cancellationToken, materializedOnly: true);
+            for (var index = 0; index < applications.Count; index++)
+                await bootstrap.WaitForAdministrationAsync(targets[index].Selection, cancellationToken, applications[index].Paths);
+            startup.MoveTo("administration");
+            for (var index = 0; index < applications.Count; index++)
+            {
+                var selection = targets[index].Selection;
+                var context = await ResolveApplicationContextAsync(selection, cancellationToken);
+                using var operation = context is null ? scopes.PushSystem()
+                    : selection.Target!.WorkspaceId is not null ? scopes.Push(context)
+                    : scopes.PushTenant(context.PrincipalId, context.TenantId);
+                await ApplyPhaseAsync(applications[index], selection, BootstrapStartupPhase.Administration, correlation, cancellationToken, context?.PrincipalId);
+            }
             startup.MoveTo("resources");
 
             // Re-read the bounded catalog before dependent resource mutation. Never apply
@@ -142,6 +155,8 @@ public sealed class BootstrapStartupCoordinator(
                     : selection.Target!.WorkspaceId is not null ? scopes.Push(context)
                     : scopes.PushTenant(context.PrincipalId, context.TenantId))
                 {
+                    var consumerRequirements = await bootstrap.GetExtensionRequirementsAsync(selection, cancellationToken, application.Paths, includeAdministration: false);
+                    await WaitForContributionsAsync(consumerRequirements, options.ExtensionDependencyTimeout, cancellationToken);
                     var actor = context?.PrincipalId;
                     if (actor is null && application.Snapshot.Any(profile => profile.Resources.Any(resource => resource.Resource.Kind == "ConnectedServiceOperationDiscovery")))
                         actor = (await identities.ListPlatformAdministratorsAsync(cancellationToken)).OrderBy(value => value.PrincipalId).FirstOrDefault()?.PrincipalId
@@ -295,13 +310,13 @@ public sealed class BootstrapStartupCoordinator(
     }
 
     private async Task WaitForContributionsAsync(
-        IReadOnlyList<BootstrapExtensionRequirement> requirements, TimeSpan timeout, CancellationToken cancellationToken)
+        IReadOnlyList<BootstrapExtensionRequirement> requirements, TimeSpan timeout, CancellationToken cancellationToken, bool materializedOnly = false)
     {
         if (requirements.Count == 0) return;
         requirements = requirements.DistinctBy(requirement => (requirement.ConsumerScope, requirement.Selector)).ToArray();
         var observations = requirements.Select(requirement => startup.RegisterResource(
-            requirement.ConsumerScope.Value, requirement.Profile, "contribution:" + requirement.Location + ":" + requirement.Selector.ExtensionId + ":" + requirement.Selector.InstanceId + ":" + requirement.Selector.Kind + ":" + requirement.Selector.ContributionId,
-            "extensions", "ExtensionContribution", requirement.Selector.ExtensionId + "/" + requirement.Selector.ContributionId,
+            requirement.ConsumerScope.Value, requirement.Profile, (materializedOnly ? "materialization:" : "contribution:") + requirement.Location + ":" + requirement.Selector.ExtensionId + ":" + requirement.Selector.InstanceId + ":" + requirement.Selector.Kind + ":" + requirement.Selector.ContributionId,
+            materializedOnly ? "extensions" : "resources", "ExtensionContribution", requirement.Selector.ExtensionId + "/" + requirement.Selector.ContributionId,
             dependency: new(requirement.Selector.ExtensionId, requirement.Selector.Kind, requirement.Selector.ContributionId,
                 requirement.Selector.Version, requirement.Selector.InstanceId, requirement.ResourceKind, requirement.ResourceName))).ToArray();
         var requiredIds = requirements.Select(value => value.Selector.ExtensionId).ToHashSet(StringComparer.Ordinal);
@@ -321,7 +336,9 @@ public sealed class BootstrapStartupCoordinator(
                     var requirement = requirements[index];
                     try
                     {
-                        if (requirement.Selector.Kind == ExtensionKinds.ExtensionRegistration)
+                        if (materializedOnly)
+                            await bootstrap.ResolveMaterializedRequirementAsync(requirement.Selector, requirement.ConsumerScope, wait.Token);
+                        else if (requirement.Selector.Kind == ExtensionKinds.ExtensionRegistration)
                             _ = await references.ResolveExtensionAsync(new()
                             {
                                 Id = requirement.Selector.ExtensionId,

@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Agents.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
@@ -178,6 +179,9 @@ public interface IEntryAdministrationApiClient
 
 public interface IFlowApiClient
 {
+    Task<ResourceActivationResponse> GetActivationAsync(FlowResponse flow, CancellationToken token) =>
+        Task.FromResult(new ResourceActivationResponse(new(flow.Uid ?? Guid.Empty, flow.ScopeRef!.Value, flow.Namespace, FlowResourceKinds.Flow), flow.Enabled, null));
+    Task<ResourceActivationResponse> SetActivationAsync(FlowResponse flow, bool enabled, string? etag, CancellationToken token) => throw new NotSupportedException();
     Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct) => Task.FromResult<FlowContentAnalysis?>(null);
 
     Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken);

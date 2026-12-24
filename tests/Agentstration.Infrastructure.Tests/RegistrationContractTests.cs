@@ -38,12 +38,17 @@ public sealed class RegistrationContractTests
         var services = CreateServices("Deterministic", false);
         var contributions = new Dictionary<Type, (int Count, ServiceLifetime Lifetime)>
         {
+            [typeof(Agentstration.ResourceManagement.IResourceAccessRelationshipProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(ISecretVaultProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = (2, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = (2, ServiceLifetime.Singleton),
             [typeof(IBootstrapContributionResourceResolver)] = (4, ServiceLifetime.Singleton),
-            [typeof(IBootstrapResourceHandler)] = (34, ServiceLifetime.Scoped),
+            [typeof(Agentstration.Application.Work.IWorkPlanAdmissionGate)] = (3, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Flows.Application.IFlowRuntimeDefinitionResolver)] = (1, ServiceLifetime.Singleton),
+            [typeof(Agentstration.Runtime.Abstractions.IRuntimeCapabilityMaterialProvider)] = (1, ServiceLifetime.Singleton),
+            [typeof(IToolExecutionHook)] = (2, ServiceLifetime.Singleton),
+            [typeof(IBootstrapResourceHandler)] = (40, ServiceLifetime.Scoped),
             [typeof(NativeFunctionCatalogEntry)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = (7, ServiceLifetime.Singleton),
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = (4, ServiceLifetime.Singleton),
@@ -51,8 +56,8 @@ public sealed class RegistrationContractTests
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolDefinitionProvider)] = (57, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolHandler)] = (57, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolDefinitionProvider)] = (73, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolHandler)] = (73, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton)
@@ -69,6 +74,9 @@ public sealed class RegistrationContractTests
                 $"Duplicate contribution for {contract.FullName}.");
         }
 
+        Assert.IsTrue(services.Any(descriptor => descriptor.ServiceType == typeof(IBootstrapResourceHandler)
+            && descriptor.ImplementationType == typeof(ProjectBootstrapResourceHandler)), "Workspace Project Bootstrap must use its canonical scoped handler.");
+
         var accidentalDuplicates = services
             .Where(descriptor => descriptor.ServiceType.Namespace?.StartsWith("Agentstration", StringComparison.Ordinal) == true)
             .GroupBy(descriptor => descriptor.ServiceType)
@@ -77,6 +85,7 @@ public sealed class RegistrationContractTests
             .ToArray();
         Assert.HasCount(0, accidentalDuplicates, string.Join(Environment.NewLine, accidentalDuplicates));
         AssertSingleton<IRuntimeRunExecutionScope>(services, typeof(WorkspaceRuntimeRunExecutionScope));
+        AssertSingleton<Agentstration.Infrastructure.Work.AtcWorkTaskProviderGateway>(services);
         AssertSingleton<ConnectedServiceAcquisitionExecutor>(services);
         AssertSingleton<DataMaterializationService>(services);
         AssertSingleton<DataMaterializationBindingService>(services);

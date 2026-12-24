@@ -14,7 +14,8 @@ public interface IBootstrapContributionResourceResolver
 
 public sealed class BootstrapExtensionReferenceResolver(
     IResourceStore store,
-    IEnumerable<IBootstrapContributionResourceResolver> contributions) : IBootstrapExtensionReferenceResolver
+    IEnumerable<IBootstrapContributionResourceResolver> contributions,
+    IResourceAccessPolicyService? accessPolicies = null) : IBootstrapExtensionReferenceResolver
 {
     public async Task<BootstrapResolvedReference> ResolveExtensionAsync(
         BootstrapExtensionSelector selector, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
@@ -31,6 +32,17 @@ public sealed class BootstrapExtensionReferenceResolver(
         var resolver = contributions.SingleOrDefault(value => value.Kind == selector.Kind)
             ?? throw new BootstrapDependencyException("contribution_kind_unsupported", $"Bootstrap cannot resolve extension contribution kind '{selector.Kind}'.");
         var resolved = await resolver.ResolveAsync(registration.Value, selector, cancellationToken);
+        if (accessPolicies is not null)
+        {
+            var owner = resolved.Reference.ScopeRef ?? registration.Value.ScopeRef!.Value;
+            var inventory = await store.ListExactInventoryAsync(owner, 0, 1001, cancellationToken);
+            if (inventory.Count > 1000) throw new BootstrapDependencyException("extension_resolution_limit", "The contribution inventory exceeds its bounded limit.");
+            var target = inventory.SingleOrDefault(value => value.Kind == selector.Kind && value.Name == resolved.Reference.Name
+                && value.Namespace == (resolved.Reference.Namespace ?? ResourceNamespace.Default));
+            if (target is null || !(await accessPolicies.EvaluateAsync(new(target.Uid, owner, target.Namespace, target.Kind),
+                consumerScope, ResourceAccessAction.Use, cancellationToken)).Allowed)
+                throw new BootstrapDependencyException("contribution_access_denied", "The contribution does not authorize use in the consumer scope.");
+        }
         return resolved with { Fingerprint = $"{registration.Value.Uid:D}:{registration.ETag}:{resolved.Fingerprint}" };
     }
 

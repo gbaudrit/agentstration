@@ -124,7 +124,7 @@ export class ConnectedStorageCollectionPage {
     await row.getByTestId(TestIds.connectedStorageCollections.serviceName).click();
     const header = this.page.getByTestId(TestIds.connectedStorageCollections.serviceDetails);
     await expect(header).toBeVisible();
-    const activation = header.getByRole('switch');
+    const activation = header.getByTestId(TestIds.connectedServiceEditor.enabled);
     await expect(activation).toBeChecked();
     await this.cancelConfirmation(activation, locale);
     await expect(activation).toBeChecked();

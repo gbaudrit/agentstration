@@ -3,7 +3,8 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Awp.Abstractions;
-using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
+using Agentstration.Identity.Contracts;
+using Agentstration.Runtime.Worker.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Runtime.Tests;
@@ -94,7 +95,7 @@ public sealed partial class AwpWorkerClientTests
     [TestCategory("Unit")]
     public void WorkerUsesDedicatedTelemetrySource()
     {
-        Assert.AreEqual("Agentstration.Runtime.Worker.MicrosoftAgentFramework",
+        Assert.AreEqual("Agentstration.Runtime.Worker",
             AwpRuntimeWorkerService.ActivitySource.Name);
     }
 

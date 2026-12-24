@@ -4,6 +4,19 @@
 
 Agentstration keeps explicit Management Plane, Runtime Plane, and Work Plane boundaries in one modular codebase and one authoritative standalone server. `Agentstration.Web` remains the all-in-one executable composition root, family-owned `Agentstration.*.Api` modules own REST, MCP, SignalR, request-context, and authorization transport, and the lightweight `Agentstration.Api` aggregator composes them with global OpenAPI and health conventions. `Agentstration.Console.Web` is an independently hostable operations Console process shell that consumes typed clients but owns no authoritative API, store, worker, or business service. The end-user Workplace remains a separate HTTP/SignalR client UI. The Management Plane is authoritative for definitions, revisions, and desired deployment state. The Runtime Plane owns technical execution. The Work Plane owns the functional lifecycle, history, interactions, and results of delegated work. Runtime `AIAgent` objects are reconstructible and never persisted. The default launch is fully local; Foundry, PostgreSQL, Ollama, and OTLP are optional profiles, while Aspire orchestrates the server, Workplace, and optional extensions.
 
+Terminal [Work usage](../../reference/work-usage.md) explicitly captures historical Flow/AWP evidence
+into the Work store before recoverable Project sharing publication. It reuses canonical nullable
+Flow totals, deduplicates native observations, retains immutable corrections and separates measured,
+estimated and unknown rollups. Portable producer attribution is captured at admission; physical
+Workspace/private Project ownership remains local (ADR-0282).
+
+Recoverable [Coding delivery](../../reference/coding-delivery.md) composes issue/shared-plan authority,
+retained isolated CLI/check output, protected Git and draft-PR recovery, functional evidence and shared
+usage. Work stores one frozen intent and CAS stage receipt per owned attempt; Coding coordinates the
+existing boundaries. An explicit CodePublication binding constrains derived branches and code paths.
+Response loss never authorizes execution replay, and delivery never accepts/merges/closes work
+(ADR-0283).
+
 ## Solution tree
 
 ```text
@@ -20,6 +33,7 @@ src/
   Agentstration.Workplace.Client/ typed HTTP and reconnecting SignalR client
   Agentstration.Workplace.Components/ reusable Workplace business components
   Agentstration.Workplace.Web/    standalone end-user Blazor host
+  Agentstration.Coding*/          repository/PR contracts, application service and family API
   Agentstration.Application/      use cases and module contracts
   Agentstration.Flows/             provider-neutral Flow definitions and references
   Agentstration.Flows.Application/ Flow CRUD, publication, activation, resolution
@@ -153,8 +167,8 @@ The optional Foundry AEP extension is process-stateless with respect to projects
 | Model providers | SQLite-backed extension registrations and provider bindings with ETag CRUD and usage protection, explicit configuration/Aspire refresh, durable asynchronous AEP health/model discovery with bounded retries and cached status reads, exact-model staged Bootstrap dependencies, persisted logical profiles, and provider-neutral `IChatClient` resolution | additional AEP extensions |
 | Storages | Governed immutable types, independent StorageType and Storage Console administration, explicit version publication, discoverable references, scoped generic Discover/Use grant administration/evaluation, manual Connected Service export mappings, JSON Schema validation, ETag lifecycle/reconciliation, Bootstrap, protected neutral resolution | ASC/AEP/Artifact adapters (#1040), dataset/Snapshot consumers (#1041/#1042), new user-permission work (#1077), UsePolicy administration (#1078), gated administration scenario (#1065) |
 | Connected Services | Governed service and operation types (Core-, user-, Bootstrap- or extension-owned), exact type/Flow pins, Instance-/Tenant-/Workspace-owned remote-service definitions, durable Flow-backed operation discovery, schema-validated read-only operation materialization, typed Literal and late-bound Parameter/Secret inputs, scoped CRUD and reconciliation | invocation dispatch and explicit consumer export bindings, including Storage/OpenDAL adapters |
-| Work plane | `WorkItem` lifecycle, interactions, idempotent runtime events, results, canonical REST API | durable dispatch, retry/recovery, requester authorization, artifact storage |
-| Work storage | independent SQLite snapshots, indexed query fields, optimistic version concurrency | migrations and richer projections |
+| Work plane | `WorkItem` lifecycle, interactions, idempotent runtime events, results, canonical REST API; atomic functional task trees, bounded subtree reads, evidence-based required-child acceptance; immutable WorkPlan revisions, graph validation, activation and readiness; explicit execution configuration, transactional admission intents, canonical root Flow dispatch, restart-safe completion projection, cancellation and explicit technical retry | Automatic functional acceptance or recovery of a lost AWP Worker |
+| Work storage | independent SQLite/PostgreSQL snapshots, WorkPlan/Project/sharing tables, indexed query fields, optimistic version concurrency, SQLite upgrades and PostgreSQL migrations; private Projects group existing owned plans/tasks and retain exact authorized context references with per-attempt snapshots | richer projections |
 | Flows | Instance-, Tenant-, and Workspace-owned typed graph drafts, immutable exact-scope versions, Workspace-owned durable Runs, opaque SQLite/PostgreSQL runtime state, interactive input suspension/recovery, visual editors and SignalR replay | distributed dispatch, arbitrary graph waits, HumanApproval nodes, and provider-level effect idempotency |
 | Flow storage | independent readable JSON documents, ETags, active/current definition separation | migrations, indirect reference projections |
 | Identity | local accounts, Principal mapping, Principal preferences, Workspace memberships/RBAC, bootstrap, account security, append-only security audit, bounded Console-BFF workload authentication and opaque local sessions | external-account provisioning/linking, recovery, general workload identity |
@@ -673,6 +687,218 @@ local destination. A terminal failure retains correction/restart guidance. This
 increment does not add a durable startup journal or change readiness's worker
 barrier. See [ADR-0244](../../decisions/0244-authenticated-startup-progress-and-admission.md).
 
+## Project tracking and forge connections
+
+Explicit Tracking and Forge selections negotiate independent ATC/AFC contracts through
+AEP-backed Describe Tools and the governed Tool pipeline. Resource identities and grants,
+canonical declarations, effective operations and logical targets are checked before
+capture. The MCP adapter rechecks opaque registration/manifest/route fingerprints and
+all native Tool schemas before invocation. Work retains neutral contribution references
+and digests in the existing immutable per-attempt Project context; consumers reauthorize
+captured evidence without retargeting it. The offline fixtures cover separate authorities,
+tracking without a repository, SQLite restart and negative mapping/schema cases.
+Task/provider and delivery adoption retain their owning increments. See
+[Projects](../../reference/projects.md#named-tracking-and-forge-connections) and
+[ADR-0289](../../decisions/0289-project-connections-pin-tracking-and-forge-contract-evidence.md).
+
+## Coding repository boundary
+
+Coding resolves private Project/task repository selections and native pull requests
+through an authorized published Tool relay. Generic Work retains provider-neutral task
+operation intents and receipts. The optional GitHub AEP/MCP executable has no host
+business references; per-consumer credentials use existing Secret relay bindings. Its
+persistent provider journal recovers uncertain native creates without blind resubmission.
+Git acquisition, issue coordination and local harness execution remain separate increments.
+See [Coding GitHub](../../reference/coding-github.md) and
+[ADR-0314](../../decisions/0314-coding-github-operations-use-protected-relays-and-native-recovery.md).
+
+## Generic Git operations
+
+The existing autonomous Git extension retains its public Source acquisition contract
+and adds an optional authenticated AEP/MCP Tool for exact reads, bounded diffs and
+expected-ref publication. Protected published relays bind credentials and allowed
+repository/ref/path policies; provider-owned prepared/sent journals recover the
+original native commit without blind resubmission. It has no Work, Coding, Bootstrap
+or usage semantics and introduces no host storage dependency. See
+[Git operations](../../reference/git-operations.md) and
+[ADR-0315](../../decisions/0315-generic-git-publication-uses-protected-connections-and-native-cas.md).
+
+## Project sharing
+
+Private Projects optionally connect to portable versioned spaces through a provider-neutral capability
+contract. The Git adapter uses the existing protected published Tool, Secret binding and normal
+authorization pipeline. Work stores projections, plan mappings and durable publication attempts;
+CAS merges disjoint additions and surfaces stale plan/allocation conflicts. Explicit import creates
+local draft Work. Fresh shared allocation evidence gates new attempts; synchronization never applies
+Bootstrap configuration or replaces local execution state. See [Project sharing](../../reference/project-sharing.md)
+and [ADR-0316](../../decisions/0316-project-sharing-preserves-portable-plans-and-local-execution-authority.md).
+
+## Repository issue authority
+
+Coding intake associates one qualified issue with one shared realization plan through shared CAS,
+then publishes native plan/participant labels with canonical durable receipts. The Work mapping
+retains the confirmed operation reference. Fresh native hierarchy and blocked-by observations gate
+new attempts; only confirmed completed upstream issues satisfy cross-plan waits. Native parentage
+does not create a sequencing edge, and active local attempts retain captured authority. See
+[Repository issue coordination](../../reference/repository-issue-coordination.md) and
+[ADR-0317](../../decisions/0317-repository-issue-authority-gates-shared-plan-intake-and-dispatch.md).
+
+## Native harness publication
+
+Coding owns Workspace HarnessProfile drafts, immutable versions and immutable native configuration.
+The first Codex materializer validates bounded string bindings and emits deterministic standalone
+AGENTS/config/provenance files without resolving Secrets or writing Git. Existing generic resource
+stores/governance retain exact source/native pins; owning Workspace Bootstrap handlers resolve
+semantic version references. See [HarnessProfiles](../../reference/harness-profiles.md) and
+[ADR-0318](../../decisions/0318-harness-profiles-publish-pinned-standalone-native-configuration.md).
+
+The standalone native fixture is verified against a real API ZIP, committed and freshly cloned in
+the offline integration scenario. A separate dependency-free process verifies native inventory with
+the authority stopped; publishing v2 leaves v1 unchanged, and native edits retain normal Git merge
+conflicts. This fixture does not emulate vendor inference or install an automatic update mechanism.
+
+## Task execution evidence
+
+WorkPlan attempts retain terminal result/error snapshots and immutable explicitly attached evidence.
+The Work stores transactionally project attempts into an owned task index for paginated retrieval,
+with SQLite/PostgreSQL backfill. Existing result/artifact tables provide exact task-filtered pages.
+Evidence validates admission pins, current task/plan versions and same-run output references without
+changing functional acceptance. See [Task execution evidence](../../reference/task-execution-evidence.md)
+and [ADR-0319](../../decisions/0319-task-execution-evidence-projects-canonical-plan-attempts.md).
+
+## Native Coding execution
+
+The optional Linux Coding worker executes one admitted atomic WorkPlan task through the same AWP
+Core lifecycle as MAF, advertising `coding-cli` capability/material `1.0`. A provider-neutral Runtime
+Flow pins installed/granted RuntimeProfile and HarnessProfile configuration. Admission captures the
+Project repository identity; material resolution reauthorizes the captured connection. A curated
+Bubblewrap helper checks out an exact commit from an operator-approved bare cache and isolates
+Codex, checks and post-execution Git inspection from worker credentials and server storage. Fenced
+Diagnostics retain bounded patch/test/result and stable known/partial/unavailable usage observations,
+including failures and cancellation. No implicit code publication, acceptance, worker recovery or
+remote fetch is added. See [worker prerequisites and contracts](../../reference/coding-worker.md) and
+[ADR-0320](../../decisions/0320-coding-cli-runs-use-awp-and-an-isolated-native-helper.md).
+
+### Workspace seed initialization
+
+A bounded ZIP or raw HTTPS YAML pointer is ingested into private Workspace/actor-pinned Source artifact
+receipts. Existing Bootstrap parsing, materialization, preview/digests, configured inputs, family handlers
+and the durable manual worker perform Workspace-only initialization. Installed extension/model/runtime
+capabilities and current grants are prerequisites. Protected relay publications and Project sharing
+bindings are created through their owning services; explicit first-sync/draft-import receipts remain in
+application history. Restart still interrupts manual applications; explicit new reviewed applications
+retry create-only configuration without replacing operator edits. Sharing never auto-applies Bootstrap.
+
+Workspace seed named-connection review (#1347) reuses Bootstrap ConnectedService bindings and Work
+compatibility proofs. Application pins local assignments; first sharing handover publishes or verifies
+portable requirements with retained recovery receipts. Local services, scopes and credentials remain
+private. See [ADR-0332](../../decisions/0332-workspace-seeds-review-local-service-assignments.md).
+
+See [Workspace seeds](../../reference/workspace-seeds.md) and ADR-0281.
+
+### Reviewed YAML Work data
+
+The tracking repository represents one project. Configuration/Flow definitions remain in Bootstrap;
+Work catalog, plan and task-tree YAML lives under `data/`. The same Application service previews and
+imports uploaded local files or protected exact-revision Git content, reusing Work validation and
+canonical draft creation. Private Work operation documents retain frozen intent, local observations,
+per-plan progress and explicit partial/resume state in SQLite/PostgreSQL. Import never activates,
+allocates, dispatches or acknowledges repository issues. See [Work data](../../reference/work-data.md)
+and ADR-0286.
+
+Optional Work epics are logical plan membership with independent organization revisions and command
+receipts in the Work tracking store. YAML import explicitly preserves/replaces organization, and
+sharing uses a separate Organization record. Group edits do not save functional Projects/plans/tasks,
+retarget active Work, write GitHub hierarchy or recount usage. See ADR-0287.
+
+
+### Optional Work tracking operations over ATC (#955)
+
+Explicit Tracking connections now drive deterministic Work read, publication, update,
+comment, relation and native-transition operations through a typed Infrastructure ATC
+adapter and the existing governed Tool pipeline. Work retains neutral capability,
+connection and observation records plus the separate wire intent digest in its existing
+SQLite/PostgreSQL JSON receipts. Current access, route/schema pins and immutable
+operation coordinates are revalidated before dispatch. Process-local missing receipts
+and expired recovery windows cannot authorize a new effect; invalid or incomplete
+observations remain uncertain. Local plans remain provider-optional. Offline real-MCP
+and SQLite restart tests exercise this service path without agents or LLMs. Existing
+Coding native consumers await #958/#1346/#1349; this is not vendor adoption.
+See [ADR-0327](../../decisions/0327-work-task-operations-adopt-atc-with-explicit-recovery-guarantees.md).
+
+### Named Project connection needs and local services (#951)
+
+Projects separate portable named ATC/AFC requirements from explicit local
+ConnectedService assignments and Describe adapter/export mappings. Multiple needs
+may share a contract or service; selection never uses a first-match fallback. Existing
+service/type inspection and descendant governance provide exact revision checks without
+reading Secret values. Typed target-specific Describe adds route/schema/capability
+proof. Per-task selections capture immutable evidence in existing Work JSON payloads;
+late MCP guards detect Parameter/configuration changes and revoked access before effects.
+Unconfigured unrelated needs leave local work executable. Independent SQLite fixtures
+exercise different UIDs/scopes with the same portable requirement through real MCP.
+Vendor secured-configuration exchange remains #958/#959. See
+[ADR-0328](../../decisions/0328-projects-separate-portable-connection-needs-from-local-services.md).
+
+### GitHub service-backed tracking and forge contracts (#958)
+
+The optional GitHub extension contributes a governed service type and independent
+canonical ATC/AFC Tools. Named Project assignments configure per-service origin, native
+subject, repository restrictions and protected credentials. Invocation reuses existing
+service resolution, AEP protected headers and secret-output protection; no credentials
+enter contract arguments, Work snapshots or journals. Native subject/repository checks
+and connection-scoped write-ahead receipts fence recovery. Process recovery never
+authorizes blind replay after missing state. Existing native issue/delivery consumers
+await their typed adoption in #1346/#1349. See
+[ADR-0329](../../decisions/0329-github-contracts-consume-protected-connected-services.md).
+
+### Shared named connection declarations (#1345)
+
+Canonical Project metadata carries portable requirements; immutable functional WorkPlan revisions
+carry per-atomic-task logical connection names. Strict YAML reads and CAS merges validate their
+cross-record references and require an external target for consumed shared needs. Explicit
+version/digest-pinned application reuses Project validation while retaining local assignments,
+membership and execution. Shared admission compares consumed local declarations, pins metadata
+evidence and lets existing service-backed ATC/AFC resolution validate actual targets and grants.
+Independent resource UIDs/scopes remain local; pull does not configure or provision them.
+See [ADR-0330](../../decisions/0330-sharing-carries-connection-needs-without-local-assignments.md)
+and [Project sharing](../../reference/project-sharing.md).
+
+### Named ATC issue authority (#1346)
+
+Issue intake and fresh native dependency reads select an explicit named Tracking requirement
+and local ConnectedService through canonical ATC Work operations. Shared references retain only
+the logical name and external target/item identity; metadata validation and native identity
+uniqueness remain independent of local resource UIDs and repository display names. GitHub label
+and completion interpretation belongs to Infrastructure. A verified route precondition fences
+configuration changes before operation admission; readiness requires a confirmed current local
+receipt and retains opaque route evidence. New explicit acknowledgment can replace a stale local
+assignment receipt while preserving history and active attempts. No new store or migration is
+introduced. See [ADR-0331](../../decisions/0331-issue-coordination-consumes-named-tracking-authority.md).
+
+### Historical Work usage recovery (#1348)
+
+Work retains terminal attempt accounting and immutable corrections before YAML sharing, with
+portable Project/participant/plan/task/observation identities (ADR-0282). Usage-only publications
+can recover their original native attempt and replay ancestor receipts after unrelated local
+ATC/AFC assignments or Project membership change. The original sharing connection and protected
+binding remain mandatory; other-domain and mixed batches retain their reviewed Project version.
+Independent participants reconstruct the same counters without copying local service configuration
+or counting an observation again. See [ADR-0333](../../decisions/0333-historical-usage-recovery-retains-its-sharing-authority.md).
+
+### Named Forge delivery (#1349)
+
+Coding delivery consumes explicit captured Tracking and Forge selections plus named protected Git
+publication and sharing bindings backed by independent Git ConnectedServices. Bootstrap resolves
+portable native service selections; attempts and sharing operations retain exact service/type/configuration
+and live AEP route proofs, revalidated before effect invocation. Git account and repository settings live
+on services, with host-level repository policy on the extension. Its Infrastructure AFC adapter verifies repository/base evidence
+and uses the governed Tool pipeline and protected local service configuration. A durable wire digest
+and single-winner first-submit reservation retain the original review effect through response loss,
+restart and concurrent recovery. Process-scoped or expired Missing cannot authorize another create.
+Shared YAML contains portable results and qualified review/Tracking identities; local service pins
+remain private. Reviewed YAML draft import and the existing native worker remain the execution path.
+See [ADR-0334](../../decisions/0334-coding-delivery-captures-named-forge-authority.md).
 
 ### Native function analysis boundary
 

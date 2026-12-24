@@ -125,9 +125,9 @@ internal sealed class InventorySeeder(
                     EnrollmentMode = AepEnrollmentMode.PairingCode
                 }
             };
-            _ = await store.PutExactAsync(Scope, registration, null, true, cancellationToken);
+            registration = (await store.PutExactAsync(Scope, registration, null, true, cancellationToken)).Value;
             using (governance.Push(ResourceGovernance.Extension(
-                $"{Scope.Value}/{registration.Kind}/{Namespace}/{name}", "example.governed-inventory", "9.0.0")))
+                $"{Scope.Value}/{registration.Kind}/{Namespace}/{name}", "example.governed-inventory", "9.0.0", registration.Uid)))
             {
                 _ = await store.PutExactAsync(Scope, new ToolProviderResource
                 {

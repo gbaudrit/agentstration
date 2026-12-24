@@ -21,6 +21,10 @@ internal static class ToolsServiceCollectionExtensions
     {
         services.AddAgentstrationMcpTools();
         services.AddSingleton<ToolManagementService>();
+        services.AddSingleton<ToolAccessService>();
+        services.AddSingleton<ToolAdministrationService>();
+        services.AddSingleton<Agentstration.ResourceManagement.IResourceAccessRelationshipProvider, ToolSetAccessRelationships>();
+        services.AddSingleton<Agentstration.ResourceManagement.IResourceAccessRelationshipProvider, Agentstration.Extensions.ExtensionResourceAccessRelationships>();
         services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentToolProvisioner>();
         services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentBundleProvisioner>();
         services.AddSingleton<IAepEnrollmentResourceProvisioner, AepEnrollmentConnectedServiceOperationTypeProvisioner>();
@@ -39,6 +43,7 @@ internal static class ToolsServiceCollectionExtensions
         services.AddSingleton<Agentstration.Secrets.ISecretUsageProvider, ToolDefinitionValueUsages>();
         services.AddSingleton<ToolExecutionHookManagementService>();
         services.AddSingleton<IToolExecutionHook, ArtifactStagingExecutionGuard>();
+        services.AddSingleton<IToolExecutionHook, Agentstration.Infrastructure.Work.WorkToolSecurityAuditHook>();
         services.TryAddSingleton(new ToolExecutionCaptureOptions());
         services.AddSingleton<ToolResponseCaptures>();
         services.AddSingleton<IToolExecutionEventSink>(provider => provider.GetRequiredService<ToolResponseCaptures>());

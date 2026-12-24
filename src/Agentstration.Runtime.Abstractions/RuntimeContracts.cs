@@ -319,7 +319,7 @@ public interface IToolCatalog
         CancellationToken cancellationToken = default) => ResolveAsync(tools.Select(value => value.Id), cancellationToken);
 }
 
-public enum ToolExecutionOwnerKind { Unspecified, RuntimeRun, FlowRun, ArtifactService, Console, Mcp }
+public enum ToolExecutionOwnerKind { Unspecified, RuntimeRun, FlowRun, ArtifactService, Console, Mcp, WorkOperation }
 
 public sealed record ToolExecutionScope
 {
@@ -337,6 +337,9 @@ public sealed record ToolExecutionScope
 
 public sealed record ToolExecutionContext
 {
+    // Trusted owner-side dependency authorization, never accepted from MCP arguments.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ResourceScopeRef? AuthorizationScopeRef { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public bool UsesAuthorityAttemptBudget { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
@@ -361,6 +364,13 @@ public sealed record ToolExecutionContext
     public Guid? ToolProviderUid { get; init; }
     public long? ToolProviderGeneration { get; init; }
     public string? ExternalToolId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<CancellationToken, Task>? BeforeProviderInvoke { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Func<CancellationToken, Task<ResolvedSecretInputs>>? ResolveProviderHeaders { get; init; }
+    public string? ExpectedProviderRouteDigest { get; init; }
+    public string? ExpectedToolSchemaDigest { get; init; }
+    public IReadOnlyDictionary<string, string>? ExpectedProviderToolContracts { get; init; }
     public Guid? TenantId { get; init; }
     public WorkspaceId? WorkspaceId { get; init; }
     public Guid? PrincipalId { get; init; }

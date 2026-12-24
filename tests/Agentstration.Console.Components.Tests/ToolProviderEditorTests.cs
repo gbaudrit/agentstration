@@ -1,4 +1,5 @@
 using Agentstration.Resources;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
 using Agentstration.Web.Components;
@@ -38,33 +39,29 @@ public sealed class ToolProviderEditorTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Identity", "Yes")]
-    [DataRow("fr-FR", "Identité", "Oui")]
-    public async Task ProviderHeaderSwitchIsADraftAndSaveKeepsTheExistingEtag(string locale, string identity, string yes)
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task ProviderHeaderUsesOperationalActivationAndPreservesThePendingDefinition(string locale)
     {
         using var culture = new TestCultureScope(locale);
-        var client = new ProviderClient();
+        var client = new ProviderClient { OperationalEnabled = false };
         using var context = Context(client, false);
         var cut = context.Render<ToolProviderEditor>(p => p.Add(c => c.Name, "microsoft-learn"));
-        Assert.Contains(identity, cut.Find(".resource-identity-summary").TextContent);
-        Assert.Contains(yes, cut.Find(".resource-configuration-summary").TextContent);
-        cut.Find(".resource-header input[role=switch]").Change(false);
-        Assert.AreEqual(0, client.Writes);
-        Assert.IsTrue(client.Provider.Definition.Enabled);
-        Assert.HasCount(1, cut.FindAll(".resource-details-main > .unsaved-changes-bar"));
-        var navigation = cut.FindComponent<ResourceNavigation>().Instance;
-        await cut.InvokeAsync(() => navigation.NavigateSection("definition/configuration"));
-        await cut.InvokeAsync(() => navigation.NavigateSection("overview"));
         Assert.IsFalse(cut.Find(".resource-header input[role=switch]").HasAttribute("checked"));
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceIdentityEditor>().Instance.DisplayNameChanged.InvokeAsync("Pending title"));
+        await cut.Find(".resource-header input[role=switch]").ChangeAsync(true);
+        Assert.AreEqual(0, client.Writes);
+        Assert.AreEqual(1, client.ActivationWrites);
+        Assert.AreEqual("\"activation-1\"", client.ActivationEtag);
+        Assert.IsTrue(client.Provider.Definition.Enabled);
+        Assert.AreEqual("Pending title", cut.FindComponent<ResourceIdentityEditor>().Instance.DisplayName);
+        Assert.HasCount(1, cut.FindAll(".unsaved-changes-bar"));
         await cut.Find("#tool-provider-resource-form").SubmitAsync();
         Assert.AreEqual(1, client.Writes);
         Assert.AreEqual("\"initial\"", client.LastEtag);
-        Assert.IsFalse(client.Provider.Definition.Enabled);
-        Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
-        cut.Find(".resource-header input[role=switch]").Change(true);
-        cut.Find(".unsaved-changes-bar .button-secondary").Click();
-        Assert.IsFalse(cut.Find(".resource-header input[role=switch]").HasAttribute("checked"));
-        Assert.AreEqual(1, client.Writes);
+        Assert.IsTrue(client.Provider.Definition.Enabled);
+        Assert.IsTrue(cut.Find(".resource-header input[role=switch]").HasAttribute("checked"));
     }
 
     [TestMethod]
@@ -118,15 +115,16 @@ public sealed class ToolProviderEditorTests
     }
 
     [TestMethod]
-    public async Task ActivationDraftCanBeSavedBeforeVisitingDefinition()
+    public async Task ActivationIsImmediateWithoutOpeningOrSavingTheDefinition()
     {
         var client = new ProviderClient(); using var context = Context(client, false);
         var cut = context.Render<ToolProviderEditor>(p => p.Add(c => c.Name, "microsoft-learn"));
         Assert.IsEmpty(cut.FindAll(".resource-form"));
-        cut.Find(".resource-header input[role=switch]").Change(false);
-        Assert.HasCount(1, cut.FindAll("#tool-provider-resource-form"));
-        await cut.Find("#tool-provider-resource-form").SubmitAsync();
-        Assert.AreEqual(1, client.Writes); Assert.IsFalse(client.Provider.Definition.Enabled);
+        await cut.Find(".resource-header input[role=switch]").ChangeAsync(false);
+        Assert.IsEmpty(cut.FindAll("#tool-provider-resource-form"));
+        Assert.AreEqual(0, client.Writes);
+        Assert.AreEqual(1, client.ActivationWrites);
+        Assert.IsTrue(client.Provider.Definition.Enabled);
         Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
     }
 
@@ -210,7 +208,7 @@ public sealed class ToolProviderEditorTests
         var client = new ProviderClient(); client.Provider = client.Provider with { Governance = ResourceGovernance.Core("fixture") };
         using var context = Context(client, false); context.ComponentFactories.AddStub<ResourceAccessPanel>();
         var cut = context.Render<ToolProviderEditor>(p => p.Add(c => c.Name, "microsoft-learn"));
-        Assert.IsTrue(cut.Find(".resource-header input[role=switch]").HasAttribute("disabled"));
+        Assert.IsFalse(cut.Find(".resource-header input[role=switch]").HasAttribute("disabled"));
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
         Assert.IsTrue(cut.FindComponent<ResourceDefinitionForm>().Instance.ReadOnly);
         await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("access"));
@@ -252,9 +250,30 @@ public sealed class ToolProviderEditorTests
         Assert.IsEmpty(cut.FindAll("[data-testid=tool-preview-edit]"));
     }
 
+    [TestMethod]
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task ActivationConflictIsLocalizedAndRetainsProviderDefinitionEdits(string locale)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new ProviderClient { ActivationFailure = new AgentstrationApiException("technical-conflict", "fixture", System.Net.HttpStatusCode.Conflict) };
+        using var context = Context(client, false);
+        var page = context.Render<ToolProviderEditor>(p => p.Add(c => c.Name, "microsoft-learn"));
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        await page.InvokeAsync(() => page.FindComponent<ResourceIdentityEditor>().Instance.DisplayNameChanged.InvokeAsync("Retained title"));
+        await page.Find(".resource-header input[role=switch]").ChangeAsync(false);
+        var shared = context.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings>>();
+        Assert.Contains(shared["ResourceActivationConflict"].Value, page.Markup);
+        Assert.DoesNotContain("technical-conflict", page.Markup);
+        Assert.IsTrue(page.Find(".resource-header input[role=switch]").HasAttribute("checked"));
+        Assert.AreEqual("Retained title", page.FindComponent<ResourceIdentityEditor>().Instance.DisplayName);
+        Assert.AreEqual(0, client.Writes);
+    }
+
     private static BunitContext Context(ProviderClient client, bool create, bool inspectTools = false)
     {
         var context = new BunitContext().WithCollectionPresentation();
+        context.ComponentFactories.AddStub<ResourceRelatedAccessPanel>();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IToolsClient>(client);
@@ -293,6 +312,18 @@ public sealed class ToolProviderEditorTests
             }
         };
 
+        public Exception? ActivationFailure { get; set; }
+        public bool? OperationalEnabled { get; set; }
+        public int ActivationWrites { get; private set; }
+        public string? ActivationEtag { get; private set; }
+        public Task<ResourceActivationResponse> GetProviderActivationAsync(ToolProviderResource provider, CancellationToken token) =>
+            Task.FromResult(new ResourceActivationResponse(new(provider.Uid, provider.ScopeRef!.Value, provider.Namespace, provider.Kind), OperationalEnabled ?? provider.Definition.Enabled, "\"activation-1\""));
+        public Task<ResourceActivationResponse> SetProviderActivationAsync(ToolProviderResource provider, bool enabled, string? etag, CancellationToken token)
+        {
+            if (ActivationFailure is { } failure) return Task.FromException<ResourceActivationResponse>(failure);
+            ActivationWrites++; ActivationEtag = etag; OperationalEnabled = enabled;
+            return GetProviderActivationAsync(provider, token);
+        }
         public string ReadEtag { get; set; } = "\"initial\"";
         public Exception? ReadError { get; set; }
         public TaskCompletionSource<ResourceSnapshot<ToolProviderResource>>? PendingRead { get; set; }

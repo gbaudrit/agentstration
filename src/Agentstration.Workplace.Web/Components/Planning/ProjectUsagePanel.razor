@@ -1,0 +1,33 @@
+@implements IDisposable
+@inject IWorkplaceApiClient Api
+@inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplacePageStrings> Localizer
+
+<FormSection Title="@T("Projects.Usage")" Description="@T("Projects.UsageHelp")">
+    <div class="work-actions"><button class="button-secondary" disabled="@busy" @onclick="() => LoadAsync(WorkUsageReadSource.Local)">@T("Projects.LocalUsage")</button><button class="button-secondary" disabled="@busy" @onclick="() => LoadAsync(WorkUsageReadSource.Shared)">@T("Projects.SharedUsage")</button></div>
+    @if (error is not null) { <p role="alert" class="error-banner">@error</p> }
+    @if (summary is { } value)
+    {
+        <dl class="work-facts"><dt>@T("Projects.UsageRecords")</dt><dd>@value.OriginalRecords</dd><dt>@T("Projects.UnknownInvocations")</dt><dd>@value.UnknownInvocationCounts</dd>
+            <dt>@T("Projects.InputTokens")</dt><dd>@Counter(value.Canonical.Inclusive.InputTokens)</dd><dt>@T("Projects.OutputTokens")</dt><dd>@Counter(value.Canonical.Inclusive.OutputTokens)</dd><dt>@T("Projects.TotalTokens")</dt><dd>@Counter(value.Canonical.Inclusive.TotalTokens)</dd></dl>
+    }
+</FormSection>
+@code {
+    [Parameter, EditorRequired] public string WorkspaceName { get; set; } = "";
+    [Parameter] public Guid ProjectId { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private WorkUsageSummary? summary;
+    private bool busy;
+    private string? error;
+    protected override Task OnInitializedAsync() => LoadAsync(WorkUsageReadSource.Local);
+    private async Task LoadAsync(WorkUsageReadSource source)
+    {
+        if (busy) return; busy = true; error = null;
+        try { summary = await Api.GetUsageSummaryAsync(WorkspaceName, ProjectId, new([], Source: source), lifetime.Token); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { summary = null; error = WorkplaceWorkPresentation.Error(exception, Localizer); }
+        finally { busy = false; }
+    }
+    private string Counter(long? value) => value?.ToString("N0") ?? T("Projects.NotReported");
+    private string T(string key) => Localizer[key];
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); GC.SuppressFinalize(this); }
+}

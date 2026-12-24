@@ -3,7 +3,7 @@ using Agentstration.Resources;
 
 namespace Agentstration.Work;
 
-public sealed class WorkItem
+public sealed partial class WorkItem
 {
     private readonly List<WorkInput> _inputs;
     private readonly List<WorkAttachment> _attachments;
@@ -35,6 +35,8 @@ public sealed class WorkItem
         Result = snapshot.Result;
         Error = snapshot.Error;
         Version = snapshot.Version;
+        TaskHierarchy = snapshot.TaskHierarchy;
+        TaskAcceptance = snapshot.TaskAcceptance;
         _inputs = [.. snapshot.Inputs];
         _attachments = [.. snapshot.Attachments];
         _messages = [.. snapshot.Messages];
@@ -69,6 +71,20 @@ public sealed class WorkItem
     public WorkResult? Result { get; private set; }
     public WorkError? Error { get; private set; }
     public long Version { get; private set; }
+    public WorkTaskHierarchy? TaskHierarchy { get; }
+    public WorkTaskAcceptance? TaskAcceptance { get; private set; }
+
+    public static WorkItem CreateTask(WorkTaskDefinition definition, WorkspaceId workspaceId, Guid ownerPrincipalId,
+        WorkTaskId treeId, string creationDigest, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        var item = Create(definition.Id.ToWorkItemId(), workspaceId, ownerPrincipalId, "task", definition.Instruction,
+            now, definition.Title, definition.Description);
+        return Restore(item.ToSnapshot() with
+        {
+            TaskHierarchy = new(treeId, definition.Kind, definition.ParentTaskId, creationDigest, definition.IsOptional)
+        });
+    }
 
     public static WorkItem Create(
         WorkItemId id,
@@ -169,7 +185,31 @@ public sealed class WorkItem
     public WorkItemSnapshot ToSnapshot() => new(
         Id, WorkspaceId, OwnerPrincipalId, Type, Title, Instruction, Description, Status, CreatedAt, UpdatedAt, RequesterIdentity, CorrelationId,
         Metadata, RequestedAgentId, Flow, SelectedAgentId, CurrentExecutionId, [.. _inputs], [.. _attachments], [.. _messages],
-        [.. _interactions], [.. _history], Result, Error, Version, ExecutionScopeRef);
+        [.. _interactions], [.. _history], Result, Error, Version, ExecutionScopeRef, TaskHierarchy, TaskAcceptance);
+
+    public void RecordTaskOutcome(WorkTaskEvidence evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        if (TaskHierarchy?.Kind != WorkTaskKind.Atomic || TaskAcceptance?.Evidence is not null)
+            throw new WorkTransitionException("task_outcome_conflict", "Only an undecided atomic task accepts outcome evidence.");
+        if (evidence.EventId == Guid.Empty || !Enum.IsDefined(evidence.Outcome) || evidence.Outcome == WorkTaskOutcome.Pending
+            || string.IsNullOrWhiteSpace(evidence.Evidence) || evidence.Evidence.Length > WorkTaskAcceptanceRules.MaximumEvidenceLength)
+            throw new WorkValidationException("task_outcome_invalid", "A terminal outcome and bounded evidence are required.");
+        TaskAcceptance = new(evidence.Outcome, evidence, [], evidence.RecordedAt);
+        Touch("task.outcome.recorded", Guid.NewGuid(), WorkInteractionOrigin.Requester, evidence.RecordedAt);
+    }
+
+    public void ConsolidateTaskOutcome(IReadOnlyList<WorkItem> children, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(children);
+        if (TaskHierarchy?.Kind != WorkTaskKind.Composite || children.Count > WorkTaskTreeDefinition.MaximumTasks
+            || children.Any(child => child.WorkspaceId != WorkspaceId || child.OwnerPrincipalId != OwnerPrincipalId
+                || child.TaskHierarchy?.TreeId != TaskHierarchy.TreeId
+                || child.TaskHierarchy.ParentTaskId != WorkTaskId.FromWorkItem(Id)))
+            throw new WorkValidationException("task_children_invalid", "Consolidation requires children from the same functional family.");
+        TaskAcceptance = WorkTaskAcceptanceRules.Consolidate(children, now);
+        Touch("task.outcome.consolidated", Guid.NewGuid(), WorkInteractionOrigin.System, now);
+    }
 
     public bool ApplyRuntimeEvent(WorkExecutionEvent executionEvent)
     {

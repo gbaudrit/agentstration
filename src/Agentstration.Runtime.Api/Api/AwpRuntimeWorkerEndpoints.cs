@@ -821,6 +821,7 @@ public static class AwpRuntimeWorkerEndpoints
         {
             CompletedGraphSteps = flow.CompletedGraphSteps,
             FlowScopeRef = flow.FlowScopeRef,
+            RuntimeConfiguration = flow.RuntimeConfiguration,
             DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
             RunDeadline = flow.RunDeadline,
             DeferredResume = flow.DeferredResume is { } workflowResume

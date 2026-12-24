@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Workplace.Client;
 
-public interface IWorkplaceApiClient
+public partial interface IWorkplaceApiClient
 {
     Task<IReadOnlyList<WorkplaceWorkspaceResponse>> ListWorkspacesAsync(CancellationToken token);
     Task<WorkplaceWorkspaceResponse> GetWorkspaceAsync(string workspaceName, CancellationToken token);
@@ -40,7 +40,7 @@ public interface IWorkplaceApiClient
     Uri GetArtifactContentUri(string workspaceName, Guid taskId, Guid artifactId);
 }
 
-public sealed class WorkplaceApiClient(HttpClient httpClient) : IWorkplaceApiClient
+public sealed partial class WorkplaceApiClient(HttpClient httpClient) : IWorkplaceApiClient
 {
     public async Task<IReadOnlyList<WorkplaceWorkspaceResponse>> ListWorkspacesAsync(CancellationToken token) => await httpClient.GetFromJsonAsync<WorkplaceWorkspaceResponse[]>("api/workplace/workspaces", token) ?? [];
     public Task<WorkplaceWorkspaceResponse> GetWorkspaceAsync(string workspaceName, CancellationToken token) => GetAsync<WorkplaceWorkspaceResponse>($"api/workspaces/{E(workspaceName)}", token);

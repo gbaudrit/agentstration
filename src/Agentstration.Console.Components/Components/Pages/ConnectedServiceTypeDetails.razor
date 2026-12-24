@@ -1,0 +1,125 @@
+@page "/connected-service-types/{Name}"
+@implements IDisposable
+@inject IConnectedServicesClient Client
+@inject ConsoleContextState Context
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ConnectedServiceStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<PageTitle>@(resource?.Definition.DisplayName ?? Name) · Agentstration</PageTitle>
+<ConsoleResourceDetailsTemplate Resource="resource" Name="@(resource?.Definition.DisplayName ?? Name)" ResourceType="@T("TypeDetails.Title")" Domain="source" IconName="plug-connected"
+    CollectionHref="@ResourceOwnershipContext.PreserveNavigation("/connected-services", Services)" CollectionLabel="@T("ConnectedServices")"
+    Description="@resource?.Definition.Description" ResourceIdentity="@(loadedKey ?? Name)" SectionState="sectionState" SectionPresentations="Presentations"
+    LoadState="loadState" OnRetry="LoadAsync" OnRefresh="LoadAsync" Busy="loading" ShowRefreshAction
+    AllowAccess="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)" EvaluateSavedAccess
+    Yaml="@(resource is null ? string.Empty : ResourceManifestSerializer.ToYaml(resource))" TestId="connected-service-type-details" SectionTestIdPrefix="connected-service-type">
+    <OverviewMetrics>@if (resource is not null) {
+        <MetricCard Label="@T("Generation")" Value="@resource.Generation.ToString(System.Globalization.CultureInfo.CurrentCulture)" />
+        <MetricCard Label="@T("TypeDetails.PreferredVersion")" Value="@resource.Definition.PreferredVersion" />
+    }</OverviewMetrics>
+    <OverviewSummary Context="identity"><ResourceSummary>@identity<p class="muted">@T("TypeDetails.ReadOnly")</p>@Configuration</ResourceSummary></OverviewSummary>
+    <DefinitionContent Context="path">@if (resource is not null && form is not null) {
+        <ResourceDefinitionForm EditContext="form" FieldLabels="FieldLabels" Id="connected-service-type-inspection" FormName="connected-service-type-inspection" ReadOnly
+            Sections="Presentations" SectionState="sectionState" SectionContent="DefinitionSection" />
+    }</DefinitionContent>
+</ConsoleResourceDetailsTemplate>
+
+@code {
+    [Parameter] public string Name { get; set; } = string.Empty;
+    [SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRefValue { get; set; }
+    [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceValue { get; set; }
+    [SupplyParameterFromQuery(Name = "context")] public string? ContextValue { get; set; }
+    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true };
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly ResourceSectionState sectionState = new();
+    private ConnectedServiceTypeResource? resource;
+    private Inspection model = new();
+    private EditContext? form;
+    private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
+    private string? loadedKey, selectedVersion;
+    private bool loading, disposed;
+    private int revision;
+    private string T(string key) => Localizer[key];
+    private ConnectedServiceTypeVersionDescriptor? Selected => resource?.Definition.Versions.SingleOrDefault(value => value.Version == selectedVersion);
+    private IReadOnlyDictionary<string, string> FieldLabels => new Dictionary<string, string>();
+    private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
+    {
+        ["definition/identity"] = new() { ReadOnly = true, ReadOnlyMessage = T("TypeDetails.ReadOnly") },
+        ["definition/configuration"] = new() { ReadOnly = true, ReadOnlyMessage = T("TypeDetails.ReadOnly") },
+        ["yaml"] = new() { ReadOnly = true }
+    };
+    protected override void OnInitialized() => Context.Changed += ContextChanged;
+    private void ContextChanged() { if (loadedKey is not null && !disposed) _ = InvokeAsync(OnParametersSetAsync); }
+    protected override async Task OnParametersSetAsync()
+    {
+        await Context.EnsureLoadedAsync(cancellation.Token);
+        var key = $"{Name}|{ScopeRefValue}|{NamespaceValue}|{ContextValue}|{Context.Current?.UserId}|{Context.Current?.SelectedScopeRef}|{Context.HasPermission(AuthorizationPermissions.ResourcesRead)}|{Context.HasPermission(AuthorizationPermissions.ResourcesWrite)}";
+        if (key == loadedKey || disposed) return;
+        loadedKey = key; ++revision; Clear(); sectionState.Reset(key); await LoadAsync();
+    }
+    private async Task LoadAsync()
+    {
+        var version = ++revision; var previous = resource; loading = true;
+        loadState = new(previous is null ? ResourceLoadStatus.Loading : ResourceLoadStatus.Refreshing) { HasContent = previous is not null };
+        try
+        {
+            if (!Context.HasPermission(AuthorizationPermissions.ResourcesRead)) { Clear(); loadState = new(ResourceLoadStatus.Forbidden); return; }
+            var address = ScopedResourceAddress.Create(ResourceScopeRef.Parse(ScopeRefValue ?? throw new ArgumentException("scopeRef")), ResourceNamespace.Parse(NamespaceValue), ConnectedServiceResourceKinds.ConnectedServiceType, Name);
+            var snapshot = await Client.GetTypeAsync(address, cancellation.Token);
+            if (version != revision || disposed) return;
+            var value = snapshot.Value;
+            if (value.Uid == Guid.Empty || value.Name != address.Name || value.Namespace != address.Namespace || value.ScopeRef != address.ScopeRef || value.Kind != address.Kind || previous is not null && value.Uid != previous.Uid)
+            { Clear(); loadState = new(ResourceLoadStatus.NotFound); return; }
+            resource = value;
+            model = new() { Name = value.Name, Namespace = value.Namespace.Value, DisplayName = value.Definition.DisplayName, Description = value.Definition.Description, Labels = string.Join(Environment.NewLine, value.Metadata.Tags.Select(pair => $"{pair.Key}={pair.Value}")) };
+            form = new(model);
+            if (!value.Definition.Versions.Any(item => item.Version == selectedVersion)) selectedVersion = value.Definition.PreferredVersion;
+            loadState = new(ResourceLoadStatus.Ready) { HasContent = true };
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            if (version != revision || disposed) return;
+            var status = exception is AgentstrationApiException api ? api.StatusCode switch
+            {
+                System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized => ResourceLoadStatus.Forbidden,
+                System.Net.HttpStatusCode.NotFound => ResourceLoadStatus.NotFound,
+                _ => ResourceLoadStatus.Failed
+            } : exception is ArgumentException ? ResourceLoadStatus.NotFound : ResourceLoadStatus.Failed;
+            if (status is ResourceLoadStatus.Forbidden or ResourceLoadStatus.NotFound) Clear();
+            loadState = new(status) { HasContent = resource is not null, ErrorId = (exception as AgentstrationApiException)?.ErrorId };
+        }
+        finally { if (version == revision && !disposed) loading = false; }
+    }
+    private void Clear() { resource = null; form = null; model = new(); selectedVersion = null; }
+    private RenderFragment DefinitionSection(string path) => path == "definition/identity" ? Identity : DefinitionConfiguration;
+    private RenderFragment DefinitionConfiguration => @<FormSection Title="@T("Configuration")"><dl class="resource-details">
+        <dt>@T("TypeDetails.PreferredVersion")</dt><dd>@resource?.Definition.PreferredVersion</dd>
+        <dt>@T("TypeDetails.Versions")</dt><dd>@resource?.Definition.Versions.Count</dd>
+    </dl></FormSection>;
+    private RenderFragment Identity => @<ResourceIdentityEditor ResourceKind="@ConnectedServiceResourceKinds.ConnectedServiceType"
+        DisplayName="@model.DisplayName" DisplayNameExpression="@(() => model.DisplayName)" TechnicalName="@model.Name" TechnicalNameExpression="@(() => model.Name)"
+        Namespace="@model.Namespace" NamespaceExpression="@(() => model.Namespace)" ScopeRef="resource?.ScopeRef" Description="@model.Description" DescriptionExpression="@(() => model.Description)"
+        Labels="@model.Labels" LabelsExpression="@(() => model.Labels)" ReadOnly />;
+    private RenderFragment Configuration => @<FormSection Title="@T("TypeDetails.Versions")"><ChildContent>
+        @if (resource is not null) {
+            <FormField Label="@T("TypeDetails.Version")"><ClearableSelect TValue="string" Value="@selectedVersion" ValueChanged="value => selectedVersion = value" AllowClear="false">
+                @foreach (var contract in resource.Definition.Versions) { <option value="@contract.Version">@contract.Version</option> }
+            </ClearableSelect></FormField>
+            @if (Selected is { } contract) {
+                <dl class="resource-details"><dt>@T("SchemaDigest")</dt><dd><CopyableValue Value="@contract.SchemaDigest" /></dd>
+                    <dt>@T("TypeDetails.Inputs")</dt><dd>@contract.Inputs.Count</dd><dt>@T("TypeDetails.Exports")</dt><dd>@contract.Exports.Count</dd></dl>
+                <FormSection Title="@T("TypeDetails.Schema")"><pre class="code-block">@JsonSerializer.Serialize(contract.Schema, Pretty)</pre></FormSection>
+            }
+        }
+    </ChildContent></FormSection>;
+    public void Dispose() { disposed = true; ++revision; Context.Changed -= ContextChanged; cancellation.Cancel(); cancellation.Dispose(); }
+    private sealed class Inspection
+    {
+        public string Name { get; init; } = string.Empty;
+        public string Namespace { get; init; } = string.Empty;
+        public string DisplayName { get; init; } = string.Empty;
+        public string? Description { get; init; }
+        public string Labels { get; init; } = string.Empty;
+    }
+}

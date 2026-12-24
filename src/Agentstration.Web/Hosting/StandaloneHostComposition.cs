@@ -1,5 +1,6 @@
 using Agentstration.Agents;
 using Agentstration.Application.Work;
+using Agentstration.Coding;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows.Application;
 using Agentstration.Identity;
@@ -147,6 +148,8 @@ internal static class StandaloneHostCompositionExtensions
                 .Get<Agentstration.Functions.FunctionContentOptions>() ?? new(),
             FlowContent = builder.Configuration.GetSection(Agentstration.Flows.Application.FlowContentOptions.SectionName)
                 .Get<Agentstration.Flows.Application.FlowContentOptions>() ?? new(),
+            BootstrapContent = builder.Configuration.GetSection(Agentstration.Bootstrap.Contracts.BootstrapContentOptions.SectionName)
+                .Get<Agentstration.Bootstrap.Contracts.BootstrapContentOptions>() ?? new(),
             ControlPlaneConnectionString = controlPlaneConnectionString,
             WorkPlaneConnectionString = workPlaneConnectionString,
             FlowConnectionString = flowConnectionString,
@@ -266,6 +269,13 @@ internal static class StandaloneHostCompositionExtensions
                 await app.Services.GetRequiredService<AgentManagementService>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<LocalIdentityDatabaseInitializer>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<WorkItemService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<WorkPlanService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<WorkProjectService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<WorkProjectSharingService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<WorkDataImportService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<WorkUsageService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<CodingDeliveryService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<WorkTaskProviderService>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<WorkplaceService>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<FlowService>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<FlowRunService>().InitializeAsync(app.Lifetime.ApplicationStopping);

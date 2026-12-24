@@ -36,6 +36,13 @@ public interface IFlowToolContractResolver
     Task<FlowToolReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace, FlowToolReference reference, CancellationToken cancellationToken);
 }
 
+public interface IFlowRuntimeDefinitionResolver
+{
+    string RuntimeCapability { get; }
+    Task<RuntimeFlowDefinition> PinAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
+        RuntimeFlowDefinition definition, CancellationToken cancellationToken);
+}
+
 public interface IFlowDiscoveryPolicy
 {
     Task<bool> CanDiscoverAsync(FlowResource flow, ResourceScopeRef consumerScopeRef,
@@ -44,6 +51,7 @@ public interface IFlowDiscoveryPolicy
 
 public interface IFlowUsePolicy
 {
+    Task<bool> IsEnabledAsync(FlowResource flow, CancellationToken cancellationToken) => Task.FromResult(flow.Enabled);
     Task ValidateAsync(FlowResource flow, string version, ResourceScopeRef consumer, CancellationToken cancellationToken);
 }
 
@@ -61,7 +69,8 @@ public sealed class FlowService(
     IFlowResourceReferenceResolver? resourceReferenceResolver = null,
     IFlowUsePolicy? usePolicy = null,
     IFlowToolContractResolver? toolContracts = null,
-    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null)
+    Agentstration.Functions.Contracts.ITransformationFunctionResolver? functions = null,
+    IEnumerable<IFlowRuntimeDefinitionResolver>? runtimeDefinitions = null)
 {
     public async Task<Agentstration.Functions.Contracts.ResolvedTransformationFunction> ResolveFunctionAsync(
         Agentstration.Functions.Contracts.FunctionReference reference, ResourceScopeRef consumer, CancellationToken ct)
@@ -126,10 +135,13 @@ public sealed class FlowService(
     public async Task ValidateUseAsync(ResourceScopeRef owner, FlowId id, string version, ResourceScopeRef consumer, Guid? expectedUid, CancellationToken ct)
     {
         var flow = await repository.GetExactAsync(owner, id, ct);
-        if (flow?.Value.Enabled != true || expectedUid is { } uid && flow.Value.Uid != uid)
+        if (flow is null || !await IsEnabledAsync(flow.Value, ct) || expectedUid is { } uid && flow.Value.Uid != uid)
             throw new FlowValidationException("flow_composition_child_unavailable", "The exact published Flow is unavailable.");
         if (usePolicy is not null) await usePolicy.ValidateAsync(flow.Value, version, consumer, ct);
     }
+
+    public Task<bool> IsEnabledAsync(FlowResource flow, CancellationToken token) =>
+        usePolicy?.IsEnabledAsync(flow, token) ?? Task.FromResult(flow.Enabled);
 
     public Task InitializeAsync(CancellationToken cancellationToken) => repository.InitializeAsync(cancellationToken);
 
@@ -315,6 +327,12 @@ public sealed class FlowService(
         if (await repository.GetVersionExactAsync(scopeRef, id, version, cancellationToken) is not null)
             throw new FlowValidationException("flow_version_already_published", $"Flow version '{version}' has already been published. Choose a new version.");
         var definition = await PinAgentsAsync(scopeRef, id.Namespace, stored.Value.Definition, cancellationToken);
+        if (definition is RuntimeFlowDefinition runtime)
+        {
+            var resolvers = (runtimeDefinitions ?? []).Where(value => value.RuntimeCapability == runtime.RuntimeCapability).ToArray();
+            if (resolvers.Length != 1) throw new FlowValidationException("flow_runtime_unavailable", "The selected runtime capability is not installed unambiguously.");
+            definition = await resolvers[0].PinAsync(scopeRef, id.Namespace, runtime, cancellationToken);
+        }
         var graph = stored.Value.Graph is null ? null : await PinAgentsAsync(scopeRef, id.Namespace, stored.Value.Graph, cancellationToken);
         IReadOnlyDictionary<string, SchemaBindingSnapshot>? schemaBindings = null;
         if (graph is not null)
@@ -539,6 +557,8 @@ public sealed class FlowService(
             }
         }
         if (flow is null) throw new FlowNotFoundException(flowId);
+        if (!await IsEnabledAsync(flow.Value, cancellationToken))
+            throw new FlowValidationException("flow_disabled", "The Flow is administratively disabled.");
 
         var version = reference.Version;
         if (version is null)

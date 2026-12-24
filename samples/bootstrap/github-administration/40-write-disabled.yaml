@@ -1,0 +1,11 @@
+apiVersion: agentstration.io/v1
+kind: ResourceActivation
+metadata: { name: github-write-disabled }
+definition:
+  resource:
+    extensionRef:
+      registration: { id: Agentstration.Extensions.GitHub }
+      contribution: { kind: ToolSet, id: github-write }
+  selection: { related: all }
+  includeFuture: true
+  enabled: false

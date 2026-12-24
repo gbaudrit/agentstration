@@ -1,4 +1,20 @@
 <Solution>
+  <Folder Name="/afc/">
+    <Project Path="afc/samples/LocalForge/LocalForge.csproj" />
+    <Project Path="afc/src/Agentstration.Afc.Abstractions/Agentstration.Afc.Abstractions.csproj" />
+    <Project Path="afc/src/Agentstration.Afc.Aep/Agentstration.Afc.Aep.csproj" />
+    <Project Path="afc/src/Agentstration.Afc.Client/Agentstration.Afc.Client.csproj" />
+    <Project Path="afc/src/Agentstration.Afc.Server/Agentstration.Afc.Server.csproj" />
+    <Project Path="afc/tests/Agentstration.Afc.Tests/Agentstration.Afc.Tests.csproj" />
+  </Folder>
+  <Folder Name="/atc/">
+    <Project Path="atc/samples/LocalTracking/LocalTracking.csproj" />
+    <Project Path="atc/src/Agentstration.Atc.Abstractions/Agentstration.Atc.Abstractions.csproj" />
+    <Project Path="atc/src/Agentstration.Atc.Aep/Agentstration.Atc.Aep.csproj" />
+    <Project Path="atc/src/Agentstration.Atc.Client/Agentstration.Atc.Client.csproj" />
+    <Project Path="atc/src/Agentstration.Atc.Server/Agentstration.Atc.Server.csproj" />
+    <Project Path="atc/tests/Agentstration.Atc.Tests/Agentstration.Atc.Tests.csproj" />
+  </Folder>
   <Folder Name="/aep/src/" />
   <Folder Name="/asc/">
     <Project Path="asc/src/Agentstration.Asc.Abstractions/Agentstration.Asc.Abstractions.csproj" />
@@ -57,6 +73,12 @@
     <Project Path="src/Agentstration.Bootstrap.Contracts/Agentstration.Bootstrap.Contracts.csproj" />
     <Project Path="src/Agentstration.Bootstrap.Api/Agentstration.Bootstrap.Api.csproj" />
   </Folder>
+  <Folder Name="/src/Coding/">
+    <Project Path="src/Agentstration.Coding/Agentstration.Coding.csproj" />
+    <Project Path="src/Agentstration.Coding.Native/Agentstration.Coding.Native.csproj" />
+    <Project Path="src/Agentstration.Coding.Contracts/Agentstration.Coding.Contracts.csproj" />
+    <Project Path="src/Agentstration.Coding.Api/Agentstration.Coding.Api.csproj" />
+  </Folder>
   <Folder Name="/src/ConnectedServices/">
     <Project Path="src/Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
     <Project Path="src/Agentstration.ConnectedServices.Api/Agentstration.ConnectedServices.Api.csproj" />
@@ -87,6 +109,7 @@
     <Project Path="src/extensions/Agentstration.Extensions.LlamaCpp/Agentstration.Extensions.LlamaCpp.csproj" />
     <Project Path="src/extensions/Agentstration.Extensions.LocalAI/Agentstration.Extensions.LocalAI.csproj" />
     <Project Path="src/extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj" />
+    <Project Path="src/extensions/Agentstration.Extensions.GitHub/Agentstration.Extensions.GitHub.csproj" />
     <Project Path="src/extensions/Agentstration.Extensions.Git/Agentstration.Extensions.Git.csproj" />
     <Project Path="src/extensions/Agentstration.Extensions.Utilities/Agentstration.Extensions.Utilities.csproj" />
     <Project Path="src/extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj" />
@@ -172,6 +195,8 @@
     <Project Path="src/Agentstration.Runtime.Local/Agentstration.Runtime.Local.csproj" />
     <Project Path="src/Agentstration.Runtime.Storage.Sqlite/Agentstration.Runtime.Storage.Sqlite.csproj" />
     <Project Path="src/Agentstration.Runtime.Storage.PostgreSql/Agentstration.Runtime.Storage.PostgreSql.csproj" />
+    <Project Path="src/Agentstration.Runtime.Worker.Core/Agentstration.Runtime.Worker.Core.csproj" />
+    <Project Path="src/Agentstration.Runtime.Worker.Coding/Agentstration.Runtime.Worker.Coding.csproj" />
     <Project Path="src/Agentstration.Runtime.Worker.MicrosoftAgentFramework/Agentstration.Runtime.Worker.MicrosoftAgentFramework.csproj" />
   </Folder>
   <Folder Name="/src/Secrets/">
@@ -259,6 +284,8 @@
     <Project Path="tests/Agentstration.Extensions.PostgreSql.Integration.Tests/Agentstration.Extensions.PostgreSql.Integration.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/fixtures/">
+    <Project Path="tests/fixtures/NativeHarnessProbe/NativeHarnessProbe.csproj" />
+    <Project Path="tests/fixtures/NativeCodingCli/NativeCodingCli.csproj" />
     <Project Path="tests/fixtures/McpStdioProbe/McpStdioProbe.csproj" />
     <Project Path="tests/fixtures/StorageVolumeProbe/StorageVolumeProbe.csproj" />
   </Folder>

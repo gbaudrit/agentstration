@@ -17,6 +17,24 @@ namespace Agentstration.Web.Tests;
 public sealed class BootstrapStartupProgressTests
 {
     [TestMethod]
+    [DataRow("en-US", "Feature access and activation")]
+    [DataRow("fr-FR", "Accès et activation des fonctionnalités")]
+    public void AdministrationStageUsesTheSharedLocalizedProgressPanel(string culture, string heading)
+    {
+        using var cultures = new TestCultureScope(culture);
+        var api = new StartupClient();
+        api.Snapshot = api.Snapshot with
+        {
+            Steps = [new("extensions", "succeeded"), new("administration", "running"), new("resources", "pending")],
+            ActiveStepId = "administration",
+            Activity = null
+        };
+        using var context = Context(api);
+        var cut = context.Render<BootstrapStartupStepPanel>(p => p.Add(x => x.Snapshot, api.Snapshot).Add(x => x.StepId, "administration"));
+        Assert.AreEqual(heading, cut.Find("h2").TextContent);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Worker communications", "Built-in resources", "Waiting for a compatible Worker")]
     [DataRow("fr-FR", "Communication avec les Workers", "Ressources builtin", "Attente d’un Worker compatible")]
     public void InitialDiscoveryShowsLocalizedPreparationAndTheExactWorkerWait(string culture, string workers, string builtins, string waiting)

@@ -88,6 +88,24 @@ public sealed class ResourceScopeInventoryService(
                 }
             }
         }
+        // Administrative Tenant scopes exist independently of user Workspaces.
+        // Reuse the already-authorized context inventory, never operational Workspace identities.
+        if (accessMode == ControlPlaneAccessMode.Instance
+            || accessMode is ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration
+                && contextView.Permissions.Contains(AuthorizationPermissions.ResourcesRead, StringComparer.Ordinal))
+        {
+            foreach (var tenant in contextView.AvailableContexts.Where(option => option.Kind == IdentityConsoleContextKind.Tenant
+                         && (accessMode == ControlPlaneAccessMode.Instance || option.TenantId == current.TenantId)
+                         && result.All(node => node.ScopeRef != option.ScopeRef)))
+            {
+                using var tenantTarget = accessMode == ControlPlaneAccessMode.Instance
+                    ? scopeFactory.PushTenant(current.PrincipalId, tenant.TenantId!.Value) : null;
+                result.Add(new(tenant.ScopeRef, ResourceScopeKind.Tenant, tenant.DisplayName,
+                    accessMode == ControlPlaneAccessMode.Instance ? ResourceScopeRef.Instance : null,
+                    accessMode is ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration,
+                    await ListAllAsync(tenant.ScopeRef, cancellationToken)));
+            }
+        }
         return result;
     }
 

@@ -1,3 +1,5 @@
+extern alias codingworker;
+
 using System.Xml.Linq;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.AspNetCore;
@@ -38,6 +40,7 @@ using Agentstration.Runtime.Core;
 using Agentstration.Runtime.MicrosoftAgentFramework;
 using Agentstration.Runtime.Profiles;
 using Agentstration.Runtime.Storage.Sqlite;
+using Agentstration.Runtime.Worker.Core;
 using Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 using Agentstration.Secrets;
 using Agentstration.Security.Contracts;
@@ -64,6 +67,52 @@ namespace Agentstration.ArchitectureTests;
 [TestClass]
 public sealed class DependencyTests
 {
+    [TestMethod]
+    public void NativeCodingAndSharedWorkerCoreCannotAccessServerStorageOrMaf()
+    {
+        var assemblies = new[] { typeof(RuntimeWorkerOptions).Assembly,
+            typeof(codingworker::Agentstration.Runtime.Worker.Coding.CodingWorkerOptions).Assembly,
+            typeof(Agentstration.Coding.CodexHarnessMaterializer).Assembly };
+        foreach (var assembly in assemblies)
+        {
+            var forbidden = assembly.GetReferencedAssemblies().Select(value => value.Name!).Where(value =>
+                value.Contains("EntityFramework", StringComparison.Ordinal) || value.Contains("Sqlite", StringComparison.Ordinal)
+                || value.Contains("PostgreSql", StringComparison.Ordinal) || value.Contains("Microsoft.Agents.AI", StringComparison.Ordinal)
+                || value.StartsWith("Agentstration.Application", StringComparison.Ordinal) || value.StartsWith("Agentstration.Infrastructure", StringComparison.Ordinal)
+                || value.Contains("Storage.", StringComparison.Ordinal) || value.StartsWith("Agentstration.Runtime.MicrosoftAgentFramework", StringComparison.Ordinal)).ToArray();
+            Assert.IsEmpty(forbidden, assembly.GetName().Name + ": " + string.Join(", ", forbidden));
+        }
+    }
+    [TestMethod]
+    public void GenericGitOperationsStayInsideTheAutonomousExtensionWithoutHostBusinessDependencies()
+    {
+        var references = typeof(GitRepositoryOperations).Assembly.GetReferencedAssemblies().Select(reference => reference.Name!).ToArray();
+        Assert.IsFalse(references.Any(name => name.StartsWith("Agentstration.Work", StringComparison.Ordinal)
+            || name.StartsWith("Agentstration.Coding", StringComparison.Ordinal) || name.StartsWith("Agentstration.Application", StringComparison.Ordinal)
+            || name.StartsWith("Agentstration.Sources", StringComparison.Ordinal) || name.Contains("Storage.Sqlite", StringComparison.Ordinal)));
+        Assert.AreEqual(typeof(GitSourceProvider).Assembly, typeof(GitRepositoryOperations).Assembly);
+    }
+
+    [TestMethod]
+    public void CodingAndGitHubRemainOutsideGenericWorkAndFlowAndTheExtensionIsAutonomous()
+    {
+        var core = new[] { typeof(WorkItem).Assembly, typeof(Agentstration.Flows.FlowDefinition).Assembly };
+        foreach (var assembly in core)
+            Assert.IsFalse(assembly.GetReferencedAssemblies().Any(reference => reference.Name!.Contains("Coding", StringComparison.Ordinal)
+                || reference.Name.Contains("GitHub", StringComparison.Ordinal)));
+        var coding = typeof(Agentstration.Coding.CodingRepositoryService).Assembly.GetReferencedAssemblies();
+        Assert.IsFalse(coding.Any(reference => reference.Name!.Contains("Extensions.GitHub", StringComparison.Ordinal)
+            || reference.Name.Contains("Storage.Sqlite", StringComparison.Ordinal) || reference.Name.Contains("EntityFrameworkCore", StringComparison.Ordinal)));
+        var root = FindRepositoryRoot();
+        var project = File.ReadAllText(Path.Combine(root, "src/extensions/Agentstration.Extensions.GitHub/Agentstration.Extensions.GitHub.csproj"));
+        Assert.DoesNotContain("Agentstration.Work", project); Assert.DoesNotContain("Agentstration.Coding", project); Assert.DoesNotContain("Agentstration.Application", project);
+        var sourceProjects = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories)
+            .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.GitHub.csproj", StringComparison.Ordinal)).ToArray();
+        Assert.IsEmpty(sourceProjects);
+        var appHost = File.ReadAllText(Path.Combine(root, "src", "Agentstration.AppHost", "Program.cs"));
+        Assert.Contains("../extensions/Agentstration.Extensions.GitHub/Agentstration.Extensions.GitHub.csproj", appHost, StringComparison.Ordinal);
+    }
+
     [TestMethod]
     public void DedicatedExtensionTestsDoNotBuildOtherExtensionExecutables()
     {
@@ -739,7 +788,9 @@ public sealed class DependencyTests
     [TestMethod]
     public void MicrosoftAgentFrameworkWorkerHasNoServerStorageOrInfrastructureDependency()
     {
-        var references = typeof(RuntimeWorkerOptions).Assembly.GetReferencedAssemblies()
+        var references = new[] { typeof(RuntimeWorkerOptions).Assembly,
+                System.Reflection.Assembly.Load("Agentstration.Runtime.Worker.MicrosoftAgentFramework") }
+            .SelectMany(assembly => assembly.GetReferencedAssemblies())
             .Select(reference => reference.Name ?? string.Empty)
             .ToArray();
         var forbidden = new[]
@@ -1590,6 +1641,16 @@ public sealed class DependencyTests
                         or "../ApiResourceTestFixtures/StructuredStorageFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.DataSources.Tests"
                         or "Agentstration.Api.DataSources.Rss.Tests") continue;
+
+                // Project contract fixtures belong to the test root and are shared
+                // only by the policy, SQLite application and real-MCP integration test processes.
+                if (include.Replace('\\', '/') == "../fixtures/Work/ProjectContractFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Infrastructure.Tests" or "Agentstration.Application.Tests" or "Agentstration.Api.Execution.Tests") continue;
+
+                // The native Git HTTP fixture is owned by the test root and reused
+                // only by its provider and governed transport integration modules.
+                if (include.Replace('\\', '/') == "../fixtures/Git/AuthenticatedGitFixture.cs"
+                    && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Api.Execution.Tests" or "Agentstration.Extensions.Git.Tests") continue;
 
                 // These fixtures belong to the test root and are compiled into
                 // separate processes for the three resource-family test modules.
