@@ -54,7 +54,8 @@ public sealed partial class FlowDesignerReadOnlyTests
                 new("done", "loop", "completed", "done")
             ]
         };
-        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly: false, graph));
+        var backend = new BackendStub(readOnly: false, graph);
+        context.Services.AddSingleton<IFlowDesignerBackend>(backend);
         context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub());
         context.Services.AddSingleton<FlowEditorStore>();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
@@ -82,7 +83,15 @@ public sealed partial class FlowDesignerReadOnlyTests
         Assert.AreEqual(rows, store.State.Resource.Definition.Transitions.Count);
         Assert.Contains(refusal, rendered.Find(".flow-connection-feedback").TextContent);
 
-        var projection = FlowDiagramMapper.Project(FlowDesignerDocument.From(store.State.Resource.Definition));
+        await rendered.InvokeAsync(() => InvokeDesignerAsync(rendered.Instance, "SaveAsync"));
+        Assert.IsNotNull(backend.LastSavedDefinition);
+        var reopened = await backend.LoadAsync(new(ResourceNamespace.Default, "parent"), default);
+        var saved = reopened.Resource.Definition;
+        Assert.HasCount(rows, saved.Transitions);
+        Assert.AreEqual("input", saved.Transitions.Single(edge => edge.FromStep == "input").TargetInput);
+        Assert.AreEqual("result", saved.Transitions.Single(edge => edge.Id == returned.Id).TargetInput);
+        Assert.IsFalse(saved.Transitions.Any(edge => edge.FromStep == "outside"));
+        var projection = FlowDiagramMapper.Project(FlowDesignerDocument.From(saved));
         Assert.AreSame(projection.NodesByName["loop"].ProcessingResult,
             ((Blazor.Diagrams.Core.Anchors.SinglePortAnchor)projection.Links.Single(link => link.Id == returned.Id).Target).Port);
 

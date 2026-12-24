@@ -39,7 +39,10 @@ public sealed class FlowTransitionInputTests
             Assert.AreEqual("start", FlowProcessGraph.ActivationInputs(restored, owner).Single().Id);
             CollectionAssert.AreEqual(new[] { "start", "done", "failed" }, FlowProcessGraph.ExecutionTransitions(restored).Select(edge => edge.Id).ToArray());
 
+            var originalHash = FlowDefinitionHash.Compute(restored);
             var body = FlowProcessGraph.Extract(restored, owner);
+            Assert.AreEqual(originalHash, FlowDefinitionHash.Compute(restored));
+            Assert.AreEqual(explicitPorts ? "result" : null, restored.Transitions.Single(edge => edge.Id == "return").TargetInput);
             var resultStep = body.Steps.OfType<OutputFlowStepDefinition>().Single();
             var returnEdge = body.Transitions.Single(edge => edge.Id == "return");
             Assert.AreEqual(resultStep.Name, returnEdge.ToStep);
@@ -49,6 +52,25 @@ public sealed class FlowTransitionInputTests
             Assert.IsFalse(ambiguous);
             Assert.IsTrue(JsonElement.DeepEquals(BodySchema, resultSchema!.Value));
         }
+    }
+
+    [TestMethod]
+    [TestCategory("Unit")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ProcessExtractionOnlyRebindsTheDestinationOfAConditionalReturn(bool explicitPorts)
+    {
+        var graph = Graph(explicitPorts, artifacts: false);
+        var returned = graph.Transitions.Single(edge => edge.Id == "return") with
+        {
+            Condition = "${transition.output.accepted}",
+            Priority = 3
+        };
+        graph = graph with { Transitions = graph.Transitions.Select(edge => edge.Id == returned.Id ? returned : edge).ToArray() };
+        var body = FlowProcessGraph.Extract(graph, graph.Steps.Single(step => step.Name == "loop"));
+        var result = body.Steps.OfType<OutputFlowStepDefinition>().Single();
+        Assert.AreEqual(returned with { ToStep = result.Name, TargetInput = null }, body.Transitions.Single(edge => edge.Id == returned.Id));
+        Assert.AreEqual("${transition.output}", result.OutputMapping?.GetString());
     }
 
     [TestMethod]
