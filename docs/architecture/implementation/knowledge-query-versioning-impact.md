@@ -71,6 +71,32 @@ reason to retain its current disposition and the regression boundary for
 | [#1754](https://github.com/gbaudrit/agentstration/issues/1754) Declarative Knowledge Bootstrap | Done, 1/1 | [#1755](https://github.com/gbaudrit/agentstration/issues/1755) AC1–5 require validation before effects, repeat apply and restart. Introduce 1.1 and 2.0 between applies. Keep exact publications and Storage choices stable. Only a new authorized admission may follow 1.x. |
 | [#1759](https://github.com/gbaudrit/agentstration/issues/1759) Hindsight storage | Done, 1/1 | [#1760](https://github.com/gbaudrit/agentstration/issues/1760) AC1–4 govern bank lifecycle independently. Native `recall` is separate from structured Snapshot selection. If shared admission or offers change, rerun AC5–7 for two banks, approval, isolation and restart. |
 
+## Invocation consistency and historical discovery
+
+[ADR-0324](../../decisions/0324-snapshot-discovery-and-current-reads.md)
+adds five checks to [#1991](https://github.com/gbaudrit/agentstration/issues/1991) on top of the original
+fourteen. At [aee8e4ba](https://github.com/gbaudrit/agentstration/commit/aee8e4ba6abe4d42e031b86753716b14c5486916), the
+[operational Snapshot endpoint](https://github.com/gbaudrit/agentstration/blob/aee8e4ba6abe4d42e031b86753716b14c5486916/src/Agentstration.Knowledge.Api/KnowledgeSnapshotEndpoints.cs#L18-L42)
+checks Run access. Its [listing service](https://github.com/gbaudrit/agentstration/blob/aee8e4ba6abe4d42e031b86753716b14c5486916/src/Agentstration.Knowledge/KnowledgeSnapshotService.cs#L69-L91)
+requests up to 1,000 Workspace Snapshots before filtering by Projection and
+sorting by publication time. It cannot establish complete, authorized history
+for an Agent. The [existing description path](https://github.com/gbaudrit/agentstration/blob/aee8e4ba6abe4d42e031b86753716b14c5486916/src/Agentstration.Knowledge/KnowledgeAccessService.Contributions.cs#L39-L50)
+already limits operations to assigned Tools. Keep its metadata-only boundary.
+
+| Original guarantee | Additional evidence required in #1991 |
+| --- | --- |
+| #1577 AC3 and #1578 AC2–5, retained evidence and isolation | Seed unrelated Snapshots before the eligible results, including a match beyond the first 1,000 Workspace entries. Check completeness, equal publication times, mixed direct and derived members and zero provider calls during discovery. |
+| #1583 AC2–4 and #1584 AC1–4, authorized operations and reviewed offers | Use two Agents on one instance with different offers. Test discovery and historical read permissions separately. Exclude hidden members before counting and paging. Reject an unapproved operation and a forged selection. |
+| #1586 AC1–2,4–5 and #1588 AC4,6–7, admitted targets and recovery | Race the first two Current calls. Count on S1, publish S2, suspend and resume on a different Worker. Titles still come from S1. A new search can discover S2 and an authorized Exact call can read it. Recheck Current, then revoke access and deny pending delivery. |
+| #1589 AC2,4,6, prepared context | If the same execution material changes, verify that a new history search cannot rerun provider preparation or replace a retained contribution. |
+
+Use focused policy and pagination tests first. Extend the existing
+[Tool assignment](https://github.com/gbaudrit/agentstration/blob/aee8e4ba6abe4d42e031b86753716b14c5486916/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.KnowledgeToolsets.cs#L219-L249)
+and [recovery](https://github.com/gbaudrit/agentstration/blob/aee8e4ba6abe4d42e031b86753716b14c5486916/tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.ContextPreparationRecovery.cs#L27-L54)
+fixtures only where they exercise the changed execution path. These
+obligations extend #1733. The existing operational listing and earlier
+single-Query cursor tests supply no proof of the new behavior.
+
 ## Verification on the implementation revision
 
 - Start with deterministic manifest, lifecycle, policy and continuation tests.
