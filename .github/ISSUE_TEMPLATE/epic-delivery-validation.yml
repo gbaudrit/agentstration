@@ -26,7 +26,7 @@ body:
     id: "context"
     attributes:
       label: "Delivery context"
-      description: "Record the candidate branch, main delivery target, milestone and final delivery PR."
+      description: "Record the candidate branch or integrated main revision, main delivery target, explicitly planned release milestones if known, and final delivery PR when applicable."
     validations:
       required: true
   - type: "textarea"
