@@ -30,7 +30,7 @@ else
             }
             else if (newerSnapshot is not null)
             {
-                <div @ref="noticeElement" class="form-alert form-alert-warning" tabindex="-1" role="status">@T("DefinitionConflictRecovery")</div>
+                <div @ref="noticeElement" class="form-alert form-alert-warning" tabindex="-1" role="status">@T(IsDirty ? "DefinitionConflictRecovery" : "DefinitionConflictRefresh")</div>
             }
             else if (saveNotice is not null && !IsDirty)
             {

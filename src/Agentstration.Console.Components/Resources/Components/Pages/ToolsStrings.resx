@@ -180,6 +180,7 @@
   <data name="DefinitionSaved" xml:space="preserve"><value>Tool definition saved. No new version was published.</value></data>
   <data name="DefinitionPublished" xml:space="preserve"><value>Tool definition version {0} published.</value></data>
   <data name="DefinitionConflictRecovery" xml:space="preserve"><value>A newer version is available. Your edits are still here. Copy any changes you want to keep, then select Discard to load the latest version.</value></data>
+  <data name="DefinitionConflictRefresh" xml:space="preserve"><value>A newer version is available. Refresh the page to load it.</value></data>
   <data name="DefinitionConflictReload" xml:space="preserve"><value>The definition changed. Copy your edits, then reload the page to get the latest version.</value></data>
   <data name="ExecutionBudgetInvalid" xml:space="preserve"><value>The total timeout must cover a full attempt and must not exceed 3,600 seconds.</value></data>
   <data name="DeferredExecutionHelp" xml:space="preserve"><value>Deferred execution requires a compatible Agent Worker. The policy takes effect after publication and adoption.</value></data>

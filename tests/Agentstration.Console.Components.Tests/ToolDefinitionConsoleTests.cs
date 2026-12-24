@@ -257,6 +257,12 @@ public sealed partial class ToolDefinitionConsoleTests
         Assert.IsEmpty(cut.FindAll(".form-alert-success"));
         Assert.AreEqual("750", cut.Find("input[data-testid=tool-total-timeout]").GetAttribute("value"));
 
+        cut.Find("input[data-testid=tool-total-timeout]").Change("600");
+        Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
+        Assert.Contains(locale == "fr-FR" ? "Actualisez la page" : "Refresh the page", cut.Find(".form-alert-warning[role=status]").TextContent);
+        cut.Find("input[data-testid=tool-total-timeout]").Change("750");
+        Assert.Contains(recovery, cut.Find(".form-alert-warning[role=status]").TextContent);
+
         await cut.Find(".unsaved-changes-bar .button-secondary").ClickAsync();
         Assert.AreEqual("800", cut.Find("input[data-testid=tool-total-timeout]").GetAttribute("value"));
         Assert.IsEmpty(cut.FindAll(".form-alert-warning, .unsaved-changes-bar"));

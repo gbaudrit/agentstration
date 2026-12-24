@@ -180,6 +180,7 @@
   <data name="DefinitionSaved" xml:space="preserve"><value>Définition de l’outil enregistrée. Aucune nouvelle version n’a été publiée.</value></data>
   <data name="DefinitionPublished" xml:space="preserve"><value>Version {0} de la définition de l’outil publiée.</value></data>
   <data name="DefinitionConflictRecovery" xml:space="preserve"><value>Une version plus récente est disponible. Vos modifications sont conservées. Copiez celles à garder, puis choisissez Abandonner pour charger la dernière version.</value></data>
+  <data name="DefinitionConflictRefresh" xml:space="preserve"><value>Une version plus récente est disponible. Actualisez la page pour la charger.</value></data>
   <data name="DefinitionConflictReload" xml:space="preserve"><value>La définition a changé. Copiez vos modifications, puis rechargez la page pour obtenir la dernière version.</value></data>
   <data name="ExecutionBudgetInvalid" xml:space="preserve"><value>Le délai total doit couvrir une tentative complète et ne peut pas dépasser 3 600 secondes.</value></data>
   <data name="DeferredExecutionHelp" xml:space="preserve"><value>L’exécution différée requiert un worker d’agent compatible. La politique prend effet après publication et adoption.</value></data>
