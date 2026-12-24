@@ -180,6 +180,7 @@ const sidebars = {
         'contributing/preview-automation',
         'contributing/preview-access',
         'contributing/preview-credentials',
+        'contributing/preview-qualification',
         'contributing/documentation',
         'contributing/github-governance',
       ],

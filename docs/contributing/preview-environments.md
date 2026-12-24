@@ -3,11 +3,14 @@
 For managed deploy/status/destroy operations and reusable Actions entrypoints,
 use the [portable lifecycle](preview-lifecycle.md). The helper commands below
 remain available for direct composition and existing helper-only deployments.
+The [qualification guide](preview-qualification.md) maps the shipped components
+to their evidence, disposable fixtures and remaining operator checks.
 
 This implements the local database profiles of [#1281](https://github.com/gbaudrit/agentstration/issues/1281):
 the authoritative server with its embedded Console, one independent MAF Worker,
-SQLite by default, PostgreSQL as an explicit option, and no inference service. Selectable AEP extensions, the
-separate Workplace shell and cloud provisioning remain subsequent increments.
+SQLite by default, PostgreSQL as an explicit option, and no inference service.
+The managed lifecycle also supports [AEP selection](preview-on-demand.md#choose-optional-aep-extensions-with-issue-labels)
+and [Azure VMs](preview-azure.md). This composition does not start a separate Workplace shell.
 The existing source-built Development topologies remain under `deploy/compose`.
 
 Requirements: a Linux Docker host, Compose v2, Python 3 and authenticated pull
@@ -149,9 +152,9 @@ of preview cleanup. No automatic rollback after schema migration is promised.
 
 Keep every OCI index, platform manifest and attestation needed by an active
 preview, together with its delivery receipts. Age or an untagged status alone
-does not prove that a manifest is unused. Automated retention/inventory cleanup
-remains #1286; image publication and evidence artifact retention remain those of
-the common packaging workflow.
+does not prove that a manifest is unused. [Azure cleanup](preview-automation.md)
+removes owned preview resources. Keep registry retention separate from this
+lifecycle and from the packaging workflow's evidence retention.
 
 ## Validation and promotion
 

@@ -363,7 +363,7 @@ The collector refuses missing/ambiguous meters and excludes Windows, Spot,
 reservations and managed PostgreSQL compute. A regional IP meter can legitimately
 have `isPrimaryMeterRegion: false`; that flag alone does not invalidate its rate.
 
-`Preview Azure contracts` compiles Bicep and runs offline ownership/transport
+`Preview deployment contracts` compiles Bicep and runs offline ownership/transport
 contracts without OIDC or Azure provisioning. When Azure CLI is installed, an
 offline boundary check compares generated storage options with its built-in help
 using an empty CLI configuration and disabled telemetry; it never authenticates
