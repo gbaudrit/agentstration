@@ -3,11 +3,12 @@ description: "Record evidence-backed isolation review for an authorized Feature 
 title: "Review SCOPE isolation"
 type: "Review Task"
 labels:
-  - "technical-task"
+  - "review:security"
+  - "review:security:isolation"
 body:
   - type: "markdown"
     attributes:
-      value: "Replace SCOPE with the explicit capability or component. Use native Review Task and technical-task. Attach as a native Sub-issue directly under the Security review Stage or under an optional Task Group within that Stage; align the milestone. Inherit Stage and applicable Task Group readiness gates without duplicate native dependencies. Add only genuine Review Task-specific prerequisites. Confirmed defects requiring correction belong to the Feature Remediation Stage as Bugs; the Bug natively blocks the affected Review Task and can be related to its originating implementation Task. Do not duplicate the Stage dependency. Review only authorized repository source, documented design, configuration, approved deterministic local fixtures and existing CI evidence. Do not perform intrusive or external testing, retrieve secrets, expose sensitive data or publish exploit details. Refer sensitive findings privately through approved maintainer channels. Do not remove or weaken the prefilled objectives. Record justified non-applicability explicitly. The review conclusion is distinct from native issue status."
+      value: "Replace SCOPE with the explicit capability or component. Use native Review Task with review:security and review:security:isolation, not technical-task. Attach as a native Sub-issue directly under the Security review Stage or under an optional Task Group within that Stage; align the milestone. Inherit Stage and applicable Task Group readiness gates without duplicate native dependencies. Add only genuine Review Task-specific prerequisites. Confirmed defects requiring correction belong to the Feature Remediation Stage as Bugs; the Bug natively blocks the affected Review Task and can be related to its originating implementation Task. Do not duplicate the Stage dependency. Review only authorized repository source, documented design, configuration, approved deterministic local fixtures and existing CI evidence. Do not perform intrusive or external testing, retrieve secrets, expose sensitive data or publish exploit details. Refer sensitive findings privately through approved maintainer channels. Do not remove or weaken the prefilled objectives. Record justified non-applicability explicitly. The review conclusion is distinct from native issue status."
   - type: "input"
     id: "stage"
     attributes:
