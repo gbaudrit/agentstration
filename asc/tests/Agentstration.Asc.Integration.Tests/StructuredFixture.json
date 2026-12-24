@@ -1,0 +1,62 @@
+{
+  "pair": {
+    "items": [
+      {
+        "title": "A",
+        "discard": 1
+      },
+      {
+        "title": "B",
+        "discard": 2
+      }
+    ]
+  },
+  "empty": {
+    "items": []
+  },
+  "receipt": {
+    "target": {
+      "dataSpaceId": "reference-space",
+      "entitySetId": "sample",
+      "adoptionId": "revision-a",
+      "modelDigest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0"
+    },
+    "publication": {
+      "id": "pub-a",
+      "digest": "68e2a75281cb454abb11e6c9a966900016454ba74bb29a95a4657a993724403c",
+      "count": 2,
+      "schemaDigest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0",
+      "contract": "asc.document-publication/1"
+    },
+    "input": {
+      "mediaType": "application/json",
+      "digest": "a045f81ed78f0534b627ae1f8dd83aa7af80abf2e5dece6b2cf550523ec60e92"
+    },
+    "logicalDigest": "ea021ec27d0d2bb0412549c857fdbeeadef5c63161d3e27da6df5358c83edce2",
+    "sourceDigest": "b2e26c53e0385eacf56539398f57448f039d96f53c98471d76fb8ee573eaf6c1",
+    "mappingDigest": "27936ab9e90afc9e3599ed06bd3250c8e34c0103abb76f084be24ca8c13bcad4",
+    "profile": {
+      "id": "property-selection",
+      "version": "1",
+      "encoding": "json"
+    },
+    "members": [
+      {
+        "entitySetId": "sample",
+        "recordId": "1ec22208985672e6b7ba78d4c0c5ed66a024765cf25156e48888e7fa322b0d06",
+        "contentDigest": "3529d0a41555dcce5409451ca186444db8e972ff8d5867546e0e7928f37408f5"
+      },
+      {
+        "entitySetId": "sample",
+        "recordId": "e95bdce00a714617de2674a66a5bbb23bf07e80bad3aaf358c7eaa39e9c57067",
+        "contentDigest": "a1a06dd13348c8b021ec36ab4c9cc7ec3bb9dfc979e57017429ee59ea908a277"
+      }
+    ]
+  },
+  "readProfile": {
+    "id": "odata/4.01",
+    "version": "1.0",
+    "encoding": "odata-options+json",
+    "modelDigest": "a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0"
+  }
+}

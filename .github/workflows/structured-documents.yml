@@ -15,6 +15,8 @@ on:
       - 'tests/ExtensionTestFixtures/PostgreSqlDocumentFixture.cs'
       - 'tests/Agentstration.Api.Resources.Tests/**'
       - 'tests/Agentstration.Api.DataSources.Tests/**'
+      - 'tests/Agentstration.Api.DataSources.Rss.Tests/**'
+      - 'json-schema-to-edm/**'
       - 'tests/ApiResourceTestFixtures/**'
       - 'Directory.*.props'
       - '.github/workflows/structured-documents.yml'
@@ -52,6 +54,10 @@ jobs:
       # The mixed-toolset case checks Instance execution and Workspace rejection in one test.
       - name: V2 and V3 through product AEP, MCP, Tools and Snapshots
         run: dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --filter 'FullyQualifiedName~StructuredSnapshotKeepsArrivingDocumentsUpToThePublicationLimit|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge|FullyQualifiedName~PostgreSqlJsonExplodePublishesIndependentRecords|FullyQualifiedName~KnowledgeRetainsDistinctDataSpaceContracts|FullyQualifiedName~MixedContributionToolsetPreviews|FullyQualifiedName~AcquiredResponseEnvelopePublishes|FullyQualifiedName~KnowledgePublicationFailurePreservesTheActiveSnapshot|FullyQualifiedName~StructuredDataSpaceReceiptRetainsZeroOrManyMembers|FullyQualifiedName~OversizedStructuredReceiptDoesNotPrepare|FullyQualifiedName~KnowledgeArtifactReferenceLimitGuardsSnapshotPublication|FullyQualifiedName~ConfigurableDocumentLimitsSurviveProductAndPostgreSqlBoundaries|FullyQualifiedName~NamedQueriesEvolveWithoutRepublishingToolsOrFlowsAndPreserveExactVersions|FullyQualifiedName~AcquisitionQueriesAndToolsDistinguishLatestAndExactDataSpacePublications' --minimum-expected-tests 19
+      - name: Direct ingestion from an Agent and a published Flow
+        run: dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --no-build --filter 'FullyQualifiedName~WorkspaceAgentAndFlowPublishIndependentSealedReceiptsWithoutADataSource' --minimum-expected-tests 1
+      - name: RSS publication, Artifact acknowledgement recovery and retained reads
+        run: dotnet test --project tests/Agentstration.Api.DataSources.Rss.Tests --configuration Release --filter 'FullyQualifiedName~StructuredRssRetainsOneQueryablePublicationWhenArtifactAcknowledgementIsLost' --minimum-expected-tests 1
       - name: Publish independent provider
         run: dotnet publish src/extensions/Agentstration.Extensions.PostgreSql --configuration Release --output artifacts/postgresql-documents
       - uses: actions/upload-artifact@v7

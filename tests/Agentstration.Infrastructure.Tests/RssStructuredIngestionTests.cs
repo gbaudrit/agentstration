@@ -54,6 +54,54 @@ public sealed class RssStructuredIngestionTests
     }
 
     [TestMethod]
+    public async Task ChunkedXmlAndEquivalentJsonHaveDistinctInputEvidenceAndIdenticalSelectedRecords()
+    {
+        var original = Feed(2, description: "é");
+        var logical = await AdaptAsync(original);
+        var chunked = await AdaptAsync(original, chunkBytes: 1);
+        Assert.IsTrue(JsonElement.DeepEquals(logical, chunked));
+
+        var xml = new RssPublication(recordLimit: 2);
+        xml.AcceptPreparation();
+        var fromXml = await xml.IngestAsync(original, chunked);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(logical);
+        var data = await StructuredIngestionInput.ToLogicalAsync("application/json", bytes, new(), null, default);
+        var json = new RssPublication(recordLimit: 2, nativeXml: false);
+        json.AcceptPreparation();
+        var fromJson = await json.IngestAsync(bytes, data);
+
+        Assert.IsNotNull(fromXml.Data, fromXml.Error?.Code);
+        Assert.IsNotNull(fromJson.Data, fromJson.Error?.Code);
+        Assert.AreEqual(AscValidation.Digest(original), fromXml.Data.Input.Digest);
+        Assert.AreEqual(AscValidation.Digest(bytes), fromJson.Data.Input.Digest);
+        Assert.IsNotNull(fromXml.Data.Input.AdaptationDigest);
+        Assert.IsNull(fromJson.Data.Input.AdaptationDigest);
+        Assert.AreNotEqual(fromXml.Data.Publication.Digest, fromJson.Data.Publication.Digest);
+        Assert.AreEqual(fromXml.Data.LogicalDigest, fromJson.Data.LogicalDigest);
+        Assert.AreEqual(fromXml.Data.MappingDigest, fromJson.Data.MappingDigest);
+        Assert.HasCount(2, fromXml.Data.Members);
+        CollectionAssert.AreEqual(fromXml.Data.Members.ToArray(), fromJson.Data.Members.ToArray());
+    }
+
+    [TestMethod]
+    public async Task MissingOrDifferentAdaptationEvidenceCannotPrepareTheLogicalBatch()
+    {
+        var fixture = new RssPublication(recordLimit: 2);
+        var original = Feed(2);
+        var logical = await AdaptAsync(original);
+        var missing = new AscInputEvidence(MediaType, AscValidation.Digest(original));
+        var different = missing with { AdaptationDigest = AscValidation.Digest("another declaration"u8) };
+
+        foreach (var evidence in new[] { missing, different })
+        {
+            var reply = await fixture.IngestAsync(original, logical, evidence);
+            Assert.IsNull(reply.Data);
+            Assert.AreEqual("invalid_input", reply.Error?.Code);
+        }
+        fixture.VerifyNoPublicationPrepared();
+    }
+
+    [TestMethod]
     public async Task RecordLimitRefusesTheBatchBeforePreparingPublication()
     {
         var fixture = new RssPublication(recordLimit: 1);
@@ -119,11 +167,11 @@ public sealed class RssStructuredIngestionTests
             """);
     }
 
-    private static async Task<JsonElement> AdaptAsync(byte[] original, AscStructuredIngestionLimits? limits = null)
+    private static async Task<JsonElement> AdaptAsync(byte[] original, AscStructuredIngestionLimits? limits = null, int chunkBytes = 4096)
     {
         limits ??= new();
         using var stream = new MemoryStream(original);
-        var bytes = await StructuredIngestionInput.ReadAsync(stream, 4096, limits.MaximumInputBytes, default);
+        var bytes = await StructuredIngestionInput.ReadAsync(stream, chunkBytes, limits.MaximumInputBytes, default);
         var rules = Profile("03-rss-2-0-mapping.yaml").GetProperty("rules");
         return await StructuredIngestionInput.ToLogicalAsync(MediaType, bytes, limits,
             (value, ct) => new XmlToJsonFunction().ExecuteAsync(JsonSerializer.SerializeToElement(new { value, rules }), ct).AsTask(), default);
@@ -141,7 +189,7 @@ public sealed class RssStructuredIngestionTests
         private readonly AscDocumentContext context;
         private readonly Mock<IAscDocumentPublisher> publisher;
 
-        public RssPublication(int recordLimit)
+        public RssPublication(int recordLimit, bool nativeXml = true)
         {
             var source = Definition("json-schema", BuiltinJsonSchemaFormatHandler.Draft202012, Profile("02-rss-2-0-json.yaml"));
             var conversion = JsonSchemaConverter.Convert(source.Content, new("/items", [new("title")]),
@@ -151,7 +199,7 @@ public sealed class RssStructuredIngestionTests
             var model = Definition(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, conversion.Csdl.Value);
             var mapping = Definition("structural-selection", "1", JsonSerializer.SerializeToElement(conversion.Mapping, JsonSerializerOptions.Web));
             var target = new AscDataSpaceTarget("rss-space", "rss-entries", "adoption", model.Digest);
-            var adaptation = Definition("xml-json-transformation", "1", Profile("03-rss-2-0-mapping.yaml"));
+            var adaptation = nativeXml ? Definition("xml-json-transformation", "1", Profile("03-rss-2-0-mapping.yaml")) : null;
             var binding = new AscModelBinding(target, "Entries", model, source, mapping, CsdlDocumentModel.Ingestion, adaptation);
             var policy = new AscDocumentPolicy(target.EntitySetId, Get: false, Query: false, Publish: true, QueryProfiles: []);
             context = new(new("rss-store", "binding", "revision"), new(target.EntitySetId) { Target = target },
@@ -174,10 +222,10 @@ public sealed class RssStructuredIngestionTests
             server = new((_, _, _, _) => ValueTask.FromResult(
                 new AscDocumentBinding(context.Store, policy, provider.Object, (_, _) => ValueTask.FromResult(context)) { ModelBinding = binding }),
                 new FixedClock(), ingestionLimits: limits);
-            AdaptationDigest = adaptation.Digest;
+            AdaptationDigest = adaptation?.Digest;
         }
 
-        private string AdaptationDigest { get; }
+        private string? AdaptationDigest { get; }
         public AscDocumentPrepare? Prepared { get; private set; }
 
         public void AcceptPreparation() =>
@@ -196,10 +244,10 @@ public sealed class RssStructuredIngestionTests
             publisher.Verify(service => service.PrepareAsync(It.IsAny<AscDocumentContext>(),
                 It.IsAny<AscDocumentPrepare>(), It.IsAny<CancellationToken>()), Times.Never);
 
-        public async Task<AscDocumentReply<AscIngestionReceipt>> IngestAsync(byte[] original, JsonElement logical)
+        public async Task<AscDocumentReply<AscIngestionReceipt>> IngestAsync(byte[] original, JsonElement logical, AscInputEvidence? evidence = null)
         {
             var input = new AscStructuredIngest("ingest-rss", Now.AddMinutes(1), PublicationId, logical,
-                new(MediaType, AscValidation.Digest(original), AdaptationDigest));
+                evidence ?? new(AdaptationDigest is null ? "application/json" : MediaType, AscValidation.Digest(original), AdaptationDigest));
             var invocation = new AscDocumentInvocation<AscStructuredIngest>(context.Store, context.Selection, input);
             var arguments = JsonSerializer.SerializeToElement(invocation, AscContract.JsonOptions)
                 .Deserialize<Dictionary<string, JsonElement>>(AscContract.JsonOptions)!;
