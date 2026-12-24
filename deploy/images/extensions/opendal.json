@@ -31,6 +31,7 @@
       "scripts/packaging/opendal_smoke.py"
     ],
     "sharedPaths": [
+      "asc/**",
       "scripts/opendal/**",
       "samples/OpenDalSmoke/**"
     ]

@@ -35,6 +35,33 @@ function Isolated([string[]] $Changed, [string[]] $Expected) {
     Require (($selection.imageIds -join ',') -ceq ($Expected -join ',')) "Wrong image selection for ${Changed}: $($selection.imageIds -join ',')"
     Require ($selection.extensionImages -eq ($Expected.Count -gt 0)) "Image result gate lost selection: $Changed"
 }
+# Check real production inputs separately from the synthetic ownership fixtures.
+# Follow direct, literal project references and linked files only. MSBuild still
+# owns expansion of conditions, properties and globs.
+$selections = @{}
+foreach ($file in Get-ChildItem (Join-Path $root 'deploy/images/*/*.json') -File) {
+    $image = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push((Join-Path $root $image.project))
+    $seen = [Collections.Generic.HashSet[string]]::new()
+    while ($pending.Count) {
+        $path = $pending.Pop()
+        if (-not $seen.Add($path)) { continue }
+        $relative = [IO.Path]::GetRelativePath($root, $path).Replace('\', '/')
+        if (-not $selections.ContainsKey($relative)) {
+            $selections[$relative] = (& $classifier -Paths @($relative) -RepositoryRoot $root).imageIds
+        }
+        Require ($image.id -cin $selections[$relative]) "Missing OCI validation for $($image.id) on $relative"
+        if ($path -notlike '*.csproj') { continue }
+        $project = [xml](Get-Content -LiteralPath $path -Raw)
+        foreach ($node in $project.SelectNodes('//ProjectReference[@Include] | //Compile[@Include]')) {
+            $include = $node.GetAttribute('Include')
+            if ($include -match '[$*?;]') { continue }
+            $inputPath = [IO.Path]::GetFullPath($include.Replace('\', '/'), [IO.Path]::GetDirectoryName($path))
+            if ([IO.File]::Exists($inputPath)) { $pending.Push($inputPath) }
+        }
+    }
+}
 try {
     $catalogues = @(Get-ChildItem (Join-Path $root 'deploy/images/extensions') -File -Filter '*.json' | Sort-Object Name)
     foreach ($file in $catalogues) {
@@ -132,7 +159,7 @@ try {
         Isolated @($path) $all
     }
     foreach ($path in @('scripts/packaging/images.py', 'scripts/packaging/test_images.py', 'scripts/packaging/smoke.py',
-            'Dockerfile.extension', 'scripts/packaging/new-common-helper.py', '.github/workflows/oci-images.yml', '.github/workflows/validate-oci-image.yml')) {
+            'LICENSE', 'NOTICE', 'Dockerfile.extension', 'scripts/packaging/new-common-helper.py', '.github/workflows/oci-images.yml', '.github/workflows/validate-oci-image.yml')) {
         Isolated @($path) @($all + @('maf-worker', 'server'))
     }
     foreach ($path in @('global.json', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props',
@@ -141,9 +168,29 @@ try {
         Require ($selection.dotnet -and $selection.aep -and $selection.container -and $selection.storage) "Global input lost transverse checks: $path"
         Require (($selection.imageIds -join ',') -ceq (($all + @('maf-worker', 'server')) -join ',')) "Global input lost images: $path"
     }
-    $selection = Get-FixtureSelection @('aep/src/Agentstration.Aep.Abstractions/Protocol.cs')
-    Require ($selection.dotnet -and $selection.aep -and $selection.container) 'Shared AEP must retain product/protocol checks.'
-    Require (($selection.imageIds -join ',') -ceq (($all + @('server')) -join ',')) 'Shared AEP must validate every extension and the authority.'
+    foreach ($path in @('aep/src/Agentstration.Aep.Abstractions/AepProtocol.cs', 'aep/src/Agentstration.Aep.Client/AepClient.cs',
+            'aep/src/Agentstration.Aep.MicrosoftExtensionsAI/AepChatClient.cs', 'aep/Directory.Packages.props')) {
+        $selection = Get-FixtureSelection @($path)
+        Require ($selection.dotnet -and $selection.aep) "Shared AEP lost product/protocol checks: $path"
+        if ($path.StartsWith('aep/src/')) { Require $selection.container "Shared AEP lost container checks: $path" }
+        Require (($selection.imageIds -join ',') -ceq (($all + @('maf-worker', 'server')) -join ',')) "Shared AEP lost affected images: $path"
+    }
+    $selection = Get-FixtureSelection @('aep/src/Agentstration.Aep.AspNetCore/Server.cs')
+    Require (($selection.imageIds -join ',') -ceq (($all + @('server')) -join ',')) 'Server-side AEP must not select the Worker.'
+    $selection = Get-FixtureSelection @('src/ApiModuleGlobalUsings.cs')
+    Require ($selection.dotnet -and $selection.container -and ($selection.imageIds -join ',') -ceq 'server') 'The shared API source must select the server.'
+    # Exercise the real catalogues before substituting the synthetic native protocol below.
+    foreach ($path in @('asc/src/Agentstration.Asc.Abstractions/AscContracts.cs', 'asc/Directory.Build.props')) {
+        $selection = Get-FixtureSelection @($path)
+        Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'opendal,postgresql,server') "Shared ASC lost dependent images or product validation: $path"
+    }
+    $selection = Get-FixtureSelection @('asc/src/Agentstration.Asc.Aep/Agentstration.Asc.Aep.csproj')
+    Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'opendal,postgresql') 'ASC extension adapters must retain both extension images and product validation.'
+    foreach ($path in @('src/Agentstration.Http.Diagnostics/BodyCapture.cs', 'src/Agentstration.Identity.Contracts/IdentityResources.cs',
+            'json-schema-to-edm/src/Agentstration.JsonSchemaToEdm/ConversionContracts.cs', 'json-schema-to-edm/Directory.Build.props')) {
+        $selection = Get-FixtureSelection @($path)
+        Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'maf-worker,server') "Shared Worker dependencies lost image or product validation: $path"
+    }
     foreach ($path in @('src/Agentstration.Web/Program.cs', 'src/Agentstration.Extensions.Contracts/Contracts.cs', 'src/extensions/Unknown/Program.cs')) {
         $selection = Get-FixtureSelection @('src/extensions/Agentstration.Extensions.OpenApi/Program.cs', $path)
         Require ($selection.dotnet -and $selection.container -and 'openapi' -in $selection.imageIds) "Mixed/unknown paths lost checks: $path"
@@ -169,7 +216,7 @@ try {
     $selection = Get-FixtureSelection @('tests/Agentstration.Extensions.Utilities.Integration.Tests/UtilitiesExtensionTests.cs', 'src/Agentstration.Web/Program.cs')
     Require ($selection.dotnet -and $selection.container -and ($selection.imageIds -join ',') -eq 'utilities,server') 'A product entry point must retain transverse checks alongside Utilities tests.'
     $selection = Get-FixtureSelection @('tests/Agentstration.Extensions.Foundry.Tests/FoundryChatTests.cs', 'src/Agentstration.ModelProviders/AepModelProvider.cs')
-    Require ($selection.dotnet -and $selection.container -and ($selection.imageIds -join ',') -eq 'foundry,server') 'Mixed extension tests and consumer inputs must retain transverse checks.'
+    Require ($selection.dotnet -and $selection.container -and ($selection.imageIds -join ',') -eq 'foundry,maf-worker,server') 'Mixed extension tests and consumer inputs must retain transverse checks.'
     Isolated @('.github/workflows/resource-plan-ux.yml') @()
     Isolated @('src/extensions/Agentstration.Extensions.OpenApi/Program.cs', '.github/workflows/resource-plan-ux.yml') @('openapi')
     # Extension-owned native assets and dedicated packaging workflows are explicit metadata.
