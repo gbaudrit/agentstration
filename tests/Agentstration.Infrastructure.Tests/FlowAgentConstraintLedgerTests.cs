@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Agentstration.Flows;
+using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -69,6 +70,60 @@ public sealed class FlowAgentConstraintLedgerTests
             var independent = await replacement.ReviewAsync(Scope, "next-item", "classify", Guid.NewGuid(), [rule], "candidate", EmptySession, default);
             Assert.AreEqual("Correct this result.", independent.Correction);
         }
+    }
+
+    [TestMethod]
+    [DataRow(FlowToolCallCountMode.Dispatched)]
+    [DataRow(FlowToolCallCountMode.Successful)]
+    public async Task DeniedCallsDoNotSatisfyTheMinimumOrConsumeCapacity(FlowToolCallCountMode mode)
+    {
+        var store = CreateStore();
+        var authority = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var rule = Rule(FlowToolCallOperator.Exactly, mode, 1);
+        await Assert.ThrowsExactlyAsync<AuthorizationDeniedException>(() => authority.DispatchAsync(
+            Scope, "run", "classify", [rule], rule.Tool, "unauthorized", "arguments",
+            _ => ValueTask.FromException<ToolInvocationResult>(new AuthorizationDeniedException("fixture.use")), default));
+        await Assert.ThrowsExactlyAsync<ToolExecutionDeniedException>(() => authority.DispatchAsync(
+            Scope, "run", "classify", [rule], rule.Tool, "denied", "arguments",
+            _ => ValueTask.FromException<ToolInvocationResult>(new ToolExecutionDeniedException("fixture", "denied", "Denied.")), default));
+        var replacement = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var retry = await replacement.ReviewAsync(Scope, "run", "classify", Guid.NewGuid(), [rule], "candidate", EmptySession, default);
+        Assert.IsFalse(retry.Accepted);
+        Assert.AreEqual(rule.Correction, retry.Correction);
+
+        await replacement.DispatchAsync(Scope, "run", "classify", [rule], rule.Tool, "approved", "arguments",
+            _ => ValueTask.FromResult(new ToolInvocationResult(JsonSerializer.SerializeToElement(4), null)), default);
+        var accepted = await replacement.ReviewAsync(Scope, "run", "classify", Guid.NewGuid(), [rule], "candidate", EmptySession, default);
+        Assert.IsTrue(accepted.Accepted);
+    }
+
+    [TestMethod]
+    public async Task ReplacementPreservesIndependentBudgetsAndOutcomesForEachTool()
+    {
+        var store = CreateStore();
+        var first = Rule(FlowToolCallOperator.Exactly, FlowToolCallCountMode.Successful, 1);
+        var second = first with { Id = "uses-second", Tool = "second", Correction = "Verify with the second Tool." };
+        FlowToolCallsConstraint[] rules = [first, second];
+        var authority = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var review = await authority.ReviewAsync(Scope, "item", "read", Guid.NewGuid(), rules, "candidate", EmptySession, default);
+        Assert.AreEqual(first.Correction, review.Correction);
+        await authority.DispatchAsync(Scope, "item", "read", rules, first.Tool, "logical-1", "arguments",
+            _ => ValueTask.FromResult(new ToolInvocationResult(JsonSerializer.SerializeToElement(4), null)), default);
+
+        var replacement = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var replay = await replacement.DispatchAsync(Scope, "item", "read", rules, first.Tool, "logical-1", "arguments",
+            UnexpectedDispatch, default);
+        Assert.AreEqual(4, replay.Output!.Value.GetInt32());
+        var changed = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() => replacement.DispatchAsync(
+            Scope, "item", "read", rules, second.Tool, "logical-1", "arguments", UnexpectedDispatch, default));
+        Assert.AreEqual("agent_constraint_call_changed", changed.Code);
+        review = await replacement.ReviewAsync(Scope, "item", "read", Guid.NewGuid(), rules, "candidate", EmptySession, default);
+        Assert.AreEqual(second.Correction, review.Correction);
+        var resumed = new FlowAgentConstraintLedger(store, TimeProvider.System);
+        var failure = await resumed.ReviewAsync(Scope, "item", "read", Guid.NewGuid(), rules, "candidate", EmptySession, default);
+        Assert.AreEqual("agent_constraint_tool_count_unsatisfied", failure.ErrorCode);
+        var independent = await resumed.ReviewAsync(Scope, "next-item", "read", Guid.NewGuid(), rules, "candidate", EmptySession, default);
+        Assert.AreEqual(first.Correction, independent.Correction);
     }
 
     [TestMethod]

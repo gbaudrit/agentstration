@@ -16,6 +16,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Tools;
+using Agentstration.Tools.Mcp;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -83,41 +84,32 @@ public sealed class FlowAgentConstraintExecutionTests
         Assert.AreEqual(HttpStatusCode.OK, authored.StatusCode, await authored.Content.ReadAsStringAsync(ct));
 
         const string flow = "tool-constraint-witness";
-        var graph = new FlowGraphDefinition
-        {
-            EntryStep = "input",
-            Steps = [
-                new InputFlowStepDefinition { Name = "input" },
-                new AgentFlowStepDefinition
-                {
-                    Name = "classify", Agent = new("constrained-classifier", ScopeRef: owner),
-                    Constraints = outputContract ? [new FlowOutputContractConstraint { Id = "valid-result", Retries = retries }]
-                    : [new FlowToolCallsConstraint
-                    {
-                        Id = "uses-tool", Tool = toolName, Operator = FlowToolCallOperator.Exactly,
-                        CountMode = FlowToolCallCountMode.Successful, Count = 2, Correction = correction, Retries = retries
-                    }]
-                },
-                new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success },
-                new OutputFlowStepDefinition { Name = "error", Outcome = FlowOutputOutcome.Error }],
-            Transitions = [
-                new("start", "input", "completed", "classify"),
-                new("success", "classify", "success", "done"),
-                new("failure", "classify", "error", "error")]
-        };
-        var resource = new BootstrapResourceDocument
-        {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = FlowResourceKinds.Flow, Metadata = new() { Name = flow },
-            Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
+        FlowAgentConstraint rule = outputContract ? new FlowOutputContractConstraint { Id = "valid-result", Retries = retries }
+            : new FlowToolCallsConstraint
             {
-                DisplayName = "Tool constraint witness", Version = "1.0.0", Publish = true, Activate = true,
-                Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []), Graph = graph
-            }, JsonSerializerOptions.Web)
-        };
+                Id = "uses-tool", Tool = toolName, Operator = FlowToolCallOperator.Exactly,
+                CountMode = FlowToolCallCountMode.Successful, Count = 2, Correction = correction, Retries = retries
+            };
+        var resource = ConstraintResource(flow, new("constrained-classifier", ScopeRef: owner), rule);
+        if (correction is not null)
+            resource = ResourceManifestSerializer.FromYaml<BootstrapResourceDocument>(ResourceManifestSerializer.ToYaml(resource));
         var handler = new FlowBootstrapResourceHandler(services.GetRequiredService<FlowService>(),
             services.GetRequiredService<IFlowDefinitionValidator>(), TimeProvider.System);
         var profile = new BootstrapResourceOperationContext("tool-constraint", AppContext.BaseDirectory, BootstrapProfileScope.Instance, null);
         Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(resource, profile, ct));
+        var version = await client.GetFromJsonAsync<FlowVersionResponse>($"/api/flows/{flow}/versions/1.0.0?scopeRef=%2Finstance", ct);
+        var published = version!.Graph!.Steps.OfType<AgentFlowStepDefinition>().Single();
+        Assert.IsNotNull(published.Agent.RevisionUid);
+        if (rule is FlowToolCallsConstraint authoredRule)
+        {
+            using var choices = await client.PostAsJsonAsync("/api/flows/agent-constraint-tools",
+                new FlowAgentConstraintChoicesRequest(published.Agent, version.Namespace), ct);
+            choices.EnsureSuccessStatusCode();
+            var eligible = (await choices.Content.ReadFromJsonAsync<FlowAgentConstraintTool[]>(ct))!.Single();
+            Assert.AreEqual(toolName, eligible.Id);
+            Assert.AreEqual(authoredRule with { ToolUid = eligible.Uid, ToolGeneration = eligible.Generation }, published.Constraints!.Single());
+        }
+        else Assert.AreEqual(rule, published.Constraints!.Single());
 
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var worker = await AwpTestWorker.StartAsync(factory, configureTransport: interruption is not null
@@ -134,6 +126,14 @@ public sealed class FlowAgentConstraintExecutionTests
             Assert.AreEqual(outputContract ? 0 : 1, tool.Calls);
             var assignments = services.GetRequiredService<RuntimeWorkerAssignmentService>();
             var assignment = (await assignments.GetByTargetExactAsync(execution.ScopeRef, RuntimeAssignmentTargetKind.FlowRun, id, ct))!.Value;
+            Assert.AreEqual(outputContract ? RuntimeExecutionMaterialVersions.OutputContractConstraints
+                : RuntimeExecutionMaterialVersions.AgentConstraints, assignment.ExecutionMaterialVersion);
+            var older = outputContract ? RuntimeExecutionMaterialVersions.AgentConstraints : RuntimeExecutionMaterialVersions.CollectionSources;
+            var materials = services.GetRequiredService<IRuntimeExecutionMaterialResolver>();
+            var refused = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
+                materials.ResolveAsync(assignment with { ExecutionMaterialVersion = older }, ct));
+            Assert.AreEqual("agent_constraint_requires_durable_input", refused.Code);
+            StringAssert.Contains(refused.Message, "compatible Worker material");
             await assignments.InterruptSupersededSessionsAsync(assignment.CurrentAttempt!.WorkerId, new(Guid.NewGuid()), ct);
             await worker.DisposeAsync();
             using var resumed = await client.PostAsync($"/api/flowRuns/{id}/resume?scopeRef=%2Finstance", null, ct);
@@ -156,10 +156,177 @@ public sealed class FlowAgentConstraintExecutionTests
             else Assert.AreEqual("data_contract_violation", result.Steps.Single(step => step.StepName == "classify").Error?.Code);
             return;
         }
+        if (expected == FlowRunStatus.Failed)
+        {
+            Assert.AreEqual("agent_constraint_tool_count_unsatisfied", result.Steps.Single(step => step.StepName == "classify").Error?.Code);
+            Assert.IsTrue(result.Steps.Any(step => step.StepName == "error"));
+        }
         Assert.AreEqual(retries == 0 ? 1 : 2, tool.Calls);
         Assert.AreEqual(retries != 0, model.Corrected);
         Assert.AreEqual(retries == 0 ? 1 : 2, model.ToolRequests,
             "The resumed Worker must replay the first provider response and dispatch each logical call once.");
+    }
+
+    [TestMethod]
+    public async Task BootstrapRejectsUnknownConstraintAndUnexposedToolWithoutPublishing()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = limit.Token;
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var agent = await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert", ct);
+        var services = factory.Services;
+        var actor = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        using var scope = services.GetRequiredService<IRequestContextScopeFactory>().Push(actor);
+        var owner = ResourceScopeRef.Workspace(actor.WorkspaceId);
+        var flows = services.GetRequiredService<FlowService>();
+        var handler = new FlowBootstrapResourceHandler(flows, services.GetRequiredService<IFlowDefinitionValidator>(), TimeProvider.System);
+        var profile = new BootstrapResourceOperationContext("tool-constraint", AppContext.BaseDirectory, BootstrapProfileScope.Workspace,
+            new(actor.TenantId, actor.WorkspaceId));
+        const string flow = "unsupported-constraint";
+        var missing = ConstraintResource(flow, new(agent!.Metadata.Name), new FlowToolCallsConstraint
+        {
+            Id = "required-source", Tool = "unexposed", Operator = FlowToolCallOperator.AtLeast,
+            CountMode = FlowToolCallCountMode.Dispatched, Count = 1
+        });
+        var unknown = missing with
+        {
+            Definition = JsonSerializer.Deserialize<JsonElement>(missing.Definition.GetRawText()
+                .Replace("toolCalls", "unsupportedRule", StringComparison.Ordinal))
+        };
+        var invalid = await Assert.ThrowsExactlyAsync<JsonException>(() => handler.PlanAsync(unknown, profile, new(), ct));
+        StringAssert.Contains(invalid.Message, "unsupportedRule");
+        StringAssert.Contains(invalid.Path!, "constraints");
+        Assert.IsNull(await flows.GetExactAsync(owner, new(flow), ct));
+
+        var unavailable = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => handler.ApplyAsync(missing, profile, ct));
+        Assert.AreEqual("agent_constraint_tool_unavailable", unavailable.Code);
+        StringAssert.Contains(unavailable.Message, "required-source");
+        Assert.IsNull(await flows.GetVersionExactAsync(owner, new(flow), "1.0.0", ct));
+    }
+
+    [TestMethod]
+    public async Task DesignerReportsUnavailableCatalogAsAConstraintDiagnostic()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureTestServices(services => services.AddSingleton<IToolCatalog>(new UnavailableCatalog()));
+        });
+        using var client = factory.CreateClient();
+        using var response = await client.PostAsJsonAsync("/api/flows/agent-constraint-tools",
+            new FlowAgentConstraintChoicesRequest(new("sql-expert"), ResourceNamespace.Default));
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("agent_constraint_tool_unavailable", problem.GetProperty("title").GetString());
+        StringAssert.Contains(problem.GetProperty("detail").GetString()!, "Select a revision");
+    }
+
+    [TestMethod]
+    public async Task DesignerAndBootstrapRequireOneExactSynchronousExposure()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var ct = limit.Token;
+        var selected = new TestTool("one", "verify");
+        var catalog = new TestCatalog([selected, new TestTool("two", "verify"),
+            new TestTool("approval", "confirm", RequiresApproval: true),
+            new TestTool("async", "later", Execution: new(true, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5)))]);
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureTestServices(services => services.AddSingleton<IToolCatalog>(catalog));
+        });
+        using var client = factory.CreateClient();
+        var agent = new FlowResourceReference("sql-expert");
+        using var response = await client.PostAsJsonAsync("/api/flows/agent-constraint-tools",
+            new FlowAgentConstraintChoicesRequest(agent, ResourceNamespace.Default), ct);
+        response.EnsureSuccessStatusCode();
+        var choices = (await response.Content.ReadFromJsonAsync<FlowAgentConstraintTool[]>(ct))!;
+        CollectionAssert.AreEquivalent(new[] { "one", "two" }, choices.Select(tool => tool.Id).ToArray());
+
+        var services = factory.Services;
+        var actor = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        using var scope = services.GetRequiredService<IRequestContextScopeFactory>().Push(actor);
+        var owner = ResourceScopeRef.Workspace(actor.WorkspaceId);
+        var validator = services.GetRequiredService<IFlowDefinitionValidator>();
+        var flows = services.GetRequiredService<FlowService>();
+        var handler = new FlowBootstrapResourceHandler(flows, validator, TimeProvider.System);
+        var profile = new BootstrapResourceOperationContext("tool-constraint", AppContext.BaseDirectory, BootstrapProfileScope.Workspace,
+            new(actor.TenantId, actor.WorkspaceId));
+        var rule = new FlowToolCallsConstraint
+        {
+            Id = "uses-tool", Tool = selected.Name, Operator = FlowToolCallOperator.Exactly,
+            CountMode = FlowToolCallCountMode.Successful, Count = 2
+        };
+        var pinned = rule with { ToolUid = selected.Uid, ToolGeneration = selected.Generation };
+        foreach (var (name, invalid) in new[]
+        {
+            ("ambiguous", rule), ("stale", pinned with { ToolGeneration = 2 }),
+            ("replaced", pinned with { ToolUid = Guid.NewGuid() }), ("approval", rule with { Tool = "approval" })
+        })
+        {
+            var resource = ConstraintResource(name, agent, invalid);
+            var graph = resource.Definition.Deserialize<DeclarativeFlowDefinition>(JsonSerializerOptions.Web)!.Graph!;
+            var validation = await validator.ValidateAsync(graph, new(OwnerFlowId: new(name)) { OwnerScopeRef = owner }, ct);
+            Assert.IsTrue(validation.Issues.Any(issue => issue.Code == "agent_constraint_tool_unavailable"), name);
+            var error = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => handler.ApplyAsync(resource, profile, ct));
+            Assert.AreEqual("agent_constraint_tool_unavailable", error.Code, name);
+            Assert.IsNull(await flows.GetVersionExactAsync(owner, new(name), "1.0.0", ct));
+        }
+
+        const string exact = "exact-exposure";
+        Assert.AreEqual(BootstrapResourceApplyResult.Created, await handler.ApplyAsync(ConstraintResource(exact, agent, pinned), profile, ct));
+        var version = await flows.GetVersionExactAsync(owner, new(exact), "1.0.0", ct);
+        Assert.AreEqual(pinned with { Tool = selected.Id }, version!.Value.Graph!.Steps.OfType<AgentFlowStepDefinition>().Single().Constraints!.Single());
+    }
+
+    private sealed record TestTool(string Id, string Name, bool RequiresApproval = false, RuntimeToolExecutionPolicy? Execution = null) : IAgentTool
+    {
+        public Guid? Uid { get; } = Guid.NewGuid();
+        public long? Generation => 1;
+        public string? Description => null;
+        public string? ProviderId => null;
+        public string? ExternalId => null;
+        public JsonElement InputSchema => JsonSerializer.SerializeToElement(new { });
+        public JsonElement? OutputSchema => null;
+    }
+
+    private sealed class TestCatalog(IReadOnlyCollection<IAgentTool> tools) : IToolCatalog
+    {
+        public ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(IEnumerable<string> toolIds, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(tools);
+    }
+
+    private sealed class UnavailableCatalog : IToolCatalog
+    {
+        public ValueTask<IReadOnlyCollection<IAgentTool>> ResolveAsync(IEnumerable<string> toolIds, CancellationToken cancellationToken = default)
+            => throw new ToolResolutionException("tool_stale", "The Tool no longer matches the Agent revision.");
+    }
+
+    private static BootstrapResourceDocument ConstraintResource(string flow, FlowResourceReference agent, FlowAgentConstraint rule)
+    {
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps = [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition { Name = "classify", Agent = agent, Constraints = [rule] },
+                new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success },
+                new OutputFlowStepDefinition { Name = "error", Outcome = FlowOutputOutcome.Error }],
+            Transitions = [
+                new("start", "input", "completed", "classify"),
+                new("success", "classify", "success", "done"),
+                new("failure", "classify", "error", "error")]
+        };
+        return new BootstrapResourceDocument
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, Kind = FlowResourceKinds.Flow, Metadata = new() { Name = flow },
+            Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
+            {
+                DisplayName = "Tool constraint witness", Version = "1.0.0", Publish = true, Activate = true,
+                Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []), Graph = graph
+            }, JsonSerializerOptions.Web)
+        };
     }
 
     private sealed class HoldAcknowledgement(HttpMessageHandler inner, TaskCompletionSource paused, string interruption) : DelegatingHandler(inner)
