@@ -202,6 +202,61 @@ public sealed partial class KnowledgeMetadataTests
         Assert.AreEqual(2, history.GetProperty("items").GetArrayLength());
         await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
             gateway.ResolveAsync(latest, listing, discoveryCaller, "old", "json", null, f.Scope, default));
+
+        // Both approvals include every binding. A derived output even has a unique matching prepared input
+        // here, so neither the selection nor a denied source can explain its exclusion.
+        var mixed = f.Snapshot(next, "mixed");
+        var direct = mixed.Artifacts[0];
+        var derived = mixed.Artifacts[1] with { Contribution = new("derived", f.SourceUid) };
+        var input = mixed.ProjectionInputs[0];
+        var other = mixed.ProjectionInputs[1];
+        f.Core.Store.Add(mixed with
+        {
+            Artifacts = [direct, derived],
+            ProjectionInputs = [input, other with { BindingName = "derived" }]
+        });
+        var secondSource = other with
+        {
+            DataSourceUid = Guid.NewGuid(), DataSourceName = "more-news", PreparedArtifacts = input.PreparedArtifacts
+        };
+        f.Core.Store.Add(f.Snapshot(next, "multiple") with { Artifacts = [direct], ProjectionInputs = [input, secondSource] });
+        f.Core.Store.Add(f.Snapshot(next, "unproven") with { Artifacts = [direct], ProjectionInputs = [other] });
+        var members = latest.Definition.Snapshot!.Members;
+        var queryGrant = await gateway.AuthorizeAsync(latest, next.Version, null, null, f.Scope, default);
+        var currentOnly = await Admit(follow with { Exact = false });
+        Assert.IsTrue(currentOnly.Current);
+        Assert.IsFalse(currentOnly.Exact);
+        var toolGrant = await Admit(follow with { Members = members, Current = false });
+        Assert.IsFalse(toolGrant.Current);
+        Assert.IsTrue(toolGrant.Exact);
+        Assert.IsEmpty(f.Denied);
+        (SnapshotAdmission, SnapshotCaller?)[] grants = [(queryGrant, null), (toolGrant, caller)];
+        foreach (var (grant, identity) in grants)
+        {
+            Assert.AreEqual(next.Digest, grant.ReleaseDigest);
+            CollectionAssert.AreEquivalent(new[] { "json", "other", "derived" }, grant.Members.ToArray());
+            Task<SnapshotTarget> Select(string name, string? member = null, string? artifact = null) =>
+                gateway.ResolveAsync(latest, grant, identity, name, member, artifact, f.Scope, default);
+            var unique = await Select(mixed.Name);
+            Assert.AreEqual("json", unique.Evidence.Contribution);
+            Assert.AreEqual(direct.ArtifactId, unique.Evidence.ArtifactId);
+            Assert.AreEqual("publication-a", unique.Publication.PublicationId);
+            Assert.AreEqual(identity?.ToolName, unique.Evidence.Tool);
+            var ambiguous = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Select("new"));
+            Assert.AreEqual("knowledge_documents_selection_required", ambiguous.Code);
+            foreach (var (name, member, artifact) in new[]
+            {
+                (mixed.Name, "derived", derived.ArtifactId),
+                ("multiple", "json", direct.ArtifactId),
+                ("unproven", "json", direct.ArtifactId)
+            })
+            {
+                var denied = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Select(name, member, artifact));
+                Assert.AreEqual("knowledge_snapshot_member_unavailable", denied.Code);
+            }
+        }
+        Assert.IsEmpty(f.Core.Documents.Inspections);
+        Assert.IsEmpty(f.Core.Documents.Queries);
         Assert.IsEmpty(f.Core.Publications.Reads);
         Assert.AreEqual(0, f.Core.Resolver.Calls);
     }

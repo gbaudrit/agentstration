@@ -155,24 +155,38 @@ public sealed class DataSourceNamedQueryTests
 
     [TestMethod]
     [TestCategory("Component")]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task SnapshotPagesRetainThePublicationAcrossRefreshAndDenySubstitutions(bool throughTool)
+    [DataRow(false, true, true)]
+    [DataRow(true, true, true)]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, true)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
+    public async Task SnapshotPagesRetainThePublicationAcrossRefreshAndDenySubstitutions(
+        bool throughTool, bool allowCurrent, bool allowExact)
     {
         var fixture = new Fixture();
         using var context = fixture.Enter();
         var input = fixture.Retain("N1", DateTimeOffset.UnixEpoch);
         var original = fixture.Seal(input, "S1", "A", "B");
+        var sealedEmpty = fixture.Seal(fixture.Retain("archive", input.CompletedAt!.Value), "S1");
+        var empty = sealedEmpty with
+        {
+            Evidence = sealedEmpty.Evidence with { Contribution = "archive", ArtifactId = "artifact-archive" }
+        };
         var successor = fixture.Seal(fixture.Retain("N2", DateTimeOffset.UnixEpoch.AddMinutes(1)), "S2", "C");
         var current = original;
-        var draft = await fixture.CreateQueryAsync(new("news", "articles", 1, ["news"], true, true)
-            { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" });
+        // The Tool can be narrower than its combined Query. Direct calls use the published policy itself.
+        var policy = new DataSourceSnapshotPolicy("news", "articles", 1, ["news", "archive"],
+            throughTool || allowCurrent, throughTool || allowExact)
+            { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" };
+        var draft = await fixture.CreateQueryAsync(policy);
         var version = await fixture.PublishAsync(draft, "1.0.0");
         var reference = fixture.Reference(draft.Value) with { Version = throughTool ? version.Version : null };
         var admission = new SnapshotAdmission("1.0.0", "release", version.Version, version.DefinitionDigest,
-            version.ContractDigest, version.Definition.Fields!, ["news"], true, true, false, "authorized");
+            version.ContractDigest, version.Definition.Fields!, policy.Members, allowCurrent, allowExact, false, "authorized");
         var live = admission;
-        DataSourceSnapshotTool? offer = throughTool ? new("search", "1.0.0", "1.0.0", ["news"], true, true) : null;
+        DataSourceSnapshotTool? offer = throughTool
+            ? new("search", "1.0.0", "1.0.0", policy.Members, allowCurrent, allowExact) : null;
         SnapshotCaller? caller = throughTool ? new("publication", "run", "invocation") : null;
         fixture.Gateway.Setup(service => service.AuthorizeAsync(It.IsAny<DataSourceQueryVersionResource>(),
             It.IsAny<string?>(), offer, caller, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(() => live);
@@ -180,17 +194,30 @@ public sealed class DataSourceNamedQueryTests
             caller, null, "news", null, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(() => current);
         fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
             caller, "S1", "news", null, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(original);
-        foreach (var target in new[] { original, successor })
+        fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
+            caller, "S1", "archive", null, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(empty);
+        foreach (var target in new[] { original, empty, successor })
             fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
-                caller, target.Evidence.SnapshotId, "news", target.Evidence.ArtifactId, original.Consumer.ConsumerScopeRef, default))
+                caller, target.Evidence.SnapshotId, target.Evidence.Contribution, target.Evidence.ArtifactId, original.Consumer.ConsumerScopeRef, default))
                 .ReturnsAsync(target);
 
         Task<DataSourceQueryExecutionResult> Run(DataSourceQueryExecutionRequest request, SnapshotCaller? other = null) =>
             fixture.Queries.ExecuteAsync(reference, request, throughTool ? version.ContractDigest : null, null,
                 false, null, default, offer, other ?? caller, throughTool);
-        var first = await Run(new() { SnapshotId = "S1", Contribution = "news", PageSize = 1 });
+        var omitted = new DataSourceQueryExecutionRequest { Contribution = "news", PageSize = 1 };
+        var exact = omitted with { SnapshotId = "S1" };
+        if (!allowCurrent || !allowExact)
+        {
+            var denied = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(allowCurrent ? exact : omitted));
+            Assert.AreEqual("data_source_query_snapshot_selection", denied.Code);
+            fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(), It.IsAny<StorageResolutionContext>(),
+                It.IsAny<StorageDocumentQuery>(), default, It.IsAny<Guid?>()), Times.Never());
+        }
+        var first = await Run(allowExact ? exact : omitted);
         Assert.AreEqual("A", first.Result.Page.Documents.Single().Id);
+        Assert.AreEqual(original.Evidence, first.Snapshot);
         Assert.IsNotNull(first.NextCursor);
+        if (!allowCurrent || !allowExact) return;
         var next = new DataSourceQueryExecutionRequest { Cursor = first.NextCursor };
         current = successor;
         await fixture.PublishAsync(draft, "1.1.0");
@@ -213,11 +240,23 @@ public sealed class DataSourceNamedQueryTests
         var fresh = await Run(new() { Contribution = "news" });
         Assert.AreEqual("C", fresh.Result.Page.Documents.Single().Id);
         Assert.AreEqual("S2", fresh.Snapshot!.SnapshotId);
+        var replay = await Run(exact);
+        Assert.AreEqual(first.Snapshot, replay.Snapshot);
+        Assert.AreEqual("A", replay.Result.Page.Documents.Single().Id);
+
+        var archive = await Run(exact with { Contribution = "archive" });
+        Assert.AreEqual(empty.Evidence, archive.Snapshot);
+        Assert.IsEmpty(archive.Result.Page.Documents);
+        Assert.IsEmpty(archive.Result.Records!);
+        Assert.IsNull(archive.NextCursor);
+        fixture.Store.Verify(port => port.QueryAsync(empty.Publication, empty.Consumer, It.IsAny<StorageDocumentQuery>(),
+            default, empty.Evidence.ReadModelRevisionUid), Times.Once());
+
         fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
         var expired = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next));
         Assert.AreEqual("data_source_document_cursor_invalid", expired.Code);
         fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(), It.IsAny<StorageResolutionContext>(),
-            It.IsAny<StorageDocumentQuery>(), default, It.IsAny<Guid?>()), Times.Exactly(3));
+            It.IsAny<StorageDocumentQuery>(), default, It.IsAny<Guid?>()), Times.Exactly(5));
     }
 
     [TestMethod]
@@ -341,6 +380,10 @@ public sealed class DataSourceNamedQueryTests
             var description = new StorageDocumentDescription(new(true, false, false, true, true, [new(profile.Id, profile.Version, profile.Encoding)]),
                 new(), [profile], schema, profile.ModelDigest);
             Store.Setup(port => port.DescribeAsync(publication, consumer, default, revision)).ReturnsAsync(description);
+            if (labels.Length == 0)
+                Store.Setup(port => port.QueryAsync(publication, consumer,
+                        It.Is<StorageDocumentQuery>(query => query.Cursor == null && query.Profile == profile), default, revision))
+                    .ReturnsAsync(new StorageDocumentPage([], []));
             for (var index = 0; index < labels.Length; index++)
             {
                 var label = labels[index];
