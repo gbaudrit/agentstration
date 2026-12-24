@@ -3,6 +3,7 @@ kind: BootstrapProfile
 metadata:
   name: preview-postgresql-documents
 definition:
+  version: 1.0.1
   displayName: Preview PostgreSQL documents
   description: Example document storage using connection parameters supplied locally by the preview deployment recipe.
   targetScope: instance

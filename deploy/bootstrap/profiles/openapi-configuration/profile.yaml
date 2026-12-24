@@ -3,6 +3,7 @@ kind: BootstrapProfile
 metadata:
   name: openapi-configuration
 definition:
+  version: 1.0.1
   displayName: OpenAPI installation configuration
   description: Opt-in Instance enrollment and a deny-safe example domain allowlist. Requires an independently started trusted OpenAPI extension.
   targetScope: instance

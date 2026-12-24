@@ -3,6 +3,7 @@ kind: BootstrapProfile
 metadata:
   name: nantes-alertes
 definition:
+  version: 1.0.1
   displayName: Nantes - Alertes
   description: Alertes Nantes Métropole, actualités RSS et Knowledge Source, sans transformation. Nécessite les extensions OpenAPI et PostgreSQL et un Worker.
   targetScope: instance
