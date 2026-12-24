@@ -35,6 +35,21 @@ namespace Agentstration.Management.Tests;
 [TestClass]
 public sealed partial class AepEnrollmentTests
 {
+    private const string PhasedKey = "phased-bootstrap-public-disposable-test-key-material";
+
+    private static async Task AnnouncePhasedAsync(HttpClient client, AepEnrollmentAnnouncement announcement)
+    {
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/aep/enrollments/announce")
+        {
+            Content = JsonContent.Create(announcement, options: AepProtocol.JsonOptions)
+        };
+        request.Headers.Add("X-AEP-Enrollment-Timestamp", timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        request.Headers.Add("X-AEP-Enrollment-Signature", AepEnrollmentProofs.Sign(announcement, timestamp, PhasedKey));
+        using var response = await client.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+    }
+
     private static WebApplicationFactory<Program> EnrollmentFactory(bool observeStartup = false) => new AepEnrollmentTestFactory(observeStartup);
 
     private static Task<RequestContext> GetBootstrapContextAsync(WebApplicationFactory<Program> factory) =>

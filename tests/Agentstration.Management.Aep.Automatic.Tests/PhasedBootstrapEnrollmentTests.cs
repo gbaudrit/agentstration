@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
@@ -21,7 +20,6 @@ namespace Agentstration.Management.Tests;
 public sealed partial class AepEnrollmentTests
 {
     private const string PhasedExtensionId = "extension.delayed-bootstrap";
-    private const string PhasedKey = "phased-bootstrap-public-disposable-test-key-material";
 
     [TestMethod]
     [DataRow(false)]
@@ -277,19 +275,6 @@ public sealed partial class AepEnrollmentTests
         var identities = factory.Services.GetRequiredService<IIdentityStore>();
         while (await identities.FindTenantByNameAsync("bootstrap", deadline.Token) is null)
             await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
-    }
-
-    private static async Task AnnouncePhasedAsync(HttpClient client, AepEnrollmentAnnouncement announcement)
-    {
-        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/aep/enrollments/announce")
-        {
-            Content = JsonContent.Create(announcement, options: AepProtocol.JsonOptions)
-        };
-        request.Headers.Add("X-AEP-Enrollment-Timestamp", timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        request.Headers.Add("X-AEP-Enrollment-Signature", AepEnrollmentProofs.Sign(announcement, timestamp, PhasedKey));
-        using var response = await client.SendAsync(request);
-        response.EnsureSuccessStatusCode();
     }
 
     private sealed class FailFirstBootstrapProvisioner(bool failFirst) : IAepEnrollmentResourceProvisioner

@@ -84,6 +84,8 @@ public sealed class BootstrapStorageTypeContributionResolver(IResourceStore stor
             && value.Value.Definition.Versions.Any(version => !version.Deprecated
                 && version.Version == (selector.Version ?? value.Value.Definition.PreferredVersion)
                 && version.Contribution?.ContributionId == selector.ContributionId
+                && version.Contribution.ProviderUid == registration.Uid
+                && version.Contribution.ProviderGeneration == registration.Generation
                 && version.Contribution.Provider == ScopedResourceAddress.Create(registration.ScopeRef.Value, registration.Namespace, registration.Kind, registration.Name))).ToArray();
         if (resources.Count > 1000 || matches.Length > 1)
             throw new BootstrapDependencyException("contribution_ambiguous", $"Storage Type contribution '{selector.ContributionId}' cannot be resolved uniquely.");

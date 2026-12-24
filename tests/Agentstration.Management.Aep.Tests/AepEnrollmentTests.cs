@@ -25,6 +25,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage;
+using Agentstration.Storage.Contracts;
 using Agentstration.Tools;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -333,23 +334,31 @@ public sealed partial class AepEnrollmentTests
         }
     }
 
+    private static AepStorageTypeVersion NativeBackend()
+    {
+        var schema = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
+        var native = new AepStorageOperationBinding("read", new("protected-storage", "native_read"),
+            AepStorageProtocol.McpProtocolVersion, AepStorageOperationSchema.From(schema), AepStorageOperationSchema.From(schema), []);
+        return new AepStorageTypeVersion("1.0.0", AepSchemaDigest.Compute(schema), schema,
+            AepSchemaDigest.Compute(schema), schema, false, [], new(false, false, false, false), new(1, 1, 1), null)
+        { NativeOperations = [native] };
+    }
+
+    private static AepManifest NativeManifest(string id, string name, params AepStorageTypeVersion[] versions) =>
+        new(AepProtocol.Version, new(id, name, "1.0.0"),
+            new Dictionary<string, AepCapabilityDescriptor> { [AepStorageProtocol.Capability] = new(AepStorageProtocol.Version) },
+            new([], StorageTypes: [new("backend", "Backend", versions[^1].Version, versions)]), new([new("protected-storage", "/mcp")]));
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task PairingReadyProvisionsResourcesFromTheAuthenticatedManifestAndExactRegistration(bool nativeOnly)
     {
         var recorder = new RecordingResourceProvisioner();
-        var schema = JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false });
-        var native = new AepStorageOperationBinding("read", new("protected-storage", "native_read"),
-            AepStorageProtocol.McpProtocolVersion, AepStorageOperationSchema.From(schema), AepStorageOperationSchema.From(schema), []);
-        var backend = new AepStorageTypeVersion("1.0.0", AepSchemaDigest.Compute(schema), schema,
-            AepSchemaDigest.Compute(schema), schema, false, [], new(false, false, false, false), new(1, 1, 1), null)
-        { NativeOperations = [native] };
+        var backend = NativeBackend();
         var handler = new EnrollmentLifecycleHandler("extension.tools-test", advertiseTool: true)
         {
-            DiscoveryManifest = nativeOnly ? new(AepProtocol.Version, new("extension.tools-test", "Tools test", "1.0.0"),
-                new Dictionary<string, AepCapabilityDescriptor> { [AepStorageProtocol.Capability] = new(AepStorageProtocol.Version) },
-                new([], StorageTypes: [new("backend", "Backend", backend.Version, [backend])]), new([new("protected-storage", "/mcp")])) : null
+            DiscoveryManifest = nativeOnly ? NativeManifest("extension.tools-test", "Tools test", backend) : null
         };
         await using var factory = EnrollmentFactory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
@@ -856,7 +865,11 @@ public sealed partial class AepEnrollmentTests
     public async Task SharedKeyAnnouncementProvesPossessionAndCreatesTheRegistration(bool provisionContributions)
     {
         var recorder = new RecordingResourceProvisioner();
-        var handler = new EnrollmentLifecycleHandler("extension.shared-key");
+        var backend = NativeBackend();
+        var handler = new EnrollmentLifecycleHandler("extension.shared-key")
+        {
+            DiscoveryManifest = NativeManifest("extension.shared-key", "Shared key extension", backend)
+        };
         var path = Path.GetTempFileName();
         var sharedKey = new string('s', 43);
         await File.WriteAllTextAsync(path, sharedKey + "\n");
@@ -872,6 +885,7 @@ public sealed partial class AepEnrollmentTests
                     if (provisionContributions)
                     {
                         services.AddSingleton<IAepEnrollmentResourceProvisioner>(recorder);
+                        services.AddSingleton<IAepEnrollmentResourceProvisioner, AepStorageTypeProvisioner>();
                         services.RemoveAll<IHttpClientFactory>();
                         services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(handler));
                     }
@@ -912,6 +926,47 @@ public sealed partial class AepEnrollmentTests
             Assert.IsNotNull(registration);
             Assert.AreEqual(announcement.Endpoint, registration.Value.Definition.Endpoint);
             Assert.AreEqual(AepEnrollmentMode.SharedKeyFile, registration.Value.Definition.EnrollmentMode);
+            var types = factory.Services.GetRequiredService<StorageTypeManagementService>();
+            var ns = ResourceNamespace.Parse(announcement.Extension.Id);
+            var installed = await types.GetExactAsync(targetScope, ns, "backend", default);
+            var selector = new BootstrapContributionSelector
+            {
+                Kind = StorageResourceKinds.StorageType,
+                ExtensionId = ns.Value,
+                ContributionId = "backend"
+            };
+            var resolver = new BootstrapStorageTypeContributionResolver(factory.Services.GetRequiredService<IResourceStore>());
+            var storages = factory.Services.GetRequiredService<StorageManagementService>();
+            var bootstrap = new StorageBootstrapResourceHandler(storages);
+            var operation = new BootstrapResourceOperationContext("storage", ".", BootstrapProfileScope.Workspace,
+                new(WorkspaceId: context.WorkspaceId));
+            BootstrapResourceDocument? storage = null;
+            string? storageETag = null;
+            if (provisionContributions)
+            {
+                Assert.IsNotNull(installed);
+                Assert.AreEqual(StorageAvailability.Ready, installed.Value.ObservedVersions.Single().Availability);
+                var initial = await resolver.ResolveAsync(registration.Value, selector, default);
+                storage = new()
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = StorageResourceKinds.Storage,
+                    Metadata = new() { Name = "enrollment-storage" },
+                    Definition = JsonSerializer.SerializeToElement(new
+                    {
+                        displayName = "Enrollment storage",
+                        type = initial.TargetValue!.Value,
+                        configuration = new { },
+                        envelope = new { }
+                    })
+                };
+                Assert.AreEqual(BootstrapResourceApplyResult.Created, await bootstrap.ApplyAsync(storage, operation, default));
+                var created = await storages.GetExactAsync(targetScope, ResourceNamespace.Default, storage.Metadata.Name, default);
+                Assert.IsNotNull(created);
+                storageETag = created.ETag;
+                Assert.AreEqual(BootstrapResourceDisposition.Skip, (await bootstrap.PlanAsync(storage, operation, new(), default)).Disposition);
+                Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await bootstrap.ApplyAsync(storage, operation, default));
+            }
 
             await service.UnenrollAsync(context, announcement.InstanceId, default);
             await service.UnenrollAsync(context, announcement.InstanceId, default);
@@ -935,6 +990,47 @@ public sealed partial class AepEnrollmentTests
                 default);
             Assert.IsNotNull(enabled);
             Assert.IsTrue(enabled.Value.Definition.Enabled);
+            Assert.AreEqual(registration.Value.Uid, enabled.Value.Uid);
+            Assert.IsTrue(enabled.Value.Generation > registration.Value.Generation);
+            if (provisionContributions)
+            {
+                Assert.IsNotNull(installed);
+                var retained = await types.GetExactAsync(targetScope, ns, "backend", default);
+                Assert.IsNotNull(retained);
+                Assert.AreEqual(installed.ETag, retained.ETag);
+                Assert.AreEqual(registration.Value.Generation, retained.Value.Definition.Versions.Single().Contribution!.ProviderGeneration);
+                Assert.AreEqual(StorageAvailability.Unavailable, retained.Value.ObservedVersions.Single().Availability);
+
+                // Reapplying a previously resolved reference must not skip the unavailable provider.
+                Assert.IsNotNull(storage);
+                var planFailure = await Assert.ThrowsExactlyAsync<StorageException>(() => bootstrap.PlanAsync(storage, operation, new(), default));
+                var applyFailure = await Assert.ThrowsExactlyAsync<StorageException>(() => bootstrap.ApplyAsync(storage, operation, default));
+                Assert.AreEqual("storage_provider_unavailable", planFailure.Code);
+                Assert.AreEqual("storage_provider_unavailable", applyFailure.Code);
+                var unchanged = await storages.GetExactAsync(targetScope, ResourceNamespace.Default, storage.Metadata.Name, default);
+                Assert.IsNotNull(unchanged);
+                Assert.AreEqual(storageETag, unchanged.ETag);
+
+                var unavailable = await Assert.ThrowsExactlyAsync<BootstrapDependencyException>(() =>
+                    resolver.ResolveAsync(enabled.Value, selector, default));
+                Assert.AreEqual("contribution_unavailable", unavailable.Code);
+
+                var provisioner = factory.Services.GetServices<IAepEnrollmentResourceProvisioner>().OfType<AepStorageTypeProvisioner>().Single();
+                var changed = backend with { Limits = new(2, 1, 1) };
+                var conflict = await Assert.ThrowsExactlyAsync<StorageException>(() =>
+                    provisioner.ProvisionAsync(enabled.Value, NativeManifest(ns.Value, "Shared key extension", changed), default));
+                Assert.AreEqual("storage_type_version_immutable", conflict.Code);
+
+                await provisioner.ProvisionAsync(enabled.Value,
+                    NativeManifest(ns.Value, "Shared key extension", backend, changed with { Version = "2.0.0" }), default);
+                var updated = await types.GetExactAsync(targetScope, ns, "backend", default);
+                Assert.IsNotNull(updated);
+                Assert.AreEqual(installed.Value.Uid, updated.Value.Uid);
+                Assert.AreEqual(StorageAvailability.Unavailable, updated.Value.ObservedVersions.Single(item => item.Version == "1.0.0").Availability);
+                Assert.AreEqual(StorageAvailability.Ready, updated.Value.ObservedVersions.Single(item => item.Version == "2.0.0").Availability);
+                var resolved = await resolver.ResolveAsync(enabled.Value, selector, default);
+                Assert.AreEqual("2.0.0", resolved.TargetValue!.Value.GetProperty("version").GetString());
+            }
         }
         finally { File.Delete(path); }
     }
