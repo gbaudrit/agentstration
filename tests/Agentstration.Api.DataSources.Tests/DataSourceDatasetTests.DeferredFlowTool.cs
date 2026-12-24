@@ -139,6 +139,105 @@ public sealed partial class DataSourceDatasetTests
     }
 
     [TestMethod]
+    public async Task MixedApprovalSurvivesRestartAndResumesEachFlowCallOnceInOrder()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var ct = limit.Token;
+        using var probe = new DeferredKnowledgeProbe();
+        var directory = Directory.CreateTempSubdirectory("agentstration-mixed-approval-");
+        try
+        {
+            RuntimeRun run;
+            string inputsUri;
+            RuntimeToolApprovalInput pending;
+            RuntimeToolApprovalInput granted;
+            var first = new FlowId("first-echo");
+            var second = new FlowId("second-echo");
+            await using (var factory = DeferredFlowFactory(probe, directory.FullName))
+            {
+                await using var worker = await AwpTestWorker.StartAsync(factory);
+                var fixture = await PrepareAsync(factory.Services);
+                using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+                var immediate = await PublishDeferredFlowEchoAsync(factory.Services, first, first.Value, ct,
+                    requiresApproval: true, mode: ToolExecutionMode.Immediate);
+                var deferred = await PublishDeferredFlowEchoAsync(factory.Services, second, second.Value, ct, requiresApproval: true);
+                var agent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "mixed-approval", [immediate, deferred], ct);
+                using var client = factory.CreateClient();
+                SelectConsoleContext(client, Owner);
+                using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+                {
+                    Agent = new(agent.Name, agent.Generation) { ScopeRef = Owner, ResourceUid = agent.Uid },
+                    ExecutionScopeRef = Owner,
+                    Input = new() { Messages = [new(RuntimeMessageRole.User, "Echo in order.\nCase: mixed-approval")] }
+                }, ct);
+                Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+                run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+                inputsUri = $"/api/runtime/runs/{run.Id}/inputs";
+                var store = factory.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
+                RuntimeWorkerAssignment waiting;
+                do
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                    waiting = (await store.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct))!.Value;
+                } while (waiting.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
+                Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
+                var inputs = await client.GetFromJsonAsync<RuntimeToolApprovalInput[]>(inputsUri, ct);
+                Assert.IsNotNull(inputs);
+                Assert.HasCount(2, inputs);
+                Assert.IsTrue(inputs.All(input => input.ExpiresAt == waiting.RunDeadline));
+                pending = inputs[0];
+                Assert.AreEqual(waiting.DeferredBatch!.Calls[0].Id, pending.Id);
+                Assert.AreEqual(waiting.DeferredBatch.Calls[1].Id, inputs[1].Id);
+                // Approve the second call first. The unanswered head keeps both effects parked across restart.
+                granted = await ApproveAsync(client, inputs[1].Id);
+                Assert.IsTrue(granted.Decision?.Approved);
+            }
+
+            await using var restarted = DeferredFlowFactory(probe, directory.FullName);
+            using var operatorClient = restarted.CreateClient();
+            SelectConsoleContext(operatorClient, Owner);
+            var restored = await operatorClient.GetFromJsonAsync<RuntimeToolApprovalInput[]>(inputsUri, ct);
+            CollectionAssert.AreEqual(new[] { pending, granted }, restored);
+            Assert.AreEqual(granted, await ApproveAsync(operatorClient, granted.Id));
+            var assignments = restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
+            async Task<RuntimeWorkerAssignment> ReadAsync() =>
+                (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct))!.Value;
+            Assert.IsTrue((await ReadAsync()).DeferredBatch!.Calls.All(call => call.AttemptNumber == 0));
+            await using var replacement = await AwpTestWorker.StartAsync(restarted);
+            await ApproveAsync(operatorClient, pending.Id);
+            var runs = restarted.Services.GetRequiredService<IRuntimeRunStore>();
+            while (!run.Status.State.IsTerminal())
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
+            }
+            Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
+            var completed = await ReadAsync();
+            Assert.HasCount(2, completed.Attempts);
+            Assert.IsTrue(completed.DeferredBatch!.Calls.All(call => call.AttemptNumber == 1 && call.OutcomeCode is null));
+            var flowRuns = restarted.Services.GetRequiredService<FlowRunService>();
+            var runScope = new FlowRunScope(run.Scope.TenantId, run.Scope.WorkspaceId, run.Scope.PrincipalId) { LogicalScopeRef = Owner };
+            foreach (var flowId in new[] { first, second })
+            {
+                var child = (await flowRuns.ListAsync(flowId, null, 0, 10, runScope, ct)).Items.Single().Value;
+                Assert.AreEqual(FlowRunStatus.Succeeded, child.Status);
+            }
+
+            async Task<RuntimeToolApprovalInput> ApproveAsync(HttpClient client, Guid id)
+            {
+                using var answer = await client.PostAsJsonAsync($"{inputsUri}/{id}/response", new { value = true }, ct);
+                Assert.AreEqual(HttpStatusCode.Accepted, answer.StatusCode, await answer.Content.ReadAsStringAsync(ct));
+                return (await answer.Content.ReadFromJsonAsync<RuntimeToolApprovalInput>(ct))!;
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task DeferredToolRejectsUnknownArgumentsBeforePersistingOrInvokingTheBatch()
     {
         const string rejectedValue = "private-argument-value";
@@ -312,7 +411,8 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<ResourceReference> PublishDeferredFlowEchoAsync(IServiceProvider services, FlowId flowId,
-        string toolName, CancellationToken ct, bool requiresApproval = false, ResourceScopeRef? owner = null)
+        string toolName, CancellationToken ct, bool requiresApproval = false, ResourceScopeRef? owner = null,
+        ToolExecutionMode mode = ToolExecutionMode.Deferred)
     {
         var scope = owner ?? Owner;
         var schema = JsonSerializer.SerializeToElement(new
@@ -352,7 +452,7 @@ public sealed partial class DataSourceDatasetTests
                 InputSchema = schema,
                 OutputSchema = schema,
                 Flow = new() { Name = flowId.Value, Version = "1.0.0", ScopeRef = scope, UseActiveVersion = false },
-                Execution = new() { Mode = ToolExecutionMode.Deferred }
+                Execution = new() { Mode = mode }
             }
         }, null, true, ct);
         var published = await definitions.PublishAsync(scope, toolName, ResourceNamespace.Default, "1.0.0", ct);

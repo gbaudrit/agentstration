@@ -348,6 +348,7 @@ public sealed record ToolExecutionContext
     public bool RedactFailureDetails { get; init; }
     public ToolExecutionOwnerKind OwnerKind { get; init; }
     public required string ToolCallId { get; init; }
+    public Guid? ModelToolCallId { get; init; }
     public required string InvocationId { get; init; }
     public required string ToolId { get; init; }
     public ResourceNamespace? ToolNamespace { get; init; }

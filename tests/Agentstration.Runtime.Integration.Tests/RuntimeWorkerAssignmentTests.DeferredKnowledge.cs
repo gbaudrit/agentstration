@@ -271,7 +271,6 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await using var database = await DeferredTestDatabase.CreateAsync(postgres);
         await using var fixture = await database.OpenAsync();
         var now = fixture.Clock.GetUtcNow();
-        var older = await SuspendAsync("oldest", Available(now));
         var leased = await SuspendAsync("abandoned", work => work with
         { ExecutionId = Guid.NewGuid(), LeaseExpiresAt = now.AddSeconds(3), AttemptNumber = 1, ReplaySafe = true });
         for (var index = 0; index < 55; index++)
@@ -282,7 +281,12 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 : work with { AvailableAt = now.AddMinutes(1) });
         }
 
+        // The oldest eligible call was created last, behind more rows than the page size.
+        var suspended = await PrepareSuspensionAsync(fixture);
+        await suspended.SendAsync(default);
+        var older = suspended.Proof.AssignmentId;
         await using var restarted = await database.OpenAsync();
+        restarted.Clock.Advance(fixture.Clock.GetUtcNow() - restarted.Clock.GetUtcNow());
         var due = await restarted.Assignments.ListDueDeferredToolsAsync(restarted.Clock.GetUtcNow(), 50, default);
         Assert.AreEqual(older, due.Single().Value.Id);
         var later = await restarted.Assignments.ListDueDeferredToolsAsync(now.AddSeconds(3), 2, default);
@@ -290,8 +294,13 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var expiredApprovals = await restarted.Assignments.ListDueDeferredToolsAsync(now.AddMinutes(2), 500, default);
         Assert.HasCount(57, expiredApprovals);
 
-        Func<RuntimeDeferredToolWork, RuntimeDeferredToolWork> Available(DateTimeOffset availableAt) =>
-            work => work with { AvailableAt = availableAt };
+        restarted.Operations.ToolEffect = _ => JsonSerializer.SerializeToElement(new { answer = 42 });
+        var scopes = new ControlledExecutionScope((_, _) => ValueTask.CompletedTask);
+        await DeferredExecutor(restarted, suspended.Materials, scopes).DrainAsync(default);
+        Assert.AreEqual(1, restarted.Operations.ToolInvocations);
+        var resumed = await restarted.ClaimRequiredAsync();
+        Assert.AreEqual(older, resumed.Assignment.Id);
+        Assert.AreEqual(suspended.Call.CallId, resumed.Assignment.DeferredBatch!.Calls.Single().CallId);
 
         async Task<RuntimeAssignmentId> SuspendAsync(string label, Func<RuntimeDeferredToolWork, RuntimeDeferredToolWork> configure)
         {
@@ -408,12 +417,16 @@ public sealed partial class RuntimeWorkerAssignmentTests
     [DataRow(false, "cancel-before-creation")]
     [DataRow(false, "cancel-before-completion")]
     [DataRow(false, "cancel-before-publication")]
+    [DataRow(false, "expire-before-creation")]
     [DataRow(false, "expire-before-completion")]
+    [DataRow(false, "expire-before-publication")]
     [DataRow(false, "cancel-before-reaper-restart")]
     [DataRow(true, "cancel-before-creation")]
     [DataRow(true, "cancel-before-completion")]
     [DataRow(true, "cancel-before-publication")]
+    [DataRow(true, "expire-before-creation")]
     [DataRow(true, "expire-before-completion")]
+    [DataRow(true, "expire-before-publication")]
     [DataRow(true, "cancel-before-reaper-restart")]
     public async Task OwnedFlowHonorsItsParentInvocation(bool postgres, string scenario)
     {
@@ -436,16 +449,20 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var invoker = (await fixture.Assignments.GetAsync(Workspace, parent.Assignment.Id, default))!;
         var owner = new ToolInvocationOwner(parent.Assignment.ExecutionScopeRef, parent.Assignment.Id.Value, work.Id, effect, now.AddMinutes(1));
         if (scenario == "cancel-before-creation") await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);
+        if (scenario == "expire-before-creation") fixture.Clock.Advance(TimeSpan.FromMinutes(1));
         var child = await fixture.Service.CreateExactAsync(parent.Assignment.ExecutionScopeRef, null, RuntimeAssignmentTargetKind.FlowRun,
             $"flowrun-root-{work.Id:N}", "microsoft-agent-framework", "1.0", "1.0", "child-material", "sha256:child", default,
             invocationOwner: owner);
-        if (scenario == "cancel-before-creation")
+        Assert.AreEqual(owner.ExpiresAt, child.Value.RunDeadline);
+        if (scenario is "cancel-before-creation" or "expire-before-creation")
         {
+            var expired = scenario == "expire-before-creation";
             Assert.IsNull(await fixture.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
             await using var restarted = await database.OpenAsync();
+            if (expired) restarted.Clock.Advance(TimeSpan.FromMinutes(1));
             var ended = (await restarted.Service.ExpireLeasesAsync(20, default)).Single();
             Assert.AreEqual(child.Value.Id, ended.Assignment.Id);
-            Assert.AreEqual(RuntimeRunState.Cancelled, ended.RunState);
+            Assert.AreEqual(expired ? RuntimeRunState.TimedOut : RuntimeRunState.Cancelled, ended.RunState);
             Assert.IsEmpty(ended.Assignment.Attempts);
             return;
         }
@@ -464,13 +481,17 @@ public sealed partial class RuntimeWorkerAssignmentTests
             Assert.AreEqual(cancelledBeforeDeadline ? RuntimeRunState.Cancelled : RuntimeRunState.TimedOut, ended.RunState);
             return;
         }
-        if (scenario == "cancel-before-publication")
+        if (scenario is "cancel-before-publication" or "expire-before-publication")
         {
             var completed = await fixture.Service.CompleteAsync(childClaim.Ownership, outcome, default);
             Assert.AreEqual(RuntimeRunState.Succeeded, completed.RunState);
-            await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);
+            if (scenario == "expire-before-publication") fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+            else await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);
             Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(invoker,
-                invocation with { ProtectedResult = "result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, now, default));
+                invocation with { ProtectedResult = "result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending,
+                fixture.Clock.GetUtcNow(), default));
+            var retained = await fixture.Assignments.GetAsync(Workspace, child.Value.Id, default);
+            Assert.AreEqual(RuntimeAssignmentState.Succeeded, retained!.Value.State);
             return;
         }
         await fixture.Service.RequestCancellationAsync(Workspace, parent.Assignment.Id, default);

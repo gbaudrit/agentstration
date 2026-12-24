@@ -324,6 +324,7 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
+                ModelToolCallId = request.ModelToolCallId,
                 InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
                 ToolId = request.Tool.Id,
                 ToolNamespace = request.Tool.Namespace,

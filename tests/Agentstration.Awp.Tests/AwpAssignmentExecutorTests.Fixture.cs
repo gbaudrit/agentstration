@@ -141,6 +141,7 @@ public sealed partial class AwpAssignmentExecutorTests
                 AwpProtocol.OpenTurnPath => OpenTurn(bytes),
                 AwpProtocol.AppendEventsPath => AppendEvents(bytes),
                 AwpProtocol.StoreCheckpointPath => StoreCheckpoint(bytes),
+                AwpProtocol.GetCheckpointPath => GetCheckpoint(bytes),
                 AwpProtocol.InvokeModelPath => InvokeModel(bytes),
                 AwpProtocol.InvokeToolPath => new AwpInvokeToolResponse(now,
                     AgentToolResultFactory!(Payload<AwpInvokeToolRequest>(bytes))),
@@ -188,6 +189,13 @@ public sealed partial class AwpAssignmentExecutorTests
             CheckpointRequests.Add(request);
             return new(now, request.CheckpointId, request.SchemaVersion, request.CompatibilityKey,
                 request.Payload, now);
+        }
+
+        private AwpCheckpointResponse GetCheckpoint(byte[] bytes)
+        {
+            var id = Payload<AwpGetCheckpointRequest>(bytes).CheckpointId;
+            var saved = CheckpointRequests.Single(request => request.CheckpointId == id);
+            return new(now, id, saved.SchemaVersion, saved.CompatibilityKey, saved.Payload, now);
         }
 
         private AwpOpenTurnResponse OpenTurn(byte[] bytes)

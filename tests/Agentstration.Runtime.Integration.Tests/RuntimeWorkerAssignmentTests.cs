@@ -833,6 +833,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             private int toolInvocations;
             public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public CancellationToken ToolInvocationToken { get; private set; }
             public int ToolInvocations => Volatile.Read(ref toolInvocations);
             public bool AllowDeferredValidation { get; set; }
             public bool CanReplay { get; set; }
@@ -852,6 +853,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             }
             public Task<System.Text.Json.JsonElement?> InvokeToolAsync(RuntimeGovernedToolRequest request, CancellationToken cancellationToken)
             {
+                ToolInvocationToken = cancellationToken;
                 Interlocked.Increment(ref toolInvocations);
                 return ToolEffect is { } effect
                     ? Task.FromResult(effect(request))

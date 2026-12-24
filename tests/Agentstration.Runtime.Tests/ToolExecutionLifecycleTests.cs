@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Moq;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -112,6 +113,54 @@ public sealed partial class ToolExecutionLifecycleTests
         Assert.IsInstanceOfType<ToolExecutionGovernanceEvaluated>(events.Events[1]);
         var failed = Assert.IsInstanceOfType<ToolExecutionFailed>(events.Events[2]);
         Assert.IsTrue(failed.Cancelled);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    public async Task AuthorityAttemptCannotPublishSuccessAfterExpiryOrCancellation(bool expiredBeforeInvocation, bool cancelDuringInvocation)
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var deadline = now.AddSeconds(5);
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(value => value.GetUtcNow()).Returns(() => now);
+        using var cancellation = new CancellationTokenSource();
+        var context = Context() with
+        {
+            UsesAuthorityAttemptBudget = true,
+            InvocationOwner = new ToolInvocationOwner(ResourceScopeRef.Workspace(Workspace.Value),
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), deadline),
+            PersistResponse = true
+        };
+        var events = new RecordingSink();
+        var store = new ProjectionRuntimeRunStore(Run());
+        var calls = new List<string>();
+        var invocations = 0;
+        var pipeline = new ToolExecutionPipeline(
+            new DelegateInvoker((_, _) =>
+            {
+                invocations++;
+                if (cancelDuringInvocation) cancellation.Cancel();
+                else now = deadline;
+                return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { answer = "late" }));
+            }),
+            [SequenceHook("policy", 0, calls)],
+            [events, new RuntimeToolExecutionEventSink(new RuntimeRunStateManager(store, clock.Object))],
+            clock.Object);
+
+        if (expiredBeforeInvocation) now = deadline;
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => pipeline.ExecuteAsync(context, cancellation.Token).AsTask());
+
+        Assert.AreEqual(expiredBeforeInvocation ? 0 : 1, invocations);
+        CollectionAssert.AreEqual(new[] { "before:policy", "after:policy:cancelled" }, calls);
+        Assert.IsTrue(events.Events.OfType<ToolExecutionFailed>().Single().Cancelled);
+        Assert.IsEmpty(events.Events.OfType<ToolExecutionCompleted>());
+        var projected = store.Current.Value.Status.ToolCalls.Single();
+        Assert.AreEqual(RuntimeRunState.Cancelled, projected.State);
+        Assert.IsFalse(projected.HasResponse);
     }
 
     [TestMethod]

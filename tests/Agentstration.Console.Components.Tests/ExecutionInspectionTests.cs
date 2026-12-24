@@ -46,7 +46,9 @@ public sealed class ExecutionInspectionTests
     }
 
     [TestMethod]
-    public void CausalitySeparatesInvocationsWhenTheProviderReusesACallIdInTheSameTurn()
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CausalitySeparatesInvocationsWhenTheProviderReusesACallIdInTheSameTurn(bool deferred)
     {
         using var context = new BunitContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
@@ -54,8 +56,14 @@ public sealed class ExecutionInspectionTests
         var turnId = Guid.NewGuid();
         var turnAttemptId = Guid.NewGuid();
         var callId = Guid.NewGuid();
-        var first = $"awp:{turnAttemptId:D}:{callId:D}:{Guid.NewGuid():D}";
-        var second = $"awp:{turnAttemptId:D}:{callId:D}:{Guid.NewGuid():D}";
+        var first = deferred ? $"awp-deferred:{Guid.NewGuid():D}" : $"awp:{turnAttemptId:D}:{callId:D}:{Guid.NewGuid():D}";
+        var second = deferred ? $"awp-deferred:{Guid.NewGuid():D}" : $"awp:{turnAttemptId:D}:{callId:D}:{Guid.NewGuid():D}";
+        var workIds = new Dictionary<string, Guid>
+        {
+            [first] = Guid.NewGuid(),
+            [second] = Guid.NewGuid(),
+            ["unlinked"] = Guid.NewGuid()
+        };
         RuntimeRunEvent Model(long sequence, bool requested, bool received) =>
             Entry(run, sequence, RuntimeRunEventKind.ModelCallCompleted) with
             {
@@ -69,7 +77,8 @@ public sealed class ExecutionInspectionTests
         {
             ToolCall = new()
             {
-                Id = callId.ToString(),
+                Id = (deferred ? workIds[invocation] : callId).ToString(),
+                ModelToolCallId = deferred ? callId : null,
                 InvocationId = invocation,
                 ToolId = "lookup",
                 Name = "lookup",
@@ -91,6 +100,7 @@ public sealed class ExecutionInspectionTests
             ]));
 
         var tables = rendered.FindComponents<ExecutionToolCalls>();
+        Assert.HasCount(5, tables);
         CollectionAssert.AreEqual(new[] { first, first, second, second, "unlinked" },
             tables.Select(table => table.Instance.Calls.Single().InvocationId).ToArray());
     }
@@ -118,6 +128,55 @@ public sealed class ExecutionInspectionTests
         Sequence = sequence,
         Timestamp = DateTimeOffset.UnixEpoch
     };
+
+    [TestMethod]
+    public void ReplayedRunEventsKeepBothAttemptsAndCountEachModelExchangeOnce()
+    {
+        var run = InspectionRun();
+        var now = DateTimeOffset.UnixEpoch;
+        var request = Entry(run, 1, RuntimeRunEventKind.ModelCallCompleted) with
+        {
+            ModelCall = new(Guid.NewGuid(), "collector", Guid.NewGuid(), now, true, true, false, new(12, 4, 16))
+        };
+        var first = new RuntimeToolCall
+        {
+            Id = Guid.NewGuid().ToString("D"),
+            InvocationId = "first",
+            ToolId = "lookup",
+            Name = "lookup",
+            StartedAt = now.AddSeconds(1),
+            DurationMilliseconds = 250,
+            Attempt = 1,
+            State = RuntimeRunState.Failed
+        };
+        var retry = first with
+        {
+            InvocationId = "retry",
+            StartedAt = now.AddSeconds(2),
+            DurationMilliseconds = 750,
+            Attempt = 2,
+            State = RuntimeRunState.Succeeded,
+            EstimatedResultTokens = 822
+        };
+        var failure = Entry(run, 2, RuntimeRunEventKind.ToolCallFailed) with { ToolCall = first };
+        var success = Entry(run, 3, RuntimeRunEventKind.ToolCallCompleted) with { ToolCall = retry };
+        var response = Entry(run, 4, RuntimeRunEventKind.ModelCallCompleted) with
+        {
+            Timestamp = now.AddSeconds(4),
+            ModelCall = new(Guid.NewGuid(), "collector", Guid.NewGuid(), now.AddSeconds(3), true, false, true, new(24, 6, 30))
+        };
+        run = run with { Status = run.Status with { ToolCalls = [retry] } };
+        RuntimeRunEvent[] events = [request, failure, success, request, failure, success, response, response];
+
+        var tools = ExecutionInspectionProjection.RuntimeTools(run, events);
+        var rows = ExecutionInspectionProjection.RuntimeRows(run, events, tools);
+
+        Assert.HasCount(2, tools);
+        Assert.AreEqual(250d, tools[0].DurationMilliseconds);
+        Assert.AreEqual(750d, tools[1].DurationMilliseconds);
+        Assert.HasCount(2, rows.Single(row => row.ToolAttempts is not null).ToolAttempts!);
+        CollectionAssert.AreEqual(new long?[] { 16, 46 }, rows.Where(row => row.ExpectsUsage).Select(row => row.Cumulative).ToArray());
+    }
 
     [TestMethod]
     public void RuntimeTimelineShowsBothModelCallsAndKeepsToolEstimatesOutOfTheCumulativeTotal()

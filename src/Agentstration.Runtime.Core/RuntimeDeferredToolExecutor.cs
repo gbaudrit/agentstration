@@ -133,6 +133,7 @@ public sealed class RuntimeDeferredToolExecutor(
             if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
                 return (Error("deferred_tool_outcome_uncertain"), "deferred_tool_outcome_uncertain");
             var capture = RuntimeToolCapturePolicy.Resolve(material, assignment.TransientPayloads);
+            EnsureAttemptActive();
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, claim.Id, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, capture.PersistArguments)
@@ -144,8 +145,11 @@ public sealed class RuntimeDeferredToolExecutor(
                 TransientPayloads = assignment.TransientPayloads,
                 StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
                 DeferredInvocationId = claim.ExecutionId,
+                // The durable work ID owns effects and retries. The model may reuse its call ID in a later round.
+                ModelToolCallId = RuntimeToolCallIdentity.FromModelCallId(claim.CallId),
                 InvocationOwner = new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline)
             }, executionToken);
+            EnsureAttemptActive();
             return (result ?? JsonSerializer.SerializeToElement<object?>(null), null);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
@@ -161,6 +165,13 @@ public sealed class RuntimeDeferredToolExecutor(
                 logger.LogWarning("Deferred Tool execution returned {Code} for Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}",
                     code, assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId);
             return (Error(code), code);
+        }
+
+        void EnsureAttemptActive()
+        {
+            // Reserve lease grace for publication. The timer may fire after the absolute deadline.
+            executionToken.ThrowIfCancellationRequested();
+            if (clock.GetUtcNow() >= attemptDeadline) throw new OperationCanceledException(executionToken);
         }
     }
 

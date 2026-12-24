@@ -136,9 +136,11 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
                     ToolExecutionHookEvaluationKind.Allowed));
             }
             await PublishGovernanceAsync(context, evaluations, cancellationToken);
+            EnsureAuthorityAttemptActive();
             result = await invoker.InvokeDetailedAsync(context, cancellationToken);
-            terminalHooksInvoked = true;
             var succeededAt = timeProvider.GetUtcNow();
+            EnsureAuthorityAttemptActive(succeededAt);
+            terminalHooksInvoked = true;
             completionTimestamp = succeededAt;
             await NotifyHooksAsync(
                 enteredHooks,
@@ -208,6 +210,14 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
         }
         await PublishAsync(completedEvent, cancellationToken);
         return result;
+
+        void EnsureAuthorityAttemptActive(DateTimeOffset? timestamp = null)
+        {
+            if (!context.UsesAuthorityAttemptBudget || context.InvocationOwner is not { } owner) return;
+            cancellationToken.ThrowIfCancellationRequested();
+            if ((timestamp ?? timeProvider.GetUtcNow()) >= owner.ExpiresAt)
+                throw new OperationCanceledException(cancellationToken);
+        }
     }
 
     public async ValueTask ValidateAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)

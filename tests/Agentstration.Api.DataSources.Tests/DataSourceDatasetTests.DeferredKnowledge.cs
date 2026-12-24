@@ -219,6 +219,15 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(waiting.Id, completed.Id);
             Assert.HasCount(2, completed.Attempts);
             Assert.AreNotEqual(completed.Attempts[0].WorkerId, completed.Attempts[1].WorkerId);
+            Assert.AreNotEqual(completed.Attempts[0].Id, completed.Attempts[1].Id);
+            Assert.IsTrue(completed.Attempts[1].FencingGeneration > completed.Attempts[0].FencingGeneration);
+            Assert.AreEqual(waiting.ExecutionMaterialDigest, completed.ExecutionMaterialDigest);
+            Assert.AreEqual(deferred.Status.CreatedAt.AddSeconds(deferred.Properties.Execution.TimeoutSeconds), completed.RunDeadline);
+            Assert.HasCount(2, completed.Turns);
+            Assert.AreEqual(waiting.Turns.Single().Id, completed.Turns[0].Id);
+            Assert.AreNotEqual(completed.Turns[0].Id, completed.Turns[1].Id);
+            Assert.AreNotEqual(completed.Turns[0].AttemptId, completed.Turns[1].AttemptId);
+            Assert.IsTrue(waiting.DeferredBatch.Calls.Single().ReplaySafe);
             Assert.IsFalse(completed.Checkpoints.Any(value => value.CheckpointId == waiting.DeferredBatch.CheckpointId));
             Assert.IsNotNull(completed.DeferredBatch);
             Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().CallId, completed.DeferredBatch!.Calls.Single().CallId);
@@ -232,6 +241,15 @@ public sealed partial class DataSourceDatasetTests
             var runEvents = await runs.ListEventsExactAsync(deferred.ExecutionScopeRef, deferred.Id, 0, ct);
             Assert.IsTrue(runEvents.Any(value => value.Kind == RuntimeRunEventKind.RunCompleted && value.State == RuntimeRunState.Succeeded));
             var deferredEvents = runEvents.Where(value => value.DeferredTool?.BatchId == waiting.DeferredBatch!.Id).ToArray();
+            var work = waiting.DeferredBatch.Calls.Single();
+            var modelToolCallId = RuntimeToolCallIdentity.FromModelCallId(work.CallId);
+            var tracedCall = runEvents.Single(entry => entry.Kind == RuntimeRunEventKind.ToolCallCompleted
+                && entry.ToolCall?.Id == work.Id.ToString("D"));
+            Assert.AreEqual(modelToolCallId, tracedCall.ToolCall!.ModelToolCallId);
+            Assert.IsTrue(runEvents.Any(entry => entry.Sequence < tracedCall.Sequence
+                && entry.ModelCall?.RequestedToolCallIds.Contains(modelToolCallId) == true));
+            Assert.IsTrue(runEvents.Any(entry => entry.Sequence > tracedCall.Sequence
+                && entry.ModelCall?.ReceivedToolCallIds.Contains(modelToolCallId) == true));
             Assert.HasCount(3, deferredEvents);
             Assert.AreEqual(RuntimeRunState.WaitingForTool, deferredEvents[0].State);
             Assert.AreEqual(1, deferredEvents[1].DeferredTool!.CallNumber);
@@ -536,6 +554,22 @@ public sealed partial class DataSourceDatasetTests
             if (testCase == "capacity")
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Capacity probe completed")) { FinishReason = ChatFinishReason.Stop };
             var toolResults = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+            if (testCase == "mixed-approval")
+            {
+                string[] names = ["first-echo", "second-echo"];
+                if (toolResults.Length == 0)
+                {
+                    var tools = options!.Tools!.OfType<AIFunctionDeclaration>().ToArray();
+                    var batch = names.Select(name => (AIContent)new FunctionCallContent(name,
+                        tools.Single(tool => tool.Name.Contains(name, StringComparison.Ordinal)).Name,
+                        new Dictionary<string, object?> { ["message"] = name })).ToList();
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, batch)) { FinishReason = ChatFinishReason.ToolCalls };
+                }
+                CollectionAssert.AreEqual(names, toolResults.Select(item => item.CallId).ToArray());
+                CollectionAssert.AreEqual(names, toolResults.Select(item =>
+                    JsonSerializer.SerializeToElement(item.Result).GetProperty("message").GetString()).ToArray());
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received both approved results")) { FinishReason = ChatFinishReason.Stop };
+            }
             if (testCase == "batch")
             {
                 var batchArguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(

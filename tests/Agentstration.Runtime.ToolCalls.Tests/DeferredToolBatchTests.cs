@@ -111,8 +111,87 @@ public sealed class DeferredToolBatchTests
     public async Task MixedBatchResumesInOrderAndSuspendsAgain(RuntimeStreamingMode streaming)
     {
         using var chat = new ScriptedModel();
+        var pipeline = new RecordingPipeline();
+        var runtime = await CreateRuntimeAsync(chat, pipeline);
+        var deferred = new AgentDeferredToolSession(["deferred"]);
+        var request = new AgentExecutionRequest("Run", "session", Execution: new AgentExecutionOptions { Streaming = streaming })
+        {
+            DeferredTool = deferred
+        };
+
+        var first = await runtime.ExecuteAsync(request, default);
+        Assert.IsEmpty(pipeline.Invocations);
+        Assert.IsNotNull(first.Suspension);
+        foreach (var call in first.Suspension.Calls)
+            Assert.AreEqual(call.CallId, call.Arguments.GetProperty("id").GetString());
+        CollectionAssert.AreEqual(new[] { "immediate", "deferred", "deferred" }, first.Suspension.Calls.Select(call => call.ToolId).ToArray());
+        var result = JsonSerializer.SerializeToElement("result");
+        var firstResults = first.Suspension.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId, result)).ToArray();
+        var saved = deferred with { Session = first.Suspension.Session, Results = firstResults };
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.ExecuteAsync(
+            request with { DeferredTool = saved with { Results = firstResults.Reverse().ToArray() } }, default));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.ExecuteAsync(
+            request with { DeferredTool = saved with { Results = firstResults[..^1] } }, default));
+
+        var second = await runtime.ExecuteAsync(request with { DeferredTool = saved }, default);
+        Assert.IsNotNull(second.Suspension);
+        var next = second.Suspension.Calls.Single();
+        Assert.AreEqual("d3", next.CallId);
+        var final = await runtime.ExecuteAsync(request with
+        {
+            DeferredTool = deferred with { Session = second.Suspension.Session, Results = [new(next.CallId, result)] }
+        }, default);
+        Assert.IsNull(final.Suspension);
+        Assert.AreEqual("complete", final.Output);
+        Assert.IsEmpty(pipeline.Invocations);
+    }
+
+    [TestMethod]
+    [DataRow(RuntimeStreamingMode.Disabled)]
+    [DataRow(RuntimeStreamingMode.Enabled)]
+    public async Task ImmediateOnlyResponseInADeferredCapableRunStaysInTheGovernedLoop(RuntimeStreamingMode streaming)
+    {
+        using var chat = new ScriptedModel { ImmediateOnly = true };
+        var pipeline = new RecordingPipeline();
+        var runtime = await CreateRuntimeAsync(chat, pipeline);
+        var request = new AgentExecutionRequest("Run", "session", Execution: new AgentExecutionOptions { Streaming = streaming })
+        {
+            DeferredTool = new(["deferred"])
+        };
+
+        var completed = await runtime.ExecuteAsync(request, default);
+
+        Assert.IsNull(completed.Suspension);
+        Assert.AreEqual("complete", completed.Output);
+        Assert.AreEqual("immediate", pipeline.Invocations.Single().ToolId);
+    }
+
+    [TestMethod]
+    public async Task IncompleteStreamedArgumentsRejectTheBatchBeforeAnyImmediateEffect()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var chat = new ScriptedModel { IncompleteArguments = true };
+        var pipeline = new RecordingPipeline();
+        var runtime = await CreateRuntimeAsync(chat, pipeline);
+        var request = new AgentExecutionRequest("Run", "session", Execution: new AgentExecutionOptions { Streaming = RuntimeStreamingMode.Enabled })
+        {
+            DeferredTool = new(["deferred"])
+        };
+
+        var execution = runtime.ExecuteAsync(request, timeout.Token);
+        await chat.StreamStarted.Task.WaitAsync(timeout.Token);
+        Assert.IsFalse(execution.IsCompleted);
+        Assert.IsEmpty(pipeline.Invocations);
+        chat.FinishStream.TrySetResult();
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => execution);
+        Assert.IsEmpty(pipeline.Invocations);
+    }
+
+    private static Task<IAgentRuntime> CreateRuntimeAsync(IChatClient chat, IToolExecutionPipeline pipeline)
+    {
         var factory = new AgentFrameworkRuntimeFactory(new ScriptedResolver(chat), NullLoggerFactory.Instance, new GenAiObservabilityOptions());
-        var runtime = await factory.CreateAsync(new ExecutableAgentDefinition
+        return factory.CreateAsync(new ExecutableAgentDefinition
         {
             AgentId = Guid.NewGuid(),
             AgentKey = "agent",
@@ -128,42 +207,38 @@ public sealed class DeferredToolBatchTests
             Capabilities = [],
             Handler = "prompt-agent",
             DefinitionHash = "deterministic"
-        }, "revision", new AgentRuntimeContext(new Catalog()), default);
-        var deferred = new AgentDeferredToolSession(["deferred"]);
-        var request = new AgentExecutionRequest("Run", "session", Execution: new AgentExecutionOptions { Streaming = streaming })
-        {
-            DeferredTool = deferred
-        };
+        }, "revision", new AgentRuntimeContext(new Catalog(), pipeline), default);
+    }
 
-        // The default execution pipeline is unavailable. The adapter must surface the entire batch before invoking any sibling.
-        var first = await runtime.ExecuteAsync(request, default);
-        Assert.IsNotNull(first.Suspension);
-        CollectionAssert.AreEqual(new[] { "immediate", "deferred", "deferred" }, first.Suspension.Calls.Select(call => call.ToolId).ToArray());
-        var result = JsonSerializer.SerializeToElement("result");
-        var firstResults = first.Suspension.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId, result)).ToArray();
-        var saved = deferred with { Session = first.Suspension.Session, Results = firstResults };
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.ExecuteAsync(
-            request with { DeferredTool = saved with { Results = firstResults.Reverse().ToArray() } }, default));
+    private sealed class RecordingPipeline : IToolExecutionPipeline
+    {
+        public List<ToolExecutionContext> Invocations { get; } = [];
 
-        var second = await runtime.ExecuteAsync(request with { DeferredTool = saved }, default);
-        Assert.IsNotNull(second.Suspension);
-        var next = second.Suspension.Calls.Single();
-        Assert.AreEqual("d3", next.CallId);
-        var final = await runtime.ExecuteAsync(request with
+        public ValueTask<JsonElement?> ExecuteAsync(ToolExecutionContext context, CancellationToken cancellationToken = default)
         {
-            DeferredTool = deferred with { Session = second.Suspension.Session, Results = [new(next.CallId, result)] }
-        }, default);
-        Assert.IsNull(final.Suspension);
-        Assert.AreEqual("complete", final.Output);
+            Invocations.Add(context);
+            return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement("result"));
+        }
     }
 
     private sealed class ScriptedModel : IChatClient
     {
+        public bool ImmediateOnly { get; init; }
+        public bool IncompleteArguments { get; init; }
+        public TaskCompletionSource StreamStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource FinishStream { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
             var results = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
                 .Select(result => result.CallId).ToArray();
+            if (ImmediateOnly)
+            {
+                if (results.Length == 0) return Task.FromResult(ToolResponse(Call("i", "immediate")));
+                Assert.AreEqual("i", results.Single());
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "complete")) { FinishReason = ChatFinishReason.Stop });
+            }
             if (results.Length == 0)
                 return Task.FromResult(ToolResponse(Call("i", "immediate"), Call("d1", "deferred"), Call("d2", "deferred")));
             if (results.Length == 3)
@@ -178,6 +253,16 @@ public sealed class DeferredToolBatchTests
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            if (IncompleteArguments)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [Call("i", "immediate")]);
+                StreamStarted.TrySetResult();
+                await FinishStream.Task.WaitAsync(cancellationToken);
+                var malformed = FunctionCallContent.CreateFromParsedArguments("{", "d1", "deferred",
+                    text => JsonSerializer.Deserialize<Dictionary<string, object?>>(text)!);
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [malformed]) { FinishReason = ChatFinishReason.ToolCalls };
+                yield break;
+            }
             var response = await GetResponseAsync(messages, options, cancellationToken);
             foreach (var update in response.ToChatResponseUpdates())
                 yield return update;

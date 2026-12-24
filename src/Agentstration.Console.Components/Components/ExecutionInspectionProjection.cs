@@ -104,7 +104,8 @@ public static class ExecutionInspectionProjection
             var lifecycle = toolEvents[(tool.Id, tool.InvocationId)];
             var start = lifecycle.FirstOrDefault(entry => entry.Kind == RuntimeRunEventKind.ToolCallStarted)?.Sequence;
             var end = lifecycle.LastOrDefault(entry => entry.Kind is RuntimeRunEventKind.ToolCallCompleted or RuntimeRunEventKind.ToolCallFailed);
-            return (Tool: tool, CallId: Guid.TryParse(tool.Id, out var id) ? (Guid?)id : null, Start: start,
+            var modelCallId = tool.ModelToolCallId ?? (Guid.TryParse(tool.Id, out var id) ? (Guid?)id : null);
+            return (Tool: tool, CallId: modelCallId, Start: start,
                 CompletedAt: tool.CompletedAt ?? end?.Timestamp ?? tool.StartedAt, CompletedSequence: end?.Sequence ?? start);
         }).OrderBy(attempt => attempt.Tool.StartedAt).ThenBy(attempt => attempt.Start).ToArray();
         var linked = new HashSet<(string CallId, string InvocationId)>();
