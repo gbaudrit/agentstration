@@ -56,6 +56,30 @@ public sealed class ExecutionUsageRollupTests
     }
 
     [TestMethod]
+    public async Task AQueryReadingItsOwnAcquisitionDoesNotReportItAsPriorPreparation()
+    {
+        var publication = Node(Flow("acquisition"), 17);
+        var relay = new ExecutionCausalEvidence(ExecutionCausalEvidenceKind.ReusedPreparation, "tool:relay", "acquisition");
+        var cold = Node(Flow("cold"), 3, facts: [new(ExecutionCausalEvidenceKind.AttributedPreparation, "tool", "acquisition"), relay]);
+        var warm = Node(Flow("warm"), 3, facts: [relay]);
+
+        var first = await ExecutionUsageRollup.ReadAsync(cold, Load, default);
+        var next = await ExecutionUsageRollup.ReadAsync(warm, Load, default);
+
+        Assert.AreEqual(20L, first.Inclusive.Total.Value);
+        Assert.AreEqual(17L, first.Preparation.AttributedTokens.Total.Value);
+        Assert.IsFalse(first.Preparation.ObservedReusedPublication);
+        Assert.IsEmpty(first.Preparation.PriorObservations);
+        Assert.AreEqual(3L, next.Inclusive.Total.Value);
+        Assert.AreEqual(0L, next.Preparation.AttributedTokens.Total.Value);
+        Assert.IsTrue(next.Preparation.ObservedReusedPublication);
+        Assert.AreEqual(17L, next.Preparation.PriorObservations.Single().ObservedDirectTokens.Total.Value);
+
+        Task<ExecutionUsageNode?> Load(ExecutionRunReference key, CancellationToken _) =>
+            Task.FromResult(key == publication.Direct.Reference ? publication : null);
+    }
+
+    [TestMethod]
     public async Task ToolRelayJoiningPreparationAggregatesUsesTheSameOverlapForBothTotals()
     {
         var first = HistoricalPreparation("first-preparation");
@@ -117,6 +141,34 @@ public sealed class ExecutionUsageRollupTests
         Assert.AreEqual(7L, result.Inclusive.Total.Value);
         Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Preparation.AttributedTokens.Total.Coverage);
         Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Inclusive.Total.Coverage);
+    }
+
+    [TestMethod]
+    public async Task OverlappingJournalsWithoutProviderTotalsDoNotInventZeroOrReportingCalls()
+    {
+        var physical = Guid.NewGuid();
+        var child = WithoutTotals(Node(Flow("child"), 5, physical));
+        var root = WithoutTotals(Node(Flow("root"), 5, physical,
+            [new(ExecutionCausalEvidenceKind.AttributedPreparation, "prep", "child")]));
+
+        var result = await ExecutionUsageRollup.ReadAsync(root, (_, _) => Task.FromResult<ExecutionUsageNode?>(child), default);
+
+        foreach (var totals in new[] { result.Inclusive, result.Preparation.AttributedTokens })
+        {
+            Assert.AreEqual(1, totals.ObservedModelCalls);
+            Assert.AreEqual(4L, totals.Input.Value);
+            Assert.IsNull(totals.Total.Value);
+            Assert.AreEqual(0, totals.Total.ReportingModelCalls);
+            Assert.AreEqual(ExecutionMetricCoverage.Unavailable, totals.Total.Coverage);
+        }
+
+        static ExecutionUsageNode WithoutTotals(ExecutionUsageNode node)
+        {
+            var call = node.Direct.ModelCalls.Single();
+            var counts = call.Tokens with { Total = null };
+            var tokens = ExecutionTokenMetrics.FromUnits([new([counts], null, true)]);
+            return node with { Direct = node.Direct with { ModelCalls = [call with { Tokens = counts }], Tokens = tokens } };
+        }
     }
 
     [TestMethod]
