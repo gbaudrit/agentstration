@@ -154,6 +154,7 @@ public sealed partial class DeclarativeBootstrapTests
         var stored = await flows.GetExactAsync(firstScope, flowId, default);
         Assert.IsNotNull(stored);
         Assert.AreEqual(ResourceOriginKind.Pack, stored.Value.Governance.Origin.Kind);
+        Assert.AreEqual(ResourceManagementAuthorityKind.PackInstallation, stored.Value.Governance.ManagedBy?.Kind);
         Assert.AreEqual("2.4.0", stored.Value.Governance.Origin.Version);
         Assert.AreEqual(firstRun.Id, stored.Value.Governance.AppliedBy?.ApplicationId);
 
@@ -334,11 +335,11 @@ public sealed partial class DeclarativeBootstrapTests
     {
         public JsonElement? Reference { get; set; }
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agentstration-plan-" + Guid.NewGuid().ToString("N"));
-        public async Task ProfileAsync(string name, string scope, string content, string bindings = "")
+        public async Task ProfileAsync(string name, string scope, string content, string bindings = "", string version = "1.0.0")
         {
             var directory = System.IO.Path.Combine(Path, name);
             Directory.CreateDirectory(directory);
-            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "profile.yaml"), $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata: {{ name: {name} }}\ndefinition:\n  displayName: {name}\n  version: 1.0.0\n  targetScope: {scope}\n{bindings}");
+            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "profile.yaml"), $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata: {{ name: {name} }}\ndefinition:\n  displayName: {name}\n  version: {version}\n  targetScope: {scope}\n{bindings}");
             await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "10.yaml"), content);
         }
         public async Task WriteAsync()

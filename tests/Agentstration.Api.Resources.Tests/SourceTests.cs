@@ -184,12 +184,16 @@ public sealed class SourceTests
         await using var fixture = await Fixture.CreateAsync();
         using var system = fixture.Context.PushSystem();
         await fixture.CreateSourceProviderAsync();
-        fixture.Materializer.Content = CatalogArchive(
+        static byte[] Archive(string epic) => CatalogArchive(
             ("catalog.yaml", BootstrapCatalog()),
+            ("data/plans/example.yaml", $"epic: {epic}"),
             ("profiles/solution-discovery/fr-FR/profile.yaml", BootstrapProfileWithoutBindings("instance")),
             ("profiles/solution-discovery/fr-FR/10-recording.yaml", RecordingResource("accueil-fr")),
+            ("profiles/solution-discovery/fr-FR/bootstrap/harness/10-recording.yaml", RecordingResource("harness-fr")),
+            ("profiles/solution-discovery/fr-FR/connections/10-recording.yaml", RecordingResource("connection-fr")),
             ("profiles/solution-discovery/en-US/profile.yaml", BootstrapProfileWithoutBindings("instance")),
             ("profiles/solution-discovery/en-US/10-recording.yaml", RecordingResource("welcome-en")));
+        fixture.Materializer.Content = Archive("initial");
         var manifest = ManifestWithCatalog("1");
         var imported = await fixture.Service.ImportRegistryAsync(
             manifest, RegistryProvenance(manifest), ResourceScopeRef.Instance, default);
@@ -217,7 +221,9 @@ public sealed class SourceTests
 
         var preview = await management.PreviewAsync(selection, actor, default);
         Assert.AreEqual("fr-FR", preview.SourceProvenance?.Locale);
-        Assert.AreEqual("accueil-fr", preview.Resources.Single().Name);
+        Assert.AreEqual("2.3.4", preview.Profiles.Single().Version);
+        var names = new[] { "accueil-fr", "harness-fr", "connection-fr" };
+        CollectionAssert.AreEqual(names, preview.Resources.Select(item => item.Name).ToArray());
 
         var englishSelection = selection with
         {
@@ -253,7 +259,26 @@ public sealed class SourceTests
         Assert.AreEqual("profiles/solution-discovery/fr-FR", provenance.Path);
         Assert.IsNotNull(provenance.Registry);
         Assert.AreEqual(imported.Version.Definition.Origin!.Registry!.Selection, provenance.Registry.Selection);
-        CollectionAssert.AreEqual(new[] { "accueil-fr" }, handler.Applied.ToArray());
+        CollectionAssert.AreEqual(names, handler.Applied.ToArray());
+        var inspected = await management.GetFilesAsync(new("solution-discovery", "bootstrap/harness/10-recording.yaml",
+            french, preview.Profiles.Single().Digest), actor, default);
+        Assert.AreEqual(RecordingResource("harness-fr"), inspected.Yaml);
+
+        fixture.Materializer.Revision = "revision-3";
+        fixture.Materializer.Content = Archive("regrouped");
+        var regrouped = await fixture.Snapshots.RefreshExactAsync(
+            ResourceScopeRef.Instance, "agentstration", "official-samples", imported.Version.Uid, "stable", default);
+        var changed = await management.PreviewAsync(selection with { Source = french with { SnapshotUid = regrouped.Snapshot.Uid } }, actor, default);
+        Assert.AreEqual("revision-3", changed.SourceProvenance!.ProviderRevision);
+        Assert.AreNotEqual(provenance.SnapshotDigest, changed.SourceProvenance.SnapshotDigest);
+        Assert.AreNotEqual(preview.Digest, changed.Digest);
+        Assert.AreEqual(preview.Profiles.Single().Digest, changed.Profiles.Single().Digest);
+        Assert.AreEqual("2.3.4", changed.Profiles.Single().Version);
+        var original = (await fixture.Store.ListAllAsync<BootstrapApplicationResource>(BootstrapKinds.BootstrapApplication, default)).Single();
+        Assert.AreEqual(application.Metadata.Name, original.Value.Metadata.Name);
+        Assert.AreEqual(provenance.SnapshotUid, original.Value.Definition.SourceProvenance?.SnapshotUid);
+        Assert.AreEqual(provenance.ProviderRevision, original.Value.Definition.SourceProvenance?.ProviderRevision);
+        CollectionAssert.AreEqual(names, handler.Applied.ToArray());
 
         var mismatch = await Assert.ThrowsExactlyAsync<DeclarativeBootstrapException>(() =>
             management.PreviewAsync(selection with { Source = french with { Publisher = "different-publisher" } }, actor, default));
@@ -1259,6 +1284,7 @@ public sealed class SourceTests
         metadata:
           name: solution-discovery
         definition:
+          version: 2.3.4
           targetScope: {{targetScope}}
           bindings: []
         """;
