@@ -71,7 +71,7 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
             if (operation.PinKnowledgeRelease && item.Contract.Snapshot is not { FollowMajor: true })
                 throw Invalid("Only an approved following Tool can be restricted to its original release.");
             return new RuntimeKnowledgeOperationSelection(item.UnitUid, item.Name)
-                { PinKnowledgeRelease = operation.PinKnowledgeRelease };
+            { PinKnowledgeRelease = operation.PinKnowledgeRelease };
         }).ToArray();
         var providers = use.ContextProviders.Select(name => binding.ContextProviderPublications
             .Where(item => item.Definition.Name == name.Name && item.BindingGeneration == binding.Generation
@@ -120,9 +120,18 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
         // A fixed choice must resolve to another locally reviewed fixed choice. Never export local evidence IDs.
         return StorageDigests.Schema(JsonSerializer.SerializeToElement(new
         {
-            existing, policy.Name, policy.Version, policy.Release, policy.FollowMajor, policy.Current, policy.Exact,
-            policy.Discovery, policy.Members, policy.FieldRights,
-            fixedSnapshot = policy.FixedSnapshotId is not null, fixedArtifact = policy.FixedArtifactId is not null
+            existing,
+            policy.Name,
+            policy.Version,
+            policy.Release,
+            policy.FollowMajor,
+            policy.Current,
+            policy.Exact,
+            policy.Discovery,
+            policy.Members,
+            policy.FieldRights,
+            fixedSnapshot = policy.FixedSnapshotId is not null,
+            fixedArtifact = policy.FixedArtifactId is not null
         }));
     }
 

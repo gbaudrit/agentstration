@@ -54,11 +54,20 @@ public sealed partial class KnowledgeSourceEditorTests
             StringAssert.Contains(request.RequestUri.Query, $"uid={source.Uid:D}");
             KnowledgeVersionResource Release(Guid producer) => new()
             {
-                ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = DataSourceScope, Kind = KnowledgeKinds.Version,
-                Metadata = new() { Name = reference.Address.Name }, Uid = reference.Uid, Digest = reference.Digest,
-                Version = "1.0.0", Knowledge = new(DataSourceScope, source.Namespace, KnowledgeKinds.Knowledge, "articles"),
-                KnowledgeUid = Guid.NewGuid(), DisplayName = "Articles", PublishedAt = DateTimeOffset.UnixEpoch, Units = [],
-                Manifest = new([]), Components = [new("articles", "titles", Guid.NewGuid(), Guid.NewGuid(), "defaults")
+                ApiVersion = ResourceApiVersions.CoreV1,
+                ScopeRef = DataSourceScope,
+                Kind = KnowledgeKinds.Version,
+                Metadata = new() { Name = reference.Address.Name },
+                Uid = reference.Uid,
+                Digest = reference.Digest,
+                Version = "1.0.0",
+                Knowledge = new(DataSourceScope, source.Namespace, KnowledgeKinds.Knowledge, "articles"),
+                KnowledgeUid = Guid.NewGuid(),
+                DisplayName = "Articles",
+                PublishedAt = DateTimeOffset.UnixEpoch,
+                Units = [],
+                Manifest = new([]),
+                Components = [new("articles", "titles", Guid.NewGuid(), Guid.NewGuid(), "defaults")
                     { ProjectionUid = producer }]
             };
             var page = new PagedResponse<KnowledgeVersionResource>(historical ? [] : [Release(Guid.NewGuid()), Release(source.Uid)], null);

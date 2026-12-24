@@ -31,15 +31,22 @@ public sealed partial class DataSourceDatasetTests
             .DescribeAsync(acquisition.Namespace, acquisition.Name, default)).Selection;
         var created = await queries.CreateAsync(new()
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSourceResourceKinds.DataSourceQuery,
-            ScopeRef = Owner, Metadata = new() { Name = "nantes-headlines" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSourceQuery,
+            ScopeRef = Owner,
+            Metadata = new() { Name = "nantes-headlines" },
             Definition = new()
             {
-                DisplayName = "Headlines", Selection = selection, Fields = [new("title", Filter: true, Sort: true)],
+                DisplayName = "Headlines",
+                Selection = selection,
+                Fields = [new("title", Filter: true, Sort: true)],
                 Query = StructuredStorageFixture.Json("""{"$orderby":"title asc"}"""),
                 Snapshot = new(draft.Value.Name, "articles", 1, ["actualites"], true, true)
                 {
-                    KnowledgeUid = draft.Value.Uid, Projection = source.Name, ProjectionUid = source.Uid, Discovery = true
+                    KnowledgeUid = draft.Value.Uid,
+                    Projection = source.Name,
+                    ProjectionUid = source.Uid,
+                    Discovery = true
                 }
             }
         }, default);
@@ -47,7 +54,8 @@ public sealed partial class DataSourceDatasetTests
         var operation = new KnowledgeReleaseOperation("articles", version.QueryName, version.Version, version.DefinitionDigest,
             version.ContractDigest, KnowledgeDefinitionService.ModelDigest(version), version.Definition.Fields!, ["actualites"], true, true,
             [new("search-articles", "1.0.0", "", true, true), new("fixed-articles", "1.0.0", "", false, false, true),
-             new("list-snapshots", "1.0.0", "", false, false) { Discovery = true }]) { Discovery = true };
+             new("list-snapshots", "1.0.0", "", false, false) { Discovery = true }])
+        { Discovery = true };
         var updated = await knowledge.UpdateAsync(address, draft.Value.Definition with { Manifest = new([operation]) }, draft.ETag, default);
         var release = (await knowledge.PublishAsync(address, "1.0.0", updated.ETag, default)).Value;
         await services.GetRequiredService<ProjectionCompositionService>().PutAsync(projection,
@@ -73,21 +81,21 @@ public sealed partial class DataSourceDatasetTests
         await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
             queries.ExecuteAsync(news.Query, new() { Cursor = first.NextCursor, SnapshotId = snapshot.Name }, null, null, default));
         var empty = await queries.ExecuteAsync(news.Query, request with
-            { Filters = [new("title", "eq", JsonSerializer.SerializeToElement("missing"))] }, null, null, default);
+        { Filters = [new("title", "eq", JsonSerializer.SerializeToElement("missing"))] }, null, null, default);
         Assert.IsEmpty(empty.Result.Page.Documents);
         Assert.AreEqual(snapshot.Name, empty.Snapshot!.SnapshotId);
 
         Task<ResourceReference> Publish(DataSourceSnapshotTool offer) => tools.PublishAsync(news.Query,
             new(offer.Name, offer.Name, offer.Version, news.Query.Version) { Snapshot = offer }, default);
         var fixedTool = await Publish(new("fixed-articles", "1.0.0", "1.0.0", ["actualites"], false, false)
-            { FixedSnapshotId = snapshot.Name });
+        { FixedSnapshotId = snapshot.Name });
         var fixedRead = await RunNamedQueryToolAsync(client, fixedTool);
         Assert.AreEqual(snapshot.Name, fixedRead.Snapshot!.SnapshotId);
         using var rejected = await client.PostAsJsonAsync($"/api/tools/{fixedTool.Name}/run?scopeRef=/instance",
             new RunToolRequest(JsonSerializer.SerializeToElement(new { request = new { snapshotId = "foreign" } }), ToolRunMode.Execute));
         Assert.IsFalse(rejected.IsSuccessStatusCode);
         var discovery = await Publish(new("list-snapshots", "1.0.0", "1.0.0", ["actualites"], false, false)
-            { Discovery = true });
+        { Discovery = true });
         using var history = await client.PostAsJsonAsync($"/api/tools/{discovery.Name}/run?scopeRef=/instance",
             new RunToolRequest(Empty, ToolRunMode.Execute));
         Assert.AreEqual(HttpStatusCode.OK, history.StatusCode, await history.Content.ReadAsStringAsync());
@@ -108,9 +116,22 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(refresh.Value.SnapshotName, live.Snapshot!.SnapshotId);
         var definitions = services.GetRequiredService<KnowledgeDefinitionService>();
         var active = await definitions.GetAsync(news.Release.Knowledge, default);
-        var historical = await definitions.SetMajorStateAsync(news.Release.Knowledge, 1, KnowledgeMajorState.Historical, active.ETag, default);
+        await definitions.SetMajorStateAsync(news.Release.Knowledge, 1, KnowledgeMajorState.Historical, active.ETag, default);
+    }
+
+    private static async Task VerifyHistoricalQueryAsync(IServiceProvider services, NewsQuery news, KnowledgeSnapshotResource snapshot)
+    {
+        var definitions = services.GetRequiredService<KnowledgeDefinitionService>();
+        var historical = await definitions.GetAsync(news.Release.Knowledge, default);
+        var queries = services.GetRequiredService<DataSourceQueryService>();
+        var request = new DataSourceQueryExecutionRequest { SnapshotId = snapshot.Name, Contribution = "actualites", PageSize = 1 };
         var exact = await queries.ExecuteAsync(news.Query, request, null, null, default);
+        var retained = snapshot.Artifacts.Single(a => a.Contribution?.BindingName == "actualites");
         Assert.AreEqual(snapshot.Name, exact.Snapshot!.SnapshotId);
+        Assert.AreEqual(retained.ArtifactId, exact.Snapshot.ArtifactId);
+        Assert.AreEqual(retained.Content!.Store!.PublicationDigest, exact.Snapshot.PublicationDigest);
+        Assert.AreEqual("A latest", exact.Result.Page.Documents.Single().Value.GetProperty("title").GetString());
+        Assert.IsNotNull(exact.NextCursor);
         await definitions.SetMajorStateAsync(news.Release.Knowledge, 1, KnowledgeMajorState.Retired, historical.ETag, default);
         await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
             queries.ExecuteAsync(news.Query, new() { Cursor = exact.NextCursor }, null, null, default));

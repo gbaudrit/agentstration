@@ -224,7 +224,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                 if (sourceReference is not null)
                 {
                     var choice = new KnowledgeUnitBinding(unitUid, selection.Operations, DataSource: sourceReference,
-                        PublishedQueryTool: queryTool) { PublishedDiscoveryTool = selection.PublishedDiscoveryTool };
+                        PublishedQueryTool: queryTool)
+                    { PublishedDiscoveryTool = selection.PublishedDiscoveryTool };
                     if (choice.PublishedDiscoveryTool is not null)
                     {
                         var candidate = CreateCandidate(owner, new(KnowledgeDefinitionService.Reference(version!), declaration.Policy, [choice]));

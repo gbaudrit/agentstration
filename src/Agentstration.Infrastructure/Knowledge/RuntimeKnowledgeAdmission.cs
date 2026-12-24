@@ -57,7 +57,7 @@ internal sealed class RuntimeKnowledgeAdmission(
             foreach (var tool in use.Tools)
             {
                 var unit = use.Binding.Definition.Units.Single(item => item.UnitUid == tool.Offer.UnitUid);
-                if (!tool.Offer.Contract.RequiresApproval && await AcquisitionTargetAsync(unit.DataSource, tool, consumer, ct) is null) continue;
+                if (!tool.Offer.Contract.RequiresApproval && await AcquisitionTargetAsync(unit.DataSource, tool, consumer, null, ct) is null) continue;
                 var source = tool.Offer.Contract.Source;
                 result.Add(new(DeferredReferencePrefix + tool.Alias, source.Address.Namespace, source.Address.ScopeRef,
                     source.Uid, source.Generation));
@@ -80,7 +80,8 @@ internal sealed class RuntimeKnowledgeAdmission(
     }
 
     private async Task<RuntimeKnowledgeDataSource?> AcquisitionTargetAsync(KnowledgeDataSourceReference? reference,
-        PlannedKnowledgeTool selected, ResourceScopeRef consumer, CancellationToken ct)
+        PlannedKnowledgeTool selected, ResourceScopeRef consumer,
+        Dictionary<(Guid Knowledge, int Major), string>? following, CancellationToken ct)
     {
         var offer = selected.Offer;
         var pin = selected.PinKnowledgeRelease
@@ -99,7 +100,19 @@ internal sealed class RuntimeKnowledgeAdmission(
         {
             if (snapshot.Offer.Discovery != (offer.Operation.Operation == KnowledgeToolNames.ListSnapshots))
                 throw Invalid("knowledge_tool_changed", "Review the selected Knowledge operation.");
-            return new(reference.Address, reference.Uid, reference.Generation) { SnapshotRelease = snapshot.Admission.Release };
+            // A publication between two resolutions must not seal a mixed admission.
+            // Exact choices are independent of Tools following the same major.
+            if (following is not null && snapshot.Offer.FollowMajor && pin is null)
+            {
+                var key = (snapshot.Policy.KnowledgeUid, snapshot.Policy.Major);
+                if (!following.TryAdd(key, snapshot.Admission.ReleaseDigest) && following[key] != snapshot.Admission.ReleaseDigest)
+                    throw Invalid("knowledge_tool_changed", "The Knowledge release changed during admission. Retry the admission.");
+            }
+            return new(reference.Address, reference.Uid, reference.Generation)
+            {
+                SnapshotRelease = snapshot.Admission.Release,
+                ReviewedDigest = snapshot.Admission.ReleaseDigest
+            };
         }
         if (offer.Contract.Snapshot is not null || offer.Operation.Operation == KnowledgeToolNames.ListSnapshots)
             throw Invalid("knowledge_tool_changed", "The reviewed discovery Tool is unavailable.");
@@ -193,6 +206,7 @@ internal sealed class RuntimeKnowledgeAdmission(
         var admittedTools = new List<AdmittedTool>();
         var preparations = new List<PreparedSource>();
         var bindingRefs = new List<AdmittedKnowledgeBinding>();
+        var following = new Dictionary<(Guid Knowledge, int Major), string>();
         foreach (var use in shared)
         {
             var binding = use.Binding;
@@ -206,10 +220,12 @@ internal sealed class RuntimeKnowledgeAdmission(
             foreach (var selected in use.Tools)
             {
                 var unit = resolved.Units.Single(item => item.UnitUid == selected.Offer.UnitUid);
-                admittedTools.Add(Admit(selected.Alias, selected.Offer.Operation,
+                var admitted = Admit(selected.Alias, selected.Offer.Operation,
                     selected.Offer.Contract with { Description = selected.Offer.Description },
-                    Target(unit), consumer, runId, invocationId, agent.ParticipantId, use.Binding.Uid,
-                    await AcquisitionTargetAsync(unit.DataSource, selected, consumer, ct), unit.DataSource?.Generation));
+                    Target(unit), consumer, runId, invocationId, agent.ParticipantId, binding.Uid,
+                    await AcquisitionTargetAsync(unit.DataSource, selected, consumer, following, ct), unit.DataSource?.Generation);
+                admittedTools.Add(admitted.KnowledgeDataSource?.SnapshotRelease is null ? admitted
+                    : admitted with { SnapshotBinding = new(binding.Uid, unit.UnitUid) });
             }
             foreach (var provider in admittedProviders[use.Key])
             {
@@ -276,6 +292,7 @@ internal sealed class RuntimeKnowledgeAdmission(
     {
         try
         {
+            var bindingsByUid = new Dictionary<Guid, KnowledgeBindingResource>();
             foreach (var binding in retained.Bindings)
             {
                 var value = (await resources.GetExactAsync<KnowledgeBindingResource>(binding.Address, ct))?.Value;
@@ -283,9 +300,14 @@ internal sealed class RuntimeKnowledgeAdmission(
                     throw Invalid("knowledge_binding_unavailable", "The admitted Knowledge binding or publication is unavailable.");
                 await RequireUseAsync(value, consumer, ct);
                 _ = await definitions.ResolveAsync(binding.Version, consumer, ct);
+                bindingsByUid[value.Uid] = value;
             }
             foreach (var tool in retained.Tools)
+            {
+                if (tool.KnowledgeDataSource is { SnapshotRelease: not null } snapshot)
+                    RequireSnapshotGrant(tool, snapshot, bindingsByUid);
                 await ReauthorizeToolAsync(tool, consumer, ct);
+            }
             foreach (var source in retained.Contexts)
             {
                 var store = await ReauthorizeToolAsync(source.Tool, consumer, ct);
@@ -301,6 +323,24 @@ internal sealed class RuntimeKnowledgeAdmission(
         {
             throw Invalid("required_context_unavailable", "A required context contribution or bound Tool is unavailable.");
         }
+    }
+
+    // A compatible update can change the binding generation. Check the original unit and
+    // operation separately so that withdrawing discovery leaves an independent read intact.
+    private static void RequireSnapshotGrant(AdmittedTool tool, RuntimeKnowledgeDataSource source,
+        IReadOnlyDictionary<Guid, KnowledgeBindingResource> bindings)
+    {
+        if (tool.SnapshotBinding is { } grant && bindings.TryGetValue(grant.BindingUid, out var binding)
+            && binding.Definition.Units.SingleOrDefault(u => u.UnitUid == grant.UnitUid) is { } unit
+            && unit.DataSource == new KnowledgeDataSourceReference(source.Address, source.Uid, source.Generation)
+            && source.Operation is "query" or KnowledgeToolNames.ListSnapshots
+            && unit.Operations.Contains(new StoreOperationRequirement(source.Operation)))
+        {
+            var selected = source.Operation == KnowledgeToolNames.ListSnapshots ? unit.PublishedDiscoveryTool : unit.PublishedQueryTool;
+            if (selected == new ResourceReference(tool.CanonicalId, tool.Material.ScopeRef, tool.Material.Namespace))
+                return;
+        }
+        throw Invalid("knowledge_tool_changed", "The binding no longer authorizes this Snapshot operation.");
     }
 
     internal async Task<StoreResource?> ReauthorizeToolAsync(AdmittedTool admitted, ResourceScopeRef consumer, CancellationToken ct)
@@ -338,9 +378,12 @@ internal sealed class RuntimeKnowledgeAdmission(
         if (admitted.UsesDataSourceQueryCursor)
         {
             await queryTools.ValidateRetainedUseAsync(tool, source, ct);
-            if (admitted.KnowledgeDataSource?.SnapshotRelease is { } pin
-                && (await queryTools.SnapshotAdmissionAsync(tool, pin, ct))?.Admission.Release != pin)
-                throw Invalid("knowledge_tool_changed", "The admitted Knowledge release is unavailable.");
+            if (admitted.KnowledgeDataSource is { SnapshotRelease: { } pin } retained)
+            {
+                var snapshot = await queryTools.SnapshotAdmissionAsync(tool, pin, ct);
+                if (snapshot?.Admission.Release != pin || snapshot.Value.Admission.ReleaseDigest != retained.ReviewedDigest)
+                    throw Invalid("knowledge_tool_changed", "The admitted Knowledge release is unavailable.");
+            }
         }
         return null;
     }
@@ -424,9 +467,12 @@ internal sealed class RuntimeKnowledgeAdmission(
 
     private static RuntimeExecutionMaterialException Invalid(string code, string message) => new(code, message);
 
+    internal sealed record SnapshotBindingGrant(Guid BindingUid, Guid UnitUid);
+
     internal sealed record AdmittedTool(RuntimeExecutionToolMaterial Material, string CanonicalId, RuntimeBoundToolExposure? Exposure,
         RuntimeKnowledgeDataSource? KnowledgeDataSource = null, bool UsesDataSourceQueryCursor = false)
     {
+        public SnapshotBindingGrant? SnapshotBinding { get; init; }
         public RuntimeBoundResourceReference? Target { get; init; }
         public long? TargetGeneration { get; init; }
     }

@@ -73,7 +73,7 @@ internal sealed class SnapshotQueryMcpTool(DataSourceQueryService queries, ICurr
 {
     public InternalMcpToolDefinition Definition => SnapshotQueryToolDefinitionProvider.Value;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-        { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+    { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken ct)
     {

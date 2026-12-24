@@ -411,7 +411,7 @@ public sealed class DataSourceQueryViewsTests
                 {
                     DisplayName = "Only alpha",
                     Snapshot = snapshot ? new("news", "articles", 1, ["direct"], true, true)
-                        { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily", Discovery = true } : null,
+                    { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily", Discovery = true } : null,
                     Fields = [new("title", Filter: true, Sort: true), new("subtitle", Sort: true), new("Id", Filter: true)],
                     Query = JsonSerializer.SerializeToElement(new { }),
                     Selection = new()
@@ -468,8 +468,11 @@ public sealed class DataSourceQueryViewsTests
             }
             else if (path.EndsWith("/exposure", StringComparison.Ordinal)) body = Exposure;
             else if (path.EndsWith("/snapshots", StringComparison.Ordinal))
-                body = new { items = new[] { new { snapshotId = "snapshot-fixture", producingVersion = "1.0.0",
-                    publishedAt = DateTimeOffset.UnixEpoch, members = new[] { new { contribution = "direct", artifactId = "artifact-fixture" } } } } };
+                body = new
+                {
+                    items = new[] { new { snapshotId = "snapshot-fixture", producingVersion = "1.0.0",
+                    publishedAt = DateTimeOffset.UnixEpoch, members = new[] { new { contribution = "direct", artifactId = "artifact-fixture" } } } }
+                };
             else if (path.EndsWith("/execute", StringComparison.Ordinal))
             {
                 ExecutionQuery = request.RequestUri.Query;

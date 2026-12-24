@@ -32,7 +32,8 @@ public sealed partial class KnowledgeMetadataTests
             {
                 Content = item.Content! with
                 {
-                    Key = "next-" + item.Content.Key, Version = "next-digest",
+                    Key = "next-" + item.Content.Key,
+                    Version = "next-digest",
                     Store = item.Content.Store! with
                     { PublicationId = "next-" + item.Content.Key, PublicationDigest = "next-digest" }
                 }
@@ -45,7 +46,8 @@ public sealed partial class KnowledgeMetadataTests
             {
                 KnowledgeHeads = new Dictionary<string, KnowledgeSnapshotHead>
                 { [KnowledgeSnapshotQueryService.HeadKey(release.KnowledgeUid, 1)] = new(snapshot.Name, snapshot.Uid) },
-                ActiveSnapshotName = snapshot.Name, ActiveSnapshotUid = snapshot.Uid
+                ActiveSnapshotName = snapshot.Name,
+                ActiveSnapshotUid = snapshot.Uid
             });
         }
 
@@ -143,7 +145,7 @@ public sealed partial class KnowledgeMetadataTests
         var first = await f.Releases.PublishAsync("1.0.0");
         var anchor = await Query(first.Version);
         var follow = new DataSourceSnapshotTool("SearchArticles1", first.Version, first.Version, ["json"], true, true)
-            { FieldRights = [new("title", true, true, true)] };
+        { FieldRights = [new("title", true, true, true)] };
         var pinned = follow with { FollowMajor = false };
         var caller = new SnapshotCaller("reviewed", ToolName: follow.Name, ToolVersion: follow.Version);
         Task<SnapshotAdmission> Admit(DataSourceSnapshotTool tool, string? exact = null) =>
@@ -191,7 +193,7 @@ public sealed partial class KnowledgeMetadataTests
             gateway.ListAsync(latest, advanced, new(), f.Scope, default));
 
         var discovery = new DataSourceSnapshotTool("Discover1", first.Version, first.Version, ["json"], false, false)
-            { Discovery = true };
+        { Discovery = true };
         var discoveryCaller = caller with { Exposure = "reviewed-history", ToolName = discovery.Name };
         var listing = await gateway.AuthorizeAsync(anchor, null, discovery, discoveryCaller, f.Scope, default);
         Assert.IsTrue(listing.Discovery);
@@ -217,7 +219,9 @@ public sealed partial class KnowledgeMetadataTests
         });
         var secondSource = other with
         {
-            DataSourceUid = Guid.NewGuid(), DataSourceName = "more-news", PreparedArtifacts = input.PreparedArtifacts
+            DataSourceUid = Guid.NewGuid(),
+            DataSourceName = "more-news",
+            PreparedArtifacts = input.PreparedArtifacts
         };
         f.Core.Store.Add(f.Snapshot(next, "multiple") with { Artifacts = [direct], ProjectionInputs = [input, secondSource] });
         f.Core.Store.Add(f.Snapshot(next, "unproven") with { Artifacts = [direct], ProjectionInputs = [other] });

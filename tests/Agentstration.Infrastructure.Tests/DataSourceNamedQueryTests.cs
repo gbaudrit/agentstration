@@ -178,7 +178,7 @@ public sealed class DataSourceNamedQueryTests
         // The Tool can be narrower than its combined Query. Direct calls use the published policy itself.
         var policy = new DataSourceSnapshotPolicy("news", "articles", 1, ["news", "archive"],
             throughTool || allowCurrent, throughTool || allowExact)
-            { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" };
+        { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" };
         var draft = await fixture.CreateQueryAsync(policy);
         var version = await fixture.PublishAsync(draft, "1.0.0");
         var reference = fixture.Reference(draft.Value) with { Version = throughTool ? version.Version : null };
@@ -274,7 +274,7 @@ public sealed class DataSourceNamedQueryTests
         var input = fixture.Retain("prices", published.AddDays(-1));
         var target = fixture.Seal(input, "a", "0000000000");
         var draft = await fixture.CreateQueryAsync(new("news", "articles", 1, ["news"], true, true)
-            { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" },
+        { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" },
             [new("dataset"), new("businessDate", Return: false, Filter: true)]);
         var version = await fixture.PublishAsync(draft, "1.0.0");
         var reference = fixture.Reference(draft.Value) with { Version = version.Version };
@@ -295,7 +295,8 @@ public sealed class DataSourceNamedQueryTests
 
         Task<DataSourceQueryExecutionResult> Read(DateOnly day) => fixture.Queries.ExecuteAsync(reference, new()
         {
-            SnapshotId = "a", Contribution = "news",
+            SnapshotId = "a",
+            Contribution = "news",
             Filters = [new("businessDate", "eq", JsonSerializer.SerializeToElement(day))]
         }, null, null, default);
         var result = await Read(new(2026, 11, 15));
@@ -455,20 +456,20 @@ public sealed class DataSourceNamedQueryTests
 
         public Task<StoredResource<DataSourceQueryResource>> CreateQueryAsync(DataSourceSnapshotPolicy? snapshot = null,
             IReadOnlyList<DataSourceQueryField>? fields = null) => Queries.CreateAsync(new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = DataSourceResourceKinds.DataSourceQuery,
-            Metadata = new() { Name = "by-dataset" },
-            ScopeRef = owner,
-            Definition = new()
             {
-                DisplayName = "By dataset",
-                Selection = new() { Source = new(source.Name, owner, source.Namespace), SourceUid = source.Uid, AcquisitionScope = owner, Contract = new(profile) },
-                Snapshot = snapshot,
-                Fields = snapshot is null ? null : fields ?? [new("dataset", Filter: true)],
-                Query = snapshot is null ? Json("""{"$filter":"dataset eq 'alpha'"}""") : Json("{}")
-            }
-        }, default);
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataSourceResourceKinds.DataSourceQuery,
+                Metadata = new() { Name = "by-dataset" },
+                ScopeRef = owner,
+                Definition = new()
+                {
+                    DisplayName = "By dataset",
+                    Selection = new() { Source = new(source.Name, owner, source.Namespace), SourceUid = source.Uid, AcquisitionScope = owner, Contract = new(profile) },
+                    Snapshot = snapshot,
+                    Fields = snapshot is null ? null : fields ?? [new("dataset", Filter: true)],
+                    Query = snapshot is null ? Json("""{"$filter":"dataset eq 'alpha'"}""") : Json("{}")
+                }
+            }, default);
 
         public Task<StoredResource<DataSourceQueryResource>> EditQueryAsync(StoredResource<DataSourceQueryResource> draft) =>
             Queries.UpdateAsync(owner, draft.Value.Namespace, draft.Value.Name,

@@ -402,7 +402,7 @@ public sealed class WorkspacePackResourceCatalog(
                         ?? throw new InvalidOperationException("The selected Tool offer is missing.");
                     return new AgentPackInformationBindings.SelectedOperation(selected.UnitKey, selected.Name,
                         AgentPackInformationBindings.OperationContract(selected.Operation, selected.Contract))
-                        { PinKnowledgeRelease = item.PinKnowledgeRelease };
+                    { PinKnowledgeRelease = item.PinKnowledgeRelease };
                 }).ToArray(), JsonOptions);
                 entry["contextProviders"] = JsonSerializer.SerializeToNode((use.ContextProviders ?? []).Select(digest =>
                 {

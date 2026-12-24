@@ -159,7 +159,11 @@ public sealed partial class KnowledgeDefinitionService
         }
         return operation with
         {
-            Current = current, Exact = exact, Discovery = discovery, Members = grant.Members, Tools = selected,
+            Current = current,
+            Exact = exact,
+            Discovery = discovery,
+            Members = grant.Members,
+            Tools = selected,
             Fields = !current && !exact ? [] : operation.Fields.Select(field =>
             {
                 var allowed = grant.Fields.SingleOrDefault(item => item.Name == field.Name);

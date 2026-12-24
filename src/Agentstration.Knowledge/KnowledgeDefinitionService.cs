@@ -218,8 +218,14 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
         publication.Manifest is not null
             ? "sha256:" + Fingerprint(new
             {
-                publication.Knowledge, publication.KnowledgeUid, publication.Version, publication.DisplayName,
-                publication.Description, publication.Units, publication.Manifest, publication.Components
+                publication.Knowledge,
+                publication.KnowledgeUid,
+                publication.Version,
+                publication.DisplayName,
+                publication.Description,
+                publication.Units,
+                publication.Manifest,
+                publication.Components
             })
             : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { publication.Knowledge, publication.KnowledgeUid, publication.Version, publication.DisplayName, publication.Description, publication.Units },

@@ -25,8 +25,12 @@ public sealed partial class KnowledgeMetadataTests
         var access = f.Access(v);
         var store = f.Core.Store;
         for (var index = 0; index < 1001; index++)
-            store.Add(f.Core.Snapshot with { Uid = Guid.NewGuid(), Metadata = new() { Name = $"other-{index}" },
-                KnowledgeSourceUid = Guid.NewGuid() });
+            store.Add(f.Core.Snapshot with
+            {
+                Uid = Guid.NewGuid(),
+                Metadata = new() { Name = $"other-{index}" },
+                KnowledgeSourceUid = Guid.NewGuid()
+            });
         var mixed = f.Snapshot(v, "a");
         var visible = mixed.Artifacts[0];
         var hidden = mixed.Artifacts[1];
@@ -34,8 +38,12 @@ public sealed partial class KnowledgeMetadataTests
         store.Add(mixed with { Artifacts = [visible, hidden, hidden with { ArtifactId = "summary", Contribution = new("derived", f.SourceUid) }] });
         store.Add(f.Snapshot(v, "b") with { Artifacts = [hidden] });
         store.Add(f.Snapshot(v, "c") with { Artifacts = [empty] });
-        store.Add(f.Snapshot(v, "private") with { PublicationPartition = new(f.Scope, mixed.Namespace,
-            KnowledgeResourceKinds.KnowledgeSnapshotObservedState, f.Core.Observed.Name), PublishedBy = Guid.NewGuid() });
+        store.Add(f.Snapshot(v, "private") with
+        {
+            PublicationPartition = new(f.Scope, mixed.Namespace,
+            KnowledgeResourceKinds.KnowledgeSnapshotObservedState, f.Core.Observed.Name),
+            PublishedBy = Guid.NewGuid()
+        });
         f.Denied.Add("other");
         var day = mixed.PublishedAt;
         var reader = f.Reader();
@@ -102,7 +110,8 @@ public sealed partial class KnowledgeMetadataTests
         store.Add(f.Snapshot(v1, "other-knowledge") with { KnowledgeUid = Guid.NewGuid() });
         var observed = f.Core.Observed with
         {
-            ActiveSnapshotName = successor.Name, ActiveSnapshotUid = successor.Uid,
+            ActiveSnapshotName = successor.Name,
+            ActiveSnapshotUid = successor.Uid,
             KnowledgeHeads = new Dictionary<string, KnowledgeSnapshotHead>
             {
                 [KnowledgeSnapshotQueryService.HeadKey(v1.KnowledgeUid, 1)] = new(refreshed.Name, refreshed.Uid),
@@ -218,12 +227,14 @@ public sealed partial class KnowledgeMetadataTests
         var binding = new KnowledgeDataSourceBinding { Name = "json", DataSource = new("news", f.Scope) };
         var flow = new ResolvedKnowledgeFlowBinding("knowledge-projection-builtin", ResourceNamespace.Default,
             "1.0.0", false, JsonSerializer.SerializeToElement(new { type = "object" }),
-            KnowledgeBuiltinSchemas.ArtifactManifestOutput, KnowledgeFlowContracts.Projection) { ScopeRef = f.Scope };
+            KnowledgeBuiltinSchemas.ArtifactManifestOutput, KnowledgeFlowContracts.Projection)
+        { ScopeRef = f.Scope };
         var source = f.Core.Source with
         {
             Definition = f.Core.Source.Definition with
             {
-                KnowledgeVersion = access.Version, DataSources = [binding],
+                KnowledgeVersion = access.Version,
+                DataSources = [binding],
                 ProjectionFlow = new() { Name = flow.Name, ScopeRef = f.Scope }
             },
             Composition = new() { ProjectionFlow = flow, DataSources = [dependency], DependencyHash = "pinned" }
@@ -310,20 +321,31 @@ public sealed partial class KnowledgeMetadataTests
             var day = new DateTimeOffset(2026, 11, 17, 0, 0, 0, TimeSpan.Zero);
             return Core.Snapshot with
             {
-                Metadata = new() { Name = name }, Uid = Guid.NewGuid(), PublishedAt = day,
-                KnowledgeVersion = KnowledgeDefinitionService.Reference(release), KnowledgeUid = release.KnowledgeUid,
+                Metadata = new() { Name = name },
+                Uid = Guid.NewGuid(),
+                PublishedAt = day,
+                KnowledgeVersion = KnowledgeDefinitionService.Reference(release),
+                KnowledgeUid = release.KnowledgeUid,
                 ProducingVersion = release.Version,
                 ProjectionInputs = Core.Snapshot.Artifacts.Select((artifact, i) => new KnowledgeProjectionInputEvidence
                 {
-                    BindingName = bindings[i], DataSourceUid = SourceUid, DataSourceName = "news", DataSourceGeneration = 1,
-                    DataSourceScopeRef = Scope, DataSourceNamespace = Core.Source.Namespace, AcquisitionUid = Guid.NewGuid(),
-                    AcquisitionId = $"acquisition-{i}", AcquiredAt = day.AddDays(-1), AcquisitionFlowRunId = "flow",
+                    BindingName = bindings[i],
+                    DataSourceUid = SourceUid,
+                    DataSourceName = "news",
+                    DataSourceGeneration = 1,
+                    DataSourceScopeRef = Scope,
+                    DataSourceNamespace = Core.Source.Namespace,
+                    AcquisitionUid = Guid.NewGuid(),
+                    AcquisitionId = $"acquisition-{i}",
+                    AcquiredAt = day.AddDays(-1),
+                    AcquisitionFlowRunId = "flow",
                     PreparedArtifacts = [new() { ArtifactId = $"prepared-{i}", Disposition = KnowledgeArtifactDisposition.Publishable,
                         Kind = KnowledgeArtifactKind.Durable }]
                 }).ToArray(),
                 Artifacts = Core.Snapshot.Artifacts.Select((artifact, i) => artifact with
                 {
-                    PreparedArtifactId = $"prepared-{i}", Contribution = new(bindings[i], SourceUid),
+                    PreparedArtifactId = $"prepared-{i}",
+                    Contribution = new(bindings[i], SourceUid),
                     Content = artifact.Content! with { Key = artifact.Content.Store!.PublicationId }
                 }).ToArray()
             };

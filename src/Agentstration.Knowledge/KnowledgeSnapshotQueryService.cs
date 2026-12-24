@@ -95,7 +95,8 @@ public sealed partial class KnowledgeSnapshotQueryService(
             return new(access, release, source, caller, workspace, consumer);
         }
         catch (Exception ex) when (ex is KnowledgeSourceNotFoundException or KnowledgeSourceValidationException
-            or KnowledgeProjectionException or ResourceScopeAccessDeniedException) { throw Unavailable(); }
+            or KnowledgeProjectionException or ResourceScopeAccessDeniedException)
+        { throw Unavailable(); }
     }
 
     private async Task<T?> GetAsync<T>(Scope scope, ScopedResourceAddress address, CancellationToken ct) where T : Resource

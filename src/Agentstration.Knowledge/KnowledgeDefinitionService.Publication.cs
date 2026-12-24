@@ -48,8 +48,16 @@ public sealed partial class KnowledgeDefinitionService
     public static string ToolDigest(DataSourceQueryVersionResource query, KnowledgeReleaseTool tool) =>
         Fingerprint(new
         {
-            query.QueryName, query.Version, query.DefinitionDigest, query.ContractDigest,
-            tool.Name, ToolVersion = tool.Version, tool.Current, tool.Exact, tool.Fixed, tool.Discovery
+            query.QueryName,
+            query.Version,
+            query.DefinitionDigest,
+            query.ContractDigest,
+            tool.Name,
+            ToolVersion = tool.Version,
+            tool.Current,
+            tool.Exact,
+            tool.Fixed,
+            tool.Discovery
         });
 
     private static void Match(string? declared, string actual)
@@ -141,15 +149,27 @@ public sealed partial class KnowledgeDefinitionService
             }).ToArray();
             operations.Add(operation with
             {
-                Tools = tools, ModelDigest = model, DefinitionDigest = query.DefinitionDigest, ContractDigest = query.ContractDigest
+                Tools = tools,
+                ModelDigest = model,
+                DefinitionDigest = query.DefinitionDigest,
+                ContractDigest = query.ContractDigest
             });
             var selection = query.Definition.Selection;
             var profile = selection.Contract.Profile;
             var defaults = Fingerprint(new
             {
-                selection.Source, selection.SourceUid, selection.AcquisitionScope, selection.Direct,
-                policy.Projection, policy.ProjectionUid, profile.Id, profile.Version, profile.Encoding,
-                query.Definition.Query, shape.RowSchema, shape.GroupSchema,
+                selection.Source,
+                selection.SourceUid,
+                selection.AcquisitionScope,
+                selection.Direct,
+                policy.Projection,
+                policy.ProjectionUid,
+                profile.Id,
+                profile.Version,
+                profile.Encoding,
+                query.Definition.Query,
+                shape.RowSchema,
+                shape.GroupSchema,
                 Fields = fields.Select(field => shape.AvailableFields.SingleOrDefault(item => item.Name == field.Name)
                     ?? throw InvalidRelease("A required field has no published schema.")).ToArray()
             });

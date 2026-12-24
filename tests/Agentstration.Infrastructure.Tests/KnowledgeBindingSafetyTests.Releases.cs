@@ -1,8 +1,5 @@
 using System.Text.Json;
 using Agentstration.DataSources.Contracts;
-using Agentstration.Runtime.Abstractions;
-using Agentstration.Stores;
-using Moq;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.Packs;
 using Agentstration.Knowledge;
@@ -11,6 +8,9 @@ using Agentstration.Packs.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Stores;
+using Moq;
 
 namespace Agentstration.Infrastructure.Tests;
 
@@ -63,7 +63,9 @@ public sealed partial class KnowledgeBindingSafetyTests
         var writes = fixture.Resources.Writes;
         var document = new BootstrapResourceDocument
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Knowledge, Metadata = new() { Name = ReleaseAddress.Name },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Knowledge,
+            Metadata = new() { Name = ReleaseAddress.Name },
             Definition = JsonSerializer.SerializeToElement(new { content = draft, publish = release.Version }, JsonSerializerOptions.Web)
         };
         PackResourceDocument Entry(KnowledgeDefinition definition) => new("knowledge.yaml", document.ApiVersion, document.Kind,
@@ -83,8 +85,14 @@ public sealed partial class KnowledgeBindingSafetyTests
 
         var owner = await service.GetAsync(ReleaseAddress, default);
         var historical = await service.SetMajorStateAsync(ReleaseAddress, 1, KnowledgeMajorState.Historical, owner.ETag, default);
-        var target = new ManagedPackResource { Kind = document.Kind, Name = ReleaseAddress.Name,
-            Path = entry.Path, Namespace = Namespace, VersionToken = historical.ETag };
+        var target = new ManagedPackResource
+        {
+            Kind = document.Kind,
+            Name = ReleaseAddress.Name,
+            Path = entry.Path,
+            Namespace = Namespace,
+            VersionToken = historical.ETag
+        };
         writes = fixture.Resources.Writes;
         await pack.PublishAsync(entry, target, default);
         Assert.AreEqual(writes, fixture.Resources.Writes);
@@ -155,8 +163,12 @@ public sealed partial class KnowledgeBindingSafetyTests
         var version = await Releases(fixture).PublishAsync("1.0.0");
         var source = new DataSourceResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = Scope, Kind = DataSourceResourceKinds.DataSource,
-            Uid = version.Components!.Single().SourceUid, Generation = 1, Metadata = new() { Name = "news", Namespace = Namespace },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = Scope,
+            Kind = DataSourceResourceKinds.DataSource,
+            Uid = version.Components!.Single().SourceUid,
+            Generation = 1,
+            Metadata = new() { Name = "news", Namespace = Namespace },
             Definition = new() { Enabled = true, DisplayName = "News", Profile = new("news-profile", Scope, Namespace) }
         };
         fixture.Resources.Add(source);
@@ -178,10 +190,14 @@ public sealed partial class KnowledgeBindingSafetyTests
         var context = new BootstrapResourceOperationContext("knowledge", ".", BootstrapProfileScope.Instance);
         var document = new BootstrapResourceDocument
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = KnowledgeKinds.Binding, Metadata = new() { Name = "published" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Binding,
+            Metadata = new() { Name = "published" },
             Definition = JsonSerializer.SerializeToElement(new
             {
-                knowledge = new { name = ReleaseAddress.Name }, version = version.Version, policy = Shared,
+                knowledge = new { name = ReleaseAddress.Name },
+                version = version.Version,
+                policy = Shared,
                 units = new[] { new { unit = "articles", operations = unit.Operations, dataSource = new { name = source.Name },
                     publishedQueryTool = unit.PublishedQueryTool } }
             }, JsonSerializerOptions.Web)
@@ -202,7 +218,7 @@ public sealed partial class KnowledgeBindingSafetyTests
                 false, null, new(false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)))
             {
                 Snapshot = new(name, "1.0.0", "1.0.0", ["news"], operation == query, operation == query)
-                    { Discovery = operation == discovery }
+                { Discovery = operation == discovery }
             };
             tools.Setup(value => value.DescribeAsync(It.IsAny<KnowledgeBindingResource>(), It.IsAny<KnowledgeUnitBinding>(),
                 operation, It.IsAny<CancellationToken>())).ReturnsAsync(contract);
@@ -226,7 +242,7 @@ public sealed partial class KnowledgeBindingSafetyTests
             Assert.IsTrue(pinned.Single().Tools.Single().PinKnowledgeRelease);
         }
         var grant = new KnowledgeReleaseGrant("articles", "titles", [], ["news"], false, false, ["Discover1"])
-            { Discovery = true };
+        { Discovery = true };
         var policy = new KnowledgeReleasePolicy(1) { Grants = [grant] };
         var metadata = KnowledgeDefinitionService.RequireOperation(version, policy, "articles", "titles", "Discover1");
         Assert.IsTrue(metadata.Discovery);
@@ -246,7 +262,7 @@ public sealed partial class KnowledgeBindingSafetyTests
             "local", JsonSerializer.SerializeToElement(new { type = "object" }), null, "Titles", null,
             false, null, new(false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)));
         var baseline = new DataSourceSnapshotTool("read", "1.0.0", "1.0.0", ["news"], false, true)
-            { FieldRights = [new("title", Sort: true)] };
+        { FieldRights = [new("title", Sort: true)] };
         string Fingerprint(DataSourceSnapshotTool policy) =>
             AgentPackInformationBindings.OperationContract(query, contract with { Snapshot = policy });
         foreach (var changed in new[] { baseline with { FollowMajor = false }, baseline with { Current = true },
@@ -257,7 +273,7 @@ public sealed partial class KnowledgeBindingSafetyTests
         Assert.AreNotEqual(Fingerprint(baseline), Fingerprint(fixedChoice));
         Assert.AreEqual(Fingerprint(fixedChoice), Fingerprint(fixedChoice with { FixedSnapshotId = "mapped-evidence" }));
         var selection = new AgentPackInformationBindings.SelectedOperation("articles", "read", Fingerprint(baseline))
-            { PinKnowledgeRelease = true };
+        { PinKnowledgeRelease = true };
         var portable = JsonSerializer.Serialize(selection, JsonSerializerOptions.Web);
         Assert.IsTrue(JsonSerializer.Deserialize<AgentPackInformationBindings.SelectedOperation>(portable,
             JsonSerializerOptions.Web)!.PinKnowledgeRelease);
@@ -289,15 +305,23 @@ public sealed partial class KnowledgeBindingSafetyTests
         var projection = new ScopedResourceAddress(Scope, Namespace, ProjectionKinds.Projection, "news-feed");
         fixture.Resources.Add(new ProjectionResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = Scope, Kind = projection.Kind, Uid = projectionUid, Generation = 1,
-            Metadata = new() { Name = projection.Name, Namespace = Namespace }, Definition = new() { DisplayName = "News" }
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = Scope,
+            Kind = projection.Kind,
+            Uid = projectionUid,
+            Generation = 1,
+            Metadata = new() { Name = projection.Name, Namespace = Namespace },
+            Definition = new() { DisplayName = "News" }
         });
         var one = KnowledgeDefinitionService.Reference(first);
         for (var i = 0; i < 1000; i++)
             fixture.Resources.Add(first with
             {
                 Metadata = first.Metadata with { Name = $"unrelated-{i}" },
-                KnowledgeUid = Guid.NewGuid(), Uid = Guid.NewGuid(), Manifest = null, Components = null
+                KnowledgeUid = Guid.NewGuid(),
+                Uid = Guid.NewGuid(),
+                Manifest = null,
+                Components = null
             });
         var two = KnowledgeDefinitionService.Reference(await releases.PublishAsync("2.0.0"));
         Assert.HasCount(2, await service.ListVersionsAsync(ReleaseAddress, 0, 100, default));

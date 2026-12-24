@@ -113,7 +113,9 @@ internal static class DataSourceQueryEndpoints
             var owner = (await service.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct)).Value;
             return Results.Ok(await service.ListSnapshotsAsync(new()
             {
-                Query = new(name, owner.ScopeRef, owner.Namespace), QueryUid = owner.Uid, Version = version
+                Query = new(name, owner.ScopeRef, owner.Namespace),
+                QueryUid = owner.Uid,
+                Version = version
             }, body, ct));
         })).WithSummary("List authorized Snapshot members by publication time without reading their content")
             .Produces<System.Text.Json.JsonElement>().RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);

@@ -377,8 +377,10 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
                 result.Add(new(new(AgentstrationToolProvider.ToolResourceName(version.Name), version.ScopeRef, version.Namespace),
                     query.QueryUid, query.Query.Name, relay.Version, query.Version, acquisition, DisplayName: relay.DisplayName,
                     Definition: new(version.DefinitionName, version.ScopeRef, version.Namespace), Managed: managed, Exposed: exposure?.Enabled ?? true)
-                { Snapshot = relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(b => b.Path == "/offer")
-                    ?.Value.Deserialize<DataSourceSnapshotTool>(Json) });
+                {
+                    Snapshot = relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(b => b.Path == "/offer")
+                    ?.Value.Deserialize<DataSourceSnapshotTool>(Json)
+                });
             }
             else
             {

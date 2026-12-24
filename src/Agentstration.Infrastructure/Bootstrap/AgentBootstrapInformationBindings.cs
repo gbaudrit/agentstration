@@ -152,7 +152,7 @@ internal sealed class AgentBootstrapInformationBindings(KnowledgeBindingService 
             if (operation.PinKnowledgeRelease && selected.Contract.Snapshot is not { FollowMajor: true })
                 throw Invalid("knowledge_operation_unavailable");
             return new RuntimeKnowledgeOperationSelection(selected.UnitUid, selected.Name)
-                { PinKnowledgeRelease = operation.PinKnowledgeRelease };
+            { PinKnowledgeRelease = operation.PinKnowledgeRelease };
         }).ToArray();
         var context = providers.Select(name => binding.ContextProviderPublications.Where(item =>
             item.Definition.Name == name && item.BindingGeneration == binding.Generation && item.Version == binding.Definition.Version)

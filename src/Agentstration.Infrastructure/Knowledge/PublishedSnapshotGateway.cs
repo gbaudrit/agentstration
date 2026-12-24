@@ -58,9 +58,9 @@ internal sealed class PublishedSnapshotGateway(KnowledgeDefinitionService defini
             tool?.Discovery == true ? [] : tool?.FieldRights ?? baseline.Fields,
             tool?.Members ?? baseline.Members, tool?.Current ?? baseline.Current,
             tool is null ? baseline.Exact : tool.Exact || tool.FixedSnapshotId is not null, tool is null ? [] : [tool.Name])
-            { Discovery = tool?.Discovery ?? baseline.Discovery };
+        { Discovery = tool?.Discovery ?? baseline.Discovery };
         var authorization = new KnowledgeReleasePolicy(policy.Major, tool?.FollowMajor == true ? null : approved.Version)
-            { Grants = [grant] };
+        { Grants = [grant] };
         var selected = release is null || release == approved.Version
             ? await definitions.ResolveReleaseAsync(KnowledgeDefinitionService.Reference(approved),
                 release is null ? authorization : authorization with { ExactVersion = approved.Version }, consumer, ct)
@@ -71,8 +71,20 @@ internal sealed class PublishedSnapshotGateway(KnowledgeDefinitionService defini
         if (tool?.Discovery != true && !operation.Fields.Where(f => f.Return).Select(f => f.Name).Order()
             .SequenceEqual(baseline.Fields.Where(f => f.Return).Select(f => f.Name).Order())) throw Invalid();
         var user = current.Current;
-        var authority = Hash(new { consumer, user.PrincipalId, user.WorkspaceId, user.TenantId, user.VerifiedOrigin,
-            anchor.QueryUid, anchor.Uid, selected.Digest, operation, tool, caller });
+        var authority = Hash(new
+        {
+            consumer,
+            user.PrincipalId,
+            user.WorkspaceId,
+            user.TenantId,
+            user.VerifiedOrigin,
+            anchor.QueryUid,
+            anchor.Uid,
+            selected.Digest,
+            operation,
+            tool,
+            caller
+        });
         return new SnapshotAdmission(selected.Version, selected.Digest, operation.QueryVersion, operation.DefinitionDigest,
             operation.ContractDigest, operation.Fields, operation.Members, operation.Current, operation.Exact, operation.Discovery, authority);
     });
@@ -108,8 +120,13 @@ internal sealed class PublishedSnapshotGateway(KnowledgeDefinitionService defini
         var page = await Snapshots.ListAsync(access, new(search.PublishedFrom, search.PublishedBefore, search.PageSize, search.Cursor), ct);
         return JsonSerializer.SerializeToElement(new
         {
-            Items = page.Items.Select(item => new { item.SnapshotId, item.PublishedAt, item.ProducingVersion,
-                Members = item.Members.Select(m => new { Contribution = m.Contribution.BindingName, m.ArtifactId }) }),
+            Items = page.Items.Select(item => new
+            {
+                item.SnapshotId,
+                item.PublishedAt,
+                item.ProducingVersion,
+                Members = item.Members.Select(m => new { Contribution = m.Contribution.BindingName, m.ArtifactId })
+            }),
             page.NextCursor,
             Result = new { page.CursorExpiresAt }
         }, JsonSerializerOptions.Web);
@@ -150,8 +167,20 @@ internal sealed class PublishedSnapshotGateway(KnowledgeDefinitionService defini
     {
         var user = current.Current;
         var scope = caller.ExecutionScope ?? consumer;
-        var key = Hash(new { consumer, scope, user.PrincipalId, user.WorkspaceId, user.TenantId, user.VerifiedOrigin,
-            caller.RunId, caller.Invocation, caller.Transient, access.ProjectionUid, admission.ReleaseDigest });
+        var key = Hash(new
+        {
+            consumer,
+            scope,
+            user.PrincipalId,
+            user.WorkspaceId,
+            user.TenantId,
+            user.VerifiedOrigin,
+            caller.RunId,
+            caller.Invocation,
+            caller.Transient,
+            access.ProjectionUid,
+            admission.ReleaseDigest
+        });
         var states = services.GetRequiredService<IRuntimeExecutionStateStore>();
         // Only the logical reference is durable. An evictable cache could redirect retries after a restart.
         async Task<Pin?> LoadAsync() =>

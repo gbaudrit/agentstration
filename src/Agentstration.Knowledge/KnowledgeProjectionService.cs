@@ -1105,7 +1105,8 @@ public sealed partial class KnowledgeProjectionService(
             var heads = KnowledgeSnapshotQueryService.WithHead(current?.Value, snapshot, release);
             var observed = preserveActive ? current!.Value with
             {
-                Generation = checked(current.Value.Generation + 1), KnowledgeHeads = heads
+                Generation = checked(current.Value.Generation + 1),
+                KnowledgeHeads = heads
             } : new KnowledgeSnapshotObservedResource
             {
                 KnowledgeHeads = heads,
