@@ -122,6 +122,12 @@ public static class StoresApi
             .Produces<StoreResource>().WithSummary("Detach a producer and retain previously published content")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
 
+        group.MapPost("/{name}/adopt/preview", (string scopeRef, string? resourceNamespace, string name, AdoptStoreModelRequest body,
+            HttpContext http, StoreService spaces, CancellationToken ct) => ExecuteAsync(async () => Results.Ok(
+                await spaces.PreviewAdoptionAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
+                    body, http.Request.Headers.IfMatch.FirstOrDefault(), ct))))
+            .Produces<StoreModelAdoptionPreview>().WithSummary("Check provider compatibility and preview Store model changes")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         group.MapPost("/{name}/adopt", (string scopeRef, string? resourceNamespace, string name, AdoptStoreModelRequest body,
             HttpContext http, StoreService spaces, CancellationToken ct) => ExecuteAsync(async () => Result(
                 await spaces.AdoptAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(resourceNamespace), name,
