@@ -1,0 +1,71 @@
+name: "Operational qualification - Review Task"
+description: "Qualify the delivered capability under explicitly approved operational conditions."
+title: "Qualify SCOPE operational behavior"
+type: "Review Task"
+labels:
+  - "review:operational"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace SCOPE with the explicit capability or scenario. Attach to its actual operational qualification Stage or other genuine qualification scope. Verify implementation prerequisites and documented authorized environment. Use existing evidence and bounded approved fixtures; distinguish offline checks from actual operational execution. Do not provision, change or remove shared infrastructure, retrieve credentials, or execute external actions without explicit authorization. Record limitations and human checkpoints rather than claiming success. Confirmed in-scope defects use the owning remediation process; the review remains independent of corrections."
+  - type: "input"
+    id: "subject"
+    attributes:
+      label: "Capability and qualification Stage"
+      description: "Link the Feature, applicable operational Stage and optional Task Group."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible reviewer"
+      description: "Identify the reviewer and any independence or access limitations."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "context"
+    attributes:
+      label: "Review context and prerequisites"
+      description: "Identify the reviewed scope, exact baseline or revision, applicable delivery target, planned release if assigned, and genuine prerequisites."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve the mandatory review objectives; record non-applicability and actual evidence explicitly."
+      value: |-
+        - [ ] Verify the exact candidate revision, deployment identity, scope, approved test environment and operational acceptance criteria.
+        - [ ] Verify prerequisites, authorized fixtures, ownership, relevant configuration, time/cost limits and cleanup responsibilities before executing any approved operational checks.
+        - [ ] Execute the applicable authorized qualification or record why execution is unavailable; distinguish actual operational outcomes from offline evidence.
+        - [ ] Record sanitized evidence of observed behavior, errors, lifecycle outcomes and any applicable recovery checks, without exposing credentials or sensitive content.
+        - [ ] Record findings, remediation disposition, exceptions, remaining limitations and the independent qualification conclusion; do not waive required live checks or delivery gates.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Review result"
+      description: "Document actual evidence, findings, dispositions, limitations and the independent conclusion; never infer readiness from issue status."
+      value: |-
+        ```yaml
+        review:
+          template: ".github/ISSUE_TEMPLATE/operational-review.yml"
+          reviewedRevision: pending
+          conclusion: pending # pending | accepted | incomplete | rejected
+          evidence: []
+          findings: []
+          exceptions: []
+          limitations: []
+        ```
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true
