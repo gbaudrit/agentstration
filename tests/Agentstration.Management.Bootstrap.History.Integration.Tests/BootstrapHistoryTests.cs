@@ -17,6 +17,7 @@ using static Agentstration.Management.Tests.BootstrapApplicationTestFixture;
 
 namespace Agentstration.Management.Tests;
 
+[TestClass]
 public sealed partial class DeclarativeBootstrapTests
 {
     [TestMethod]
@@ -47,7 +48,7 @@ public sealed partial class DeclarativeBootstrapTests
     [DataRow(BootstrapApplicationSource.Startup, true)]
     public async Task ScopedOutcomesSurviveHostRestart(BootstrapApplicationSource source, bool partial)
     {
-        using var catalog = new PlanCatalog();
+        using var catalog = new ApplicationCatalog();
         await catalog.ProfileAsync("history", "tenant", """
             apiVersion: agentstration.io/v1
             kind: Parameter
@@ -63,7 +64,7 @@ public sealed partial class DeclarativeBootstrapTests
         var gate = new LoadTestGate { ResourceName = observeRegistration ? "first" : "second", Fail = partial };
         if (!observeRegistration) gate.Release.SetResult();
 
-        WebApplicationFactory<Program> CreateHost() => PlanFactory(catalog, gate).WithWebHostBuilder(builder =>
+        WebApplicationFactory<Program> CreateHost() => LoadTestFactory(gate, catalog.Path).WithWebHostBuilder(builder =>
         {
             // Testing otherwise assigns new plane databases to every host, invalidating the built-in Flow pins.
             builder.UseSetting("Data:Directory", Path.Combine(catalog.Path, "data"));
@@ -176,7 +177,7 @@ public sealed partial class DeclarativeBootstrapTests
     [DataRow(BootstrapProfileScope.Workspace)]
     public async Task NestedFlowHistoryPreservesPinnedContentAndOriginalTarget(BootstrapProfileScope level)
     {
-        using var catalog = new PlanCatalog();
+        using var catalog = new ApplicationCatalog();
         var yaml = await File.ReadAllTextAsync(Path.Combine(FindRepositoryRoot(), "deploy", "bootstrap", "profiles",
             "bootstrap-workspace-example", "10-flow.yaml"));
         await catalog.ProfileAsync("bootstrap", level.ToString(), yaml, version: "2.3.4");
@@ -190,7 +191,7 @@ public sealed partial class DeclarativeBootstrapTests
         var workFile = Path.Combine(data.FullName, "plan.yaml");
         await File.WriteAllTextAsync(workFile, "epic: initial");
 
-        await using var factory = PlanFactory(catalog);
+        await using var factory = LoadTestFactory(catalogPath: catalog.Path);
         using var client = factory.CreateClient();
         var context = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         await using var services = factory.Services.CreateAsyncScope();

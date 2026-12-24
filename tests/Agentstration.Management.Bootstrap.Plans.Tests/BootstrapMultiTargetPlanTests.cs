@@ -176,10 +176,6 @@ public sealed partial class DeclarativeBootstrapTests
         await writer.WriteAsync(contents);
     }
 
-    private static async Task<ScopedBootstrapApplication[]> HistoryAsync(HttpClient client, string profileId, string version, ResourceScopeRef scope) =>
-        (await client.GetFromJsonAsync<ScopedBootstrapApplication[]>(
-            $"/api/bootstrap/applied-profiles/{profileId}/versions/{version}/applications?scope={Uri.EscapeDataString(scope.Value)}"))!;
-
     [TestMethod]
     public async Task PlanRejectsUnknownFutureTargetsForgedWorkspaceOwnershipAndUnknownBindingProducers()
     {
@@ -305,11 +301,8 @@ public sealed partial class DeclarativeBootstrapTests
     }
 
     private static WebApplicationFactory<Program> PlanFactory(PlanCatalog catalog, LoadTestGate? gate = null) =>
-        LoadTestFactory(gate).WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("Agentstration:Bootstrap:Path", catalog.Path);
-            builder.ConfigureServices(services => services.AddScoped<IBootstrapResourceHandler>(_ => new PlanProbeHandler(catalog)));
-        });
+        LoadTestFactory(gate, catalog.Path).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddScoped<IBootstrapResourceHandler>(_ => new PlanProbeHandler(catalog))));
 
     private sealed class PlanProbeHandler(PlanCatalog catalog) : IBootstrapResourceHandler
     {
@@ -333,15 +326,14 @@ public sealed partial class DeclarativeBootstrapTests
 
     private sealed class PlanCatalog : IDisposable
     {
+        private readonly ApplicationCatalog catalog = new();
         public JsonElement? Reference { get; set; }
-        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agentstration-plan-" + Guid.NewGuid().ToString("N"));
-        public async Task ProfileAsync(string name, string scope, string content, string bindings = "", string version = "1.0.0")
-        {
-            var directory = System.IO.Path.Combine(Path, name);
-            Directory.CreateDirectory(directory);
-            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "profile.yaml"), $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata: {{ name: {name} }}\ndefinition:\n  displayName: {name}\n  version: {version}\n  targetScope: {scope}\n{bindings}");
-            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "10.yaml"), content);
-        }
+        public string Path => catalog.Path;
+        public void Dispose() => catalog.Dispose();
+
+        public Task ProfileAsync(string name, string scope, string content, string bindings = "") =>
+            catalog.ProfileAsync(name, scope, content, bindings);
+
         public async Task WriteAsync()
         {
             await ProfileAsync("instance", "instance", "apiVersion: agentstration.io/v1\nkind: Tenant\nmetadata: { name: plan-tenant }\ndefinition: { displayName: Plan Tenant }\n");
@@ -352,6 +344,5 @@ public sealed partial class DeclarativeBootstrapTests
             File.Copy(System.IO.Path.Combine(root, "20-entry.yaml"), System.IO.Path.Combine(directory, "20-entry.yaml"));
             await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "30-parameter.yaml"), "apiVersion: agentstration.io/v1\nkind: PlanProbe\nmetadata: { name: plan-consumer }\ndefinition:\n  reference: { binding: origin }\n");
         }
-        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 }

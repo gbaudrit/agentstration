@@ -11,6 +11,8 @@
     <Project Path="tests/Agentstration.Management.Bootstrap.Scenarios.Tests/Agentstration.Management.Bootstrap.Scenarios.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Bootstrap.Progress.Tests/Agentstration.Management.Bootstrap.Progress.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Bootstrap.Plans.Tests/Agentstration.Management.Bootstrap.Plans.Tests.csproj" />
+    <Project Path="tests/Agentstration.Management.Bootstrap.Composition.Integration.Tests/Agentstration.Management.Bootstrap.Composition.Integration.Tests.csproj" />
+    <Project Path="tests/Agentstration.Management.Bootstrap.History.Integration.Tests/Agentstration.Management.Bootstrap.History.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.ModelProviders.Integration.Tests/Agentstration.ModelProviders.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.Extensions.Foundry.Integration.Tests/Agentstration.Extensions.Foundry.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.Extensions.LocalAI.Integration.Tests/Agentstration.Extensions.LocalAI.Integration.Tests.csproj" />

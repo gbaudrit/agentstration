@@ -13,6 +13,95 @@ namespace Agentstration.Management.Tests;
 public sealed partial class AepEnrollmentTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SharedKeyAnnouncementProvesPossessionAndCreatesTheRegistration(bool provisionContributions)
+    {
+        var recorder = new RecordingResourceProvisioner();
+        var handler = new EnrollmentLifecycleHandler("extension.shared-key");
+        var path = Path.GetTempFileName();
+        var sharedKey = new string('s', 43);
+        await File.WriteAllTextAsync(path, sharedKey + "\n");
+        try
+        {
+            await using var factory = EnrollmentFactory().WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting("Agentstration:Extensions:extension.shared-key:EnrollmentMode", "SharedKeyFile");
+                builder.UseSetting("Agentstration:Extensions:extension.shared-key:SharedKeyFile:Path", path);
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<IAepEnrollmentResourceProvisioner>();
+                    if (provisionContributions)
+                    {
+                        services.AddSingleton<IAepEnrollmentResourceProvisioner>(recorder);
+                        services.RemoveAll<IHttpClientFactory>();
+                        services.AddSingleton<IHttpClientFactory>(new EnrollmentHttpClientFactory(handler));
+                    }
+                });
+            });
+            var context = await GetBootstrapContextAsync(factory);
+            var service = factory.Services.GetRequiredService<AepEnrollmentService>();
+            var announcement = new AepEnrollmentAnnouncement(
+                Guid.NewGuid(),
+                new AepExtensionIdentity("extension.shared-key", "Shared key extension", "1.0.0"),
+                new Uri("https://shared-key.example/"),
+                null,
+                AepEnrollmentMethod.SharedKeyFile);
+            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var proof = new AepEnrollmentProof(timestamp, AepEnrollmentProofs.Sign(announcement, timestamp, sharedKey));
+
+            var response = await service.AnnounceAsync(announcement, proof, default);
+
+            Assert.AreEqual("pending", response.State);
+            var targetScope = ResourceScopeRef.Workspace(context.WorkspaceId);
+            await service.AssignAsync(context, announcement.InstanceId, targetScope, default);
+            var enrollment = (await service.ListAsync(context, default)).Single(value => value.Definition.InstanceId == announcement.InstanceId);
+            Assert.AreEqual(AepEnrollmentState.Available, enrollment.Definition.State);
+            Assert.AreEqual(AepEnrollmentMode.SharedKeyFile, enrollment.Definition.EnrollmentMode);
+            if (provisionContributions)
+            {
+                Assert.IsNotNull(recorder.Manifest);
+                Assert.AreEqual("extension.shared-key", recorder.Manifest.Extension.Id);
+                Assert.AreEqual(targetScope, recorder.Registration!.ScopeRef);
+            }
+            Assert.AreEqual("extension-shared-key", enrollment.Definition.RegistrationName);
+            using var systemScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+            var registration = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>().GetExactAsync(
+                targetScope,
+                ResourceNamespace.Default,
+                "extension-shared-key",
+                default);
+            Assert.IsNotNull(registration);
+            Assert.AreEqual(announcement.Endpoint, registration.Value.Definition.Endpoint);
+            Assert.AreEqual(AepEnrollmentMode.SharedKeyFile, registration.Value.Definition.EnrollmentMode);
+
+            await service.UnenrollAsync(context, announcement.InstanceId, default);
+            await service.UnenrollAsync(context, announcement.InstanceId, default);
+            var unenrolled = (await service.ListAsync(context, default)).Single(value => value.Definition.InstanceId == announcement.InstanceId);
+            Assert.AreEqual(AepEnrollmentState.Unpaired, unenrolled.Definition.State);
+            var disabled = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>().GetExactAsync(
+                targetScope,
+                ResourceNamespace.Default,
+                "extension-shared-key",
+                default);
+            Assert.IsNotNull(disabled);
+            Assert.IsFalse(disabled.Value.Definition.Enabled);
+
+            await service.AssignAsync(context, announcement.InstanceId, targetScope, default);
+            var reenrolled = (await service.ListAsync(context, default)).Single(value => value.Definition.InstanceId == announcement.InstanceId);
+            Assert.AreEqual(AepEnrollmentState.Available, reenrolled.Definition.State);
+            var enabled = await factory.Services.GetRequiredService<ExtensionRegistrationManagementService>().GetExactAsync(
+                targetScope,
+                ResourceNamespace.Default,
+                "extension-shared-key",
+                default);
+            Assert.IsNotNull(enabled);
+            Assert.IsTrue(enabled.Value.Definition.Enabled);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     [DataRow("/instance", ResourceScopeKind.Instance)]
     [DataRow("/tenants/dev", ResourceScopeKind.Tenant)]
     [DataRow("/tenants/dev/workspaces/default", ResourceScopeKind.Workspace)]

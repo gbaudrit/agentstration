@@ -1,9 +1,5 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
-    <!-- Favor lower memory use over throughput while starting successive isolated Web hosts. -->
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
-  </ItemGroup>
-  <ItemGroup>
     <Compile Include="../BootstrapConnectedServiceBindingFixture.cs" Link="BootstrapConnectedServiceBindingFixture.cs" />
     <Compile Include="../BootstrapApiOnlyWebApplicationFactory.cs" Link="BootstrapApiOnlyWebApplicationFactory.cs" />
     <Compile Include="../BootstrapApplicationTestFixture.cs" Link="BootstrapApplicationTestFixture.cs" />

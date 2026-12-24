@@ -1,9 +1,5 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
-    <!-- Favor lower memory use over throughput while starting successive isolated Web hosts. -->
-    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
-  </ItemGroup>
-  <ItemGroup>
     <Compile Include="../AepEnrollmentTestFixture.cs" Link="AepEnrollmentTestFixture.cs" />
     <ProjectReference Include="../../src/Agentstration.ConnectedServices.Contracts/Agentstration.ConnectedServices.Contracts.csproj" />
     <ProjectReference Include="../../src/Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
