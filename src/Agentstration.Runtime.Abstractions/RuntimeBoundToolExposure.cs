@@ -9,6 +9,8 @@ public sealed record RuntimeBoundContractReference(ScopedResourceAddress Address
 
 public sealed record RuntimeKnowledgeDataSource(ScopedResourceAddress Address, Guid Uid, long Generation)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SnapshotRelease { get; init; }
     public string? Operation { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ReviewedDigest { get; init; }

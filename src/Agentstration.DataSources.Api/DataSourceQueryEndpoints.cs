@@ -107,6 +107,16 @@ internal static class DataSourceQueryEndpoints
                 Version = version
             }, body, null, null, ct));
         })).Produces<DataSourceQueryExecutionResult>().RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
+        group.MapPost("/{name}/snapshots", (string name, string scopeRef, string? @namespace, string? version,
+            DataSourceSnapshotSearch body, DataSourceQueryService service, CancellationToken ct) => Run(async () =>
+        {
+            var owner = (await service.GetAsync(ResourceScopeRef.Parse(scopeRef), ResourceNamespace.Parse(@namespace), name, ct)).Value;
+            return Results.Ok(await service.ListSnapshotsAsync(new()
+            {
+                Query = new(name, owner.ScopeRef, owner.Namespace), QueryUid = owner.Uid, Version = version
+            }, body, ct));
+        })).WithSummary("List authorized Snapshot members by publication time without reading their content")
+            .Produces<System.Text.Json.JsonElement>().RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         group.MapPost("/{name}/tools", (string name, string scopeRef, string? @namespace, PublishDataSourceQueryToolRequest body,
             DataSourceQueryService service, DataSourceQueryToolService tools, CancellationToken ct) => Run(async () =>
         {

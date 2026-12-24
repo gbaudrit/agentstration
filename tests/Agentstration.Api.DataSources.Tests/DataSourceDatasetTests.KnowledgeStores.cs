@@ -88,6 +88,7 @@ public sealed partial class DataSourceDatasetTests
             }
         }, default);
         var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
+        var published = await PublishNewsQueryAsync(factory.Services, id, source.Value, source.ETag, news.Acquisition);
         var exposure = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>().PublishAsync(id, "1.0.0", false, default);
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var selector = new KnowledgeContributionSelection("actualites", news.Acquisition.DataSourceUid);
@@ -140,6 +141,7 @@ public sealed partial class DataSourceDatasetTests
             { Query = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["$filter"] = label + " eq 'missing'" }) }, default);
             Assert.AreEqual("empty", empty.State);
         }
+        await VerifyNewsQueryAsync(factory.Services, client, published, snapshot, id);
     }
     [TestMethod]
     [DataRow(0)]

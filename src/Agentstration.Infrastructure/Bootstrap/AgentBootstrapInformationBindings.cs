@@ -109,7 +109,7 @@ internal sealed class AgentBootstrapInformationBindings(KnowledgeBindingService 
         var providers = use.ContextProviders ?? [];
         if (use.Description?.Length > 2000 || operations.Count > 64 || providers.Count > 16
             || operations.Any(item => item is null || string.IsNullOrWhiteSpace(item.Unit) || string.IsNullOrWhiteSpace(item.Name))
-            || operations.Distinct().Count() != operations.Count || !ValidKeys(providers))
+            || operations.Select(item => (item.Unit, item.Name)).Distinct().Count() != operations.Count || !ValidKeys(providers))
             throw Invalid("knowledge_selection_invalid");
         if (use.Binding is null)
         {
@@ -149,7 +149,10 @@ internal sealed class AgentBootstrapInformationBindings(KnowledgeBindingService 
         {
             var selected = offer?.Operations.SingleOrDefault(item => item.UnitKey == operation.Unit && item.Name == operation.Name)
                 ?? throw Invalid("knowledge_operation_unavailable");
-            return new RuntimeKnowledgeOperationSelection(selected.UnitUid, selected.Name);
+            if (operation.PinKnowledgeRelease && selected.Contract.Snapshot is not { FollowMajor: true })
+                throw Invalid("knowledge_operation_unavailable");
+            return new RuntimeKnowledgeOperationSelection(selected.UnitUid, selected.Name)
+                { PinKnowledgeRelease = operation.PinKnowledgeRelease };
         }).ToArray();
         var context = providers.Select(name => binding.ContextProviderPublications.Where(item =>
             item.Definition.Name == name && item.BindingGeneration == binding.Generation && item.Version == binding.Definition.Version)
@@ -198,7 +201,7 @@ internal sealed class AgentBootstrapInformationBindings(KnowledgeBindingService 
     }
     private sealed record SharedRequirement(string Key, bool Required, ResourceReference? Binding, string? Version,
         string? Description, IReadOnlyList<SelectedOperation>? Operations, IReadOnlyList<string>? ContextProviders);
-    private sealed record SelectedOperation(string Unit, string Name);
+    private sealed record SelectedOperation(string Unit, string Name, bool PinKnowledgeRelease = false);
     private sealed record PrivateRequirement(string Key, ResourceReference Profile, string Version, StoreBindingPolicy Policy,
         IReadOnlyList<StoreOperationRequirement> Operations, string? KnowledgeKey = null);
 }

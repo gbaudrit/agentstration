@@ -50,7 +50,8 @@ public sealed class KnowledgeSnapshotService(
     IKnowledgeSnapshotArtifactResolver artifacts,
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
-    IStoragePublicationGateway publications)
+    IStoragePublicationGateway publications,
+    KnowledgeDefinitionService? knowledgeDefinitions = null)
 {
     public const int MaximumSnapshotArtifacts = 256;
 
@@ -161,12 +162,25 @@ public sealed class KnowledgeSnapshotService(
                 && pinnedScope != source.Value.ScopeRef
             || SnapshotHistoryAddress(snapshot.Value, scopeRef) != CurrentHistoryAddress(scopeRef, source.Value, context))
             throw Error("knowledge_snapshot_source_mismatch", "The Snapshot belongs to another Projection or output partition.");
+        KnowledgeVersionResource? release = null;
+        if (snapshot.Value.KnowledgeVersion is { } version)
+        {
+            try
+            {
+                release = await (knowledgeDefinitions ?? throw Error("knowledge_release_unavailable", "Knowledge release unavailable."))
+                    .RequireReleaseAsync(version, KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, true, cancellationToken);
+                if (release.KnowledgeUid != snapshot.Value.KnowledgeUid || release.Version != snapshot.Value.ProducingVersion
+                    || !release.Components!.Any(component => component.ProjectionUid == source.Value.Uid))
+                    throw Error("knowledge_release_unavailable", "Knowledge release unavailable.");
+            }
+            catch (KnowledgeProjectionException exception) { throw Error(exception.Code, "Knowledge release unavailable."); }
+        }
         await EnsureNewReadAllowedAsync(source.Value, snapshot.Value, cancellationToken);
         var unresolved = snapshot.Value.Artifacts.Where(value => value.Content is null).Select(value => value.ArtifactId).ToArray();
         if (unresolved.Length > 0)
             _ = await InWorkspaceAsync(() => artifacts.ResolveAsync(context.WorkspaceId, unresolved, cancellationToken));
         await ValidateContentAsync(snapshot.Value, cancellationToken);
-        await SaveObservedAsync(scopeRef, source.Value, snapshot.Value, cancellationToken);
+        await SaveObservedAsync(scopeRef, source.Value, snapshot.Value, release, cancellationToken);
         await audit.WriteAsync(new(SecurityAuditActions.KnowledgeSnapshotActivated,
             ActorPrincipalId: context.PrincipalId, TenantId: context.TenantId,
             WorkspaceId: context.WorkspaceId, ReasonCode: snapshotName), cancellationToken);
@@ -219,6 +233,7 @@ public sealed class KnowledgeSnapshotService(
         ResourceScopeRef scopeRef,
         ProjectionResource source,
         KnowledgeSnapshotResource active,
+        KnowledgeVersionResource? release,
         CancellationToken cancellationToken)
     {
         var address = SnapshotHistoryAddress(active, scopeRef);
@@ -232,6 +247,7 @@ public sealed class KnowledgeSnapshotService(
                 throw Error("knowledge_snapshot_content_retired", "The selected Snapshot content has been retired.");
             var value = new KnowledgeSnapshotObservedResource
             {
+                KnowledgeHeads = KnowledgeSnapshotQueryService.WithHead(current?.Value, active, release),
                 RetiringSnapshots = current?.Value.RetiringSnapshots ?? [],
                 RetiredSnapshots = current?.Value.RetiredSnapshots ?? new Dictionary<Guid, DateTimeOffset>(),
                 RetirementPendingSnapshots = current?.Value.RetirementPendingSnapshots ?? [],
@@ -268,17 +284,17 @@ public sealed class KnowledgeSnapshotService(
     internal static ScopedResourceAddress DefaultHistoryAddress(ResourceScopeRef scope, ResourceNamespace ns, Guid sourceUid) =>
         Scoped(scope, ns, KnowledgeResourceKinds.KnowledgeSnapshotObservedState, $"snapshot-state-{sourceUid:N}");
 
-    private static ScopedResourceAddress SnapshotHistoryAddress(KnowledgeSnapshotResource snapshot, ResourceScopeRef scope) =>
+    internal static ScopedResourceAddress SnapshotHistoryAddress(KnowledgeSnapshotResource snapshot, ResourceScopeRef scope) =>
         snapshot.PublicationPartition is { } partition && partition.ScopeRef == scope ? partition
             : DefaultHistoryAddress(scope, snapshot.KnowledgeSourceNamespace, snapshot.KnowledgeSourceUid);
 
-    private ScopedResourceAddress CurrentHistoryAddress(ResourceScopeRef scope, ProjectionResource source, RequestContext context) =>
+    internal ScopedResourceAddress CurrentHistoryAddress(ResourceScopeRef scope, ProjectionResource source, RequestContext context) =>
         source.Definition.StructuredOutput is { } output
             ? KnowledgeProjectionService.StructuredHistoryAddress(scope, new(source.ScopeRef!.Value, source.Namespace, source.Kind, source.Name),
                 source.Uid, KnowledgeOperationalRead.AdministrativeScope(requestContext), context.PrincipalId, output.Destination, output.EntitySetUid)
             : DefaultHistoryAddress(scope, source.Namespace, source.Uid);
 
-    private bool IsVisible(KnowledgeSnapshotResource snapshot, RequestContext context) =>
+    internal bool IsVisible(KnowledgeSnapshotResource snapshot, RequestContext context) =>
         snapshot.PublicationPartition is not { } partition || (partition.ScopeRef == ResourceScopeRef.Workspace(context.WorkspaceId)
             && snapshot.PublishedBy == context.PrincipalId && snapshot.LogicalScopeRef == KnowledgeOperationalRead.AdministrativeScope(requestContext));
 

@@ -69,6 +69,14 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
     public async Task<StoredResource<KnowledgeVersionResource>> PublishAsync(ScopedResourceAddress address, string version, string? etag,
         CancellationToken ct)
     {
+        await releaseGate.WaitAsync(ct);
+        try { return await PublishCoreAsync(address, version, etag, ct); }
+        finally { releaseGate.Release(); }
+    }
+
+    private async Task<StoredResource<KnowledgeVersionResource>> PublishCoreAsync(ScopedResourceAddress address, string version,
+        string? etag, CancellationToken ct)
+    {
         SchemaManagementService.ValidatePublicationVersion(version);
         var existing = await GetAsync(address, ct);
         RequireEtag(existing, etag);
@@ -79,22 +87,9 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
         {
             var name = VersionName(source.Uid, version);
             var target = new ScopedResourceAddress(address.ScopeRef, address.Namespace, KnowledgeKinds.Version, name);
-            var publication = new KnowledgeVersionResource
-            {
-                ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = KnowledgeKinds.Version,
-                ScopeRef = target.ScopeRef,
-                Generation = 1,
-                Metadata = new() { Name = name, Namespace = target.Namespace },
-                Version = version,
-                Knowledge = address,
-                KnowledgeUid = source.Uid,
-                DisplayName = source.Definition.DisplayName,
-                Description = source.Definition.Description,
-                PublishedAt = clock.GetUtcNow(),
-                Units = source.Definition.Units.Select(unit => new KnowledgeUnit(source.UnitIdentities[unit.Key], unit)).ToArray(),
-                Digest = ""
-            };
+            var publication = BuildPublication(source, address, version);
+            if (source.Definition.Manifest is { } manifest)
+                publication = await CompileReleaseAsync(source, publication, manifest, token);
             publication = publication with { Digest = Digest(publication) };
             var current = await GetAsync(address, token);
             RequireEtag(current, etag);
@@ -110,16 +105,46 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
         }, ct);
     }
 
+    private KnowledgeVersionResource BuildPublication(KnowledgeResource source, ScopedResourceAddress address, string version) =>
+        new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = KnowledgeKinds.Version,
+            ScopeRef = address.ScopeRef,
+            Generation = 1,
+            Metadata = new() { Name = VersionName(source.Uid, version), Namespace = address.Namespace },
+            Version = version,
+            Knowledge = address,
+            KnowledgeUid = source.Uid,
+            DisplayName = source.Definition.DisplayName,
+            Description = source.Definition.Description,
+            PublishedAt = clock.GetUtcNow(),
+            Units = source.Definition.Units.Select(unit => new KnowledgeUnit(source.UnitIdentities[unit.Key], unit)).ToArray(),
+            Digest = ""
+        };
+
     public async Task<IReadOnlyList<KnowledgeVersionResource>> ListVersionsAsync(
         ScopedResourceAddress address, int skip, int take, CancellationToken ct)
     {
         var definition = (await GetAsync(address, ct)).Value;
-        var versions = await resources.ListExactAsync<KnowledgeVersionResource>(
-            address.ScopeRef, KnowledgeKinds.Version, 0, int.MaxValue, ct);
-        return versions.Select(item => item.Value)
-            .Where(item => item.Knowledge == address && item.KnowledgeUid == definition.Uid)
+        var versions = await MatchingVersionsAsync(address.ScopeRef, item =>
+            item.Knowledge == address && item.KnowledgeUid == definition.Uid, ct);
+        return versions
             .OrderByDescending(item => item.PublishedAt).ThenBy(item => item.Version, StringComparer.Ordinal)
             .Skip(skip).Take(take).ToArray();
+    }
+
+    private async Task<IReadOnlyList<KnowledgeVersionResource>> MatchingVersionsAsync(ResourceScopeRef scope,
+        Func<KnowledgeVersionResource, bool> matches, CancellationToken ct)
+    {
+        const int pageSize = 1000;
+        var result = new List<KnowledgeVersionResource>();
+        for (var skip = 0; ; skip = checked(skip + pageSize))
+        {
+            var page = await resources.ListExactAsync<KnowledgeVersionResource>(scope, KnowledgeKinds.Version, skip, pageSize, ct);
+            result.AddRange(page.Select(item => item.Value).Where(matches));
+            if (page.Count < pageSize) return result;
+        }
     }
 
     public async Task<StoredResource<KnowledgeVersionResource>> GetVersionAsync(ScopedResourceAddress address, string version, CancellationToken ct)
@@ -138,6 +163,8 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
             throw VersionUnavailable();
         var owner = (await GetAsync(version.Knowledge, ct)).Value;
         if (owner.Uid != version.KnowledgeUid || !owner.Definition.Enabled) throw VersionUnavailable();
+        if (version.Manifest is not null && State(owner, Major(version.Version)) is not (KnowledgeMajorState.Active or KnowledgeMajorState.Historical))
+            throw VersionUnavailable();
         var permission = await access.EvaluateAsync(new(owner.Uid, version.Knowledge.ScopeRef, owner.Namespace, owner.Kind, owner.Generation),
             consumer, ResourceAccessAction.Use, ct);
         return permission.Allowed ? version : throw VersionUnavailable();
@@ -163,6 +190,7 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
                 || string.IsNullOrWhiteSpace(unit.Description) || unit.Description.Length > 2000 || !Valid(unit.Requirements))
             || definition.Units.Select(unit => unit.Key).Distinct(StringComparer.Ordinal).Count() != definition.Units.Count)
             throw new KnowledgeProjectionException("knowledge_definition_invalid", "Choose distinct unit identities and bounded portable requirements.");
+        if (definition.Manifest is not null) ValidateManifest(definition);
     }
 
     private static bool Valid(KnowledgeUnitRequirements rules) => rules is not null
@@ -187,7 +215,13 @@ public sealed partial class KnowledgeDefinitionService(IResourceStore resources,
         "knowledge-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{uid:D}/{version}")));
 
     private static string Digest(KnowledgeVersionResource publication) =>
-        "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+        publication.Manifest is not null
+            ? "sha256:" + Fingerprint(new
+            {
+                publication.Knowledge, publication.KnowledgeUid, publication.Version, publication.DisplayName,
+                publication.Description, publication.Units, publication.Manifest, publication.Components
+            })
+            : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { publication.Knowledge, publication.KnowledgeUid, publication.Version, publication.DisplayName, publication.Description, publication.Units },
             JsonSerializerOptions.Web)));
 

@@ -1,4 +1,5 @@
 @using Agentstration.Api.Contracts
+@using System.Text.Json
 @using Agentstration.Knowledge.Contracts
 @implements IDisposable
 @inject KnowledgeDefinitionsApiClient Client
@@ -32,6 +33,40 @@
                 <dt>@T("Units")</dt><dd>@string.Join(" · ", item.Units.Select(unit => unit.Definition.Key))</dd>
                 <dt>@T("Digest")</dt><dd><code>@item.Digest</code></dd>
             </dl>
+            @if (item.Manifest is { } manifest)
+            {
+                var major = Version.Parse(item.Version).Major;
+                var state = Definition.Value.MajorStates?.GetValueOrDefault(major) ?? KnowledgeMajorState.Active;
+                <FormSection Title="@T("MajorState")">
+                    <p data-testid="knowledge-major-state"><code>@(major).x</code> · @T(state.ToString())</p>
+                    <details>
+                        <summary>@T("ReleaseManifest")</summary>
+                        <pre><code>@JsonSerializer.Serialize(manifest, ManifestJson)</code></pre>
+                    </details>
+                    @if (CanPublish && state != KnowledgeMajorState.Retired)
+                    {
+                        var next = state == KnowledgeMajorState.Active ? KnowledgeMajorState.Historical : KnowledgeMajorState.Active;
+                        @if (pendingState is { } selected)
+                        {
+                            <p role="status">@T(selected.ToString())</p>
+                            <FormActions>
+                                <button type="button" class="button-secondary" disabled="@busy" @onclick="() => pendingState = null">@T("CancelState")</button>
+                                <button type="button" class="button-primary" disabled="@busy" data-testid="knowledge-major-confirm"
+                                    @onclick="() => SetStateAsync(major, selected)">@T("ConfirmState")</button>
+                            </FormActions>
+                        }
+                        else
+                        {
+                            <FormActions>
+                                <button type="button" disabled="@busy" class="button-secondary" data-testid="knowledge-major-toggle"
+                                    @onclick="() => pendingState = next">@T("Set" + next)</button>
+                                <button type="button" disabled="@busy" class="button-secondary" data-testid="knowledge-major-retire"
+                                    @onclick="() => pendingState = KnowledgeMajorState.Retired">@T("SetRetired")</button>
+                            </FormActions>
+                        }
+                    }
+                </FormSection>
+            }
             @{ var local = BindingsFor(item); }
             <FormSection Title="@Localizer["Bindings.Title"]">
                 <CollectionView TItem="KnowledgeBindingResource" Items="local" Compact ShowViewSwitch="false"
@@ -81,6 +116,7 @@
 @code {
     [Parameter, EditorRequired] public ResourceSnapshot<KnowledgeResource> Definition { get; set; } = null!;
     [Parameter, EditorRequired] public ResourceScopeRef BindingOwner { get; set; }
+    [Parameter] public EventCallback<ResourceSnapshot<KnowledgeResource>> DefinitionChanged { get; set; }
     [Parameter] public bool CanPublish { get; set; }
     [Parameter] public bool CanEditBindings { get; set; }
 
@@ -90,6 +126,8 @@
     private Guid? selectedVersion, selectedBinding;
     private bool creating, busy, error;
     private string version = "1.0.0";
+    private KnowledgeMajorState? pendingState;
+    private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private ScopedResourceAddress Address => new(Definition.Value.ScopeRef!.Value, Definition.Value.Namespace,
         Definition.Value.Kind, Definition.Value.Name);
     private string T(string key) => Localizer["Definitions." + key].Value;
@@ -114,6 +152,16 @@
     private async Task LoadBindingsAsync(CancellationToken ct) =>
         bindings = await ReadAllAsync(Client.ListBindingsAsync, ct);
 
+    private Task SetStateAsync(int major, KnowledgeMajorState state) => ExecuteAsync(async ct =>
+    {
+        if (!CanPublish || pendingState != state) return;
+        var updated = await Client.SetMajorStateAsync(Address, major, state, Definition.ETag, ct);
+        if (updated.Value.Uid != Definition.Value.Uid || updated.Value.MajorStates?.GetValueOrDefault(major) != state)
+            throw new InvalidOperationException("The update did not match the selected Knowledge major.");
+        pendingState = null;
+        await DefinitionChanged.InvokeAsync(updated);
+    });
+
     private Task PublishAsync() => ExecuteAsync(async ct =>
     {
         if (!CanPublish) return;
@@ -131,6 +179,7 @@
 
     private void ToggleVersion(Guid uid, bool force = false)
     {
+        pendingState = null;
         selectedVersion = !force && selectedVersion == uid ? null : uid;
         selectedBinding = null;
         creating = false;

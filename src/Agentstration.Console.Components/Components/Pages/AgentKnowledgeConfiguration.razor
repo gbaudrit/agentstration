@@ -52,6 +52,13 @@
                                 </ClearableSelect>
                             </FormField>
                         }
+                        @foreach (var choice in selected.Where(item => item.Contract.Snapshot is not null))
+                        {
+                            var operation = requirement.Operations!.Single(item => Matches(item, choice));
+                            <KnowledgeSnapshotOffer @key="choice.Name" Offer="choice.Contract.Snapshot!" Alias="@choice.Name"
+                                Pinned="operation.PinKnowledgeRelease" Disabled="@(ReadOnly || busy)"
+                                PinnedChanged="value => SelectToolAsync(position, requirement, operation with { PinKnowledgeRelease = value }, true)" />
+                        }
                         @if (selected.Length > 0)
                         {
                             <CollectionView TItem="KnowledgeUnitToolOffer" Items="selected" Compact ShowViewSwitch="false" IdentityLabel="@T("Operations")" InformationLabels="@(Array.Empty<string>())">
@@ -147,8 +154,11 @@
     private static RuntimeKnowledgeOperationSelection Selection(KnowledgeUnitToolOffer operation) =>
         new(operation.UnitUid, operation.Name);
 
+    private static bool Matches(RuntimeKnowledgeOperationSelection selected, KnowledgeUnitToolOffer operation) =>
+        selected.UnitUid == operation.UnitUid && selected.Name == operation.Name;
+
     private static bool IsSelected(RuntimeKnowledgeRequirement requirement, KnowledgeUnitToolOffer operation) =>
-        requirement.Operations?.Contains(Selection(operation)) == true;
+        requirement.Operations?.Any(item => Matches(item, operation)) == true;
 
     private Task SelectOfferAsync(int index, RuntimeKnowledgeRequirement requirement,
         IReadOnlyList<KnowledgeUnitToolOffer> operations, string value) =>
@@ -157,7 +167,8 @@
 
     private Task SelectToolAsync(int index, RuntimeKnowledgeRequirement requirement, RuntimeKnowledgeOperationSelection selected, bool include)
     {
-        var operations = (requirement.Operations ?? []).Where(operation => operation != selected).ToList();
+        var operations = (requirement.Operations ?? []).Where(operation =>
+            operation.UnitUid != selected.UnitUid || operation.Name != selected.Name).ToList();
         if (include) operations.Add(selected);
         return ChangeAsync(index, requirement with { Operations = operations });
     }

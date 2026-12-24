@@ -57,7 +57,7 @@ internal sealed class RuntimeKnowledgeAdmission(
             foreach (var tool in use.Tools)
             {
                 var unit = use.Binding.Definition.Units.Single(item => item.UnitUid == tool.Offer.UnitUid);
-                if (!tool.Offer.Contract.RequiresApproval && await AcquisitionTargetAsync(unit.DataSource, tool.Offer, consumer, ct) is null) continue;
+                if (!tool.Offer.Contract.RequiresApproval && await AcquisitionTargetAsync(unit.DataSource, tool, consumer, ct) is null) continue;
                 var source = tool.Offer.Contract.Source;
                 result.Add(new(DeferredReferencePrefix + tool.Alias, source.Address.Namespace, source.Address.ScopeRef,
                     source.Uid, source.Generation));
@@ -80,8 +80,12 @@ internal sealed class RuntimeKnowledgeAdmission(
     }
 
     private async Task<RuntimeKnowledgeDataSource?> AcquisitionTargetAsync(KnowledgeDataSourceReference? reference,
-        KnowledgeUnitToolOffer offer, ResourceScopeRef consumer, CancellationToken ct)
+        PlannedKnowledgeTool selected, ResourceScopeRef consumer, CancellationToken ct)
     {
+        var offer = selected.Offer;
+        var pin = selected.PinKnowledgeRelease
+            ? offer.Contract.Snapshot?.Release ?? throw Invalid("knowledge_tool_changed", "The pinned Knowledge offer is unavailable.")
+            : null;
         if (reference is null) return null;
         if (offer.Operation.Operation == "acquire")
         {
@@ -89,6 +93,16 @@ internal sealed class RuntimeKnowledgeAdmission(
                 throw Invalid("knowledge_target_denied", "Acquisition requires the Data Source execution scope.");
             return new(reference.Address, reference.Uid, reference.Generation) { ReviewedDigest = offer.Contract.MappingDigest };
         }
+        if (offer.Operation.Operation is "query" or KnowledgeToolNames.ListSnapshots && (await resources.GetExactAsync<ToolResource>(
+                offer.Contract.Source.Address, ct))?.Value is { } tool
+            && await queryTools.SnapshotAdmissionAsync(tool, pin, ct) is { } snapshot)
+        {
+            if (snapshot.Offer.Discovery != (offer.Operation.Operation == KnowledgeToolNames.ListSnapshots))
+                throw Invalid("knowledge_tool_changed", "Review the selected Knowledge operation.");
+            return new(reference.Address, reference.Uid, reference.Generation) { SnapshotRelease = snapshot.Admission.Release };
+        }
+        if (offer.Contract.Snapshot is not null || offer.Operation.Operation == KnowledgeToolNames.ListSnapshots)
+            throw Invalid("knowledge_tool_changed", "The reviewed discovery Tool is unavailable.");
         if (reference.Address.ScopeRef != consumer) return null;
         var source = (await resources.GetExactAsync<DataSourceResource>(reference.Address, ct))?.Value;
         return source?.Uid == reference.Uid && source.Generation == reference.Generation && source.Definition.Dataset is { Retained: true }
@@ -195,7 +209,7 @@ internal sealed class RuntimeKnowledgeAdmission(
                 admittedTools.Add(Admit(selected.Alias, selected.Offer.Operation,
                     selected.Offer.Contract with { Description = selected.Offer.Description },
                     Target(unit), consumer, runId, invocationId, agent.ParticipantId, use.Binding.Uid,
-                    await AcquisitionTargetAsync(unit.DataSource, selected.Offer, consumer, ct), unit.DataSource?.Generation));
+                    await AcquisitionTargetAsync(unit.DataSource, selected, consumer, ct), unit.DataSource?.Generation));
             }
             foreach (var provider in admittedProviders[use.Key])
             {
@@ -322,7 +336,12 @@ internal sealed class RuntimeKnowledgeAdmission(
                 || await dataSources.KnowledgeAcquisitionDigestAsync(source, ct) != acquisition.ReviewedDigest))
             throw Invalid("knowledge_tool_changed", "The reviewed acquisition composition is no longer available.");
         if (admitted.UsesDataSourceQueryCursor)
+        {
             await queryTools.ValidateRetainedUseAsync(tool, source, ct);
+            if (admitted.KnowledgeDataSource?.SnapshotRelease is { } pin
+                && (await queryTools.SnapshotAdmissionAsync(tool, pin, ct))?.Admission.Release != pin)
+                throw Invalid("knowledge_tool_changed", "The admitted Knowledge release is unavailable.");
+        }
         return null;
     }
 
@@ -358,7 +377,7 @@ internal sealed class RuntimeKnowledgeAdmission(
     {
         BoundExposure = admitted.Exposure is { } exposure ? exposure with { AssignmentId = assignmentId } : null,
         KnowledgeDataSource = admitted.KnowledgeDataSource,
-        UsesDataSourceQueryCursor = admitted.UsesDataSourceQueryCursor || admitted.KnowledgeDataSource?.Operation == "query",
+        UsesDataSourceQueryCursor = admitted.UsesDataSourceQueryCursor || admitted.KnowledgeDataSource?.Operation is "query" or KnowledgeToolNames.ListSnapshots,
         CanonicalToolId = admitted.CanonicalId
     };
 
@@ -386,7 +405,7 @@ internal sealed class RuntimeKnowledgeAdmission(
                 contract.Execution.AttemptTimeout, contract.Execution.TotalTimeout)
         };
         return new(tool, source.Address.Name, proof, knowledgeDataSource is null ? null : knowledgeDataSource with { Operation = operation.Operation },
-            target.Address.Kind == DataSourceResourceKinds.DataSource && operation is { Operation: "query", Profile: null })
+            target.Address.Kind == DataSourceResourceKinds.DataSource && operation is { Operation: "query" or KnowledgeToolNames.ListSnapshots, Profile: null })
         { Target = target, TargetGeneration = targetGeneration };
     }
 

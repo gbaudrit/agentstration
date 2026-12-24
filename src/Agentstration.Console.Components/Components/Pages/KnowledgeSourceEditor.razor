@@ -46,6 +46,7 @@ else
     [Parameter] public EventCallback<Exception> ResourceUnavailable { get; set; }
     [Parameter] public int DiscardRevision { get; set; }
     private int observedDiscard;
+    private bool chooseRelease;
     private KnowledgeSourceEditorModel model = new();
     private ProjectionResource? savedSource;
     private readonly ResourceSectionState ownSections = new();
@@ -68,7 +69,7 @@ else
     public static IReadOnlyDictionary<string, ResourceSectionPresentation> DefinitionPresentations(bool readOnly) => new Dictionary<string, ResourceSectionPresentation>
     {
         ["definition/identity"] = new() { ReadOnly = readOnly, HasRequiredFields = true, Fields = [nameof(KnowledgeSourceEditorModel.Name), nameof(KnowledgeSourceEditorModel.DisplayName), nameof(KnowledgeSourceEditorModel.Namespace), nameof(KnowledgeSourceEditorModel.Description), nameof(KnowledgeSourceEditorModel.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.Enabled), nameof(KnowledgeSourceEditorModel.ProjectionFlowKey), nameof(KnowledgeSourceEditorModel.RetrievalFlowKey), nameof(KnowledgeSourceEditorModel.AutomaticParameters), nameof(KnowledgeSourceEditorModel.Orchestration), nameof(KnowledgeSourceEditorModel.CompositionPoints), nameof(KnowledgeSourceEditorModel.Bindings)] },
+        ["definition/configuration"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.Enabled), nameof(KnowledgeSourceEditorModel.ProjectionFlowKey), nameof(KnowledgeSourceEditorModel.KnowledgeVersion), nameof(KnowledgeSourceEditorModel.RetrievalFlowKey), nameof(KnowledgeSourceEditorModel.AutomaticParameters), nameof(KnowledgeSourceEditorModel.Orchestration), nameof(KnowledgeSourceEditorModel.CompositionPoints), nameof(KnowledgeSourceEditorModel.Bindings)] },
         ["definition/storage"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.OutputMode), nameof(KnowledgeSourceEditorModel.OutputStorageKey), nameof(KnowledgeSourceEditorModel.StructuredOutput), nameof(KnowledgeSourceEditorModel.OutputPrefix), nameof(KnowledgeSourceEditorModel.LifecycleEnabled), nameof(KnowledgeSourceEditorModel.ProjectionTtl), nameof(KnowledgeSourceEditorModel.KeepHistory), nameof(KnowledgeSourceEditorModel.HistoryRetention), nameof(KnowledgeSourceEditorModel.AllowExpiredFallback)] }
     };
     private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/storage", T("Tab.Storage"), "database")];
@@ -220,6 +221,8 @@ else
                 ownerScope = snapshot.Value.ScopeRef;
                 etag = snapshot.ETag;
                 model.Name = snapshot.Value.Name; model.Namespace = snapshot.Value.Namespace.Value; model.Tags = string.Join(Environment.NewLine, snapshot.Value.Metadata.Tags.Select(pair => $"{pair.Key}={pair.Value}"));
+                chooseRelease = false;
+                model.KnowledgeVersion = snapshot.Value.Definition.KnowledgeVersion;
                 model.DisplayName = snapshot.Value.Definition.DisplayName;
                 model.Description = snapshot.Value.Definition.Description ?? string.Empty;
                 model.Enabled = snapshot.Value.Definition.Enabled;
@@ -292,6 +295,7 @@ else
             var properties = new ProjectionDefinition
             {
                 DisplayName = model.DisplayName.Trim(),
+                KnowledgeVersion = model.KnowledgeVersion,
                 Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description.Trim(),
                 Enabled = model.Enabled,
                 DataSources = bindings.Select(ToBinding).ToArray(),
@@ -482,6 +486,19 @@ else
         @if (IsNew || Embedded && SectionState is null) { <label class="resource-enabled-toggle" data-testid="knowledge-source-editor-enabled-option"><FormCheckbox role="switch" @bind-Value="model.Enabled" /><span>@T("Enabled")</span></label> }
             @if (IsNew) { <div class="form-span-2">@StorageContent</div> }
             <FormField Label="@T("ProjectionFlow")" Required="true"><ClearableSelect TValue="string" @bind-Value="model.ProjectionFlowKey" required data-testid="knowledge-source-projection-flow"><option value="">@T("SelectProjectionFlow")</option>@foreach (var flow in projectionFlows) { <option value="@FlowKey(flow)">@FlowLabel(flow)</option> }</ClearableSelect></FormField>
+            @if (savedSource is { ScopeRef: not null } projection)
+            {
+                @if (chooseRelease || model.KnowledgeVersion is not null)
+                {
+                    <KnowledgeProjectionRelease @key="model" Projection="projection" Value="model.KnowledgeVersion"
+                        ValueChanged="async value => { model.KnowledgeVersion = value; await MarkDirty(); }" Disabled="@(!CanEdit || busy)" />
+                }
+                else if (CanEdit)
+                {
+                    <FormActions><button type="button" class="button-secondary" disabled="@busy" data-testid="projection-choose-release"
+                        @onclick="() => chooseRelease = true">@T("ProjectionRelease.Choose")</button></FormActions>
+                }
+            }
             <FormField Label="@T("NativeLegacyRetrieval")" Help="@T("NativeLegacyRetrievalHelp")"><ClearableSelect TValue="string" @bind-Value="model.RetrievalFlowKey" data-testid="knowledge-source-retrieval-flow"><option value="">@T("NativeNoRetrieval")</option>@foreach (var flow in retrievalFlows) { <option value="@FlowKey(flow)">@FlowLabel(flow)</option> }</ClearableSelect></FormField>
             <div class="form-span-2" data-testid="knowledge-automatic-parameters"><span>@T("NativeAutomaticParameters")</span><JsonSchemaInputEditor Schema="AutomaticParametersSchema" Value="model.AutomaticParameters" ValueChanged="value => model.AutomaticParameters = value" ValidationChanged="state => automaticParametersValid = state.IsValid" Disabled="busy" /><small>@T("NativeAutomaticParametersHelp")</small></div>
             <div class="form-span-2"><FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="PrepareGlobalPreviewAsync">@T("Preview.PrepareAggregate")</button></FormActions>

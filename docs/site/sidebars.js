@@ -21,6 +21,8 @@ const sidebars = {
       items: [
         'guides/official-assistant',
         'guides/agentstration-documentation-knowledge-source',
+        'guides/knowledge-releases',
+        'guides/knowledge-snapshot-queries',
       ],
     },
     {

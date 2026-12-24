@@ -95,7 +95,7 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     {
         // A Bootstrap application normally runs in system scope. Query Tool review uses the actor's operational context.
         return operation.ActorPrincipalId is { } actor && declaration.Units.Any(unit => unit.DataSource is not null
-            && (unit.PublishedQueryTool is not null || declaration.ToolOffers is { Count: > 0 }))
+            && (unit.PublishedQueryTool is not null || unit.PublishedDiscoveryTool is not null || declaration.ToolOffers is { Count: > 0 }))
             ? await BootstrapOperationalScope.ResolveAsync(operation, actor, topology, ct) : null;
     }
 
@@ -152,7 +152,10 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         foreach (var selection in declaration.Units)
         {
             var unit = units.SingleOrDefault(value => value.Key == selection.Unit) ?? throw Invalid("unit_unknown");
-            if (!selection.Operations.All(unit.Requirements.Operations.Contains)) throw Invalid("operation_unavailable");
+            var discovery = new StoreOperationRequirement(KnowledgeToolNames.ListSnapshots);
+            if (!selection.Operations.All(item => unit.Requirements.Operations.Contains(item)
+                || item == discovery && selection.PublishedDiscoveryTool is not null))
+                throw Invalid("operation_unavailable");
             if (selection.StorePolicy is { } policy && (policy.Visibility != StoreVisibility.Shared
                 || policy.Isolation > declaration.Policy.Isolation
                 || policy.ContextScope is { } context && context != declaration.Policy.ContextScope
@@ -215,8 +218,21 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                         if (version is not null) plannedQueries.Add(unitUid, reactivated);
                     }
                 }
+                if (selection.PublishedDiscoveryTool is not null && (version is null || sourceReference is null ||
+                    !KnowledgeToolNames.OffersDiscovery(version, unit.Key, sourceReference.Uid)))
+                    throw Invalid("offered_operation_unavailable");
                 if (sourceReference is not null)
-                    selected.Add(new(unitUid, selection.Operations, DataSource: sourceReference, PublishedQueryTool: queryTool));
+                {
+                    var choice = new KnowledgeUnitBinding(unitUid, selection.Operations, DataSource: sourceReference,
+                        PublishedQueryTool: queryTool) { PublishedDiscoveryTool = selection.PublishedDiscoveryTool };
+                    if (choice.PublishedDiscoveryTool is not null)
+                    {
+                        var candidate = CreateCandidate(owner, new(KnowledgeDefinitionService.Reference(version!), declaration.Policy, [choice]));
+                        if (await operationTools.DescribeAsync(candidate, choice, discovery, ct) is null)
+                            throw Invalid("offered_operation_unavailable");
+                    }
+                    selected.Add(choice);
+                }
             }
             else if (selection.ExistingStore is { } existingStore)
             {
@@ -384,6 +400,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             || value.Units.Any(unit => string.IsNullOrWhiteSpace(unit.Unit) || unit.Operations is null
                 || (unit.DataSource is null ? 0 : 1) + (unit.ExistingStore is null ? 0 : 1) + (unit.StoreProfile is null ? 0 : 1) != 1
                 || (unit.DataSource is null) != (unit.StorePolicy is not null)
+                || (unit.PublishedDiscoveryTool is not null) != unit.Operations.Contains(new StoreOperationRequirement(KnowledgeToolNames.ListSnapshots))
+                || unit.PublishedDiscoveryTool is not null && (unit.DataSource is null || unit.PublishedDiscoveryTool == unit.PublishedQueryTool)
                 || unit.UseDefaultQueryTool && (unit.DataSource is null || unit.PublishedQueryTool is not null
                     || !unit.Operations.Contains(new StoreOperationRequirement("query")))))
             throw Invalid("definition_invalid");
@@ -427,5 +445,5 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
     internal sealed record Profile(ResourceReference Definition, string Version);
     internal sealed record UnitDeclaration(string Unit, IReadOnlyList<StoreOperationRequirement> Operations, ResourceReference? DataSource = null,
         ResourceReference? ExistingStore = null, Profile? StoreProfile = null, StoreBindingPolicy? StorePolicy = null,
-        ResourceReference? PublishedQueryTool = null, bool UseDefaultQueryTool = false);
+        ResourceReference? PublishedQueryTool = null, bool UseDefaultQueryTool = false, ResourceReference? PublishedDiscoveryTool = null);
 }

@@ -10,6 +10,38 @@ public sealed partial class KnowledgeProjectionService
 {
     private long publicationSweep = -1;
 
+    private async Task<KnowledgeVersionResource?> RequireFeedAsync(KnowledgeVersionReference? version,
+        Guid projectionUid, ResourceScopeRef consumer, CancellationToken ct)
+    {
+        if (version is null) return null;
+        if (knowledgeDefinitions is null)
+            throw Error("knowledge_release_unavailable", "This Projection requires a Knowledge release.");
+        var release = await knowledgeDefinitions.RequireReleaseAsync(version, consumer, true, ct);
+        if (!release.Components!.Any(component => component.ProjectionUid == projectionUid))
+            throw Error("knowledge_release_unavailable", "This release does not govern the Projection.");
+        return release;
+    }
+
+    private static bool AcceptedLater(KnowledgeProjectionResource previous, KnowledgeProjectionResource incoming) =>
+        previous.CreatedAt > incoming.CreatedAt || previous.CreatedAt == incoming.CreatedAt
+            && string.CompareOrdinal(previous.Name, incoming.Name) > 0;
+
+    private async Task<bool> CanAdvanceMajorAsync(KnowledgeSnapshotObservedResource state,
+        KnowledgeVersionResource? release, KnowledgeProjectionResource incoming, CancellationToken ct)
+    {
+        if (release is null) return false;
+        var key = KnowledgeSnapshotQueryService.HeadKey(release.KnowledgeUid, KnowledgeDefinitionService.Major(release.Version));
+        if (state.KnowledgeHeads?.GetValueOrDefault(key) is not { } head) return true;
+        if (head.Uid == state.ActiveSnapshotUid) return false;
+        var scope = state.ScopeRef!.Value;
+        var snapshot = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotResource>(
+            new(scope, state.Namespace, KnowledgeResourceKinds.KnowledgeSnapshot, head.SnapshotId), ct));
+        if (snapshot?.Value.Uid != head.Uid) return false;
+        var prior = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(
+            new(scope, state.Namespace, KnowledgeResourceKinds.KnowledgeProjection, snapshot.Value.ProjectionId), ct));
+        return prior is not null && !AcceptedLater(prior.Value, incoming);
+    }
+
     private async Task RecoverProducerPublicationAsync(StoredResource<KnowledgeProjectionResource> stored,
         RequestContext caller, CancellationToken ct)
     {
@@ -31,6 +63,7 @@ public sealed partial class KnowledgeProjectionService
             || projection.StructuredOutput is not { ProducerRevision: { } producer } plan || ingestion is null
             || producer.Uid != projection.KnowledgeSourceUid || producer.Generation != projection.KnowledgeSourceGeneration
             || snapshot.ProjectionUid != projection.Uid || snapshot.ProjectionId != projection.Name
+            || snapshot.KnowledgeVersion != projection.KnowledgeVersion
             || snapshot.Name != projection.SnapshotName || snapshot.ScopeRef != projection.ScopeRef
             || snapshot.Namespace != projection.Namespace || snapshot.KnowledgeSourceUid != producer.Uid)
             throw Error("projection_destination_mismatch", "The publication does not belong to this completed Projection.");
@@ -54,6 +87,7 @@ public sealed partial class KnowledgeProjectionService
         { AdditionalReceipts = receipts.Skip(1).ToArray() };
         // Both writes are replayable. Recovery reads the same immutable Snapshot and never
         // reruns a Flow or reseals an artifact to repair an interrupted head update.
+        await RequireFeedAsync(projection.KnowledgeVersion, projection.KnowledgeSourceUid, projection.LogicalScopeRef ?? projection.ScopeRef!.Value, ct);
         await ingestion.RecordPublicationAsync(plan, publication, ct);
         return await InWorkspaceAsync(() => store.PutExactAsync(projection.ScopeRef!.Value, projection with
         {

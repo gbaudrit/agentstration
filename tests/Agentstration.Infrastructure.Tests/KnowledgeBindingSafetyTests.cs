@@ -18,7 +18,7 @@ namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
 [TestCategory("Component")]
-public sealed class KnowledgeBindingSafetyTests
+public sealed partial class KnowledgeBindingSafetyTests
 {
     private static readonly ResourceScopeRef Scope = ResourceScopeRef.Instance;
     private static readonly ResourceNamespace Namespace = ResourceNamespace.Default;

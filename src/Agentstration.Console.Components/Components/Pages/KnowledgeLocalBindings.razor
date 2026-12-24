@@ -48,7 +48,7 @@
             }
             <FormGrid>
                 <FormField Label="@T("Target")">
-                    <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
+                    <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" @bind-Value:after="() => TargetChanged(draft)" Disabled="@(busy || !CanEdit)">
                         <option value="">@T("Unbound")</option>
                         @if (draft.Saved?.StoreProfile is { } retained)
                         {
@@ -82,14 +82,20 @@
                 }
                 @if (sources.Any(source => source.Uid == draft.Target) && draft.Operations.Any(operation => operation.Operation == "query"))
                 {
-                    <FormField Label="@T("QueryToolName")"><ClearableText @bind-Value="draft.QueryToolName" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" /></FormField>
+                    <FormField Label="@T("QueryToolName")"><ClearableText @bind-Value="draft.QueryToolName" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" data-testid="binding-query-tool" /></FormField>
+                }
+                @if (CanDiscover(draft) && draft.Operations.Contains(Discovery))
+                {
+                    <FormField Label="@T("DiscoveryTool")" Required Help="@T("DiscoveryHelp")">
+                        <ClearableText @bind-Value="draft.DiscoveryToolName" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" data-testid="binding-discovery-tool" />
+                    </FormField>
                 }
             </FormGrid>
             @if (draft.Target is not null)
             {
-                @foreach (var operation in draft.Unit.Definition.Requirements.Operations)
+                @foreach (var operation in Choices(draft))
                 {
-                    <ResourceActivationToggle Label="@operation.Operation" Enabled="@draft.Operations.Contains(operation)"
+                    <ResourceActivationToggle Label="@(operation == Discovery ? T("ListSnapshots") : operation.Operation)" Enabled="@draft.Operations.Contains(operation)"
                         EnabledChanged="value => Select(draft, operation, value)" Disabled="@(busy || !CanEdit)" />
                 }
             }
@@ -103,7 +109,7 @@
     @if (CanEdit)
     {
         <FormActions>
-            <button type="button" class="button-primary" disabled="@(busy || rejected || string.IsNullOrWhiteSpace(name))" @onclick="SaveAsync">@T("Save")</button>
+            <button type="button" class="button-primary" disabled="@(busy || rejected || string.IsNullOrWhiteSpace(name) || !DiscoveryValid)" @onclick="SaveAsync">@T("Save")</button>
         </FormActions>
     }
     @if (saved is not null && !dirty)
@@ -117,6 +123,10 @@
             @foreach (var draft in offer)
             {
                 <FormSection @key="draft" Title="@(draft.Operation.UnitKey + " · " + draft.Operation.Contract.Label)">
+                    @if (draft.Operation.Contract.Snapshot is { } snapshot)
+                    {
+                        <KnowledgeSnapshotOffer Offer="snapshot" Alias="@draft.Name" />
+                    }
                     <ResourceActivationToggle Label="@T("IncludeTool")" Enabled="@draft.Selected"
                         EnabledChanged="value => draft.Selected = value" Disabled="@(busy || !CanEdit)" />
                     <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" Disabled="@(busy || !CanEdit)" /></FormField>
@@ -205,19 +215,46 @@
         return true;
     }
 
+    private static readonly StoreOperationRequirement Discovery = new(KnowledgeToolNames.ListSnapshots);
+    private bool CanDiscover(UnitDraft draft) => draft.Target is { } uid &&
+        (draft.Saved?.DataSource?.Uid == uid || sources.Any(item => item.Uid == uid)) &&
+        KnowledgeToolNames.OffersDiscovery(Publication, draft.Unit.Definition.Key, uid);
+
+    private IEnumerable<StoreOperationRequirement> Choices(UnitDraft draft)
+    {
+        foreach (var operation in draft.Unit.Definition.Requirements.Operations)
+            if (operation != Discovery) yield return operation;
+        if (CanDiscover(draft)) yield return Discovery;
+    }
+
+    private bool DiscoveryValid => drafts.All(draft => !draft.Operations.Contains(Discovery) ||
+        CanDiscover(draft) && !string.IsNullOrWhiteSpace(draft.DiscoveryToolName) &&
+        draft.DiscoveryToolName.Trim() != draft.QueryToolName.Trim());
+
+    private void TargetChanged(UnitDraft draft)
+    {
+        draft.Operations.Remove(Discovery);
+        draft.DiscoveryToolName = draft.QueryToolName = "";
+        Changed();
+    }
+
     private Task SaveAsync() => ExecuteAsync(async ct =>
     {
-        if (!CanEdit || rejected) return;
+        if (!CanEdit || rejected || !DiscoveryValid) return;
         ClearOffer();
         var units = new List<KnowledgeUnitBinding>();
         foreach (var draft in drafts)
         {
             if (draft.Target is not { } target) continue;
-            var operations = draft.Unit.Definition.Requirements.Operations.Where(draft.Operations.Contains).ToArray();
+            var operations = Choices(draft).Where(draft.Operations.Contains).ToArray();
             if (sources.SingleOrDefault(source => source.Uid == target) is { } source)
                 units.Add(new(draft.Unit.Uid, operations, DataSource: new(Exact(source), source.Uid, source.Generation),
                     PublishedQueryTool: string.IsNullOrWhiteSpace(draft.QueryToolName) ? null
-                        : new(draft.QueryToolName.Trim(), source.ScopeRef, source.Namespace)));
+                        : new(draft.QueryToolName.Trim(), source.ScopeRef, source.Namespace))
+                {
+                    PublishedDiscoveryTool = !operations.Contains(Discovery) ? null
+                        : new(draft.DiscoveryToolName.Trim(), source.ScopeRef, source.Namespace)
+                });
             else if (stores.SingleOrDefault(store => store.Uid == target) is { } store)
                 units.Add(new(draft.Unit.Uid, operations, ExistingStore: new(Exact(store), store.Uid), StorePolicy: store.Provisioning?.Policy is { } inherited
                     ? Policy(inherited.ContextScope, inherited.Isolation) : Policy(null, InitiatorIsolationMode.None)));
@@ -230,7 +267,12 @@
             }
             else if (draft.Saved is { } existing &&
                 (existing.StoreProfile?.Uid == target || existing.DataSource?.Uid == target || existing.ExistingStore?.Uid == target))
-                units.Add(existing with { Operations = operations });
+                units.Add(existing with
+                {
+                    Operations = operations,
+                    PublishedDiscoveryTool = operations.Contains(Discovery) && existing.DataSource is { } linked
+                        ? new(draft.DiscoveryToolName.Trim(), linked.Address.ScopeRef, linked.Address.Namespace) : null
+                });
             else throw new InvalidOperationException("The selected unit target is unavailable.");
         }
         var binding = new KnowledgeBindingDefinition(Version, Policy(contextScope, isolation), units);
@@ -320,7 +362,12 @@
     private void Select(UnitDraft draft, StoreOperationRequirement operation, bool selected)
     {
         if (selected) draft.Operations.Add(operation);
-        else draft.Operations.Remove(operation);
+        else
+        {
+            draft.Operations.Remove(operation);
+            if (operation == Discovery) draft.DiscoveryToolName = "";
+            if (operation.Operation == "query") draft.QueryToolName = "";
+        }
         Changed();
     }
 
@@ -358,6 +405,7 @@
         public KnowledgeUnitBinding? Saved { get; } = saved;
         public Guid? Target { get; set; } = saved?.DataSource?.Uid ?? saved?.ExistingStore?.Uid ?? saved?.StoreProfile?.Uid;
         public string Version { get; set; } = "1.0.0";
+        public string DiscoveryToolName { get; set; } = saved?.PublishedDiscoveryTool?.Name ?? "";
         public string QueryToolName { get; set; } = saved?.PublishedQueryTool?.Name ?? "";
         public HashSet<StoreOperationRequirement> Operations { get; } = new(saved?.Operations ?? []);
     }

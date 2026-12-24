@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Agents;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Knowledge;
@@ -67,7 +68,10 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
                 ?? throw Invalid("A selected Knowledge operation is unavailable.");
             if (operation.Contract != OperationContract(item.Operation, item.Contract))
                 throw Invalid("The selected Knowledge operation has a different portable contract.");
-            return new RuntimeKnowledgeOperationSelection(item.UnitUid, item.Name);
+            if (operation.PinKnowledgeRelease && item.Contract.Snapshot is not { FollowMajor: true })
+                throw Invalid("Only an approved following Tool can be restricted to its original release.");
+            return new RuntimeKnowledgeOperationSelection(item.UnitUid, item.Name)
+                { PinKnowledgeRelease = operation.PinKnowledgeRelease };
         }).ToArray();
         var providers = use.ContextProviders.Select(name => binding.ContextProviderPublications
             .Where(item => item.Definition.Name == name.Name && item.BindingGeneration == binding.Generation
@@ -95,11 +99,16 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
         string? Description, IReadOnlyList<SelectedOperation> Operations, IReadOnlyList<SelectedProvider> ContextProviders);
     internal sealed record PrivateRequirement(string Key, ResourceReference? Profile, string Version,
         StoreBindingPolicy Policy, IReadOnlyList<StoreOperationRequirement> Operations, string? KnowledgeKey);
-    internal sealed record SelectedOperation(string Unit, string Operation, string Contract);
+    internal sealed record SelectedOperation(string Unit, string Operation, string Contract)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool PinKnowledgeRelease { get; init; }
+    }
     internal sealed record SelectedProvider(string Name, string Contract);
 
-    internal static string OperationContract(StoreOperationRequirement operation, KnowledgeUnitToolContract tool) =>
-        StorageDigests.Schema(JsonSerializer.SerializeToElement(new
+    internal static string OperationContract(StoreOperationRequirement operation, KnowledgeUnitToolContract tool)
+    {
+        var existing = StorageDigests.Schema(JsonSerializer.SerializeToElement(new
         {
             operation,
             tool.CallerSchema,
@@ -107,6 +116,15 @@ internal sealed class AgentPackInformationBindings(IResourceStore resources, Kno
             tool.RequiresApproval,
             tool.Execution.Deferred
         }));
+        if (tool.Snapshot is not { } policy) return existing;
+        // A fixed choice must resolve to another locally reviewed fixed choice. Never export local evidence IDs.
+        return StorageDigests.Schema(JsonSerializer.SerializeToElement(new
+        {
+            existing, policy.Name, policy.Version, policy.Release, policy.FollowMajor, policy.Current, policy.Exact,
+            policy.Discovery, policy.Members, policy.FieldRights,
+            fixedSnapshot = policy.FixedSnapshotId is not null, fixedArtifact = policy.FixedArtifactId is not null
+        }));
+    }
 
     internal static string ProviderContract(KnowledgeVersionResource version, KnowledgeContextProviderPublication provider) =>
         StorageDigests.Schema(JsonSerializer.SerializeToElement(new

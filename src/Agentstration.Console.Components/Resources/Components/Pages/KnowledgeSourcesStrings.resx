@@ -331,4 +331,31 @@
   <data name="Definitions.ReadBinding" xml:space="preserve"><value>Open binding</value></data>
   <data name="Definitions.AddBinding" xml:space="preserve"><value>Add binding</value></data>
   <data name="SnapshotState.PreviousDestinationActive" xml:space="preserve"><value>Active in previous destination</value></data>
+  <data name="Definitions.ReleaseManifest" xml:space="preserve"><value>Snapshot Query manifest (JSON)</value></data>
+  <data name="Definitions.ReleaseHelp" xml:space="preserve"><value>Leave empty for a classic definition. Name each published Query and its exact version. Publication verifies its field rights and calculates missing digests.</value></data>
+  <data name="Definitions.ReleaseInvalid" xml:space="preserve"><value>Check the manifest syntax and its list of operations.</value></data>
+  <data name="Definitions.ReleaseExample" xml:space="preserve"><value>Show a manifest example</value></data>
+  <data name="Definitions.MajorState" xml:space="preserve"><value>Major version status</value></data>
+  <data name="Definitions.Active" xml:space="preserve"><value>Active · reads and writes</value></data>
+  <data name="Definitions.Historical" xml:space="preserve"><value>Historical · retained reads only</value></data>
+  <data name="Definitions.Retired" xml:space="preserve"><value>Retired · all access ends permanently</value></data>
+  <data name="Definitions.SetHistorical" xml:space="preserve"><value>Stop feeding this major</value></data>
+  <data name="Definitions.SetActive" xml:space="preserve"><value>Resume feeding this major</value></data>
+  <data name="Definitions.SetRetired" xml:space="preserve"><value>Retire this major</value></data>
+  <data name="Definitions.ConfirmState" xml:space="preserve"><value>Confirm for every release in this major</value></data>
+  <data name="Definitions.CancelState" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ProjectionRelease.Choose" xml:space="preserve"><value>Choose a Knowledge release</value></data>
+  <data name="ProjectionRelease.Label" xml:space="preserve"><value>Exact Knowledge release</value></data>
+  <data name="ProjectionRelease.Help" xml:space="preserve"><value>New Snapshots use this exact contract. Only active releases published for this Projection are available.</value></data>
+  <data name="ProjectionRelease.None" xml:space="preserve"><value>No Knowledge release</value></data>
+  <data name="ProjectionRelease.Identity" xml:space="preserve"><value>Saved reference and digest</value></data>
+  <data name="ProjectionRelease.Unavailable" xml:space="preserve"><value>This release can no longer receive Snapshots. Its reference is retained until you change it.</value></data>
+  <data name="ProjectionRelease.Failed" xml:space="preserve"><value>Could not check the active releases. The reference is unchanged.</value></data>
+  <data name="ProjectionRelease.Retry" xml:space="preserve"><value>Try again</value></data>
+  <data name="ProjectionRelease.Empty" xml:space="preserve"><value>Publish a Knowledge release for this Projection first.</value></data>
+  <data name="Bindings.DiscoveryTool" xml:space="preserve"><value>Published discovery Tool</value></data>
+  <data name="Bindings.ListSnapshots" xml:space="preserve"><value>List Snapshots by publication date</value></data>
+  <data name="Bindings.DiscoveryHelp" xml:space="preserve"><value>Discovery returns authorized metadata only. Select the Query Tool separately to read content.</value></data>
+  <data name="Bindings.PinRelease" xml:space="preserve"><value>Pin this operation to Knowledge {0}</value></data>
+  <data name="Bindings.ExactRelease" xml:space="preserve"><value>Use Knowledge {0} only</value></data>
 </root>

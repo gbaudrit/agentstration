@@ -331,4 +331,31 @@
   <data name="Definitions.ReadBinding" xml:space="preserve"><value>Consulter la liaison</value></data>
   <data name="Definitions.AddBinding" xml:space="preserve"><value>Ajouter une liaison</value></data>
   <data name="SnapshotState.PreviousDestinationActive" xml:space="preserve"><value>Actif dans la destination précédente</value></data>
+  <data name="Definitions.ReleaseManifest" xml:space="preserve"><value>Manifeste des Queries de Snapshot (JSON)</value></data>
+  <data name="Definitions.ReleaseHelp" xml:space="preserve"><value>Laissez vide pour une définition classique. Indiquez chaque Query publiée et sa version exacte. La publication vérifie les droits sur les champs et calcule les empreintes manquantes.</value></data>
+  <data name="Definitions.ReleaseInvalid" xml:space="preserve"><value>Vérifiez la syntaxe du manifeste et sa liste d’opérations.</value></data>
+  <data name="Definitions.ReleaseExample" xml:space="preserve"><value>Voir un exemple de manifeste</value></data>
+  <data name="Definitions.MajorState" xml:space="preserve"><value>État de la version majeure</value></data>
+  <data name="Definitions.Active" xml:space="preserve"><value>Active · lectures et écritures</value></data>
+  <data name="Definitions.Historical" xml:space="preserve"><value>Historique · lecture des données conservées uniquement</value></data>
+  <data name="Definitions.Retired" xml:space="preserve"><value>Retirée · tous les accès sont définitivement bloqués</value></data>
+  <data name="Definitions.SetHistorical" xml:space="preserve"><value>Arrêter l’alimentation de cette majeure</value></data>
+  <data name="Definitions.SetActive" xml:space="preserve"><value>Reprendre l’alimentation de cette majeure</value></data>
+  <data name="Definitions.SetRetired" xml:space="preserve"><value>Retirer cette majeure</value></data>
+  <data name="Definitions.ConfirmState" xml:space="preserve"><value>Confirmer pour toutes les versions de cette majeure</value></data>
+  <data name="Definitions.CancelState" xml:space="preserve"><value>Annuler</value></data>
+  <data name="ProjectionRelease.Choose" xml:space="preserve"><value>Choisir une version de Knowledge</value></data>
+  <data name="ProjectionRelease.Label" xml:space="preserve"><value>Version exacte de Knowledge</value></data>
+  <data name="ProjectionRelease.Help" xml:space="preserve"><value>Les nouveaux Snapshots utilisent ce contrat exact. Seules les versions actives publiées pour cette Projection sont proposées.</value></data>
+  <data name="ProjectionRelease.None" xml:space="preserve"><value>Aucune version de Knowledge</value></data>
+  <data name="ProjectionRelease.Identity" xml:space="preserve"><value>Référence et empreinte</value></data>
+  <data name="ProjectionRelease.Unavailable" xml:space="preserve"><value>Cette version ne peut plus recevoir de Snapshots. Sa référence reste enregistrée tant que vous ne la modifiez pas.</value></data>
+  <data name="ProjectionRelease.Failed" xml:space="preserve"><value>Impossible de vérifier les versions actives. La référence reste inchangée.</value></data>
+  <data name="ProjectionRelease.Retry" xml:space="preserve"><value>Réessayer</value></data>
+  <data name="ProjectionRelease.Empty" xml:space="preserve"><value>Publiez d’abord une version de Knowledge pour cette Projection.</value></data>
+  <data name="Bindings.DiscoveryTool" xml:space="preserve"><value>Tool de découverte publié</value></data>
+  <data name="Bindings.ListSnapshots" xml:space="preserve"><value>Lister les Snapshots par date de publication</value></data>
+  <data name="Bindings.DiscoveryHelp" xml:space="preserve"><value>La découverte renvoie uniquement les métadonnées autorisées. Sélectionnez séparément le Tool de requête pour lire le contenu.</value></data>
+  <data name="Bindings.PinRelease" xml:space="preserve"><value>Épingler cette opération sur Knowledge {0}</value></data>
+  <data name="Bindings.ExactRelease" xml:space="preserve"><value>Utiliser uniquement Knowledge {0}</value></data>
 </root>

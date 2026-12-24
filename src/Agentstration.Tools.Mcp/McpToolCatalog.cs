@@ -499,7 +499,8 @@ public sealed class McpToolInvoker(
             await ValidateInputsAsync(tool, provider, context, resolved.Value, cancellationToken);
             if (context.KnowledgeDataSource.Operation == "acquire")
                 return new ToolInvocationResult(resolved.Protect(await knowledgeAcquisition.Value.AcquireAsync(context, cancellationToken)), null);
-            await knowledgeAcquisition.Value.PrepareAsync(context, cancellationToken);
+            if (context.KnowledgeDataSource.SnapshotRelease is null)
+                await knowledgeAcquisition.Value.PrepareAsync(context, cancellationToken);
         }
         else ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);
         if (provider.Definition.Mcp?.Internal == true)
@@ -524,6 +525,7 @@ public sealed class McpToolInvoker(
                     context.FlowStepId)
                 {
                     ExposedTools = context.ExposedTools,
+                    QueryDispatch = context.QueryDispatch,
                     ContextPreparationId = context.ContextPreparationId,
                     VerifiedOrigin = context.VerifiedOrigin
                 }, cancellationToken)), null);
@@ -678,6 +680,7 @@ public sealed class McpToolInvoker(
     {
         SecretInputs = context.SecretInputs,
         VerifiedOrigin = context.VerifiedOrigin,
+        QueryDispatch = context.QueryDispatch,
         ContextPreparationId = context.ContextPreparationId,
         TransientPayloads = context.TransientPayloads,
         ExposedTools = context.ExposedTools,
