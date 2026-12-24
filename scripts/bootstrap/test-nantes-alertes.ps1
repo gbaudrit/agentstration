@@ -48,6 +48,7 @@ function Until($check, $label) {
     } while ([DateTimeOffset]::UtcNow -lt $deadline)
     throw "Timeout: $label ($root)"
 }
+Import-Module Microsoft.PowerShell.Utility
 $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
 function Api($method, $path, $body) {
     $arguments = @{ Uri = $authority + $path; Method = $method; WebSession = $session; Headers = @{ 'X-Agentstration-Context' = '/instance' }; TimeoutSec = 10 }

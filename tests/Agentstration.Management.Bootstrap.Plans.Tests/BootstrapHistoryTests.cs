@@ -6,6 +6,8 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
 using Agentstration.Resources;
 using Agentstration.Web.Hosting;
+using Agentstration.Work;
+using Agentstration.Work.Storage.Abstractions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -63,7 +65,12 @@ public sealed partial class DeclarativeBootstrapTests
 
         WebApplicationFactory<Program> CreateHost() => PlanFactory(catalog, gate).WithWebHostBuilder(builder =>
         {
+            // Testing otherwise assigns new plane databases to every host, invalidating the built-in Flow pins.
             builder.UseSetting("Data:Directory", Path.Combine(catalog.Path, "data"));
+            builder.UseSetting("Data:FlowPath", Path.Combine(catalog.Path, "flow-plane.db"));
+            builder.UseSetting("Data:WorkPlanePath", Path.Combine(catalog.Path, "work-plane.db"));
+            builder.UseSetting("Data:RuntimePath", Path.Combine(catalog.Path, "runtime-plane.db"));
+            builder.UseSetting("Agentstration:Extensions:DiscoverOnStartup", "false");
             builder.UseSetting("Data:ControlPlanePath", Path.Combine(catalog.Path, "control-plane.db"));
             builder.UseSetting("ConnectionStrings:Identity", $"Data Source={Path.Combine(catalog.Path, "identity.db")}");
             builder.UseSetting("Agentstration:Authentication:DataProtectionKeysPath", Path.Combine(catalog.Path, "keys"));
@@ -231,6 +238,10 @@ public sealed partial class DeclarativeBootstrapTests
         var published = await flows.ResolveAsync(scope, reference, ResourceNamespace.Default, default);
         Assert.AreEqual("1.0.0", published.Version);
         Assert.IsNotNull(published.DefinitionHash);
+        var work = provider.GetRequiredService<IWorkItemRepository>();
+        var execution = ExactExecutionScope.Create(scope, actor, target?.TenantId, target?.WorkspaceId);
+        var pending = await work.CreateAsync(WorkItem.Create(WorkItemId.New(), execution, "flow-api",
+            "Use the active Flow", DateTimeOffset.UtcNow, flow: reference), default);
 
         await File.WriteAllTextAsync(workFile, "epic: regrouped");
         Assert.AreEqual(digest, (await management.GetFilesAsync(new("bootstrap"), actor, default)).Digest);
@@ -242,7 +253,11 @@ public sealed partial class DeclarativeBootstrapTests
             management.ApplyAsync(selection, preview.Digest, actor, default));
         StringAssert.Contains(conflict.Message, "version '2.3.4' already has different content");
         Assert.AreEqual(application.Versions.Single(), (await history.ListVersionsAsync(profile.Id, default)).Single());
-        var retained = await flows.ResolveAsync(scope, reference, ResourceNamespace.Default, default);
+        var reloaded = (await work.GetExactAsync(scope, actor, pending.Value.Id, default))!;
+        Assert.AreEqual(pending.ETag, reloaded.ETag);
+        Assert.AreEqual(WorkItemStatus.Pending, reloaded.Value.Status);
+        Assert.AreEqual(reference, reloaded.Value.Flow);
+        var retained = await flows.ResolveAsync(scope, reloaded.Value.Flow!, ResourceNamespace.Default, default);
         Assert.AreEqual(published.Version, retained.Version);
         Assert.AreEqual(published.DefinitionHash, retained.DefinitionHash);
         Assert.AreEqual(stored.ETag, (await flows.GetExactAsync(scope, flowId, default))!.ETag);
