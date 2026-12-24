@@ -1,6 +1,6 @@
 # Docker Compose topologies
 
-Run these commands from the repository root. Only one provider topology should run at a time because each publishes Agentstration on `http://localhost:5100` by default.
+Run these commands from the repository root. The deterministic `base.yml` topology publishes Agentstration on `http://localhost:5080`. Ollama, llama.cpp and LocalAI default to `http://localhost:5100`. Run one provider topology at a time unless you configure separate projects and ports.
 
 ## SQLite
 
