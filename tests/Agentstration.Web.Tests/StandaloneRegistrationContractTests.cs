@@ -83,6 +83,13 @@ public sealed class StandaloneRegistrationContractTests
                 ValidateOnBuild = true,
                 ValidateScopes = true
             });
+            const string snapshotRelay = "datasource.queries.execute-snapshot";
+            var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()
+                .Single(item => item.Definition.Name == snapshotRelay).Definition;
+            var handler = provider.GetServices<IInternalMcpToolHandler>()
+                .Single(item => item.Definition.Name == snapshotRelay);
+            Assert.AreEqual(definition, handler.Definition);
+            Assert.IsFalse(definition.ExposeThroughMcp);
             var hostedServices = provider.GetServices<IHostedService>().ToArray();
             var deferred = hostedServices.OfType<BootstrapDeferredHostedServices>().Single();
             Assert.HasCount(1, deferred.Workers.OfType<BootstrapApplicationWorker>());
@@ -137,8 +144,8 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(IPackResourceHandler)] = 14,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
-            [typeof(IInternalMcpToolDefinitionProvider)] = 62,
-            [typeof(IInternalMcpToolHandler)] = 62,
+            [typeof(IInternalMcpToolDefinitionProvider)] = 63,
+            [typeof(IInternalMcpToolHandler)] = 63,
             [typeof(IFlowVersionActivationGuard)] = 4,
             [typeof(IFlowDeletionGuard)] = 3,
             [typeof(IWorkExecutionScopeAccessor)] = 2

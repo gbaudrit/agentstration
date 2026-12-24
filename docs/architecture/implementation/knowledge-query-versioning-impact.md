@@ -1,5 +1,7 @@
 # Impact of versioned Knowledge Queries on milestone 22
 
+The [implementation validation](knowledge-memory-implementation-validation.md#additional-implementation-tasks) records the delivered contract and the regression evidence for #1970 and #1991. The findings below describe the candidate before implementation.
+
 ## Decision and baseline
 
 [ADR-0323](../../decisions/0323-knowledge-versions-govern-snapshot-queries-and-tools.md)
