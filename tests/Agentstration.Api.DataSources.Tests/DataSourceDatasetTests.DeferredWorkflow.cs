@@ -69,7 +69,7 @@ public sealed partial class DataSourceDatasetTests
                 do
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
-                    waiting = (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
+                    waiting = await WaitForFlowAssignmentAsync(assignments, run, ct);
                 } while (waiting.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
                 Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
                 Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, waiting.CurrentAttempt?.State);
@@ -90,7 +90,7 @@ public sealed partial class DataSourceDatasetTests
                 do
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
-                    placement = (await assignments.GetByTargetExactAsync(other.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, other.Id, ct))!.Value;
+                    placement = await WaitForFlowAssignmentAsync(assignments, other, ct);
                 } while (placement.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
                 Assert.AreEqual(RuntimeAssignmentState.Succeeded, placement.State);
                 Assert.AreEqual(waiting.CurrentAttempt!.WorkerId, placement.Attempts.Single().WorkerId);

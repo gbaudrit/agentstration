@@ -111,9 +111,20 @@ public sealed partial class DataSourceDatasetTests
                 JsonSerializer.SerializeToElement(new { message = "Use the Tool" }), publication.Value.Version), ct);
             Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, $"{name}: {await started.Content.ReadAsStringAsync(ct)}");
             var run = (await started.Content.ReadFromJsonAsync<FlowRun>(ct))!;
-            var assignment = await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct);
-            Assert.IsNotNull(assignment, name);
-            return (run, assignment.Value);
+            return (run, await WaitForFlowAssignmentAsync(assignments, run, ct));
+        }
+    }
+
+    private static async Task<RuntimeWorkerAssignment> WaitForFlowAssignmentAsync(
+        IRuntimeWorkerAssignmentStore assignments, FlowRun run, CancellationToken cancellationToken)
+    {
+        // HTTP 202 can observe an existing root before the hosted submitter finishes queuing its assignment.
+        while (true)
+        {
+            var stored = await assignments.GetByTargetExactAsync(
+                run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, cancellationToken);
+            if (stored is not null) return stored.Value;
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken);
         }
     }
 }
