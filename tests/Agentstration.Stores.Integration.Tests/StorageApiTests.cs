@@ -197,9 +197,14 @@ public sealed partial class StorageApiTests : ModelManagementApiTestBase
         {
             StoreResource firstStore;
             StoreResource secondStore;
+            StoreResource durable;
+            StorageObject retained;
+            var clock = new RetirementClock();
+            var occurrence = new InitiatorRun(InitiatorKind.User, Guid.NewGuid());
+            var until = clock.GetUtcNow().AddHours(1);
             StorageObject firstItem;
             StorageObject secondItem;
-            await using (var first = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, root.FullName)))
+            await using (var first = Factory().WithWebHostBuilder(ConfigureCore))
             {
                 using var client = first.CreateClient();
                 SelectConsoleContext(client, scope);
@@ -216,9 +221,23 @@ public sealed partial class StorageApiTests : ModelManagementApiTestBase
                 var deadline = first.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1);
                 firstItem = await gateway.WriteAsync(Target(firstStore), new("write", deadline, key, firstContent));
                 secondItem = await gateway.WriteAsync(Target(secondStore), new("write", deadline, key, secondContent));
+
+                var policy = new StoreBindingPolicy(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorRun,
+                    MinimumRemoval: StoreDeletionGuarantee.ActiveData, RetainUntil: until, RetireOnExpiry: true);
+                var context = new StoreBindingResolutionContext(new("Agent", Guid.NewGuid()), Guid.NewGuid(), [],
+                    new(InitiatorKind.User, Guid.NewGuid()), occurrence);
+                durable = await first.Services.GetRequiredService<StoreBindingService>().ResolveAsync(
+                    new(null, profile, policy), scope, ResourceNamespace.Default, context, "Run notes", default);
+                var target = new BorrowedStoreReference(Exact(durable), durable.Uid);
+                var lifecycle = first.Services.GetRequiredService<StoreRetirementService>();
+                var use = new StoreUseLease(Guid.NewGuid(), null);
+                await lifecycle.AcquireUseAsync(target, scope, use, default);
+                retained = await gateway.WriteAsync(Target(durable), new("write", deadline, key, firstContent));
+                await lifecycle.ReleaseUseAsync(target, use.GrantUid, default);
+                Assert.AreEqual("retained", (await lifecycle.PreviewAsync(target.Address, default)).BlockReason);
             }
 
-            await using var restarted = Factory().WithWebHostBuilder(builder => ConfigurePersistentCore(builder, root.FullName));
+            await using var restarted = Factory().WithWebHostBuilder(ConfigureCore);
             using var resumed = restarted.CreateClient();
             SelectConsoleContext(resumed, scope);
             var firstTarget = await RestoreTargetAsync(firstStore);
@@ -229,6 +248,40 @@ public sealed partial class StorageApiTests : ModelManagementApiTestBase
             Assert.AreEqual(secondContent, (await restored.ReadAsync(secondTarget, secondItem.Reference, 0, 100)).ContentBase64);
             await Assert.ThrowsExactlyAsync<StorageException>(() => restored.ReadAsync(firstTarget, secondItem.Reference, 0, 100));
             await Assert.ThrowsExactlyAsync<StorageException>(() => restored.ReadAsync(secondTarget, firstItem.Reference, 0, 100));
+
+            await VerifyListingAsync(firstTarget, firstItem, firstContent);
+            await VerifyListingAsync(secondTarget, secondItem, secondContent);
+
+            var retirement = restarted.Services.GetRequiredService<StoreRetirementService>();
+            var stores = restarted.Services.GetRequiredService<StoreService>();
+            clock.Advance(TimeSpan.FromMinutes(59));
+            await retirement.ReconcileExpiredAsync(default);
+            var held = (await stores.GetAsync(scope, durable.Namespace, durable.Name, default)).Value;
+            Assert.AreEqual(occurrence, held.Provisioning!.ResolutionKey!.InitiatorRun);
+            Assert.AreEqual("retained", (await retirement.PreviewAsync(Exact(held), default)).BlockReason);
+            await VerifyListingAsync(Target(held), retained, firstContent);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await retirement.ReconcileExpiredAsync(default);
+            var retired = (await stores.GetAsync(scope, durable.Namespace, durable.Name, default)).Value;
+            Assert.AreEqual(durable.Uid, retired.Uid);
+            Assert.AreEqual(ProvisioningState.Canceled, retired.Status.ProvisioningState);
+            Assert.AreEqual("retired", retired.Provisioning!.Observation);
+            await VerifyListingAsync(secondTarget, secondItem, secondContent);
+
+            async Task VerifyListingAsync(StorageContentRequest target, StorageObject expected, string content)
+            {
+                var listed = (await restored.ListAsync(target, "", 10)).Objects.Single();
+                Assert.AreEqual(expected.Key, listed.Key);
+                Assert.AreEqual(expected.Version, listed.Version);
+                Assert.AreEqual(expected.Sha256, listed.Sha256);
+                Assert.AreEqual(content, (await restored.ReadAsync(target, listed.Reference, 0, 100)).ContentBase64);
+            }
+
+            void ConfigureCore(IWebHostBuilder builder)
+            {
+                ConfigurePersistentCore(builder, root.FullName);
+                builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock)));
+            }
 
             async Task<StorageContentRequest> RestoreTargetAsync(StoreResource expected)
             {

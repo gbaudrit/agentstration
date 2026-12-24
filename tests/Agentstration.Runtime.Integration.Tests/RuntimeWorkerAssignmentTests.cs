@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
@@ -927,6 +928,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
             public Func<RuntimeGovernedModelRequest, RuntimeGovernedModelResponse>? ModelResponse { get; set; }
             public Func<RuntimeGovernedToolRequest, System.Text.Json.JsonElement>? DeferredResponse { get; set; }
             public RuntimeGovernedChildFlow? Child { get; set; }
+            public bool CanReplay { get; set; }
+
+            public ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
+                RuntimeExecutionToolMaterial tool, JsonElement arguments, CancellationToken cancellationToken) =>
+                ValueTask.FromResult(CanReplay);
 
             public Task<RuntimeGovernedModelResponse> InvokeModelAsync(RuntimeGovernedModelRequest request, CancellationToken cancellationToken) =>
                 ModelResponse is { } respond ? Task.FromResult(respond(request)) : Unexpected<RuntimeGovernedModelResponse>();

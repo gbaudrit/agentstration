@@ -108,6 +108,7 @@ internal static class InternalToolsServiceCollectionExtensions
             services.AddSingleton<IInternalMcpToolDefinitionProvider>(tool);
             services.AddSingleton<IInternalMcpToolHandler>(tool);
         }
+        AddInternalTool<KnowledgeAcquireTool>(services);
         AddInternalTool<KnowledgeDocumentQueryMcpTool>(services);
         AddInternalTool<KnowledgeContentReadMcpTool>(services);
         AddInternalTool<KnowledgeContentRegexMcpTool>(services);

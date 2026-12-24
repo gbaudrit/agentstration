@@ -493,9 +493,12 @@ public sealed class McpToolInvoker(
         using var resolved = await ResolveInputsAsync(context, cancellationToken);
         if (context.KnowledgeDataSource is not null)
         {
-            if (!context.UsesAuthorityAttemptBudget || knowledgeAcquisition is null)
+            if (!context.UsesAuthorityAttemptBudget || knowledgeAcquisition is null || provider.Definition.Mcp?.Internal != true
+                || context.TenantId is null || context.WorkspaceId is null || context.PrincipalId is null)
                 throw new ToolDefinitionInvocationException("knowledge_acquisition_unavailable", "The Knowledge Tool requires governed acquisition dispatch.");
             await ValidateInputsAsync(tool, provider, context, resolved.Value, cancellationToken);
+            if (context.KnowledgeDataSource.Operation == "acquire")
+                return new ToolInvocationResult(resolved.Protect(await knowledgeAcquisition.Value.AcquireAsync(context, cancellationToken)), null);
             await knowledgeAcquisition.Value.PrepareAsync(context, cancellationToken);
         }
         else ToolInputSchemaValidator.Validate(tool.Definition.Schema?.Input, resolved.Value);

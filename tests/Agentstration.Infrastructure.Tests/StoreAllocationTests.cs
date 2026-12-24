@@ -45,6 +45,59 @@ public sealed class StoreAllocationTests
     }
 
     [TestMethod]
+    public async Task BorrowPreviewAndResolutionPreserveTheOwnerWithoutEnsuringOrWriting()
+    {
+        var fixture = new Fixture();
+        var bindings = fixture.Bindings();
+        var profile = StoreProfileManagementService.Reference(await fixture.PublishAsync("1.0.0", "{}"));
+        var provision = new ManualStoreBindingRequest(Guid.NewGuid(), "Shared notes", Profile: profile, ScopeRef: Scope);
+        var before = fixture.Writes;
+        var proposed = await bindings.PreviewManualAsync(provision, default);
+        Assert.IsFalse(proposed.Borrows);
+        Assert.IsNull(proposed.StoreUid);
+        Assert.AreEqual(before, fixture.Writes);
+        fixture.Allocation.Verify(value => value.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
+            It.IsAny<StoreProfileSnapshot>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        var ready = await bindings.ResolveManualAsync(provision, default);
+        Assert.AreEqual(ProvisioningState.Succeeded, ready.Status.ProvisioningState);
+        var borrow = new ManualStoreBindingRequest(Guid.NewGuid(), "Borrower", new(proposed.Target, ready.Uid), ScopeRef: Scope);
+        var after = fixture.Writes;
+        var preview = await bindings.PreviewManualAsync(borrow, default);
+        Assert.IsTrue(preview.Borrows);
+        Assert.AreEqual(ready.Uid, preview.StoreUid);
+        Assert.AreEqual(proposed.Target, preview.Target);
+        Assert.AreEqual(profile, preview.Profile);
+        var borrowed = await bindings.ResolveManualAsync(borrow, default);
+        Assert.AreEqual(ready.Uid, borrowed.Uid);
+        Assert.AreEqual(provision.BindingUid, borrowed.Provisioning!.ResolutionKey!.BindingUid);
+        Assert.AreEqual(ready.Provisioning, borrowed.Provisioning);
+        Assert.AreEqual(after, fixture.Writes);
+        fixture.Allocation.Verify(value => value.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
+            It.IsAny<StoreProfileSnapshot>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [TestMethod]
+    public async Task IncompatiblePublicationCannotChangeAnExistingReservation()
+    {
+        var fixture = new Fixture();
+        var bindings = fixture.Bindings();
+        var initial = await fixture.PublishAsync("1.0.0", "{}");
+        var request = new ManualStoreBindingRequest(Guid.NewGuid(), "Notes",
+            Profile: StoreProfileManagementService.Reference(initial), ScopeRef: Scope);
+        var ready = await bindings.ResolveManualAsync(request, default);
+        var changed = StoreProfileManagementService.Reference(await fixture.PublishAsync("2.0.0", """{"changed":true}"""));
+        var before = fixture.Writes;
+        var conflict = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            bindings.ResolveManualAsync(request with { Profile = changed }, default));
+        Assert.AreEqual("store_binding_conflict", conflict.Code);
+        Assert.AreEqual(before, fixture.Writes);
+        Assert.AreEqual(ready, (await fixture.Stores.GetAsync(Scope, Namespace, ready.Name, default)).Value);
+        fixture.Allocation.Verify(value => value.EnsureAsync(It.IsAny<InstallationUid>(), It.IsAny<StoreResource>(),
+            It.IsAny<StoreProfileSnapshot>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [TestMethod]
     [DataRow(StoreAllocationObservation.Uncertain, StoreAllocationObservation.Ready, ProvisioningState.Succeeded, "ready")]
     [DataRow(StoreAllocationObservation.Unavailable, StoreAllocationObservation.Missing, ProvisioningState.Failed, "previous-allocation-unavailable")]
     [DataRow(StoreAllocationObservation.Uncertain, StoreAllocationObservation.Conflict, ProvisioningState.Failed, "configuration-conflict")]
@@ -104,6 +157,7 @@ public sealed class StoreAllocationTests
         private readonly StorageRevisionReference storage = new(new(Scope, Namespace, "Storage", "content"), Guid.NewGuid(), 1, "sha256:binding");
         public Mock<IStoreAllocation> Allocation { get; } = new(MockBehavior.Strict);
         public StoreService Stores { get; }
+        public int Writes => resources.Writes;
 
         public Fixture()
         {

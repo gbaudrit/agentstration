@@ -288,7 +288,9 @@ public interface IRuntimeRunExecutionScope
 }
 
 public sealed class RuntimeRunNotFoundException(string runId) : Exception($"Runtime run '{runId}' was not found.");
-public sealed class RuntimeRunConcurrencyException(string message) : Exception(message);
+public class RuntimeRunConcurrencyException(string message) : Exception(message);
+public sealed class RuntimeAssignmentTargetConflictException()
+    : RuntimeRunConcurrencyException("A Worker assignment already exists for this Run.");
 public sealed class RuntimeRunValidationException(string code, string message) : Exception(message) { public string Code { get; } = code; }
 public sealed class RuntimeRunNotTerminalException(string runId, RuntimeRunState state)
     : Exception($"Runtime run '{runId}' is '{state}' and cannot be deleted until it reaches a terminal state.");

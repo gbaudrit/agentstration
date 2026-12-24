@@ -294,6 +294,8 @@
   <data name="Bindings.ToolOffer" xml:space="preserve"><value>Tool offer</value></data>
   <data name="Bindings.OperationUnavailable" xml:space="preserve"><value>Unavailable operation</value></data>
   <data name="Bindings.IncludeTool" xml:space="preserve"><value>Include in offer</value></data>
+  <data name="Bindings.QualifiedName" xml:space="preserve"><value>Unit-qualified name</value></data>
+  <data name="Bindings.InvalidNames" xml:space="preserve"><value>Choose distinct names for the selected operations. Each name must begin with a letter and fit within 62 characters including the unit prefix.</value></data>
   <data name="Bindings.ToolName" xml:space="preserve"><value>Callable name</value></data>
   <data name="Bindings.ToolDescription" xml:space="preserve"><value>Tool description</value></data>
   <data name="Bindings.RequiresApproval" xml:space="preserve"><value>Requires approval.</value></data>

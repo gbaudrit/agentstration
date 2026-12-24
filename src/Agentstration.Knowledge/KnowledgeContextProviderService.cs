@@ -44,12 +44,14 @@ public sealed class KnowledgeContextProviderService(KnowledgeBindingService bind
     private async Task<KnowledgeContextProviderPublication> CompileAsync(KnowledgeBindingResource binding,
         KnowledgeContextProviderDefinition definition, CancellationToken ct)
     {
-        if (definition is null || !KnowledgeToolOfferService.ValidName(definition.Name) || definition.Operation is null
+        if (definition is null || !KnowledgeToolNames.ValidName(definition.Name) || definition.Operation is null
             || definition.Arguments.ValueKind != JsonValueKind.Object || definition.MaximumBytes is < 1 or > 65_536
             || Encoding.UTF8.GetByteCount(definition.Arguments.GetRawText()) > ToolRelayArguments.MaximumPayloadLength)
             throw Invalid("Choose a bounded mapping for one governed operation.");
         var unit = binding.Definition.Units.SingleOrDefault(item => item.UnitUid == definition.UnitUid);
-        if (unit is null || !unit.Operations.Contains(definition.Operation) || definition.Operation.Profile == "asc.store/1"
+        if (unit is null || !unit.Operations.Contains(definition.Operation)
+            || unit.DataSource is not null && definition.Operation.Operation == "acquire"
+            || definition.Operation.Profile == "asc.store/1"
             || definition.Operation.Operation.StartsWith("store.", StringComparison.Ordinal))
             throw Invalid("The selected operation is not allowed for this Knowledge unit.");
         var (version, _) = await bindings.ValidateAsync(binding, ct);

@@ -663,6 +663,17 @@ public sealed class WorkplaceApiTests
                 Assert.AreEqual(firstFlowRunId, secondRun.Value.ParentFlowRunId);
                 Assert.AreEqual(submitted.Interaction.Id.ToString(), secondRun.Value.InteractionId);
                 Assert.AreEqual(submitted.Task.Id.ToString(), secondRun.Value.WorkTaskId);
+                var firstRun = await flowRuns.GetAsync(new WorkspaceId(submitted.Task.WorkspaceId), firstFlowRunId, default);
+                var firstOrigin = firstRun!.Value.VerifiedOrigin!;
+                var secondOrigin = secondRun.Value.VerifiedOrigin!;
+                Assert.AreEqual(new InitiatorIdentity(InitiatorKind.User, current.PrincipalId), firstOrigin.Identity);
+                Assert.AreEqual(firstOrigin.Identity, secondOrigin.Identity);
+                Assert.AreNotEqual(firstOrigin.Occurrence, secondOrigin.Occurrence);
+                foreach (var origin in new[] { firstOrigin, secondOrigin })
+                {
+                    Assert.AreEqual(submitted.Task.Id, origin.Contexts.Single(item => item.Kind == LogicalContextKind.Work).Uid);
+                    Assert.AreEqual(submitted.Interaction.Id, origin.Contexts.Single(item => item.Kind == LogicalContextKind.Interaction).Uid);
+                }
             }
             var continuedInteraction = await WaitForInteractionStatusAsync(client, submitted.Interaction.Id, InteractionStatus.Idle);
             Assert.AreEqual(InteractionStatus.Idle, continuedInteraction?.Status);

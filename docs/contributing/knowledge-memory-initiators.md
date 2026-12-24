@@ -423,21 +423,21 @@ deterministic models. Live providers remain optional.
 
 ## Implementation coverage for #1594
 
-| Case | Named witness | Boundary still to verify |
+| Case | Named witness | Boundary evidence or remaining check |
 |---|---|---|
 | 1 | `SharedKnowledgeAndItsStoreResolveOnlyTheSelectedPartition`, `StoresFromTheSameProfileKeepIndependentContentAfterCoreRestart` | A second Workspace attempting to access the exact Store selected by the first user after restart. |
 | 2 | `RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions`, `OccurrenceStoreIsIdempotentWorkspaceScopedAndSurvivesRestartAsync` | Observe both scheduled launches reuse one durable Store UID. |
 | 3 | `RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions`, `ScheduledFiringSubmitsAtMostOneWorkForTheOccurrenceAsync` | Restart between Work creation and occurrence confirmation and observe the two Store UIDs. |
 | 4 | `AgentsSelectingDifferentOperationsFromTheSameKnowledgeSeeOnlyTheirOwnSelection`, `AssignedFlowCallCreatesOneDurableChildWithInheritedContextAndIdempotentIdentity` | Observe two live participants use the same Knowledge UID and preserve origin through a Tool-created child over AWP. |
 | 5 | `AgentsInTheSameInvocationRetainSeparatePrivateStores`, `BootstrapPinsNamedAgentOperationsAndDefersContextualStoresUntilAdmission` | Write private memory as two Agents on a shared provider, then resume after an Agent revision changes. |
-| 6 | `DeferredKnowledgeApprovalSurvivesAuthorityRestart`, `SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart`, `RequiredDataSourceContextWaitsForApprovalAndResumesOnAnotherWorker`, `RequiredContextSurvivesRestartOnlyWhileThePreparedQueryRemainsAuthorized` | Preserve both target pins across reassignment after a binding change and verify suspended PAT expiry on the same path. |
+| 6 | `DeferredKnowledgeApprovalSurvivesAuthorityRestart`, `SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart`, `RequiredDataSourceContextWaitsForApprovalAndResumesOnAnotherWorker`, `RequiredContextSurvivesRestartOnlyWhileThePreparedQueryRemainsAuthorized`, `RetainedQueryContributionRevalidatesItsRights` | The replacement Worker cannot dispatch a suspended Query relay after revocation of its original PAT or removal of the Query's `Use` grant. Case 13 covers both Store pins after reassignment. |
 | 7 | `MissingOriginOrAmbiguousContextFailsClosed`, `HttpEnvelopeAndWorkerAgreeOnInitiatorKind` | Observe that prompt and Tool content naming a different user cannot modify the verified pair at ingress. |
 | 8 | `MissingOriginOrAmbiguousContextFailsClosed`, `StoreResolutionKeysCoverAllLifetimeContextAndIsolationCombinations`, `SharedKnowledgeAndItsStoreResolveOnlyTheSelectedPartition` | Reject a conflicting persisted receipt without dispatching to the provider. |
-| 9 | `WorkspaceUsesTheApprovedInstanceToolAndCannotFallBackToItsLocalCopyAfterRevocation`, `RetainedKnowledgeUsesTheAdmittedStoreAndRequiresCurrentAuthority` | Combine the child, constrained PAT and suspended Worker in one authorization trace. |
+| 9 | `WorkspaceUsesTheApprovedInstanceToolAndCannotFallBackToItsLocalCopyAfterRevocation`, `RetainedKnowledgeUsesTheAdmittedStoreAndRequiresCurrentAuthority`, `RetainedQueryContributionRevalidatesItsRights` | The inherited Query is independently authorized even when the relay remains usable. A constrained PAT is rechecked at resume. The combination with a child Run still needs a single trace. |
 | 10 | `RetainedBorrowersLeaveUseSlotsAvailableAndProtectTheStoreAlongsideSuspendedRuns`, `StoreRetirementRecoversALostDeleteReplyWithoutAllowingLateWrites` | Observe a completed durable per-occurrence Store after restart through the full retention interval. |
 | 11 | `ScheduledOccurrenceIdentityIsStablePerTriggerAndInstant`, `TriggerCanPreserveItsOccurrenceWorkItemIdentity` | Replay Run Now between scheduled firings and compare the resulting Stores and recorded operator. |
-| 12 | `RestoredInstallationReusesItsAllocationOnTheSharedBackend`, `BootstrapPinsNamedAgentOperationsAndDefersContextualStoresUntilAdmission` | Qualify restoring the Core's protected locator and provider allocation together. |
-| 13 | `PublishedAliasesOfTheSameStoreToolReadTheirOwnTargetWithIdenticalArguments`, `ApprovedLocalStoreReadsUseOnlyTheirAdmittedTarget` | Check two Hindsight recall aliases over AWP and per-call approval after rebinding a unit and resuming on another Worker. |
+| 12 | `RestoredInstallationReusesItsAllocationOnTheSharedBackend`, `HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart` | The SQLite backup restore preserves the Core's protected locator and the existing Hindsight bank. |
+| 13 | `PublishedAliasesOfTheSameStoreToolReadTheirOwnTargetWithIdenticalArguments`, `HindsightRecallApprovalsKeepBothTargetsAfterRebindingAndCoreRestart` | Direct and sequential Flow runs verify two aliases, separate approval decisions, and the original banks after rebinding and Worker replacement. |
 
 ## Technical choices for maintainer review
 

@@ -1,5 +1,6 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <PackageReference Include="Moq" />
     <Compile Include="../RuntimeTestFixtures/AwpAssignmentExecutorTests.Fixture.cs" Link="AwpAssignmentExecutorTests.Fixture.cs" />
     <Compile Include="../RuntimeTestFixtures/AgentFrameworkRuntimeFactoryTests.Fixture.cs" Link="AgentFrameworkRuntimeFactoryTests.Fixture.cs" />
     <Compile Include="../RuntimeTestFixtures/ToolExecutionLifecycleTests.Fixture.cs" Link="ToolExecutionLifecycleTests.Fixture.cs" />

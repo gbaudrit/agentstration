@@ -27,6 +27,14 @@ public sealed class BoundToolArgumentsTests
         var forged = JsonSerializer.SerializeToElement(new { storeUid = second.Uid, query = "on call" });
         var exception = Assert.ThrowsExactly<ToolDefinitionValidationException>(() => BoundToolArguments.Bind(forged, source, mapping, Roles(first)));
         Assert.AreEqual("tool_definition_fixed_argument_override", exception.Code);
+        foreach (var invalid in new[]
+        {
+            Json(""" { "query":"on call", "query":"other" } """),
+            Json(""" { "query":"on call", "storeUid":"one", "storeUid":"two" } """),
+            Json(""" { "query":"on call", "StoreUID":"other" } """)
+        })
+            Assert.ThrowsExactly<ToolDefinitionValidationException>(() => BoundToolArguments.Bind(invalid, source, mapping, Roles(first)));
+        Assert.ThrowsExactly<ToolDefinitionValidationException>(() => BoundToolArguments.Bind(input, source, mapping, Roles(first with { Uid = Guid.Empty })));
     }
 
     [TestMethod]

@@ -1044,6 +1044,16 @@ Preview can defer resolution until that exposure is applied. Bootstrap records
 the resolved Tool reference in the binding and compares it on reapplication.
 Use `publishedQueryTool` to select an explicitly published custom Tool.
 
+For direct acquisition in the Data Source's own execution scope, declare
+`{ operation: acquire }` on the unit and its binding. Select it explicitly
+in `toolOffers`, then select its reviewed name on the Agent. No Query Tool
+is required. For the offline investigation profile, the binding entry is
+`{ unit: reference-feed, operation: { operation: acquire } }` and the Agent
+selection is `{ unit: reference-feed, name: acquire }`. Review and admission
+do not start the Flow. A deferred call uses the saved parameters and current
+permissions. It returns only the success status and artifact count. Sources
+that require a discovery target cannot be selected this way.
+
 A `Projection` names its Data Sources and published Flow. For a structured output,
 give it the same `materializationBinding` declaration used by a structured Data
 Source. Select the destination Store and adopted `modelVersion` alongside the

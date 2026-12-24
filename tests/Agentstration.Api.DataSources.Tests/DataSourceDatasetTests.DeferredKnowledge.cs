@@ -526,15 +526,16 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false)
+        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false, ResourceScopeRef? owner = null)
     {
+        var scope = owner ?? Owner;
         var agents = services.GetRequiredService<AgentManagementService>();
         var agent = await agents.PutAgentAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = AgentResourceKinds.Agent,
             Metadata = new() { Name = agentName },
-            ScopeRef = Owner,
+            ScopeRef = scope,
             Definition = new AgentProperties
             {
                 DisplayName = "Deferred Knowledge reader",
@@ -544,7 +545,7 @@ public sealed partial class DataSourceDatasetTests
                 Tools = queryTools
             }
         }, null, true, ct);
-        await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, Owner, agent.Value.Generation, ct);
+        await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, scope, agent.Value.Generation, ct);
         return agent.Value;
     }
 

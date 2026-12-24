@@ -1,0 +1,89 @@
+name: "Epic delivery validation - Review Task"
+description: "Independently qualify the consolidated Epic candidate before delivery into main."
+title: "Validate CAPABILITY delivery"
+type: "Review Task"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace CAPABILITY with the explicit Epic capability. Attach one native Review Task directly beneath the Epic, not under Integration preparation. Set it natively Blocked by every required direct Feature and Stage, including dynamically added Epic Remediation. Exclude independent deferred UX coverage unless separately required for delivery. Never depend on the Epic itself or the final merge it must precede. The Epic owner maintains dependencies and coordinates an independent reviewer. This gate does not override PR approval, maintainer acceptance or actual integration into main."
+  - type: "input"
+    id: "epic"
+    attributes:
+      label: "Parent Epic"
+      description: "Link the native parent Epic."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible validation owner"
+      description: "Identify the accountable Epic owner and independent qualification reviewer; disclose independence limitations."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "context"
+    attributes:
+      label: "Delivery context"
+      description: "Record the candidate branch, main delivery target, milestone and final delivery PR."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "prerequisites"
+    attributes:
+      label: "Required Features and Stages"
+      description: "Link every required direct sibling Feature and Stage and establish the native Blocked by relationships; include dynamically added Remediation."
+      value: |-
+        - Architecture and planning:
+        - Required Features:
+        - Integration preparation:
+        - Remediation (if applicable):
+        - Other required Stages (if any):
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve all applicable conditions."
+      value: |-
+        - [ ] Verify every required direct Feature and Stage and other prerequisite is Done or explicitly waived; verify native relationships and no unresolved required correction.
+        - [ ] Verify completed Feature deliverables are available in the consolidated candidate, their reviewed revisions and accepted evidence remain valid, and cross-Feature interactions satisfy Epic acceptance criteria.
+        - [ ] Verify the current candidate against main and repository merge policy; assess material changes from integration, corrections or rebases, reopen invalidated work and renew affected review evidence.
+        - [ ] Verify aggregate technical checks, applicable CI, documentation, fixtures and recorded maintainer acceptance; reuse valid Feature evidence rather than repeating every review.
+        - [ ] Record accepted candidate revision, scoped exceptions, rationale, remaining risk, limitations and the delivery readiness conclusion.
+        - [ ] Keep the Epic open until its complete qualified scope is integrated into main; this evidence gate cannot bypass required PR and maintainer approvals.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Epic delivery readiness result"
+      description: "Record actual acceptance and evidence; pending or incomplete is not acceptance."
+      value: |-
+        ```yaml
+        validation:
+          template: ".github/ISSUE_TEMPLATE/epic-delivery-validation.yml"
+          targetCommit: pending
+          deliveryTarget: main
+          conclusion: pending # pending | ready | incomplete
+          features: []
+          stages: []
+          evidence: []
+          exceptions: []
+          limitations: []
+        ```
+        
+        Reassess materially changed candidates before integration into main.
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true
