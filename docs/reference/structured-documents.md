@@ -362,12 +362,26 @@ Different contributions can reference different entity sets. A query selects
 one exact publication. If a contribution contains several publications, select
 the desired `publicationId` along with its `snapshotId`.
 
+Snapshot history scans all Workspace pages before ordering the visible
+Snapshots by publication time. A newer published Snapshot can appear before
+the active one. Use the exact Snapshot name when comparing or resuming a
+historical read. Access checks still apply on each page.
+
 The Snapshot selector belongs to Projection content access. A published
 Data Source Query selects an acquisition or a Store publication through its
 own contract. A shortened [Knowledge Query cursor](../decisions/0319-core-shortens-knowledge-query-continuations.md)
 still continues the same underlying Query. Sharing a Snapshot/member
 selector and continuation across these paths remains with
 [#1991](https://github.com/gbaudrit/agentstration/issues/1991).
+
+For a Query pinned to a sealed Store publication, the generic Query Tool and
+a dedicated published Tool use the same Query contract. Omit the acquisition
+selector. The Store has no Data Source ToolSet. Use the returned Query cursor
+to continue reading that publication after an adoption or another ingestion.
+
+A protected MCP connection records the SDK category, severity and event
+number. It discards the raw SDK messages, scopes and exceptions because
+they can include the ingested or retrieved document.
 
 Configure `definition.structuredOutput` to publish new structured projection
 output. Choose a Store, an adopted model revision, an entity-set identity and

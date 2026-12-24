@@ -5,7 +5,7 @@ using Agentstration.Resources;
 
 namespace Agentstration.Infrastructure.Tests;
 
-internal sealed class MemoryResourceStore(CurrentRequestContext context) : IResourceStore
+internal sealed class MemoryResourceStore(CurrentRequestContext context, int maximumPageSize = int.MaxValue) : IResourceStore
 {
     private readonly Dictionary<ScopedResourceAddress, Resource> values = [];
     public int Writes { get; private set; }
@@ -24,7 +24,7 @@ internal sealed class MemoryResourceStore(CurrentRequestContext context) : IReso
         lock (values)
         {
             IReadOnlyList<StoredResource<T>> result = values.Values.Where(value => value.ScopeRef == scope && value.Kind == kind)
-                .Cast<T>().Skip(skip).Take(take).Select(Wrap).ToArray();
+                .Cast<T>().Skip(skip).Take(Math.Min(take, maximumPageSize)).Select(Wrap).ToArray();
             return Task.FromResult(result);
         }
     }

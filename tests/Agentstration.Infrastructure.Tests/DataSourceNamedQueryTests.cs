@@ -66,6 +66,42 @@ public sealed class DataSourceNamedQueryTests
 
     [TestMethod]
     [TestCategory("Component")]
+    public async Task LatestQueryAndAcquisitionReadPastTheStorePageAndExactPinsSurviveInventoryOverflow()
+    {
+        var fixture = new Fixture(contentOptions: new() { DocumentQueryMaximumInventory = 1001 });
+        using var caller = fixture.Enter();
+        var alpha = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        var draft = await fixture.CreateQueryAsync();
+        var first = await fixture.PublishAsync(draft, "A");
+        var reference = fixture.Reference(draft.Value);
+        // Keep the older matches on page one and put the latest publication and acquisition on page two.
+        for (var i = 1; i < 1000; i++)
+        {
+            fixture.Add(first with { Metadata = new() { Name = $"other-query-{i}" }, Uid = Guid.NewGuid(), QueryUid = Guid.NewGuid() });
+            fixture.Add(alpha with { Metadata = new() { Name = $"other-input-{i}" }, Uid = Guid.NewGuid(), DataSourceUid = Guid.NewGuid() });
+        }
+        var latest = await fixture.PublishAsync(await fixture.EditQueryAsync(draft), "B");
+        var beta = fixture.Retain("beta", DateTimeOffset.UnixEpoch.AddSeconds(1));
+        fixture.ReturnPage(alpha, "alpha");
+        fixture.ReturnPage(beta, "beta");
+
+        var fresh = await fixture.Queries.ExecuteAsync(reference, new(), null, null, default);
+        Assert.AreEqual(latest.Uid, fresh.QueryVersionUid);
+        Assert.AreEqual(beta.Uid, fresh.Result.AcquisitionUid);
+
+        fixture.Retain("gamma", DateTimeOffset.UnixEpoch.AddSeconds(2));
+        var overflow = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
+            fixture.Queries.ExecuteAsync(reference, new(), null, null, default));
+        Assert.AreEqual("data_source_document_inventory_limit", overflow.Code);
+
+        var exact = await fixture.Queries.ExecuteAsync(reference with { Version = first.Version }, new(), null,
+            new(alpha.Name, alpha.Uid), default);
+        Assert.AreEqual(first.Uid, exact.QueryVersionUid);
+        Assert.AreEqual(alpha.Uid, exact.Result.AcquisitionUid);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task ContinuationPinsTheQueryVersionAndAcquisitionWhileNewRequestsFollowLatest()
     {
         var fixture = new Fixture();
@@ -225,10 +261,10 @@ public sealed class DataSourceNamedQueryTests
         private readonly Guid entitySet = Guid.NewGuid();
         private readonly ResourceScopeRef owner;
 
-        public Fixture(DataSourceAcquisitionPolicy? policy = null)
+        public Fixture(DataSourceAcquisitionPolicy? policy = null, DataSourceContentOptions? contentOptions = null)
         {
             owner = ResourceScopeRef.Workspace(caller.WorkspaceId);
-            store = new(context);
+            store = new(context, maximumPageSize: 1000);
             source = new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -264,7 +300,7 @@ public sealed class DataSourceNamedQueryTests
             var acquisitions = new DataSourceAcquisitionService(store, scopes, context, context, authorization.Object, audit.Object,
                 sources, null!, null!, null!, null!, null!, clock);
             var documents = new DataSourceDocumentAccessService(acquisitions, sources, store, context, context, authorization.Object,
-                new DescendantResourceUseAuthorizer(scope.Object), null!, protector, clock, Store.Object);
+                new DescendantResourceUseAuthorizer(scope.Object), null!, protector, clock, Store.Object, contentOptions: contentOptions);
             Queries = new(store, scopes, null!, documents, context, context, authorization.Object, protector, clock, audit.Object, queryProfile);
         }
 
@@ -274,6 +310,7 @@ public sealed class DataSourceNamedQueryTests
             authorization.Setup(port => port.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, default))
                 .ThrowsAsync(new AuthorizationDeniedException(AuthorizationPermissions.RunsExecute));
         public IDisposable Enter() => context.Push(caller);
+        public void Add(Resource value) => store.Add(value);
 
         public DataSourceAcquisitionResource Retain(string dataset, DateTimeOffset completed)
         {

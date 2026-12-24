@@ -697,15 +697,20 @@ public sealed partial class KnowledgeProjectionService(
             catch (KnowledgeSourceNotFoundException)
             { throw Error("knowledge_projection_source_not_found", $"KnowledgeSource '{requested}' was not found."); }
         }
-        IReadOnlyList<StoredResource<KnowledgeProjectionResource>> values;
-        using (administrative is null ? null : requestScopes.Push(context))
-            values = await store.ListExactAsync<KnowledgeProjectionResource>(scopeRef,
-                KnowledgeResourceKinds.KnowledgeProjection, 0, 1000, cancellationToken);
+        const int pageSize = 1000;
         var visible = new List<KnowledgeProjectionResource>();
-        foreach (var run in values.Where(run => sourceUid is null || run.Value.KnowledgeSourceUid == sourceUid))
+        for (var skip = 0; ; skip += pageSize)
         {
-            try { visible.Add((await AuthorizeDeliveryAsync(run, context, callerScope, cancellationToken)).Value); }
-            catch (KnowledgeProjectionException exception) when (exception.Code == "projection_access_denied") { }
+            IReadOnlyList<StoredResource<KnowledgeProjectionResource>> page;
+            using (administrative is null ? null : requestScopes.Push(context))
+                page = await store.ListExactAsync<KnowledgeProjectionResource>(scopeRef,
+                    KnowledgeResourceKinds.KnowledgeProjection, skip, pageSize, cancellationToken);
+            foreach (var run in page.Where(run => sourceUid is null || run.Value.KnowledgeSourceUid == sourceUid))
+            {
+                try { visible.Add((await AuthorizeDeliveryAsync(run, context, callerScope, cancellationToken)).Value); }
+                catch (KnowledgeProjectionException exception) when (exception.Code == "projection_access_denied") { }
+            }
+            if (page.Count < pageSize) break;
         }
         return visible.OrderByDescending(run => run.CreatedAt).ToArray();
     }
