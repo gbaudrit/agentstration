@@ -83,6 +83,7 @@ public sealed class DeferredToolAuthorityTests
         await fixture.Executor.DrainAsync(default);
         Assert.IsEmpty(fixture.Invocations);
         var input = (await fixture.Service.ListToolInputsAsync(fixture.Assignment.ExecutionScopeRef, fixture.Assignment.TargetRunId, default)).Single();
+        Assert.AreEqual(fixture.Clock.GetUtcNow().AddSeconds(10), input.ExpiresAt);
         var approver = Guid.NewGuid();
         var approved = scenario != "denied";
         fixture.Clock.Advance(TimeSpan.FromSeconds(5));
@@ -150,6 +151,46 @@ public sealed class DeferredToolAuthorityTests
     }
 
     [TestMethod]
+    public async Task ResolvingMaterialPastTheAttemptDeadlinePreventsTheProviderEffect()
+    {
+        using var fixture = new Fixture { ReplaySafe = true };
+        await fixture.SuspendAsync();
+        var budget = fixture.Assignment.DeferredBatch!.Next!.AttemptTimeout;
+        fixture.OnMaterialResolution = () => fixture.Clock.Advance(budget);
+
+        await fixture.Executor.DrainAsync(default);
+
+        Assert.IsEmpty(fixture.Invocations);
+        Assert.AreEqual("deferred_tool_timed_out", fixture.Assignment.DeferredBatch!.Calls.Single().OutcomeCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LostOrLateProviderResponseAfterAnUnqualifiedEffectIsNeverAutomaticallyRepeated(bool late)
+    {
+        using var fixture = new Fixture();
+        fixture.OnEffect = request =>
+        {
+            if (!late) throw new OperationCanceledException("Provider response lost after the effect.");
+            // Reach the deadline before the timer callback fires.
+            fixture.Clock.Advance(request.InvocationOwner!.ExpiresAt - fixture.Clock.GetUtcNow());
+        };
+        await fixture.SuspendAsync();
+        var call = fixture.Assignment.DeferredBatch!.Next!;
+
+        await fixture.Executor.DrainAsync(default);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        await fixture.Executor.DrainAsync(default);
+
+        Assert.AreEqual(call.Id, fixture.Invocations.Single().ToolCallId);
+        Assert.AreEqual(RuntimeAssignmentState.Pending, fixture.Assignment.State);
+        var settled = fixture.Assignment.DeferredBatch!.Calls.Single();
+        Assert.AreEqual("deferred_tool_outcome_uncertain", settled.OutcomeCode);
+        Assert.IsNotNull(settled.ProtectedResult);
+    }
+
+    [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
     [DataRow(true, true)]
@@ -209,6 +250,8 @@ public sealed class DeferredToolAuthorityTests
         public int ValidationCalls { get; private set; }
         public int DecisionWrites { get; private set; }
         public bool ReplaySafe { get; set; }
+        public Action? OnMaterialResolution { get; set; }
+        public Action<RuntimeGovernedToolRequest>? OnEffect { get; set; }
         public Guid? RevokedPrincipal { get; set; }
 
         public Fixture(bool approval = false, bool mixed = false)
@@ -280,7 +323,11 @@ public sealed class DeferredToolAuthorityTests
             var store = CreateStore();
             var materials = new Mock<IRuntimeExecutionMaterialResolver>(MockBehavior.Strict);
             materials.Setup(port => port.ResolveAsync(It.IsAny<RuntimeWorkerAssignment>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => Material);
+                .ReturnsAsync(() =>
+                {
+                    OnMaterialResolution?.Invoke();
+                    return Material;
+                });
             var operations = new Mock<IRuntimeWorkerOperationGateway>(MockBehavior.Strict);
             operations.Setup(port => port.ValidateDeferredToolArguments(It.IsAny<RuntimeExecutionToolMaterial>(), arguments, false))
                 .Callback(() => ValidationCalls++);
@@ -290,6 +337,7 @@ public sealed class DeferredToolAuthorityTests
                 .Returns((RuntimeGovernedToolRequest request, CancellationToken _) =>
                 {
                     Invocations.Add(request);
+                    OnEffect?.Invoke(request);
                     return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { ok = true }));
                 });
             var scopes = new Mock<IRuntimeRunExecutionScope>(MockBehavior.Strict);

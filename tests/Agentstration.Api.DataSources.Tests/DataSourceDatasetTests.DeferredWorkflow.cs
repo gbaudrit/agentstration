@@ -13,13 +13,21 @@ using Agentstration.Tools;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Agentstration.Management.Tests;
 
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart()
+    public Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart() =>
+        RunSequentialWorkflowAsync(cancel: false);
+
+    [TestMethod]
+    public Task CancelledSequentialWorkflowDiscardsTheCheckpointAndCannotResumeAfterRestart() =>
+        RunSequentialWorkflowAsync(cancel: true);
+
+    private async Task RunSequentialWorkflowAsync(bool cancel)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
@@ -70,6 +78,29 @@ public sealed partial class DataSourceDatasetTests
                 Assert.AreEqual(1, model.DecisionsToUseTool);
                 Assert.IsNull(model.ToolOutput);
                 Assert.AreEqual(JsonValueKind.String, waiting.Checkpoints.Single().Payload.ValueKind);
+                var timeout = factory.Services.GetRequiredService<IOptions<FlowRunExecutionOptions>>().Value.OrchestrationTimeout;
+                Assert.AreEqual(run.CreatedAt + timeout, waiting.RunDeadline);
+
+                // The worker has a single slot. Prove it can run unrelated work while the workflow remains parked.
+                using var capacity = await client.PostAsJsonAsync("/api/flows/workflow-deferred-echo/runs", new CreateFlowRunRequest(
+                    JsonSerializer.SerializeToElement(new { message = "capacity" }), "1.0.0"), ct);
+                Assert.AreEqual(HttpStatusCode.Accepted, capacity.StatusCode, await capacity.Content.ReadAsStringAsync(ct));
+                var other = (await capacity.Content.ReadFromJsonAsync<FlowRun>(ct))!;
+                RuntimeWorkerAssignment placement;
+                do
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                    placement = (await assignments.GetByTargetExactAsync(other.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, other.Id, ct))!.Value;
+                } while (placement.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
+                Assert.AreEqual(RuntimeAssignmentState.Succeeded, placement.State);
+                Assert.AreEqual(waiting.CurrentAttempt!.WorkerId, placement.Attempts.Single().WorkerId);
+                Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, (await assignments.GetByTargetExactAsync(
+                    run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value.State);
+                if (cancel)
+                {
+                    using var cancelled = await client.PostAsync($"/api/flows/{flowId.Value}/runs/{run.Id}/cancel", null, ct);
+                    Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode, await cancelled.Content.ReadAsStringAsync(ct));
+                }
             }
 
             await using var restarted = DeferredFlowFactory(probe, directory.FullName, model);
@@ -80,10 +111,25 @@ public sealed partial class DataSourceDatasetTests
                 await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
-            Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
             var completed = (await restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>()
                 .GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
             Assert.AreEqual(waiting.Id, completed.Id);
+            Assert.AreEqual(waiting.RunDeadline, completed.RunDeadline);
+            Assert.AreEqual(waiting.DeferredBatch!.CheckpointId, completed.DeferredBatch!.CheckpointId);
+            if (cancel)
+            {
+                Assert.AreEqual(FlowRunStatus.Cancelled, run.Status);
+                Assert.AreEqual(RuntimeAssignmentState.Cancelled, completed.State);
+                Assert.HasCount(1, completed.Attempts);
+                Assert.IsEmpty(completed.Checkpoints);
+                Assert.IsNull(completed.DeferredBatch.Calls.Single().ProtectedArguments);
+                Assert.IsNull(completed.DeferredBatch.Calls.Single().ProtectedResult);
+                Assert.AreEqual(1, model.FirstParticipantCalls);
+                Assert.AreEqual(1, model.DecisionsToUseTool);
+                Assert.IsNull(model.ToolOutput);
+                return;
+            }
+            Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
             Assert.HasCount(2, completed.Attempts);
             Assert.AreNotEqual(waiting.CurrentAttempt!.WorkerId, completed.CurrentAttempt!.WorkerId);
             Assert.IsEmpty(completed.Checkpoints);

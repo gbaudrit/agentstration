@@ -170,6 +170,7 @@ public sealed class RuntimeRunStateManager
             ToolExecutionStarted started => new RuntimeToolCall
             {
                 Id = context.ToolCallId,
+                ModelToolCallId = context.ModelToolCallId,
                 InvocationId = context.InvocationId,
                 ToolId = context.ToolId,
                 Name = context.ToolName,
@@ -212,6 +213,7 @@ public sealed class RuntimeRunStateManager
         ToolExecutionGovernanceEvaluated evaluated) => new()
         {
             Id = evaluated.Context.ToolCallId,
+            ModelToolCallId = evaluated.Context.ModelToolCallId,
             InvocationId = evaluated.Context.InvocationId,
             ToolId = evaluated.Context.ToolId,
             Name = evaluated.Context.ToolName,
@@ -237,6 +239,7 @@ public sealed class RuntimeRunStateManager
         string? errorCode = null) => new()
         {
             Id = context.ToolCallId,
+            ModelToolCallId = context.ModelToolCallId,
             InvocationId = context.InvocationId,
             ToolId = context.ToolId,
             Name = context.ToolName,

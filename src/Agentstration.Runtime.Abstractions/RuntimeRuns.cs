@@ -98,6 +98,7 @@ public sealed record RuntimeRunProperties
 public sealed record RuntimeToolCall
 {
     public required string Id { get; init; }
+    public Guid? ModelToolCallId { get; init; }
     public required string InvocationId { get; init; }
     public required string ToolId { get; init; }
     public required string Name { get; init; }
