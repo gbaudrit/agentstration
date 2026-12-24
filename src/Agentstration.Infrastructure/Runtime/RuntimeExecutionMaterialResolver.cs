@@ -320,10 +320,10 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             resolvedAgents[index] = material;
         }
 
-        if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.RequiresApproval))
-            || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true))))
+        if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.RequiresApproval && !tool.RequiresBoundApproval))
+            || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval))))
             throw new RuntimeExecutionMaterialException("deferred_workflow_tools_unsupported",
-                "A deferred sequential workflow requires a deferred Tool and does not accept external approval or input.");
+                "A deferred sequential workflow requires a deferred Tool or bound Tool approval and does not accept independent Tool approvals.");
         if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
         else if (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
             throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",

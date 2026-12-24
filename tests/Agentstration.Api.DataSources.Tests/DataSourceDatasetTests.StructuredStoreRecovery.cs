@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
+using Agentstration.Schemas.Contracts;
 using Agentstration.Stores;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +24,7 @@ public sealed partial class DataSourceDatasetTests
             DataSourceDocumentDescription description;
             Fixture fixture;
             StructuredIngestionDesign design;
+            Guid adoptedRevision;
             StructuredStorageFixture? storage = null;
             try
             {
@@ -51,6 +54,24 @@ public sealed partial class DataSourceDatasetTests
                     original = await AcquireAsync(client, desired.Name);
                     description = await ReadPublicationAsync(client, original, "first");
                     AssertDestination(original, design);
+
+                    var stores = first.Services.GetRequiredService<StoreService>();
+                    var address = design.Destination.Address;
+                    var stored = await stores.GetAsync(Owner, address.Namespace, address.Name, default);
+                    var previous = stored.Value.ModelRevisions.Single();
+                    var schema = JsonNode.Parse(previous.Model.Content.GetRawText())!;
+                    schema["Structured"]!["Record"]!["note"] = new JsonObject { ["$Nullable"] = true };
+                    var changed = StructuredStorageFixture.InlineSchema(JsonSerializer.SerializeToElement(schema),
+                        previous.Model.Format, previous.Model.Dialect);
+                    var reviewed = await first.Services.GetRequiredService<ISchemaBindingResolver>()
+                        .ResolveAsync("/model", changed, new(Owner, address.Namespace, previous.Model.Format), default);
+                    var updated = await stores.AdoptAsync(Owner, address.Namespace, address.Name,
+                        new("1.1.0", previous.Model.Format, changed, reviewed.DefinitionHash), stored.ETag, default);
+                    var latest = updated.Value.ModelRevisions.Last();
+                    adoptedRevision = latest.Uid;
+                    Assert.AreNotEqual(previous.Uid, adoptedRevision);
+                    Assert.AreNotEqual(previous.Model.DefinitionHash, latest.Model.DefinitionHash);
+                    Assert.AreEqual(design.EntitySetUid, latest.EntitySets.Single().Uid);
                 }
 
                 await using var restarted = Factory().WithWebHostBuilder(Configure);
@@ -62,6 +83,7 @@ public sealed partial class DataSourceDatasetTests
                 var target = await restarted.Services.GetRequiredService<StoreService>().ResolveAsync(design.Destination, design.EntitySetUid, default);
                 Assert.AreEqual(design.Destination.Uid, target.Space.Uid);
                 Assert.AreEqual(design.Destination.ModelRevisionUid, target.Revision.Uid);
+                Assert.AreEqual(adoptedRevision, target.Space.ModelRevisions.Last().Uid);
                 Assert.AreEqual(design.EntitySetUid, target.EntitySet.Uid);
                 var originalAfterRestart = (await restarted.Services.GetRequiredService<DataSourceAcquisitionService>()
                     .GetAsync(original.Namespace, original.Name, default)).Value;

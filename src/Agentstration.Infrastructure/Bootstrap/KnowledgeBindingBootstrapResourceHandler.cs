@@ -18,7 +18,7 @@ namespace Agentstration.Infrastructure.Bootstrap;
 internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefinitionService definitions, KnowledgeBindingService bindings,
     KnowledgeToolOfferService offers, StoreProfileManagementService profiles, IResourceStore resources,
     DataSourceQueryToolService queryTools, IOperationalTopologyProvisioner topology, IRequestContextScopeFactory scopes,
-    KnowledgeUnitOperationTools operationTools) : IBootstrapResourceHandler
+    KnowledgeUnitOperationTools operationTools, DataSourceProfileService sourceProfiles) : IBootstrapResourceHandler
 {
     public string Kind => KnowledgeKinds.Binding;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -166,7 +166,7 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     throw Invalid("source_incompatible");
                 if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit
                     && (!KnowledgeUnitOperationTools.SupportsDirectTool(offer.Operation) || !selection.Operations.Contains(offer.Operation)
-                        || selection.PublishedQueryTool is null && !selection.UseDefaultQueryTool)) == true)
+                        || offer.Operation.Operation == "query" && selection.PublishedQueryTool is null && !selection.UseDefaultQueryTool)) == true)
                     throw Invalid("offered_operation_unavailable");
                 var target = Address(owner, dataSource, DataSourceResourceKinds.DataSource);
                 var local = (await resources.GetExactAsync<DataSourceResource>(target, ct))?.Value;
@@ -193,6 +193,14 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
                     }
                 }
                 var sourceReference = local is null ? null : new KnowledgeDataSourceReference(target, local.Uid, local.Generation);
+                if (declaration.ToolOffers?.Any(offer => offer.Unit == selection.Unit && offer.Operation.Operation == "acquire") == true)
+                {
+                    if (target.ScopeRef != owner.ScopeRef) throw Invalid("offered_operation_unavailable");
+                    if (sourceReference is null)
+                        await ValidatePlannedAcquisitionAsync(target, planned!, ct);
+                    else if (await operationTools.DescribeDirectAsync(owner.ScopeRef, sourceReference, null, new("acquire"), ct) is null)
+                        throw Invalid("offered_operation_unavailable");
+                }
                 if (selection.PublishedQueryTool is { } explicitTool)
                 {
                     if (sourceReference is null) throw Invalid("offered_operation_unavailable");
@@ -292,6 +300,26 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
         return (pending ? null : new(KnowledgeDefinitionService.Reference(version!), declaration.Policy, selected), plannedQueries);
     }
 
+    private async Task ValidatePlannedAcquisitionAsync(ScopedResourceAddress target, BootstrapPlanningContext planning, CancellationToken ct)
+    {
+        if (!planning.TryGetDocument(target.Kind, target.Name, target.Namespace.Value, out var document))
+            throw Invalid("dependency_missing");
+        var source = ResourceManifestSerializer.FromJson<DataSourceProperties>(document.Definition.GetRawText());
+        if (!source.Enabled) throw Invalid("offered_operation_unavailable");
+        if (source.Profile is not { } reference) return;
+
+        DataSourceProfileProperties definition;
+        if ((reference.ScopeRef ?? target.ScopeRef) == target.ScopeRef
+            && planning.TryGetDocument(DataSourceResourceKinds.DataSourceProfile, reference.Name,
+                (reference.Namespace ?? target.Namespace).Value, out var profile))
+            definition = ResourceManifestSerializer.FromJson<DataSourceProfileProperties>(profile.Definition.GetRawText());
+        else
+            definition = (await sourceProfiles.ResolveActiveAsync(target.ScopeRef, target.Namespace, reference, ct)).Definition;
+        if (!definition.Enabled || definition.DiscoveryFlow is not null
+            || DataSourceProfileService.ValidateConfiguration(definition.ConfigurationSchema, source.Configuration).Count != 0)
+            throw Invalid("offered_operation_unavailable");
+    }
+
     private async Task ValidatePlannedBorrowAsync(BootstrapResourceDocument store, ResourceScopeRef scope, UnitDeclaration selection,
         IReadOnlyList<StoreOperationRequirement> offered, BootstrapPlanningContext planned, CancellationToken ct)
     {
@@ -367,8 +395,8 @@ internal sealed class KnowledgeBindingBootstrapResourceHandler(KnowledgeDefiniti
             || offers.Select(item => (item.Unit, item.Operation)).Distinct().Count() != offers.Count
             || offers.Any(item => !value.Units.Any(unit => unit.Unit == item.Unit && unit.Operations.Contains(item.Operation)))))
             throw Invalid("offered_operation_unavailable");
-        if (value.ToolOffers?.GroupBy(item => item.Unit).Any(unit =>
-            !KnowledgeToolOfferService.ValidUnitNames(unit.Select(item => (item.Operation, item.Name)))) == true)
+        if (value.ToolOffers is { } selection && !KnowledgeToolNames.ValidSelection(selection.Select(item =>
+            (item.Unit, item.Name ?? KnowledgeToolNames.Normalize(item.Operation.Operation)))))
             throw Invalid("offered_name_invalid");
         var owner = new ScopedResourceAddress(DataSourceProfileBootstrapResourceHandler.TargetScope(operation),
             resource.Metadata.Namespace, KnowledgeKinds.Binding, resource.Metadata.Name);

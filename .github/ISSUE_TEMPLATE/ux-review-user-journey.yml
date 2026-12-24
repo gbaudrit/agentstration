@@ -1,0 +1,103 @@
+name: "UX review - User journey"
+description: "Review changed user journeys within an authorized Feature scope."
+title: "Review SCOPE user journey"
+type: "Review Task"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace SCOPE with the explicit capability or component. Attach this Review Task directly beneath the UX review Stage or an optional Task Group within it and align its milestone. Use native Review Task and technical-task. Inherit Stage and applicable Task Group readiness gates; create only real Review Task-specific dependencies. Confirmed defects requiring correction belong in the Feature Remediation Stage and blocking Bugs natively block this Review Task. Use authorized local or approved preview evidence, documented expectations and sanitized screenshots/manual observations. UX review is separate from Playwright scenario authoring and maintenance; it does not create Playwright-specific Tasks. Implementation retains its required tests and smoke checks."
+  - type: "input"
+    id: "stage"
+    attributes:
+      label: "UX review Stage and optional Task Group"
+      description: "Link the UX review Stage and, if grouped, its Task Group; set the actual native parent accordingly."
+    validations:
+      required: true
+  - type: "dropdown"
+    id: "area"
+    attributes:
+      label: "Area"
+      description: "The affected Agentstration browser application or area."
+      options:
+        - "Console"
+        - "Workplace"
+        - "Cross-cutting"
+    validations:
+      required: true
+  - type: "textarea"
+    id: "scope"
+    attributes:
+      label: "Scope"
+      description: "Identify the changed routes, user contexts, expected behavior, candidate revision and relevant review environment."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "exclusions"
+    attributes:
+      label: "Out of scope"
+      description: "Justify exclusions or use None. Do not remove fixed mandatory objectives."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "dependencies"
+    attributes:
+      label: "Dependencies"
+      description: "Link real Review Task-specific prerequisites only; inherited Stage and Task Group gates need no duplicate links."
+    validations:
+      required: false
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve these mandatory objectives; add scope-specific checks when needed. Check only after verification."
+      value: |-
+        - [ ] Compare the intended primary and secondary user journeys with the implemented behavior and approved requirements.
+        - [ ] Verify navigation, task completion, cancellation and recovery in representative authorized local contexts.
+        - [ ] Confirm that the observable outputs and interaction sequence are understandable without relying on implementation knowledge.
+        - [ ] Record the reviewed revision, sanitized manual/visual evidence, applicable findings, disposition and limitations.
+        - [ ] Resolve blocking findings through Remediation or record an explicit maintainer exception and re-review affected scope.
+        - [ ] The Stage owner or its delegated Task Group owner accepts the verified review result before closure; the Stage owner remains accountable.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "evidence"
+    attributes:
+      label: "Evidence and validation"
+      description: "Identify approved local/preview observations and sanitized evidence references; do not attach sensitive content."
+      value: |-
+        - Reviewed route(s) and environment:
+        - Observed states / evidence references:
+        - Limitations:
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Review result"
+      description: "Record the actual qualification result, not reusable Playwright development."
+      value: |-
+        ```yaml
+        review:
+          template: ".github/ISSUE_TEMPLATE/ux-review-user-journey.yml"
+          targetCommit: pending
+          conclusion: pending # pending | passed | findings | incomplete
+          areasReviewed: []
+          evidence: []
+          findings: []
+          limitations: []
+        ```
+
+        Record the actual revision, evidence, limitations and decisions. Pending or incomplete is not a successful outcome. Required blocking findings must be resolved and their affected review repeated or explicitly excepted by the maintainer.
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true

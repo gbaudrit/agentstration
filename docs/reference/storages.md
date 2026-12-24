@@ -40,6 +40,13 @@ changed provider registration cannot silently remap an immutable type version. #
 supply provider observations through `IStorageTypeAvailabilityProvider`; catalog
 and management calls never perform a storage operation or fetch credentials.
 
+After explicit AEP unenrollment, the same installation can enroll again with
+an unchanged contribution. The original StorageType version retains its
+registration generation and remains unavailable. Bootstrap cannot select
+that stale contract. Publish a new version for the new registration generation
+and explicitly reconcile consumers before use. Changing a published version
+in place or replacing its provider identity remains an error.
+
 ## HTTP operations
 
 All routes require the normal resource read/write/delete permission. Detail and

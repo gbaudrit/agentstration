@@ -543,7 +543,7 @@ public sealed class RuntimeRunTests
             ResourceScopeRef consumer, RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken) =>
             throw new AssertFailedException("Agent instance observation must not admit information bindings.");
 
-        public Task<IReadOnlyList<RuntimeToolReference>> DeferredDataSourceToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct) =>
+        public Task<IReadOnlyList<RuntimeToolReference>> DeferredBoundToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
     }
 

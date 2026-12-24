@@ -481,10 +481,37 @@ public sealed partial class RuntimeWorkerAssignmentService(
         RuntimeWorkerAssignment assignment,
         CancellationToken cancellationToken)
     {
-        var stored = await assignments.CreateAsync(assignment, cancellationToken);
+        StoredRuntimeWorkerAssignment stored;
+        try
+        {
+            stored = await assignments.CreateAsync(assignment, cancellationToken);
+        }
+        catch (RuntimeAssignmentTargetConflictException)
+        {
+            // Initial delivery and recovery can both observe an empty target. The winner may
+            // already have an active lease, so join its original admission without requeueing.
+            var winner = await assignments.GetByTargetExactAsync(assignment.ExecutionScopeRef, assignment.TargetKind,
+                assignment.TargetRunId, cancellationToken);
+            if (winner is null || !SameAdmission(winner.Value, assignment)) throw;
+            return winner;
+        }
         availability.Pulse();
         return stored;
     }
+
+    private static bool SameAdmission(RuntimeWorkerAssignment current, RuntimeWorkerAssignment requested) =>
+        current.ExecutionScopeRef == requested.ExecutionScopeRef
+        && current.WorkspaceId == requested.WorkspaceId
+        && current.TenantId == requested.TenantId
+        && current.TargetKind == requested.TargetKind
+        && current.TargetRunId == requested.TargetRunId
+        && current.RuntimeCapability == requested.RuntimeCapability
+        && current.RuntimeCapabilityVersion == requested.RuntimeCapabilityVersion
+        && current.ExecutionMaterialVersion == requested.ExecutionMaterialVersion
+        && current.ExecutionMaterialId == requested.ExecutionMaterialId
+        && current.ExecutionMaterialDigest == requested.ExecutionMaterialDigest
+        && current.RunDeadline == requested.RunDeadline
+        && current.InvocationOwner == requested.InvocationOwner;
 
     public async Task<StoredRuntimeWorkerAssignment> RequeueInterruptedFlowExactAsync(ResourceScopeRef scopeRef,
         RuntimeAssignmentId assignmentId, CancellationToken cancellationToken)

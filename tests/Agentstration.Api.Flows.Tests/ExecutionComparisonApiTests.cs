@@ -102,6 +102,15 @@ public sealed partial class FlowTests
         Assert.AreEqual(expected.Inclusive.Total.Value, parent.Inclusive.ProviderTotal.Value);
         Assert.AreEqual(11L, parent.Inclusive.ProviderTotal.Value);
         Assert.AreEqual(7L, parent.Preparation.Attributed.ProviderTotal.Value);
+        Assert.HasCount(2, parent.Dependencies.Items);
+        Assert.IsTrue(parent.Dependencies.Items.All(edge => edge.Parent == references[0] && edge.Child == references[1]
+            && edge.Direct.ProviderTotal.Value == 7));
+        Assert.AreEqual(7L, parent.InclusiveCalls.Items.Single().CumulativeProviderTotal);
+        Assert.AreEqual("Partial", parent.InclusiveCalls.Items.Single().CumulativeCoverage);
+        Assert.AreEqual(references[1], parent.InclusiveCalls.Items.Single().Source);
+        Assert.AreEqual(7L, parent.PreparationCalls.Items.Single().CumulativeProviderTotal);
+        Assert.AreEqual("Complete", parent.PreparationCalls.Items.Single().CumulativeCoverage);
+        Assert.IsEmpty(parent.DirectEvidence.ModelCalls.Items);
         Assert.IsTrue(parent.Preparation.ObservedReusedPublication);
         Assert.AreEqual(15L, parent.Preparation.PriorObservations.Single().ObservedDirect.ProviderTotal.Value);
         Assert.AreEqual("Partial", parent.Direct.ProviderTotal.Coverage);
@@ -115,7 +124,9 @@ public sealed partial class FlowTests
         Assert.AreEqual(7L, measured.Direct.ProviderTotal.Value);
         Assert.HasCount(1, measured.DirectEvidence.Agents.Items);
         Assert.AreEqual("collect", measured.DirectEvidence.Steps.Items.Single().StepName);
-        Assert.AreEqual(new ComparedCallTokens(5, 1, 7), measured.DirectEvidence.ModelCalls.Items.Single().Tokens);
+        Assert.IsFalse(measured.Direct.ComponentsMatchTotal);
+        Assert.AreEqual(new ComparedCallTokens(5, 1, 7) { ComponentsMatchTotal = false }, measured.DirectEvidence.ModelCalls.Items.Single().Tokens);
+        Assert.IsTrue(measured.DirectTools.MissingDetails);
         Assert.AreEqual(new ExecutionMetricDelta(-5, -50, null), measured.Deltas!.Direct.Input);
         Assert.AreEqual(-8m, measured.Deltas.Direct.ProviderTotal.Absolute);
         Assert.AreEqual(-100m, measured.Deltas.DurationMilliseconds.Absolute);
@@ -224,16 +235,23 @@ public sealed partial class FlowTests
         Assert.DoesNotContain(privateContent, body);
         var comparison = JsonSerializer.Deserialize<ExecutionComparison>(body, JsonOptions)!;
         var agentTools = comparison.Runs[0].DirectTools;
+        var agentCalls = comparison.Runs[0].DirectEvidence.ModelCalls.Items;
+        CollectionAssert.AreEqual(new long?[] { 111, 141, 231 }, agentCalls.Select(call => call.CumulativeProviderTotal).ToArray());
+        Assert.IsFalse(agentTools.MissingDetails);
         Assert.AreEqual(2, agentTools.ObservedAttempts);
         Assert.HasCount(2, agentTools.Tools.Items);
         foreach (var tool in agentTools.Tools.Items)
         {
             Assert.AreEqual(tool.Id, tool.TechnicalId);
             Assert.AreEqual(30L, tool.FollowingModelTotalTokens);
+            Assert.AreEqual(30m / 231, tool.DirectShare);
+            Assert.AreEqual(tool.DirectShare, tool.InclusiveShare);
             var attempt = tool.Attempts.Items.Single();
             Assert.AreEqual(9, attempt.EstimatedResultTokens);
             Assert.AreEqual(30L, attempt.FollowingModelTokens!.Total);
             Assert.IsTrue(attempt.SharedModelCall);
+            Assert.AreEqual(agentCalls[1].Id, attempt.FollowingModelCallId);
+            Assert.Contains(attempt.CallId!, agentCalls[1].ReceivedToolCallIds);
         }
 
         var flowTools = comparison.Runs[1].DirectTools.Tools.Items;
@@ -285,6 +303,10 @@ public sealed partial class FlowTests
         Assert.AreEqual(212L, measured.Direct.ProviderTotal.Value);
         Assert.AreEqual(53, measured.DirectEvidence.ModelCalls.ObservedCount);
         Assert.HasCount(50, measured.DirectEvidence.ModelCalls.Items);
+        Assert.AreEqual(200L, measured.DirectEvidence.ModelCalls.Items[^1].CumulativeProviderTotal);
+        Assert.IsTrue(result.Runs[1].Direct.ComponentsMatchTotal);
+        Assert.IsNull(result.Runs[2].Direct.ComponentsMatchTotal);
+        Assert.IsEmpty(result.Runs[2].InclusiveCalls.Items);
         Assert.AreEqual(Now, measured.DirectEvidence.ModelCalls.Items[0].StartedAt);
         Assert.AreEqual(Now.AddMilliseconds(49), measured.DirectEvidence.ModelCalls.Items[^1].StartedAt);
         Assert.AreEqual("different", measured.Deltas!.Direct.ModelBasis);
@@ -297,6 +319,105 @@ public sealed partial class FlowTests
         Assert.AreEqual(HttpStatusCode.OK, pairResponse.StatusCode, await pairResponse.Content.ReadAsStringAsync());
         var pair = (await pairResponse.Content.ReadFromJsonAsync<ExecutionComparison>())!;
         Assert.AreEqual(new ExecutionMetricDelta(-212, null, "model_basis_differs_or_unverified"), pair.Runs[1].Deltas!.Direct.ProviderTotal);
+    }
+
+    [TestMethod]
+    public async Task ExecutionComparisonAcceptsEightAgentsAndExcludesUnverifiedDescendants()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var runs = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var evidence = factory.Services.GetRequiredService<ExecutionCausalEvidenceRecorder>();
+        var references = new List<ExecutionComparisonReference>();
+        for (var index = 0; index < ExecutionComparisonRequest.MaxRuns; index++)
+        {
+            var run = ComparisonAgent(caller, $"agent-{index}", RuntimeRunState.Succeeded);
+            await runs.CreateAsync(run with { Properties = run.Properties with { Agent = new($"variant-{index % 2}", index + 1) } }, default);
+            references.Add(new("AgentRun", scope.Value, run.Id));
+        }
+        var context = new ToolDefinitionInvocationContext(RuntimeRunId: references[0].RunId, InvocationId: "tool-trigger")
+        { ExecutionScopeRef = scope };
+        // Same operational Workspace, different execution Principal. The causal check must
+        // reject this candidate, including its identity and detailed call evidence.
+        var unrelated = await CreateMeasuredFlowAsync(flows, caller with { PrincipalId = Guid.NewGuid() },
+            "unrelated-child", new(1, 2, 3), model: "unrelated-model");
+        await evidence.RecordToolFlowAsync(context, unrelated, default);
+
+        using var response = await client.PostAsJsonAsync(ComparisonPath, new ExecutionComparisonRequest(references, 7));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, body);
+        Assert.DoesNotContain("unrelated-child", body);
+        Assert.DoesNotContain("unrelated-model", body);
+        var comparison = JsonSerializer.Deserialize<ExecutionComparison>(body, JsonOptions)!;
+        CollectionAssert.AreEqual(references.ToArray(), comparison.Runs.Select(run => run.Reference).ToArray());
+        var first = comparison.Runs[0];
+        Assert.AreEqual("variant-0", first.Definition.Id);
+        Assert.AreEqual("1", first.Definition.Version);
+        Assert.IsTrue(first.HasIncompleteCausalEvidence);
+        Assert.IsEmpty(first.Dependencies.Items);
+        Assert.IsEmpty(first.InclusiveCalls.Items);
+        Assert.IsNull(first.Inclusive.ProviderTotal.Value);
+        Assert.AreEqual("variant-1", comparison.Runs[7].Definition.Id);
+        Assert.AreEqual("8", comparison.Runs[7].Definition.Version);
+        Assert.IsNull(comparison.Runs[7].Deltas);
+    }
+
+    [TestMethod]
+    public async Task ExecutionComparisonOrdersParallelCallsByCompletionAndKeepsMissingTotalsUnknown()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = ResourceScopeRef.Workspace(caller.WorkspaceId);
+        var flows = factory.Services.GetRequiredService<IFlowRepository>();
+        var step = Guid.NewGuid();
+        var parallel = ComparisonFlow(caller, "parallel",
+            [AgentStep("parallel-search", FlowStepRunStatus.Succeeded, null) with { UsageStepExecutionId = step }]);
+        await flows.CreateRunAsync(parallel, default);
+        var baseline = await CreateMeasuredFlowAsync(flows, caller, "single", new(4, 1, 5));
+        var last = new FlowModelCall(Guid.NewGuid(), "writer", null, Now, true, false, false, new(7, 1, 12), "local", "first")
+        { StepExecutionId = step, ParticipantId = "writer" };
+        var first = last with
+        {
+            Id = Guid.NewGuid(),
+            StartedAt = Now.AddMilliseconds(4),
+            Succeeded = false,
+            AgentName = "reader",
+            ParticipantId = "reader",
+            Model = "second",
+            Usage = new(3, null, null)
+        };
+        var second = first with { Id = Guid.NewGuid(), Succeeded = true, Usage = new(5, 0, 5) };
+        foreach (var (call, elapsed) in new[] { (last, 50), (first, 6), (second, 10), (last, 50) })
+            await flows.AppendRunEventAsync(new(scope, parallel.Id, 0, FlowRunEventType.ModelCallCompleted, "parallel-search",
+                JsonSerializer.SerializeToElement(call, JsonOptions), Now.AddMilliseconds(elapsed)), default);
+
+        var request = new ExecutionComparisonRequest(
+            [new("FlowRun", scope.Value, parallel.Id), new("FlowRun", scope.Value, baseline.Id)], 1);
+        using var response = await client.PostAsJsonAsync(ComparisonPath, request);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var result = (await response.Content.ReadFromJsonAsync<ExecutionComparison>())!;
+        var row = result.Runs[0];
+        var calls = row.DirectEvidence.ModelCalls.Items;
+        CollectionAssert.AreEqual(new[] { first.Id, second.Id, last.Id }, calls.Select(call => call.Id).ToArray());
+        CollectionAssert.AreEqual(new long?[] { null, 5, 17 }, calls.Select(call => call.CumulativeProviderTotal).ToArray());
+        CollectionAssert.AreEqual(new[] { "Unavailable", "Partial", "Partial" }, calls.Select(call => call.CumulativeCoverage).ToArray());
+        Assert.IsFalse(calls[0].Succeeded);
+        Assert.IsNull(calls[0].Tokens.ComponentsMatchTotal);
+        Assert.IsTrue(calls[1].Tokens.ComponentsMatchTotal);
+        Assert.IsFalse(calls[2].Tokens.ComponentsMatchTotal);
+        Assert.AreEqual(17L, row.Direct.ProviderTotal.Value);
+        Assert.AreEqual("Partial", row.Direct.ProviderTotal.Coverage);
+        Assert.IsNull(row.Direct.ComponentsMatchTotal);
+        Assert.AreEqual(new ExecutionMetricDelta(null, null, "partial_coverage"), row.Deltas!.Direct.ProviderTotal);
+        Assert.AreEqual("parallel-search", row.DirectEvidence.Steps.Items.Single().StepName);
+        Assert.AreEqual("collect", result.Runs[1].DirectEvidence.Steps.Items.Single().StepName);
+        Assert.HasCount(2, row.DirectEvidence.Models.Items);
+        Assert.HasCount(2, row.DirectEvidence.Agents.Items);
+        Assert.AreEqual(5L, result.Runs[1].DirectEvidence.ModelCalls.Items.Single().CumulativeProviderTotal);
     }
 
     [TestMethod]
@@ -428,6 +549,9 @@ public sealed partial class FlowTests
         {
             var row = result.Runs[index];
             var bounded = index == boundedIndex;
+            var authorized = index == 0 ? Math.Min(firstCount, 64) : Math.Min(secondCount, 64 - Math.Min(firstCount, 64));
+            Assert.AreEqual(authorized, row.Dependencies.ObservedCount);
+            Assert.HasCount(Math.Min(authorized, 50), row.Dependencies.Items);
             Assert.AreEqual(bounded, row.DependencyReadLimitReached);
             Assert.AreEqual(bounded, row.HasIncompleteCausalEvidence);
             Assert.AreEqual("Complete", row.Direct.ProviderTotal.Coverage);

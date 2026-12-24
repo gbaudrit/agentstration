@@ -136,6 +136,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var etag = NewETag();
         context.WorkerAssignments.Add(ToDocument(assignment, etag, null));
         try { await context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.Sqlite.SqliteException
+        { SqliteExtendedErrorCode: 2067 })
+        {
+            throw new RuntimeAssignmentTargetConflictException();
+        }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return new StoredRuntimeWorkerAssignment(assignment, etag);
     }

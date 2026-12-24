@@ -305,7 +305,17 @@
   <data name="Store.Adopted" xml:space="preserve"><value>Model version {0} adopted.</value></data>
   <data name="Store.AdoptionConflict" xml:space="preserve"><value>This store changed. Refresh it before adopting a model.</value></data>
   <data name="Store.AdoptionFailed" xml:space="preserve"><value>The schema was refused. Check its published version and its compatibility with the current model.</value></data>
-  <data name="Store.Binding.Title" xml:space="preserve"><value>Provision from a profile</value></data>
+  <data name="Store.Binding.Title" xml:space="preserve"><value>Bind a Store</value></data>
+  <data name="Store.Binding.Target" xml:space="preserve"><value>Store selection</value></data>
+  <data name="Store.Binding.Required" xml:space="preserve"><value>Complete the required fields before reviewing the Store.</value></data>
+  <data name="Store.Binding.Source" xml:space="preserve"><value>How do you want to use a Store?</value></data>
+  <data name="Store.Binding.Provision" xml:space="preserve"><value>Provision from a profile</value></data>
+  <data name="Store.Binding.Borrow" xml:space="preserve"><value>Borrow an existing Store</value></data>
+  <data name="Store.Binding.Existing" xml:space="preserve"><value>Existing Store</value></data>
+  <data name="Store.Binding.NoneAvailable" xml:space="preserve"><value>No shared Store is ready to borrow.</value></data>
+  <data name="Store.Binding.Use" xml:space="preserve"><value>Use this Store</value></data>
+  <data name="Store.Binding.BorrowPreview" xml:space="preserve"><value>This binding will use the existing Store. Its owner stays the same and no space will be allocated.</value></data>
+  <data name="Store.Binding.Unavailable" xml:space="preserve"><value>This Store is unavailable or you do not have permission to use it.</value></data>
   <data name="Store.Binding.Loading" xml:space="preserve"><value>Loading Store profiles…</value></data>
   <data name="Store.Binding.Published" xml:space="preserve"><value>Published Store profile</value></data>
   <data name="Store.Binding.Version" xml:space="preserve"><value>Profile version</value></data>
@@ -313,7 +323,7 @@
   <data name="Store.Binding.Apply" xml:space="preserve"><value>Provision Store</value></data>
   <data name="Store.Binding.Pending" xml:space="preserve"><value>The Store is reserved. Retry provisioning to check its state.</value></data>
   <data name="Store.Binding.Forbidden" xml:space="preserve"><value>You do not have permission to provision this Store.</value></data>
-  <data name="Store.Binding.Conflict" xml:space="preserve"><value>Provisioning conflicts with an existing reservation or storage space.</value></data>
+  <data name="Store.Binding.Conflict" xml:space="preserve"><value>The Store selection conflicts with the current configuration. Check your selection and retry.</value></data>
   <data name="Store.Retirement.Title" xml:space="preserve"><value>Store lifecycle</value></data>
   <data name="Store.Retirement.Status" xml:space="preserve"><value>Status</value></data>
   <data name="Store.Retirement.Ownership" xml:space="preserve"><value>Ownership</value></data>

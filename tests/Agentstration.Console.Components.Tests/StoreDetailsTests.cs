@@ -70,6 +70,7 @@ public sealed class StoreDetailsTests
         page.Find("[data-testid=creation-wizard-next]").Click();
         Assert.IsNotNull(api.BindingPreview);
         Assert.IsNull(api.AppliedBinding);
+        StringAssert.Contains(page.Find("[data-step-id=review]").TextContent, "A Store will be provisioned");
         var reviewed = api.BindingPreview;
         Assert.AreEqual("article-store-v1", reviewed.Profile?.Address.Name);
         Assert.IsNull(reviewed.Existing);
@@ -79,6 +80,71 @@ public sealed class StoreDetailsTests
         page.Find("[data-testid=store-binding-apply]").Click();
         Assert.AreEqual(reviewed, api.AppliedBinding);
         Assert.AreEqual("/stores/page-1", new Uri(navigation.Uri).AbsolutePath);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "This binding will use the existing Store.", "Use this Store")]
+    [DataRow("fr-FR", "Cette liaison utilisera le Store existant.", "Utiliser ce Store")]
+    public void BorrowPreviewPinsTheExistingOwnerAndNeverSubmitsAProfile(string culture, string message, string action)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new StoreApi();
+        using var context = Console(api);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/stores/bind?context=%2Finstance");
+        var page = context.Render<StoreBindingPage>();
+        page.Find("#store-binding-profile").Change(page.Find("#store-binding-profile option:not([value=''])").GetAttribute("value"));
+        page.Find("#store-binding-version").Input("1.0.0");
+        page.Find("#store-binding-description").Input("Different Store");
+        page.Find("[data-testid=creation-wizard-next]").Click();
+        var provision = api.BindingPreview;
+        Assert.IsNotNull(provision?.Profile);
+        page.Find("[data-testid=creation-wizard-previous]").Click();
+        page.Find("#store-binding-source").Change("existing");
+        Assert.IsEmpty(page.FindAll("#store-binding-profile, #store-binding-version, #store-binding-description"));
+        var option = page.FindAll("#store-binding-existing option:not([value=''])").Single();
+        StringAssert.Contains(option.TextContent, "docs/common");
+        page.Find("#store-binding-existing").Change(option.GetAttribute("value"));
+        page.Find("[data-testid=creation-wizard-next]").Click();
+        var reviewed = api.BindingPreview;
+        Assert.IsNotNull(reviewed?.Existing);
+        Assert.AreNotEqual(provision.BindingUid, reviewed.BindingUid);
+        Assert.AreEqual(api.CommonStore.Uid, reviewed.Existing.Uid);
+        Assert.AreEqual(new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Parse("docs"),
+            StoreResourceKinds.Store, "common"), reviewed.Existing.Address);
+        Assert.IsNull(reviewed.Profile);
+        Assert.IsNull(api.AppliedBinding);
+        Assert.IsNull(api.Created);
+        var review = page.Find("[data-step-id=review]").TextContent;
+        StringAssert.Contains(review, message);
+        StringAssert.Contains(review, "docs/common");
+        StringAssert.Contains(review, "Common documentation");
+        var apply = page.Find("[data-testid=store-binding-apply]");
+        Assert.AreEqual(action, apply.TextContent.Trim());
+        apply.Click();
+        Assert.AreEqual(reviewed, api.AppliedBinding);
+        Assert.IsNull(api.Created);
+        Assert.AreEqual("/stores/common", new Uri(navigation.Uri).AbsolutePath);
+    }
+
+    [TestMethod]
+    [DataRow(true, "unavailable")]
+    [DataRow(false, "conflicts")]
+    public void DeniedOrReplacedStoreCannotBeConfirmedOrImplicitlyProvisioned(bool deny, string diagnostic)
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var api = new StoreApi { DenyBorrow = deny, ReplaceBorrowedStore = !deny };
+        using var context = Console(api);
+        var page = context.Render<StoreBindingPage>();
+        page.Find("#store-binding-source").Change("existing");
+        page.Find("#store-binding-existing").Change(api.CommonStore.Uid.ToString());
+        page.Find("[data-testid=creation-wizard-next]").Click();
+        StringAssert.Contains(page.Find("[role=alert]").TextContent, diagnostic);
+        Assert.IsNotNull(api.BindingPreview?.Existing);
+        Assert.IsNull(api.BindingPreview.Profile);
+        Assert.IsEmpty(page.FindAll("[data-testid=store-binding-apply]"));
+        Assert.IsNull(api.AppliedBinding);
+        Assert.IsNull(api.Created);
     }
 
     [TestMethod]
@@ -378,6 +444,18 @@ public sealed class StoreDetailsTests
                     null, "schema", []), null, StoreDeletionGuarantee.None)
         };
 
+        public bool DenyBorrow { get; init; }
+        public bool ReplaceBorrowedStore { get; init; }
+        public StoreResource CommonStore => ResourceForPage(1) with
+        {
+            Metadata = new() { Name = "common", Namespace = ResourceNamespace.Parse("docs") },
+            Definition = ResourceForPage(1).Definition with
+            {
+                DisplayName = "Common documentation",
+                ProfileVersion = StoreProfileManagementService.Reference(Version)
+            },
+            Status = new() { ProvisioningState = ProvisioningState.Succeeded }
+        };
         public List<int> Offsets { get; } = [];
         public CreateStoreRequest? Created { get; private set; }
         public ManualStoreBindingRequest? BindingPreview { get; private set; }
@@ -423,10 +501,17 @@ public sealed class StoreDetailsTests
                     return Reply(Version);
                 case "/api/stores/bindings/preview":
                     BindingPreview = await request.Content!.ReadFromJsonAsync<ManualStoreBindingRequest>(cancellationToken);
+                    if (BindingPreview?.Existing is { } borrowed)
+                    {
+                        if (DenyBorrow) return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { title = "store_borrow_unavailable" }) };
+                        return Reply(new StoreBindingPreview(borrowed.Address, ReplaceBorrowedStore ? Guid.NewGuid() : CommonStore.Uid,
+                            true, CommonStore.Definition.ProfileVersion!));
+                    }
                     var target = new ScopedResourceAddress(ResourceScopeRef.Instance, ResourceNamespace.Default, StoreResourceKinds.Store, "page-1");
                     return Reply(new StoreBindingPreview(target, null, false, StoreProfileManagementService.Reference(Version)));
                 case "/api/stores/bindings":
                     AppliedBinding = await request.Content!.ReadFromJsonAsync<ManualStoreBindingRequest>(cancellationToken);
+                    if (AppliedBinding?.Existing is not null) return Reply(CommonStore);
                     return Reply(ResourceForPage(1) with { Status = new() { ProvisioningState = ProvisioningState.Succeeded } });
                 case "/api/store-profiles/compatible-types":
                     var backend = await request.Content!.ReadFromJsonAsync<StorageRevisionReference>(cancellationToken);
@@ -451,7 +536,7 @@ public sealed class StoreDetailsTests
                     });
                 case "/api/stores" when request.Method == HttpMethod.Get:
                     var query = QueryHelpers.ParseQuery(request.RequestUri.Query);
-                    if (query["take"] == "100") return Reply(new { value = new[] { ResourceForPage(1) } });
+                    if (query["take"] == "100") return Reply(new { value = new[] { ResourceForPage(1), CommonStore } });
                     var offset = int.Parse(query["skip"].ToString(), System.Globalization.CultureInfo.InvariantCulture);
                     Offsets.Add(offset);
                     if (Offsets.Count == 2) return new(HttpStatusCode.ServiceUnavailable);

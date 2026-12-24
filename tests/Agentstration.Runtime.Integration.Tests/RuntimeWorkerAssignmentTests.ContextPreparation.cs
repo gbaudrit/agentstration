@@ -228,7 +228,17 @@ public sealed partial class RuntimeWorkerAssignmentTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task RequiredContextSurvivesRestartOnlyWhileThePreparedQueryRemainsAuthorized(bool revokeQuery)
+    public Task RequiredContextSurvivesRestartOnlyWhileThePreparedQueryRemainsAuthorized(bool revokeQuery) =>
+        ResumeRequiredContextAsync(revokeQuery, null);
+
+    [TestMethod]
+    [DataRow("expired")]
+    [DataRow("cancelled")]
+    [DataRow("missing")]
+    public Task IncompleteContextAfterRestartCannotReachInference(string interruption) =>
+        ResumeRequiredContextAsync(false, interruption);
+
+    private static async Task ResumeRequiredContextAsync(bool revokeQuery, string? interruption)
     {
         var path = Path.Combine(Path.GetTempPath(), $"agentstration-context-preparation-{Guid.NewGuid():N}.db");
         try
@@ -280,29 +290,54 @@ public sealed partial class RuntimeWorkerAssignmentTests
             var scope = original.Ownership.ExecutionScopeRef;
             Assert.AreEqual(approval.Id, (await after.Service.ListToolInputsAsync(scope, material.RunId, default,
                 RuntimeAssignmentTargetKind.FlowRun)).Single().Id);
-            await after.Service.RespondToToolInputAsync(scope, material.RunId, approval.Id, material.PrincipalId, true,
-                default, RuntimeAssignmentTargetKind.FlowRun);
-            var resumedDispatcher = Dispatcher(after, resolver);
-            await resumedDispatcher.DrainAsync(default);
-            var replacement = await after.ClaimRequiredAsync();
-            Assert.AreNotEqual(original.Ownership.WorkerId, replacement.Ownership.WorkerId);
-            queryIsAuthorized = !revokeQuery;
             var modelRequests = new List<RuntimeGovernedModelRequest>();
             after.Operations.ModelResponse = request =>
             {
                 modelRequests.Add(request);
                 return new([], null, null, null, null);
             };
+            Task ApproveAsync() => after.Service.RespondToToolInputAsync(scope, material.RunId, approval.Id,
+                material.PrincipalId, true, default, RuntimeAssignmentTargetKind.FlowRun);
+            var resumedDispatcher = Dispatcher(after, resolver);
+            if (interruption == "cancelled")
+            {
+                await after.Service.RequestCancellationExactAsync(scope, original.Assignment.Id, default);
+                var late = await Assert.ThrowsExactlyAsync<RuntimeRunValidationException>(ApproveAsync);
+                Assert.AreEqual("tool_approval_not_found", late.Code);
+                await resumedDispatcher.DrainAsync(default);
+                var cancelled = (await after.Assignments.GetExactAsync(scope, original.Assignment.Id, default))!.Value;
+                Assert.AreEqual(RuntimeAssignmentState.Cancelled, cancelled.State);
+                Assert.IsEmpty(cancelled.Turns);
+                Assert.IsEmpty(modelRequests);
+                CollectionAssert.AreEqual(new[] { "reference" }, providerCalls);
+                return;
+            }
+            if (interruption == "expired")
+            {
+                after.Clock.Advance(approval.ExpiresAt - after.Clock.GetUtcNow());
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(ApproveAsync);
+            }
+            else
+                await ApproveAsync();
+            await resumedDispatcher.DrainAsync(default);
+            var replacement = await after.ClaimRequiredAsync();
+            Assert.AreNotEqual(original.Ownership.WorkerId, replacement.Ownership.WorkerId);
+            if (interruption == "expired")
+            {
+                Assert.AreEqual("deferred_tool_approval_expired", replacement.Assignment.DeferredBatch!.Calls[1].OutcomeCode);
+                await Assert.ThrowsExactlyAsync<RuntimeRunValidationException>(ApproveAsync);
+            }
+            queryIsAuthorized = !revokeQuery;
             var resumed = Execution(after, resolver);
             var resumedStep = await OpenStepAsync(resumed, replacement.Ownership, material);
-            if (revokeQuery)
+            if (revokeQuery || interruption is not null)
             {
                 var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => resumed.OpenTurnAsync(
                     replacement.Ownership, Guid.NewGuid(), material.RunId, resumedStep.Id, "review", default));
                 Assert.AreEqual("required_context_unavailable", denied.Code);
                 Assert.IsEmpty(modelRequests);
                 Assert.IsEmpty((await after.Assignments.GetExactAsync(scope, original.Assignment.Id, default))!.Value.Turns);
-                CollectionAssert.AreEqual(new[] { "reference", "refresh" }, providerCalls);
+                CollectionAssert.AreEqual(interruption == "expired" ? new[] { "reference" } : new[] { "reference", "refresh" }, providerCalls);
                 return;
             }
             var messages = new RuntimeGovernedModelMessage[] { new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Summarize")]) };
@@ -321,7 +356,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 {
                     var name = request.ContextPreparation!.Name;
                     providerCalls.Add(name);
-                    return JsonSerializer.SerializeToElement(name + " ready");
+                    return JsonSerializer.SerializeToElement(interruption == "missing" && name == "refresh" ? "" : name + " ready");
                 };
                 return new(fixture.Assignments, materials, fixture.Operations, new FixturePayloads(), fixture.Availability,
                     fixture.LeaseGuards, new ControlledExecutionScope((_, _) => ValueTask.CompletedTask), fixture.Clock,
@@ -335,7 +370,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
 
         static RuntimeWorkerExecutionService Execution(AssignmentFixture fixture, ContextFlowResolver materials) =>
             new(fixture.Service, materials, fixture.Operations, new(), fixture.LeaseGuards,
-                new FixturePayloads(), fixture.Clock, executionStates: fixture.ExecutionStates);
+                new FixturePayloads(), fixture.Clock, new() { ApprovalTimeout = TimeSpan.FromSeconds(30) }, fixture.ExecutionStates);
 
         static Task<RuntimeAssignmentStepExecution> OpenStepAsync(RuntimeWorkerExecutionService execution, RuntimeAssignmentOwnershipProof ownership,
             RuntimeRootFlowExecutionMaterial material) => execution.OpenStepExecutionAsync(ownership, Guid.NewGuid(), material.RunId,

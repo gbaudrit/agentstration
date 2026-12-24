@@ -91,7 +91,7 @@ public sealed partial class RuntimeWorkerExecutionService
         {
             var tool = agent.Tools.SingleOrDefault(value => value.Id == call.ToolId);
             if (tool is not { Uid: { } uid, Generation: { } generation, Execution: { } policy }
-                || policy.Deferred && material is RuntimeDirectAgentExecutionMaterial directAgent
+                || (policy.Deferred || tool.RequiresBoundApproval) && material is RuntimeDirectAgentExecutionMaterial directAgent
                     && !directAgent.DeferredToolIds.Contains(call.ToolId, StringComparer.Ordinal)
                 || turn.Id != call.TurnId || turn.AttemptId != call.TurnAttemptId
                 || string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 256)

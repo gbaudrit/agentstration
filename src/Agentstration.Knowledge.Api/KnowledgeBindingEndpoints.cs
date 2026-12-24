@@ -55,13 +55,13 @@ internal static class KnowledgeBindingEndpoints
         group.MapGet("/{name}/tool-offers/preview", (string scopeRef, string? resourceNamespace, string name,
             KnowledgeToolOfferService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
                 Results.Ok(await service.PreviewAsync(Address(scopeRef, resourceNamespace, name), ct))))
-            .Produces<KnowledgeToolOfferProposal>().WithSummary("Preview governed operations from the selected Knowledge units")
+            .Produces<KnowledgeToolOfferProposal>().WithSummary("Preview unit-qualified names, origins and schemas for governed Knowledge operations")
             .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapPost("/{name}/tool-offers", (string scopeRef, string? resourceNamespace, string name, KnowledgeToolOfferReview body,
             HttpRequest http, KnowledgeToolOfferService service, CancellationToken ct) =>
             KnowledgeProjectionEndpoints.ExecuteAsync(async () => Results.Ok(await service.PublishAsync(Address(scopeRef, resourceNamespace, name),
                 body, http.Headers.IfMatch.FirstOrDefault(), ct))))
-            .Produces<KnowledgeToolOfferPublication>().WithSummary("Publish the reviewed Knowledge unit Tool offer")
+            .Produces<KnowledgeToolOfferPublication>().WithSummary("Publish explicitly selected operations with distinct unit-qualified names")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
     }
 

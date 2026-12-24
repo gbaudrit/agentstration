@@ -143,6 +143,16 @@ public sealed class TriggerTests
         Assert.AreEqual(first.Id, duplicate.Id);
         Assert.AreEqual(TriggerOccurrenceOutcome.Submitted, duplicate.Outcome);
         Assert.AreEqual(1, fixture.Work.Submissions);
+
+        var manual = await firing.RunNowAsync(ResourceNamespace.Default, "deduplicated", CancellationToken.None);
+        var next = await firing.FireScheduledAsync(fixture.Request.WorkspaceId, ResourceNamespace.Default,
+            "deduplicated", scheduledAt.AddDays(1), CancellationToken.None);
+        Assert.AreEqual(TriggerOccurrenceKind.Manual, manual.Kind);
+        Assert.AreEqual(TriggerOccurrenceKind.Scheduled, next.Kind);
+        Assert.AreEqual(first.TriggerUid, manual.TriggerUid);
+        Assert.AreEqual(first.TriggerUid, next.TriggerUid);
+        Assert.HasCount(3, new[] { first.Id, manual.Id, next.Id }.Distinct().ToArray());
+        Assert.AreEqual(3, fixture.Work.Submissions);
     }
 
     [TestMethod]

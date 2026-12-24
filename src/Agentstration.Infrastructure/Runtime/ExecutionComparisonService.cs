@@ -46,7 +46,8 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
             var all = metrics.Dependencies.Select(edge => edge.Child).Append(root.Direct.Reference).ToHashSet();
             var preparation = ExecutionUsageRollup.PreparationDescendants(metrics.Dependencies,
                 metrics.Dependencies.ToLookup(edge => edge.Parent), root.Direct.Reference);
-            measurements.Add(new(metrics, limitReached, all, Models([root.Direct.Reference]), Models(all), Models(preparation),
+            measurements.Add(new(metrics, limitReached, all.ToDictionary(reference => reference, reference => cache[reference]!.Direct),
+                preparation, Models([root.Direct.Reference]), Models(all), Models(preparation),
                 all.SelectMany(reference => cache[reference]!.Direct.ModelCalls.Select(call => call.Id)).ToHashSet()));
 
             async Task<ExecutionUsageNode?> LoadAsync(ExecutionRunReference reference, CancellationToken cancellationToken)
@@ -98,8 +99,13 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
         var path = direct.Reference.Kind == ExecutionRunKind.AgentRun ? "/api/runtime/runs" : "/api/flowRuns";
         var href = $"{path}/{Uri.EscapeDataString(reference.RunId)}?scopeRef={Uri.EscapeDataString(reference.ScopeRef)}";
         var prep = metrics.Preparation;
-        var tools = direct.Tools;
         var definition = direct.Definition;
+        var directEvidence = Evidence(direct);
+        var dependencies = metrics.Dependencies.OrderBy(edge => edge.Parent != direct.Reference)
+            .ThenBy(edge => edge.Parent.RunId, StringComparer.Ordinal).ThenBy(edge => edge.Child.RunId, StringComparer.Ordinal)
+            .ThenBy(edge => edge.Kind)
+            .Select(edge => new ComparedDependency(PublicReference(edge.Parent, direct.LogicalScope),
+                PublicReference(edge.Child, direct.LogicalScope), edge.Kind.ToString(), Tokens(row.Runs[edge.Child].Tokens)));
         return new(reference, href, new(definition.Id, definition.Version, definition.Namespace, definition.RevisionUid,
                 definition.DefinitionHash, definition.SnapshotId, definition.DraftRevision, definition.ResourceUid), direct.Status, direct.CreatedAt, direct.StartedAt, direct.CompletedAt,
             Milliseconds(direct.Duration), Tokens(direct.Tokens), Tokens(metrics.Inclusive, row.LimitReached), metrics.State.ToString(),
@@ -108,13 +114,20 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
                 prep.PriorObservations.OrderBy(item => item.Run.RunId, StringComparer.Ordinal).ThenBy(item => item.Kind)
                     .Select(item => new ComparedPriorPreparation(PublicReference(item.Run, direct.LogicalScope),
                         item.Kind.ToString(), Tokens(item.ObservedDirectTokens))).ToArray()),
-            ProjectTools(tools),
+            ProjectTools(direct.Tools, direct.Tokens.Total.Value, metrics.Inclusive.Total.Value),
             metrics.HasIncompleteEvidence || row.LimitReached, metrics.HasUnknownToolConsumption,
             row.LimitReached || metrics.DependencyReadLimitReached,
-            Evidence(direct), baseline is null ? null : Deltas(row, baseline));
+            directEvidence, baseline is null ? null : Deltas(row, baseline))
+        {
+            Dependencies = Bounded(dependencies),
+            InclusiveCalls = row.Runs.Count == 1 && !metrics.HasIncompleteEvidence && !row.LimitReached
+                ? directEvidence.ModelCalls : Timeline(row.Runs.Values, metrics.Inclusive, row.LimitReached),
+            PreparationCalls = row.Preparation.Count == 0 ? new(0, [])
+                : Timeline(row.Runs.Values, prep.AttributedTokens, row.LimitReached, row.Preparation)
+        };
     }
 
-    private static ComparedTools ProjectTools(ExecutionToolMetrics metrics)
+    private static ComparedTools ProjectTools(ExecutionToolMetrics metrics, long? directTotal, long? inclusiveTotal)
     {
         var tools = metrics.Attempts.Where(attempt => !string.IsNullOrWhiteSpace(attempt.ToolId) || !string.IsNullOrWhiteSpace(attempt.Name))
             .GroupBy(attempt => (Id: string.IsNullOrWhiteSpace(attempt.ToolId) ? attempt.Name : attempt.ToolId,
@@ -124,27 +137,41 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
             {
                 var totals = group.Select(attempt => attempt.FollowingModelCall).OfType<ExecutionModelObservation>()
                     .DistinctBy(call => call.Id).Select(call => KnownCount(call.Tokens.Total)).OfType<long>().ToArray();
+                long? following = totals.Length == 0 ? null : totals.Sum();
                 var attempts = group.OrderBy(attempt => attempt.ObservedAt).ThenBy(attempt => attempt.Sequence)
                     .Select(attempt => new ComparedToolAttempt(attempt.Outcome, attempt.EstimatedResultTokens,
-                        attempt.FollowingModelCall is { } call
-                            ? new(KnownCount(call.Tokens.Input), KnownCount(call.Tokens.Output), KnownCount(call.Tokens.Total)) : null,
-                        attempt.FollowingModelCall?.ReceivedToolCallIds.Distinct().Skip(1).Any() == true));
+                        attempt.FollowingModelCall is { } call ? CallTokens(call.Tokens) : null,
+                        attempt.FollowingModelCall?.ReceivedToolCallIds.Distinct().Skip(1).Any() == true)
+                    {
+                        CallId = attempt.ModelToolCallId?.ToString("D"),
+                        FollowingModelCallId = attempt.FollowingModelCall?.Id
+                    });
                 return new ComparedTool(group.Key.Id, group.Key.Namespace,
                     group.Select(attempt => attempt.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? group.Key.Id,
                     group.Select(attempt => attempt.CallId).Distinct(StringComparer.Ordinal).Count(),
-                    totals.Length == 0 ? null : totals.Sum(), Bounded(attempts))
-                { TechnicalId = group.Select(attempt => attempt.ToolId).FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)) };
+                    following, Bounded(attempts))
+                {
+                    TechnicalId = group.Select(attempt => attempt.ToolId).FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)),
+                    DirectShare = Share(following, directTotal),
+                    InclusiveShare = Share(following, inclusiveTotal)
+                };
             });
+        var page = Bounded(tools);
         return new(metrics.ObservedCalls, metrics.ObservedAttempts, metrics.Coverage.ToString(),
             metrics.EstimatedResultTokens, metrics.AttemptsWithResultEstimate)
-        { Tools = Bounded(tools) };
+        {
+            Tools = page,
+            MissingDetails = page.ObservedCount > page.Items.Count
+                || page.Items.Sum(tool => tool.Attempts.Items.Count) < metrics.ObservedAttempts
+        };
 
-        static long? KnownCount(long? count) => count is >= 0 ? count : null;
+        static decimal? Share(long? following, long? total) =>
+            total is > 0 && following <= total ? following / (decimal)total : null;
     }
 
     private static ComparedDirectEvidence Evidence(ExecutionDirectMetrics direct)
     {
-        var calls = direct.ModelCalls.OrderBy(call => call.StartedAt).ThenBy(call => call.CompletedAt).ThenBy(call => call.Id).ToArray();
+        var calls = direct.ModelCalls;
         var models = direct.Models.OrderBy(model => model.Model, StringComparer.Ordinal)
             .ThenBy(model => model.ProviderContribution, StringComparer.Ordinal).ThenBy(model => model.ModelProfile, StringComparer.Ordinal)
             .Select(model => new ComparedModel(model.Model, model.ProviderContribution, model.ModelProfile, Tokens(model.Tokens)));
@@ -155,16 +182,61 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
             .GroupBy(call => (call.StepName, call.StepExecutionId))
             .OrderBy(group => group.Key.StepName, StringComparer.Ordinal).ThenBy(group => group.Key.StepExecutionId)
             .Select(group => new ComparedStep(group.Key.StepName, group.Key.StepExecutionId, GroupTokens(group)));
-        return new(direct.JournalFullyRead, Bounded(models), Bounded(agents), Bounded(steps), new(calls.Length, calls.Take(MaxEvidenceItems).Select(ProjectCall).ToArray()));
+        return new(direct.JournalFullyRead, Bounded(models), Bounded(agents), Bounded(steps), Timeline([direct], direct.Tokens));
 
         ExecutionComparisonTokens GroupTokens(IEnumerable<ExecutionModelObservation> group) => Tokens(ExecutionTokenMetrics.FromUnits(
             [new(group.Select(call => call.Tokens).ToArray(), null, direct.Tokens.ModelCallCoverage == ExecutionMetricCoverage.Complete)]));
     }
 
-    private static ComparedModelCall ProjectCall(ExecutionModelObservation call) => new(call.Id, call.Model,
-        call.ProviderContribution, call.ModelProfile, call.AgentName, call.AgentRevisionUid, call.ParticipantId, call.StepName,
-        call.StepExecutionId, call.TurnId, call.TurnAttemptId, call.StartedAt, call.CompletedAt, call.Succeeded,
-        new(call.Tokens.Input, call.Tokens.Output, call.Tokens.Total));
+    private static ExecutionEvidencePage<ComparedModelCall> Timeline(IReadOnlyCollection<ExecutionDirectMetrics> runs,
+        ExecutionTokenMetrics summary, bool incomplete = false, IReadOnlySet<ExecutionRunReference>? selection = null)
+    {
+        // Sort by actual completion. The tie breakers are for stable presentation, not causal order.
+        var calls = runs.Where(run => selection is null || selection.Contains(run.Reference))
+            .SelectMany(run => run.ModelCalls, (run, call) => (Run: run, Call: call))
+            .OrderBy(item => item.Call.CompletedAt).ThenBy(item => item.Call.StartedAt).ThenBy(item => item.Call.Id)
+            .ThenBy(item => item.Run.Reference.Kind).ThenBy(item => item.Run.Reference.RunId, StringComparer.Ordinal)
+            .DistinctBy(item => item.Call.Id).Take(MaxEvidenceItems).ToArray();
+        var ids = calls.Select(item => item.Call.Id).ToHashSet();
+        var evidence = runs.SelectMany(run => run.ModelCalls).Where(call => ids.Contains(call.Id)).ToLookup(call => call.Id);
+        var selected = selection is null ? evidence : runs.Where(run => selection.Contains(run.Reference))
+            .SelectMany(run => run.ModelCalls).Where(call => ids.Contains(call.Id)).ToLookup(call => call.Id);
+        var complete = !incomplete && Complete(summary.ModelCallCoverage, summary.Total.Coverage)
+            && !summary.Total.Evidence.HasFlag(ExecutionTokenEvidence.RecordedAggregate);
+        var items = new List<ComparedModelCall>(calls.Length);
+        long? cumulative = null;
+        foreach (var (run, call) in calls)
+        {
+            var tokens = CallTokens(new(Counter(counts => counts.Input), Counter(counts => counts.Output), Counter(counts => counts.Total)));
+            if (tokens.Total is { } reported) cumulative = (cumulative ?? 0) + reported;
+            else complete = false;
+            items.Add(new(call.Id, call.Model, call.ProviderContribution, call.ModelProfile, call.AgentName, call.AgentRevisionUid,
+                call.ParticipantId, call.StepName, call.StepExecutionId, call.TurnId, call.TurnAttemptId, call.StartedAt,
+                call.CompletedAt, call.Succeeded, tokens)
+            {
+                Source = PublicReference(run.Reference, run.LogicalScope),
+                CumulativeProviderTotal = cumulative,
+                CumulativeCoverage = cumulative is null ? "Unavailable" : complete ? "Complete" : "Partial",
+                ReceivedToolCallIds = call.ReceivedToolCallIds.Take(MaxEvidenceItems).Select(id => id.ToString("D")).ToArray(),
+                ReceivedToolCallIdsTruncated = call.ReceivedToolCallIds.Count > MaxEvidenceItems
+            });
+
+            // Preparation cannot borrow a field missing from its own journal.
+            long? Counter(Func<ExecutionTokenCounts, long?> field) =>
+                selected[call.Id].Any(item => field(item.Tokens) is >= 0)
+                    ? ExecutionUsageRollup.ReconcileCounter(evidence[call.Id], field).Value : null;
+        }
+        return new(summary.ObservedModelCalls, items);
+    }
+
+    private static long? KnownCount(long? count) => count is >= 0 ? count : null;
+
+    private static ComparedCallTokens CallTokens(ExecutionTokenCounts counts) =>
+        new(KnownCount(counts.Input), KnownCount(counts.Output), KnownCount(counts.Total))
+        { ComponentsMatchTotal = ComponentsMatch(counts.Input, counts.Output, counts.Total) };
+
+    private static bool? ComponentsMatch(long? input, long? output, long? total) =>
+        input is >= 0 && output is >= 0 && total is >= 0 ? input == total - output : null;
 
     private static ExecutionEvidencePage<T> Bounded<T>(IEnumerable<T> values)
     {
@@ -236,7 +308,12 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
 
     private static ExecutionComparisonTokens Tokens(ExecutionTokenMetrics value, bool incomplete = false) =>
         new(Metric(value.Input, incomplete), Metric(value.Output, incomplete), Metric(value.Total, incomplete), value.ObservedModelCalls,
-            Coverage(value.ModelCallCoverage, incomplete).ToString());
+            Coverage(value.ModelCallCoverage, incomplete).ToString())
+        {
+            ComponentsMatchTotal = !incomplete && Complete(value.Input.Coverage, value.Output.Coverage)
+                && value.Total.Coverage == ExecutionMetricCoverage.Complete
+                ? ComponentsMatch(value.Input.Value, value.Output.Value, value.Total.Value) : null
+        };
 
     private static ComparedTokenMetric Metric(ExecutionTokenMetric value, bool incomplete) => new(value.Value,
         Coverage(value.Coverage, incomplete).ToString(),
@@ -255,7 +332,7 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
         for (var first = 0; first < runs.Count; first++)
             for (var second = first + 1; second < runs.Count; second++)
             {
-                var sharedRuns = runs[first].Runs.Count(runs[second].Runs.Contains);
+                var sharedRuns = runs[first].Runs.Keys.Count(runs[second].Runs.ContainsKey);
                 var sharedCalls = runs[first].Calls.Count(runs[second].Calls.Contains);
                 if (sharedRuns > 0 || sharedCalls > 0) result.Add(new(first, second, sharedRuns, sharedCalls));
             }
@@ -264,6 +341,7 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
 
     private sealed record ModelIdentity(string? Model, string? Provider, string? Profile);
 
-    private sealed record Measurement(ExecutionInclusiveMetrics Metrics, bool LimitReached, HashSet<ExecutionRunReference> Runs,
+    private sealed record Measurement(ExecutionInclusiveMetrics Metrics, bool LimitReached,
+        Dictionary<ExecutionRunReference, ExecutionDirectMetrics> Runs, HashSet<ExecutionRunReference> Preparation,
         HashSet<ModelIdentity> DirectModels, HashSet<ModelIdentity> InclusiveModels, HashSet<ModelIdentity> PreparationModels, HashSet<Guid> Calls);
 }

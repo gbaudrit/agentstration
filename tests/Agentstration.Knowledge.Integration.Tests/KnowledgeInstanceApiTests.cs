@@ -280,6 +280,19 @@ public sealed partial class KnowledgeApiTests
         using var approved = await client.SendAsync(publish);
         Assert.AreEqual(HttpStatusCode.OK, approved.StatusCode, await approved.Content.ReadAsStringAsync());
         var secondOffer = (await approved.Content.ReadFromJsonAsync<KnowledgeToolOfferPublication>())!.Operations.Single();
+        var firstLocal = (await client.GetFromJsonAsync<KnowledgeBindingResource>("/api/knowledge-bindings/bound-list" + scopeQuery))!;
+        var secondLocal = (await client.GetFromJsonAsync<KnowledgeBindingResource>("/api/knowledge-bindings/other-notes" + scopeQuery))!;
+        Assert.AreEqual(firstLocal.Definition.Version, secondLocal.Definition.Version);
+        Assert.AreNotEqual(firstLocal.Uid, secondLocal.Uid);
+        CollectionAssert.AreEquivalent(new[] { "list", "read_text" },
+            firstLocal.ToolOfferPublications.Single().Operations.Select(item => item.Operation.Operation).ToArray());
+        Assert.AreEqual(operation, secondLocal.ToolOfferPublications.Single().Operations.Single().Operation);
+        var firstInstance = await ResolveAsync("bound-list");
+        var secondInstance = await ResolveAsync("other-notes");
+        Assert.AreNotEqual(firstInstance.Uid, secondInstance.Uid);
+        Assert.AreEqual(firstInstance.Version, secondInstance.Version);
+        Assert.AreEqual(first.Uid, firstInstance.Units.Single().Store?.Uid);
+        Assert.AreEqual(second.Uid, secondInstance.Units.Single().Store?.Uid);
         Assert.AreNotEqual(firstOffer.Name, secondOffer.Name);
         Assert.AreEqual(firstOffer.Contract.Source.Uid, secondOffer.Contract.Source.Uid);
         Assert.IsTrue(JsonElement.DeepEquals(firstOffer.Contract.CallerSchema, secondOffer.Contract.CallerSchema));
@@ -293,6 +306,15 @@ public sealed partial class KnowledgeApiTests
         var arguments = JsonSerializer.SerializeToElement(new { key = "notes.txt" });
         await CheckReadAsync(first, firstOffer, firstBinding, "First notes");
         await CheckReadAsync(second, secondOffer, proposal.BindingUid, "Other notes");
+
+        async Task<KnowledgeInstanceView> ResolveAsync(string name)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/knowledge-bindings/{name}/instances" + scopeQuery);
+            request.Headers.Add("Idempotency-Key", "notes-session");
+            using var response = await client.SendAsync(request);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+            return (await response.Content.ReadFromJsonAsync<KnowledgeInstanceView>())!;
+        }
 
         async Task CheckReadAsync(StoreResource store, KnowledgeUnitToolOffer offer, Guid binding, string text)
         {
@@ -312,12 +334,31 @@ public sealed partial class KnowledgeApiTests
         using var client = application.CreateClient();
         var (_, _, _, bindingUid, list, read) = await ApproveLocalReadsAsync(client, "");
         const string bindingPath = "/api/knowledge-bindings/bound-list?scopeRef=%2Finstance";
-        var binding = (await client.GetFromJsonAsync<KnowledgeBindingResource>(bindingPath))!;
+        using var snapshot = await client.GetAsync(bindingPath);
+        var binding = (await snapshot.Content.ReadFromJsonAsync<KnowledgeBindingResource>())!;
         Assert.AreEqual(bindingUid, binding.Uid);
         var publication = binding.ToolOfferPublications.Single();
         var reference = new RuntimeBoundResourceReference(Exact(binding), binding.Uid);
+        const string review = "/api/knowledge-bindings/bound-list/tool-offers";
+        var proposal = (await client.GetFromJsonAsync<KnowledgeToolOfferProposal>(review + "/preview?scopeRef=%2Finstance"))!;
+        await RefuseAsync(new("stale", [new(list.UnitUid, list.Operation)]), HttpStatusCode.Conflict);
+        await RefuseAsync(new(proposal.Digest, [new(list.UnitUid, list.Operation, "docs"), new(read.UnitUid, read.Operation, "docs")]));
+        await RefuseAsync(new(proposal.Digest, [new(list.UnitUid, new("store.delete", "asc.store/1", "1.0.0"), "read")]));
+        await RefuseAsync(new(proposal.Digest, [new(Guid.NewGuid(), read.Operation)]));
+        using var after = await client.GetAsync(bindingPath);
+        Assert.AreEqual(snapshot.Headers.ETag, after.Headers.ETag);
+        Assert.AreEqual(publication.Digest, (await after.Content.ReadFromJsonAsync<KnowledgeBindingResource>())!.ActiveToolOffer);
         await VerifySelectionAsync("cataloguer", list);
         await VerifySelectionAsync("reader", read);
+
+        async Task RefuseAsync(KnowledgeToolOfferReview choice, HttpStatusCode expected = HttpStatusCode.UnprocessableEntity)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, review + "?scopeRef=%2Finstance")
+            { Content = JsonContent.Create(choice) };
+            request.Headers.IfMatch.Add(snapshot.Headers.ETag!);
+            using var rejected = await client.SendAsync(request);
+            Assert.AreEqual(expected, rejected.StatusCode, await rejected.Content.ReadAsStringAsync());
+        }
 
         async Task VerifySelectionAsync(string agentName, KnowledgeUnitToolOffer operation)
         {

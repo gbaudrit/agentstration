@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Aep.Client;
 using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -14,10 +15,10 @@ using Agentstration.Tools.Mcp;
 namespace Agentstration.Infrastructure.Knowledge;
 
 internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeTools, DataSourceQueryToolService queries,
-    IResourceStore resources, IResourceAccessPolicyService access) : IKnowledgeUnitOperationTools
+    IResourceStore resources, IResourceAccessPolicyService access, DataSourceManagementService dataSources) : IKnowledgeUnitOperationTools
 {
     internal static bool SupportsDirectTool(StoreOperationRequirement operation) =>
-        operation is { Operation: "query", Profile: null };
+        operation is { Operation: "acquire" or "query", Profile: null, ProfileVersion: null };
 
     public async Task<KnowledgeUnitToolContract?> DescribeAsync(KnowledgeBindingResource binding, KnowledgeUnitBinding unit,
         StoreOperationRequirement operation, CancellationToken ct)
@@ -54,8 +55,10 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
     private async Task<KnowledgeUnitToolContract?> DescribeDirectAsync(ResourceScopeRef scope, KnowledgeDataSourceReference source,
         ResourceReference? toolReference, StoreOperationRequirement operation, bool plannedReactivation, CancellationToken ct)
     {
-        if (!SupportsDirectTool(operation)
-            || toolReference is not { ScopeRef: { } toolScope, Namespace: { } toolNamespace } selection)
+        if (!SupportsDirectTool(operation)) return null;
+        if (operation.Operation == "acquire")
+            return await DescribeAcquisitionAsync(scope, source, ct);
+        if (toolReference is not { ScopeRef: { } toolScope, Namespace: { } toolNamespace } selection)
             return null;
         var available = await queries.ListAsync(source.Address.ScopeRef, source.Uid, ct);
         var selected = available.Where(item => item.Tool == selection && !item.Generic && !item.Legacy
@@ -81,6 +84,27 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
         var evidence = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { source, query.QueryUid, query.ToolVersion, query.SelectedQueryVersion, schema.Input, schema.Output })));
         return Contract(tool, provider, evidence, schema.Input, schema.Output, null);
+    }
+
+    private async Task<KnowledgeUnitToolContract?> DescribeAcquisitionAsync(ResourceScopeRef scope,
+        KnowledgeDataSourceReference source, CancellationToken ct)
+    {
+        if (source.Address.ScopeRef != scope) return null;
+        var toolScope = scope.Kind == ResourceScopeKind.Workspace ? scope : ResourceScopeRef.Instance;
+        var tool = (await resources.GetExactAsync<ToolResource>(new(toolScope, ResourceNamespace.Default,
+            ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(KnowledgeAcquireTool.Acquire.Name)), ct))?.Value;
+        var provider = (await resources.GetExactAsync<ToolProviderResource>(new(toolScope, ResourceNamespace.Default,
+            ToolResourceKinds.ToolProvider, AgentstrationToolProvider.Name), ct))?.Value;
+        if (tool is null || !KnowledgeAcquireTool.Matches(tool) || provider?.Definition is not { Enabled: true, Mcp.Internal: true }
+            || provider.Governance.ManagedBy is not { Kind: ResourceManagementAuthorityKind.Core, Reference: "tools.internal-mcp" }
+            || !await CanUseAsync(tool, scope, ct) || !await CanUseAsync(provider, scope, ct))
+            return null;
+        var target = (await resources.GetExactAsync<DataSourceResource>(source.Address, ct))?.Value;
+        if (target?.Uid != source.Uid || target.Generation != source.Generation
+            || await dataSources.KnowledgeAcquisitionDigestAsync(target, ct) is not { } digest)
+            return null;
+        var definition = KnowledgeAcquireTool.Acquire;
+        return Contract(tool, provider, digest, definition.InputSchema, definition.OutputSchema, null);
     }
 
     private async Task<bool> CanUseAsync(Resource resource, ResourceScopeRef consumer, CancellationToken ct) =>

@@ -9,15 +9,18 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Stores;
+using Agentstration.Tools;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
@@ -89,6 +92,135 @@ public sealed class OfflineKnowledgeBootstrapTests
         Assert.AreEqual("1.0.0", acquired.Composition?.Flow.Version);
         Assert.IsNull(acquired.Dataset);
         Assert.IsNull(acquired.Content);
+    }
+
+    [TestMethod]
+    public async Task ExplicitAcquisitionOfferRunsOnlyTheSelectedSourceAndReturnsABoundedReceipt()
+    {
+        const string profile = "knowledge-memory-offline";
+        const string agentProfile = "knowledge-memory-agent";
+        var directory = Directory.CreateTempSubdirectory("knowledge-acquire-");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        var ct = timeout.Token;
+        try
+        {
+            CopyProfile(FindCatalog(), directory.FullName, profile);
+            CopyProfile(FindCatalog(), directory.FullName, agentProfile);
+            var bindingPath = Path.Combine(directory.FullName, profile, "40-knowledge-binding.yaml");
+            var agentPath = Path.Combine(directory.FullName, agentProfile, "10-agent.yaml");
+            await File.WriteAllTextAsync(bindingPath, (await File.ReadAllTextAsync(bindingPath, ct)).Replace("  toolOffers:",
+                "  toolOffers:\n    - unit: reference-feed\n      operation: { operation: acquire }", StringComparison.Ordinal), ct);
+            await File.WriteAllTextAsync(agentPath, (await File.ReadAllTextAsync(agentPath, ct)).Replace(
+                "unit: documentation, name: list", "unit: reference-feed, name: acquire", StringComparison.Ordinal), ct);
+            var model = new AcquisitionModel();
+            await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
+                builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+                builder.UseSetting("Agentstration:Bootstrap:Path", directory.FullName);
+                AwpTestWorker.Configure(builder);
+                builder.ConfigureTestServices(services => services.AddSingleton<IChatClientResolver>(model));
+            });
+            using var client = factory.CreateClient();
+            var owner = ResourceScopeRef.Instance;
+            client.DefaultRequestHeaders.Add("X-Agentstration-Context", owner.Value);
+            var services = factory.Services;
+            var actor = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+            await using var scope = services.CreateAsyncScope();
+            var bootstrap = scope.ServiceProvider.GetRequiredService<IBootstrapProfileApiService>();
+            var selection = new BootstrapProfileSelection([profile, agentProfile]);
+            var plan = await bootstrap.PreviewAsync(selection, actor.PrincipalId, ct);
+            Assert.IsTrue(plan.CanApply, string.Join("\n", plan.Resources.Select(item => item.Message)));
+            var applied = await bootstrap.ApplyAsync(selection, plan.Digest, actor.PrincipalId, ct);
+            Assert.AreEqual(BootstrapApplicationStatus.Succeeded, applied.Definition.Status, applied.Definition.Error);
+            const string query = "?scopeRef=%2Finstance";
+            var preview = await client.GetFromJsonAsync<KnowledgeToolOfferProposal>(
+                "/api/knowledge-bindings/investigations-local/tool-offers/preview" + query, ct);
+            Assert.IsNotNull(preview);
+            var direct = preview.Operations.Single(item => item.UnitKey == "reference-feed");
+            Assert.AreEqual("acquire", direct.Name);
+            Assert.IsTrue(preview.Operations.Any(item => item.UnitKey == "documentation" && item.Name == "list"));
+            Assert.IsEmpty(direct.Contract.CallerSchema.GetProperty("properties").EnumerateObject().ToArray());
+            Assert.IsFalse(direct.Contract.CallerSchema.GetProperty("additionalProperties").GetBoolean());
+            var denied = Assert.ThrowsExactly<ToolInputValidationException>(() => ToolInputSchemaValidator.Validate(
+                direct.Contract.CallerSchema, JsonSerializer.SerializeToElement(new { dataSourceUid = Guid.NewGuid() })));
+            Assert.AreEqual("tool_argument_unknown", denied.Code);
+            var unbound = services.GetServices<IInternalMcpToolHandler>().Single(item => item.Definition.Name == direct.Contract.Source.ExternalId);
+            Assert.IsFalse(unbound.Definition.ExposeThroughMcp);
+            var refused = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() => unbound.ExecuteAsync(
+                new(actor.TenantId, new(actor.WorkspaceId), actor.PrincipalId, "unbound", null,
+                    JsonSerializer.SerializeToElement(new { }), ToolDefinitionCallerKind.Agent), ct));
+            Assert.AreEqual("knowledge_binding_required", refused.Code);
+            const string history = "/api/datasources/investigation-reference/acquisitions" + query;
+            Assert.IsEmpty((await client.GetFromJsonAsync<DataSourceAcquisitionResource[]>(history, ct))!);
+
+            await using var worker = await AwpTestWorker.StartAsync(factory);
+            var agent = await client.GetFromJsonAsync<AgentResource>("/api/agents/investigation-assistant" + query, ct);
+            Assert.IsNotNull(agent);
+            Assert.AreEqual(new RuntimeKnowledgeOperationSelection(direct.UnitUid, direct.Name),
+                agent.Definition.Knowledge.Single().Operations!.Single());
+            using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+            {
+                Agent = new(agent.Name, agent.Generation) { ScopeRef = owner, ResourceUid = agent.Uid },
+                ExecutionScopeRef = owner,
+                Input = new() { Messages = [new(RuntimeMessageRole.User, "Acquire the reference feed.")] },
+                Origin = RuntimeRunOrigin.Api
+            }, ct);
+            Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+            var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+            do
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                run = (await client.GetFromJsonAsync<RuntimeRun>("/api/runtime/runs/" + run.Id + query, ct))!;
+            } while (run.Status.State is RuntimeRunState.Pending or RuntimeRunState.Running or RuntimeRunState.WaitingForTool);
+            Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, run.Status.ErrorCode);
+            Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(new { status = "succeeded", artifactCount = 0 }),
+                model.Receipt), model.Receipt.ToString());
+            var acquisition = (await client.GetFromJsonAsync<DataSourceAcquisitionResource[]>(history, ct))!.Single();
+            Assert.AreEqual(DataSourceAcquisitionState.Succeeded, acquisition.State);
+            Assert.AreEqual(owner, acquisition.LogicalScopeRef);
+            Assert.AreEqual("investigation-reference", acquisition.DataSourceName);
+            var events = await services.GetRequiredService<IRuntimeRunStore>().ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, ct);
+            var attempt = events.Single(item => item.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted).ToolCall;
+            Assert.AreEqual(acquisition.Name, attempt?.AcquisitionId);
+            Assert.AreEqual(acquisition.FlowRunId, attempt?.AcquisitionFlowRunId);
+            Assert.IsNull(acquisition.Dataset);
+            Assert.IsNull(acquisition.Content);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private sealed class AcquisitionModel : IChatClientResolver, IChatClient
+    {
+        public JsonElement Receipt { get; private set; }
+
+        public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<IChatClient>(this);
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
+            if (result is not null)
+            {
+                Receipt = JsonSerializer.SerializeToElement(result.Result);
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Done.")) { FinishReason = ChatFinishReason.Stop });
+            }
+            var tools = options!.Tools!.OfType<AIFunctionDeclaration>().Select(tool => tool.Name).ToArray();
+            Assert.DoesNotContain("investigation_documentation_list", tools);
+            var name = tools.Single(value => value == "investigation_reference_feed_acquire");
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [new FunctionCallContent("acquire-reference", name, new Dictionary<string, object?>())]))
+            { FinishReason = ChatFinishReason.ToolCalls });
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => serviceType.IsInstanceOfType(this) ? this : null;
+        public void Dispose() { }
     }
 
     [TestMethod]
@@ -235,6 +367,7 @@ public sealed class OfflineKnowledgeBootstrapTests
         var catalog = FindCatalog();
         string commonMarker;
         Guid commonUid;
+        KnowledgeInstanceView? incomplete = null;
         try
         {
             if (inlineStore)
@@ -316,6 +449,22 @@ public sealed class OfflineKnowledgeBootstrapTests
                 Assert.AreEqual("1.0.0", projection.Composition.ProjectionFlow.Version);
                 using var removedRoute = await client.GetAsync("/api/knowledgesources/investigation-reference-projection" + scopeQuery, ct);
                 Assert.AreEqual(HttpStatusCode.NotFound, removedRoute.StatusCode);
+
+                if (!inlineStore)
+                {
+                    incomplete = await LaunchAsync(client, HttpStatusCode.Accepted);
+                    Assert.AreEqual(ProvisioningState.Accepted, incomplete.State);
+                    Assert.AreEqual(commonUid, incomplete.Units.Single(unit => unit.TargetKind == KnowledgeUnitReadiness.Borrowed).Store?.Uid);
+                    Assert.IsTrue(incomplete.Units.Single(unit => unit.TargetKind == KnowledgeUnitReadiness.Direct).Ready);
+                    var pendingUnit = incomplete.Units.Single(unit => !unit.Ready);
+                    Assert.IsNotNull(pendingUnit.Store);
+                    using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
+                    var reserved = await factory.Services.GetRequiredService<StoreService>().GetAsync(owner, ns, pendingUnit.Store.Address.Name, ct);
+                    Assert.AreEqual(pendingUnit.Store.Uid, reserved.Value.Uid);
+                    Assert.IsNotNull(reserved.Value.Provisioning?.RetryAfter);
+                    var delay = reserved.Value.Provisioning.RetryAfter.Value - factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+                    if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+                }
             }
 
             await using (var restarted = CreateFactory())
@@ -335,35 +484,70 @@ public sealed class OfflineKnowledgeBootstrapTests
                 Assert.AreEqual(uid, agent.Uid);
                 Assert.AreEqual(memory, agent.Definition.PrivateStores.Single().BindingUid);
                 Assert.AreEqual(offer, agent.Definition.Knowledge.Single().ToolOfferDigest);
-                await CheckStoresAsync(restarted, actor, 1);
+                if (incomplete is null)
+                    await CheckStoresAsync(restarted, actor, 1);
+                else
+                {
+                    await CheckStoresAsync(restarted, actor, 2);
+                    var recovered = await LaunchAsync(client, HttpStatusCode.OK);
+                    Assert.AreEqual(incomplete.Uid, recovered.Uid);
+                    Assert.AreEqual(ProvisioningState.Succeeded, recovered.State);
+                    Assert.IsTrue(recovered.Units.All(unit => unit.Ready));
+                    CollectionAssert.AreEqual(incomplete.Units.Select(unit => unit.Store).ToArray(),
+                        recovered.Units.Select(unit => unit.Store).ToArray());
+                    await CheckStoresAsync(restarted, actor, 2);
+                }
 
                 await using var worker = await AwpTestWorker.StartAsync(restarted);
-                using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+                var catalogue = await CatalogueAsync();
+                for (var admission = 0; admission < 2; admission++)
                 {
-                    Agent = new(agentName, agent.Generation) { ScopeRef = owner, ResourceUid = uid },
-                    ExecutionScopeRef = owner,
-                    Input = new() { Messages = [new(RuntimeMessageRole.User, "Summarize the available investigation material.")] },
-                    Origin = RuntimeRunOrigin.Api
-                }, ct);
-                Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
-                var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
-                do
+                    using var response = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
+                    {
+                        Agent = new(agentName, agent.Generation) { ScopeRef = owner, ResourceUid = uid },
+                        ExecutionScopeRef = owner,
+                        Input = new() { Messages = [new(RuntimeMessageRole.User, "Summarize the available investigation material.")] },
+                        Origin = RuntimeRunOrigin.Api
+                    }, ct);
+                    Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+                    var run = (await response.Content.ReadFromJsonAsync<RuntimeRun>(ct))!;
+                    do
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                        run = (await client.GetFromJsonAsync<RuntimeRun>("/api/runtime/runs/" + run.Id + scopeQuery, ct))!;
+                    } while (run.Status.State is RuntimeRunState.Pending or RuntimeRunState.Running);
+                    Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, run.Status.ErrorCode);
+                    CollectionAssert.AreEqual(catalogue, await CatalogueAsync());
+                }
+
+                async Task<Guid[]> CatalogueAsync()
                 {
-                    await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
-                    run = (await client.GetFromJsonAsync<RuntimeRun>("/api/runtime/runs/" + run.Id + scopeQuery, ct))!;
-                } while (run.Status.State is RuntimeRunState.Pending or RuntimeRunState.Running);
-                Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, run.Status.ErrorCode);
+                    using var caller = restarted.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
+                    var resources = restarted.Services.GetRequiredService<IResourceStore>();
+                    var tools = await resources.ListExactAsync<ToolResource>(owner, ToolResourceKinds.Tool, 0, 1000, ct);
+                    var definitions = await resources.ListExactAsync<ToolDefinitionResource>(owner, ToolResourceKinds.ToolDefinition, 0, 1000, ct);
+                    var sets = await resources.ListExactAsync<ToolSetResource>(owner, ToolResourceKinds.ToolSet, 0, 1000, ct);
+                    Assert.IsTrue(tools.Count < 1000 && definitions.Count < 1000 && sets.Count < 1000);
+                    return tools.Select(item => item.Value.Uid).Concat(definitions.Select(item => item.Value.Uid))
+                        .Concat(sets.Select(item => item.Value.Uid)).Order().ToArray();
+                }
+
                 using (restarted.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor))
                 {
                     var stores = await restarted.Services.GetRequiredService<IResourceStore>().ListExactAsync<StoreResource>(owner, StoreResourceKinds.Store, 0, 100, ct);
-                    var privateStore = stores.Select(item => item.Value).Single(item => item.Provisioning?.Policy?.Visibility == StoreVisibility.Private);
-                    var key = privateStore.Provisioning?.ResolutionKey;
-                    Assert.IsNotNull(key);
-                    Assert.AreEqual(memory, key.BindingUid);
-                    Assert.AreEqual(installation, key.Installation);
-                    Assert.AreEqual(new InstanceOwner(AgentResourceKinds.Agent, uid), key.FunctionalOwner);
-                    Assert.AreEqual(LogicalContextKind.RuntimeRun, key.Context?.Kind);
-                    Assert.AreEqual(agent.Definition.PrivateStores.Single().Target.Profile, privateStore.Definition.ProfileVersion);
+                    var privateStores = stores.Select(item => item.Value).Where(item => item.Provisioning?.Policy?.Visibility == StoreVisibility.Private).ToArray();
+                    Assert.HasCount(2, privateStores);
+                    Assert.AreEqual(2, privateStores.Select(item => item.Provisioning?.ResolutionKey?.Context).Distinct().Count());
+                    foreach (var privateStore in privateStores)
+                    {
+                        var key = privateStore.Provisioning?.ResolutionKey;
+                        Assert.IsNotNull(key);
+                        Assert.AreEqual(memory, key.BindingUid);
+                        Assert.AreEqual(installation, key.Installation);
+                        Assert.AreEqual(new InstanceOwner(AgentResourceKinds.Agent, uid), key.FunctionalOwner);
+                        Assert.AreEqual(LogicalContextKind.RuntimeRun, key.Context?.Kind);
+                        Assert.AreEqual(agent.Definition.PrivateStores.Single().Target.Profile, privateStore.Definition.ProfileVersion);
+                    }
                 }
 
                 // A formerly ready allocation is missing from the provider. Reapplication must not create it again.
@@ -407,6 +591,15 @@ public sealed class OfflineKnowledgeBootstrapTests
                 });
         });
 
+        async Task<KnowledgeInstanceView> LaunchAsync(HttpClient client, HttpStatusCode expected)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/knowledge-bindings/investigations-local/instances" + scopeQuery);
+            request.Headers.Add("Idempotency-Key", "resume-investigation");
+            using var response = await client.SendAsync(request, ct);
+            Assert.AreEqual(expected, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+            return (await response.Content.ReadFromJsonAsync<KnowledgeInstanceView>(ct))!;
+        }
+
         HttpClient CreateClient(WebApplicationFactory<Program> factory)
         {
             var client = factory.CreateClient();
@@ -449,6 +642,8 @@ public sealed class OfflineKnowledgeBootstrapTests
     [DataRow(false, true, "profile-capability")]
     [DataRow(false, true, "borrow-isolation")]
     [DataRow(false, true, "direct-offer")]
+    [DataRow(false, false, "direct-disabled")]
+    [DataRow(false, false, "direct-discovery")]
     [DataRow(false, false, "query-without-tool")]
     [DataRow(false, false, "direct-isolation")]
     [DataRow(false, false, "projection-lifecycle")]
@@ -503,7 +698,26 @@ public sealed class OfflineKnowledgeBootstrapTests
                         "          operations: [{ operation: acquire }]\n          requiredIsolation: perInitiatorRun", StringComparison.Ordinal), ct);
                 }
                 else
+                {
+                    var folder = Path.Combine(directory.FullName, profile);
+                    if (fault == "direct-disabled")
+                    {
+                        var path = Path.Combine(folder, "26-reference-source.yaml");
+                        await File.AppendAllTextAsync(path, "\n  enabled: false\n", ct);
+                    }
+                    else if (fault == "direct-discovery")
+                    {
+                        var flow = await File.ReadAllTextAsync(Path.Combine(folder, "22-reference-flow.yaml"), ct);
+                        await File.WriteAllTextAsync(Path.Combine(folder, "23-discovery.yaml"), flow
+                            .Replace("acquisition", "discovery", StringComparison.Ordinal)
+                            .Replace("artifacts", "choices", StringComparison.Ordinal), ct);
+                        await File.AppendAllTextAsync(Path.Combine(folder, "24-reference-profile.yaml"),
+                            "\n  discoveryFlow: { name: investigation-reference-discovery, version: 1.0.0, useActiveVersion: false }\n", ct);
+                    }
+                    else
+                        binding = binding.Replace("operations: [{ operation: acquire }]", "operations: []", StringComparison.Ordinal);
                     binding = binding.Replace("  toolOffers:", "  toolOffers:\n    - unit: reference-feed\n      operation: { operation: acquire }", StringComparison.Ordinal);
+                }
                 await File.WriteAllTextAsync(bindingPath, binding, ct);
             }
             if (inline)
@@ -557,6 +771,8 @@ public sealed class OfflineKnowledgeBootstrapTests
             Assert.IsFalse(preview.CanApply);
             if (!alreadyProvisioned)
                 Assert.AreEqual(BootstrapResourceDisposition.Create, preview.Resources.Single(item => item.Kind == "Store").Disposition);
+            if (fault is "direct-disabled" or "direct-discovery")
+                Assert.AreEqual(BootstrapResourceDisposition.Create, preview.Resources.Single(item => item.Kind == DataSourceResourceKinds.DataSource).Disposition);
             var invalidKind = fault == "projection-lifecycle" ? ProjectionKinds.Projection : KnowledgeKinds.Binding;
             Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == invalidKind).Disposition);
         }
@@ -573,11 +789,15 @@ public sealed class OfflineKnowledgeBootstrapTests
     private sealed class LostAllocationReply(IStoreAllocation inner) : IStoreAllocation
     {
         private int dropped;
+        private int droppedUnit;
 
         public async Task<StoreAllocationObservation> EnsureAsync(InstallationUid installation, StoreResource store,
             StoreProfileSnapshot profile, CancellationToken ct)
         {
             var result = await inner.EnsureAsync(installation, store, profile, ct);
+            if (store.Provisioning?.ResolutionKey?.FunctionalOwner.Kind == KnowledgeKinds.Binding
+                && result == StoreAllocationObservation.Ready && Interlocked.Exchange(ref droppedUnit, 1) == 0)
+                return StoreAllocationObservation.Uncertain;
             return store.Name == "common-documentation" && result == StoreAllocationObservation.Ready
                 && Interlocked.Exchange(ref dropped, 1) == 0 ? StoreAllocationObservation.Uncertain : result;
         }

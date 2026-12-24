@@ -122,7 +122,7 @@ public partial class ExecutionComparisonPage
                 ? AgentOption(await Runtime.GetRunAsync(pendingId, scope, lifetime.Token), scope)
                 : FlowOption(await Flows.GetFlowRunAsync(pendingId, scope, lifetime.Token), scope);
             if (disposed || activeContext != next || !CanRead || lastEntry != entry) return;
-            if (option is null) entryError = "RunUnavailable";
+            if (option is null || option.Reference.RunId != pendingId) entryError = "RunUnavailable";
             else if (!Selection.Add(option)) entryError = Selection.Runs.Any(run => run.Reference == option.Reference) ? "Duplicate" : "SelectionLimit";
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
@@ -158,7 +158,17 @@ public partial class ExecutionComparisonPage
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException or OperationCanceledException)
         {
-            if (Current(context, token)) comparisonError = ErrorKey(exception);
+            if (!Current(context, token)) return;
+            comparisonError = ErrorKey(exception);
+            if (comparisonError is "Forbidden" or "RunUnavailable")
+            {
+                // A failed batch does not identify which reference is no longer visible.
+                Selection.Clear();
+                CancelLabel();
+                pickerRequest?.Cancel();
+                pickerOpen = pickerLoading = false;
+                candidates = [];
+            }
         }
         finally
         {
@@ -233,7 +243,8 @@ public partial class ExecutionComparisonPage
     private static ComparisonRunOption? FlowOption(FlowRun run, ResourceScopeRef scope) =>
         run.Status.IsTerminal() && run.Scope.AccessScopeRef == scope
             ? new(new("FlowRun", scope.Value, run.Id), run.FlowId.ToString(), run.FlowVersion, run.StartedAt ?? run.CreatedAt,
-                run.TokenUsage.Inclusive.TotalTokens, run.TokenUsage.Inclusive.Coverage == FlowRunTokenUsageCoverage.Partial) : null;
+                run.TokenUsage.Inclusive.Coverage == FlowRunTokenUsageCoverage.Unavailable ? null : run.TokenUsage.Inclusive.TotalTokens,
+                run.TokenUsage.Inclusive.Coverage == FlowRunTokenUsageCoverage.Partial || run.TokenUsage.State == FlowRunTokenUsageState.Collecting) : null;
 
     private async Task AddPickedAsync()
     {
@@ -309,6 +320,24 @@ public partial class ExecutionComparisonPage
         _ => row.Deltas?.Preparation
     };
 
+    private ExecutionEvidencePage<ComparedModelCall> Calls(ComparedExecution row) => view switch
+    {
+        UsageView.Direct => row.DirectEvidence.ModelCalls,
+        UsageView.Inclusive => row.InclusiveCalls,
+        _ => row.PreparationCalls
+    };
+
+    // The width of the stack and height of each bar use one drawing scale. Neither
+    // dimension supplies a measured total, a delta or a missing provider counter.
+    private decimal? ChartScale(ExecutionComparison comparison) => comparison.Runs.Max(row =>
+    {
+        var usage = Usage(row);
+        var input = (decimal?)usage.Input.Value;
+        var output = (decimal?)usage.Output.Value;
+        decimal? stackWidth = input + output ?? input ?? output;
+        return new[] { stackWidth, usage.ProviderTotal.Value, Calls(row).Items.Max(call => (decimal?)call.CumulativeProviderTotal) }.Max();
+    });
+
     private string PickerLabel(ComparisonRunOption option)
     {
         var tokens = option.TotalTokens is >= 0 and { } value
@@ -327,25 +356,17 @@ public partial class ExecutionComparisonPage
 
     private string TokenValue(long? value) => value?.ToString("N0", CultureInfo.CurrentCulture) ?? T("Unavailable");
 
-    private bool HasUnmeasuredCounters(ComparedExecution row)
-    {
-        var usage = Usage(row);
-        return usage.Input.Value is null || usage.Output.Value is null || usage.ProviderTotal.Value is null
-            || usage.ModelCallCoverage == "Unavailable" || row.DirectTools.Coverage == "Unavailable";
-    }
-
     private string? TokenShare(ComparedExecution row, ComparedTool tool)
     {
-        var total = Usage(row).ProviderTotal;
-        if (view == UsageView.Preparation || total.Value is not (> 0 and { } denominator)
-            || tool.FollowingModelTotalTokens is not { } tokens || tokens > denominator) return null;
-        return T(total.Coverage == "Complete" ? "TokenShare" : "TokenShareObserved",
-            (tokens / (decimal)denominator).ToString("P1", CultureInfo.CurrentCulture));
+        var share = view switch
+        {
+            UsageView.Direct => tool.DirectShare,
+            UsageView.Inclusive => tool.InclusiveShare,
+            _ => null
+        };
+        return share is null ? null : T(Usage(row).ProviderTotal.Coverage == "Complete" ? "TokenShare" : "TokenShareObserved",
+            share.Value.ToString("P1", CultureInfo.CurrentCulture));
     }
-
-    private static bool MissingToolDetails(ComparedTools tools) =>
-        tools.Tools.ObservedCount > tools.Tools.Items.Count
-        || tools.Tools.Items.Sum(tool => tool.Attempts.ObservedCount) < tools.ObservedAttempts;
 
     private string OptionLabel(ComparisonRunOption option) =>
         T("OptionLabel", option.Name, option.Version ?? T("Unknown"), OptionDate(option), ShortId(option.Reference.RunId));
@@ -366,13 +387,14 @@ public partial class ExecutionComparisonPage
 
     private string FormatDelta(ExecutionMetricDelta delta, bool duration = false)
     {
-        var absolute = ((duration ? delta.Absolute / 1000 : delta.Absolute) ?? 0).ToString("+#,0.##;-#,0.##;0", CultureInfo.CurrentCulture);
+        if (delta.Absolute is not { } amount) return T("Unavailable");
+        var absolute = (duration ? amount / 1000 : amount).ToString("+#,0.#######;-#,0.#######;0", CultureInfo.CurrentCulture);
         var value = duration ? T("Seconds", absolute) : absolute;
-        var relative = delta.RelativePercent ?? (delta.Reason == "zero_baseline" && delta.Absolute == 0 ? 0m : null);
-        return relative is { } percent ? T("DeltaWithPercent", value, (percent / 100).ToString("+0.#%;-0.#%;0%", CultureInfo.CurrentCulture)) : value;
+        return delta.RelativePercent is { } percent ? T("DeltaWithPercent", value, (percent / 100).ToString("+0.#%;-0.#%;0%", CultureInfo.CurrentCulture)) : value;
     }
 
-    private static string ErrorKey(Exception exception) => (exception as AgentstrationApiException)?.StatusCode switch
+    private static string ErrorKey(Exception exception) => ((exception as AgentstrationApiException)?.StatusCode
+        ?? (exception as HttpRequestException)?.StatusCode) switch
     {
         HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized => "Forbidden",
         HttpStatusCode.NotFound or HttpStatusCode.Conflict => "RunUnavailable",

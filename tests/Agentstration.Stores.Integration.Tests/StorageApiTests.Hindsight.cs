@@ -27,6 +27,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
 
@@ -38,39 +39,27 @@ public sealed partial class StorageApiTests
     private const string HindsightFixtureToken = "public-disposable-hindsight-store-fixture";
 
     [TestMethod]
-    public async Task HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart()
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart(bool restoreBackup, bool loseCreateReply)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
         var root = Directory.CreateTempSubdirectory("hindsight-store-restart-");
         try
         {
-            var provider = new HindsightProvider();
+            var provider = new HindsightProvider { LoseCreateReply = loseCreateReply };
+            var clock = new RetirementClock();
+            ManualStoreBindingRequest request;
             var selections = new ConcurrentQueue<AepStorageOperationSelection>();
             HttpMessageInvoker? secretAuthority = null;
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            builder.Logging.ClearProviders();
-            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Aep:EnrollmentMode"] = "Disabled",
-                ["Hindsight:AllowedClients:0"] = "store-fixture",
-                ["Hindsight:AllowedHosts:0"] = "127.0.0.1",
-                ["Hindsight:AllowLoopbackWithoutTls"] = "true",
-                ["Hindsight:ReflectEnabled"] = "false",
-                ["Hindsight:BankIdentityKey"] = Convert.ToBase64String(new byte[32])
-            });
-            builder.Services.AddAepStaticBearerAuthentication(options => options.AddToken("fixture", "store-fixture", HindsightFixtureToken));
-            builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight", options => options.HttpMessageHandlerBuilderActions.Add(
-                handler => handler.PrimaryHandler = new FixtureForwarder(provider.SendAsync)));
-            builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight-secret", options => options.HttpMessageHandlerBuilderActions.Add(
-                handler => handler.PrimaryHandler = new FixtureForwarder((request, token) => secretAuthority!.SendAsync(request, token))));
-            builder.Services.AddSingleton<IStartupFilter>(new HindsightBindingObserver(selections));
-            await using var extension = HindsightProgram.BuildApplication(builder);
+            await using var extension = HindsightExtension(provider, selections, (request, token) => secretAuthority!.SendAsync(request, token));
             await extension.StartAsync(ct);
             var endpoint = new Uri(extension.Urls.Single());
 
             var scope = ResourceScopeRef.Instance;
+            var dataDirectory = root.CreateSubdirectory("original");
             StoreResource original;
             await using (var first = Factory().WithWebHostBuilder(ConfigureCore))
             {
@@ -81,25 +70,63 @@ public sealed partial class StorageApiTests
                 var actor = await GetBootstrapContextAsync(first);
                 using var caller = first.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(actor);
                 var profile = await CreateHindsightProfileAsync(first.Services, endpoint, scope, ct);
-                using var created = await client.PostAsJsonAsync("/api/stores/bindings",
-                    new ManualStoreBindingRequest(Guid.NewGuid(), "Hindsight notes", Profile: profile, ScopeRef: scope), ct);
-                await Status(created, HttpStatusCode.OK);
+                request = new(Guid.NewGuid(), "Hindsight notes", Profile: profile, ScopeRef: scope);
+                using var created = await client.PostAsJsonAsync("/api/stores/bindings", request, ct);
+                await Status(created, loseCreateReply ? HttpStatusCode.Accepted : HttpStatusCode.OK);
                 original = (await created.Content.ReadFromJsonAsync<StoreResource>(ct))!;
-                Assert.AreEqual(ProvisioningState.Succeeded, original.Status.ProvisioningState);
+                Assert.AreEqual(loseCreateReply ? ProvisioningState.Accepted : ProvisioningState.Succeeded, original.Status.ProvisioningState);
+                if (loseCreateReply) Assert.AreEqual("outcome-uncertain", original.Provisioning!.Observation);
+            }
+
+            if (restoreBackup)
+            {
+                var restored = root.CreateSubdirectory("restored");
+                foreach (var file in dataDirectory.EnumerateFiles("*", SearchOption.AllDirectories))
+                {
+                    var path = System.IO.Path.Combine(restored.FullName, System.IO.Path.GetRelativePath(dataDirectory.FullName, file.FullName));
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                    file.CopyTo(path);
+                }
+                dataDirectory = restored;
             }
 
             var bank = provider.Creations.Single();
             var initial = selections.Single(selection => selection.Operation == AscStoreLifecycle.Ensure);
             Assert.AreEqual(original.Uid, initial.Target!.StoreUid);
             Assert.IsNull(initial.Target.Locator);
-            var beforeRestart = selections.Count;
-            var readsBeforeRestart = provider.Inspections.Count;
-
+            var beforeInspection = selections.Count;
+            var readsBeforeInspection = provider.Inspections.Count;
+            // Advance only the binding retry policy. AEP leases continue to use the real clock.
+            clock.Advance(TimeSpan.FromSeconds(3));
             await using var restarted = Factory().WithWebHostBuilder(ConfigureCore);
             using var resumed = restarted.CreateClient();
             using var resumedTransport = new HttpMessageInvoker(restarted.Server.CreateHandler());
             secretAuthority = resumedTransport;
             SelectConsoleContext(resumed, scope);
+            if (loseCreateReply)
+            {
+                var retries = await Task.WhenAll(resumed.PostAsJsonAsync("/api/stores/bindings", request, ct),
+                    resumed.PostAsJsonAsync("/api/stores/bindings", request, ct));
+                Assert.IsTrue(retries.Any(reply => reply.StatusCode == HttpStatusCode.OK));
+                foreach (var reply in retries)
+                {
+                    using (reply)
+                    {
+                        Assert.IsTrue(reply.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted);
+                        var current = (await reply.Content.ReadFromJsonAsync<StoreResource>(ct))!;
+                        Assert.AreEqual(original.Uid, current.Uid);
+                        Assert.AreEqual(original.Provisioning!.ResolutionKey, current.Provisioning!.ResolutionKey);
+                        Assert.AreEqual(original.Provisioning.ExpectedConfigurationDigest, current.Provisioning.ExpectedConfigurationDigest);
+                        Assert.AreEqual(original.Definition.ProfileVersion, current.Definition.ProfileVersion);
+                    }
+                }
+                var retry = selections.Where(selection => selection.Operation == AscStoreLifecycle.Ensure).Skip(1).Single();
+                Assert.AreEqual(initial.Storage, retry.Storage);
+                Assert.AreEqual(initial.Target.ConfigurationDigest, retry.Target!.ConfigurationDigest);
+                Assert.AreEqual(initial.Target.StoreUid, retry.Target.StoreUid);
+                beforeInspection = selections.Count;
+                readsBeforeInspection = provider.Inspections.Count;
+            }
             using var observation = await resumed.PostAsync($"/api/stores/{original.Name}/provisioning?scopeRef=%2Finstance", null, ct);
             await Status(observation, HttpStatusCode.OK);
             var observed = (await observation.Content.ReadFromJsonAsync<StoreResource>(ct))!;
@@ -107,7 +134,7 @@ public sealed partial class StorageApiTests
             Assert.AreEqual(original.Uid, observed.Uid);
             Assert.AreEqual(original.Definition.ProfileVersion, observed.Definition.ProfileVersion);
 
-            var inspection = selections.Skip(beforeRestart).Single();
+            var inspection = selections.Skip(beforeInspection).Single();
             Assert.AreEqual(AscStoreLifecycle.Inspect, inspection.Operation);
             Assert.AreEqual(initial.Storage, inspection.Storage);
             Assert.IsNotNull(inspection.Target);
@@ -115,17 +142,48 @@ public sealed partial class StorageApiTests
             Assert.AreEqual(initial.Target.OwningScope, inspection.Target.OwningScope);
             Assert.AreEqual(original.Uid, inspection.Target.StoreUid);
             Assert.AreEqual(bank, inspection.Target.Locator);
-            Assert.AreEqual(bank, provider.Inspections.Skip(readsBeforeRestart).Single());
+            Assert.AreEqual(bank, provider.Inspections.Skip(readsBeforeInspection).Single());
             Assert.HasCount(1, provider.Creations, "Restarting the Core must not create another Hindsight bank.");
 
-            void ConfigureCore(IWebHostBuilder core) => ConfigurePersistentCore(
-                core.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost"), root.FullName);
+            void ConfigureCore(IWebHostBuilder core)
+            {
+                ConfigurePersistentCore(core.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost"),
+                    dataDirectory.FullName);
+                if (loseCreateReply)
+                    core.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton(provider =>
+                        ActivatorUtilities.CreateInstance<StoreBindingService>(provider, clock))));
+            }
         }
         finally { root.Delete(recursive: true); }
     }
 
+    private static WebApplication HindsightExtension(HindsightProvider provider, ConcurrentQueue<AepStorageOperationSelection> selections,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> secretAuthority)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Aep:EnrollmentMode"] = "Disabled",
+            ["Hindsight:AllowedClients:0"] = "store-fixture",
+            ["Hindsight:AllowedHosts:0"] = "127.0.0.1",
+            ["Hindsight:AllowLoopbackWithoutTls"] = "true",
+            ["Hindsight:ReflectEnabled"] = "false",
+            ["Hindsight:RetainEnabled"] = provider.EnableWrites ? "true" : "false",
+            ["Hindsight:BankIdentityKey"] = Convert.ToBase64String(new byte[32])
+        });
+        builder.Services.AddAepStaticBearerAuthentication(options => options.AddToken("fixture", "store-fixture", HindsightFixtureToken));
+        builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight", options => options.HttpMessageHandlerBuilderActions.Add(
+            handler => handler.PrimaryHandler = new FixtureForwarder(provider.SendAsync)));
+        builder.Services.PostConfigure<HttpClientFactoryOptions>("hindsight-secret", options => options.HttpMessageHandlerBuilderActions.Add(
+            handler => handler.PrimaryHandler = new FixtureForwarder((request, token) => secretAuthority(request, token))));
+        builder.Services.AddSingleton<IStartupFilter>(new HindsightBindingObserver(selections));
+        return HindsightProgram.BuildApplication(builder);
+    }
+
     private static async Task<StoreProfileVersionReference> CreateHindsightProfileAsync(IServiceProvider services,
-        Uri endpoint, ResourceScopeRef scope, CancellationToken ct)
+        Uri endpoint, ResourceScopeRef scope, CancellationToken ct, bool includeTools = false, string storeType = HindsightContracts.RecallStoreTypeId)
     {
         using var http = new HttpClient();
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", HindsightFixtureToken);
@@ -168,7 +226,8 @@ public sealed partial class StorageApiTests
             }
         }, null, true, ct)).Value;
         foreach (var provisioner in services.GetServices<IAepEnrollmentResourceProvisioner>()
-            .Where(item => item is AepStorageTypeProvisioner or AepEnrollmentConnectedServiceTypeProvisioner))
+            .Where(item => item is AepStorageTypeProvisioner or AepEnrollmentConnectedServiceTypeProvisioner
+                || includeTools && item is Agentstration.Infrastructure.Tools.AepEnrollmentToolProvisioner))
             await provisioner.ProvisionAsync(registration, manifest, ct);
 
         var ns = ResourceNamespace.Parse(manifest.Extension.Id);
@@ -217,7 +276,7 @@ public sealed partial class StorageApiTests
             storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
         var profiles = services.GetRequiredService<StoreProfileManagementService>();
         var choice = (await profiles.ListStoreTypesAsync(storageReference, scope, null, ct))
-            .Single(option => option.Type.ContributionId == HindsightContracts.RecallStoreTypeId);
+            .Single(option => option.Type.ContributionId == storeType);
         var properties = new StoreProfileProperties("Hindsight fixture", storageReference, choice.Type, Empty, choice.Operations);
         var draft = await profiles.CreateAsync(new(name, properties, scope), ct);
         return StoreProfileManagementService.Reference((await profiles.PublishAsync(scope, draft.Value.Namespace, name, "1.0.0", draft.ETag, ct)).Value);
@@ -250,10 +309,14 @@ public sealed partial class StorageApiTests
 
     private sealed class HindsightProvider
     {
+        public bool LoseCreateReply { get; init; }
+        public bool EnableWrites { get; init; }
+        public ConcurrentDictionary<string, string> Notes { get; } = new();
         public ConcurrentQueue<string> Creations { get; } = new();
         public ConcurrentQueue<string> Inspections { get; } = new();
+        public ConcurrentQueue<(string Bank, string? Query)> Recalls { get; } = new();
 
-        public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Assert.AreEqual(HindsightFixtureToken, request.Headers.Authorization?.Parameter);
@@ -265,17 +328,38 @@ public sealed partial class StorageApiTests
             var id = parts[4];
             if (request.Method == HttpMethod.Put && parts.Length == 5)
             {
+                Assert.AreEqual("{}", await request.Content!.ReadAsStringAsync(ct));
                 Creations.Enqueue(id);
+                if (LoseCreateReply) throw new HttpRequestException("Committed bank creation lost its reply.");
                 return Reply(new { bank_id = id });
+            }
+            if (EnableWrites && request.Method == HttpMethod.Post && parts is [_, _, _, _, _, "memories"])
+            {
+                var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                var operation = body.GetProperty("operation_id").GetGuid();
+                var item = body.GetProperty("items").EnumerateArray().Single();
+                Assert.AreEqual(operation, item.GetProperty("document_id").GetGuid());
+                Assert.IsTrue(Notes.TryAdd(id, item.GetProperty("content").GetString()!));
+                return Reply(new { success = true, bank_id = id, operation_id = operation });
+            }
+            if (EnableWrites && request.Method == HttpMethod.Get && parts is [_, _, _, _, _, "operations", _])
+                return Reply(new { status = "completed" });
+            if (request.Method == HttpMethod.Post && parts is [_, _, _, _, _, "memories", "recall"])
+            {
+                var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                Recalls.Enqueue((id, body.GetProperty("query").GetString()));
+                if (EnableWrites) return Reply(new { results = new[] { new { text = Notes[id] } } });
+                var memory = Array.IndexOf(Creations.ToArray(), id) + 1;
+                return Reply(new { results = new[] { new { text = $"memory {memory}" } } });
             }
             Assert.AreEqual(HttpMethod.Get, request.Method);
             Assert.AreEqual("config", parts[5]);
             Inspections.Enqueue(id);
             return Creations.Contains(id) ? Reply(new { bank_id = id, overrides = new { } })
-                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                : new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        private static Task<HttpResponseMessage> Reply<T>(T body) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body) });
+        private static HttpResponseMessage Reply<T>(T body) =>
+            new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
     }
 }

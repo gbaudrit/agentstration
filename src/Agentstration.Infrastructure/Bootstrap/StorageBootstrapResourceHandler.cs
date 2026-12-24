@@ -50,5 +50,7 @@ public sealed class StorageBootstrapResourceHandler(StorageManagementService ser
         if (existing.Definition.Type != desired.Definition.Type || existing.Definition.ConnectedService != desired.Definition.ConnectedService
             || existing.Definition.ConnectedServiceType != desired.Definition.ConnectedServiceType)
             throw new InvalidOperationException("bootstrap_dependency_revision_changed");
+        if (existing.ObservedState?.Diagnostics.FirstOrDefault(item => item.Code == "storage_provider_unavailable") is { } unavailable)
+            throw new StorageException(unavailable.Code, unavailable.Message, 409);
     }
 }

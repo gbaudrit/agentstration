@@ -30,6 +30,7 @@ internal sealed record ExecutionToolAttempt(string ToolId, string? ToolNamespace
     string? StepName, DateTimeOffset ObservedAt, bool Terminal, long Sequence, string? Outcome, int? EstimatedResultTokens)
 {
     public Guid? StepExecutionId { get; init; }
+    public Guid? ModelToolCallId { get; init; }
     public ExecutionModelObservation? FollowingModelCall { get; init; }
 }
 

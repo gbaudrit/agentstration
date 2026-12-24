@@ -99,41 +99,46 @@ internal static class ExecutionUsageRollup
         var partial = incomplete || unknownPreparation || collecting;
         var components = OverlapComponents(nodes.Select(node => node.Direct));
         var prep = Sum(components, partial, preparationRefs);
-        var (prior, missingPrior, priorReadLimitReached) = await PriorPreparationAsync(nodes, loaded, load, token);
+        // A governed Query can read the publication just acquired by its own Tool.
+        // At this root that Flow is already charged, so it is not prior preparation.
+        var priorFacts = facts.Where(fact => fact.Kind is ExecutionCausalEvidenceKind.SharedPreparation
+                or ExecutionCausalEvidenceKind.ReusedPreparation)
+            .Where(fact => fact.FlowRunId is null || !preparationRefs.Contains(new(ExecutionRunKind.FlowRun, rootRef.Scope, fact.FlowRunId)))
+            .ToArray();
+        var (prior, missingPrior, priorReadLimitReached) = await PriorPreparationAsync(root, priorFacts, loaded, load, token);
         return new(root.Direct, Sum(components, partial),
             collecting ? ExecutionMetricsState.Collecting : ExecutionMetricsState.Final,
             new(prep, partial || missingPrior ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Complete,
-                facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.ReusedPreparation),
-                facts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.SharedPreparation), unknownPreparation || incomplete, prior),
+                priorFacts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.ReusedPreparation),
+                priorFacts.Any(fact => fact.Kind == ExecutionCausalEvidenceKind.SharedPreparation), unknownPreparation || incomplete, prior),
             edges.ToArray(), partial, nodes.Any(node => node.HasUnclassifiedTools))
         { DependencyReadLimitReached = readLimitReached || priorReadLimitReached };
     }
 
     private static async Task<(IReadOnlyList<ExecutionPriorPreparation> Observations, bool Incomplete, bool ReadLimitReached)> PriorPreparationAsync(
-        IReadOnlyList<ExecutionUsageNode> nodes, Dictionary<ExecutionRunReference, ExecutionUsageNode?> loaded,
+        ExecutionUsageNode root, IReadOnlyList<ExecutionCausalEvidence> priorFacts, Dictionary<ExecutionRunReference, ExecutionUsageNode?> loaded,
         Func<ExecutionRunReference, CancellationToken, Task<ExecutionUsageNode?>> load, CancellationToken token)
     {
         var result = new Dictionary<(ExecutionRunReference, ExecutionCausalEvidenceKind), ExecutionPriorPreparation>();
         var incomplete = false;
-        foreach (var node in nodes)
-            foreach (var fact in node.Facts.Where(fact => fact.Kind is ExecutionCausalEvidenceKind.SharedPreparation or ExecutionCausalEvidenceKind.ReusedPreparation))
+        foreach (var fact in priorFacts)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(fact.FlowRunId)) continue;
+            var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, root.Direct.Reference.Scope, fact.FlowRunId);
+            if (!loaded.TryGetValue(reference, out var publication))
             {
-                token.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(fact.FlowRunId)) continue;
-                var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, node.Direct.Reference.Scope, fact.FlowRunId);
-                if (!loaded.TryGetValue(reference, out var publication))
-                {
-                    if (loaded.Count > MaxDependencyReads) return (result.Values.ToArray(), true, true);
-                    publication = await LoadAsync(reference, load, token);
-                    loaded.Add(reference, publication);
-                }
-                if (publication?.Scope is null || publication.Scope != node.Scope || publication.Direct.LogicalScope != node.Direct.LogicalScope)
-                {
-                    incomplete = true;
-                    continue;
-                }
-                result.TryAdd((reference, fact.Kind), new(reference, fact.Kind, publication.Direct.Tokens));
+                if (loaded.Count > MaxDependencyReads) return (result.Values.ToArray(), true, true);
+                publication = await LoadAsync(reference, load, token);
+                loaded.Add(reference, publication);
             }
+            if (publication?.Scope is null || publication.Scope != root.Scope || publication.Direct.LogicalScope != root.Direct.LogicalScope)
+            {
+                incomplete = true;
+                continue;
+            }
+            result.TryAdd((reference, fact.Kind), new(reference, fact.Kind, publication.Direct.Tokens));
+        }
         return (result.Values.ToArray(), incomplete, false);
     }
 
@@ -256,16 +261,31 @@ internal static class ExecutionUsageRollup
             .Select(call => call.Id).ToHashSet();
         // Reconcile conflicting observations of the same selected physical call against the same evidence.
         var measured = component.SelectMany(node => node.ModelCalls).Where(call => ids.Contains(call.Id)).GroupBy(call => call.Id)
-            .Select(group => group.Select(call => count(call.Tokens)).OfType<long>().Where(value => value >= 0).Distinct().ToArray())
-            .Where(values => values.Length > 0).ToArray();
-        var observed = measured.Length > 0 ? measured.Sum(values => values.Min()) : (long?)null;
+            .Select(group => ReconcileCounter(group, count)).Where(item => item.Value.HasValue).ToArray();
+        var observed = measured.Length > 0 ? measured.Sum(item => item.Value) : null;
         var aggregate = fields.Any(metric => metric.Evidence.HasFlag(ExecutionTokenEvidence.RecordedAggregate));
         var bestSingle = fields.Select(value => value.Value).Max();
         var value = aggregate && bestSingle is { } known && (observed is null || known > observed) ? known : observed;
-        var complete = !aggregate && measured.All(values => values.Length == 1)
+        var complete = !aggregate && measured.All(item => !item.Conflict)
             && fields.All(metric => metric.Coverage == ExecutionMetricCoverage.Complete);
         return new(value, Coverage(value is not null, complete),
             fields.Aggregate(ExecutionTokenEvidence.None, (evidence, metric) => evidence | metric.Evidence), measured.Length);
+    }
+
+    // A duplicated physical call can have conflicting journal observations. Use the same
+    // conservative value for the aggregate and the chronological comparison evidence.
+    internal static (long? Value, bool Conflict) ReconcileCounter(IEnumerable<ExecutionModelObservation> observations,
+        Func<ExecutionTokenCounts, long?> field)
+    {
+        long? observed = null;
+        var conflict = false;
+        foreach (var call in observations)
+        {
+            if (field(call.Tokens) is not (>= 0 and { } value)) continue;
+            conflict |= observed.HasValue && observed != value;
+            if (observed is null || value < observed) observed = value;
+        }
+        return (observed, conflict);
     }
 
     private static ExecutionMetricCoverage Coverage(bool known, bool complete) => complete ? ExecutionMetricCoverage.Complete

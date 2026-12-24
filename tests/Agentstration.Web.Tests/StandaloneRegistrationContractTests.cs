@@ -137,8 +137,8 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(IPackResourceHandler)] = 14,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
-            [typeof(IInternalMcpToolDefinitionProvider)] = 61,
-            [typeof(IInternalMcpToolHandler)] = 61,
+            [typeof(IInternalMcpToolDefinitionProvider)] = 62,
+            [typeof(IInternalMcpToolHandler)] = 62,
             [typeof(IFlowVersionActivationGuard)] = 4,
             [typeof(IFlowDeletionGuard)] = 3,
             [typeof(IWorkExecutionScopeAccessor)] = 2

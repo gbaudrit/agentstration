@@ -33,7 +33,9 @@ public sealed class ManagedToolExecutionHookTests
     }
 
     [TestMethod]
-    public async Task MatchingManagedDenyHookStopsProviderAndPreservesConfiguredDiagnostic()
+    [DataRow("lookup")]
+    [DataRow("notes_docs_recall")]
+    public async Task MatchingManagedDenyHookStopsProviderAndPreservesConfiguredDiagnostic(string callableName)
     {
         var providerCalls = 0;
         var lifecycle = new RecordingSink();
@@ -49,7 +51,7 @@ public sealed class ManagedToolExecutionHookTests
             TimeProvider.System);
 
         var exception = await Assert.ThrowsExactlyAsync<ToolExecutionDeniedException>(
-            () => pipeline.ExecuteAsync(Context(), default).AsTask());
+            () => pipeline.ExecuteAsync(Context() with { ToolName = callableName }, default).AsTask());
 
         Assert.AreEqual("managed_hook_denied", exception.Code);
         Assert.AreEqual("Managed policy blocked this call.", exception.Message);

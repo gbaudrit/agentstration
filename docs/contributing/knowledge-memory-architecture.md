@@ -130,6 +130,12 @@ them against exact family evidence. The broader classification belongs to
 [#1602](https://github.com/gbaudrit/agentstration/issues/1602). Keep secrets,
 locators, leases, admitted targets and accumulated content out of Packs.
 
+[#1590](https://github.com/gbaudrit/agentstration/issues/1590) covers portable
+Projections with a direct result. Structured output is a separate increment.
+A portable structured Projection needs a declared output model and an EntitySet
+selector. Installation must resolve an authorized local Store, verify the model
+and EntitySet, and pin the resulting local references.
+
 ### Separate production from consumption
 
 A DataSource can feed a Store directly. A reusable Projection can compose

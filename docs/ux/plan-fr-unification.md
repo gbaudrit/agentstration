@@ -25,7 +25,7 @@ Les deux tâches techniques n’ajoutent pas de parcours produit seules : elles 
 1. **Stabiliser le socle** : T-01 ; puis FR-01 et T-02 peuvent avancer indépendamment. Valider le formulaire simple Paramètre avant de généraliser.
 2. **Valider les cas complexes** : FR-02 puis FR-03 pour l’édition et la fiche ; FR-04 peut avancer en parallèle dès que champs et collections sont disponibles. Le Profil de modèle valide aussi les références et les usages réels.
 3. **Traiter les volumes** : FR-05 avec les limites réelles du contrat API. La pagination visuelle d’un tableau ne suffit pas si toutes les données sont téléchargées en arrière-plan.
-4. **Étendre par petites PR** : FR-06, famille par famille, avec contrôles clair/sombre et desktop/mobile. Clore FR-00 après les livraisons et leurs scénarios de test, ou exception documentée par le mainteneur.
+4. **Étendre par petites PR** : FR-06, famille par famille, avec contrôles clair/sombre et desktop/mobile. Clore FR-00 après la livraison et la validation de ses véritables sous-issues d’implémentation, ou exception documentée par le mainteneur ; suivre les scénarios UX différés dans une Feature de couverture indépendante.
 
 On ne conditionne pas l’amélioration d’un champ à la migration de toute l’IHM. Le pilote Agent peut se limiter au formulaire et au choix du modèle avant que toutes ses vues ne soient adoptées.
 
@@ -68,13 +68,13 @@ Le plan **ne nécessite pas de bibliothèque UX globale**. T-02 commence par `Da
 
 ## Publication et validation
 
-Les neuf descriptions respectent les formulaires du dépôt, avec titres et corps en anglais. Les numéros publiés et les relations natives vérifiées sont consignés ci-dessous. Les FR utilisent `enhancement`, les tâches de socle `technical-task`, avec `triage:agent` et `triage:pending-review` pour la classification proposée ; aucune priorité n’est attribuée.
+Les neuf descriptions respectent les formulaires du dépôt, avec titres et corps en anglais. Les numéros publiés et les relations natives vérifiées sont consignés ci-dessous. Les FR utilisent `enhancement`, les tâches de socle `technical-task`, sans label de triage ; aucune priorité n’est attribuée. La validation de la classification proposée et la disponibilité sont suivies dans l’issue et son statut natif.
 
-La publication a créé FR-00, puis attaché les huit lots par les **Sub-issues natives GitHub** avec leurs dépendances documentées séparément. Les liens textuels ne remplacent pas cette relation. FR-00 suit les scénarios des lots, sans imposer un scénario parent qui dupliquerait tous les parcours.
+La publication a créé FR-00, puis attaché les huit lots par les **Sub-issues natives GitHub** avec leurs dépendances documentées séparément. Les liens textuels ne remplacent pas cette relation. FR-00 suit les livraisons des lots ; une Feature de couverture UX indépendante suit les scénarios sans imposer de scénario parent qui dupliquerait les parcours.
 
-Pour chaque FR qui change un parcours, créer après son numéro et avant sa PR UX un enfant distinct `technical-task` + `test-scenario-task`. Les sections « UX test scenario follow-up » en donnent déjà les routes, fixtures, actions, succès et échecs attendus. Le nouveau scénario Playwright réutilisable attend la validation UX explicite du mainteneur et la fusion de la PR, conformément à [AGENTS.md](https://github.com/gbaudrit/agentstration/blob/ux/unification-formulaires/AGENTS.md). Cette attente ne concerne pas les tests de comportement, la réparation des régressions existantes ni les smoke tests requis dans la PR UX.
+Pour chaque FR qui change un parcours nécessitant une qualification différée, créer ou réutiliser une Feature indépendante de couverture UX, même pour un seul scénario, puis rattacher à cette Feature les Tasks distinctes `technical-task` + `test-scenario-task`. Créer les Tasks après le numéro de la FR et avant sa PR UX, avec une dépendance native `Blocked by` vers la FR d’implémentation (pas une sous-issue de celle-ci). Les sections « UX test scenario follow-up » en donnent déjà les routes, fixtures, actions, succès et échecs attendus. Le nouveau scénario Playwright réutilisable reste indépendant du Stage UX review et attend la clôture de l’issue d’implémentation, la fin du Stage UX review applicable avec validation UX explicite du mainteneur (ou validation directe pour un travail sans Stage) et la fusion de la PR d’implémentation dans la branche de livraison pertinente, conformément à [AGENTS.md](https://github.com/gbaudrit/agentstration/blob/main/AGENTS.md). Cette attente ne concerne pas les tests de comportement, la réparation des régressions existantes ni les smoke tests requis dans la PR UX.
 
-Vérifier le catalogue [application-surfaces.ts](../../automation/playwright/src/coverage/application-surfaces.ts) avant de conclure qu’un parcours existant suffit. Une route déclarée couverte ne prouve pas que les nouveaux comportements le sont. La clôture des parents attend les enfants ou une dérogation documentée.
+Vérifier le catalogue [application-surfaces.ts](../../automation/playwright/src/coverage/application-surfaces.ts) avant de conclure qu’un parcours existant suffit. Une route déclarée couverte ne prouve pas que les nouveaux comportements le sont. La clôture des parents attend leurs véritables sous-issues ou une dérogation documentée ; la couverture UX indépendante ne bloque pas la clôture de l’implémentation.
 
 Chaque PR produit inclut la validation ciblée, les smoke tests clavier/desktop/mobile et clair/sombre, les traductions et les deux lanes fonctionnelles hors ligne selon les commandes et seuils du dépôt au moment de la livraison. Aucun service LLM externe ne devient nécessaire. Les changements d’API de pagination ajoutent leurs tests de contrat et d’isolation.
 
@@ -94,10 +94,10 @@ Les défauts ponctuels recensés dans l’audit restent à qualifier avec le for
 | T-01 | [#1096](https://github.com/gbaudrit/agentstration/issues/1096) |
 | T-02 | [#1097](https://github.com/gbaudrit/agentstration/issues/1097) |
 
-Les relations natives parent/enfant sont vérifiées. Les scénarios #1098 à #1106 sont rattachés à leurs FR et attendent validation UX et fusion.
+Lors de la publication initiale, les relations parent/enfant ont été vérifiées et les scénarios #1098 à #1106 rattachés à leurs FR selon les anciennes règles. Lors de la réconciliation, réutiliser ces scénarios dans la Feature de couverture UX indépendante et conserver leurs dépendances ; vérifier leurs états réels et les preuves de validation actuelles.
 
 ## Livraison initiale
 
 Socle : [PR #1107](https://github.com/gbaudrit/agentstration/pull/1107). Écrans pilotes et validation : [PR #1108](https://github.com/gbaudrit/agentstration/pull/1108).
 
-Le socle et les écrans pilotes sont implémentés sur la branche d’intégration. Consulter la [matrice d’adoption et des reports](adoption-des-composants.md), les [contrats des composants et des thèmes](component-contracts.md) et le [compte rendu de validation avec captures](validation-implementation.md). Les thèmes nommés restent une capacité future, distincte de l’apparence clair/sombre/système déjà disponible. Les FR restent ouvertes pour le suivi des scénarios et de la validation UX.
+Le socle et les écrans pilotes sont implémentés sur la branche d’intégration. Consulter la [matrice d’adoption et des reports](adoption-des-composants.md), les [contrats des composants et des thèmes](component-contracts.md) et le [compte rendu de validation avec captures](validation-implementation.md). Les thèmes nommés restent une capacité future, distincte de l’apparence clair/sombre/système déjà disponible. À la livraison initiale, les FR restaient ouvertes pour le suivi des scénarios et de la validation UX. La gouvernance actuelle distingue la validation de l’implémentation de la qualification UX différée ; vérifier les statuts réels selon ces règles.
