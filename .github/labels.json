@@ -88,5 +88,120 @@
     "name": "extension:utilities",
     "color": "0E8A16",
     "description": "Work affecting the Utilities extension."
+  },
+  {
+    "name": "review:security",
+    "color": "B60205",
+    "description": "Independent security qualification."
+  },
+  {
+    "name": "review:security:authorization",
+    "color": "B60205",
+    "description": "Review access decisions and authorization boundaries."
+  },
+  {
+    "name": "review:security:isolation",
+    "color": "B60205",
+    "description": "Review resource and scope isolation."
+  },
+  {
+    "name": "review:security:data-protection",
+    "color": "B60205",
+    "description": "Review data protection and confidentiality."
+  },
+  {
+    "name": "review:security:input-validation",
+    "color": "B60205",
+    "description": "Review input validation and safe handling."
+  },
+  {
+    "name": "review:security:trust-boundary",
+    "color": "B60205",
+    "description": "Review trust boundaries and integrations."
+  },
+  {
+    "name": "review:security:execution-safety",
+    "color": "B60205",
+    "description": "Review safe execution and side-effect boundaries."
+  },
+  {
+    "name": "review:security:dependency",
+    "color": "B60205",
+    "description": "Review dependency security and provenance."
+  },
+  {
+    "name": "review:security:secrets",
+    "color": "B60205",
+    "description": "Review secret handling and lifecycle."
+  },
+  {
+    "name": "review:security:auditability",
+    "color": "B60205",
+    "description": "Review security traceability and audit evidence."
+  },
+  {
+    "name": "review:ux",
+    "color": "1D76DB",
+    "description": "Independent user experience qualification."
+  },
+  {
+    "name": "review:ux:user-journey",
+    "color": "1D76DB",
+    "description": "Review the user journey and navigation."
+  },
+  {
+    "name": "review:ux:visual-consistency",
+    "color": "1D76DB",
+    "description": "Review visual consistency and shared component usage."
+  },
+  {
+    "name": "review:ux:responsive-layout",
+    "color": "1D76DB",
+    "description": "Review desktop and mobile layout behavior."
+  },
+  {
+    "name": "review:ux:accessibility",
+    "color": "1D76DB",
+    "description": "Review accessibility, keyboard use and focus."
+  },
+  {
+    "name": "review:ux:interaction-feedback",
+    "color": "1D76DB",
+    "description": "Review loading, errors, confirmations and feedback."
+  },
+  {
+    "name": "review:readiness",
+    "color": "D93F0B",
+    "description": "Qualification of readiness to begin work."
+  },
+  {
+    "name": "review:readiness:feature",
+    "color": "D93F0B",
+    "description": "Review whether a Feature is framed and ready to execute."
+  },
+  {
+    "name": "review:readiness:stage",
+    "color": "D93F0B",
+    "description": "Review whether a Stage has the required scope and prerequisites."
+  },
+  {
+    "name": "review:delivery",
+    "color": "0E8A16",
+    "description": "Independent final delivery qualification."
+  },
+  {
+    "name": "review:delivery:feature",
+    "color": "0E8A16",
+    "description": "Validate a Feature candidate and its delivery evidence."
+  },
+  {
+    "name": "review:delivery:epic",
+    "color": "0E8A16",
+    "description": "Validate the consolidated Epic candidate and its delivery evidence."
+  },
+  {
+    "name": "review:operational",
+    "color": "7057FF",
+    "description": "Qualify behavior in an authorized operational environment."
   }
 ]
