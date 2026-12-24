@@ -276,9 +276,9 @@
 .resource-header h1 { min-width: 0; max-width: 100%; margin: 0; overflow-wrap: anywhere; font-size: clamp(1.35rem,2vw,1.8rem); letter-spacing: -.035em; }
 .resource-description { max-width: 760px; margin: var(--space-2) 0 0; color: var(--muted); }
 .resource-metadata code { color: var(--muted); font: var(--font-size-xs) var(--font-family-mono); overflow-wrap: anywhere; }
-.resource-header .status-badge.status-success { color: var(--status-success-text); }
-.resource-header .status-badge.status-warning { color: var(--status-warning-text); }
-.resource-header .status-badge.status-danger { color: var(--color-danger); }
+.resource-details-template .status-badge.status-success { color: var(--status-success-text); }
+.resource-details-template .status-badge.status-warning { color: var(--status-warning-text); }
+.resource-details-template .status-badge.status-danger { color: var(--color-danger); }
 .status-indicator { display: inline-flex; align-items: center; gap: 7px; width: max-content; color: var(--muted); font-size: var(--font-size-xs); font-weight: 700; }
 .status-indicator.status-info { color: var(--color-info); }
 .status-indicator.status-success { color: var(--color-success); }
