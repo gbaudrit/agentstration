@@ -7784,6 +7784,51 @@
   ],
   "specialized": [
     {
+      "id": "execution-comparison-selection",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
+      "host": "console",
+      "routes": [
+        "/execution-comparison"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Keep the scoped picker for terminal Agent and Flow runs with their recorded version and coverage.",
+      "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1641 under #1990 and awaits UX acceptance."
+      }
+    },
+    {
+      "id": "execution-comparison-matrix",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
+      "host": "console",
+      "routes": [
+        "/execution-comparison"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Keep independent execution columns, reference controls and expandable Tool rows with their measured and estimated values distinguished.",
+      "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1641 under #1990 and awaits UX acceptance."
+      }
+    },
+    {
+      "id": "execution-comparison-series",
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonSeries.razor",
+      "host": "console",
+      "routes": [
+        "/execution-comparison"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Keep per-run call timelines and accessible tables with model, Agent, Step, causal and preparation evidence.",
+      "validation": "implementation-smoke-and-component-tests; reusable-journey-deferred",
+      "verification": {
+        "sourceReviewed": true,
+        "interpretation": "ExecutionComparisonComponentTests covers the component. Reusable browser coverage is tracked in #1642 under #1990 and awaits UX acceptance."
+      }
+    },
+    {
       "id": "entries-entry-catalog",
       "source": "src/Agentstration.Console.Components/Components/Pages/Entries.razor",
       "host": "console",
@@ -18544,6 +18589,16 @@
     }
   ],
   "sourceAudit": [
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonPage.razor",
+      "classification": "inventoried",
+      "reason": "The scoped picker and comparison matrix include the selected runs, their model summaries and Tool attempts."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/ExecutionComparisonSeries.razor",
+      "classification": "inventoried",
+      "reason": "The call chart, equivalent tables, causal links and prior preparation describe one execution path."
+    },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreBindingPage.razor",
       "classification": "non-collection-control",
