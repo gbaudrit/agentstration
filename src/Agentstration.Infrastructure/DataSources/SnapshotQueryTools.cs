@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Agentstration.Asc.Abstractions;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
@@ -77,10 +77,12 @@ internal sealed class SnapshotQueryMcpTool(DataSourceQueryService queries, ICurr
 
     public async Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken ct)
     {
-        if (!current.IsInitialized || current.Current.PrincipalId != invocation.PrincipalId
+        if (current.AccessMode is not (ControlPlaneAccessMode.Workspace or ControlPlaneAccessMode.Instance or ControlPlaneAccessMode.TenantAdministration)
+            || current.Current.PrincipalId != invocation.PrincipalId
             || current.Current.TenantId != invocation.TenantId || current.Current.WorkspaceId != invocation.WorkspaceId.Value
-            || invocation.QueryDispatch is not { Publication: { } publication } dispatch
             || invocation.ContextPreparationId is not null)
+            throw Invalid("data_source_document_context_mismatch");
+        if (invocation.QueryDispatch is not { Publication: { } publication } dispatch)
             throw Invalid("data_source_query_snapshot_tool");
         try
         {
