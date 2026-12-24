@@ -92,7 +92,7 @@
     {
         <div role="tabpanel" class="schema-definition-source" hidden="@(mode != EditorMode.Source)">
             <label><span>@Localizer[IsJsonSchema ? "DefinitionSource" : "NativeDefinitionSource"]</span></label>
-            <SchemaSourceEditor @key="Format" Value="@source" ValueChanged="SourceChangedAsync" ReadOnly="EditorDisabled" Language="@(IsXml ? "xml" : "json")" />
+            <SchemaSourceEditor @key="IsXml" Value="@source" ValueChanged="SourceChangedAsync" ReadOnly="EditorDisabled" Language="@(IsXml ? "xml" : "json")" />
             @if (!ReadOnly)
             {
                 <FormActions><button type="button" class="button-secondary" disabled="@Disabled" data-testid="schema-apply-source" @onclick="ApplySourceAsync">@Localizer["ApplySource"]</button></FormActions>
@@ -121,8 +121,11 @@
 
     private JsonObject document = [];
     private string source = "{}", valueKey = string.Empty;
+    private (string Format, string? Dialect, SchemaFormatCapabilities? Capabilities) interpretation;
+    private bool sourceDirty;
     private string? sourceError;
     private SchemaFormatValidationResult? definitionValidation, instanceValidation;
+    private long definitionRevision, instanceRevision;
     private JsonElement previewValue = JsonSerializer.SerializeToElement(new { });
     private readonly EditContext previewContext = new(new object());
     private bool previewCanValidate = true;
@@ -130,8 +133,10 @@
     private bool visualSupported, sourceActivated;
     private SchemaPropertySelection? selectedProperty;
     private bool IsJsonSchema => string.Equals(Format, SchemaFormatIds.JsonSchema, StringComparison.Ordinal);
-    private bool IsXml => Format == BuiltinXmlSchemaFormatHandler.Format;
+    private bool IsXml { get; set; }
     private JsonElement nativeValue;
+    private bool CanEditVisually => IsJsonSchema && nativeValue.ValueKind == JsonValueKind.Object
+        && (Descriptor?.Capabilities.HasFlag(SchemaFormatCapabilities.VisualAuthoring) ?? true) && SupportsVisual(document);
     private bool CanPreview => IsJsonSchema && (Descriptor?.Capabilities.HasFlag(SchemaFormatCapabilities.InstancePreview) ?? true);
     private JsonObject Properties => document["properties"] as JsonObject ?? [];
     private bool AdditionalProperties => document["additionalProperties"]?.GetValue<bool>() ?? true;
@@ -140,15 +145,21 @@
     protected override async Task OnParametersSetAsync()
     {
         var nextKey = Value.ValueKind == JsonValueKind.Undefined ? "{}" : Value.GetRawText();
-        if (nextKey == valueKey) return;
-        valueKey = nextKey;
-        instanceValidation = null;
-        nativeValue = Value;
-        source = IsXml && Value.ValueKind == JsonValueKind.String ? Value.GetString()! : Pretty(nextKey);
-        document = JsonNode.Parse(nextKey) as JsonObject ?? [];
-        visualSupported = IsJsonSchema && SupportsVisual(document);
-        selectedProperty = FirstProperty(document);
-        if (!visualSupported && mode == EditorMode.Visual)
+        var nextInterpretation = (Format, Dialect, Descriptor?.Capabilities);
+        if (nextKey == valueKey && interpretation == nextInterpretation) return;
+
+        if (nextKey != valueKey || interpretation.Format != Format)
+        {
+            valueKey = nextKey;
+            nativeValue = Value.ValueKind == JsonValueKind.Undefined ? JsonSerializer.Deserialize<JsonElement>(nextKey) : Value;
+            if (!string.IsNullOrEmpty(Format)) IsXml = Format == BuiltinXmlSchemaFormatHandler.Format;
+            if (!sourceDirty) source = AppliedSource;
+            document = JsonNode.Parse(nextKey) as JsonObject ?? [];
+            selectedProperty = FirstProperty(document);
+        }
+        interpretation = nextInterpretation;
+        visualSupported = CanEditVisually;
+        if (mode == EditorMode.Visual && !visualSupported || mode == EditorMode.Preview && !CanPreview)
         {
             mode = EditorMode.Source;
             sourceActivated = true;
@@ -164,7 +175,14 @@
         sourceError = null;
     }
 
-    private async Task SourceChangedAsync(string value) { source = value; await DraftChanged.InvokeAsync(source != (IsXml && nativeValue.ValueKind == JsonValueKind.String ? nativeValue.GetString() : Pretty(valueKey))); }
+    private string AppliedSource => IsXml && nativeValue.ValueKind == JsonValueKind.String ? nativeValue.GetString()! : Pretty(valueKey);
+    private Task SourceChangedAsync(string value)
+    {
+        source = value;
+        sourceDirty = source != AppliedSource;
+        return DraftChanged.InvokeAsync(sourceDirty);
+    }
+
     private async Task ApplySourceAsync()
     {
         sourceError = null;
@@ -172,22 +190,18 @@
         {
             if (!IsJsonSchema)
             {
-                nativeValue = IsXml ? JsonSerializer.SerializeToElement(source) : JsonSerializer.Deserialize<JsonElement>(source);
-                valueKey = nativeValue.GetRawText();
-                await ValueChanged.InvokeAsync(nativeValue);
-                await DraftChanged.InvokeAsync(false);
-                await ValidateDefinitionAsync();
+                await CommitAsync(IsXml ? JsonSerializer.SerializeToElement(source) : JsonSerializer.Deserialize<JsonElement>(source));
                 return;
             }
             document = JsonNode.Parse(source) as JsonObject
                 ?? throw new JsonException("The root value must be an object.");
-            visualSupported = IsJsonSchema && SupportsVisual(document);
+            selectedProperty = FirstProperty(document);
             await PublishAsync();
         }
         catch (JsonException exception)
         {
             sourceError = Localizer["InvalidJson", exception.Message];
-            definitionValidation = null;
+            ResetValidation();
         }
     }
 
@@ -210,57 +224,70 @@
     private void SetEditorError(string message) => sourceError = string.IsNullOrEmpty(message) ? null : message;
     private void SelectProperty(SchemaPropertySelection? selection) => selectedProperty = selection;
 
-    private async Task PublishAsync()
+    private Task PublishAsync() => CommitAsync(JsonSerializer.SerializeToElement(document));
+
+    private async Task CommitAsync(JsonElement next)
     {
-        instanceValidation = null;
-        var next = JsonSerializer.SerializeToElement(document);
+        nativeValue = next;
         valueKey = next.GetRawText();
-        source = Pretty(valueKey);
-        visualSupported = IsJsonSchema && SupportsVisual(document);
+        if (IsJsonSchema) source = Pretty(valueKey);
+        sourceDirty = false;
+        visualSupported = CanEditVisually;
         await ValueChanged.InvokeAsync(next);
         await DraftChanged.InvokeAsync(false);
         await ValidateDefinitionAsync();
     }
 
+    private void ResetValidation()
+    {
+        definitionRevision++;
+        definitionValidation = null;
+        ResetInstanceValidation();
+    }
+
+    private void ResetInstanceValidation()
+    {
+        instanceRevision++;
+        instanceValidation = null;
+    }
+
     private async Task ValidateDefinitionAsync()
     {
-        if (DefinitionValidator is null)
-        {
-            definitionValidation = null;
-            return;
-        }
+        ResetValidation();
+        if (DefinitionValidator is null || string.IsNullOrEmpty(Format)) return;
+        var revision = definitionRevision;
+        SchemaFormatValidationResult result;
         try
         {
-            definitionValidation = await DefinitionValidator(
-                new(Format, Dialect, IsJsonSchema ? JsonSerializer.SerializeToElement(document) : nativeValue));
+            result = await DefinitionValidator(new(Format, Dialect, nativeValue));
         }
         catch (Exception exception)
         {
-            definitionValidation = new([new("$", "schema_validation_unavailable", exception.Message)]);
+            result = new([new("$", "schema_validation_unavailable", exception.Message)]);
         }
+        if (revision == definitionRevision) definitionValidation = result;
     }
 
     private async Task ValidateInstanceAsync()
     {
-        if (Disabled || !previewCanValidate || definitionValidation is { IsValid: false }) return;
-        if (InstanceValidator is null)
-        {
-            instanceValidation = null;
-            return;
-        }
+        if (Disabled || !CanPreview || !previewCanValidate || definitionValidation is { IsValid: false }) return;
+        ResetInstanceValidation();
+        if (InstanceValidator is null) return;
+        var revision = instanceRevision;
+        SchemaFormatValidationResult result;
         try
         {
-            instanceValidation = await InstanceValidator(
-                new(Format, Dialect, JsonSerializer.SerializeToElement(document), previewValue));
+            result = await InstanceValidator(new(Format, Dialect, nativeValue, previewValue));
         }
         catch (Exception exception)
         {
-            instanceValidation = new([new("$", "schema_validation_unavailable", exception.Message)]);
+            result = new([new("$", "schema_validation_unavailable", exception.Message)]);
         }
+        if (revision == instanceRevision) instanceValidation = result;
     }
 
-    private void PreviewValueChanged(JsonElement value) { previewValue = value; instanceValidation = null; }
-    private void PreviewValidationChanged(JsonSchemaInputValidationState state) { previewCanValidate = state.Value is not null && state.Issues.All(issue => issue.Code is not ("InvalidJson" or "ValueTooLarge")); instanceValidation = null; }
+    private void PreviewValueChanged(JsonElement value) { previewValue = value; ResetInstanceValidation(); }
+    private void PreviewValidationChanged(JsonSchemaInputValidationState state) { previewCanValidate = state.Value is not null && state.Issues.All(issue => issue.Code is not ("InvalidJson" or "ValueTooLarge")); ResetInstanceValidation(); }
 
     private JsonObject EnsureProperties()
     {
@@ -283,7 +310,12 @@
         var unsupported = schema.Any(property => property.Key is "$ref" or "$defs" or "oneOf" or "anyOf"
             or "allOf" or "not" or "if" or "then" or "else" or "dependentSchemas" or "prefixItems");
         if (unsupported) return false;
-        if (schema["type"] is JsonArray) return false;
+        // The visual inspector expects a single type, boolean flags and text lists.
+        // Leave other representations in Source so their JSON types survive editing.
+        if (schema["type"] is { } type && type.GetValueKind() != JsonValueKind.String) return false;
+        if (schema["additionalProperties"] is { } extra && extra.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)) return false;
+        if (schema["enum"] is JsonArray values && values.Any(item => item?.GetValueKind() != JsonValueKind.String)) return false;
+        if (schema["required"] is JsonArray required && required.Any(item => item?.GetValueKind() != JsonValueKind.String)) return false;
         if (schema["properties"] is JsonObject properties
             && properties.Any(property => property.Value is not JsonObject value || !SupportsVisual(value))) return false;
         return schema["items"] is not JsonObject items || SupportsVisual(items);

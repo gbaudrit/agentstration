@@ -554,6 +554,7 @@ public sealed partial class SchemaConsoleTests
         public string? RequestedVersion { get; private set; }
         public SchemaProperties? UpdatedProperties { get; private set; }
         public string? UpdatedEtag { get; private set; }
+        public ValidateSchemaDefinitionRequest? LastValidation { get; private set; }
         public Exception? ReadFailure { get; set; }
         public Exception? WriteFailure { get; set; }
         public ResourceSnapshot<SchemaResource>? ReadOverride { get; set; }
@@ -566,16 +567,24 @@ public sealed partial class SchemaConsoleTests
         public Task<IReadOnlyList<SchemaFormatDescriptor>> GetFormatsAsync(
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<SchemaFormatDescriptor>>([
-                new(SchemaFormatIds.JsonSchema, "JSON Schema",
-                    new(BuiltinJsonSchemaFormatHandler.ProviderId, BuiltinJsonSchemaFormatHandler.ProviderVersion),
-                    [BuiltinJsonSchemaFormatHandler.Draft202012],
-                    SchemaFormatCapabilities.ValidateDefinition | SchemaFormatCapabilities.ValidateInstance
-                        | SchemaFormatCapabilities.VisualAuthoring | SchemaFormatCapabilities.InstancePreview,
-                    true),
-                new BuiltinXmlSchemaFormatHandler().Descriptor
+                new BuiltinJsonSchemaFormatHandler().Descriptor,
+                new BuiltinXmlSchemaFormatHandler().Descriptor,
+                new BuiltinCsdlJsonFormatHandler().Descriptor,
+                new("demo", "Demo", new("demo", "1.0"), ["v1", "v2"], SchemaFormatCapabilities.ValidateDefinition, true)
             ]);
         public Task<SchemaFormatValidationResult> ValidateDefinitionAsync(ValidateSchemaDefinitionRequest request,
-            CancellationToken cancellationToken = default) => Task.FromResult(SchemaFormatValidationResult.Valid);
+            CancellationToken cancellationToken = default)
+        {
+            LastValidation = request;
+            ISchemaFormatHandler? handler = request.Format switch
+            {
+                SchemaFormatIds.JsonSchema => new BuiltinJsonSchemaFormatHandler(),
+                SchemaFormatIds.CsdlJson => new BuiltinCsdlJsonFormatHandler(),
+                _ => null
+            };
+            return handler is null ? Task.FromResult(SchemaFormatValidationResult.Valid)
+                : handler.ValidateDefinitionAsync(request.Definition, request.Dialect, cancellationToken).AsTask();
+        }
         public Task<SchemaFormatValidationResult> ValidateInstanceAsync(ValidateSchemaInstanceRequest request,
             CancellationToken cancellationToken = default) => Task.FromResult(SchemaFormatValidationResult.Valid);
         public Task<ResourceSnapshot<SchemaResource>> GetSchemaAsync(ResourceScopeRef scopeRef,

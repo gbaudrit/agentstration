@@ -57,6 +57,7 @@ else
     private SchemaResource? schema;
     private ResourceSnapshot<SchemaResource>? latestSnapshot;
     private IReadOnlyList<SchemaFormatDescriptor> formats = [];
+    private (string Format, string Dialect)? clearedSelection;
     private IReadOnlyList<SchemaVersionResource> versions = [];
     private SchemaVersionResource? selectedVersion;
     private string? etag, yamlEtag, error, message, loadedKey, destination, loadedVersion, observedVersionQuery;
@@ -159,6 +160,7 @@ else
     private void ClearPrivate()
     {
         revision++; busy = refreshing = false; schema = null; latestSnapshot = null; selectedVersion = null; versions = []; model = new(); formContext = null;
+        clearedSelection = null;
         etag = yamlEtag = error = message = loadedVersion = observedVersionQuery = null; rawYaml = yamlBaseline = ""; baseline = JsonSerializer.Serialize(model);
         touched = sourceDirty = invalidInput = publicationTouched = exposureTouched = false; publishVersion = functionVersion = "1.0.0"; functionName = functionDisplayName = string.Empty;
     }
@@ -269,8 +271,12 @@ else
     private Task<SchemaFormatValidationResult> ValidateInstanceAsync(ValidateSchemaInstanceRequest request) => Client.ValidateInstanceAsync(request, cancellation.Token);
     private void ChangeFormat(string format)
     {
+        var previous = clearedSelection;
+        clearedSelection = string.IsNullOrEmpty(format) ? (model.Format, model.Dialect) : null;
         model.Format = format;
-        model.Dialect = SelectedFormatDescriptor?.Dialects.FirstOrDefault() ?? "";
+        model.Dialect = previous is { } selection && selection.Format == format
+            ? selection.Dialect
+            : SelectedFormatDescriptor?.Dialects.FirstOrDefault() ?? "";
         if (format == BuiltinXmlSchemaFormatHandler.Format && model.Content.ValueKind != JsonValueKind.String)
         {
             model.Content = JsonSerializer.SerializeToElement("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" />");
@@ -303,7 +309,7 @@ else
         </FormField>
         <FormField Label="@T("Dialect")"><ClearableSelect TValue="string" @bind-Value="model.Dialect" disabled="@(!IsNew || busy)">@foreach (var value in SelectedFormatDescriptor?.Dialects ?? []) { <option value="@value">@value</option> }@if (!FormatAvailable) { <option value="@model.Dialect">@model.Dialect</option> }</ClearableSelect></FormField>
     </FormGrid><section class="panel schema-designer-panel" data-testid="schema-designer" tabindex="-1" aria-invalid="@(IsNew && sourceDirty ? "true" : null)">
-        <SchemaDocumentEditor Format="@model.Format" Dialect="@model.Dialect" Descriptor="SelectedFormatDescriptor" Value="model.Content" ValueChanged="value => ChangeContent(observed, request, value)" DraftChanged="value => SourceDraftChanged(observed, request, value)" Disabled="busy" ReadOnly="@(!CanEdit)" DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
+        <SchemaDocumentEditor Format="@model.Format" Dialect="@model.NormalizedDialect" Descriptor="SelectedFormatDescriptor" Value="model.Content" ValueChanged="value => ChangeContent(observed, request, value)" DraftChanged="value => SourceDraftChanged(observed, request, value)" Disabled="busy" ReadOnly="@(!CanEdit)" DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
         <ValidationMessage For="@(() => model.Content)" />
     </section></FormSection>; } }
     private RenderFragment VersionsContent => @<div class="resource-editor-view">@if (schema is not null) {

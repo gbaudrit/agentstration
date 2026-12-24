@@ -70,7 +70,8 @@
     private bool CanWrite => Services.GetService(typeof(ConsoleContextState)) is not ConsoleContextState context || context.Current is null || context.HasPermission(AuthorizationPermissions.ResourcesWrite);
     private bool CanEditOverrides => CanWrite && providerSnapshot is not null && !providerSnapshot.Value.Governance.IsManaged
         && ResourceOwnershipContext.CanManage(providerSnapshot.Value.ScopeRef, Services);
-    private bool HasOverrideDraft => editingOverride && overrideEditor is not null && (overrideTouched || invalidOverrideInput || OverrideFingerprint != overrideBaseline);
+    // A clear button can update the mounted form without going through Edit or raising a native input event.
+    private bool HasOverrideDraft => overrideContext is not null && (overrideTouched || invalidOverrideInput || OverrideFingerprint != overrideBaseline);
     private string OverrideFingerprint => JsonSerializer.Serialize(overrideEditor);
     private EditContext InspectionContext => inspectionContext ??= new(overrideEditor!);
     private EditContext OverrideContext => overrideContext ??= new(overrideEditor!);

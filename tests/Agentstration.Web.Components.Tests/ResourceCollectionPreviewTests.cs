@@ -155,12 +155,12 @@ public sealed class ResourceCollectionPreviewTests
         var source = nav.Uri;
         await cut.InvokeAsync(cut.Instance.Close);
         var closed = nav.Uri;
-        await cut.Instance.RestoreBrowserLocation(source);
+        await cut.Instance.RestoreBrowserLocation(source, 0);
         Assert.AreEqual(Target.ToString(), cut.Find("p").TextContent);
         Assert.AreEqual(closed, nav.Uri, "The browser observer must not push or replace navigation entries.");
         cut.Render();
         Assert.AreEqual(Target.ToString(), cut.Find("p").TextContent);
-        await cut.Instance.RestoreBrowserLocation(closed);
+        await cut.Instance.RestoreBrowserLocation(closed, 0);
         Assert.IsEmpty(cut.FindAll("dialog, p"));
     }
 
@@ -173,7 +173,7 @@ public sealed class ResourceCollectionPreviewTests
         using var context = Context();
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/agents");
         var cut = Render(context);
-        await cut.Instance.RestoreBrowserLocation(location);
+        await cut.Instance.RestoreBrowserLocation(location, 0);
         Assert.IsEmpty(cut.FindAll("dialog, p"));
     }
 
@@ -188,9 +188,48 @@ public sealed class ResourceCollectionPreviewTests
         var oldLocation = nav.Uri;
         nav.NavigateTo("/agents?context=%2Fworkspaces%2Fbbbbbbbb-0000-0000-0000-000000000001");
         cut.Render(p => p.Add(c => c.ContextKey, "principal|workspace"));
-        await cut.Instance.RestoreBrowserLocation(oldLocation);
+        await cut.Instance.RestoreBrowserLocation(oldLocation, 0);
         Assert.IsEmpty(cut.FindAll("dialog, p"));
         Assert.AreEqual(string.Empty, new Uri(nav.Uri).Fragment);
+    }
+
+    [TestMethod]
+    public async Task ContextReplacementRejectsPendingCallbacksEvenWhenTheQueryIsUnchanged()
+    {
+        using var context = Context();
+        var nav = context.Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/agents?top=20");
+        var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/preview-location.js");
+        var observer = module.SetupModule("observePreviewLocation", _ => true);
+        observer.SetupVoid("setContextVersion", _ => true).SetVoidResult();
+        observer.SetupVoid("dispose", _ => true).SetVoidResult();
+        var cut = Render(context);
+        var originalVersion = (int)module.Invocations["observePreviewLocation"].Single().Arguments[1]!;
+        await cut.InvokeAsync(() => cut.Instance.Open(Target));
+        var oldLocation = nav.Uri;
+
+        cut.Render(p => p.Add(c => c.ContextKey, "another-principal-or-scope"));
+        var newVersion = (int)observer.Invocations["setContextVersion"].Single().Arguments[0]!;
+        Assert.AreNotEqual(originalVersion, newVersion);
+        var closed = nav.Uri;
+        await cut.Instance.RestoreBrowserLocation(oldLocation, originalVersion);
+        await cut.Instance.NavigatePreviewLocation(oldLocation, originalVersion);
+        Assert.IsEmpty(cut.FindAll("dialog, p"));
+        Assert.AreEqual(closed, nav.Uri);
+
+        var next = Target with { Name = "next" };
+        await cut.InvokeAsync(() => cut.Instance.Open(next));
+        var current = nav.Uri;
+        await cut.Instance.RestoreBrowserLocation(oldLocation, originalVersion);
+        await cut.Instance.RestoreBrowserLocation(closed, originalVersion);
+        Assert.AreEqual(next.ToString(), cut.Find("p").TextContent);
+        Assert.AreEqual(current, nav.Uri);
+
+        // A native fragment change in the current context is still authoritative.
+        await cut.Instance.RestoreBrowserLocation(closed, newVersion);
+        Assert.IsEmpty(cut.FindAll("dialog, p"));
+        await cut.Instance.RestoreBrowserLocation(current, newVersion);
+        Assert.AreEqual(next.ToString(), cut.Find("p").TextContent);
     }
 
     [TestMethod]
@@ -204,7 +243,7 @@ public sealed class ResourceCollectionPreviewTests
         nav.NavigateTo("/agents?top=50");
         await cut.InvokeAsync(() => cut.Instance.Open(Target));
         var selected = nav.Uri;
-        await cut.Instance.RestoreBrowserLocation(oldLocation);
+        await cut.Instance.RestoreBrowserLocation(oldLocation, 0);
         Assert.AreEqual(Target.ToString(), cut.Find("p").TextContent);
         Assert.AreEqual(selected, nav.Uri);
     }
@@ -247,9 +286,31 @@ public sealed class ResourceCollectionPreviewTests
         var navigation = new DeferredNavigation();
         context.Services.AddSingleton<NavigationManager>(navigation);
         var cut = Render(context);
-        await cut.Instance.NavigatePreviewLocation("https://agentstration.test/agents#preview/Agent/%2Fworkspaces%2Fbbbbbbbb-0000-0000-0000-000000000001/team.demo/same-name");
+        await cut.Instance.NavigatePreviewLocation("https://agentstration.test/agents#preview/Agent/%2Fworkspaces%2Fbbbbbbbb-0000-0000-0000-000000000001/team.demo/same-name", 0);
         Assert.IsEmpty(cut.FindAll("dialog, p"));
         Assert.AreEqual(1, navigation.Requests);
+        await cut.InvokeAsync(navigation.Acknowledge);
+        Assert.AreEqual(Target.ToString(), cut.Find("p").TextContent);
+    }
+
+    [TestMethod]
+    public async Task ReplacingContextSupersedesANativePreviewAwaitingNavigationAcceptance()
+    {
+        using var context = Context();
+        var navigation = new DeferredNavigation();
+        context.Services.AddSingleton<NavigationManager>(navigation);
+        var cut = Render(context);
+        var collection = navigation.Uri;
+        var preview = collection + "#preview/Agent/%2Fworkspaces%2Fbbbbbbbb-0000-0000-0000-000000000001/team.demo/same-name";
+        await cut.Instance.NavigatePreviewLocation(preview, 0);
+        Assert.IsEmpty(cut.FindAll("dialog, p"));
+
+        cut.Render(p => p.Add(c => c.ContextKey, "other"));
+        await cut.InvokeAsync(navigation.Acknowledge);
+        Assert.IsEmpty(cut.FindAll("dialog, p"));
+        Assert.AreEqual(collection, navigation.Uri);
+
+        await cut.Instance.NavigatePreviewLocation(preview, 1);
         await cut.InvokeAsync(navigation.Acknowledge);
         Assert.AreEqual(Target.ToString(), cut.Find("p").TextContent);
     }
@@ -265,7 +326,7 @@ public sealed class ResourceCollectionPreviewTests
         var navigation = new DeferredNavigation();
         context.Services.AddSingleton<NavigationManager>(navigation);
         var cut = Render(context);
-        await cut.Instance.NavigatePreviewLocation(location);
+        await cut.Instance.NavigatePreviewLocation(location, 0);
         Assert.AreEqual(0, navigation.Requests);
         Assert.IsEmpty(cut.FindAll("dialog, p"));
     }

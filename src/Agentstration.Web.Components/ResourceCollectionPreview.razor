@@ -18,6 +18,9 @@
     private ScopedResourceAddress? address;
     private string? previousContext;
     private bool contextEstablished;
+    private bool nativePreviewPending;
+    private int contextVersion;
+    private int observerVersion;
     private string collectionPath = string.Empty;
     private string returnFragment = string.Empty;
     private string? observedNavigation;
@@ -41,6 +44,9 @@
         contextEstablished |= Enabled && ContextKey is not null;
         if (contextChanged)
         {
+            // The same collection URL can belong to a different authenticated context.
+            // Invalidate callbacks already in flight before closing the old selection.
+            contextVersion++;
             Close();
             return;
         }
@@ -70,9 +76,17 @@
     public void Close()
     {
         var wasOpen = address is not null;
+        var pending = nativePreviewPending;
+        nativePreviewPending = false;
         address = null;
-        if (!disposed && IsCollectionLocation() && (wasOpen || Navigation.ToAbsoluteUri(Navigation.Uri).Fragment.StartsWith("#preview/", StringComparison.Ordinal)))
-            Navigation.NavigateTo(Navigation.Uri.Split('#')[0] + returnFragment, replace: true);
+        if (!disposed && IsCollectionLocation())
+        {
+            if (wasOpen || Navigation.ToAbsoluteUri(Navigation.Uri).Fragment.StartsWith("#preview/", StringComparison.Ordinal))
+                Navigation.NavigateTo(Navigation.Uri.Split('#')[0] + returnFragment, replace: true);
+            else if (pending)
+                // Supersede a native push that Blazor has not yet accepted. Keep the current entry.
+                Navigation.NavigateTo(Navigation.Uri, new NavigationOptions { ReplaceHistoryEntry = true, HistoryEntryState = Navigation.HistoryEntryState });
+        }
         if (!disposed) StateHasChanged();
     }
 
@@ -102,40 +116,57 @@
     private void LocationChanged(object? sender, LocationChangedEventArgs args)
     {
         if (disposed) return;
-        _ = InvokeAsync(() => { if (!disposed) { observedNavigation = args.Location; Restore(args.Location); StateHasChanged(); } });
+        _ = InvokeAsync(() =>
+        {
+            if (disposed) return;
+            nativePreviewPending = false;
+            observedNavigation = args.Location;
+            Restore(args.Location);
+            StateHasChanged();
+        });
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
-        module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/preview-location.js");
-        if (disposed) { await module.DisposeAsync(); module = null; return; }
-        reference = DotNetObjectReference.Create(this);
-        var observer = await module.InvokeAsync<IJSObjectReference>("observePreviewLocation", reference);
-        if (disposed) { await observer.InvokeVoidAsync("dispose"); await observer.DisposeAsync(); return; }
-        browserObserver = observer;
+        if (firstRender)
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/preview-location.js");
+            if (disposed) { await module.DisposeAsync(); module = null; return; }
+            reference = DotNetObjectReference.Create(this);
+            observerVersion = contextVersion;
+            var observer = await module.InvokeAsync<IJSObjectReference>("observePreviewLocation", reference, observerVersion);
+            if (disposed) { await observer.InvokeVoidAsync("dispose"); await observer.DisposeAsync(); return; }
+            browserObserver = observer;
+        }
+        // Context may also have changed while the first observer was being installed.
+        if (!disposed && browserObserver is not null && observerVersion != contextVersion)
+        {
+            observerVersion = contextVersion;
+            await browserObserver.InvokeVoidAsync("setContextVersion", observerVersion);
+        }
     }
 
     [JSInvokable]
-    public Task NavigatePreviewLocation(string location) => InvokeAsync(() =>
+    public Task NavigatePreviewLocation(string location, int version) => InvokeAsync(() =>
     {
-        if (disposed || !Uri.TryCreate(location, UriKind.Absolute, out var target)
+        if (disposed || version != contextVersion || !Uri.TryCreate(location, UriKind.Absolute, out var target)
             || target.GetLeftPart(UriPartial.Authority) != Navigation.ToAbsoluteUri(Navigation.BaseUri).GetLeftPart(UriPartial.Authority)
             || !string.Equals(target.AbsolutePath, collectionPath, StringComparison.OrdinalIgnoreCase)
             || target.Query != Navigation.ToAbsoluteUri(Navigation.Uri).Query
             || target.Fragment.Length > 2048 || !target.Fragment.StartsWith("#preview/", StringComparison.Ordinal)) return;
         // Do not mount content until native navigation accepts the destination.
+        nativePreviewPending = true;
         Navigation.NavigateTo(location, new NavigationOptions { HistoryEntryState = Navigation.HistoryEntryState });
     });
 
     // Native fragment navigation can raise hashchange without notifying Blazor's
     // NavigationManager. Observe it without adding history entries or bypassing guards.
     [JSInvokable]
-    public Task RestoreBrowserLocation(string location) => InvokeAsync(() =>
+    public Task RestoreBrowserLocation(string location, int version) => InvokeAsync(() =>
     {
         // A delayed hash observer from the previous collection query can arrive after
         // a context switch. Only accepted Blazor navigation can change that query.
-        if (disposed || !Uri.TryCreate(location, UriKind.Absolute, out var target)
+        if (disposed || version != contextVersion || !Uri.TryCreate(location, UriKind.Absolute, out var target)
             || target.GetLeftPart(UriPartial.Query) != Navigation.ToAbsoluteUri(Navigation.Uri).GetLeftPart(UriPartial.Query)) return;
         Restore(location);
         StateHasChanged();
