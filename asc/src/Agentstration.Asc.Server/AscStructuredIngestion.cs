@@ -11,7 +11,8 @@ public sealed partial class AscDocumentServer
         ?? throw new AscException("unsupported_capability", "The provider cannot materialize the adopted model.");
 
     private async ValueTask<AscIngestionReceipt> IngestAsync(
-        IAscDocumentProvider provider, AscDocumentContext context, AscStructuredIngest input, int maximumReceiptBytes, CancellationToken ct)
+        IAscDocumentProvider provider, AscDocumentContext context, AscStructuredIngest input, int maximumReceiptBytes, CancellationToken ct,
+        AscNativeProfile? native = null, string? retainedDigest = null)
     {
         var binding = context.ModelBinding!;
         AscDocumentValidation.Identity(input.PublicationId);
@@ -55,6 +56,8 @@ public sealed partial class AscDocumentServer
             binding.IngestionProfile,
             Source = binding.Source.Digest,
             Mapping = binding.Mapping.Digest,
+            Native = native,
+            Retained = retainedDigest,
             Original = input.Input,
             Logical = logicalDigest
         }, AscContract.JsonOptions));
@@ -64,7 +67,8 @@ public sealed partial class AscDocumentServer
         var receipt = new AscIngestionReceipt(binding.Target, expectedPublication, input.Input, logicalDigest,
             binding.Source.Digest, binding.Mapping.Digest, binding.IngestionProfile, documents.Select(document =>
                 new AscMaterializationReference(binding.Target.EntitySetId, document.Id, AscStructuredEvidence.Digest(document.Value))).ToArray());
-        var receiptBytes = Encoding.UTF8.GetByteCount(SerializeReply(input.RequestId, receipt).GetRawText());
+        var receiptBytes = Encoding.UTF8.GetByteCount(SerializeReply(input.RequestId,
+            native is null ? receipt : new AscNativeReceipt(native, receipt, retainedDigest)).GetRawText());
         if (receiptBytes > maximumReceiptBytes)
             throw new AscException("structured_ingestion_receipt_limit", FormattableString.Invariant(
                 $"The structured ingestion receipt requires {receiptBytes} bytes and exceeds the effective limit of {maximumReceiptBytes} bytes."))

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
 using System.Xml.Schema;
+using Agentstration.Asc.Xml;
 
 namespace Agentstration.Schemas;
 
@@ -32,11 +33,7 @@ public sealed class BuiltinXmlSchemaFormatHandler(XmlContentOptions? options = n
             ct.ThrowIfCancellationRequested();
             if (dialect is not null && dialect != Dialect) throw new XmlException("Unsupported XSD dialect.");
             var document = BoundedXml.Parse(Text(definition), ct, DefinitionLimits);
-            XNamespace xs = Dialect;
-            if (document.Root?.Name != xs + "schema" || document.Descendants().Any(e =>
-                e.Name == xs + "import" || e.Name == xs + "include" || e.Name == xs + "redefine"
-                || e.Name == xs + "pattern"))
-                throw new XmlException("A standalone XSD is required; imports, includes, redefinitions and patterns are unsupported.");
+            XmlInput.RequireLocalSchema(document);
             var issues = new List<SchemaFormatValidationIssue>();
             void Invalid(object? sender, ValidationEventArgs args)
             {
