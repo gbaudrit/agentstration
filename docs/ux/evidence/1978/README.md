@@ -6,6 +6,8 @@ The Security and UX reviewers assessed [b5c541be611536bc68998683a7769c0a0fedb617
 - [UX review #1978](https://github.com/gbaudrit/agentstration/issues/1978) · [Remediation #1983](https://github.com/gbaudrit/agentstration/issues/1983)
 - [Feature delivery gate #1984](https://github.com/gbaudrit/agentstration/issues/1984) · [Architecture decision #2158](https://github.com/gbaudrit/agentstration/issues/2158#issuecomment-8037320616)
 
+**[Corrections and visual comparison for PR #2642](recheck.md)** · [Security reassessment](security-recheck.md)
+
 ## Initial Console review
 
 Independent UX reviewer, separate Run fixture support. Local .NET 10 Release Console, two disposable SQLite hosts, deterministic scripted AWP/MAF, en-US and fr-FR. Chromium desktop and mobile CSS viewports. No reusable journey authored.
@@ -93,4 +95,3 @@ Deterministic local browser observations. Approval was supplied through the scop
 ## Decision
 
 The baseline requires correction. The maintainer's explicit UX acceptance must reference the reviewed revision in #1978. No waiver or approval is assumed. The independent scenarios #1566 and #1567 stay under #1691.
-
