@@ -1,0 +1,200 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.Resources;
+using Agentstration.Schemas.Contracts;
+using Agentstration.Stores;
+using Agentstration.Tools;
+using Agentstration.Tools.Contracts;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Agentstration.Management.Tests;
+
+public sealed partial class DataSourceDatasetTests
+{
+    [TestMethod]
+    public async Task QueryAndGenericToolKeepTheSealedStorePublicationWithoutADataSource()
+    {
+        StructuredStorageFixture.RequirePostgreSql();
+        await using var factory = Factory().WithWebHostBuilder(b => b.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
+        var services = factory.Services;
+        var context = await GetBootstrapContextAsync(factory);
+        var workspace = ResourceScopeRef.Workspace(context.WorkspaceId);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, workspace);
+        await using var storage = await StructuredStorageFixture.StartAsync(services, client, workspace, true, legacyCollections: false);
+        var schema = StructuredStorageFixture.Json("""
+            {"type":"array","items":{"type":"object","required":["title"],"properties":{"title":{"type":"string"}}}}
+            """);
+        var design = await storage.AdoptAsync(services, workspace, "retained-store", StructuredStorageFixture.InlineSchema(schema), ["title"]);
+        var resources = services.GetRequiredService<IResourceStore>();
+
+        async Task<string[]> InventoryAsync()
+        {
+            var sources = await resources.ListExactAsync<DataSourceResource>(workspace, DataSourceResourceKinds.DataSource, 0, 1000, default);
+            var acquisitions = await resources.ListExactAsync<DataSourceAcquisitionResource>(
+                workspace, DataSourceResourceKinds.DataSourceAcquisition, 0, 1000, default);
+            Assert.IsTrue(sources.Count < 1000 && acquisitions.Count < 1000);
+            return sources.Select(s => "source:" + s.Value.Uid + ":" + s.ETag)
+                .Concat(acquisitions.Select(a => "acquisition:" + a.Value.Uid + ":" + a.ETag)).Order(StringComparer.Ordinal).ToArray();
+        }
+
+        var originalInventory = await InventoryAsync();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var ingestion = services.GetRequiredService<IStructuredIngestion>();
+        var queries = services.GetRequiredService<DataSourceQueryService>();
+        var providers = services.GetRequiredService<IStorePublicationQuery>();
+        var publisher = services.GetRequiredService<IStoreIngestionToolPublisher>();
+
+        async Task<(DataSourceQueryReference Reference, DataSourceQueryVersionResource Version)> SeedQueryAsync(
+            StructuredIngestionDesign target, string name, string[] titles)
+        {
+            // Seed through the Store ingestion port with a registered Tool producer and no acquisition.
+            var producerName = "seed-" + name;
+            await publisher.PublishAsync(target.Destination, new(producerName, "Fixture producer", "1.0.0", target, false), default);
+            var producer = new ScopedResourceAddress(workspace, ResourceNamespace.Default, ToolResourceKinds.ToolDefinition, producerName);
+            var plan = await ingestion.AdmitAsync(target, producer, default);
+            using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(titles.Select(title => new { title })));
+            var receipt = await ingestion.PrepareAsync(plan, "publication-" + name + "-" + Guid.NewGuid().ToString("N"),
+                "application/json", input, clock.GetUtcNow().AddMinutes(2), default);
+            await ingestion.SealAsync(plan, receipt, default);
+            var evidence = (await ingestion.RetainAsync(plan, receipt, default)).Store!;
+            Assert.AreEqual(receipt.PublicationId, evidence.PublicationId);
+            Assert.AreEqual(receipt.Digest, evidence.PublicationDigest);
+            Assert.AreEqual(receipt.ModelDigest, evidence.ModelDigest);
+            Assert.AreEqual(receipt.MappingDigest, evidence.MappingDigest);
+            Assert.AreEqual(target.Destination.Uid, evidence.StoreUid);
+            Assert.AreEqual(target.Destination.ModelRevisionUid, evidence.ModelRevisionUid);
+            Assert.AreEqual(target.EntitySetUid, evidence.EntitySetUid);
+            Assert.HasCount(titles.Length, evidence.Members);
+            CollectionAssert.AreEqual(receipt.Members.Select(m => m.Id).ToArray(), evidence.Members.Select(m => m.Id).ToArray());
+            var description = await providers.DescribeAsync(evidence, new(workspace, evidence.Address.Address), default);
+            var model = description.SchemaSnapshot!;
+            var contract = new DataSourceDocumentContractPin(description.QueryProfiles.Single(), model.Source,
+                model.SchemaUid, model.DefinitionHash, model.ParentDefinitionHash);
+            var selection = new DataSourceDocumentSelection
+            {
+                Source = new(evidence.Address.Name, workspace, evidence.Address.Namespace),
+                SourceUid = evidence.StoreUid,
+                AcquisitionScope = workspace,
+                Contract = contract,
+                StorePublication = evidence
+            };
+            var draft = await queries.CreateAsync(new()
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataSourceResourceKinds.DataSourceQuery,
+                ScopeRef = workspace,
+                Metadata = new() { Name = name },
+                Definition = new()
+                {
+                    DisplayName = "Titles",
+                    Selection = selection,
+                    Query = StructuredStorageFixture.Json("""{"$orderby":"title asc"}""")
+                }
+            }, default);
+            var published = await queries.PublishAsync(workspace, draft.Value.Namespace, name, "1.0.0", draft.ETag, default);
+            var retained = published.Definition.Selection;
+            Assert.AreEqual(evidence.PublicationId, retained.StorePublication!.PublicationId);
+            Assert.AreEqual(evidence.PublicationDigest, retained.StorePublication.PublicationDigest);
+            Assert.AreEqual(contract, retained.Contract);
+            Assert.IsNull(retained.AcquisitionUid);
+            Assert.IsNull(retained.AcquisitionId);
+            return (new() { Query = new(name, workspace, draft.Value.Namespace), QueryUid = draft.Value.Uid }, published);
+        }
+
+        var (reference, version) = await SeedQueryAsync(design, "retained-titles", ["A", "B"]);
+        var selection = version.Definition.Selection;
+        var evidence = selection.StorePublication!;
+        var toolService = services.GetRequiredService<DataSourceQueryToolService>();
+        var tool = await toolService.EnsureGenericAsync(workspace, ResourceNamespace.Default, default);
+        var exactVersion = reference with { Version = version.Version };
+
+        async Task<DataSourceQueryExecutionResult> RunToolAsync(DataSourceQueryExecutionRequest request)
+        {
+            using var response = await client.PostAsJsonAsync($"/api/tools/{tool.Name}/run?scopeRef={Uri.EscapeDataString(workspace.Value)}",
+                new RunToolRequest(JsonSerializer.SerializeToElement(new { query = exactVersion, contract = version.ContractDigest, request },
+                    JsonSerializerOptions.Web), ToolRunMode.Execute));
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            var result = (await response.Content.ReadFromJsonAsync<RunToolResponse>())!;
+            Assert.AreEqual("completed", result.Status);
+            return result.Output!.Value.Deserialize<DataSourceQueryExecutionResult>(JsonSerializerOptions.Web)!;
+        }
+
+        void VerifyPage(DataSourceQueryExecutionResult invocation, string title, int ordinal)
+        {
+            Assert.AreEqual(version.Uid, invocation.QueryVersionUid);
+            Assert.AreEqual(version.Version, invocation.Query.Version);
+            Assert.AreEqual(version.DefinitionDigest, invocation.DefinitionDigest);
+            Assert.AreEqual(version.ContractDigest, invocation.ContractDigest);
+            Assert.AreEqual(evidence.StoreUid, invocation.Result.StoreUid);
+            Assert.AreEqual(evidence.PublicationId, invocation.Result.PublicationId);
+            Assert.AreEqual(selection.Contract, invocation.Result.Contract);
+            Assert.AreEqual(Guid.Empty, invocation.Result.AcquisitionUid);
+            Assert.AreEqual(string.Empty, invocation.Result.AcquisitionId);
+            Assert.IsNull(invocation.Result.ArtifactId);
+            var expected = evidence.Members[ordinal].Id;
+            var document = invocation.Result.Page.Documents.Single();
+            var record = invocation.Result.Records.Single();
+            Assert.AreEqual(expected, document.Id);
+            Assert.AreEqual(expected, record.DocumentId);
+            Assert.AreEqual(title, document.Value.GetProperty("title").GetString());
+            Assert.AreEqual(ordinal, record.MemberOrdinal);
+            Assert.IsNull(invocation.Result.NextCursor);
+            Assert.IsNull(invocation.Result.Page.Cursor);
+        }
+
+        var initial = await queries.ExecuteAsync(reference, new() { PageSize = 1 }, null, null, default);
+        VerifyPage(initial, "A", 0);
+        var pinned = await RunToolAsync(new() { PageSize = 1 });
+        VerifyPage(pinned, "A", 0);
+        Assert.IsNotNull(initial.NextCursor);
+        Assert.IsNotNull(pinned.NextCursor);
+        Assert.AreNotEqual(initial.NextCursor, pinned.NextCursor);
+
+        var stores = services.GetRequiredService<StoreService>();
+        var address = design.Destination.Address;
+        var space = await stores.GetAsync(workspace, address.Namespace, address.Name, default);
+        var model = space.Value.ModelRevisions.Single().Model;
+        var evolved = JsonNode.Parse(model.Content.GetRawText())!;
+        evolved["Structured"]!["Record"]!["newLabel"] = new JsonObject { ["$Nullable"] = true };
+        var binding = StructuredStorageFixture.InlineSchema(JsonSerializer.SerializeToElement(evolved), model.Format, model.Dialect);
+        var reviewed = await services.GetRequiredService<ISchemaBindingResolver>().ResolveAsync("/model", binding,
+            new(workspace, address.Namespace, model.Format), default);
+        var adoption = await stores.AdoptAsync(workspace, address.Namespace, address.Name,
+            new("2.0.0", model.Format, binding, reviewed.DefinitionHash), space.ETag, default);
+        var revision = adoption.Value.ModelRevisions[^1];
+        Assert.AreEqual(design.EntitySetUid, revision.EntitySets.Single().Uid);
+        var updated = design with { Destination = design.Destination with { ModelRevisionUid = revision.Uid } };
+        var (successor, latestVersion) = await SeedQueryAsync(updated, "newer-titles", ["C"]);
+        var current = latestVersion.Definition.Selection.StorePublication!;
+        Assert.AreNotEqual(current.ModelDigest, evidence.ModelDigest);
+        Assert.AreNotEqual(current.PublicationId, evidence.PublicationId);
+        var fresh = await queries.ExecuteAsync(successor, new() { PageSize = 1 }, null, null, default);
+        Assert.AreEqual(latestVersion.Uid, fresh.QueryVersionUid);
+        Assert.AreEqual(current.PublicationId, fresh.Result.PublicationId);
+        Assert.AreEqual("C", fresh.Result.Page.Documents.Single().Value.GetProperty("title").GetString());
+        Assert.IsNull(fresh.NextCursor);
+
+        var foreign = await Assert.ThrowsAsync<DataSourceValidationException>(() =>
+            queries.ExecuteAsync(successor, new() { Cursor = initial.NextCursor }, null, null, default));
+        Assert.AreEqual("data_source_query_cursor_invalid", foreign.Code);
+        var continuation = await queries.ExecuteAsync(reference, new() { Cursor = initial.NextCursor }, null, null, default);
+        var next = await RunToolAsync(new() { Cursor = pinned.NextCursor });
+        VerifyPage(continuation, "B", 1);
+        VerifyPage(next, "B", 1);
+        Assert.IsNull(continuation.NextCursor);
+        Assert.IsNull(next.NextCursor);
+        VerifyPage(await queries.ExecuteAsync(reference, new() { PageSize = 1 }, null, null, default), "A", 0);
+        VerifyPage(await RunToolAsync(new() { PageSize = 1 }), "A", 0);
+        CollectionAssert.AreEqual(originalInventory, await InventoryAsync());
+    }
+}
