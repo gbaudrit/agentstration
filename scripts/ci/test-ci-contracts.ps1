@@ -92,7 +92,7 @@ Require ($lifecycle.Contains('scripts/preview/lifecycle.py') -and $lifecycle.Con
 Require (-not ($lifecycle.Contains('packages: write') -or $lifecycle.Contains('GHCR_BOOTSTRAP_TOKEN') )) 'Portable Docker lifecycle must have read-only package delivery and no cloud publication credentials.'
 $dockerLifecycle = ($lifecycle -split '(?m)^  azure:')[0]
 Require (-not $dockerLifecycle.Contains('id-token: write')) 'Docker execution and pure validation must not obtain Azure OIDC permissions.'
-Require ($lifecycle.Contains('azure/login@v2') -and $lifecycle.Contains("needs.validate.outputs.provider == 'azure-vm'")) 'Azure execution must be routed explicitly and use OIDC.'
+Require ($lifecycle -match '(?m)^      - uses: azure/login@\S+[ \t\r]*$' -and $lifecycle.Contains("needs.validate.outputs.provider == 'azure-vm'")) 'Azure execution must be routed explicitly and use OIDC.'
 $resourceUx = Get-Content (Join-Path $root '.github/workflows/resource-plan-ux.yml') -Raw
 Require ($resourceUx.Contains("      - 'src/**'") -and $resourceUx.Contains("      - '!src/extensions/**'")) 'Resource Plan UX must exclude autonomous extension sources while retaining mixed product edits.'
 foreach ($path in @('src/extensions/Agentstration.Extensions.Fixture/Program.cs', 'src/extensions/Unknown/Program.cs')) {
