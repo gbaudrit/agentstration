@@ -131,36 +131,8 @@ public sealed partial class StructuredPostgreSqlTests
         var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
         if (string.IsNullOrEmpty(connection))
             Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the local PostgreSQL lane.");
-        var model = Native(CsdlDocumentModel.Format, CsdlDocumentModel.Dialect, Json("""
-            {"$Version":"4.01","$EntityContainer":"Fixture.Container","Fixture":{
-              "Parent":{"$Kind":"EntityType","$Key":["id"],"id":{"$Type":"Edm.String","$Nullable":false},"label":{"$Type":"Edm.String"},"hidden":{"$Type":"Edm.String"}},
-              "Child":{"$Kind":"EntityType","$Key":["id"],"id":{"$Type":"Edm.String","$Nullable":false},"parentId":{"$Type":"Edm.String","$Nullable":false},
-                "parent":{"$Kind":"NavigationProperty","$Type":"Fixture.Parent","$Nullable":false,"$ReferentialConstraint":{"parentId":"id"}}},
-              "Container":{"$Kind":"EntityContainer","Parents":{"$Collection":true,"$Type":"Fixture.Parent"},
-                "Children":{"$Collection":true,"$Type":"Fixture.Child","$NavigationPropertyBinding":{"parent":"Parents"}}}
-            }}
-            """));
-        var source = Native("json-schema", "2020-12", Json("""
-            {"type":"object","required":["parents","children"],"properties":{
-              "parents":{"type":"array","items":{"type":"object","required":["id","label","hidden"],"properties":{
-                "id":{"type":"string"},"label":{"type":"string"},"hidden":{"type":"string"}}}},
-              "children":{"type":"array","items":{"type":"object","required":["id","parentId"],"properties":{
-                "id":{"type":"string"},"parentId":{"type":"string"}}}}
-            }}
-            """));
-        static AscModelDefinition Mapping(string set, string pointer, params string[] properties) =>
-            Native("structural-selection", "1", JsonSerializer.SerializeToElement(new
-            {
-                sourcePointer = pointer,
-                targetEntitySet = set,
-                key = new { targetName = "id", sourceName = "id", kind = 0 },
-                properties = properties.Select(name => new { sourceName = name, targetName = name, children = Array.Empty<string>() })
-            }));
-        var target = new AscStoreTarget(Guid.NewGuid().ToString("N"), "children", "adoption", model.Digest);
-        var parent = new AscRelatedSetBinding("parents", "Parents", Mapping("Parents", "/parents", "id", "label", "hidden"), "parent");
-        var binding = new AscModelBinding(target, "Children", model, source,
-            Mapping("Children", "/children", "id", "parentId"), CsdlDocumentModel.Ingestion)
-        { RelatedSet = parent };
+        var binding = RelatedBinding();
+        var parent = binding.RelatedSet!;
         var provider = new PostgreSqlDocumentProvider(connection, binding);
         await provider.InitializeAsync(default);
         var context = Context(binding);
