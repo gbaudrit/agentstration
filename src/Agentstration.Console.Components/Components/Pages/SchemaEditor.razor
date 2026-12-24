@@ -267,7 +267,16 @@ else
     }
     private Task<SchemaFormatValidationResult> ValidateDefinitionAsync(ValidateSchemaDefinitionRequest request) => Client.ValidateDefinitionAsync(request, cancellation.Token);
     private Task<SchemaFormatValidationResult> ValidateInstanceAsync(ValidateSchemaInstanceRequest request) => Client.ValidateInstanceAsync(request, cancellation.Token);
-    private void ChangeFormat(string format) { model.Format = format; model.Dialect = SelectedFormatDescriptor?.Dialects.FirstOrDefault() ?? ""; if (format == BuiltinXmlSchemaFormatHandler.Format) model.Content = JsonSerializer.SerializeToElement("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" />"); MarkDirty(); }
+    private void ChangeFormat(string format)
+    {
+        model.Format = format;
+        model.Dialect = SelectedFormatDescriptor?.Dialects.FirstOrDefault() ?? "";
+        if (format == BuiltinXmlSchemaFormatHandler.Format && model.Content.ValueKind != JsonValueKind.String)
+        {
+            model.Content = JsonSerializer.SerializeToElement("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" />");
+        }
+        MarkDirty();
+    }
     private Task ChangeContent(SchemaEditorModel observed, long request, JsonElement value) { if (disposed || request != revision || !ReferenceEquals(observed, model) || !CanEdit || busy) return Task.CompletedTask; model.Content = value.Clone(); FormContext.NotifyFieldChanged(FormContext.Field(nameof(model.Content))); return Task.CompletedTask; }
     private void SourceDraftChanged(SchemaEditorModel observed, long request, bool value) { if (!disposed && request == revision && ReferenceEquals(observed, model) && CanEdit && !busy) sourceDirty = value; }
     private string EditUrl(SchemaResource value) => ResourceOwnershipContext.Resource(Services, "/schemas", value.Name, value.Namespace, value.ScopeRef);

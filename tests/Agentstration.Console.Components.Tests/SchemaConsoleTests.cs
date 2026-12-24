@@ -173,6 +173,31 @@ public sealed partial class SchemaConsoleTests
     }
 
     [TestMethod]
+    public async Task ReselectingXmlAfterClearingTheFormatKeepsTheAppliedSchema()
+    {
+        const string schema = """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="retained" type="xs:string" /></xs:schema>""";
+        var client = new SchemaClientStub([]);
+        using var context = Context(client);
+        var page = context.Render<SchemaEditor>();
+        page.Find("[data-testid=schema-display-name]").Input("XML draft");
+        page.Find("[data-wizard-step=configuration]").Click();
+        var id = page.FindAll("select").Single(select => select.GetAttribute("value") == SchemaFormatIds.JsonSchema).Id;
+        var selector = $"select[id='{id}']";
+        page.Find(selector).Change(BuiltinXmlSchemaFormatHandler.Format);
+        var editor = page.FindComponent<SchemaSourceEditor>();
+        await page.InvokeAsync(() => editor.Instance.ValueChanged.InvokeAsync(schema));
+        await page.Find("[data-testid=schema-apply-source]").ClickAsync(new());
+
+        await page.Find(selector).ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+        page.Find(selector).Change(BuiltinXmlSchemaFormatHandler.Format);
+        await page.Find("[data-testid=schema-save]").ClickAsync(new());
+
+        Assert.IsNotNull(client.Created);
+        Assert.AreEqual(BuiltinXmlSchemaFormatHandler.Format, client.Created.Properties.Format);
+        Assert.AreEqual(schema, client.Created.Properties.Content.GetString());
+    }
+
+    [TestMethod]
     public void UnknownFormatRemainsInspectableWithExplicitDiagnostic()
     {
         using var context = Context(new SchemaClientStub([Schema("application/protobuf")]));
@@ -546,7 +571,8 @@ public sealed partial class SchemaConsoleTests
                     [BuiltinJsonSchemaFormatHandler.Draft202012],
                     SchemaFormatCapabilities.ValidateDefinition | SchemaFormatCapabilities.ValidateInstance
                         | SchemaFormatCapabilities.VisualAuthoring | SchemaFormatCapabilities.InstancePreview,
-                    true)
+                    true),
+                new BuiltinXmlSchemaFormatHandler().Descriptor
             ]);
         public Task<SchemaFormatValidationResult> ValidateDefinitionAsync(ValidateSchemaDefinitionRequest request,
             CancellationToken cancellationToken = default) => Task.FromResult(SchemaFormatValidationResult.Valid);
