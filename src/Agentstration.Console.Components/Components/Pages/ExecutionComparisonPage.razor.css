@@ -228,3 +228,19 @@
     .comparison-table tr > :first-child { min-width: 7rem; max-width: 7rem; }
     .comparison-table th, .comparison-table td { min-width: 9.5rem; padding: .5rem; }
 }
+.comparison-tool-details, .comparison-notice { overflow-wrap: anywhere; }
+.comparison-analysis {
+    --input-color: #286fbc;
+    --output-color: #008477;
+    --cumulative-color: #7956bd;
+    display: grid;
+    gap: .75rem;
+    min-width: 0;
+}
+.comparison-analysis h2 { margin: .25rem 0 0; font-size: 1.1rem; }
+.comparison-analysis p, .comparison-legend { margin: 0; font-size: .85rem; color: var(--muted); }
+.comparison-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
+.comparison-legend i { display: inline-block; vertical-align: middle; margin-inline-end: .4rem; width: .9rem; height: .9rem; border-radius: .2rem; }
+.comparison-legend .input { background: var(--input-color); }
+.comparison-legend .output { background: var(--output-color); }
+.comparison-legend .cumulative { background: var(--cumulative-color); }

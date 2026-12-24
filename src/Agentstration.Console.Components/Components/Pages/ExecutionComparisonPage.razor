@@ -139,7 +139,7 @@
                                         {
                                             var editAction = T(option.Label is null ? "AddLabel" : "EditLabel");
                                             <div class="comparison-heading-label">
-                                                <a class="comparison-heading-title" href="@DetailsHref(option.Reference)">@ColumnTitle(option)</a>
+                                                <a class="comparison-heading-title" href="@DetailsHref(option.Reference)" aria-label="@T("Inspect", columnLabel)">@ColumnTitle(option)</a>
                                                 <button type="button" class="comparison-label-action" aria-label="@editAction" title="@editAction"
                                                         @onclick="() => EditLabel(option)"><UiIcon Name="pencil" /></button>
                                             </div>
@@ -221,7 +221,7 @@
                                             var item = row.DirectTools.Tools.Items.FirstOrDefault(candidate => ToolKey(candidate) == ToolKey(tool));
                                             @if (item is null)
                                             {
-                                                <td class="comparison-tool-absent">@T(row.DirectTools.Coverage == "Complete" && !MissingToolDetails(row.DirectTools)
+                                                <td class="comparison-tool-absent">@T(row.DirectTools.Coverage == "Complete" && !row.DirectTools.MissingDetails
                                                     ? "ToolNotCalled" : "ToolNotObserved")</td>
                                             }
                                             else
@@ -240,7 +240,7 @@
                                                             }
                                                             else
                                                             {
-                                                                <small class="comparison-quality" title="@T("Unmeasured")">@T("TokenCount", 0)</small>
+                                                                <small class="comparison-quality">@T("Unmeasured")</small>
                                                             }
                                                         </summary>
                                                         <ol>
@@ -251,6 +251,10 @@
                                                                     {
                                                                         <strong>@T($"ToolOutcome.{attempt.Outcome}")</strong>
                                                                     }
+                                                                    @if (attempt.CallId is { } callId)
+                                                                    {
+                                                                        <small>@T("ToolId", callId)</small>
+                                                                    }
                                                                     @if (attempt.EstimatedResultTokens is { } estimate)
                                                                     {
                                                                         <span>@T("ToolResponseEstimate", estimate)</span>
@@ -258,6 +262,10 @@
                                                                     @if (attempt.FollowingModelTokens is { } usage)
                                                                     {
                                                                         <span>@T("FollowingModelUsage", TokenValue(usage.Input), TokenValue(usage.Output), TokenValue(usage.Total))</span>
+                                                                        @if (attempt.FollowingModelCallId is { } modelId)
+                                                                        {
+                                                                            <small>@T("ModelId", modelId)</small>
+                                                                        }
                                                                         @if (attempt.SharedModelCall)
                                                                         {
                                                                             <small class="comparison-quality">@T("SharedToolModelCall")</small>
@@ -283,7 +291,7 @@
                                 <tr class="comparison-tool-note">
                                     <td colspan="@(comparison.Runs.Count + 1)">
                                         @(toolRows.Length == 0 ? T("NoObservedTools") : T("ToolsUsageNote"))
-                                        @if (comparison.Runs.Any(row => MissingToolDetails(row.DirectTools)))
+                                        @if (comparison.Runs.Any(row => row.DirectTools.MissingDetails))
                                         {
                                             <small>@T("ToolDetailsIncomplete")</small>
                                         }
@@ -298,11 +306,11 @@
                                     <td>
                                         @if (row.DurationMilliseconds is { } elapsed)
                                         {
-                                            @T("Seconds", (elapsed / 1000).ToString("0.##"))
+                                            @T("Seconds", (elapsed / 1000).ToString("0.#######"))
                                         }
                                         else
                                         {
-                                            <span class="comparison-quality" title="@T("Unmeasured")">—</span>
+                                            <span class="comparison-quality">@T("Unmeasured")</span>
                                         }
                                         @Delta(row.Deltas?.DurationMilliseconds, duration: true)
                                     </td>
@@ -321,7 +329,7 @@
                                     <td>
                                         @if (models.ObservedCount == 0)
                                         {
-                                            <span title="@(row.Direct.ModelCallCoverage == "Complete" ? null : T("NoModelsRecorded"))">@T("NoModels")</span>
+                                            <span>@T(row.Direct.ModelCallCoverage == "Complete" && row.Direct.ObservedModelCalls == 0 ? "NoModels" : "NoModelsRecorded")</span>
                                         }
                                         else
                                         {
@@ -352,7 +360,10 @@
         {
             <div class="comparison-notice" role="alert">
                 @T(comparisonError)
-                <button class="button-secondary" type="button" @onclick="CompareAsync">@T("Retry")</button>
+                @if (Selection.Runs.Count >= 2)
+                {
+                    <button class="button-secondary" type="button" @onclick="CompareAsync">@T("Retry")</button>
+                }
             </div>
         }
         else if (result is not { } comparison)
@@ -366,9 +377,9 @@
             {
                 <p class="comparison-notice"><UiIcon Name="info-circle" /> @T("ModelWarning")</p>
             }
-            @if (comparison.Runs.Any(HasUnmeasuredCounters))
+            @if (comparison.Runs.Any(row => UsageDeltas(row)?.TokenizerBasis == "unverified"))
             {
-                <p class="comparison-note">@T("ZeroDisplayNote")</p>
+                <p class="comparison-note">@T("TokenizerWarning")</p>
             }
             @if (comparison.Overlaps.Count != 0 && view != UsageView.Direct)
             {
@@ -378,6 +389,25 @@
             {
                 <p class="comparison-notice"><UiIcon Name="info-circle" /> @T("CoverageWarning")</p>
             }
+            var scale = ChartScale(comparison);
+            <section class="comparison-analysis" aria-label="@T("Analysis")">
+                <h2>@T("Analysis") · @T($"View.{view}")</h2>
+                <div class="comparison-legend">
+                    <span><i class="input"></i>@T("Input")</span>
+                    <span><i class="output"></i>@T("Output")</span>
+                    <span><i class="cumulative"></i>@T("Cumulative")</span>
+                    @if (scale is > 0) { <span>@T("Scale", scale)</span> }
+                </div>
+                <p>@T("ChartHelp")</p>
+                @for (var index = 0; index < comparison.Runs.Count; index++)
+                {
+                    var row = comparison.Runs[index];
+                    var option = Selection.Runs[index];
+                    <ExecutionComparisonSeries @key="row.Reference" Run="row" Usage="Usage(row)" Calls="Calls(row)" Scale="scale"
+                        Label="@($"{(char)('A' + index)} · {option.Label ?? option.Name}")" IsBaseline="@(index == comparison.BaselineIndex)"
+                        DetailsHref="DetailsHref" />
+                }
+            </section>
         }
     }
 </div>
@@ -396,7 +426,7 @@
     private RenderFragment Number(long? value, string coverage, ExecutionMetricDelta? delta) => @<text>
         @if (value is null || coverage == "Unavailable")
         {
-            <span class="comparison-quality" title="@T("Unmeasured")">0</span>
+            <span class="comparison-quality">@T("Unmeasured")</span>
         }
         else
         {
@@ -413,6 +443,10 @@
         @if (delta?.Absolute is not null)
         {
             <small class="comparison-delta" title="@(delta.Reason == "zero_baseline" ? T("ZeroBaselineExplanation") : null)">@FormatDelta(delta, duration)</small>
+            @if (delta.Reason == "zero_baseline")
+            {
+                <small class="comparison-quality">@T("ZeroBaseline")</small>
+            }
         }
     </text>;
 }

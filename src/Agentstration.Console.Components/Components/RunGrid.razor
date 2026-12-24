@@ -7,7 +7,7 @@
         <Identity Context="run">
 @{ var hasWarning = FlowRunInspection.PublicationWarning(run) is not null; }
 <CollectionIdentity DisplayName="@(run.ProcessOrigin is { } process ? T("ProcessRun", process.Definition.OwnerStepDisplayName ?? process.OwnerStepName, process.Ordinal + 1) : run.FlowId.Value)" Name="@run.Id" Href="@RunUrl(run)" IconName="workflow" ><IconBadges><StatusBadge Text="@(hasWarning ? Knowledge["PublicationWithWarning"].Value : StatusLabel(run.Status))" Status="@(hasWarning ? UiStatus.Warning : PlatformDashboardService.ToStatus(run.Status.ToString()))" IconOnly /></IconBadges><Badges>@if (run.ProcessOrigin is not null) { <small>@T("SourceFlow"): @run.FlowId.Value</small> }</Badges></CollectionIdentity></Identity>
-        <Scope Context="run"><ResourceScopeBadge ScopeRef="run.ExecutionScopeRef" /></Scope>
+        <Scope Context="run"><ResourceScopeBadge ScopeRef="run.Scope.AccessScopeRef" /></Scope>
         <Information Context="run">
             <CollectionValue Label="@T("Started")">@(run.StartedAt?.LocalDateTime.ToString("g") ?? T("Pending"))</CollectionValue>
             <CollectionValue Label="@T("Duration")">@Duration(run)</CollectionValue>
