@@ -519,8 +519,8 @@ public sealed class ModelProfilesApiClient(HttpClient httpClient) : IModelProfil
         var profile = stored.Value;
         var resolved = scope is { } owner ? await GetModelProfileResolutionAsync(@namespace, name, owner, cancellationToken) : await GetModelProfileResolutionAsync(@namespace, name, cancellationToken);
         return new(profile.Name, profile.Name, new(profile.Definition.DisplayName, profile.Definition.Description,
-            new(profile.Definition.Provider.Name, profile.Definition.Provider.Name, resolved.Provider?.DisplayName), new(profile.Definition.Model.Name),
-            profile.Definition.Generation, profile.Definition.Reasoning, profile.Definition.Output, resolved.Status, null), profile.Namespace.Value, profile.ScopeRef);
+            new(profile.Definition.Provider.Name, profile.Definition.Provider.Name, resolved.Provider?.DisplayName, Namespace: (profile.Definition.Provider.Namespace ?? profile.Namespace).Value), new(profile.Definition.Model.Name),
+            profile.Definition.Generation, profile.Definition.Reasoning, profile.Definition.Output, resolved.Status, null), profile.Namespace.Value, profile.ScopeRef) { IsManaged = profile.Governance.IsManaged };
     }
     public Task<ModelProfileUsagePageResponse> GetModelProfileUsagePageAsync(ResourceNamespace @namespace, string name, ResourceScopeRef? scope, ResourceScopeRef? context, string? search, string? cursor, CancellationToken cancellationToken)
     {

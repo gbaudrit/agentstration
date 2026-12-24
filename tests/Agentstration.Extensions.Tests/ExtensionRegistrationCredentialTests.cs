@@ -33,8 +33,9 @@ public sealed class ExtensionRegistrationCredentialTests
         if (hasCredential)
         {
             // The tenant has no visible Secret. Both a missing Secret and an invalid pair map to HTTP 422.
-            store.Setup(s => s.ListVisibleAsync<SecretResource>(Tenant, SecretResourceKinds.Secret,
-                0, It.IsAny<int>(), CancellationToken.None)).ReturnsAsync([]);
+            store.Setup(s => s.GetExactAsync<SecretResource>(
+                ScopedResourceAddress.Create(Tenant, ResourceNamespace.Default, SecretResourceKinds.Secret, "extension-token"),
+                CancellationToken.None)).ReturnsAsync((StoredResource<SecretResource>?)null);
         }
         var service = CreateService(store.Object, context);
 

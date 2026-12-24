@@ -596,6 +596,37 @@ public sealed partial class ModelProviderNavigationTests
     }
 
     [TestMethod]
+    public async Task UsageSearchIgnoresLateResultsAndRetriesWithoutResettingTheQuery()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var context = CreateContext(out _);
+        var client = new ExistingModelProfilesClient();
+        var page = FoundationProfile(context, client);
+        await ProfileSection(context, page, "usages");
+        const string search = "[data-testid=model-profile-usage-search]";
+        var pending = new TaskCompletionSource<ModelProfileUsagesResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.PendingUsages = pending.Task;
+        var late = page.Find(search).InputAsync(new ChangeEventArgs { Value = "no-match" });
+        client.PendingUsages = null;
+        await page.Find(search).InputAsync(new ChangeEventArgs { Value = "Workspace assistant" });
+        pending.SetResult(new([], 0));
+        await late;
+        StringAssert.Contains(page.Find("[data-testid=model-profile-usage]").TextContent, "Workspace assistant");
+
+        client.PendingUsages = Task.FromException<ModelProfileUsagesResponse>(
+            new AgentstrationApiException("failure", "fixture", System.Net.HttpStatusCode.ServiceUnavailable));
+        page.Find(search).Input("Instance assistant");
+        const string error = "[data-testid=model-profile-usages-panel] [role=alert]";
+        StringAssert.Contains(page.Find(error).TextContent, "Usages could not be loaded");
+        client.PendingUsages = null;
+        page.Find(error + " button").Click();
+        Assert.IsEmpty(page.FindAll(error));
+        StringAssert.Contains(page.Find("[data-testid=model-profile-usage]").TextContent, "Instance assistant");
+        page.Find(search).Input("no-match");
+        StringAssert.Contains(page.Find("[data-testid=model-profile-usages-panel]").TextContent, "No matching results");
+    }
+
+    [TestMethod]
     public async Task ExistingModelProfileShowsLocalizedEmptyUsages()
     {
         using var culture = new TestCultureScope("fr-FR");
@@ -914,7 +945,7 @@ public sealed partial class ModelProviderNavigationTests
         public PutModelProfileRequest? UpdatedRequest { get; private set; }
         public string? UpdateEtag { get; private set; }
         public ModelProfileUsagesResponse? UsagesOverride { get; set; }
-        public Task<ModelProfileUsagesResponse>? PendingUsages { get; init; }
+        public Task<ModelProfileUsagesResponse>? PendingUsages { get; set; }
         public ResourceScopeRef? RequestedProfileContextScope { get; private set; }
         public ResourceScopeRef? RequestedUsageContextScope { get; private set; }
         public ResourceScopeRef? RequestedResolutionContextScope { get; private set; }
