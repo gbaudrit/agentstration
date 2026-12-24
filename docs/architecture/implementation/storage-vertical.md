@@ -234,19 +234,21 @@ Console/Workplace UX gates owned by #1033/#1065.
 
 ## Structured document extension
 
-[#1150](https://github.com/gbaudrit/agentstration/issues/1150) adds bounded logical
-collections to Storage configuration and a provider-neutral document gateway.
+[#1150](https://github.com/gbaudrit/agentstration/issues/1150) introduced
+Storage-owned collections and a provider-neutral document gateway. The
+Storage contract still carries collection declarations during the
+[transition to Stores](../../decisions/0348-dataspaces-and-storage-collections-during-transition.md).
 Storage-family projects retain their inward-only dependencies. Infrastructure
-composes ASC and AEP; the optional autonomous PostgreSQL extension references only
-the standalone protocol SDKs, optional OData grammar and Npgsql. Content operations
-and local defaults retain their existing contracts. Query relays fix exact
-Storage/collection/profile pins. Knowledge composes immutable document publications
-and canonical Artifact materializations with its existing Snapshot lifecycle.
-Data Sources can also pin a document collection for JSON-object acquisitions:
-each acquisition owns an immutable publication, exact Artifact evidence and
-producer-governed retention. Collection-schema validation follows the selected
-ASC profile through the existing Storage definition validator boundary; it does
-not alter generic Schema resources or the acquisition's declared output contract.
+composes ASC and AEP. The autonomous PostgreSQL extension uses the standalone
+protocol SDKs, optional OData grammar and Npgsql.
+
+Structured Data Sources target an independently governed
+[DataSpace](../../decisions/0287-dataspaces-replace-storage-owned-document-collections.md).
+The adopted model supplies the EntitySets. Acquisition pins the mapping and
+model revision and registers the immutable publication as Artifact evidence.
+Knowledge can retain that evidence in a Snapshot. An exact publication read
+and a Knowledge Snapshot read each preserve their own selection across pages.
+See the [current behavior and pending changes](../../reference/structured-documents.md#structured-ingestion-decisions).
 
 [Structured documents](../../reference/structured-documents.md) specifies the
 capabilities, query subset, operator setup, Console/API behavior and deterministic

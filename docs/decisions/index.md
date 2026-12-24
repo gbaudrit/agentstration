@@ -255,7 +255,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 221. [ADR-0221 — Structured queries start with a bounded OData profile](0221-bounded-standard-odata-query-profile.md)
 
-222. [ADR-0222 — Logical document collections remain governed Storage configuration](0222-logical-document-collections-remain-storage-configuration.md)
+222. [ADR-0222 — Logical document collections remain governed Storage configuration (superseded)](0222-logical-document-collections-remain-storage-configuration.md)
 
 223. [ADR-0223 — PostgreSQL JSONB uses an autonomous provider-owned layout](0223-postgresql-jsonb-is-an-autonomous-asp-provider.md)
 
@@ -376,13 +376,21 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 285. [ADR-0285 — Flow input shape is independent of object contracts](0285-flow-input-shape-is-independent-of-object-contracts.md)
 
-290. [ADR-0290 — ASC structured ingress binds model and publication evidence](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
+286. [ADR-0286 — CSDL conversion declares entity shape and key supply](0286-csdl-conversion-declares-entity-shape-and-key-supply.md)
+
+287. [ADR-0287 — DataSpaces replace Storage-owned document collections (partially superseded)](0287-dataspaces-replace-storage-owned-document-collections.md)
+
+288. [ADR-0288 — Compatible model reads pin historical defaults](0288-compatible-model-reads-pin-historical-defaults.md)
+
+289. [ADR-0289 — Structured ingestion adapts native input through pinned profiles](0289-structured-ingestion-adapts-native-input-through-pinned-profiles.md)
+
+290. [ADR-0290 — ASC structured ingress binds model and publication evidence (proposed)](0290-asc-structured-ingress-binds-model-and-publication-evidence.md)
 
 291. [ADR-0291 — Defer DuckLake until an embedded workload is validated](0291-defer-ducklake-until-an-embedded-workload-is-validated.md)
 
-292. [ADR-0292 — DataSpace writes seal an exact head](0292-dataspace-writes-seal-an-exact-head.md)
+292. [ADR-0292 — DataSpace writes seal an exact head (proposed)](0292-dataspace-writes-seal-an-exact-head.md)
 
-293. [ADR-0293 — Materializations freeze reviewed schema mappings](0293-materializations-freeze-reviewed-schema-mappings.md)
+293. [ADR-0293 — Materializations freeze reviewed schema mappings (proposed)](0293-materializations-freeze-reviewed-schema-mappings.md)
 
 294. [ADR-0294 — Resource graphs project named requirements onto pure dependency algorithms](0294-resource-graphs-project-named-requirements-onto-pure-dependency-algorithms.md)
 
@@ -392,9 +400,9 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 297. [ADR-0297 — Tenant administration discovers explicitly shared ancestors (proposed)](0297-tenant-administration-discovers-explicitly-shared-ancestors.md)
 
-298. [ADR-0298 — Governed Query Tools bind a reviewed result contract](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
+298. [ADR-0298 — Governed Query Tools bind a reviewed result contract (proposed)](0298-governed-query-tools-bind-a-reviewed-result-contract.md)
 
-299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
+299. [ADR-0299 — Knowledge Snapshot orchestration records authority-owned phases (proposed)](0299-knowledge-snapshot-orchestration-records-authority-owned-phases.md)
 
 300. [ADR-0300 — Knowledge retains exact DataSpace publications (proposed)](0300-knowledge-retains-dataspace-publications.md)
 
@@ -417,3 +425,11 @@ Use **Proposed** when implementation or repository evidence does not establish a
 309. [ADR-0309 — Bootstrap versions, scoped history and application provenance](0309-bootstrap-versions-scoped-history-and-application-provenance.md)
 
 310. [ADR-0310 — Startup Bootstrap remembers completed compositions](0310-startup-bootstrap-remembers-completed-compositions.md)
+
+347. [ADR-0347 — The ASC SDK negotiates native structured input](0347-asc-sdk-negotiates-native-structured-input.md)
+
+348. [ADR-0348 — DataSpaces and Storage collections during the Store transition](0348-dataspaces-and-storage-collections-during-transition.md)
+
+349. [ADR-0349 — Adopted read models determine default values](0349-adopted-read-models-own-default-values.md)
+
+350. [ADR-0350 — Structured Tools declare operations and selectors](0350-structured-tools-declare-operations-and-selectors.md)

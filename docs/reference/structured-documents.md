@@ -1,6 +1,6 @@
 # Governed structured documents
 
-## Structured acquisition on the integration branch
+## Structured acquisition
 
 For a structured Data Source, choose a DataSpace with an adopted model, preview
 the correspondence from the logical source schema and confirm the mapping. RSS
@@ -9,13 +9,39 @@ the DataSpace, model revision, entity set and mapping. Acquisitions publish
 through ASC. Query and Tools use the retained publication. Content acquisition
 accepts a content-capable Storage or an explicitly enabled direct acquisition.
 
-The cutover in [#1457](https://github.com/gbaudrit/agentstration/issues/1457)
-has the following consumer inventory.
+## Structured ingestion decisions
+
+The table separates behavior verified on
+[main at 00066685](https://github.com/gbaudrit/agentstration/commit/000666858041bb8137464a9ef7ecc311424f508f)
+from the decisions recorded for
+[#1685](https://github.com/gbaudrit/agentstration/issues/1685).
+An accepted decision can still require implementation.
+
+| Area | Verified behavior | Decision and remaining work |
+|---|---|---|
+| Native input | The application adapts XML to logical JSON before structured ASC ingestion. | **Planned** in [#1459](https://github.com/gbaudrit/agentstration/issues/1459) under [ADR-0347](../decisions/0347-asc-sdk-negotiates-native-structured-input.md). The standalone SDK must support inline, progressive and authorized retained input. |
+| Storage ownership | Independent DataSpaces share a Storage. The public Storage contract still declares collections. | [ADR-0348](../decisions/0348-dataspaces-and-storage-collections-during-transition.md) transfers final removal to [#1970](https://github.com/gbaudrit/agentstration/issues/1970) for the Store transition. |
+| Historical defaults | A compatible model can add a defaulted property. Adoption currently rejects changing an existing default. | **Planned** in [#1463](https://github.com/gbaudrit/agentstration/issues/1463) under [ADR-0349](../decisions/0349-adopted-read-models-own-default-values.md). An explicitly adopted read model may change an existing default. |
+| Direct ingestion | An Agent or Flow can submit a governed immutable publication without a Data Source. [#1469](https://github.com/gbaudrit/agentstration/issues/1469) tracks a remaining diagnostic logging issue. | [ADR-0350](../decisions/0350-structured-tools-declare-operations-and-selectors.md) keeps mutations outside the initial ingestion Tool. Application writes remain available separately. |
+| Historical queries | A published Query can read an exact acquisition or publication. Knowledge uses its own cursor. [#1461](https://github.com/gbaudrit/agentstration/issues/1461) tracks a lookup limit on long Snapshot histories. | **Not implemented yet.** [ADR-0350](../decisions/0350-structured-tools-declare-operations-and-selectors.md) leaves the shared Snapshot selector and Query continuation to [#1991](https://github.com/gbaudrit/agentstration/issues/1991) for qualification. |
+
+[ADR-0286](../decisions/0286-csdl-conversion-declares-entity-shape-and-key-supply.md)
+defines the initial CSDL 4.01 conversion subset. A JSON Schema `$ref` resolves a
+schema. It does not infer a relationship. The
+[related-set profile](https://github.com/gbaudrit/agentstration/issues/1465)
+can use one declared, required outbound reference per EntitySet, with a
+scalar foreign key to another set's simple key. It publishes the related
+sets atomically and restricts navigation to authorized paths. Check the
+provider's capabilities before adopting the model. The
+[converter checks](https://github.com/gbaudrit/agentstration/issues/1455)
+still identify differences between generated and accepted CSDL defaults.
+
+## Consumer inventory
 
 | Consumer | Status |
 |---|---|
 | Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use DataSpace receipts. The Data Source contract rejects collection fields. |
-| Storage Console, direct document endpoints and collection Tool relays | Removed. Governed DataSpace writes and direct ingestion Tools are tracked in [#1468](https://github.com/gbaudrit/agentstration/issues/1468) and [#1469](https://github.com/gbaudrit/agentstration/issues/1469). |
+| Storage configuration and direct document access | The former collection routes are retired. [Storage declarations and consumers](https://github.com/gbaudrit/agentstration/issues/1457#issuecomment-8024128563) remain. Use [DataSpace writes](https://github.com/gbaudrit/agentstration/issues/1468) or [immutable ingestion Tools](https://github.com/gbaudrit/agentstration/issues/1469) as applicable. |
 | PostgreSQL preview and Nantes fixtures | The Nantes Data Sources materialize into separate entity sets in two DataSpaces, sharing one PostgreSQL JSONB Storage binding. |
 | Structured Knowledge output and Snapshot queries | Preserve exact DataSpace publications or use a declared DataSpace ingestion design. Storage collection declarations no longer configure Knowledge. |
 
@@ -92,9 +118,10 @@ membership and per-record digests before reconstructing the original order.
 
 ## Previous collection design
 
-The sections below describe the previous collection contract and the remaining
-Knowledge implementation. The original delivery had a separate ASC content
-profile and an autonomous PostgreSQL JSONB provider.
+The collection-specific examples below describe the earlier contract.
+Use [DataSpace model adoption](#dataspace-model-adoption-and-postgresql-development-storage)
+for new structured destinations. The independent ASC content profile still
+serves nonstructured content.
 
 ## Contract and responsibilities
 
@@ -265,60 +292,43 @@ required or exposed by this delivery.
 
 ## API, Tools and Console
 
-Under `/api/storages/{name}/collections/{uid}`, with explicit `scopeRef` and
-optional `namespace`, use `GET capabilities`, `GET documents/{id}`,
-`POST documents`, `POST delete`, `POST query` and `POST tools/publish`.
-Tool publication chooses explicit operations, a version and, for query, an exact
-discovered profile. Metadata discovery intersects the authenticated contribution
-and current policies without resolving Secrets or probing the physical database. Published Tools are assigned explicitly to agents or Flows;
-they are not automatically granted. Draft and published document relays appear
-as Storage dependencies and prevent destructive deactivation or rebinding. Query/write/delete rights are independently
-restricted. Relay-fixed arguments cannot be replaced by caller JSON or the LLM.
-Document Tools and the structured Knowledge query Tool explicitly declare an
-object output contract. Published Flows pin that contract through the existing
-Tool contract resolver; query-language and document-model pins remain independent.
-Republish structured relays from earlier integration builds before using them
-directly from a Flow, then republish consuming Flows to pin the new contract.
+Use the [DataSpace routes](https://github.com/gbaudrit/agentstration/blob/000666858041bb8137464a9ef7ecc311424f508f/src/Agentstration.DataSpaces.Api/DataSpacesApi.cs#L40-L72)
+with the destination’s `scopeRef` and optional `resourceNamespace` query
+parameters. The historical
+`/api/storages/{name}/collections/{uid}` routes no longer serve this workflow.
 
-The Storage editor declares collections and their rights/schema. Storage details
-inspect effective capabilities, verify operations and explicitly publish a Tool.
-All UI labels are available in en-US and fr-FR. An expired or uncertain mutation
-retains its original identity for an explicit retry; changing the draft creates
-a new request. Documents entered in the verification screen are persisted.
+| Operation | Purpose |
+| --- | --- |
+| `POST /api/data-spaces/{name}/adopt` | Adopt a reviewed model using the current ETag in `If-Match`. |
+| `POST /api/data-spaces/{name}/ingestion-tools` | Publish an immutable ingestion Tool whose destination matches the route. |
+| `POST /api/data-spaces/{name}/related-ingestions` | Publish related EntitySets atomically with a supporting provider. |
+| `POST /api/data-spaces/{name}/writes` | Supply `dataSpaceUid` in the query and the model revision in the body for an authorized application write. |
 
-Document-only Storages require an explicit collection in both source editors.
-The forms explain missing read/query/publication rights or an empty collection
-catalog and link to the Storage definition before allowing submission.
+Tool publication and execution have separate permission checks. Consumers
+must have access to the published operation. Caller arguments cannot replace
+a target fixed by the relay. Existing published Flows keep their approved Tool
+contracts.
 
 ## Structured acquisitions and document granularity
 
-A Data Source dataset can explicitly pin `documentCollectionUid` alongside its
-exact Storage revision. An acquired JSON object is canonicalized, stored in its
-own immutable publication and registered as an Artifact with the existing
-acquisition contract/provenance. Publication identity includes the source and
-acquisition UIDs. Exact reads and retention retirement reuse that publication;
-later acquisitions cannot replace historical results. This path requires an
-enabled collection permitting read/query/publication, with current grants and
-the existing dataset read/write intent. Content-backed acquisitions retain their
-existing behavior. Non-object results need explicit normalization and are refused.
+Structured acquisition now binds the DataSpace model and mapping. The old
+`documentCollectionUid` field is no longer a valid Data Source selection.
+Each acquisition retains its own immutable publication and Artifact evidence.
 
 For an OpenAPI acquisition returning `{ "total_count": 88, "results": [...] }`,
-the complete response is one document. Its collection schema can describe nested
-objects, arrays and local definitions. `results/any(a:a/status eq 'EN COURS')`
-selects complete response documents containing a matching alert; it does not
-flatten, trim or count individual array entries. JSON strings retain the profile's
-string comparison semantics even when their date-time format is validated.
+choose the structural mapping according to the required record shape.
 
-Publishing one queryable record per array element uses `json.explode` with
-`path: /results` and the exact item schema. Configure it in Data Source or
-Knowledge binding transformations before materialization. One logical Artifact
-retains the collection identity, while Storage materializes independent records;
-`artifact.explode` separately creates multiple Artifacts. Schema selection alone
-does not extract data. The collection query model must describe the stored record,
-for example the sub-schema `/properties/results/items`, rather than the acquisition
-envelope. See [transformation functions](transformation-functions.md).
-The builtin HTTP acquisition has a different output envelope (`mediaType` and
-textual `content`); consumers must use the actual operation's output shape.
+- Select the enclosing object to keep `results` nested. A predicate such as
+  `results/any(a:a/status eq 'EN COURS')` selects whole response documents.
+- Select the `results` collection as the materialization root for one queryable
+  record per item. Review the item schema and the proposed mapping before
+  publication. The standard path requires no `json.explode` step.
+
+Explicit [transformation functions](transformation-functions.md) remain
+available for business transformations. Use `artifact.explode` only when
+separate Artifacts are required. The builtin HTTP acquisition has its own
+envelope (`mediaType` and textual `content`). Technical adaptation produces the
+logical input to the mapping.
 
 ## Structured Knowledge
 
