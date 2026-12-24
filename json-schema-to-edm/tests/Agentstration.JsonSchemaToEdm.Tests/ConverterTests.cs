@@ -8,6 +8,9 @@ namespace Agentstration.JsonSchemaToEdm.Tests;
 [TestClass]
 public sealed class ConverterTests
 {
+    private static readonly string[] RecommendedFields = ["tags", "authors"];
+    private static readonly string[] CollectionPaths = ["/items", "/alternatives"];
+    private static readonly string[] SelectedFields = ["title", "tags", "people"];
     private static readonly ConversionOptions Options = new(JsonSchemaConverter.Draft202012);
 
     [TestMethod]
@@ -23,7 +26,7 @@ public sealed class ConverterTests
         var selected = result.Recommended;
         Assert.IsNotNull(selected);
         Assert.AreEqual("/items", selected.SourcePointer);
-        CollectionAssert.AreEqual(new[] { "tags", "authors" }, selected.Properties.Select(item => item.SourceName).ToArray());
+        CollectionAssert.AreEqual(RecommendedFields, selected.Properties.Select(item => item.SourceName).ToArray());
         Assert.AreEqual("name", selected.Properties[1].Children?.Single().SourceName);
         Assert.IsTrue(JsonSchemaConverter.Convert(schema, selected, Options).Succeeded);
         var withoutAuthors = selected with { Properties = selected.Properties.Where(item => item.SourceName != "authors").ToArray() };
@@ -44,7 +47,7 @@ public sealed class ConverterTests
             """);
         var result = JsonSchemaConverter.Recommend(schema, Options);
         Assert.IsNull(result.Recommended);
-        CollectionAssert.AreEquivalent(new[] { "/items", "/alternatives" }, result.Candidates.Where(item => item.IsCollection)
+        CollectionAssert.AreEquivalent(CollectionPaths, result.Candidates.Where(item => item.IsCollection)
             .Select(item => item.Selection.SourcePointer).ToArray());
         var enclosing = result.Candidates.Single(item => item.Selection.SourcePointer == "");
         Assert.AreEqual(2, enclosing.Selection.Properties.Count);
@@ -79,7 +82,7 @@ public sealed class ConverterTests
         Assert.AreEqual(result.Csdl!.Value.GetRawText(), again.Csdl!.Value.GetRawText());
         Assert.AreEqual(JsonSerializer.Serialize(result.Mapping), JsonSerializer.Serialize(again.Mapping));
         Assert.AreEqual("/channel/items", result.Mapping!.SourcePointer);
-        CollectionAssert.AreEqual(new[] { "title", "tags", "people" }, result.Mapping.Properties.Select(p => p.SourceName).ToArray());
+        CollectionAssert.AreEqual(SelectedFields, result.Mapping.Properties.Select(p => p.SourceName).ToArray());
         Assert.AreEqual("name", result.Mapping.Properties[2].Children.Single().SourceName);
         Assert.AreEqual("4.01", result.Csdl.Value.GetProperty("$Version").GetString());
         var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(result.Csdl.Value.GetRawText()));
@@ -122,13 +125,50 @@ public sealed class ConverterTests
         Assert.IsTrue(entity.FindProperty("notes").Type.IsNullable);
         // CsdlReader exposes the raw JSON literal, including quotes for strings.
         var score = ((IEdmStructuralProperty)entity.FindProperty("score")).DefaultValueString;
-        Assert.AreEqual("12.125", JsonSerializer.Deserialize<string>(score!));
+        Assert.AreEqual("12.125", score);
         Assert.AreEqual("2026-03-01T10:20:30.123+01:00", JsonSerializer.Deserialize<string>(
             ((IEdmStructuralProperty)entity.FindProperty("published")).DefaultValueString!));
         var record = result.Csdl!.Value.GetProperty("Structured").GetProperty("Record");
-        Assert.IsTrue(record.GetProperty("score").TryGetProperty("$DefaultValue", out _));
+        Assert.AreEqual(12.125m, record.GetProperty("score").GetProperty("$DefaultValue").GetDecimal());
+        Assert.IsTrue(record.GetProperty("active").GetProperty("$DefaultValue").GetBoolean());
         Assert.HasCount(3, result.Diagnostics.Where(d => d.Code is "numeric_domain" or "temporal_domain"));
         Assert.AreEqual("Edm.Int64", record.GetProperty("key").GetProperty("$Type").GetString());
+    }
+
+    [TestMethod]
+    public void TypedDefaultsRoundTripInEntityAndComplexPropertiesWithoutCoercingStrings()
+    {
+        var schema = Parse("""
+            {"type":"object","properties":{
+               "rank":{"type":"integer","default":9223372036854775807},
+               "literal":{"type":"string","default":"\"true\""},
+               "absent":{"type":["string","null"],"default":null},
+               "nested":{"type":"object","properties":{
+                 "enabled":{"type":"boolean","default":false},
+                 "amount":{"type":"number","default":0.1234567890123456789012345678},
+                 "time":{"type":"string","format":"date-time","default":"2026-03-01t10:20:30.1234567z"}
+               }}
+            }}
+            """);
+        var selection = new StructuralSelection("", [new("rank"), new("literal"), new("absent"),
+            new("nested", [new("enabled"), new("amount"), new("time")])]);
+        var result = JsonSchemaConverter.Convert(schema, selection, Options);
+        Assert.IsTrue(result.Succeeded, DiagnosticText(result));
+        Assert.IsTrue(result.Diagnostics.Any(d => d.Code == "source_null_default" && d.SchemaPointer == "/properties/absent/default"));
+
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(result.Csdl!.Value.GetRawText()));
+        Assert.IsTrue(CsdlReader.TryParse(ref reader, out var model, out var errors), string.Join(", ", errors ?? []));
+        var entity = model.EntityContainer.FindEntitySet("Records").EntityType;
+        var nested = entity.FindProperty("nested").Type.AsComplex().ComplexDefinition();
+        Assert.AreEqual(long.MaxValue, Default(entity, "rank").GetInt64());
+        Assert.AreEqual("\"true\"", Default(entity, "literal").GetString());
+        Assert.IsNull(((IEdmStructuralProperty)entity.FindProperty("absent")).DefaultValueString);
+        Assert.IsFalse(Default(nested, "enabled").GetBoolean());
+        Assert.AreEqual(0.1234567890123456789012345678m, Default(nested, "amount").GetDecimal());
+        Assert.AreEqual("2026-03-01T10:20:30.1234567Z", Default(nested, "time").GetString());
+
+        static JsonElement Default(IEdmStructuredType type, string name) =>
+            JsonElement.Parse(((IEdmStructuralProperty)type.FindProperty(name)).DefaultValueString!);
     }
 
     [TestMethod]

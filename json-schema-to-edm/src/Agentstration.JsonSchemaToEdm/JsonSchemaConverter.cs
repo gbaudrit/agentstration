@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Json.Schema;
 using Microsoft.OData.Edm;
 using Microsoft.OData.Edm.Csdl;
@@ -82,8 +83,28 @@ public static partial class JsonSchemaConverter
                 }
             }
 
-            using var csdl = JsonDocument.Parse(buffer.WrittenMemory);
-            return new(model, csdl.RootElement.Clone(), new(selection.SourcePointer, options.EntitySet, mappings, key), diagnostics.AsReadOnly());
+            return new(model, WriteTypedDefaults(buffer.WrittenSpan), new(selection.SourcePointer, options.EntitySet, mappings, key), diagnostics.AsReadOnly());
+        }
+
+        private JsonElement WriteTypedDefaults(ReadOnlySpan<byte> content)
+        {
+            // CsdlWriter 8.4 writes DefaultValueString as a JSON string for every EDM type.
+            // Restore only the validated number and Boolean literals, including nested complex types.
+            JsonNode? csdl = null;
+            foreach (var element in model.SchemaElements)
+            {
+                if (element is not IEdmStructuredType type)
+                    continue;
+                foreach (var property in type.DeclaredProperties.OfType<IEdmStructuralProperty>())
+                {
+                    if (property.DefaultValueString is not { } literal || property.Type.PrimitiveKind()
+                        is not (EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Decimal or EdmPrimitiveTypeKind.Boolean))
+                        continue;
+                    csdl ??= JsonNode.Parse(content)!;
+                    csdl[element.Namespace]![element.Name]![property.Name]!["$DefaultValue"] = JsonNode.Parse(literal);
+                }
+            }
+            return csdl is null ? JsonElement.Parse(content) : JsonSerializer.SerializeToElement(csdl);
         }
 
         private void ValidateInput()
