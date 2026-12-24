@@ -19,9 +19,10 @@ namespace Agentstration.Api.Tests;
 public sealed class CollectionSourceExecutionTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task SourcePagesSurviveWorkerReplacementAndReuseResults(bool paged)
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    public async Task SourcePagesSurviveWorkerReplacementAndReuseResults(bool paged, bool mapped)
     {
         var path = Path.Combine(Path.GetTempPath(), "collection-source-" + Guid.NewGuid().ToString("N"));
         var source = new InstrumentedSource(paged);
@@ -45,13 +46,16 @@ public sealed class CollectionSourceExecutionTests
             var flows = factory.Services.GetRequiredService<FlowService>();
             const string flowName = "read-measurements";
             var spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], [], []);
-            var graph = Graph(paged);
+            var graph = Graph(paged, mapped);
             var resource = await flows.CreateExactAsync(workspace, new(flowName, null, "1.0.0", true, spec, Graph: graph),
                 ResourceNamespace.Default, token);
             await flows.PublishVersionExactAsync(workspace, resource.Value.Id, "1.0.0", true, token);
 
             var started = await client.PostAsJsonAsync($"/api/flows/{flowName}/runs",
-                new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { batch = "morning" })), token);
+                new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new
+                {
+                    batch = "morning", shades = new[] { new { shade = "red" }, new { shade = "green" }, new { shade = "blue" } }
+                })), token);
             Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(token));
             var body = await started.Content.ReadFromJsonAsync<JsonElement>(token);
             var runId = body.GetProperty("id").GetString()!;
@@ -95,8 +99,11 @@ public sealed class CollectionSourceExecutionTests
             Assert.IsTrue(admission.Closed);
             Assert.AreEqual(3, admission.TotalUnits);
             CollectionAssert.AreEqual(new[] { 0, 1, 2 }, admission.Units.Select(unit => unit.Ordinal).Order().ToArray());
-            Assert.AreEqual(1, source.Admissions);
-            Assert.AreEqual(paged ? 3 : 1, source.Reads, "A Worker replacement must replay receipt contents without reading the source.");
+            Assert.AreEqual(mapped ? 0 : 1, source.Admissions);
+            Assert.AreEqual(mapped ? 0 : paged ? 3 : 1, source.Reads);
+            var finalAssignment = await assignments.GetByTargetExactAsync(workspace, RuntimeAssignmentTargetKind.FlowRun, runId, token);
+            Assert.AreEqual(mapped ? RuntimeExecutionMaterialVersions.CoordinatedProcesses : RuntimeExecutionMaterialVersions.CollectionSources,
+                finalAssignment!.Value.ExecutionMaterialVersion);
             if (paged)
             {
                 foreach (var unit in admission.Units.Where(unit => unit.Ordinal < 2))
@@ -120,7 +127,7 @@ public sealed class CollectionSourceExecutionTests
         finally { if (Directory.Exists(path)) Directory.Delete(path, true); }
     }
 
-    private static FlowGraphDefinition Graph(bool paged) => new()
+    private static FlowGraphDefinition Graph(bool paged, bool mapped) => new()
     {
         EntryStep = "input",
         Steps =
@@ -131,7 +138,8 @@ public sealed class CollectionSourceExecutionTests
                 Name = "read",
                 MaximumConcurrency = 2,
                 MaximumItems = 3,
-                Source = new()
+                ItemsMapping = mapped ? JsonSerializer.SerializeToElement("${input.shades}") : null,
+                Source = mapped ? null : new()
                 {
                     Kind = "measurements",
                     Resource = new("daily"),

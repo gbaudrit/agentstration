@@ -6,6 +6,7 @@ using System.Text.Json;
 using Agentstration.Aep.Abstractions;
 using Agentstration.Artifacts;
 using Agentstration.Artifacts.Contracts;
+using Agentstration.Awp.Abstractions;
 using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources;
@@ -38,6 +39,33 @@ public sealed partial class DataSourceDatasetTests : ResourceManagementApiTestBa
 
     private sealed record Fixture(RequestContext Context, ConnectedServiceOperationResource Operation,
         ConnectedServiceOperationRevisionReference OperationReference, StorageRevisionReference Storage);
+
+    private sealed class HoldCollectionPage(HttpMessageHandler transport, TaskCompletionSource paused, bool midPage = false) : DelegatingHandler(transport)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            // With serial admission, the second child request follows the first durable completion.
+            if (midPage && request.RequestUri?.AbsolutePath == AwpProtocol.CreateChildFlowPath && request.Content is not null)
+            {
+                using var child = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token));
+                if (child.RootElement.GetProperty("payload").GetProperty("iteration").GetInt32() == 1)
+                {
+                    paused.TrySetResult();
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
+            }
+            var response = await base.SendAsync(request, token);
+            if (midPage || request.RequestUri?.AbsolutePath != AwpProtocol.ReadCollectionPagePath || !response.IsSuccessStatusCode
+                || request.Content is null)
+                return response;
+            using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token));
+            if (body.RootElement.GetProperty("payload").GetProperty("pageIndex").GetInt32() != 1) return response;
+            response.Dispose();
+            paused.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            throw new InvalidOperationException("The interrupted Worker cannot receive this acknowledgement.");
+        }
+    }
 
     private sealed class SealedOutputInterruption(KnowledgeOutputPublisher inner) : IKnowledgeOutputPublisher
     {

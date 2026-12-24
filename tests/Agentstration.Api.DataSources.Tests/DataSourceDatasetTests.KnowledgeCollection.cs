@@ -1,22 +1,26 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Agentstration.Awp.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.Declarative;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Agentstration.Stores;
+using Agentstration.Web.Console;
+using Agentstration.Web.Features.Flows.Designer;
+using Agentstration.Web.FlowDesigner.Backend;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,8 +32,10 @@ public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
     [DataRow("replacement")]
+    [DataRow("mid-page")]
     [DataRow("expired")]
     [DataRow("withdrawn")]
+    [DataRow("revoked")]
     [DataRow("steady")]
     [DataRow("initial")]
     [DataRow("refresh")]
@@ -48,6 +54,8 @@ public sealed partial class DataSourceDatasetTests
             {
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
                 UsePagedStoreQueries(services);
+                if (scenario == "revoked")
+                    services.Replace(ServiceDescriptor.Singleton<IResourceAccessPolicyService, CollectionAccessPolicy>());
             });
         });
         var services = factory.Services;
@@ -132,7 +140,8 @@ public sealed partial class DataSourceDatasetTests
         var proposal = await offerService.PreviewAsync(bindingAddress, ct);
         var reviewed = await offerService.PublishAsync(bindingAddress, new(proposal.Digest, [new(unit.Uid, operation)]), binding.ETag, ct);
         const string flowName = "read-specimen-collection";
-        var graph = CollectionGraph(binding.Value.Name, reviewed);
+        var midPage = scenario == "mid-page";
+        var graph = CollectionGraph(binding.Value.Name, reviewed, midPage ? 2 : 1);
         var resource = new BootstrapResourceDocument
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -157,9 +166,18 @@ public sealed partial class DataSourceDatasetTests
         if (scenario == "replacement")
         {
             var collection = graph.Steps.OfType<ForeachFlowStepDefinition>().Single();
+            var inaccessible = await catalog.ValidateAsync(collection, ResourceScopeRef.Workspace(fixture.Context.WorkspaceId),
+                ResourceNamespace.Default, ct);
+            Assert.AreEqual("foreach_source_contract_unavailable", inaccessible?.Code);
             var choices = (await client.GetFromJsonAsync<FlowCollectionSourceChoice[]>("/api/flowCollectionSources", ct))!;
             var choice = choices.Single(item => item.Matches(collection.Source!, Owner, ResourceNamespace.Default));
             Assert.IsNotNull(FlowCollectionSourceContract.ItemSchema(choice.ResultSchema, collection.Source!.ArrayPath));
+            var wrongArguments = collection with
+            {
+                Source = collection.Source with { Arguments = JsonSerializer.SerializeToElement("invalid") }
+            };
+            var invalidArguments = await catalog.ValidateAsync(wrongArguments, Owner, ResourceNamespace.Default, ct);
+            Assert.AreEqual("foreach_source_arguments_invalid", invalidArguments?.Code);
             var versionUrl = $"/api/flows/{flowName}/versions/1.0.0?scopeRef=%2Finstance";
             var published = (await client.GetFromJsonAsync<FlowVersionResponse>(versionUrl, ct))!;
             var restored = published.Graph!.Steps.OfType<ForeachFlowStepDefinition>().Single().Source!;
@@ -167,6 +185,7 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(BootstrapResourceApplyResult.Skipped, await flowHandler.ApplyAsync(resource, bootstrap, ct));
             var replayed = (await client.GetFromJsonAsync<FlowVersionResponse>(versionUrl, ct))!;
             Assert.AreEqual(published.DefinitionHash, replayed.DefinitionHash);
+            await VerifyDesignerBindingAsync(client, flowName, restored, ct);
             var invalid = graph with
             {
                 Steps = graph.Steps.Select(step => step == collection ? collection with
@@ -231,7 +250,10 @@ public sealed partial class DataSourceDatasetTests
         var ordinary = await documents.QueryAsync(description.Selection,
             new() { Profile = description.Selection.Contract.Profile, PageSize = 1, Query = Empty }, ct);
         Assert.IsNotNull(ordinary.NextCursor);
-        var aEdition = ordinary.Page.Documents.Single().Value.GetProperty("edition").GetString();
+        var expectedA = await documents.QueryAsync(description.Selection,
+            new() { Profile = description.Selection.Contract.Profile, PageSize = 3, Query = Empty }, ct);
+        var orderedA = expectedA.Page.Documents.Select(document => document.Value.GetRawText()).ToArray();
+        Assert.HasCount(3, orderedA);
 
         var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runs = services.GetRequiredService<FlowRunService>();
@@ -239,10 +261,11 @@ public sealed partial class DataSourceDatasetTests
         var scope = new FlowRunScope(fixture.Context.TenantId, new(fixture.Context.WorkspaceId), fixture.Context.PrincipalId)
         { LogicalScopeRef = Owner };
         string runId;
+        ExecutionOriginEvidence? origin;
         string firstChild;
         DateTimeOffset? firstCompletedAt;
         var queriesBefore = gateway.Queries;
-        await using (var first = await AwpTestWorker.StartAsync(factory, inner => new HoldCollectionPage(inner, paused)))
+        await using (var first = await AwpTestWorker.StartAsync(factory, inner => new HoldCollectionPage(inner, paused, midPage)))
         {
             using var started = await client.PostAsJsonAsync($"/api/flows/{flowName}/runs",
                 new CreateFlowRunRequest(Empty) { ExecutionScopeRef = Owner }, ct);
@@ -256,7 +279,11 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsFalse(prior.Status.IsTerminal(), JsonSerializer.Serialize(prior.Error));
             }
             while (!paused.Task.IsCompleted);
-            Assert.AreEqual(2, gateway.Queries - queriesBefore, "The second page must use its saved provider continuation.");
+            Assert.AreEqual(midPage ? 1 : 2, gateway.Queries - queriesBefore, "Read each requested page once before interruption.");
+            origin = prior.VerifiedOrigin;
+            Assert.IsNotNull(origin);
+            Assert.AreEqual(fixture.Context.PrincipalId, origin.Identity.Uid);
+            Assert.AreEqual(Owner, prior.Scope.AccessScopeRef);
             firstChild = prior.Steps.Single(step => step.StepName == "read").Process!.Units.Single().RunId;
             var completed = (await runs.GetAsync(firstChild, scope, ct))!.Value;
             Assert.AreEqual(FlowRunStatus.Succeeded, completed.Status);
@@ -265,7 +292,7 @@ public sealed partial class DataSourceDatasetTests
             await assignments.InterruptSupersededSessionsAsync(assignment.CurrentAttempt!.WorkerId, new(Guid.NewGuid()), ct);
         }
 
-        if (scenario == "replacement")
+        if (scenario == "replacement" || midPage)
         {
             await using var publisher = await AwpTestWorker.StartAsync(factory);
             var b = await AcquireAsync(client, source.Value.Name);
@@ -273,7 +300,14 @@ public sealed partial class DataSourceDatasetTests
             var head = await documents.ResolveAsync(description.Selection with
             { Mode = DataSourceDocumentSelectionModes.Latest, AcquisitionId = null, AcquisitionUid = null }, ct);
             Assert.AreEqual(b.Uid, head.AcquisitionUid);
+            var current = await documents.QueryAsync(head.Selection,
+                new() { Profile = head.Selection.Contract.Profile, PageSize = 3, Query = Empty }, ct);
+            Assert.AreNotEqual(expectedA.PublicationId, current.PublicationId);
+            Assert.AreNotEqual(expectedA.Page.Documents[0].Value.GetProperty("edition").GetString(),
+                current.Page.Documents[0].Value.GetProperty("edition").GetString());
         }
+        else if (scenario == "revoked")
+            ((CollectionAccessPolicy)services.GetRequiredService<IResourceAccessPolicyService>()).DenyUse(binding.Value);
         else if (scenario == "withdrawn")
             await queryTools.SetExposureAsync(query, false, null, ct);
         clock.Advance(TimeSpan.FromMinutes(scenario == "expired" ? 21 : 5));
@@ -283,6 +317,8 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("data_source_document_cursor_expired", elapsed.Code);
 
         queriesBefore = gateway.Queries;
+        await Assert.ThrowsExactlyAsync<FlowRunNotFoundException>(() =>
+            runs.ResumeCollectionAsync(runId, scope with { PrincipalId = Guid.NewGuid() }, ct));
         using var resumed = await client.PostAsync($"/api/flowRuns/{runId}/resume?scopeRef=%2Finstance", null, ct);
         Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(ct));
         await using var replacement = await AwpTestWorker.StartAsync(factory, clock: clock);
@@ -293,19 +329,31 @@ public sealed partial class DataSourceDatasetTests
             result = (await runs.GetAsync(runId, scope, ct))!.Value;
         }
         while (!result.Status.IsTerminal());
-        if (scenario != "replacement")
+        Assert.IsTrue(ExecutionOriginEvidence.SameInvocation(origin, result.VerifiedOrigin));
+        Assert.AreEqual(Owner, result.Scope.AccessScopeRef);
+        Assert.AreEqual(fixture.Context.WorkspaceId, result.Scope.WorkspaceId.Value);
+        if (scenario != "replacement" && !midPage)
         {
             Assert.AreEqual(FlowRunStatus.Failed, result.Status, JsonSerializer.Serialize(result.Error));
-            Assert.AreEqual(scenario == "expired" ? "foreach_source_lease_expired" : "knowledge_collection_offer_unavailable", result.Error!.Code);
+            Assert.AreEqual(scenario switch
+            {
+                "expired" => "foreach_source_lease_expired",
+                "revoked" => "knowledge_collection_access_denied",
+                _ => "knowledge_collection_offer_unavailable"
+            }, result.Error!.Code);
+            Assert.AreEqual(queriesBefore, gateway.Queries);
             return;
         }
         Assert.AreEqual(FlowRunStatus.Succeeded, result.Status, JsonSerializer.Serialize(result.Error));
-        Assert.AreEqual(3, gateway.Queries - queriesBefore, "Reopen the third page after the cursor expires without rereading admitted pages.");
-        var values = result.Output!.Value.EnumerateArray().ToArray();
-        Assert.HasCount(3, values);
-        Assert.IsTrue(values.All(value => value.GetProperty("edition").GetString() == aEdition));
+        Assert.AreEqual(midPage ? 2 : 3, gateway.Queries - queriesBefore,
+            "Replay admitted pages locally and seek the remaining page after cursor expiry.");
+        CollectionAssert.AreEqual(orderedA, result.Output!.Value.EnumerateArray().Select(value => value.GetRawText()).ToArray());
+        var units = result.Steps.Single(step => step.StepName == "read").Process!.Units.OrderBy(unit => unit.Ordinal).ToArray();
+        CollectionAssert.AreEqual(new[] { 0, 1, 2 }, units.Select(unit => unit.Ordinal).ToArray());
+        Assert.AreEqual(firstChild, units[0].RunId);
         var replay = (await runs.GetAsync(firstChild, scope, ct))!.Value;
         Assert.AreEqual(firstCompletedAt, replay.CompletedAt);
+        if (midPage) return;
 
         var inputSchema = StructuredStorageFixture.Json("""
             {"type":"object","properties":{"knowledgeSourceId":{"type":"string"},"knowledgeSourceUid":{"type":"string"},
@@ -356,8 +404,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.IsNotNull(projectedRun);
         Assert.AreEqual(a.Uid, projection.Inputs.Single().AcquisitionUid);
         var selected = projectedRun.Output!.Value.GetProperty("selection").EnumerateArray().ToArray();
-        Assert.HasCount(3, selected);
-        Assert.IsTrue(selected.All(value => value.GetProperty("edition").GetString() == aEdition));
+        CollectionAssert.AreEqual(orderedA, selected.Select(value => value.GetRawText()).ToArray());
 
         async Task<FlowRun> RunCollectionAsync()
         {
@@ -388,7 +435,29 @@ public sealed partial class DataSourceDatasetTests
         }
     }
 
-    private static FlowGraphDefinition CollectionGraph(string binding, KnowledgeToolOfferPublication reviewed) => new()
+    private static async Task VerifyDesignerBindingAsync(HttpClient client, string name, FlowCollectionSource expected, CancellationToken ct)
+    {
+        var designer = new FlowDesignerBackend(new FlowApiClient(client));
+        var target = new FlowDesignerTarget(ResourceNamespace.Default, name, Owner);
+        var loaded = await designer.LoadAsync(target, ct);
+        var draft = loaded.Resource;
+        var saved = await designer.SaveDraftAsync(target,
+            new(draft.DisplayName, draft.Description, draft.Tags, draft.Definition), loaded.ETag!, ct);
+        var reopened = await designer.LoadAsync(target, ct);
+        Assert.AreEqual(saved.ETag, reopened.ETag);
+        var validation = await designer.ValidateAsync(target, ct);
+        Assert.IsTrue(validation.IsValid, JsonSerializer.Serialize(validation.Issues));
+        var published = await designer.PublishAsync(target, new("1.0.1", Activate: false), ct);
+        var snapshot = await designer.LoadAsync(target with { PublishedVersion = published.Version }, ct);
+        Assert.IsTrue(snapshot.IsReadOnly);
+        foreach (var graph in new[] { reopened.Resource.Definition, snapshot.Resource.Definition })
+        {
+            var binding = graph.Steps.OfType<ForeachFlowStepDefinition>().Single().Source;
+            Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(expected), JsonSerializer.SerializeToElement(binding)));
+        }
+    }
+
+    private static FlowGraphDefinition CollectionGraph(string binding, KnowledgeToolOfferPublication reviewed, int pageSize) => new()
     {
         EntryStep = "input",
         Steps = [new InputFlowStepDefinition { Name = "input" },
@@ -399,7 +468,7 @@ public sealed partial class DataSourceDatasetTests
                 {
                     Kind = "knowledge", Resource = new(binding, Owner, ResourceNamespace.Default),
                     Output = "specimens", Operation = reviewed.Operations.Single().Name, OutputRevision = reviewed.Digest,
-                    Mode = FlowCollectionReadMode.Paged, Arguments = JsonSerializer.SerializeToElement(new { request = new { pageSize = 1 } }),
+                    Mode = FlowCollectionReadMode.Paged, Arguments = JsonSerializer.SerializeToElement(new { request = new { pageSize } }),
                     ArrayPath = ["result", "page", "documents"]
                 }
             },
@@ -412,21 +481,24 @@ public sealed partial class DataSourceDatasetTests
             new("finish", "read", "completed", "completed")]
     };
 
-    private sealed class HoldCollectionPage(HttpMessageHandler transport, TaskCompletionSource paused) : DelegatingHandler(transport)
+    // The test uses an Instance-owned binding. Inject a single Use denial without changing the offer or retained publication.
+    private sealed class CollectionAccessPolicy(ResourceAccessPolicyService policies) : IResourceAccessPolicyService
     {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            var response = await base.SendAsync(request, token);
-            if (request.RequestUri?.AbsolutePath != AwpProtocol.ReadCollectionPagePath || !response.IsSuccessStatusCode
-                || request.Content is null)
-                return response;
-            using var body = JsonDocument.Parse(await request.Content.ReadAsStringAsync(token));
-            if (body.RootElement.GetProperty("payload").GetProperty("pageIndex").GetInt32() != 1) return response;
-            response.Dispose();
-            paused.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            throw new InvalidOperationException("The interrupted Worker cannot receive this acknowledgement.");
-        }
+        private volatile KnowledgeBindingResource? denied;
+        public void DenyUse(KnowledgeBindingResource binding) => denied = binding;
+
+        public Task<ResourceAccessDecision> EvaluateAsync(ResourceAccessIdentity resource, ResourceScopeRef consumer,
+            ResourceAccessAction action, CancellationToken ct) =>
+            action == ResourceAccessAction.Use && consumer == Owner && resource.Uid == denied?.Uid
+                ? Task.FromResult(new ResourceAccessDecision(false, ResourceAccessDecisionReasons.GrantMissing))
+                : policies.EvaluateAsync(resource, consumer, action, ct);
+
+        public Task<IReadOnlyList<ResourceAccessPolicyResponse>> ListAsync(ResourceScopeRef owner, CancellationToken ct) =>
+            policies.ListAsync(owner, ct);
+        public Task<ResourceAccessPolicyResponse?> GetAsync(Guid uid, CancellationToken ct) => policies.GetAsync(uid, ct);
+        public Task<ResourceAccessPolicyResponse> PutAsync(ResourceAccessPolicy policy, string? etag, CancellationToken ct) =>
+            policies.PutAsync(policy, etag, ct);
+        public Task DeleteAsync(Guid uid, string? etag, CancellationToken ct) => policies.DeleteAsync(uid, etag, ct);
     }
 
     private sealed class CollectionClock : TimeProvider
