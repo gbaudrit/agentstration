@@ -29,6 +29,31 @@ public sealed class CsdlDocumentModelTests
     }
 
     [TestMethod]
+    public void RegeneratingLegacyDefaultsPreservesTheBusinessKeyAndHistoricalDefinition()
+    {
+        var previous = Model("""
+            "active":{"$Type":"Edm.Boolean","$DefaultValue":"true"},
+            "score":{"$Type":"Edm.Decimal","$DefaultValue":"12.125"},
+            "when":{"$Type":"Edm.DateTimeOffset","$Precision":7,"$DefaultValue":"2026-03-01t10:20:30.1234567z"}
+            """, """{"$Type":"Edm.Int64","$DefaultValue":"7"}""");
+        const string properties = """
+            "active":{"$Type":"Edm.Boolean","$DefaultValue":true},
+            "score":{"$Type":"Edm.Decimal","$DefaultValue":12.125},
+            "when":{"$Type":"Edm.DateTimeOffset","$Precision":7,"$DefaultValue":"2026-03-01T10:20:30.1234567Z"}
+            """;
+        var current = Model(properties, """{"$Type":"Edm.Int64","$DefaultValue":7}""");
+        current.EnsureAdditiveFrom(previous);
+        Assert.IsTrue(JsonElement.DeepEquals(previous.HistoricalDefaults(), current.HistoricalDefaults()));
+        Assert.AreEqual("2026-03-01T10:20:30.1234567Z",
+            previous.HistoricalDefaults().GetProperty("when").GetProperty("value").GetString());
+        StringAssert.Contains(previous.Query.Schema.GetRawText(), "2026-03-01t10:20:30.1234567z");
+
+        var changedKey = Model(properties, """{"$Type":"Edm.Int64","$DefaultValue":8}""");
+        var error = Assert.ThrowsExactly<AscException>(() => changedKey.EnsureAdditiveFrom(previous));
+        Assert.AreEqual("incompatible_model", error.Code);
+    }
+
+    [TestMethod]
     [DataRow("""{"$Type":"Edm.Int64","$DefaultValue":"invalid"}""")]
     [DataRow("""{"$Type":"Edm.Int32","$DefaultValue":2147483648}""")]
     [DataRow("""{"$Type":"Edm.Decimal","$DefaultValue":"1.00000000000000000000000000001"}""")]
@@ -41,11 +66,11 @@ public sealed class CsdlDocumentModelTests
         Assert.AreEqual("unsupported_model", error.Code);
     }
 
-    private static CsdlDocumentModel Model(string properties)
+    private static CsdlDocumentModel Model(string properties, string key = """{"$Type":"Edm.Guid"}""")
     {
         var content = JsonElement.Parse($$$"""
             {"$Version":"4.01","$EntityContainer":"Structured.Container",
-              "Structured":{"Record":{"$Kind":"EntityType","$Key":["Id"],"Id":{"$Type":"Edm.Guid"},{{{properties}}}},
+              "Structured":{"Record":{"$Kind":"EntityType","$Key":["Id"],"Id":{{{key}}},{{{properties}}}},
                 "Container":{"$Kind":"EntityContainer","Records":{"$Collection":true,"$Type":"Structured.Record"}}
               }}
             """);

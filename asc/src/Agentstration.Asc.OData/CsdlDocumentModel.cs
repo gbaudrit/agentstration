@@ -73,7 +73,7 @@ public sealed class CsdlDocumentModel
             AscValidation.Require(next.FindProperty(oldProperty.Name) is IEdmStructuralProperty,
                 "incompatible_model", "An adopted property cannot be removed.");
             var newProperty = (IEdmStructuralProperty)next.FindProperty(oldProperty.Name);
-            AscValidation.Require(oldProperty.DefaultValueString == newProperty.DefaultValueString,
+            AscValidation.Require(HaveSameDefault(oldProperty, newProperty),
                 "incompatible_model", "An adopted property default cannot change.");
             EnsureType(oldProperty.Type, newProperty.Type);
         }
@@ -132,6 +132,14 @@ public sealed class CsdlDocumentModel
         return result;
     }
 
+    /// <summary>Compares effective defaults across native and legacy JSON representations.</summary>
+    private static bool HaveSameDefault(IEdmStructuralProperty previous, IEdmStructuralProperty next)
+    {
+        if (previous.DefaultValueString == next.DefaultValueString) return true;
+        return previous.DefaultValueString is { } before && next.DefaultValueString is { } after
+            && JsonElement.DeepEquals(ReadDefault(before, previous.Type), ReadDefault(after, next.Type));
+    }
+
     private static JsonElement ReadDefault(string literal, IEdmTypeReference type)
     {
         try
@@ -142,6 +150,10 @@ public sealed class CsdlDocumentModel
             if (value.ValueKind == JsonValueKind.String && type.PrimitiveKind() is EdmPrimitiveTypeKind.Boolean
                 or EdmPrimitiveTypeKind.Int32 or EdmPrimitiveTypeKind.Int64 or EdmPrimitiveTypeKind.Decimal)
                 value = JsonElement.Parse(value.GetString()!);
+            // RFC 3339 permits lowercase time and UTC designators. Normalize only
+            // the effective date-time default for the strict System.Text.Json reader.
+            if (value.ValueKind == JsonValueKind.String && type.PrimitiveKind() == EdmPrimitiveTypeKind.DateTimeOffset)
+                value = JsonSerializer.SerializeToElement(value.GetString()!.ToUpperInvariant());
             AscValidation.Require(value.ValueKind != JsonValueKind.Null, "unsupported_model", "Omit a null default on a nullable property.");
             return Value(value, type, [], 0);
         }
