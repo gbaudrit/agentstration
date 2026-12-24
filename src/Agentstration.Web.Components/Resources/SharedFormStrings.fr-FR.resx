@@ -6,6 +6,7 @@
   <data name="Search" xml:space="preserve">
     <value>Rechercher</value>
   </data>
+  <data name="FilterGroup" xml:space="preserve"><value>Filtres</value></data>
   <data name="Filters" xml:space="preserve">
     <value>Filtres des ressources</value>
   </data>
