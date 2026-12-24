@@ -558,6 +558,13 @@ reseed into a new empty database and a matching Storage configuration.
 Operator-controlled provisioning creates the expected layout in that
 database. Ordinary startup preserves existing tables and stored data.
 
+PostgreSQL seals a staged publication only when its partition, publication
+ID, digest and model digest all match in the same update. If a later
+compatible model attempts to seal the earlier publication, the provider
+returns `version_unavailable` and the staged records stay hidden. An
+authorized retry with the original model and publication evidence can
+still seal the records and recover the same receipt.
+
 ## Diagnosing publication failures
 
 The publication step shows diagnostics explicitly published by the extension in
