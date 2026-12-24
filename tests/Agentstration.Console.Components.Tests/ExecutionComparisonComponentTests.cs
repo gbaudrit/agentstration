@@ -364,9 +364,14 @@ public sealed partial class ExecutionComparisonComponentTests
             var flow = new FlowId("published");
             return new()
             {
-                WorkspaceId = storage, Id = "flow-1", FlowId = flow, FlowVersion = "1.0.0", Status = FlowRunStatus.Cancelled,
+                WorkspaceId = storage,
+                Id = "flow-1",
+                FlowId = flow,
+                FlowVersion = "1.0.0",
+                Status = FlowRunStatus.Cancelled,
                 Scope = new(Guid.NewGuid(), storage, Guid.NewGuid()) { LogicalScopeRef = ResourceScopeRef.Instance },
-                Input = JsonSerializer.SerializeToElement("private-outcome"), CreatedAt = DateTimeOffset.UnixEpoch,
+                Input = JsonSerializer.SerializeToElement("private-outcome"),
+                CreatedAt = DateTimeOffset.UnixEpoch,
                 DefinitionSnapshot = new(ResourceScopeRef.Instance, flow, "1.0.0", null,
                     new DirectFlowDefinition(new FlowTargetReference(FlowTargetKind.Agent, "reader")),
                     new Dictionary<string, string>(), DateTimeOffset.UnixEpoch)
@@ -378,7 +383,9 @@ public sealed partial class ExecutionComparisonComponentTests
             StringAssert.Contains(request.RequestUri!.Query, "scopeRef=%2Finstance");
             var agent = new RuntimeRun
             {
-                Id = "agent-1", Name = "reader", Scope = RuntimeRunScope.Instance(Guid.Empty),
+                Id = "agent-1",
+                Name = "reader",
+                Scope = RuntimeRunScope.Instance(Guid.Empty),
                 Properties = new() { Agent = new("reader", 1), Input = new() { Messages = [] }, Execution = new() },
                 Status = new() { State = RuntimeRunState.Failed, CreatedAt = DateTimeOffset.UnixEpoch, Error = "private-outcome" }
             };
@@ -479,7 +486,9 @@ public sealed partial class ExecutionComparisonComponentTests
             new(Guid.NewGuid(), model, "local", "fixed", "nantes", null, $"participant-{ordinal}", step, null, null, null,
                 DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMilliseconds(ordinal), counts.Total.HasValue, counts)
             {
-                Source = source, CumulativeProviderTotal = cumulative, CumulativeCoverage = coverage,
+                Source = source,
+                CumulativeProviderTotal = cumulative,
+                CumulativeCoverage = coverage,
                 ReceivedToolCallIds = [$"request-{ordinal}"]
             };
 
@@ -500,7 +509,8 @@ public sealed partial class ExecutionComparisonComponentTests
             var deltas = new ComparedUsageDeltas(unknown, unknown, unknown, unknown, "different_observed", "unverified");
             return row with
             {
-                Direct = direct, Inclusive = inclusive,
+                Direct = direct,
+                Inclusive = inclusive,
                 DirectEvidence = new(true, new(1, [new(model, "local", "fixed", direct)]), new(1, [new("nantes", null, direct)]),
                     new(1, [new(step, null, direct)]), new(1, [first])),
                 InclusiveCalls = parallel ? new(2, [first, nested]) : new(1, [first]),
@@ -520,7 +530,8 @@ public sealed partial class ExecutionComparisonComponentTests
             var calls = Enumerable.Range(1, usage.ObservedModelCalls).Select(index =>
                 Call(row.Reference, "rss-fixture-v1", "read", index, new(11, 4, 15), index * 15L) with
                 {
-                    ProviderContribution = "fixture", ModelProfile = "reasoning-default"
+                    ProviderContribution = "fixture",
+                    ModelProfile = "reasoning-default"
                 }).ToArray();
             var toolName = warm || cold ? "query" : "http.get";
             var tools = new ComparedTools(1, 1, "Complete", 150, 1)
@@ -530,7 +541,9 @@ public sealed partial class ExecutionComparisonComponentTests
             };
             return row with
             {
-                Status = "Succeeded", Direct = usage, Inclusive = usage,
+                Status = "Succeeded",
+                Direct = usage,
+                Inclusive = usage,
                 DirectEvidence = row.DirectEvidence with
                 {
                     Models = new(1, [new("rss-fixture-v1", "fixture", "reasoning-default", usage)]),

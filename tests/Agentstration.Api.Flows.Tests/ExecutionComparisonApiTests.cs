@@ -382,8 +382,13 @@ public sealed partial class FlowTests
         { StepExecutionId = step, ParticipantId = "writer" };
         var first = last with
         {
-            Id = Guid.NewGuid(), StartedAt = Now.AddMilliseconds(4), Succeeded = false, AgentName = "reader",
-            ParticipantId = "reader", Model = "second", Usage = new(3, null, null)
+            Id = Guid.NewGuid(),
+            StartedAt = Now.AddMilliseconds(4),
+            Succeeded = false,
+            AgentName = "reader",
+            ParticipantId = "reader",
+            Model = "second",
+            Usage = new(3, null, null)
         };
         var second = first with { Id = Guid.NewGuid(), Succeeded = true, Usage = new(5, 0, 5) };
         foreach (var (call, elapsed) in new[] { (last, 50), (first, 6), (second, 10), (last, 50) })

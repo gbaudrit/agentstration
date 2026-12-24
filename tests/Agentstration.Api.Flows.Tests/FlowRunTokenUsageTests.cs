@@ -126,7 +126,8 @@ public sealed partial class FlowTests
             }]);
             var run = saved with
             {
-                WorkspaceId = workspace, Scope = FlowRunScope.Workspace(caller.TenantId, workspace, caller.PrincipalId),
+                WorkspaceId = workspace,
+                Scope = FlowRunScope.Workspace(caller.TenantId, workspace, caller.PrincipalId),
                 DefinitionSnapshot = saved.DefinitionSnapshot with { Graph = graph }
             };
             await repository.CreateRunAsync(run, default);
