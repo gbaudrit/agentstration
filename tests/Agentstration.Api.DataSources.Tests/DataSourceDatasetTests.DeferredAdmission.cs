@@ -65,7 +65,8 @@ public sealed partial class DataSourceDatasetTests
         var protectedAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "approval-agent", [approvedTool], ct);
         var approvalTarget = target with
         {
-            Id = protectedAgent.Name, Version = protectedAgent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            Id = protectedAgent.Name,
+            Version = protectedAgent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
         var (_, approval) = await SubmitAsync("approval", new OrchestrationFlowDefinition(
             [other, approvalTarget], new SequentialOrchestrationPattern(false)), null, optIn: true);

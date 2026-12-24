@@ -16,7 +16,10 @@ public sealed partial class AwpAssignmentExecutorTests
         var author = AgentMaterial() with { ParticipantId = "author", RevisionId = "draft-v1" };
         var reviewer = AgentMaterial() with
         {
-            ParticipantId = "reviewer", RevisionId = "review-v2", Tools = [tool], DeferredToolIds = [tool.Id]
+            ParticipantId = "reviewer",
+            RevisionId = "review-v2",
+            Tools = [tool],
+            DeferredToolIds = [tool.Id]
         };
         var workflow = new OrchestrationFlowDefinition(
             [new(FlowTargetKind.Agent, author.ParticipantId, "1"), new(FlowTargetKind.Agent, reviewer.ParticipantId, "2")],
@@ -27,7 +30,8 @@ public sealed partial class AwpAssignmentExecutorTests
         var material = new AwpRootFlowExecutionMaterial("material", "1.5", "sha256:material",
             "flowrun-root", "check-draft", "default", "1.0", "sha256:flow",
             JsonSerializer.SerializeToElement("write"), JsonSerializer.SerializeToElement(definition, JsonOptions),
-            [author, reviewer], Guid.NewGuid()) { DeferredWorkflowDeadline = TestNow.AddMinutes(2) };
+            [author, reviewer], Guid.NewGuid())
+        { DeferredWorkflowDeadline = TestNow.AddMinutes(2) };
         var handler = new GraphHandler(TestNow)
         {
             ModelResponseFactory = request =>
@@ -62,7 +66,8 @@ public sealed partial class AwpAssignmentExecutorTests
 
         var next = new AwpAssignmentSession(client, assignment with
         {
-            AttemptId = new(Guid.NewGuid()), Ownership = new("next", 2, TestNow.AddMinutes(5), 15)
+            AttemptId = new(Guid.NewGuid()),
+            Ownership = new("next", 2, TestNow.AddMinutes(5), 15)
         }, TestNow, clock, TimeSpan.FromSeconds(5));
         var resume = material with
         {

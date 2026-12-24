@@ -151,8 +151,12 @@ public sealed class ExecutionInspectionTests
         };
         var retry = first with
         {
-            InvocationId = "retry", StartedAt = now.AddSeconds(2), DurationMilliseconds = 750,
-            Attempt = 2, State = RuntimeRunState.Succeeded, EstimatedResultTokens = 822
+            InvocationId = "retry",
+            StartedAt = now.AddSeconds(2),
+            DurationMilliseconds = 750,
+            Attempt = 2,
+            State = RuntimeRunState.Succeeded,
+            EstimatedResultTokens = 822
         };
         var failure = Entry(run, 2, RuntimeRunEventKind.ToolCallFailed) with { ToolCall = first };
         var success = Entry(run, 3, RuntimeRunEventKind.ToolCallCompleted) with { ToolCall = retry };
