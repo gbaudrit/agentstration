@@ -72,7 +72,9 @@ public sealed partial class DataSourceDatasetTests
         var arraySchema = JsonSerializer.SerializeToElement(new { type = "array", items = itemSchema });
         var sourceSchema = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { specimens = arraySchema }, required = new[] { "specimens" }
+            type = "object",
+            properties = new { specimens = arraySchema },
+            required = new[] { "specimens" }
         });
         var logical = StructuredStorageFixture.InlineSchema(sourceSchema);
         var destination = await storage.AdoptAsync(services, Owner, "colored-specimens", logical,
@@ -95,7 +97,8 @@ public sealed partial class DataSourceDatasetTests
             {
                 Dataset = prepared.Definition.Dataset! with
                 {
-                    Storage = null, Structured = destination,
+                    Storage = null,
+                    Structured = destination,
                     Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromDays(1) }
                 }
             }
@@ -149,7 +152,10 @@ public sealed partial class DataSourceDatasetTests
             Metadata = new() { Name = flowName },
             Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
             {
-                DisplayName = "Read specimens", Version = "1.0.0", Publish = true, Activate = true,
+                DisplayName = "Read specimens",
+                Version = "1.0.0",
+                Publish = true,
+                Activate = true,
                 Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []),
                 Graph = graph
             }, JsonSerializerOptions.Web)
@@ -201,8 +207,12 @@ public sealed partial class DataSourceDatasetTests
                 Metadata = resource.Metadata with { Name = "invalid-specimen-collection" },
                 Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
                 {
-                    DisplayName = "Invalid query binding", Version = "1.0.0", Publish = true, Activate = true,
-                    Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []), Graph = invalid
+                    DisplayName = "Invalid query binding",
+                    Version = "1.0.0",
+                    Publish = true,
+                    Activate = true,
+                    Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []),
+                    Graph = invalid
                 }, JsonSerializerOptions.Web)
             };
             var rejected = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => flowHandler.ApplyAsync(malformed, bootstrap, ct));

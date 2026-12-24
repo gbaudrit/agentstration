@@ -72,8 +72,11 @@ public sealed class FlowAgentConstraintExecutionTests
         var toolName = AgentstrationToolProvider.ToolResourceName(operation);
         using var authored = await client.PutAsJsonAsync("/api/agents/constrained-classifier", new AgentResourceRequest
         {
-            ApiVersion = template.ApiVersion, Kind = template.Kind, Metadata = new() { Name = "constrained-classifier" },
-            ScopeRef = owner, Definition = template.Definition with
+            ApiVersion = template.ApiVersion,
+            Kind = template.Kind,
+            Metadata = new() { Name = "constrained-classifier" },
+            ScopeRef = owner,
+            Definition = template.Definition with
             {
                 DisplayName = "Constrained classifier",
                 Tools = outputContract ? [] : [new(toolName, owner)],
@@ -88,8 +91,13 @@ public sealed class FlowAgentConstraintExecutionTests
         FlowAgentConstraint rule = outputContract ? new FlowOutputContractConstraint { Id = "valid-result", Retries = retries }
             : new FlowToolCallsConstraint
             {
-                Id = "uses-tool", Tool = toolName, Operator = FlowToolCallOperator.Exactly,
-                CountMode = FlowToolCallCountMode.Successful, Count = 2, Correction = correction, Retries = retries
+                Id = "uses-tool",
+                Tool = toolName,
+                Operator = FlowToolCallOperator.Exactly,
+                CountMode = FlowToolCallCountMode.Successful,
+                Count = 2,
+                Correction = correction,
+                Retries = retries
             };
         var resource = ConstraintResource(flow, new("constrained-classifier", ScopeRef: owner), rule);
         if (correction is not null)
@@ -187,8 +195,11 @@ public sealed class FlowAgentConstraintExecutionTests
         const string flow = "unsupported-constraint";
         var missing = ConstraintResource(flow, new(agent!.Metadata.Name), new FlowToolCallsConstraint
         {
-            Id = "required-source", Tool = "unexposed", Operator = FlowToolCallOperator.AtLeast,
-            CountMode = FlowToolCallCountMode.Dispatched, Count = 1
+            Id = "required-source",
+            Tool = "unexposed",
+            Operator = FlowToolCallOperator.AtLeast,
+            CountMode = FlowToolCallCountMode.Dispatched,
+            Count = 1
         });
         var unknown = missing with
         {
@@ -256,8 +267,11 @@ public sealed class FlowAgentConstraintExecutionTests
             new(actor.TenantId, actor.WorkspaceId));
         var rule = new FlowToolCallsConstraint
         {
-            Id = "uses-tool", Tool = selected.Name, Operator = FlowToolCallOperator.Exactly,
-            CountMode = FlowToolCallCountMode.Successful, Count = 2
+            Id = "uses-tool",
+            Tool = selected.Name,
+            Operator = FlowToolCallOperator.Exactly,
+            CountMode = FlowToolCallCountMode.Successful,
+            Count = 2
         };
         var pinned = rule with { ToolUid = selected.Uid, ToolGeneration = selected.Generation };
         foreach (var (name, invalid) in new[]
@@ -321,11 +335,17 @@ public sealed class FlowAgentConstraintExecutionTests
         };
         return new BootstrapResourceDocument
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = FlowResourceKinds.Flow, Metadata = new() { Name = flow },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = FlowResourceKinds.Flow,
+            Metadata = new() { Name = flow },
             Definition = JsonSerializer.SerializeToElement(new DeclarativeFlowDefinition
             {
-                DisplayName = "Tool constraint witness", Version = "1.0.0", Publish = true, Activate = true,
-                Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []), Graph = graph
+                DisplayName = "Tool constraint witness",
+                Version = "1.0.0",
+                Publish = true,
+                Activate = true,
+                Spec = new WorkflowFlowDefinition("input", [new("input", FlowNodeKind.Input)], []),
+                Graph = graph
             }, JsonSerializerOptions.Web)
         };
     }
@@ -388,10 +408,12 @@ public sealed class FlowAgentConstraintExecutionTests
             var count = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Count();
             if (!Corrected && count > 0 || count >= 2)
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                    emptyFirstAnswer && !Corrected ? "" : "classified")) { FinishReason = ChatFinishReason.Stop });
+                    emptyFirstAnswer && !Corrected ? "" : "classified"))
+                { FinishReason = ChatFinishReason.Stop });
             var tool = options!.Tools!.OfType<AIFunctionDeclaration>().Single(option => option.Name == operation);
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
-                [new FunctionCallContent($"call-{Interlocked.Increment(ref toolRequests)}", tool.Name, new Dictionary<string, object?>())])) { FinishReason = ChatFinishReason.ToolCalls });
+                [new FunctionCallContent($"call-{Interlocked.Increment(ref toolRequests)}", tool.Name, new Dictionary<string, object?>())]))
+            { FinishReason = ChatFinishReason.ToolCalls });
         }
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, CancellationToken ct = default) => throw new NotSupportedException();

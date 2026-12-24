@@ -27,7 +27,9 @@ public sealed class FlowAgentReferenceResolver(
         return await ConstraintToolsAsync(authored with
         {
             Version = long.Parse(pinned.Version!, System.Globalization.CultureInfo.InvariantCulture),
-            Namespace = pinned.Namespace, ScopeRef = pinned.ScopeRef, RevisionUid = pinned.RevisionUid
+            Namespace = pinned.Namespace,
+            ScopeRef = pinned.ScopeRef,
+            RevisionUid = pinned.RevisionUid
         }, ct);
     }
 

@@ -118,8 +118,11 @@ public sealed partial class FlowDesignerReadOnlyTests
             Name = "count",
             Source = new()
             {
-                Kind = choice.Kind, Resource = binding, Output = choice.Unit,
-                Operation = choice.Operation, OutputRevision = choice.Revision
+                Kind = choice.Kind,
+                Resource = binding,
+                Output = choice.Unit,
+                Operation = choice.Operation,
+                OutputRevision = choice.Revision
             }
         };
         var inspector = context.Render<FlowCollectionSourceInspector>(parameters => parameters

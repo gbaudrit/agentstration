@@ -50,8 +50,13 @@ public sealed partial class FlowDesignerReadOnlyTests
         context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub { ConstraintTools = [tool, other] });
         var rule = new FlowToolCallsConstraint
         {
-            Id = "verify", Tool = tool.Id, ToolUid = tool.Uid, ToolGeneration = 1,
-            Operator = FlowToolCallOperator.Exactly, CountMode = FlowToolCallCountMode.Successful, Count = 2
+            Id = "verify",
+            Tool = tool.Id,
+            ToolUid = tool.Uid,
+            ToolGeneration = 1,
+            Operator = FlowToolCallOperator.Exactly,
+            CountMode = FlowToolCallCountMode.Successful,
+            Count = 2
         };
         var step = new AgentFlowStepDefinition { Name = "verify", Agent = new("source-reviewer", Version: 1), Constraints = [rule] };
         var editor = context.Render<FlowAgentConstraintEditor>(parameters => parameters

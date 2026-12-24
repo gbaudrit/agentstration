@@ -49,8 +49,11 @@ internal sealed class KnowledgeCollectionSourceReader(
                     {
                         var source = new FlowCollectionSource
                         {
-                            Kind = Kind, Resource = new(binding.Name, scope, binding.Namespace),
-                            Output = offer.UnitKey, Operation = offer.Name, OutputRevision = publication.Digest
+                            Kind = Kind,
+                            Resource = new(binding.Name, scope, binding.Namespace),
+                            Output = offer.UnitKey,
+                            Operation = offer.Name,
+                            OutputRevision = publication.Digest
                         };
                         if (await ResolveAsync(source, owner, ResourceNamespace.Default, ct) is { } choice)
                             choices.Add(choice);

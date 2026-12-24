@@ -97,11 +97,23 @@ public sealed partial class DataSourceDatasetTests
             total_count = alertCount,
             results = Enumerable.Range(0, alertCount).Select(index => new
             {
-                id = $"alerte-{index}", titre = $"Alerte {index}", detail = "<p>Message d'alerte</p>", importance = "information",
-                debut = "2026-11-17T10:00:00Z", fin = "2026-11-17T12:00:00Z", status = "active",
-                lieu_nom_complet = (string?)null, lieu_adresse = (string?)null, lieu_ville = "Nantes", lieu_codepostal = (int?)44000,
-                lieu_quartier = (string?)null, lieu_theme = (string?)null, lieu_categorie = (string?)null,
-                lieu_type = (string?)null, lieu_site_web = (string?)null, geolocalisation = new { lon = -1.55, lat = 47.21 }
+                id = $"alerte-{index}",
+                titre = $"Alerte {index}",
+                detail = "<p>Message d'alerte</p>",
+                importance = "information",
+                debut = "2026-11-17T10:00:00Z",
+                fin = "2026-11-17T12:00:00Z",
+                status = "active",
+                lieu_nom_complet = (string?)null,
+                lieu_adresse = (string?)null,
+                lieu_ville = "Nantes",
+                lieu_codepostal = (int?)44000,
+                lieu_quartier = (string?)null,
+                lieu_theme = (string?)null,
+                lieu_categorie = (string?)null,
+                lieu_type = (string?)null,
+                lieu_site_web = (string?)null,
+                geolocalisation = new { lon = -1.55, lat = 47.21 }
             }).ToArray()
         });
         var rss = await PrepareAsync(services, declareAcquisitionOutput: false, resourceSuffix: "news",
@@ -133,7 +145,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
         var applied = await ApplyProfileAsync();
         Assert.IsTrue(applied.Definition.Resources.Any(resource => resource is
-            { Kind: FlowResourceKinds.Flow, Name: "nantes-classification", Disposition: BootstrapResourceDisposition.Create }));
+        { Kind: FlowResourceKinds.Flow, Name: "nantes-classification", Disposition: BootstrapResourceDisposition.Create }));
 
         var classifierModel = (await client.GetFromJsonAsync<ModelProfileResource>("/api/modelprofiles/nantes-ollama-classifier?scopeRef=%2Finstance", ct))!;
         Assert.AreEqual(ModelOutputFormat.JsonObject, classifierModel.Definition.Output.Format);
@@ -405,7 +417,7 @@ public sealed partial class DataSourceDatasetTests
                 {
                     return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
                         [new FunctionCallContent("corpus-query", "nantes_corpus_query", new Dictionary<string, object?> { ["query"] = Empty, ["limit"] = 25 })]))
-                        { FinishReason = ChatFinishReason.ToolCalls });
+                    { FinishReason = ChatFinishReason.ToolCalls });
                 }
                 CorpusResult = JsonSerializer.SerializeToElement(result.Result);
                 return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Corpus consulté.")) { FinishReason = ChatFinishReason.Stop });

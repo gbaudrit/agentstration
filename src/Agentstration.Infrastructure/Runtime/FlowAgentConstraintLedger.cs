@@ -238,7 +238,8 @@ public sealed class FlowAgentConstraintLedger(IRuntimeExecutionStateStore states
             "agent_constraint_model_request_changed" => "The Agent model request differs from the recorded turn.",
             "agent_constraint_state_limit" => "The Agent constraint state exceeds its durable payload limit.",
             _ => "The Agent constraint operation could not complete."
-        }) { IsPublicDiagnostic = true };
+        })
+        { IsPublicDiagnostic = true };
 
     private sealed record ModelResponse(string RequestDigest, RuntimeGovernedModelResponse Response);
     private sealed record Call(string Tool, string ArgumentDigest, bool Finished, bool Refused, string? Failure);

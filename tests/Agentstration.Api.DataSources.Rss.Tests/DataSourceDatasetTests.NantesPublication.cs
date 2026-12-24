@@ -156,13 +156,25 @@ public sealed partial class DataSourceDatasetTests
             new Dictionary<string, RuntimeBoundResourceReference> { ["target"] = new(address, stored.Uid) });
         var call = new ToolExecutionContext
         {
-            ScopeRef = Owner, RunId = exposure.RunId, InvocationId = exposure.InvocationId,
-            BoundInvocationId = exposure.InvocationId, BoundParticipantId = exposure.ParticipantId, BoundExposure = exposure,
-            ToolId = source.Address.Name, ToolName = exposure.Alias, ToolCallId = "query",
-            ToolScopeRef = source.Address.ScopeRef, ToolNamespace = source.Address.Namespace, ToolUid = source.Uid,
-            ToolGeneration = source.Generation, ToolProviderId = source.Provider.Name, ToolProviderScopeRef = source.Provider.ScopeRef,
-            ToolProviderNamespace = source.Provider.Namespace, ToolProviderUid = source.ProviderUid,
-            ToolProviderGeneration = source.ProviderGeneration, ExternalToolId = source.ExternalId,
+            ScopeRef = Owner,
+            RunId = exposure.RunId,
+            InvocationId = exposure.InvocationId,
+            BoundInvocationId = exposure.InvocationId,
+            BoundParticipantId = exposure.ParticipantId,
+            BoundExposure = exposure,
+            ToolId = source.Address.Name,
+            ToolName = exposure.Alias,
+            ToolCallId = "query",
+            ToolScopeRef = source.Address.ScopeRef,
+            ToolNamespace = source.Address.Namespace,
+            ToolUid = source.Uid,
+            ToolGeneration = source.Generation,
+            ToolProviderId = source.Provider.Name,
+            ToolProviderScopeRef = source.Provider.ScopeRef,
+            ToolProviderNamespace = source.Provider.Namespace,
+            ToolProviderUid = source.ProviderUid,
+            ToolProviderGeneration = source.ProviderGeneration,
+            ExternalToolId = source.ExternalId,
             Arguments = JsonSerializer.SerializeToElement(new { query = Empty, limit = count })
         };
         var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);

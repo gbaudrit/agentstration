@@ -36,7 +36,9 @@ public sealed partial class DataSourceDocumentAccessService
             var pin = await prepareLatest(source, selection, workspace.TenantId, workspace.WorkspaceId, ct);
             selection = selection with
             {
-                Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = pin.Id, AcquisitionUid = pin.Uid
+                Mode = DataSourceDocumentSelectionModes.Exact,
+                AcquisitionId = pin.Id,
+                AcquisitionUid = pin.Uid
             };
         }
         var acquisition = await ResolveAcquisitionAsync(selection, request.AcquisitionId, workspace, ct);
@@ -48,7 +50,9 @@ public sealed partial class DataSourceDocumentAccessService
 
         var exact = selection with
         {
-            Mode = DataSourceDocumentSelectionModes.Exact, AcquisitionId = acquisition.Name, AcquisitionUid = acquisition.Uid
+            Mode = DataSourceDocumentSelectionModes.Exact,
+            AcquisitionId = acquisition.Name,
+            AcquisitionUid = acquisition.Uid
         };
         var leaseId = "collection-" + admissionId.ToString("N");
         var expiresAt = clock.GetUtcNow() + RetainedTraversalLifetime;
@@ -142,7 +146,10 @@ public sealed partial class DataSourceQueryService
         var effective = profile.Apply(query.Definition, query.Shape, request);
         var admitted = await documents.AdmitTraversalAsync(selection, new()
         {
-            Query = effective, Profile = selection.Contract.Profile, PageSize = request.PageSize, AcquisitionId = request.AcquisitionId
+            Query = effective,
+            Profile = selection.Contract.Profile,
+            PageSize = request.PageSize,
+            AcquisitionId = request.AcquisitionId
         }, admissionId, prepareLatest, ct);
         return new(reference with { Version = query.Version }, query.Uid, query.DefinitionDigest, query.ContractDigest, admitted);
     }

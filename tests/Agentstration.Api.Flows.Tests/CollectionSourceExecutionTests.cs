@@ -54,7 +54,8 @@ public sealed class CollectionSourceExecutionTests
             var started = await client.PostAsJsonAsync($"/api/flows/{flowName}/runs",
                 new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new
                 {
-                    batch = "morning", shades = new[] { new { shade = "red" }, new { shade = "green" }, new { shade = "blue" } }
+                    batch = "morning",
+                    shades = new[] { new { shade = "red" }, new { shade = "green" }, new { shade = "blue" } }
                 })), token);
             Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, await started.Content.ReadAsStringAsync(token));
             var body = await started.Content.ReadFromJsonAsync<JsonElement>(token);
