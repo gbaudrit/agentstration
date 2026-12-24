@@ -208,6 +208,61 @@ class ImageContracts(unittest.TestCase):
         self.assertEqual(1, run.call_count)
         self.assertEqual("inspect", run.call_args.args[0][1])
 
+    def test_partial_release_retries_only_the_missing_destination_with_the_same_archive(self):
+        path, delivery = self.delivery()
+        manifest = b'{"schemaVersion":2,"manifests":[]}'
+        delivery.update(repository="owner/repo", digest="sha256:" + hashlib.sha256(manifest).hexdigest())
+        path.write_text(json.dumps(delivery))
+        tag = "extension/foundry/v" + self.entry["version"]
+        missing = subprocess.CompletedProcess([], 1, stderr=b"manifest unknown")
+        existing = subprocess.CompletedProcess([], 0, stdout=manifest)
+        copied = subprocess.CompletedProcess([], 0)
+
+        def publish(registry):
+            with patch("sys.argv", ["images.py", "publish", "--delivery", str(path),
+                                    "--authfile", str(self.directory / "fixture.json"),
+                                    "--registry", registry, "--namespace", "owner", "--release-tag", tag]):
+                images.main()
+
+        responses = [missing, copied, missing, subprocess.CalledProcessError(1, ["skopeo", "copy"]),
+                     existing, missing, copied]
+        with patch.object(images, "output", return_value=delivery["sourceSha"]), \
+                patch.object(images, "private_package") as privacy, patch("builtins.print"), \
+                patch.object(images.subprocess, "run", side_effect=responses) as run:
+            publish("ghcr")
+            with self.assertRaises(subprocess.CalledProcessError):
+                publish("dockerhub")
+            hub = self.directory / "publication-dockerhub.json"
+            self.assertFalse(hub.exists())
+            private = self.directory / "publication-ghcr.json"
+            receipt = private.read_bytes()
+            publish("ghcr")
+            publish("dockerhub")
+        self.assertEqual(4, privacy.call_count)
+        self.assertEqual(receipt, private.read_bytes())
+        copies = [call.args[0] for call in run.call_args_list if call.args[0][:2] == ["skopeo", "copy"]]
+        version = self.entry["version"]
+        self.assertEqual([f"docker://ghcr.io/owner/repo-extension-foundry:{version}",
+                          f"docker://docker.io/owner/extension-foundry:{version}",
+                          f"docker://docker.io/owner/extension-foundry:{version}"], [cmd[-1] for cmd in copies])
+        for cmd in copies:
+            self.assertEqual("oci-archive:" + str(self.directory / delivery["archive"]), cmd[-2])
+            self.assertIn("--preserve-digests", cmd)
+        for destination in (private, hub):
+            data = json.loads(destination.read_text())
+            self.assertEqual(delivery["sourceSha"], data["sourceSha"])
+            self.assertTrue(data["reference"].endswith("@" + delivery["digest"]))
+
+    def test_preview_without_a_release_tag_cannot_publish_to_docker_hub(self):
+        path, _ = self.delivery()
+        with patch("sys.argv", ["images.py", "publish", "--delivery", str(path), "--registry", "dockerhub",
+                                "--authfile", "unused", "--namespace", "owner"]), \
+                patch.object(images, "output", return_value="a" * 40), patch.object(images, "copy_archive") as copy:
+            with self.assertRaisesRegex(ValueError, "matching release tag"):
+                images.main()
+            copy.assert_not_called()
+        self.assertFalse((self.directory / "publication-dockerhub.json").exists())
+
     def test_public_package_is_rejected(self):
         result = subprocess.CompletedProcess([], 0, stdout='{"visibility":"public"}', stderr="")
         with patch.object(images, "output", return_value="User"), patch.object(images.subprocess, "run", return_value=result):
