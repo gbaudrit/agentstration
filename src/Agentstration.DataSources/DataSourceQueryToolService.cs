@@ -175,7 +175,8 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.ResourcesWrite, ct);
         var exposure = await SetExposureCoreAsync(query, enabled, updateToVersion, ct);
         var selection = query.Definition.Selection;
-        await SynchronizeToolSetAsync(query.ScopeRef!.Value, selection.SourceUid, selection.Source, ct);
+        if (selection.StorePublication is null)
+            await SynchronizeToolSetAsync(query.ScopeRef!.Value, selection.SourceUid, selection.Source, ct);
         return exposure;
     }
 
@@ -256,6 +257,9 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             || owner != reference.QueryUid.ToString("D"))) throw DataSourceQueryService.Error("data_source_query_tool_conflict");
         // Verify the selected acquisition and query contract without physically executing a query.
         var selection = selected.Definition.Selection;
+        var standalone = selection.StorePublication is not null;
+        if (standalone && request.Acquisition is not null)
+            throw DataSourceQueryService.Error("data_source_query_acquisition_not_applicable");
         if (request.Acquisition is not null)
             selection = selection with
             {
@@ -278,6 +282,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             bindings.Add(new LiteralToolArgumentBinding { Path = "/request/acquisitionId", Value = JsonSerializer.SerializeToElement(request.Acquisition.Id) });
         }
         else bindings.Add(new OmittedToolArgumentBinding { Path = "/acquisition" });
+        if (standalone) bindings.Add(new OmittedToolArgumentBinding { Path = "/request/acquisitionId" });
         ToolRelayTarget target;
         if (managed) target = await native.ResolveGovernedAsync(scope, ct);
         else
@@ -288,9 +293,10 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         }
         var annotations = new Dictionary<string, string>
         {
-            ["agentstration.io/query-uid"] = reference.QueryUid.ToString("D"),
-            ["agentstration.io/data-source-uid"] = selected.Definition.Selection.SourceUid.ToString("D")
+            ["agentstration.io/query-uid"] = reference.QueryUid.ToString("D")
         };
+        // A standalone selection uses the Store UID and has no Data Source owner or ToolSet.
+        if (!standalone) annotations[SourceAnnotation] = selection.SourceUid.ToString("D");
         if (managed)
         {
             annotations["agentstration.io/query-managed"] = reference.QueryUid.ToString("D");
@@ -310,17 +316,19 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
                     DisplayName = request.DisplayName,
                     Version = request.Version,
                     Publish = true,
-                    Description = (selection.Direct ? "Query the connected Data Source '" : "Read documents already acquired from Data Source '")
+                    Description = (standalone ? "Read a sealed publication from Store '"
+                        : selection.Direct ? "Query the connected Data Source '" : "Read documents already acquired from Data Source '")
                         + selected.Definition.Selection.Source.Name
                         + "' using saved Query '" + selected.Definition.DisplayName + "' (" + reference.Query.Name + "). "
                         + "All caller inputs are optional. Call with {} on the first call. "
-                        + (selection.Direct ? "An initial call reads the connected source. Leave request.acquisitionId empty. "
+                        + (standalone ? "The Query selects the sealed publication. Omit request.acquisitionId. "
+                            : selection.Direct ? "An initial call reads the connected source. Leave request.acquisitionId empty. "
                             : request.Acquisition is null ? "The server automatically selects the latest successful retained acquisition. request.acquisitionId is optional, only for an explicitly requested acquisition; otherwise omit it. "
                             : "The configured acquisition is selected automatically. ")
                         + "Authorization is handled by the platform; do not ask the user for credentials or technical UIDs. "
                         + (managed ? "Resolve the latest compatible published Query version at each initial call." : reference.Version is null
                         ? "Resolve the latest published Query version at each initial call." : "Use exact Query version " + reference.Version + ".")
-                        + " request.pageSize is optional. For a next page use request.cursor from the previous result. Query and acquisition stay fixed throughout pagination.",
+                        + " request.pageSize is optional. For a next page use request.cursor from the previous result. The Query and selected data stay fixed throughout pagination.",
                     Target = target,
                     Bindings = bindings,
                     RequiresApproval = request.RequiresApproval
@@ -328,7 +336,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             }, existing?.ETag, existing is null, ct);
         }
         catch (ToolDefinitionValidationException e) { throw new DataSourceValidationException(e.Code, "The Query Tool publication is invalid."); }
-        if (!managed)
+        if (!managed && !standalone)
             await SynchronizeToolSetAsync(scope, selection.SourceUid, selection.Source, ct);
         return new(AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(request.Name, request.Version)), scope, ns);
     }
@@ -337,8 +345,8 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
     {
         var queryValues = await queries.ListAsync(scope, sourceUid, ct);
         var ownedQueries = queryValues.ToDictionary(q => q.Value.Uid, q => q.Value);
-        var versions = await resources.ListVisibleAsync<ToolDefinitionVersionResource>(scope, ToolResourceKinds.ToolDefinitionVersion, 0, 10001, ct);
-        if (versions.Count > 10000) throw DataSourceQueryService.Error("data_source_query_inventory_limit");
+        var versions = await DataSourceQueryService.ReadInventoryAsync(10000, (skip, take, token) =>
+            resources.ListVisibleAsync<ToolDefinitionVersionResource>(scope, ToolResourceKinds.ToolDefinitionVersion, skip, take, token), ct);
         Dictionary<Guid, DataSourceQueryExposure> exposures = [];
         List<DataSourceQueryToolPublication> result = [];
         foreach (var version in versions.Select(v => v.Value))

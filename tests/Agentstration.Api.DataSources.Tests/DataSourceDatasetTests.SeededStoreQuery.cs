@@ -118,11 +118,54 @@ public sealed partial class DataSourceDatasetTests
         var tool = await toolService.EnsureGenericAsync(workspace, ResourceNamespace.Default, default);
         var exactVersion = reference with { Version = version.Version };
 
-        async Task<DataSourceQueryExecutionResult> RunToolAsync(DataSourceQueryExecutionRequest request)
+        var ns = ResourceNamespace.Default;
+        var endpoint = $"/api/datasourcequeries/{reference.Query.Name}/tools?scopeRef={Uri.EscapeDataString(workspace.Value)}&namespace={ns.Value}";
+        var publication = new PublishDataSourceQueryToolRequest("read-titles", "Read titles", "1.0.0", version.Version);
+        var definition = new ScopedResourceAddress(workspace, ns, ToolResourceKinds.ToolDefinition, publication.Name);
+        var published = new ScopedResourceAddress(workspace, ns, ToolResourceKinds.ToolDefinitionVersion,
+            ToolDefinitionService.VersionName(publication.Name, publication.Version));
+        using var refused = await client.PostAsJsonAsync(endpoint, publication with { Acquisition = new("foreign", Guid.NewGuid()) });
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        Assert.IsNull(await resources.GetExactAsync<ToolDefinitionResource>(definition, default));
+        Assert.IsNull(await resources.GetExactAsync<ToolDefinitionVersionResource>(published, default));
+        using var created = await client.PostAsJsonAsync(endpoint, publication);
+        Assert.AreEqual(HttpStatusCode.OK, created.StatusCode, await created.Content.ReadAsStringAsync());
+        var dedicated = (await created.Content.ReadFromJsonAsync<ResourceReference>())!;
+        var saved = (await resources.GetExactAsync<ToolDefinitionResource>(definition, default))!.Value;
+        Assert.AreEqual(reference.QueryUid.ToString("D"), saved.Metadata.Annotations["agentstration.io/query-uid"]);
+        Assert.IsFalse(saved.Metadata.Annotations.ContainsKey("agentstration.io/data-source-uid"));
+
+        var exposureEndpoint = $"/api/datasourcequeries/{reference.Query.Name}/exposure?scopeRef={Uri.EscapeDataString(workspace.Value)}&namespace={ns.Value}";
+        using var exposed = await client.PutAsJsonAsync(exposureEndpoint, new DataSourceQueryExposureRequest(true));
+        Assert.AreEqual(HttpStatusCode.OK, exposed.StatusCode, await exposed.Content.ReadAsStringAsync());
+        var exposure = (await exposed.Content.ReadFromJsonAsync<DataSourceQueryExposure>())!;
+        Assert.IsTrue(exposure.Enabled);
+        Assert.IsNotNull(exposure.Tool);
+        Assert.AreEqual(version.ContractDigest, exposure.ContractDigest);
+        Assert.IsNull(await toolService.GetToolSetAsync(workspace, evidence.StoreUid, default));
+        Assert.IsNotNull(version.Shape);
+        Assert.IsFalse(version.Shape.RequestSchema.GetProperty("properties").TryGetProperty("acquisitionId", out _));
+        foreach (var relay in new[] { dedicated, exposure.Tool })
         {
-            using var response = await client.PostAsJsonAsync($"/api/tools/{tool.Name}/run?scopeRef={Uri.EscapeDataString(workspace.Value)}",
-                new RunToolRequest(JsonSerializer.SerializeToElement(new { query = exactVersion, contract = version.ContractDigest, request },
-                    JsonSerializerOptions.Web), ToolRunMode.Execute));
+            var actual = (await resources.GetExactAsync<ToolResource>(new(workspace, ns, ToolResourceKinds.Tool, relay.Name), default))!.Value;
+            var contract = actual.Definition.Schema!;
+            var parameters = contract.Input.GetProperty("properties");
+            Assert.IsFalse(parameters.TryGetProperty("acquisition", out _));
+            Assert.IsFalse(parameters.GetProperty("request").GetProperty("properties").TryGetProperty("acquisitionId", out _));
+            if (relay == exposure.Tool)
+            {
+                Assert.IsTrue(JsonElement.DeepEquals(version.Shape.RequestSchema, parameters.GetProperty("request")));
+                Assert.IsTrue(JsonElement.DeepEquals(version.Shape.ResultSchema, contract.Output!.Value));
+            }
+        }
+
+        async Task<DataSourceQueryExecutionResult> RunToolAsync(DataSourceQueryExecutionRequest request, ResourceReference? relay = null)
+        {
+            var name = relay?.Name ?? tool.Name;
+            var arguments = relay is not null ? JsonSerializer.SerializeToElement(new { request }, JsonSerializerOptions.Web)
+                : JsonSerializer.SerializeToElement(new { query = exactVersion, contract = version.ContractDigest, request }, JsonSerializerOptions.Web);
+            using var response = await client.PostAsJsonAsync($"/api/tools/{name}/run?scopeRef={Uri.EscapeDataString(workspace.Value)}",
+                new RunToolRequest(arguments, ToolRunMode.Execute));
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
             var result = (await response.Content.ReadFromJsonAsync<RunToolResponse>())!;
             Assert.AreEqual("completed", result.Status);
@@ -156,6 +199,12 @@ public sealed partial class DataSourceDatasetTests
         VerifyPage(initial, "A", 0);
         var pinned = await RunToolAsync(new() { PageSize = 1 });
         VerifyPage(pinned, "A", 0);
+        var namedPage = await RunToolAsync(new() { PageSize = 1 }, dedicated);
+        VerifyPage(namedPage, "A", 0);
+        var managedPage = await RunToolAsync(new() { PageSize = 1 }, exposure.Tool);
+        VerifyPage(managedPage, "A", 0);
+        Assert.IsNotNull(managedPage.NextCursor);
+        Assert.IsNotNull(namedPage.NextCursor);
         Assert.IsNotNull(initial.NextCursor);
         Assert.IsNotNull(pinned.NextCursor);
         Assert.AreNotEqual(initial.NextCursor, pinned.NextCursor);
@@ -191,6 +240,12 @@ public sealed partial class DataSourceDatasetTests
         var next = await RunToolAsync(new() { Cursor = pinned.NextCursor });
         VerifyPage(continuation, "B", 1);
         VerifyPage(next, "B", 1);
+        var namedNext = await RunToolAsync(new() { Cursor = namedPage.NextCursor }, dedicated);
+        VerifyPage(namedNext, "B", 1);
+        var managedNext = await RunToolAsync(new() { Cursor = managedPage.NextCursor }, exposure.Tool);
+        VerifyPage(managedNext, "B", 1);
+        Assert.IsNull(managedNext.NextCursor);
+        Assert.IsNull(namedNext.NextCursor);
         Assert.IsNull(continuation.NextCursor);
         Assert.IsNull(next.NextCursor);
         VerifyPage(await queries.ExecuteAsync(reference, new() { PageSize = 1 }, null, null, default), "A", 0);
