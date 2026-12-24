@@ -78,11 +78,11 @@ Run both fast and integration solutions for complete required functional validat
 
 The seven API integration test assemblies cover Flows, Execution, Resources, DataSources, DataSources.Rss, Artifacts and the remaining API routes. They share test-root fixtures, run in separate processes and participate in Integration and coverage. See [the resource-family split](ci-memory-1181.md) for the initial distribution.
 
-On the Knowledge and Memory branch, the [hosted measurements at 73365d53](https://github.com/gbaudrit/agentstration/actions/runs/51447997879) exceeded three process budgets. Projection, transformation and associated Bootstrap cases now share the process that already covers RSS materialization. Startup completion scenarios run with the other Bootstrap scenarios. Phased enrollment runs with automatic enrollment. All six modules retain their existing filters, limits and coverage shards.
+On the Knowledge and Memory branch, the [hosted measurements at 73365d53](https://github.com/gbaudrit/agentstration/actions/runs/51447997879) exceeded three process budgets. Projection and transformation cases now share the process that already covers RSS materialization. The nine Data Source Bootstrap cases stay with DataSources. Its 104 discovered cases include 28 provider-dependent rows. The remaining 76 execute in the default profile and count toward the existing minimum of 75. Microsoft.Testing.Platform excludes skipped rows when enforcing this minimum. Startup completion scenarios run with the other Bootstrap scenarios. Phased enrollment runs with automatic enrollment. All six modules retain their existing filters, limits and coverage shards.
 
 | Modules (Agentstration prefix and Tests suffix omitted) | Cases before | Cases after | Coverage | Failure threshold per process (MiB) |
 | --- | ---: | ---: | --- | ---: |
-| Api.DataSources and Api.DataSources.Rss | 137 + 11 | 95 + 53 | A | 2432 |
+| Api.DataSources and Api.DataSources.Rss | 137 + 11 | 104 + 44 | A | 2432 |
 | Management.Bootstrap.Startup and Management.Bootstrap.Scenarios | 25 + 6 | 22 + 9 | A | 700 |
 | Management.Aep and Management.Aep.Automatic | 43 + 6 | 39 + 10 | B | 1024 |
 
@@ -142,6 +142,8 @@ The [CI memory investigation for PR #1181](ci-memory-1181.md) retains the eviden
 Bootstrap retains its original 500/700 MiB warning/failure limits in both the framework and scenario processes. The [PR #1224 investigation](ci-memory-1224.md) records the cumulative working-set breach and the unchanged 60-case inventory. Both modules remain in Integration and coverage shard A; module concurrency is unchanged.
 
 The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET 10.0.10/10.0.11, collected during #298. `Agentstration.Management.Api.Tests` was recalibrated during #745 from 108-test Release runs: 1784.1 MiB peak working set on Ubuntu 24.04.5 with .NET 10.0.12 and 1757.6 MiB on Windows 11 10.0.26200 with .NET 10.0.11. `Agentstration.Management.Security.Tests` was recalibrated from 59-test runs in the same change: 1193.7 MiB on Ubuntu and 1127.6 MiB on Windows. The consolidated `Agentstration.Api.Tests` baseline was collected on the same Windows build with .NET 10.0.11 during #142: 191 tests in 200 seconds, 1503.7 MiB peak working set, 1176.6 MiB peak private memory, and 1621.2 MiB aggregate `dotnet` working set. A warning is evidence to review the Linux and Windows trend; a failure caps regression relative to the retained baseline. Adjust these values only after retaining representative artifacts from both runner families.
+
+The minimums in this historical table reflect the corresponding baseline. See the [hosted module definitions](https://github.com/gbaudrit/agentstration/blob/01f887a05c6cbaeafb67fca2727b5856e9faa6da/.github/workflows/ci.yml#L318-L338) for currently enforced counts and the [Integration lane](#integration-lane) for the Knowledge and Memory redistribution.
 
 | Module | Baseline peak (MiB) | Warning (MiB) | Failure (MiB) | Minimum tests |
 | --- | ---: | ---: | ---: | ---: |
