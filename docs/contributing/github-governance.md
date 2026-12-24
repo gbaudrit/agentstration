@@ -23,20 +23,23 @@ Documentation validation and publication remain independent in `documentation.ym
 
 Blank issues are disabled. Contributors choose one of the structured forms under `.github/ISSUE_TEMPLATE/`:
 
-| Form | Use when | Default label |
+| Form | Use when | Default labels |
 |---|---|---|
 | Bug report | Existing behavior contradicts an expectation and can be reproduced | `bug` |
 | Feature request | The primary outcome is a new user-facing or product capability | `enhancement` |
 | Technical task | The primary motivation is architecture, refactoring, performance, testing, security, technical debt, technical documentation, or developer experience | `technical-task` |
 | Task Group | Optional cohesive and delegable group of Tasks or Review Tasks under a Stage | `technical-task` |
 | Security review — Stage | Coordinated security qualification of an implementation Feature | `technical-task` |
-| Security review — specialized Review Task | Evidence-backed review of a defined security objective within a review Stage | `technical-task` |
-| UX review — Stage or specialized Review Task | Qualification of applicable user experience objectives, not reusable Playwright scenario work | `technical-task` |
+| Security review — specialized Review Task | Evidence-backed review of a defined security objective within a review Stage | `review:security` + `review:security:<specialization>` |
+| UX review — Stage | Coordinated UX qualification of an implementation Feature | `technical-task` |
+| UX review — specialized Review Task | Qualification of applicable user experience objectives, not reusable Playwright scenario work | `review:ux` + `review:ux:<specialization>` |
+| Feature / Stage readiness Review Task | Independent qualification of prerequisites to begin work | `review:readiness` + `review:readiness:feature` or `review:readiness:stage` |
+| Operational review | Evidence-backed qualification in an approved operational context | `review:operational` |
 | Epic architecture and planning Stage | Frame and approve an Epic before implementation | `technical-task` |
 | Epic integration preparation Stage | Coordinate transverse production and consolidated candidate preparation | `technical-task` |
-| Epic delivery validation Review Task | Independently qualify the consolidated candidate before main integration | `technical-task` |
+| Epic delivery validation Review Task | Independently qualify the consolidated candidate before main integration | `review:delivery` + `review:delivery:epic` |
 | Remediation Stage | Coordinate corrective Bugs discovered during qualification | `technical-task` |
-| Feature delivery validation | Final evidence-based convergence Review Task directly under a Feature | `technical-task` |
+| Feature delivery validation | Final evidence-based convergence Review Task directly under a Feature | `review:delivery` + `review:delivery:feature` |
 
 Issue titles and bodies use English. Use short, explicit noun phrases (typically 2–6 words) for Epics and Features, contextual capability-and-phase titles for Stages (e.g. `Store management security review`), concise explicit outcome-oriented noun phrases for Task Groups (e.g. `Context Provider contracts`), action-oriented titles for Tasks and Review Tasks, and observable incorrect behavior for Bugs. Avoid redundant parent context and type, milestone or priority prefixes. The forms collect the affected area and classification as structured fields; maintainers may translate them into more specific labels during triage.
 
@@ -93,7 +96,23 @@ A milestone represents a planned release or delivery increment only, not a devel
 
 During the migration of historical development-grouping milestones, create or reuse one root Epic for each coherent initiative, including initiatives with a single initial Feature. Preserve current milestone assignments, issue IDs, native relationships, scope, status and evidence while reconciling; do not move or close historical milestones until the maintainer explicitly authorizes that migration. Once authorized, remove historical grouping assignments and assign the relevant deliverables to actual release milestones without changing their qualification state. A historical milestone is not evidence that a release has been planned.
 
-Native types are independent of labels: preserve `enhancement`, `technical-task` or `bug` according to the form. Review Task retains `technical-task`; dedicated forms set the exact native type, and API clients set and verify it explicitly. Use the Technical task form for evidence-only reviews without a specialized form. When actively reconciling existing issues, retype evidence-only Tasks to Review Task without replacing the issue, changing status or losing labels, milestones, relationships or evidence. Retain Task for implementation and reusable test authoring. Report client limitations rather than inventing substitute labels.
+Native types are independent of labels: use `enhancement`, `technical-task` or `bug` according to the non-review form. Dedicated review forms set the exact native type and their classification; API clients set and verify both explicitly. When actively reconciling existing issues, retype evidence-only Tasks to Review Task without replacing the issue or changing status, milestones, relationships or evidence, and retain Task for implementation and reusable test authoring. Report client limitations rather than inventing substitute labels.
+
+### Review Task classification
+
+Review Tasks are classified by exactly one family label (`review:security`, `review:ux`, `review:readiness`, `review:delivery`, or `review:operational`) and exactly one matching specialization when the family defines one. The dedicated template fixes both labels, as declared in `.github/labels.json`; use only the family for operational qualification until specialized forms are defined. Do not apply `technical-task`, `enhancement`, or `bug` as a Review Task classification label. Stage, Task Group, Task, Feature, Epic and Bug issues do not carry `review:*` labels. Retain the appropriate non-review classification label on those issues, including `technical-task` on review Stages/Task Groups and Playwright coverage Tasks. When creating via API, reproduce and verify the template labels and native type explicitly. On active reconciliation of an existing Review Task, add its evidence-backed family and specialization, remove `technical-task` and any obsolete review classification, and preserve other applicable labels, history, status, scope, relationships and evidence. Do not infer completion or bulk relabel ambiguous work. If no approved template/family matches, request maintainer classification rather than inventing a label or misclassifying the work.
+
+Security and UX specialized forms map directly to their family and filename suffix. Readiness uses `feature-readiness-review.yml` or `stage-readiness-review.yml` (before execution, not final candidate validation), delivery uses `feature-delivery-validation.yml` or `epic-delivery-validation.yml` (after implementation and required reviews, before final integration if pending), and operational qualification uses `operational-review.yml`. Readiness reviews are optional where an independent entry gate is genuinely needed; relate the review to its target and create a native blocking dependency only if required. Do not add a cycle or create a review for every Feature/Stage mechanically. Neither the family nor specialization changes existing Stage or delivery closure gates. Operational review requires actual evidence for live checks and explicit authorization; do not infer operational success from offline checks.
+
+| Family | Specializations | Color |
+|---|---|---|
+| `review:security` | `authorization`, `isolation`, `data-protection`, `input-validation`, `trust-boundary`, `execution-safety`, `dependency`, `secrets`, `auditability` | Red |
+| `review:ux` | `user-journey`, `visual-consistency`, `responsive-layout`, `accessibility`, `interaction-feedback` | Blue |
+| `review:readiness` | `feature`, `stage` | Orange |
+| `review:delivery` | `feature`, `epic` | Green |
+| `review:operational` | None yet | Violet |
+
+Use the family label for broad GitHub Projects views and the full specialization label for focused views. Labels express review competency, not native issue status or automatic authorization.
 
 `main` is the default Feature delivery target; an Epic may designate a temporary branch inherited by its Features unless explicitly overridden. An Epic itself always delivers into `main`. A standalone Feature (including independent UX coverage) normally delivers into `main`. Distinguish the Feature delivery target from its implementation/candidate integration target. For staged direct-to-main work, explicitly designate a temporary working delivery branch for implementation and remediation, enabling review before the final Feature merge. An Epic integration branch may serve both roles; no separate Feature PR is required solely for qualification if all required code is already integrated there. Do not count arbitrary topic branches or required unmerged PRs as delivery. Do not create permanent integration branches or one branch per Epic by default. Rebase temporary integration branches on `main` as required before final delivery, with validation of material changes.
 
@@ -115,7 +134,7 @@ Review results identify their reviewed revision. Material changes (including sub
 
 The direct native Review Task `Validate <capability> delivery` is blocked by every required Stage, including dynamically created Remediation and other applicable phases. The Feature owner keeps these native dependencies current, verifies acceptance, scope, qualified candidate revision, review evidence, correction disposition, applicable CI and maintainer exceptions, then records readiness. The Review Task is not blocked by the Feature itself and does not require the merge it must precede. When code already resides in the designated Feature target, record the accepted integrated revision. This validation is not authorization to bypass PR or maintainer review. Feature closure still requires actual qualified integration into its target. Revalidate affected results before Epic delivery into `main`.
 
-Use the versioned native [issue forms](https://github.com/gbaudrit/agentstration/tree/main/.github/ISSUE_TEMPLATE): Task Group, security review Stage and specialized Review Tasks, UX review Stage and specialized Review Tasks, Remediation Stage, Feature delivery validation Review Task, Epic architecture and planning Stage, Epic integration preparation Stage, and Epic delivery validation Review Task. Their fixed objectives and evidence contracts are canonical. API-created issues reproduce required sections, prefilled checklist/result structure in order, labels and native types and relationships. Preserve mandatory objectives, record justified non-applicability and actual evidence; the forms frame work rather than enforce completion.
+Use the versioned native [issue forms](https://github.com/gbaudrit/agentstration/tree/main/.github/ISSUE_TEMPLATE): Task Group, security review Stage and specialized Review Tasks, UX review Stage and specialized Review Tasks, Feature/Stage readiness Review Tasks, operational Review Task, Remediation Stage, Feature delivery validation Review Task, Epic architecture and planning Stage, Epic integration preparation Stage, and Epic delivery validation Review Task. Their fixed objectives and evidence contracts are canonical. API-created issues reproduce required sections, prefilled checklist/result structure in order, labels and native types and relationships. Preserve mandatory objectives, record justified non-applicability and actual evidence; the forms frame work rather than enforce completion.
 
 ### Native issue status
 

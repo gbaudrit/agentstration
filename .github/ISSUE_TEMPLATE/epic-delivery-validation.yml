@@ -3,7 +3,8 @@ description: "Independently qualify the consolidated Epic candidate before deliv
 title: "Validate CAPABILITY delivery"
 type: "Review Task"
 labels:
-  - "technical-task"
+  - "review:delivery"
+  - "review:delivery:epic"
 body:
   - type: "markdown"
     attributes:
