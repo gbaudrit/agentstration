@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Agentstration.Asc.Abstractions/Agentstration.Asc.Abstractions.csproj" />
     <Project Path="src/Agentstration.Asc.OData/Agentstration.Asc.OData.csproj" />
+    <Project Path="src/Agentstration.Asc.Xml/Agentstration.Asc.Xml.csproj" />
     <Project Path="src/Agentstration.Asc.Server/Agentstration.Asc.Server.csproj" />
     <Project Path="src/Agentstration.Asc.Aep/Agentstration.Asc.Aep.csproj" />
     <Project Path="src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
@@ -11,6 +12,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Agentstration.Asc.Tests/Agentstration.Asc.Tests.csproj" />
+    <Project Path="tests/Agentstration.Asc.TestFixtures/Agentstration.Asc.TestFixtures.csproj" />
     <Project Path="tests/Agentstration.Asc.Integration.Tests/Agentstration.Asc.Integration.Tests.csproj" />
   </Folder>
   <Project Path="../aep/src/Agentstration.Aep.Abstractions/Agentstration.Aep.Abstractions.csproj" />

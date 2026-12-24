@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Asc.Server/Agentstration.Asc.Server.csproj" />
+  </ItemGroup>
+</Project>

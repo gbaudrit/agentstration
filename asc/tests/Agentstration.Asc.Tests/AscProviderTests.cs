@@ -12,7 +12,7 @@ public sealed class AscProviderTests
     [TestCategory("Architecture")]
     public void StandaloneSdkDoesNotDependOnProvidersOrProductModules()
     {
-        foreach (var assembly in new[] { typeof(AscContract).Assembly, typeof(AscClient).Assembly, typeof(AscMcpServer).Assembly })
+        foreach (var assembly in new[] { typeof(AscContract).Assembly, typeof(AscClient).Assembly, typeof(AscMcpServer).Assembly, typeof(Agentstration.Asc.Xml.XmlInput).Assembly })
             Assert.IsFalse(assembly.GetReferencedAssemblies().Any(r => r.Name!.StartsWith("Agentstration.", StringComparison.Ordinal) && !r.Name.StartsWith("Agentstration.Asc.", StringComparison.Ordinal) || r.Name!.Contains("OpenDAL", StringComparison.Ordinal)));
     }
     [TestMethod]

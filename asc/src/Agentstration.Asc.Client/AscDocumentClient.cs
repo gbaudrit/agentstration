@@ -6,11 +6,12 @@ using ModelContextProtocol.Client;
 namespace Agentstration.Asc.Client;
 
 /// <summary>Owns no transport and never automatically retries mutations.</summary>
-public sealed class AscDocumentClient
+public sealed partial class AscDocumentClient
 {
     private readonly McpClient transport;
     private readonly string prefix;
     private readonly AscStructuredIngestionLimits limits;
+    private bool NativeMappings { get; init; }
     public AscDocumentDescription Description { get; }
     private AscDocumentClient(McpClient transport, string prefix, AscDocumentDescription description, AscStructuredIngestionLimits limits)
     {
@@ -41,7 +42,8 @@ public sealed class AscDocumentClient
         var tools = await transport.ListToolsAsync(cancellationToken: ct);
         AscValidation.Require(tools.Count <= 1024 && tools.Select(t => t.Name).Distinct(StringComparer.Ordinal).Count() == tools.Count,
             "incompatible_schema", "The document tool catalog contains duplicate mappings or exceeds its bound.");
-        foreach (var operation in AscDocumentSchemas.Operations)
+        var native = tools.Any(t => t.Name == prefix + "_describe_inputs");
+        foreach (var operation in AscDocumentSchemas.Operations.Concat(native ? AscDocumentSchemas.NativeOperations : []))
         {
             var tool = tools.SingleOrDefault(t => t.Name == prefix + "_" + operation)
                 ?? throw new AscException("incompatible_schema", "A document mapping is missing.");
@@ -64,7 +66,7 @@ public sealed class AscDocumentClient
         AscValidation.Require(selection.Target is null ? description.Structured is null : description.Structured is { } structured
             && structured.Target == selection.Target && structured.Capabilities is { Count: <= 32 },
             "invalid_result", "The provider changed the structured target or capabilities.");
-        return new(transport, prefix, description with { Policy = limits.BoundPolicy(description.Policy) }, limits);
+        return new(transport, prefix, description with { Policy = limits.BoundPolicy(description.Policy) }, limits) { NativeMappings = native };
     }
     public async Task<AscRelatedRecord> FollowRelatedAsync(AscRelatedRead request, CancellationToken ct = default)
     {
@@ -125,17 +127,22 @@ public sealed class AscDocumentClient
         IProgress<ProgressNotificationValue>? progress, CancellationToken ct)
     {
         var receipt = await CallAsync<AscIngestionReceipt>("ingest", request, ct, progress);
-        AscValidation.Require(receipt.Target == Description.Selection.Target && receipt.Input == request.Input
-            && receipt.LogicalDigest == (expectedLogicalDigest ?? AscStructuredEvidence.Digest(request.LogicalData))
+        ValidateReceipt(receipt, request.PublicationId, request.Input, expectedLogicalDigest ?? AscStructuredEvidence.Digest(request.LogicalData));
+        return receipt;
+    }
+
+    private void ValidateReceipt(AscIngestionReceipt receipt, string publicationId, AscInputEvidence input, string? expectedLogicalDigest)
+    {
+        AscValidation.Require(receipt.Target is not null && receipt.Target == Description.Selection.Target && receipt.Input == input
+            && AscStructuredEvidence.IsDigest(receipt.LogicalDigest) && (expectedLogicalDigest is null || receipt.LogicalDigest == expectedLogicalDigest)
             && AscStructuredEvidence.IsDigest(receipt.SourceDigest) && AscStructuredEvidence.IsDigest(receipt.MappingDigest)
-            && receipt.Publication is { } publication && publication.Id == request.PublicationId
+            && receipt.Publication is { } publication && publication.Id == publicationId
             && publication.SchemaDigest == receipt.Target.ModelDigest && AscStructuredEvidence.IsDigest(publication.Digest)
             && publication.Contract == AscDocuments.PublicationContract
             && receipt.Members is { } members && members.Count == publication.Count
             && members.Select(member => member.RecordId).Distinct(StringComparer.Ordinal).Count() == members.Count
             && members.All(member => member.EntitySetId == receipt.Target.EntitySetId && AscStructuredEvidence.IsDigest(member.ContentDigest)),
             "invalid_result", "The provider changed the accepted target or ingestion evidence.");
-        return receipt;
     }
 
     public Task<AscDocumentPublication> PrepareAsync(AscDocumentPrepare request, CancellationToken ct = default) => PrepareAsync(request, null, ct);
@@ -191,7 +198,7 @@ public sealed class AscDocumentClient
         timeout.CancelAfter(limits.DocumentOperationTimeout);
         var args = JsonSerializer.SerializeToElement(request, AscContract.JsonOptions);
         var wire = JsonSerializer.SerializeToElement(new AscDocumentInvocation<JsonElement>(store, selection, args), AscContract.JsonOptions);
-        var ingestion = operation == "ingest";
+        var ingestion = operation is "ingest" or "ingest_native";
         var options = ingestion ? new RequestOptions { Meta = new() { [AscDocuments.IngestionReceiptLimitMetadata] = limits.MaximumIngestionReceiptBytes } } : null;
         var result = await transport.CallToolAsync(prefix + "_" + operation,
             wire.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value), progress, options, timeout.Token);
