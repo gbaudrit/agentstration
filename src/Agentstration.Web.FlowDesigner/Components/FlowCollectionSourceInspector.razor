@@ -6,7 +6,7 @@
     @if (Drop?.Resource is not null)
     {
         <FormField Label="@T("Foreach.SourceSearch")">
-            <ClearableText Value="search" ValueChanged="value => search = value ?? string.Empty" data-testid="foreach-source-search" />
+            <ClearableText Value="@search" ValueChanged="value => search = value ?? string.Empty" data-testid="foreach-source-search" />
         </FormField>
     }
     <FormField Label="@T("Foreach.SourceUnit")">
@@ -64,7 +64,11 @@ else if (ReadOnly && Step.Source is { } source)
             <SchemaDocumentEditor Value="@selected.ArgumentSchema" ReadOnly="true" />
         </details>
     }
-    @if (ReadOnly || Selection is null || Arrays is [{ Path.Count: 0 }])
+    @if (Selection is not null && Arrays.Count == 0)
+    {
+        <p class="validation-error" role="alert">@T("Foreach.SourceNoArray")</p>
+    }
+    else if (ReadOnly || Selection is null || Arrays is [{ Path.Count: 0 }])
     {
         <dl><dt>@T("Foreach.SourceArray")</dt><dd>@PathName(binding.ArrayPath)</dd></dl>
     }
@@ -117,6 +121,7 @@ else if (ReadOnly && Step.Source is { } source)
     private (ResourceReference Resource, string Name)[] units = [];
 
     private FlowCollectionSource? displayedSource;
+    private IReadOnlyList<FlowCollectionSourceChoice>? displayedChoices;
     private string selectedUnit = "";
     private bool invalidArguments;
 
@@ -145,6 +150,9 @@ else if (ReadOnly && Step.Source is { } source)
         var newDrop = !ReferenceEquals(lastDrop, Drop);
         if (newDrop) search = "";
         lastDrop = Drop;
+        var choicesChanged = !ReferenceEquals(displayedChoices, Choices);
+        if (!newDrop && !choicesChanged && Equals(displayedSource, Step.Source)) return;
+        displayedChoices = Choices;
         units = Choices.Where(choice => choice.Active || choice == Selection)
             .Select(choice => (choice.Resource, choice.Unit)).Distinct().ToArray();
         if (newDrop && Drop is { Resource: { } resource, Unit: { } unit })
@@ -154,7 +162,6 @@ else if (ReadOnly && Step.Source is { } source)
                 await SelectUnitAsync(port.ToString(CultureInfo.InvariantCulture));
             return;
         }
-        if (!newDrop && Equals(displayedSource, Step.Source)) return;
         displayedSource = Step.Source;
         var index = Selection is { } selected && (Drop?.Resource is null || selected.Resource == Drop.Resource)
             ? Array.IndexOf(units, (selected.Resource, selected.Unit)) : -1;

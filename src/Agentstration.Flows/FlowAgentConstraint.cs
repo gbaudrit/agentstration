@@ -44,6 +44,20 @@ public sealed record FlowToolCallsConstraint : FlowAgentConstraint
         && Tool.Length <= 512 && !Tool.Any(char.IsControl)
         && Enum.IsDefined(Operator) && Enum.IsDefined(CountMode) && Count is >= 0 and <= 128;
 
+    public FlowAgentConstraintTool? ResolveExposure(IReadOnlyList<FlowAgentConstraintTool> eligible)
+    {
+        FlowAgentConstraintTool? selected = null;
+        foreach (var tool in eligible)
+        {
+            if ((tool.Id != Tool && tool.Label != Tool)
+                || (ToolUid.HasValue && ToolUid != tool.Uid)
+                || (ToolGeneration.HasValue && ToolGeneration != tool.Generation)) continue;
+            if (selected is not null) return null;
+            selected = tool;
+        }
+        return selected;
+    }
+
     [JsonIgnore] public bool HasMaximum => Operator is FlowToolCallOperator.Exactly or FlowToolCallOperator.AtMost;
     [JsonIgnore] public bool HasMinimum => Operator is FlowToolCallOperator.Exactly or FlowToolCallOperator.AtLeast;
 }

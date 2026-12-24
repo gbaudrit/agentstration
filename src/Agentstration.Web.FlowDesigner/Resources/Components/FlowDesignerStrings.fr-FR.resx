@@ -280,6 +280,7 @@
   <data name="Foreach.SourceArguments" xml:space="preserve"><value>Arguments de la requête</value></data>
   <data name="Foreach.SourceArgumentSchema" xml:space="preserve"><value>Schéma des arguments</value></data>
   <data name="Foreach.SourceArray" xml:space="preserve"><value>Tableau à parcourir</value></data>
+  <data name="Foreach.SourceNoArray" xml:space="preserve"><value>Cette offre ne renvoie aucune collection. Choisissez une offre contenant un tableau.</value></data>
   <data name="Foreach.SourceSelectArray" xml:space="preserve"><value>Sélectionner un tableau</value></data>
   <data name="Foreach.SourceRootArray" xml:space="preserve"><value>Tableau racine</value></data>
   <data name="Foreach.SourceReadMode" xml:space="preserve"><value>Mode de lecture</value></data>
@@ -291,6 +292,7 @@
   <data name="Foreach.SourceResources" xml:space="preserve"><value>Ressources de collection</value></data>
   <data name="Foreach.SourceSearch" xml:space="preserve"><value>Rechercher des unités</value></data>
   <data name="AgentConstraint.Heading" xml:space="preserve"><value>Contraintes de l’étape</value></data>
+  <data name="AgentConstraint.SelectExposure" xml:space="preserve"><value>L’outil enregistré ne correspond pas à une exposition éligible unique. Sélectionnez à nouveau un outil.</value></data>
   <data name="AgentConstraint.ExposuresUnavailable" xml:space="preserve"><value>Les outils de cette révision de l’Agent sont indisponibles.</value></data>
   <data name="AgentConstraint.OutputContract" xml:space="preserve"><value>Contrat de sortie</value></data>
   <data name="AgentConstraint.AddOutputContract" xml:space="preserve"><value>Ajouter une correction de sortie</value></data>

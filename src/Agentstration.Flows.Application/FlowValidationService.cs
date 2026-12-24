@@ -233,10 +233,7 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
         try
         {
             var eligible = await constraintAgents.GetConstraintToolsAsync(owner, flow.Namespace, agent.Agent, ct);
-            if (toolRules.Any(rule => !eligible.Any(tool =>
-                (tool.Id == rule.Tool || tool.Label == rule.Tool)
-                && (rule.ToolUid is null || tool.Uid == rule.ToolUid)
-                && (rule.ToolGeneration is null || tool.Generation == rule.ToolGeneration))))
+            if (toolRules.Any(rule => rule.ResolveExposure(eligible) is null))
                 issues.Add(Error("agent_constraint_tool_unavailable", "Select an eligible Tool of the Agent revision.", agent.Name, property: "constraints"));
         }
         catch (FlowValidationException error)

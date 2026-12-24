@@ -285,6 +285,7 @@
   <data name="Foreach.SourceArguments" xml:space="preserve"><value>Query arguments</value></data>
   <data name="Foreach.SourceArgumentSchema" xml:space="preserve"><value>Argument schema</value></data>
   <data name="Foreach.SourceArray" xml:space="preserve"><value>Array to process</value></data>
+  <data name="Foreach.SourceNoArray" xml:space="preserve"><value>This offer returns no collection. Choose an offer with an array.</value></data>
   <data name="Foreach.SourceSelectArray" xml:space="preserve"><value>Choose an array</value></data>
   <data name="Foreach.SourceRootArray" xml:space="preserve"><value>Root array</value></data>
   <data name="Foreach.SourceReadMode" xml:space="preserve"><value>Read mode</value></data>
@@ -296,6 +297,7 @@
   <data name="Foreach.SourceResources" xml:space="preserve"><value>Collection source resources</value></data>
   <data name="Foreach.SourceSearch" xml:space="preserve"><value>Search units</value></data>
   <data name="AgentConstraint.Heading" xml:space="preserve"><value>Step constraints</value></data>
+  <data name="AgentConstraint.SelectExposure" xml:space="preserve"><value>The saved Tool does not match a single eligible exposure. Select a Tool again.</value></data>
   <data name="AgentConstraint.ExposuresUnavailable" xml:space="preserve"><value>The Tool exposures for this Agent revision are unavailable.</value></data>
   <data name="AgentConstraint.OutputContract" xml:space="preserve"><value>Output contract</value></data>
   <data name="AgentConstraint.AddOutputContract" xml:space="preserve"><value>Add output correction</value></data>

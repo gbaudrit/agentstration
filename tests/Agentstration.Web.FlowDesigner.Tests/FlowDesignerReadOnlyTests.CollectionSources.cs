@@ -37,7 +37,8 @@ public sealed partial class FlowDesignerReadOnlyTests
                 new("finish", "iterate", "completed", "done")]
         };
         var binding = new ResourceReference("specimen-binding", TestScope, ResourceNamespace.Default);
-        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly: false, definition));
+        var backend = new BackendStub(readOnly: false, definition);
+        context.Services.AddSingleton<IFlowDesignerBackend>(backend);
         context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub
         {
             CollectionSources = [
@@ -61,7 +62,14 @@ public sealed partial class FlowDesignerReadOnlyTests
         var designer = context.Render<FlowDesignerComponent>(parameters => parameters.Add(component => component.ResourceId, "parent"));
         var editor = context.Services.GetRequiredService<FlowEditorStore>();
         await designer.InvokeAsync(() => designer.FindComponent<FlowCanvas>().Instance.CompleteCollectionBinding("iterate", 0, null));
-        Assert.IsNotNull(designer.Find("[data-testid='foreach-source-search']"));
+        var search = designer.Find("[data-testid='foreach-source-search']");
+        Assert.IsTrue(string.IsNullOrEmpty(search.GetAttribute("value")));
+        search.Input("MENS");
+        Assert.AreEqual("MENS", search.GetAttribute("value"));
+        var filtered = designer.Find("[data-testid='foreach-source-unit']").TextContent;
+        StringAssert.Contains(filtered, "specimens");
+        Assert.IsFalse(filtered.Contains("measurements", StringComparison.Ordinal));
+        search.Input("");
         designer.Find("[data-testid='foreach-source-unit']").Change("0");
         designer.Find("[data-testid='foreach-source-array']").Change("0");
         designer.Find("[data-testid='foreach-source-arguments']").Change("""{"request":{"pageSize":2}}""");
@@ -79,10 +87,50 @@ public sealed partial class FlowDesignerReadOnlyTests
         StringAssert.Contains(ports[0].TextContent, "specimens");
         Assert.IsFalse(ports[0].TextContent.Contains("measurements", StringComparison.Ordinal));
 
+        await designer.InvokeAsync(() => InvokeDesignerAsync(designer.Instance, "PublishAsync"));
+        Assert.IsNotNull(backend.LastPublishVersion);
+        var reopened = await backend.LoadAsync(backend.LoadedTarget!, default);
+        var restored = reopened.Resource.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single().Source;
+        Assert.IsTrue(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(step.Source), JsonSerializer.SerializeToElement(restored)));
+
         await designer.InvokeAsync(() => designer.FindComponent<FlowCanvas>().Instance.CompleteCollectionBinding("iterate", 0, "specimens"));
         Assert.AreEqual("specimens", editor.State.Resource!.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single().Source!.Output);
         designer.Find("[data-testid='foreach-source-unit']").Change("1");
         Assert.IsEmpty(designer.FindAll("[data-testid='foreach-source-array']"));
         Assert.IsEmpty(editor.State.Resource!.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single().Source!.ArrayPath);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "This offer returns no collection.", "This collection offer is unavailable.")]
+    [DataRow("fr-FR", "Cette offre ne renvoie aucune collection.", "Cette offre de collection est indisponible.")]
+    public void CollectionInspectorDistinguishesMissingArraysFromUnavailableOffers(string cultureName, string noArray, string unavailable)
+    {
+        using var culture = new CultureScope(cultureName);
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var binding = new ResourceReference("specimen-binding", TestScope, ResourceNamespace.Default);
+        var choice = new FlowCollectionSourceChoice("knowledge", binding, "specimens", "count", "live", "Count specimens", true,
+            JsonSerializer.SerializeToElement(new { type = "object" }),
+            JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"count":{"type":"integer"}}}"""));
+        var step = new ForeachFlowStepDefinition
+        {
+            Name = "count",
+            Source = new()
+            {
+                Kind = choice.Kind, Resource = binding, Output = choice.Unit,
+                Operation = choice.Operation, OutputRevision = choice.Revision
+            }
+        };
+        var inspector = context.Render<FlowCollectionSourceInspector>(parameters => parameters
+            .Add(component => component.Step, step).Add(component => component.Owner, TestScope)
+            .Add(component => component.Choices, [choice]));
+        StringAssert.Contains(inspector.Find("[role='alert']").TextContent, noArray);
+        Assert.IsEmpty(inspector.FindAll("[data-testid='foreach-source-array']"));
+
+        inspector.Render(parameters => parameters.Add(component => component.Choices, []));
+        StringAssert.Contains(inspector.Find("[role='status']").TextContent, unavailable);
+        Assert.IsEmpty(inspector.FindAll("[data-testid='foreach-source-offer']"));
+        Assert.IsNotNull(inspector.Find("button.button-secondary"));
     }
 }

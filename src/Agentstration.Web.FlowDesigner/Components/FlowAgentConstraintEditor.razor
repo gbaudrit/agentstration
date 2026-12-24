@@ -4,22 +4,30 @@
 
 <section class="inspector-details-group" aria-labelledby="@headingId">
     <h3 id="@headingId">@T("AgentConstraint.Heading")</h3>
-    @if (unavailable)
+    @if (exposuresLoaded && tools.Count == 0 && HasToolRules)
     {
         <p role="status">@T("AgentConstraint.ExposuresUnavailable")</p>
     }
     @foreach (var rule in (Step.Constraints ?? []).OfType<FlowToolCallsConstraint>())
     {
+        var selected = rule.ResolveExposure(tools);
         <fieldset @key="rule.Id" disabled="@ReadOnly" data-testid="flow-agent-tool-constraint">
             <legend>@T("AgentConstraint.ToolCalls")</legend>
             <FormField Label="@T("AgentConstraint.Tool")">
-                <ClearableSelect TValue="string" AllowClear="false" disabled="@ReadOnly" Value="@rule.Tool" ValueChanged="value => SelectToolAsync(rule, value)">
-                    @if (tools.All(tool => tool.Id != rule.Tool))
+                <ClearableSelect TValue="string" AllowClear="false" disabled="@ReadOnly" Value="@(ReadOnly ? rule.Tool : selected?.Id ?? string.Empty)" ValueChanged="value => SelectToolAsync(rule, value)">
+                    @if (selected is null)
                     {
-                        <option value="@rule.Tool">@rule.Tool</option>
+                        <option value="@(ReadOnly ? rule.Tool : string.Empty)" disabled>@rule.Tool</option>
                     }
-                    @foreach (var tool in tools) { <option value="@tool.Id">@tool.Label</option> }
+                    @foreach (var tool in tools)
+                    {
+                        <option value="@tool.Id">@ToolLabel(tool)</option>
+                    }
                 </ClearableSelect>
+                @if (selected is null && tools.Count > 0)
+                {
+                    <p class="validation-error" role="alert">@T("AgentConstraint.SelectExposure")</p>
+                }
             </FormField>
             <FormField Label="@T("AgentConstraint.Operator")">
                 <ClearableSelect TValue="FlowToolCallOperator" AllowClear="false" disabled="@ReadOnly" Value="@rule.Operator" ValueChanged="op => SaveAsync(rule with { Operator = op })">
@@ -104,37 +112,38 @@
 
     private readonly string headingId = $"agent-constraint-{Guid.NewGuid():N}";
     private IReadOnlyList<FlowAgentConstraintTool> tools = [];
-    private FlowResourceReference? loaded;
+    private (FlowResourceReference Agent, ResourceNamespace Namespace, bool ReadOnly)? loaded;
     private string? invalidNumberFor;
-    private bool unavailable;
+    private bool exposuresLoaded;
     private bool CanConfigure => Step.Agent.ResourceId != "unconfigured" && !Step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal);
     private bool HasToolRules => Step.Constraints?.Any(rule => rule is FlowToolCallsConstraint) == true;
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Step.Agent == loaded) return;
-        var agent = Step.Agent;
-        loaded = agent;
+        var request = (Step.Agent, Namespace, ReadOnly);
+        if (request == loaded) return;
+        loaded = request;
         invalidNumberFor = null;
-        unavailable = false;
+        exposuresLoaded = false;
         tools = [];
         if (!CanConfigure || ReadOnly) return;
         try
         {
-            var resolved = await Resources.GetAgentConstraintToolsAsync(agent, Namespace, CancellationToken.None);
-            if (agent == loaded)
-            {
-                tools = resolved;
-                unavailable = tools.Count == 0 && HasToolRules;
-            }
+            var resolved = await Resources.GetAgentConstraintToolsAsync(request.Agent, request.Namespace, CancellationToken.None);
+            if (request == loaded) tools = resolved;
         }
         catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException)
         {
-            if (agent == loaded) unavailable = HasToolRules;
+            if (request == loaded) tools = [];
         }
+        if (request == loaded) exposuresLoaded = true;
     }
 
     private string T(string key) => Localizer[key];
+
+    private string ToolLabel(FlowAgentConstraintTool tool) =>
+        tools.Any(other => other.Id != tool.Id && other.Label == tool.Label)
+            ? Localizer["ResourceOption", tool.Label, tool.Id].Value : tool.Label;
 
     private Task AddAsync()
     {
