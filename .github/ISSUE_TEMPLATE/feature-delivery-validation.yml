@@ -3,7 +3,8 @@ description: "Consolidate all required Stage evidence and verify final Feature d
 title: "Validate CAPABILITY delivery"
 type: "Review Task"
 labels:
-  - "technical-task"
+  - "review:delivery"
+  - "review:delivery:feature"
 body:
   - type: "markdown"
     attributes:
