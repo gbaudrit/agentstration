@@ -58,6 +58,7 @@ public sealed class DataSourceStructuredDestinationTests
     [TestMethod]
     [DataRow("existing")]
     [DataRow("generate")]
+    [DataRow("reuse")]
     public async Task PreviewHasNoSideEffectsAndConfirmPinsTheAdoptedModel(string mode)
     {
         using var locale = new TestCultureScope("en-US");
@@ -78,24 +79,43 @@ public sealed class DataSourceStructuredDestinationTests
             .Add(component => component.Storages, [api.Storage])
             .Add(component => component.SampleContent, "<div data-testid='mock-source-sample'></div>")
             .Add(component => component.ValueChanged, value => saved = value));
-        rendered.Find("[data-testid='structured-destination-configure']").Click();
-        rendered.Find("[data-testid='structured-destination-mode']").Change(mode);
-        if (mode == "generate")
+
+        async Task PreviewAsync()
         {
-            rendered.Find("[data-testid='structured-destination-display-name']").Input("Feed");
-            Assert.AreEqual("feed", rendered.Find("[data-testid='structured-destination-name']").GetAttribute("value"));
-            rendered.Find("[data-testid='structured-destination-storage']").Change(api.Storage.Uid.ToString());
-            rendered.Find("[data-testid='structured-destination-schema-name']").Input("feed-model");
+            rendered.Find("[data-testid='structured-destination-configure']").Click();
+            rendered.Find("[data-testid='structured-destination-mode']").Change(mode);
+            if (mode != "existing")
+            {
+                rendered.Find("[data-testid='structured-destination-display-name']").Input("Feed");
+                Assert.AreEqual("feed", rendered.Find("[data-testid='structured-destination-name']").GetAttribute("value"));
+                rendered.Find("[data-testid='structured-destination-storage']").Change(api.Storage.Uid.ToString());
+                if (mode == "generate")
+                    rendered.Find("[data-testid='structured-destination-schema-name']").Input("feed-model");
+                else
+                {
+                    var picker = rendered.FindComponent<StructuredModelSchemaPicker>();
+                    picker.FindAll("select")[0].Change(api.Schema.Uid.ToString());
+                    picker.FindAll("select")[1].Change("1.0.0");
+                    Assert.Contains("Records", picker.FindAll("select")[2].TextContent);
+                }
+            }
+            var schema = JsonSerializer.Deserialize<JsonElement>("""
+                {"type":"object","properties":{"title":{"type":"string"}}}
+                """);
+            var source = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema } };
+            var sourceEditor = rendered.FindComponent<Stub<ReusableSchemaBindingEditor>>().Instance;
+            await rendered.InvokeAsync(() => sourceEditor.Parameters.Get(editor => editor.ValueChanged).InvokeAsync(new(source, schema)));
+            rendered.Find("[data-testid='structured-destination-preview']").Click();
         }
-        using var schema = JsonDocument.Parse("""
-            {"type":"object","properties":{"title":{"type":"string"}}}
-            """);
-        var source = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema.RootElement } };
-        var sourceEditor = rendered.FindComponent<Stub<ReusableSchemaBindingEditor>>().Instance;
-        await rendered.InvokeAsync(() => sourceEditor.Parameters.Get(editor => editor.ValueChanged).InvokeAsync(new(source, schema.RootElement)));
-        rendered.Find("[data-testid='structured-destination-preview']").Click();
+
+        await PreviewAsync();
         Assert.IsNotNull(api.Design);
-        Assert.AreEqual(mode == "existing", api.Design.Draft.Target is not null);
+        Assert.AreEqual(mode != "generate", api.Design.Draft.Target is not null);
+        if (mode == "reuse")
+        {
+            Assert.AreEqual(api.Revision.Model.Source, api.Design.Draft.Target!.Reference);
+            Assert.AreEqual(api.Revision.EntitySets.Single().Name, api.Design.Draft.EntitySet);
+        }
         Assert.AreEqual("title", api.PreviousPreview!.Selection!.Properties.Single().SourceName);
         var sourcePanel = rendered.Find("[data-testid='materialization-source-panel']");
         Assert.IsNotNull(sourcePanel.QuerySelector("[data-source-pointer='/title']"));
@@ -112,6 +132,14 @@ public sealed class DataSourceStructuredDestinationTests
 
         rendered.FindAll("button").Single(button => button.TextContent.Trim() == "Customize mapping").Click();
         Assert.IsNotNull(rendered.Find("[data-testid='materialization-rules-panel'] [data-field-path='/title']"));
+        if (mode == "generate")
+        {
+            rendered.Find("[data-testid='structured-destination-cancel']").Click();
+            Assert.IsEmpty(rendered.FindAll("[data-testid='structured-destination-editor']"));
+            Assert.IsEmpty(api.Writes);
+            Assert.IsNull(saved);
+            await PreviewAsync();
+        }
         rendered.Find("[data-testid='structured-destination-apply']").Click();
         Assert.IsNotNull(saved);
         Assert.AreEqual(api.Space.Uid, saved.Destination.Uid);
@@ -160,6 +188,25 @@ public sealed class DataSourceStructuredDestinationTests
         public DataSpaceModelRevision Revision { get; } = new(Guid.NewGuid(), "1.0.0",
             new("", SchemaFormatIds.CsdlJson, "4.01", Empty, "hash", Reference), [new(Guid.NewGuid(), "Records")], DateTimeOffset.UnixEpoch);
 
+        public SchemaResource Schema { get; } = new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SchemaResourceKinds.Schema,
+            Uid = Guid.NewGuid(),
+            ScopeRef = Reference.ScopeRef,
+            Metadata = new() { Name = Reference.Name },
+            Generation = 1,
+            Definition = new()
+            {
+                DisplayName = "Shared feed",
+                Format = SchemaFormatIds.CsdlJson,
+                Dialect = "4.01",
+                Content = JsonSchemaConverter.Convert(
+                    JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"title":{"type":"string"}}}"""),
+                    new("", [new("title")]), new(JsonSchemaConverter.Draft202012, EntitySet: "Records")).Csdl!.Value
+            }
+        };
+
         public StructuredIngestionDesign SeedPinnedMapping()
         {
             var content = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
@@ -206,7 +253,7 @@ public sealed class DataSourceStructuredDestinationTests
                     selection, converted.Mapping, options, [], "test", "preview");
                 return Reply(PreviousPreview);
             }
-            if (request.Method == HttpMethod.Post) Writes.Add(path);
+            if (request.Method != HttpMethod.Get) Writes.Add(path);
             if (path == "/api/data-materializations/confirm")
             {
                 Confirmation = await request.Content!.ReadFromJsonAsync<ConfirmDataMaterializationRequest>(cancellationToken);
@@ -233,7 +280,19 @@ public sealed class DataSourceStructuredDestinationTests
             }
             return path switch
             {
-                "/api/schemas" => Reply(new { value = Array.Empty<SchemaResource>() }),
+                "/api/schemas" => Reply(new { value = new[] { Schema } }),
+                "/api/schemas/feed-model/versions" => Reply(new
+                {
+                    value = new[] { new SchemaVersionResource
+                    {
+                        ApiVersion = ResourceApiVersions.CoreV1, Kind = SchemaResourceKinds.SchemaVersion, Uid = Guid.NewGuid(),
+                        ScopeRef = Schema.ScopeRef, Metadata = new() { Name = "feed-model-1" },
+                        SchemaUid = Schema.Uid, SchemaName = Schema.Name, SchemaNamespace = ResourceNamespace.Default,
+                        SchemaGeneration = Schema.Generation, Version = Reference.Version, Format = Schema.Definition.Format,
+                        Dialect = Schema.Definition.Dialect, Content = Schema.Definition.Content, DefinitionHash = "hash",
+                        PublishedAt = DateTimeOffset.UnixEpoch
+                    } }
+                }),
                 _ when request.Method == HttpMethod.Get && pinned is { } stored && path == $"/api/data-materializations/{stored.Name}" => Reply(stored),
                 "/api/data-materializations" => Reply(new { value = Array.Empty<DataMaterializationResource>() }),
                 "/api/data-spaces" when request.Method == HttpMethod.Get => Reply(new { value = new[] { Space with { ModelRevisions = [Revision] } } }),

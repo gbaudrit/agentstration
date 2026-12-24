@@ -30,14 +30,60 @@ public sealed class DataSourceQueryProjectionTests
     }
 
     [TestMethod]
-    public void DirectQueryRejectsSortingOnAnUnconfiguredField()
+    public void TypedFiltersNarrowTheFixedPredicateAndPreserveThePublishedProjection()
+    {
+        var (profile, definition, model) = TitlesQuery();
+        definition = definition with { Query = Json("""{"$filter":"title ne 'excluded'"}""") };
+        var shape = profile.Describe(definition, model);
+        var effective = profile.Apply(definition, shape, new()
+        {
+            Filters = [new("title", "contains", Json("\"e\""))],
+            Orderby = [new("score", "desc")]
+        });
+        var rows = Json("""
+            [{"title":"excluded","score":4,"privateNote":"a"},{"title":"other","score":3,"privateNote":"b"},
+             {"title":"one","score":2,"privateNote":"c"},{"title":"two","score":1,"privateNote":"d"}]
+            """);
+        var page = profile.Evaluate(model, effective, rows, 0, 4);
+        CollectionAssert.AreEqual(new[] { "other", "one" },
+            page.Documents.Select(row => row.Value.GetProperty("title").GetString()).ToArray());
+        Assert.IsTrue(page.Documents.All(row => row.Value.EnumerateObject().Single().Name == "title"));
+        var invalid = Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Apply(definition, shape,
+            new() { Filters = [new("title", "eq", Json("12"))] }));
+        Assert.AreEqual("data_source_query_invalid", invalid.Code);
+        var fixedOnly = definition with { Fields = null };
+        var fixedShape = profile.Describe(fixedOnly, model);
+        Assert.HasCount(3, profile.Evaluate(model, profile.Apply(fixedOnly, fixedShape, new()), rows, 0, 4).Documents);
+        invalid = Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Apply(fixedOnly, fixedShape,
+            new() { Orderby = [new("title", "asc")] }));
+        Assert.AreEqual("data_source_query_invalid", invalid.Code);
+    }
+
+    [TestMethod]
+    [DataRow("privateNote")]
+    [DataRow("title/privateNote")]
+    [DataRow("privateNote as title")]
+    [DataRow("@privateNote")]
+    public void DirectQueryRejectsUnconfiguredFilterAndSortFields(string field)
     {
         var (profile, definition, model) = TitlesQuery();
         var shape = profile.Describe(definition, model);
 
-        var error = Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Apply(definition, shape,
-            new() { Orderby = [new("privateNote", "asc")] }));
+        var sort = Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Apply(definition, shape,
+            new() { Orderby = [new(field, "asc")] }));
+        var filter = Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Apply(definition, shape,
+            new() { Filters = [new(field, "eq", Json("\"value\""))] }));
 
+        Assert.AreEqual("data_source_query_invalid", sort.Code);
+        Assert.AreEqual("data_source_query_invalid", filter.Code);
+    }
+
+    [TestMethod]
+    public void DirectQueryRejectsAggregatesOutsideTheProjectedContract()
+    {
+        var (profile, definition, model) = TitlesQuery();
+        var aggregate = definition with { Query = Json("""{"$apply":"aggregate(score with sum as title)"}""") };
+        var error = Assert.ThrowsExactly<DataSourceValidationException>(() => profile.Describe(aggregate, model));
         Assert.AreEqual("data_source_query_invalid", error.Code);
     }
 
