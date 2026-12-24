@@ -13,7 +13,7 @@ class WorkerEvidenceTests(unittest.TestCase):
         self.worker = {"workerId": "worker", "sessionId": "session", "enrollmentState": "Active",
                        "softwareVersion": self.entry["version"] + "+source", "maximumConcurrentAssignments": 1,
                        "capabilities": [{"runtimeKind": "microsoft-agent-framework", "capabilityVersion": "1.0",
-                                         "executionMaterialVersions": ["1.0", "1.1", "1.2", "1.4", "1.5"]}]}
+                                         "executionMaterialVersions": ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"]}]}
 
     def test_registered_version_and_material_compatibility_are_required(self):
         self.assertEqual("session", worker_evidence(self.worker, self.entry, "worker")["sessionId"])
@@ -25,6 +25,14 @@ class WorkerEvidenceTests(unittest.TestCase):
                 worker = copy.deepcopy(self.worker)
                 worker[key] = value
                 with self.assertRaises(ValueError):
+                    worker_evidence(worker, self.entry, "worker")
+
+    def test_every_flow_material_must_be_registered_by_the_packaged_worker(self):
+        for version in ("1.6", "1.7", "1.8"):
+            with self.subTest(version=version):
+                worker = copy.deepcopy(self.worker)
+                worker["capabilities"][0]["executionMaterialVersions"].remove(version)
+                with self.assertRaisesRegex(ValueError, "capabilities do not match"):
                     worker_evidence(worker, self.entry, "worker")
 
     def test_pending_and_completed_flow_evidence_preserve_exact_output_and_assignment_identity(self):
