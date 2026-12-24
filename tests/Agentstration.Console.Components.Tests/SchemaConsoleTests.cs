@@ -143,6 +143,33 @@ public sealed partial class SchemaConsoleTests
     }
 
     [TestMethod]
+    public void ClearedSchemaFormatCanBeReselectedAndSavedWithoutLosingTheDraft()
+    {
+        var client = new SchemaClientStub([]);
+        using var context = Context(client);
+        var page = context.Render<SchemaEditor>();
+        page.Find("[data-testid=schema-display-name]").Input("Keep this draft");
+        page.Find("[data-wizard-step=configuration]").Click();
+        page.Find("[data-testid=schema-add-property]").Click();
+        var format = page.FindAll("select").Single(select => select.GetAttribute("value") == SchemaFormatIds.JsonSchema);
+        var id = format.Id;
+        format.ParentElement!.QuerySelector(".field-clear")!.Click();
+        page.Find("[data-testid=schema-save]").Click();
+
+        Assert.IsNull(client.Created);
+        Assert.IsFalse(page.Find($"select[id='{id}']").HasAttribute("disabled"));
+        Assert.IsNotEmpty(page.Find($"[id='{id}-messages']").TextContent.Trim());
+        Assert.IsEmpty(page.FindAll(".form-alert-warning"));
+        page.Find($"select[id='{id}']").Change(SchemaFormatIds.JsonSchema);
+        page.Find("[data-testid=schema-save]").Click();
+
+        Assert.IsNotNull(client.Created);
+        Assert.AreEqual("Keep this draft", client.Created.Properties.DisplayName);
+        Assert.AreEqual(SchemaFormatIds.JsonSchema, client.Created.Properties.Format);
+        Assert.IsTrue(client.Created.Properties.Content.GetProperty("properties").TryGetProperty("field1", out _));
+    }
+
+    [TestMethod]
     public void UnknownFormatRemainsInspectableWithExplicitDiagnostic()
     {
         using var context = Context(new SchemaClientStub([Schema("application/protobuf")]));
@@ -525,8 +552,19 @@ public sealed partial class SchemaConsoleTests
         public Task<ResourceSnapshot<SchemaResource>> GetSchemaAsync(ResourceScopeRef scopeRef,
             ResourceNamespace ns, string name, CancellationToken cancellationToken = default) =>
             ReadFailure is not null ? Task.FromException<ResourceSnapshot<SchemaResource>>(ReadFailure) : Task.FromResult(ReadOverride ?? new ResourceSnapshot<SchemaResource>(savedResource ?? schemas.Single(), readEtag));
+        public CreateSchemaRequest? Created { get; private set; }
         public Task<ResourceSnapshot<SchemaResource>> CreateAsync(CreateSchemaRequest request,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            CancellationToken cancellationToken = default)
+        {
+            Created = request;
+            savedResource = Schema(request.Properties.Format) with
+            {
+                Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
+                ScopeRef = request.ScopeRef,
+                Definition = request.Properties
+            };
+            return Task.FromResult(new ResourceSnapshot<SchemaResource>(savedResource, readEtag));
+        }
         public Task<ResourceSnapshot<SchemaResource>> UpdateAsync(ResourceScopeRef scopeRef,
             ResourceNamespace ns, string name, PutSchemaRequest request, string etag,
             CancellationToken cancellationToken = default)

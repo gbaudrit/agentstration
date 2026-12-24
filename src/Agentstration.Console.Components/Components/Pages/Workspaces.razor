@@ -3,6 +3,7 @@
 @using Agentstration.Resources
 @rendermode InteractiveServer
 @inject IEntryAdministrationApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<WorkplaceStrings> Localizer
 
 <PageTitle>@T("Dashboards") · Agentstration</PageTitle>
@@ -77,11 +78,21 @@ else
                                     <div class="workspace-entry-group-header"><div><strong>@T($"Role.{role}")</strong><small>@T($"DashboardRole.{role}.Help")</small></div>@if (role != DashboardItemRole.Primary) { <span>@roleEntries.Count</span> }</div>
                                     @foreach (var entry in roleEntries)
                                     {
-                                        var configured = composition.Single(value => value.EntryResourceId == EntryId(entry));
+                                        var roleMissing = missingRoles.Contains(EntryId(entry));
                                         <article @key="EntryId(entry)" class="workspace-entry-row included" data-testid="dashboard-entry-row" data-entry-id="@entry.Id" data-entry-namespace="@entry.Namespace.Value">
                                             <label class="workspace-entry-toggle"><FormCheckbox data-testid="dashboard-entry-toggle" Value="true" ValueChanged="changed => ToggleEntry(entry, new ChangeEventArgs { Value = changed })" /><span>@entry.DisplayName</span></label><CollectionIdentity DisplayName="@entry.DisplayName" Namespace="@entry.Namespace.Value" Name="@entry.Name" Href="@ConsoleResourceUrls.Entry(new EntryId(entry.Name, entry.Namespace))" IconName="entry" ><IconBadges><ResourceScopeBadge ScopeRef="@ResourceScopeRef.Workspace(entry.WorkspaceId)" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(ResourceScopeRef.Workspace(entry.WorkspaceId), Services))" IconOnly /></IconBadges></CollectionIdentity><small>@T("EntryVersion", entry.Version)</small>
                                             <div class="workspace-entry-config @(role == DashboardItemRole.Primary ? "without-order" : null)">
-                                                <FormField Label="@T("Role")"><ChildContent><ClearableSelect TValue="string" data-testid="dashboard-entry-role" Value="@Convert.ToString(configured.Role, System.Globalization.CultureInfo.InvariantCulture)" title="@T("OnlyOnePrimaryEntry")" ValueChanged="changed => ChangeRole(entry, new ChangeEventArgs { Value = changed })"><option value="Primary">@T("Role.Primary")</option><option value="Featured">@T("Role.Featured")</option><option value="Standard">@T("Role.Standard")</option></ClearableSelect></ChildContent></FormField>
+                                                <FormField Label="@T("Role")" Required="true">
+                                                    <ChildContent>
+                                                        <ClearableSelect TValue="DashboardItemRole?" data-testid="dashboard-entry-role" Value="@(roleMissing ? (DashboardItemRole?)null : role)" title="@T("OnlyOnePrimaryEntry")" ValueChanged="changed => ChangeRole(entry, changed)" aria-invalid="@(roleMissing ? "true" : null)">
+                                                            @if (roleMissing) { <option value="">@Shared["SelectValue"]</option> }
+                                                            <option value="Primary">@T("Role.Primary")</option>
+                                                            <option value="Featured">@T("Role.Featured")</option>
+                                                            <option value="Standard">@T("Role.Standard")</option>
+                                                        </ClearableSelect>
+                                                    </ChildContent>
+                                                    <Validation>@if (roleMissing) { <span class="validation-message">@Shared["SelectionRequired", T("Role")]</span> }</Validation>
+                                                </FormField>
                                                 @if (role != DashboardItemRole.Primary)
                                                 {
                                                     <div class="workspace-entry-order-actions" aria-label="@T("DashboardEntryOrderActions", entry.DisplayName)"><CollectionActions ResourceName="@entry.DisplayName">
@@ -115,7 +126,7 @@ else
         <section class="workspace-action-bar" aria-label="@T("DashboardActions")">
             <div class="workspace-action-feedback">@if (!string.IsNullOrWhiteSpace(message)) { <p role="@(error ? "alert" : "status")" class="@(error ? "inline-warning" : "resource-hint")" data-testid="dashboard-status" data-state="@(error ? "error" : "success")">@message</p> } else { <p class="resource-hint">@T("DashboardActionHelp")</p> }</div>
             @if (!creating && !isDefault) { <button class="workspace-delete-button" type="button" @onclick="DeleteAsync" disabled="@busy">@T("DeleteDashboard")</button> }
-            <div class="workspace-primary-actions"><button class="button-secondary" type="button" @onclick="SaveAsync" disabled="@busy">@T("SaveDraft")</button><button class="button-primary" type="button" @onclick="PublishAsync" disabled="@busy" data-testid="dashboard-publish"><UiIcon Name="send" />@T("PublishDashboard")</button></div>
+            <div class="workspace-primary-actions"><button class="button-secondary" type="button" @onclick="SaveAsync" disabled="@(busy || missingRoles.Count > 0)">@T("SaveDraft")</button><button class="button-primary" type="button" @onclick="PublishAsync" disabled="@(busy || missingRoles.Count > 0)" data-testid="dashboard-publish"><UiIcon Name="send" />@T("PublishDashboard")</button></div>
         </section>
     }
 }
@@ -134,6 +145,8 @@ else
     private IReadOnlyList<EntryResponse> entries = [];
     private WorkplaceDashboardDraftResponse? selected;
     private List<DashboardEntryReference> composition = [];
+    // Keep an incomplete row in its previous group until the user chooses a role.
+    private readonly HashSet<EntryId> missingRoles = [];
     private static IReadOnlyList<DashboardItemRole> OrderedRoles { get; } = [DashboardItemRole.Primary, DashboardItemRole.Featured, DashboardItemRole.Standard];
     private IReadOnlyList<EntryResponse> ExcludedEntries => entries.Where(entry => composition.All(value => value.EntryResourceId != EntryId(entry))).OrderBy(entry => entry.DisplayName, StringComparer.CurrentCulture).ToArray();
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
@@ -168,16 +181,35 @@ else
         selected = dashboards.FirstOrDefault(value => value.Value.IsDefault) ?? dashboards.FirstOrDefault();
         if (selected is not null) Select(selected); else NewDashboard();
     }
-    private void Select(WorkplaceDashboardDraftResponse value) { selected = value; creating = false; dashboardName = name = value.Value.Name; displayName = value.Value.DisplayName; description = value.Value.Description ?? ""; icon = value.Value.Icon ?? ""; isDefault = value.Value.IsDefault; composition = value.Value.Entries.ToList(); identityVersion++; }
+    private void Select(WorkplaceDashboardDraftResponse value) { missingRoles.Clear(); selected = value; creating = false; dashboardName = name = value.Value.Name; displayName = value.Value.DisplayName; description = value.Value.Description ?? ""; icon = value.Value.Icon ?? ""; isDefault = value.Value.IsDefault; composition = value.Value.Entries.ToList(); identityVersion++; }
     private void NewDashboard()
     {
         var workspace = SelectedWorkspace();
         if (workspace is null) { ShowWorkspaceSelectionError(); return; }
+        missingRoles.Clear();
         creating = true; dashboardName = name = ""; displayName = ""; description = ""; isDefault = dashboards.Count == 0; icon = isDefault ? DashboardIconDefaults.Home : DashboardIconDefaults.Grid; composition = []; identityVersion++;
         selected = new(new WorkplaceDashboardDraft { Id = new("new"), WorkspaceId = new(workspace.Id), Name = "new", DisplayName = T("NewDashboard"), Icon = icon, IsDefault = isDefault }, null);
     }
-    private void ToggleEntry(EntryResponse entry, ChangeEventArgs args) { var id = EntryId(entry); if (args.Value is true && composition.All(value => value.EntryResourceId != id)) composition.Add(new DashboardEntryReference { EntryResourceId = id, Role = DashboardItemRole.Standard, Order = composition.Count(value => value.Role == DashboardItemRole.Standard) * 10 }); else if (args.Value is not true) composition.RemoveAll(value => value.EntryResourceId == id); NormalizeOrdersByRole(); }
-    private void ChangeRole(EntryResponse entry, ChangeEventArgs args) { var role = Enum.Parse<DashboardItemRole>(args.Value?.ToString() ?? "Standard"); if (role == DashboardItemRole.Primary) for (var i = 0; i < composition.Count; i++) if (composition[i].Role == DashboardItemRole.Primary) composition[i] = composition[i] with { Role = DashboardItemRole.Standard }; Replace(EntryId(entry), value => value with { Role = role, Order = composition.Count(item => item.Role == role) * 10 }); NormalizeOrdersByRole(); }
+    private void ToggleEntry(EntryResponse entry, ChangeEventArgs args) { var id = EntryId(entry); if (args.Value is true && composition.All(value => value.EntryResourceId != id)) composition.Add(new DashboardEntryReference { EntryResourceId = id, Role = DashboardItemRole.Standard, Order = composition.Count(value => value.Role == DashboardItemRole.Standard) * 10 }); else if (args.Value is not true) { missingRoles.Remove(id); composition.RemoveAll(value => value.EntryResourceId == id); } NormalizeOrdersByRole(); }
+    private void ChangeRole(EntryResponse entry, DashboardItemRole? selection)
+    {
+        var id = EntryId(entry);
+        if (selection is not { } role)
+        {
+            missingRoles.Add(id);
+            return;
+        }
+        missingRoles.Remove(id);
+        if (composition.Any(item => item.EntryResourceId == id && item.Role == role)) return;
+        if (role == DashboardItemRole.Primary)
+        {
+            for (var i = 0; i < composition.Count; i++)
+                if (composition[i].Role == DashboardItemRole.Primary)
+                    composition[i] = composition[i] with { Role = DashboardItemRole.Standard };
+        }
+        Replace(id, value => value with { Role = role, Order = composition.Count(item => item.Role == role) * 10 });
+        NormalizeOrdersByRole();
+    }
     private bool CanMoveEntry(EntryResponse entry, int offset)
     {
         var configured = composition.FirstOrDefault(value => value.EntryResourceId == EntryId(entry));
@@ -202,8 +234,8 @@ else
     private void Replace(EntryId id, Func<DashboardEntryReference, DashboardEntryReference> update) { var index = composition.FindIndex(value => value.EntryResourceId == id); if (index >= 0) composition[index] = update(composition[index]); }
     private void PreselectRequestedEntry() { if (selected is null || string.IsNullOrWhiteSpace(RequestedEntryName)) return; var ns = string.IsNullOrWhiteSpace(RequestedEntryNamespace) ? ResourceNamespace.Default : ResourceNamespace.Parse(RequestedEntryNamespace); var entry = entries.FirstOrDefault(value => value.Id == RequestedEntryName && value.Namespace == ns); if (entry is not null && composition.All(value => value.EntryResourceId != EntryId(entry))) composition.Add(new DashboardEntryReference { EntryResourceId = EntryId(entry), Role = DashboardItemRole.Standard, Order = composition.Count * 10 }); }
     private WorkplaceDashboardDraft Draft() { var value = selected!.Value; var normalized = name.Trim(); return value with { Id = creating ? new DashboardId(normalized) : value.Id, Name = normalized, DisplayName = displayName.Trim(), Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(), Icon = string.IsNullOrWhiteSpace(icon) ? null : icon.Trim(), IsDefault = isDefault, Entries = OrderedRoles.SelectMany(role => composition.Where(item => item.Role == role).OrderBy(item => item.Order)).ToArray() }; }
-    private async Task SaveAsync() => await ExecuteAsync(async () => { var saved = await Client.SaveDashboardAsync(Draft(), default); dashboards = await Client.GetDashboardsAsync(workspaceName, default); Select(dashboards.FirstOrDefault(value => value.Value.Name == saved.Name) ?? new(saved, null)); message = T("DashboardSaved", saved.Revision); });
-    private async Task PublishAsync() => await ExecuteAsync(async () => { var saved = await Client.SaveDashboardAsync(Draft(), default); var published = await Client.PublishDashboardAsync(workspaceName, saved.Name, default); dashboards = await Client.GetDashboardsAsync(workspaceName, default); Select(dashboards.FirstOrDefault(value => value.Value.Name == saved.Name) ?? new(saved, published)); message = T("DashboardPublished", published.Version, published.Entries.Count); });
+    private async Task SaveAsync() => await ExecuteAsync(async () => { if (missingRoles.Count > 0) return; var saved = await Client.SaveDashboardAsync(Draft(), default); dashboards = await Client.GetDashboardsAsync(workspaceName, default); Select(dashboards.FirstOrDefault(value => value.Value.Name == saved.Name) ?? new(saved, null)); message = T("DashboardSaved", saved.Revision); });
+    private async Task PublishAsync() => await ExecuteAsync(async () => { if (missingRoles.Count > 0) return; var saved = await Client.SaveDashboardAsync(Draft(), default); var published = await Client.PublishDashboardAsync(workspaceName, saved.Name, default); dashboards = await Client.GetDashboardsAsync(workspaceName, default); Select(dashboards.FirstOrDefault(value => value.Value.Name == saved.Name) ?? new(saved, published)); message = T("DashboardPublished", published.Version, published.Entries.Count); });
     private async Task DeleteAsync() => await ExecuteAsync(async () => { await Client.DeleteDashboardAsync(workspaceName, name, default); await LoadDashboardsAsync(); message = T("DashboardDeleted"); });
     private async Task ExecuteAsync(Func<Task> action) { busy = true; error = false; message = ""; try { await action(); } catch (Exception exception) { error = true; message = exception.Message; } finally { busy = false; } }
     private string workspaceName => SelectedWorkspace()?.Name ?? "";

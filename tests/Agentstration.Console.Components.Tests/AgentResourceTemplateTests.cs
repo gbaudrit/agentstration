@@ -59,6 +59,51 @@ public sealed class AgentResourceTemplateTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "The agent definition was saved, but generation 2 could not be activated")]
+    [DataRow("fr-FR", "La définition de l’agent a été enregistrée, mais la génération 2 n’a pas pu être activée")]
+    public async Task SlowSaveLocksTheDraftAndFailedActivationKeepsTheSavedDefinition(string locale, string warning)
+    {
+        using var culture = new TestCultureScope(locale);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new AgentHandler { AgentWriteGate = gate, PreparationState = "Failed" };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http);
+        var cut = context.Render<AgentEditor>(p => p.Add(c => c.Name, "welcome"));
+        await cut.InvokeAsync(() => cut.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        var displayName = cut.Find("[data-testid=agent-display-name]");
+        displayName.Input("Changed");
+        Assert.IsNotNull(cut.Find("[data-testid=agent-save-draft]"));
+        displayName.Input("Saved agent");
+        Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
+        displayName.Input("Updated agent");
+        cut.Find("button.button-primary[form=agent-resource-form]").Click();
+        var pending = cut.Find("#agent-resource-form").SubmitAsync();
+        try
+        {
+            cut.WaitForAssertion(() => Assert.AreEqual(1, handler.Writes));
+            Assert.IsTrue(cut.Find("[data-testid=agent-definition-fields]").HasAttribute("disabled"));
+            Assert.IsTrue(cut.Find("[data-testid=agent-save-draft]").HasAttribute("disabled"));
+            Assert.IsTrue(cut.Find("[data-testid=agent-discard]").HasAttribute("disabled"));
+            await cut.Find("#agent-resource-form").SubmitAsync();
+            Assert.AreEqual(1, handler.Writes);
+            Assert.AreEqual(0, handler.Preparations);
+        }
+        finally
+        {
+            gate.SetResult();
+            await pending;
+        }
+
+        Assert.AreEqual(1, handler.Writes);
+        Assert.AreEqual(1, handler.Preparations);
+        Assert.AreEqual("Updated agent", handler.Current.Definition.DisplayName);
+        Assert.AreEqual("Updated agent", cut.Find(".resource-header h1").TextContent);
+        Assert.Contains(warning, cut.Find(".agent-feedback [role=alert]").TextContent);
+        Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
+        Assert.IsFalse(cut.FindComponent<UnsavedNavigationGuard>().Instance.HasUnsavedChanges!());
+    }
+
+    [TestMethod]
     [DataRow("prompt-agent")]
     [DataRow("legacy-handler")]
     public async Task ConfigurationShowsTheSavedHandlerAndSavesASelectedHandler(string savedHandler)
@@ -710,6 +755,9 @@ public sealed class AgentResourceTemplateTests
     {
         public HttpStatusCode? AgentFailure { get; set; }
         public TaskCompletionSource? AgentReadGate { get; set; }
+        public TaskCompletionSource? AgentWriteGate { get; init; }
+        public int Writes { get; private set; }
+        public string PreparationState { get; init; } = "Ready";
         public string CurrentEtag { get; set; } = "\"initial\"";
         public bool EnforceEtag { get; init; }
         public long? ReadyGeneration { get; init; }
@@ -742,7 +790,7 @@ public sealed class AgentResourceTemplateTests
             if (path is "/api/runtime/agents/new-agent/prepare" or "/api/runtime/agents/welcome/prepare")
             {
                 Preparations++;
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.PrepareAgentRuntimeResponse(Current.Name, Current.Generation, "deployment", "revision", "Ready")) };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new Agentstration.Runtime.Contracts.PrepareAgentRuntimeResponse(Current.Name, Current.Generation, "deployment", "revision", PreparationState)) };
             }
             if (path is "/api/agents/welcome" or "/api/agents/new-agent")
             {
@@ -759,6 +807,8 @@ public sealed class AgentResourceTemplateTests
                 }
                 if (request.Method == HttpMethod.Put)
                 {
+                    Writes++;
+                    if (Writes == 1 && AgentWriteGate is not null) await AgentWriteGate.Task.WaitAsync(cancellationToken);
                     LastEtag = request.Headers.IfMatch.SingleOrDefault()?.ToString();
                     if (EnforceEtag && LastEtag != CurrentEtag) return new(HttpStatusCode.PreconditionFailed) { Content = JsonContent.Create(new { title = "Resource version conflict", status = 412 }) };
                     CreateOnly = request.Headers.IfNoneMatch.Any(value => value.Tag == "*");
