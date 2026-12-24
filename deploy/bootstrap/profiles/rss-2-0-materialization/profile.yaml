@@ -3,6 +3,7 @@ kind: BootstrapProfile
 metadata:
   name: rss-2-0-materialization
 definition:
+  version: 1.0.1
   displayName: RSS 2.0 materialization
   description: Creates the reviewed RSS item mapping and adopts its model on an existing PostgreSQL Storage.
   targetScope: instance

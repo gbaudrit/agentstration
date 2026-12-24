@@ -4,14 +4,14 @@
 Opt-in live smoke test using isolated data, real processes and public endpoints.
 .DESCRIPTION
 Run from the repository root after a Release build. No live model is required.
-The default run uses a synthetic, unused database password. Add -Acquire to test
-the real PostgreSQL database with a password supplied through a masked prompt.
+The catalogue configures a PostgreSQL connection. Use a disposable password by
+default. -Acquire exercises both live sources and local content publication.
+This profile no longer writes raw content to PostgreSQL JSONB.
 The test creates only its own processes and data, and always stops those processes.
 #>
 [CmdletBinding()]
 param([switch] $Live, [switch] $Acquire, [securestring] $PostgreSqlPassword, [string] $BrowserSmokeScript)
 if (-not $Live) { throw 'Pass -Live to authorize the public Nantes/Google News requests.' }
-if ($Acquire -and -not $PostgreSqlPassword) { $PostgreSqlPassword = Read-Host 'PostgreSQL password' -AsSecureString }
 $ErrorActionPreference = 'Stop'
 $repo = (Get-Location).Path
 $root = Join-Path $repo ('.agentstration/nantes-alertes/smoke-' + [Guid]::NewGuid().ToString('N'))
@@ -35,7 +35,7 @@ function Start-App($project, $settings, $name) {
     $sourceRoot = if ($project -like 'Agentstration.Extensions.*') { 'src/extensions' } else { 'src' }
     $projectDirectory = Join-Path (Join-Path $repo $sourceRoot) $project
     $dll = Join-Path $projectDirectory "bin/Release/net10.0/$project.dll"
-    $process = Start-Process -FilePath (Get-Command dotnet).Source -ArgumentList @($dll) -WorkingDirectory $projectDirectory -Environment $settings -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $root "$name.log") -RedirectStandardError (Join-Path $root "$name.err")
+    $process = Start-Process -FilePath (Get-Command dotnet).Source -ArgumentList @($dll) -WorkingDirectory $projectDirectory -Environment $settings -PassThru -RedirectStandardOutput (Join-Path $root "$name.log") -RedirectStandardError (Join-Path $root "$name.err")
     $processes.Add($process)
 }
 function Until($check, $label) {
@@ -48,6 +48,7 @@ function Until($check, $label) {
     } while ([DateTimeOffset]::UtcNow -lt $deadline)
     throw "Timeout: $label ($root)"
 }
+Import-Module Microsoft.PowerShell.Utility
 $session = [Microsoft.PowerShell.Commands.WebRequestSession]::new()
 function Api($method, $path, $body) {
     $arguments = @{ Uri = $authority + $path; Method = $method; WebSession = $session; Headers = @{ 'X-Agentstration-Context' = '/instance' }; TimeoutSec = 10 }
@@ -62,7 +63,7 @@ try {
         Agentstration__Bootstrap__Path = (Join-Path $repo 'deploy/bootstrap/profiles')
         Agentstration__Bootstrap__InitialBootstrapEnabled = 'true'; Agentstration__Bootstrap__InitialProfiles__0 = 'development'
         Agentstration__Bootstrap__Secrets__AdminPassword = $fixturePassword
-        Agentstration__Bootstrap__Secrets__NantesPostgreSqlPassword = $(if ($Acquire) { [Net.NetworkCredential]::new('', $PostgreSqlPassword).Password } else { [Guid]::NewGuid().ToString('N') })
+        Agentstration__Bootstrap__Secrets__NantesPostgreSqlPassword = $(if ($PostgreSqlPassword) { [Net.NetworkCredential]::new('', $PostgreSqlPassword).Password } else { [Guid]::NewGuid().ToString('N') })
         Agentstration__InstanceId = 'nantes-smoke'
         Agentstration__AwpWorkerTrust__Enabled = 'true'; Agentstration__AwpWorkerTrust__InstanceId = 'nantes-smoke'
         Agentstration__AwpWorkerTrust__MaximumBodyBytes = '2097152'
@@ -129,13 +130,14 @@ try {
             $runName = $run.metadata.name
             Until { $script:completed = Api GET "/api/datasourceacquisitions/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } "Acquisition $sourceName"
             if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Acquisition failed: $($completed.errorCode)" }
+            if ($null -eq $completed.publication) { throw "Acquisition has no retained publication: $sourceName" }
             $acquisitions[$(if($sourceName -eq 'nantes-alertes'){'alertes'}else{'actualites'})] = $runName
         }
         $run = Api POST '/api/knowledgesources/nantes-alertes/projections?scopeRef=/instance&namespace=default' @{acquisitionIds=$acquisitions;idempotencyKey=[Guid]::NewGuid().ToString('N')}
         $runName = $run.metadata.name
         Until { $script:completed = Api GET "/api/knowledgeprojections/$runName`?namespace=default"; ([string]$script:completed.state) -in @('4','5','6','7','Succeeded','Failed','Cancelled','TimedOut') } 'Knowledge projection'
         if (([string]$completed.state) -notin @('4','Succeeded')) { throw "Knowledge projection failed: $($completed.errorCode)" }
-        Write-Host 'Live PostgreSQL acquisitions and combined Knowledge projection passed.'
+        Write-Host 'Both live acquisitions and the combined Knowledge projection passed. JSONB writes were not tested.'
     }
     # Exercise PR #1218 using the full, unmodified RSS query and local publication.
     $run = Api POST '/api/datasources/nantes-actualites/acquisitions?scopeRef=/instance&namespace=default' @{ dataSourceScopeRef = '/instance' }
@@ -160,7 +162,7 @@ try {
     if ($BrowserSmokeScript) {
         $browser = Start-Process -FilePath (Get-Command node).Source -ArgumentList @($BrowserSmokeScript) -Environment @{
             NANTES_SMOKE_AUTHORITY=$authority; NANTES_SMOKE_PASSWORD=$fixturePassword; NANTES_SMOKE_OUTPUT=$root
-        } -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $root 'browser.log') -RedirectStandardError (Join-Path $root 'browser.err')
+        } -PassThru -RedirectStandardOutput (Join-Path $root 'browser.log') -RedirectStandardError (Join-Path $root 'browser.err')
         $processes.Add($browser)
         if (-not $browser.WaitForExit(120000)) { throw 'Browser smoke timed out.' }
         if ($browser.ExitCode -ne 0) { throw "Browser smoke failed: $root/browser.err" }

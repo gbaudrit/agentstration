@@ -218,6 +218,21 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.IsFalse(preview.CanApply);
             Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == "DataSource").Disposition);
         }
+        // A valid consumer cannot use a later discovery declaration, even when
+        // the named output and all other prerequisites exist in this profile.
+        await File.WriteAllTextAsync(data, original);
+        var earlier = Path.Combine(directory.Path, "complete/50-data.yaml");
+        File.Move(data, earlier);
+        var forward = await management.PreviewAsync(new(["complete"]), context.PrincipalId, default);
+        Assert.IsFalse(forward.CanApply);
+        var invalid = forward.Resources.Single(item => item.Kind == "DataSource");
+        Assert.AreEqual(BootstrapResourceDisposition.Invalid, invalid.Disposition);
+        StringAssert.Contains(invalid.Message, "bootstrap_reference_not_available");
+
+        File.Move(earlier, data);
+        var ordered = await management.PreviewAsync(new(["complete"]), context.PrincipalId, default);
+        Assert.IsTrue(ordered.CanApply);
+        Assert.IsTrue(ordered.Resources.Single(item => item.Kind == "DataSource").ValidationDeferred);
         Assert.AreEqual(0, gateway.Starts);
     }
 

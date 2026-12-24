@@ -65,21 +65,19 @@ public sealed class BootstrapProfileCatalog(
     internal static async Task<BootstrapProfileFiles> ReadFilesAsync(LoadedBootstrapProfile profile, string? file,
         CancellationToken cancellationToken)
     {
-        // Only the manifests belonging to the already validated profile are exposed.
-        var files = Directory.EnumerateFiles(profile.DirectoryPath, "*", SearchOption.TopDirectoryOnly)
-            .Where(IsManifest).Select(Path.GetFileName).OfType<string>()
-            .Order(StringComparer.Ordinal).ToArray();
+        // A requested name only selects bytes from the bounded, digest-checked manifest set.
+        var snapshot = await InspectProfileAsync(Path.GetDirectoryName(profile.DirectoryPath)!, profile.Summary.Name,
+            includeManifests: true, cancellationToken);
+        if (snapshot.Digest != profile.Summary.Digest)
+            throw new DeclarativeBootstrapException("bootstrap_profile_source_changed");
+        var files = snapshot.Manifests.Keys.Order(StringComparer.Ordinal).ToArray();
         string? yaml = null;
         if (file is not null)
         {
-            if (!files.Contains(file, StringComparer.Ordinal))
+            if (!snapshot.Manifests.TryGetValue(file, out var bytes))
                 throw new DeclarativeBootstrapException("bootstrap_profile_file_invalid");
-            var path = Path.Combine(profile.DirectoryPath, file);
-            var info = new FileInfo(path);
-            RejectReparsePoint(info, "Bootstrap profile source");
-            if (info.Length > MaximumManifestBytes)
-                throw new DeclarativeBootstrapException("bootstrap_profile_file_invalid");
-            yaml = await File.ReadAllTextAsync(path, cancellationToken);
+            using var reader = new StreamReader(new MemoryStream(bytes, writable: false));
+            yaml = await reader.ReadToEndAsync(cancellationToken);
             if (Encoding.UTF8.GetByteCount(yaml) > MaximumManifestBytes)
                 throw new DeclarativeBootstrapException("bootstrap_profile_file_invalid");
         }
@@ -223,7 +221,7 @@ public sealed class BootstrapProfileCatalog(
             totalBytes += length;
             if (totalBytes > MaximumProfileBytes)
                 throw new DeclarativeBootstrapException($"Bootstrap profile '{profile}' exceeds {MaximumProfileBytes} bytes.");
-            var isManifest = !relativePath.Contains('/') && IsManifest(file);
+            var isManifest = IsManifest(relativePath);
             if (isManifest && length > MaximumManifestBytes)
                 throw new DeclarativeBootstrapException($"Bootstrap file '{profile}/{relativePath}' exceeds {MaximumManifestBytes} bytes.");
             var manifest = includeManifests && isManifest ? new byte[(int)length] : null;
@@ -302,7 +300,7 @@ public sealed class BootstrapProfileCatalog(
             var documents = ReadDocuments(manifests[file], file, profile);
             for (var index = 0; index < documents.Count; index++)
             {
-                var location = $"{profile}/{Path.GetFileName(file)} document {index + 1}";
+                var location = $"{profile}/{file} document {index + 1}";
                 ValidateEnvelope(documents[index], location);
                 resources.Add(new(documents[index], location));
                 if (resources.Count > MaximumDocumentsPerProfile)
@@ -463,9 +461,19 @@ public sealed class BootstrapProfileCatalog(
         return result;
     }
 
-    private static bool IsManifest(string path) =>
-        string.Equals(Path.GetExtension(path), ".yaml", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Path.GetExtension(path), ".yml", StringComparison.OrdinalIgnoreCase);
+    private static bool IsManifest(string relativePath)
+    {
+        if (!string.Equals(Path.GetExtension(relativePath), ".yaml", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(Path.GetExtension(relativePath), ".yml", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!relativePath.Contains('/')) return true;
+
+        // A profile may itself be the bootstrap directory or contain that subtree.
+        var path = relativePath.StartsWith("bootstrap/", StringComparison.Ordinal) ? relativePath["bootstrap/".Length..] : relativePath;
+        return path.StartsWith("flows/", StringComparison.Ordinal)
+            || path.StartsWith("harness/", StringComparison.Ordinal)
+            || path.StartsWith("connections/", StringComparison.Ordinal);
+    }
 
     private static void RejectReparsePoint(FileSystemInfo info, string label)
     {

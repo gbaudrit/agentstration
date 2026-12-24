@@ -15,7 +15,7 @@ below.
 
 Agentstration treats `Agentstration:Bootstrap:Path` as the root of a profile catalog. Each immediate child directory is one independently selectable profile. Startup applies the ordered `Agentstration:Bootstrap:InitialProfiles` list only when `Agentstration:Bootstrap:InitialBootstrapEnabled` is `true`. Initial bootstrap is disabled by default.
 
-Profiles use configuration order; files inside each profile use ordinal lexical filename order. Use profile order for dependencies across profiles and numeric filename prefixes for dependencies inside one profile. A file may contain one YAML resource or several YAML documents separated by `---`. Bootstrap runs after persistence initialization under the fenced instance initialization lifecycle. Handlers only create absent resources and never reconcile existing ones. Legacy endpoint synchronization can run before and after Bootstrap only when `Agentstration:Extensions:DiscoverOnStartup` is explicitly enabled; it is disabled by default. New staged startup accepts extension-initiated announcements instead.
+Profiles use configuration order; files inside each profile use ordinal lexical order of their slash-separated relative paths. Use profile order for dependencies across profiles and numeric filename prefixes for dependencies inside one profile. A file may contain one YAML resource or several YAML documents separated by `---`. Bootstrap runs after persistence initialization under the fenced instance initialization lifecycle. Handlers only create absent resources and never reconcile existing ones. Legacy endpoint synchronization can run before and after Bootstrap only when `Agentstration:Extensions:DiscoverOnStartup` is explicitly enabled; it is disabled by default. New staged startup accepts extension-initiated announcements instead.
 
 Startup records a successful composition in the control plane after its last phase. On restart it checks the ordered profiles, their file contents (including Pack archives), configured binding selections, and the resolved target identity. A matching success skips manifest processing, extension contribution waits, and progress for that composition. Scoped application history records actual execution attempts. Normal host readiness still applies.
 
@@ -35,6 +35,42 @@ deploy/bootstrap/profiles/
 ```
 
 Profile names identify one immediate child directory. Absolute paths, separators, `.` and `..` are rejected. A selected profile must exist and may appear only once. The root and selected profiles fail clearly when an enabled startup is misconfigured; an existing selected profile without YAML files is a valid no-op.
+
+## Versioned profiles and manifest locations
+
+Keep `profile.yaml` at the profile root and set `definition.version` to an explicit
+`X.Y.Z`. Existing descriptors without a version resolve to `1.0.0`. Adding a
+version changes the descriptor bytes, so choose a new version if the previous
+content has already been applied.
+
+A selected profile includes top-level YAML resources and YAML below `flows/`,
+`harness/` and `connections/`. Those three directories can also sit under a
+`bootstrap/` directory inside the profile. For example, a profile named
+`bootstrap` can contain `flows/example/10.yaml`. Its first document appears as
+`bootstrap/flows/example/10.yaml document 1` in preview, scoped history and
+resource attribution. A directory name does not override the resource kind,
+scope or authorization rules. Use a new version when adopting this layout on
+a target that previously completed startup with nested files. A matching
+startup completion still skips the composition.
+
+Keep work documents in a sibling `data/` tree outside the selected profile.
+All files inside the profile contribute to its immutable digest, including Pack
+archives and other files that are never executed as YAML. Editing a plan or
+regrouping an epic outside that tree leaves the selected profile unchanged.
+
+| Identifier | What it records |
+| --- | --- |
+| `apiVersion` | Schema of the YAML document. |
+| Profile version and digest | Declared release and exact file paths and bytes. Reusing the release with different content fails before application. |
+| Resource version | The release published by its own family, such as a Flow version referenced by Work. |
+| Source version and provider revision | The selected Source definition and upstream revision, such as a Git commit. |
+| Channel Snapshot UID and artifact SHA-256 | The immutable snapshot and byte integrity of the distributed archive. |
+
+A new Source revision can change the archive without changing the selected profile.
+Review the exact Source pin again before an explicit application. Refreshing a
+Source alone creates no Bootstrap application. In **Applied Bootstrap profiles**,
+select the version and exact target to read the recorded outcomes, including
+partial attempts. After a resource is deleted the row remains, with no live link.
 
 ## Initial topology
 
@@ -838,8 +874,8 @@ never manifest bodies or resolved Secret/Parameter values.
 
 The Console can inspect each original profile YAML file from preparation, preview,
 the application's preparation step, or a startup resource's operation details.
-The read-only viewer includes `profile.yaml` and all top-level `.yaml`/`.yml`
-resource files, including every document in a multi-document file. It preserves
+The read-only viewer includes `profile.yaml` and every selected `.yaml`/`.yml`
+resource file, including nested paths and every document in a multi-document file. It preserves
 authored `valueFrom.configuration` and reference markers: no configuration value
 is substituted. It reads the current catalogue, not an archived application
 snapshot. An existing preview digest is checked before displaying its source;
@@ -850,7 +886,7 @@ pinned `source` selection and optional `expectedDigest`. Without `file`, it retu
 the permitted filenames and profile digest; with `file`, it also returns the
 original YAML. The endpoint is Platform-administrator-only, including while
 startup waits, sends `Cache-Control: no-store`, retains catalogue size/link checks,
-and rejects paths outside that profile's top-level manifest allowlist.
+and accepts only exact relative names from the profile’s manifest list.
 
 Startup contribution rows retain their own expected extension ID, optional
 installation ID, contribution kind/ID/version and consuming resource. Operation

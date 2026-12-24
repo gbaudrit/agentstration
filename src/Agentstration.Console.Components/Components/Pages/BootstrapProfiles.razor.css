@@ -21,6 +21,7 @@
 
 .bootstrap-workflow { display: grid; gap: var(--space-4); margin-top: var(--space-4); min-width: 0; }
 .bootstrap-workflow > details { margin: 0; }
+.bootstrap-workflow ::deep .status-badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .bootstrap-config > summary, .bootstrap-application-audit > summary { cursor: pointer; font-weight: 600; }
 
 .bootstrap-profile-card > input { flex: 0 0 auto; margin-top: .2rem; }

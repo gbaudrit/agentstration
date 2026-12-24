@@ -1564,7 +1564,8 @@ public sealed class DependencyTests
                 // Declarative fixtures are shared only by these bounded Bootstrap modules.
                 if (include.Replace('\\', '/') == "../BootstrapDeclarativeTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
-                        or "Agentstration.Management.Bootstrap.Startup.Tests") continue;
+                        or "Agentstration.Management.Bootstrap.Startup.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests") continue;
 
                 // This fixture belongs to the test root and is compiled into
                 // independently bounded Bootstrap test processes.
@@ -1573,12 +1574,15 @@ public sealed class DependencyTests
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Startup.Tests"
-                        or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
+                        or "Agentstration.Management.Bootstrap.Progress.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.History.Integration.Tests") continue;
 
                 if (include.Replace('\\', '/') == "../BootstrapApplicationTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
-                        or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
+                        or "Agentstration.Management.Bootstrap.Progress.Tests"
+                        or "Agentstration.Management.Bootstrap.History.Integration.Tests") continue;
 
                 // Binding plans and GUID startup share test-root setup, but execute
                 // in separate bounded processes; neither module owns this fixture.

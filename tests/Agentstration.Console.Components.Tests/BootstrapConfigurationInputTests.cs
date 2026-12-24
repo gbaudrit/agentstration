@@ -25,14 +25,16 @@ public sealed class BootstrapConfigurationInputTests
         using var http = new HttpClient(new EmptyCatalog()) { BaseAddress = new("http://localhost") };
         context.Services.AddSingleton<IParametersClient>(new ParametersApiClient(http));
         context.Services.AddSingleton<ISecretsClient>(new SecretsApiClient(http));
+        const string passwordKey = "Agentstration:Bootstrap:Secrets:NantesPostgreSqlPassword";
         var inputs = new BootstrapConfigurationInput[]
         {
-            new("nantes", "password", "Agentstration:Bootstrap:Secrets:Password", "string", true, false, ResourceScopeRef.Instance, ResourceNamespace.Default),
+            new("nantes-postgresql", "nantes-alertes-postgresql-password", passwordKey, "string", true, false, ResourceScopeRef.Instance, ResourceNamespace.Default),
             new("nantes", "port", "Agentstration:Bootstrap:Parameters:Port", "integer", false, false, ResourceScopeRef.Instance, ResourceNamespace.Default)
         };
         var cut = context.Render<BootstrapConfigurationInputs>(p => p.Add(x => x.Inputs, inputs));
         cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindComponents<ValueBindingRequirementEditor>()));
         var editors = cut.FindComponents<ValueBindingRequirementEditor>();
+        Assert.AreEqual(passwordKey, editors[0].Find(".panel-header strong").TextContent);
         Assert.IsTrue(editors[0].Instance.Requirement.Secured);
         CollectionAssert.AreEqual(new[] { ValueBindingSourceKind.Secret }, editors[0].Instance.AllowedSources.ToArray());
         Assert.AreEqual("integer", editors[1].Instance.Requirement.ValueType);

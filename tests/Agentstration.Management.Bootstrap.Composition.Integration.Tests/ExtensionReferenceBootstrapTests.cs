@@ -8,9 +8,7 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Agentstration.Web.Hosting;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Agentstration.Management.Tests;
 
@@ -85,6 +83,39 @@ public sealed partial class DeclarativeBootstrapTests
     }
 
     [TestMethod]
+    public async Task PublicExtensionSelectorsPreserveNamespaceAndExcludeOtherTenants()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var factory = Factory(directory.Path, InitialPassword);
+        using var client = factory.CreateClient();
+        using var system = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushSystem();
+        var identities = factory.Services.GetRequiredService<IIdentityStore>();
+        var store = factory.Services.GetRequiredService<IResourceStore>();
+        var resolver = factory.Services.GetRequiredService<IBootstrapExtensionReferenceResolver>();
+        var owner = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await identities.AddTenantAsync(new(owner, "owner", "Owner", TenantStatus.Active, now), default);
+        await identities.AddTenantAsync(new(other, "other", "Other", TenantStatus.Active, now), default);
+        var scope = ResourceScopeRef.Tenant(owner);
+        var selector = new BootstrapExtensionSelector { Id = "extension.public" };
+        var registration = await store.PutExactAsync(scope, new ExtensionRegistrationResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ExtensionKinds.ExtensionRegistration,
+            Metadata = new() { Name = "local-name", Namespace = new("tenant.provider") },
+            ScopeRef = scope,
+            Definition = new() { DisplayName = "Provider", Endpoint = new("https://provider.example/"), ExpectedExtensionId = selector.Id }
+        }, null, true, default);
+
+        var resolved = await resolver.ResolveExtensionAsync(selector, scope, default);
+        Assert.AreEqual(new ResourceReference(registration.Value.Name, scope, registration.Value.Namespace), resolved.Reference);
+        var failure = await Assert.ThrowsAsync<BootstrapDependencyException>(() =>
+            resolver.ResolveExtensionAsync(selector, ResourceScopeRef.Tenant(other), default));
+        Assert.AreEqual("extension_unavailable", failure.Code);
+    }
+
+    [TestMethod]
     public async Task PublicContributionResolutionUsesProvenanceAndPreservesNativeTypePins()
     {
         using var directory = new TemporaryDirectory();
@@ -140,17 +171,6 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.AreEqual("extension_ambiguous", ambiguous.Code);
     }
 
-    private static DeclarativeBootstrapService ExtensionService(string profilePath,
-        IBootstrapResourceHandler handler, IBootstrapExtensionReferenceResolver resolver)
-    {
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Agentstration:Bootstrap:Path"] = Directory.GetParent(profilePath)!.FullName
-        }).Build();
-        return new(configuration, new BootstrapProfileCatalog(configuration, new TestHostEnvironment(profilePath)),
-            [handler], NullLogger<DeclarativeBootstrapService>.Instance, extensionReferences: resolver);
-    }
-
     private static string Resource(string kind, string name, string definition) =>
         Resource(kind, name).Replace("definition: {}", $"definition: {definition}", StringComparison.Ordinal);
 
@@ -172,23 +192,6 @@ public sealed partial class DeclarativeBootstrapTests
         {
             Applied++;
             return Task.FromResult(BootstrapResourceApplyResult.Created);
-        }
-    }
-
-    private sealed class RecordingExtensionResolver : IBootstrapExtensionReferenceResolver
-    {
-        public string Revision { get; set; } = "initial";
-        public string? FailureCode { get; set; }
-        public List<BootstrapContributionSelector> SelectedContributions { get; } = [];
-        public Task<BootstrapResolvedReference> ResolveExtensionAsync(BootstrapExtensionSelector selector,
-            ResourceScopeRef consumerScope, CancellationToken cancellationToken) =>
-            Task.FromResult(new BootstrapResolvedReference(new("actual-local-registration", consumerScope), Revision));
-        public Task<BootstrapResolvedReference> ResolveContributionAsync(BootstrapContributionSelector selector,
-            ResourceScopeRef consumerScope, CancellationToken cancellationToken)
-        {
-            SelectedContributions.Add(selector);
-            if (FailureCode is not null) throw new BootstrapDependencyException(FailureCode, "The public contribution is unavailable.");
-            return Task.FromResult(new BootstrapResolvedReference(new("actual-search", consumerScope, new("extension.public")), Revision));
         }
     }
 }

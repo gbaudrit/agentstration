@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,12 +20,12 @@ internal static class BootstrapApplicationTestFixture
         return directory?.FullName ?? throw new InvalidOperationException("The Agentstration repository root could not be located.");
     }
 
-    internal static WebApplicationFactory<Program> LoadTestFactory(LoadTestGate? gate = null) =>
+    internal static WebApplicationFactory<Program> LoadTestFactory(LoadTestGate? gate = null, string? catalogPath = null) =>
         new BootstrapApiOnlyWebApplicationFactory().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Agentstration:Authentication:Mode", "Development");
             builder.UseSetting("Agentstration:Authentication:DevelopmentGrantPlatformAdministrator", "true");
-            builder.UseSetting("Agentstration:Bootstrap:Path", Path.Combine(FindRepositoryRoot(), "deploy", "bootstrap", "profiles"));
+            builder.UseSetting("Agentstration:Bootstrap:Path", catalogPath ?? Path.Combine(FindRepositoryRoot(), "deploy", "bootstrap", "profiles"));
             builder.UseSetting("Agentstration:Bootstrap:InitialBootstrapEnabled", "false");
             builder.ConfigureServices(services =>
             {
@@ -50,6 +51,25 @@ internal static class BootstrapApplicationTestFixture
             if (application.Definition.Status != BootstrapApplicationStatus.Running) return application;
             await Task.Delay(50, timeout.Token);
         }
+    }
+
+    internal static async Task<ScopedBootstrapApplication[]> HistoryAsync(HttpClient client, string profileId, string version, ResourceScopeRef scope) =>
+        (await client.GetFromJsonAsync<ScopedBootstrapApplication[]>(
+            $"/api/bootstrap/applied-profiles/{profileId}/versions/{version}/applications?scope={Uri.EscapeDataString(scope.Value)}"))!;
+
+    internal sealed class ApplicationCatalog : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agentstration-plan-" + Guid.NewGuid().ToString("N"));
+
+        public async Task ProfileAsync(string name, string scope, string content, string bindings = "", string version = "1.0.0")
+        {
+            var directory = System.IO.Path.Combine(Path, name);
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "profile.yaml"), $"apiVersion: agentstration.io/v1\nkind: BootstrapProfile\nmetadata: {{ name: {name} }}\ndefinition:\n  displayName: {name}\n  version: {version}\n  targetScope: {scope}\n{bindings}");
+            await File.WriteAllTextAsync(System.IO.Path.Combine(directory, "10.yaml"), content);
+        }
+
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 
     internal sealed class LoadTestGate
