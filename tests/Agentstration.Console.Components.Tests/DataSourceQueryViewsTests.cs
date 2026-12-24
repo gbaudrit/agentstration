@@ -173,6 +173,10 @@ public sealed class DataSourceQueryViewsTests
         handler.Acquisitions = [first, first with { Metadata = new() { Name = "second" } }];
         using var context = await AuthoringContextAsync(handler);
         var page = RenderQuery(context, handler);
+        var summary = page.FindComponent<DataSourceQueryResourceSummary>();
+        Assert.AreEqual(handler.Query.Uid, summary.Instance.Resource.Uid);
+        Assert.HasCount(1, summary.FindComponents<ResourceIdentitySummary>());
+        Assert.Contains(handler.Source.Definition.DisplayName, summary.Find("[data-testid=query-configuration-summary]").TextContent);
         var metrics = page.Find("[data-testid=query-overview] .resource-overview-metrics");
         Assert.AreEqual(handler.PublishedVersion, metrics.QuerySelector(".metric-card strong")?.TextContent);
         var toolLink = page.Find("[data-testid=query-overview] a.metric-card[href^='/tools/agentstration.fixture-query.v1.0.0']");

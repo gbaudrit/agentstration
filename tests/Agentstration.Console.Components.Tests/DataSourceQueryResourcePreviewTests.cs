@@ -46,12 +46,29 @@ public sealed class DataSourceQueryResourcePreviewTests
         Assert.HasCount(1, cut.FindAll("[data-testid=data-source-query-preview-open]"));
         Assert.HasCount(1, cut.FindAll("[data-testid=data-source-query-preview-edit]"));
         Assert.AreEqual(locale == "fr-FR" ? "Modifier la définition" : "Edit definition", cut.Find("[data-testid=data-source-query-preview-edit]").TextContent.Trim());
-        Assert.Contains("/data-source-queries/data-source-query-a?", cut.Find("[data-testid=data-source-query-preview-open]").GetAttribute("href")!);
-        Assert.DoesNotContain("view=definition", cut.Find("[data-testid=data-source-query-preview-open]").GetAttribute("href")!);
-        Assert.Contains("view=definition", cut.Find("[data-testid=data-source-query-preview-edit]").GetAttribute("href")!);
+        var overview = cut.Find("[data-testid=data-source-query-preview-open]").GetAttribute("href")!;
+        var edit = cut.Find("[data-testid=data-source-query-preview-edit]").GetAttribute("href")!;
+        Assert.Contains("/data-source-queries/data-source-query-a?", overview);
+        Assert.Contains($"scopeRef={Uri.EscapeDataString(Scope.Value)}", overview);
+        Assert.DoesNotContain("view=", overview);
+        StringAssert.EndsWith(overview, "#overview");
+        Assert.AreEqual(overview.Split('#')[0] + "#definition/configuration", edit);
         Assert.IsEmpty(cut.FindAll("form, [data-testid=data-source-query-summary-reconcile], .declaration-resolution-grid, .collection-view-switch"));
         cut.Render(p => p.Add(c => c.Address, Target("data-source-query-a")));
         Assert.AreEqual(1, handler.Reads, "A presentation rerender must not refetch the definition.");
+    }
+
+    [TestMethod]
+    public async Task DefaultQueryOffersInspectionWithoutAnEditShortcut()
+    {
+        var query = Resource("fixture");
+        var name = $"get-{query.Definition.Selection.SourceUid:N}";
+        using var handler = new Handler((_, _) => Task.FromResult(Response(query with { Metadata = new() { Name = name } })));
+        using var context = await ContextAsync(handler);
+        var cut = Render(context, Target(name));
+        Assert.HasCount(1, cut.FindAll("[data-testid=data-source-query-preview-open]"));
+        Assert.IsEmpty(cut.FindAll("[data-testid=data-source-query-preview-edit]"));
+        Assert.IsTrue(cut.FindComponent<ManagedResourceBadge>().Instance.IsReadOnly);
     }
 
     [TestMethod]

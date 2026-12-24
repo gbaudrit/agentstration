@@ -693,5 +693,37 @@
     },
     "evidence": "../../../site/static/test-diagnostics/ci-1273-coverage-wait.json",
     "renderSources": "All three observation sourceProof dictionaries match current files; no product/UI changes in this correction."
+  },
+  "unifiedUxReconciliation": {
+    "baseline": "52324dbb684f5383dcef8aa44d10ec7af373b624",
+    "scope": "Source comparison before the Query and delayed-observer corrections. The earlier smoke and screenshot results apply to the revisions that produced them.",
+    "sourceComparison": {
+      "manifest": "productSources",
+      "checked": 253,
+      "matching": 196,
+      "changed": 57,
+      "evidence": "../unified-ux/preview-source-drift.csv"
+    },
+    "catalogComparison": {
+      "historical": 395,
+      "retained": 390,
+      "departed": 5,
+      "added": 19,
+      "catalog": 409,
+      "unmounted": 4,
+      "evidence": "../unified-ux/preview-delta.csv"
+    },
+    "summaryConsumers": "../unified-ux/summary-reuse.csv",
+    "additionalCatalogsWithoutPreview": [
+      "/data-spaces",
+      "/data-materializations"
+    ],
+    "candidateRegressionChecks": [
+      "ResourceCollectionPreviewTests.LateBrowserObservationCannotReopenAPreviewFromThePreviousContext",
+      "ResourceCollectionPreviewTests.LateBrowserObservationCannotCloseTheNewQuerySelection",
+      "DataSourceQueryResourcePreviewTests.PreviewReusesSavedIdentityAndConfigurationWithOneExactRead",
+      "DataSourceQueryResourcePreviewTests.DefaultQueryOffersInspectionWithoutAnEditShortcut",
+      "DataSourceQueryViewsTests.ManagedQueryCanInspectPanelsAndPreviewMultipleTypedParametersOnTheCurrentDefinition"
+    ]
   }
 }

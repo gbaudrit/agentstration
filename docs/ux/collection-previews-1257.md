@@ -1,6 +1,10 @@
 # Resource collection Actions, saved Summaries and Preview
 
-Implementation of [#1257](https://github.com/gbaudrit/agentstration/issues/1257), starting at main `51969396`. The [adoption/exception matrix](collection-previews-1257.json) retains every frame and specialized surface from `collection-surfaces-1121.json`, including embedded and operational lists. The checked matrix contains 42 adopted lists and five justified non-resource lists, retaining 395 assessed surface IDs (394 active renderers and one explicit historical alias). Each list is delivered in its own commit; existing Agents/Flows/Extensions implementations are reviewed as baselines.
+The [original #1257 rollout](https://github.com/gbaudrit/agentstration/issues/1257) started at `51969396`. The [adoption matrix](collection-previews-1257.json) preserves 395 historical IDs and records 42 adopted lists and five non-resource decisions. The Agents and Flows prototype reached main through #1238. The wider rollout followed in #1273.
+
+At `52324dbb`, the [collection inventory](collection-surfaces-1121.json) contains 409 entries. Four are marked as unmounted. Of the original 395 IDs, 390 remain in the inventory. See `evidence/unified-ux/preview-delta.csv` for the five departures and 19 additions. Data Spaces and Data Materializations arrived later in #1511 with Open and Edit actions and no saved Preview. The historical adoption count does not cover those catalogs.
+
+The [validation record](evidence/1257/validation.json) preserves the observations from the original rollout. At `52324dbb`, 57 of the 253 recorded source fingerprints differ. See `evidence/unified-ux/preview-source-drift.csv` for the changed inputs and `evidence/unified-ux/summary-reuse.csv` for the family adapters before the Query correction below.
 
 ## Ownership and navigation
 
@@ -274,9 +278,11 @@ The native run output catalog contains persisted durable Artifact resources. Its
 
 ### Saved Data Source Queries
 
-These embedded rows are persisted Query resources with independent metadata and an existing JSON definition editor. Open selects the saved query overview in the native Data Source queries section. Edit definition selects that same existing form. Native links carry the actual query owner, namespace and name alongside the saved parent source reference; no catalog scan resolves a direct target. Preview makes one existing exact Query GET, without history, source, content, picker or execution reads. The saved Summary is also rendered above the native editor and never reads its unsaved JSON draft. Managed/inherited rows cannot use the edit shortcut.
+Saved Queries have their own route after #1511. Open selects `/data-source-queries/{Name}#overview`, and Edit definition selects `#definition/configuration`. Both links carry the Query namespace, owner and active context in the query string. The embedded JSON editor retains its inline Edit command. Default, managed and inherited Queries offer inspection only in Preview.
 
-Embedded Preview hosts live outside lazily visited section content. ResourceNavigation reserves `#preview/...` for the collection shell, preserves the current section and does not rewrite its history entry. On a direct Preview URL the host can mount independently of its embedded catalog having been opened.
+`DataSourceQueryResourceSummary` renders the saved identity and configuration in all three views. The standalone overview supplies its loaded source and published schema. The embedded editor and Preview use the saved selection and query JSON. Preview performs one exact Query GET without fetching history, sources, content, pickers or execution data.
+
+Embedded Preview hosts live outside lazily visited section content. ResourceNavigation reserves `#preview/...` for the collection shell and preserves the current section. A direct Preview URL works before the embedded catalog has been opened. Delayed browser events from another path, query or context cannot reopen a previous Preview or dismiss the current selection. Accepted Blazor navigation owns query changes.
 
 ### Extension materialized Tools
 

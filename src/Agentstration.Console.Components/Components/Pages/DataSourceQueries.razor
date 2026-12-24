@@ -59,7 +59,7 @@
                 <Toolbar>@CollectionToolbar</Toolbar>
                 <Identity Context="item"><CollectionIdentity DisplayName="@item.Definition.DisplayName" Namespace="@item.Namespace.Value" Name="@item.Name" Href="@DataSourceQueryNavigation.Destination(item, Services, false)" IconName="search">
                     <NameSuffix>
-                        @if (IsDefault(item)) { <ResourceMetadataBadge Value="@T("Queries.Default")" /> }
+                        @if (DataSourceQueryNavigation.IsDefault(item)) { <ResourceMetadataBadge Value="@T("Queries.Default")" /> }
                     </NameSuffix>
                     <IconBadges><ResourceScopeBadge ScopeRef="item.ScopeRef" IconOnly /><StatusBadge Text="@T(item.Definition.Enabled ? "Enabled" : "Disabled")" Status="@(item.Definition.Enabled ? UiStatus.Success : UiStatus.Neutral)" IconOnly /><ManagedResourceBadge IsManaged="item.Governance.IsManaged" IsReadOnly="@(item.ScopeRef != Owner)" IconOnly /></IconBadges>
                 </CollectionIdentity></Identity>
@@ -80,7 +80,7 @@
                     {
                         <a href="@ToolUrl(exposure.Tool)"><UiIcon Name="wrench" />@T("Queries.OpenTool")</a>
                     }
-                    @if (CanWrite && !IsDefault(item) && !item.Governance.IsManaged && item.ScopeRef == Owner)
+                    @if (CanWrite && !DataSourceQueryNavigation.IsDefault(item) && !item.Governance.IsManaged && item.ScopeRef == Owner)
                     {
                         @if (UsesQueryAuthoring)
                         {
@@ -182,7 +182,6 @@
             }
         </Actions>
     </ResourceToolbar>;
-    private static bool IsDefault(DataSourceQueryResource query) => query.Name == $"get-{query.Definition.Selection.SourceUid:N}";
     private bool CanEdit => CanWrite && selected?.Value.ScopeRef == Owner && selected?.Value.Governance.IsManaged == false;
     private IEnumerable<DataSourceAcquisitionResource> Retained => Acquisitions.Where(a => a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Publication?.DataSpace is not null
         && (selected is null || a.LogicalScopeRef == selected.Value.Definition.Selection.AcquisitionScope));

@@ -133,7 +133,10 @@
     [JSInvokable]
     public Task RestoreBrowserLocation(string location) => InvokeAsync(() =>
     {
-        if (disposed) return;
+        // A delayed hash observer from the previous collection query can arrive after
+        // a context switch. Only accepted Blazor navigation can change that query.
+        if (disposed || !Uri.TryCreate(location, UriKind.Absolute, out var target)
+            || target.GetLeftPart(UriPartial.Query) != Navigation.ToAbsoluteUri(Navigation.Uri).GetLeftPart(UriPartial.Query)) return;
         Restore(location);
         StateHasChanged();
     });

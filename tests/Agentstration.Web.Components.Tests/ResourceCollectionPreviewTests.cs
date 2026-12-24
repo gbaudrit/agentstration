@@ -178,6 +178,38 @@ public sealed class ResourceCollectionPreviewTests
     }
 
     [TestMethod]
+    public async Task LateBrowserObservationCannotReopenAPreviewFromThePreviousContext()
+    {
+        using var context = Context();
+        var nav = context.Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/agents?context=%2Finstance");
+        var cut = Render(context);
+        await cut.InvokeAsync(() => cut.Instance.Open(Target));
+        var oldLocation = nav.Uri;
+        nav.NavigateTo("/agents?context=%2Fworkspaces%2Fbbbbbbbb-0000-0000-0000-000000000001");
+        cut.Render(p => p.Add(c => c.ContextKey, "principal|workspace"));
+        await cut.Instance.RestoreBrowserLocation(oldLocation);
+        Assert.IsEmpty(cut.FindAll("dialog, p"));
+        Assert.AreEqual(string.Empty, new Uri(nav.Uri).Fragment);
+    }
+
+    [TestMethod]
+    public async Task LateBrowserObservationCannotCloseTheNewQuerySelection()
+    {
+        using var context = Context();
+        var nav = context.Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/agents?top=20");
+        var oldLocation = nav.Uri;
+        var cut = Render(context);
+        nav.NavigateTo("/agents?top=50");
+        await cut.InvokeAsync(() => cut.Instance.Open(Target));
+        var selected = nav.Uri;
+        await cut.Instance.RestoreBrowserLocation(oldLocation);
+        Assert.AreEqual(Target.ToString(), cut.Find("p").TextContent);
+        Assert.AreEqual(selected, nav.Uri);
+    }
+
+    [TestMethod]
     public void InitialContextBootstrapPreservesTheDirectFragmentWithoutMountingUnauthorizedContent()
     {
         using var context = Context();
