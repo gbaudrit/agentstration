@@ -319,7 +319,7 @@ public sealed partial class EntryAdministrationComponentTests
     }
 
     [TestMethod]
-    public void ClearingADashboardRoleRequiresReselectionAndRetainsOtherFields()
+    public async Task ClearingADashboardRoleRequiresReselectionAndRetainsOtherFields()
     {
         using var context = CreateContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -328,14 +328,17 @@ public sealed partial class EntryAdministrationComponentTests
         var rendered = context.Render<Workspaces>();
         rendered.Find(".workspace-settings textarea").Change("Unrelated draft");
         const string primaryRole = "[data-testid=dashboard-entry-group-primary] [data-testid=dashboard-entry-role]";
-        rendered.Find(primaryRole).ParentElement!.QuerySelector(".field-clear")!.Click();
+        await rendered.Find(primaryRole).ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
 
-        Assert.IsTrue(rendered.Find("[data-testid=dashboard-publish]").HasAttribute("disabled"));
-        Assert.AreEqual("true", rendered.Find(primaryRole).GetAttribute("aria-invalid"));
-        StringAssert.Contains(rendered.Find(".workspace-entry-config .validation-message").TextContent, "Role");
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.IsTrue(rendered.Find("[data-testid=dashboard-publish]").HasAttribute("disabled"));
+            Assert.AreEqual("true", rendered.Find(primaryRole).GetAttribute("aria-invalid"));
+            StringAssert.Contains(rendered.Find(".workspace-entry-config .validation-message").TextContent, "Role");
+        });
         rendered.Find(primaryRole).Change(nameof(DashboardItemRole.Featured));
-        Assert.IsFalse(rendered.Find("[data-testid=dashboard-publish]").HasAttribute("disabled"));
-        rendered.Find("[data-testid=dashboard-publish]").Click();
+        rendered.WaitForAssertion(() => Assert.IsFalse(rendered.Find("[data-testid=dashboard-publish]").HasAttribute("disabled")));
+        await rendered.Find("[data-testid=dashboard-publish]").ClickAsync(new());
 
         Assert.IsNotNull(client.SavedDashboard);
         Assert.AreEqual("Unrelated draft", client.SavedDashboard.Description);

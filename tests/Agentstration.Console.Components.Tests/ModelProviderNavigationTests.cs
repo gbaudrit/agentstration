@@ -606,24 +606,41 @@ public sealed partial class ModelProviderNavigationTests
         const string search = "[data-testid=model-profile-usage-search]";
         var pending = new TaskCompletionSource<ModelProfileUsagesResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.PendingUsages = pending.Task;
-        var late = page.Find(search).InputAsync(new ChangeEventArgs { Value = "no-match" });
+        const string panel = "[data-testid=model-profile-usages-panel]";
+        const string usage = "[data-testid=model-profile-usage]";
+        const string error = panel + " [role=alert]";
+        page.WaitForElement(search).Input("no-match");
+        page.WaitForElement(panel + " .spinner");
         client.PendingUsages = null;
         await page.Find(search).InputAsync(new ChangeEventArgs { Value = "Workspace assistant" });
+        page.WaitForAssertion(() =>
+        {
+            Assert.HasCount(1, page.FindAll(usage));
+            StringAssert.Contains(page.Find(usage).TextContent, "Workspace assistant");
+            Assert.IsEmpty(page.FindAll(panel + " .spinner"));
+        });
+
+        // InputBase dispatches ValueChanged independently of the input event.
+        var renders = page.RenderCount;
         pending.SetResult(new([], 0));
-        await late;
-        StringAssert.Contains(page.Find("[data-testid=model-profile-usage]").TextContent, "Workspace assistant");
+        page.WaitForState(() => page.RenderCount > renders);
+        StringAssert.Contains(page.Find(usage).TextContent, "Workspace assistant");
 
         client.PendingUsages = Task.FromException<ModelProfileUsagesResponse>(
             new AgentstrationApiException("failure", "fixture", System.Net.HttpStatusCode.ServiceUnavailable));
-        page.Find(search).Input("Instance assistant");
-        const string error = "[data-testid=model-profile-usages-panel] [role=alert]";
-        StringAssert.Contains(page.Find(error).TextContent, "Usages could not be loaded");
+        await page.Find(search).InputAsync(new ChangeEventArgs { Value = "Instance assistant" });
+        page.WaitForAssertion(() => StringAssert.Contains(page.Find(error).TextContent, "Usages could not be loaded"));
         client.PendingUsages = null;
-        page.Find(error + " button").Click();
-        Assert.IsEmpty(page.FindAll(error));
-        StringAssert.Contains(page.Find("[data-testid=model-profile-usage]").TextContent, "Instance assistant");
-        page.Find(search).Input("no-match");
-        StringAssert.Contains(page.Find("[data-testid=model-profile-usages-panel]").TextContent, "No matching results");
+        await page.Find(error + " button").ClickAsync(new());
+        page.WaitForAssertion(() =>
+        {
+            Assert.IsEmpty(page.FindAll(error));
+            Assert.AreEqual("Instance assistant", page.Find(search).GetAttribute("value"));
+            Assert.HasCount(1, page.FindAll(usage));
+            StringAssert.Contains(page.Find(usage).TextContent, "Instance assistant");
+        });
+        await page.Find(search).InputAsync(new ChangeEventArgs { Value = "no-match" });
+        page.WaitForAssertion(() => StringAssert.Contains(page.Find(panel).TextContent, "No matching results"));
     }
 
     [TestMethod]

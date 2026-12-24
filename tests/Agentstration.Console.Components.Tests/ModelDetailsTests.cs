@@ -138,9 +138,9 @@ public sealed partial class ModelDetailsTests
         rendered.Find("[data-testid='model-override-context-tokens']").Change("64000");
         const string operation = ".model-override-columns .model-operation-field select";
         rendered.Find(operation).Change(nameof(ModelOverrideOperation.Add));
-        rendered.Find(operation).ParentElement!.QuerySelector(".field-clear")!.Click();
+        await rendered.Find(operation).ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
 
-        Assert.AreEqual(nameof(ModelOverrideOperation.Inherit), rendered.Find(operation).GetAttribute("value"));
+        rendered.WaitForAssertion(() => Assert.AreEqual(nameof(ModelOverrideOperation.Inherit), rendered.Find(operation).GetAttribute("value")));
         await rendered.Find("#model-provider-override-form").SubmitAsync();
         Assert.AreEqual(64_000, providers.UpdatedRequest!.Properties.SpecificationOverrides["gpt-5"].Limits.ContextTokens);
     }

@@ -104,14 +104,17 @@ public sealed class ModelProfilePickerTests
         await rendered.Find("[data-testid=model-profile-toggle]").ClickAsync(new());
         rendered.Find("[data-testid=model-profile-search]").Input("retry");
 
-        StringAssert.Contains(rendered.Find("[role=alert]").TextContent, message);
+        rendered.WaitForAssertion(() => StringAssert.Contains(rendered.Find("[role=alert]").TextContent, message));
         Assert.AreEqual("/modelproviders/ollama-local?namespace=shared.models", rendered.Find(".model-profile-facts a").GetAttribute("href"));
         unavailable = false;
-        rendered.Find("[role=alert] button").Click();
-        Assert.IsEmpty(rendered.FindAll("[role=alert]"));
-        Assert.AreEqual("retry", rendered.Find("[data-testid=model-profile-search]").GetAttribute("value"));
-        Assert.IsTrue(rendered.Find("[data-testid=model-profile-choice]").HasAttribute("disabled"));
-        Assert.AreEqual(0, changes);
+        await rendered.Find("[role=alert] button").ClickAsync(new());
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.IsEmpty(rendered.FindAll("[role=alert]"));
+            Assert.AreEqual("retry", rendered.Find("[data-testid=model-profile-search]").GetAttribute("value"));
+            Assert.IsTrue(rendered.Find("[data-testid=model-profile-choice]").HasAttribute("disabled"));
+            Assert.AreEqual(0, changes);
+        });
     }
 
     [TestMethod]

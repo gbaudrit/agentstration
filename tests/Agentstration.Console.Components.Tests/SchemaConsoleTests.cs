@@ -143,7 +143,7 @@ public sealed partial class SchemaConsoleTests
     }
 
     [TestMethod]
-    public void ClearedSchemaFormatCanBeReselectedAndSavedWithoutLosingTheDraft()
+    public async Task ClearedSchemaFormatCanBeReselectedAndSavedWithoutLosingTheDraft()
     {
         var client = new SchemaClientStub([]);
         using var context = Context(client);
@@ -153,15 +153,18 @@ public sealed partial class SchemaConsoleTests
         page.Find("[data-testid=schema-add-property]").Click();
         var format = page.FindAll("select").Single(select => select.GetAttribute("value") == SchemaFormatIds.JsonSchema);
         var id = format.Id;
-        format.ParentElement!.QuerySelector(".field-clear")!.Click();
-        page.Find("[data-testid=schema-save]").Click();
+        await format.ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+        await page.Find("[data-testid=schema-save]").ClickAsync(new());
 
-        Assert.IsNull(client.Created);
-        Assert.IsFalse(page.Find($"select[id='{id}']").HasAttribute("disabled"));
-        Assert.IsNotEmpty(page.Find($"[id='{id}-messages']").TextContent.Trim());
-        Assert.IsEmpty(page.FindAll(".form-alert-warning"));
+        page.WaitForAssertion(() =>
+        {
+            Assert.IsNull(client.Created);
+            Assert.IsFalse(page.Find($"select[id='{id}']").HasAttribute("disabled"));
+            Assert.IsNotEmpty(page.Find($"[id='{id}-messages']").TextContent.Trim());
+            Assert.IsEmpty(page.FindAll(".form-alert-warning"));
+        });
         page.Find($"select[id='{id}']").Change(SchemaFormatIds.JsonSchema);
-        page.Find("[data-testid=schema-save]").Click();
+        await page.Find("[data-testid=schema-save]").ClickAsync(new());
 
         Assert.IsNotNull(client.Created);
         Assert.AreEqual("Keep this draft", client.Created.Properties.DisplayName);
