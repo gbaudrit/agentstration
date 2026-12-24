@@ -106,7 +106,9 @@ object mode and disables thinking. The Agent validates the returned object
 against its output schema. Both classification steps allow five output
 corrections per item through the `outputContract` constraint. A correction
 uses the validation diagnostic and keeps the original item and invocation.
-The local Ollama model is an optional live qualification. The deterministic Tool-count witness uses a separate Agent.
+Live Ollama inference is optional. The deterministic Tool-count test applies
+a separate fixture profile with one Tool and one permitted correction per
+item. The installed classifier keeps its Tool-free contract.
 
 ## Publish and query the classified corpus
 
@@ -127,5 +129,7 @@ model and one receipt for the selected producer and entity set. Bootstrap pins
 the materialization model when it creates the Store profile. Publishing an artifact per input unit would produce
 multiple receipts. The Projection Flow joins the validated arrays into one
 JSON artifact before materialization, within the `artifact.explode` size limit.
-Publication recovery reuses the admitted write deadline and the same Store
-receipt while the write window remains open.
+Publication recovery reuses the original write deadline and prepared receipt.
+After that deadline it can still promote already sealed content by inspecting
+the matching Store publication. A failed replacement leaves the last successful
+receipt available to the Reader.

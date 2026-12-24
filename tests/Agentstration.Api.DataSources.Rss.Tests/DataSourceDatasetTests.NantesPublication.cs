@@ -80,6 +80,31 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(sealedArtifact.PublicationId, receipt.Reference);
         Assert.AreEqual(sealedArtifact.PublicationDigest, receipt.Digest);
 
+        // Try to replace the corpus with a new acquisition and an invalid classifier response.
+        // The Reader below must still get every document from the previously promoted receipt.
+        model.RejectedTitle = "Item 0";
+        using var rejected = await client.PostAsJsonAsync($"/api/projections/{name}/runs?scopeRef=%2Finstance",
+            new StartKnowledgeProjectionRequest
+            {
+                IdempotencyKey = "nantes-invalid-classification",
+                AcquisitionIds = new Dictionary<string, string> { ["news"] = newer.Name, ["alerts"] = alerts.Name }
+            }, ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, rejected.StatusCode, await rejected.Content.ReadAsStringAsync(ct));
+        using (scopes.PushSystem()) await projections.RecoverPendingAsync(ct);
+        var failed = (await client.GetFromJsonAsync<KnowledgeProjectionResource>(rejected.Headers.Location, ct))!;
+        Assert.AreEqual(KnowledgeProjectionState.Failed, failed.State, $"{failed.ErrorCode} {failed.ErrorMessage}");
+        Assert.AreEqual(KnowledgeProjectionStage.Projection, failed.FailureStage);
+        Assert.IsNull(failed.SnapshotName);
+        Assert.AreEqual(6, model.RejectedResponses, "One invalid candidate and all five corrections must fail before promotion.");
+        Assert.IsTrue(failed.Inputs.Any(input => input.AcquisitionUid == newer.Uid));
+        var retained = (await stores.GetAsync(Owner, ResourceNamespace.Default, name, ct)).Value.Producers.Single().Publication;
+        Assert.IsNotNull(retained);
+        Assert.AreEqual(receipt.ExecutionUid, retained.ExecutionUid);
+        Assert.AreEqual(receipt.Reference, retained.Reference);
+        Assert.AreEqual(receipt.Digest, retained.Digest);
+        model.RejectedTitle = null;
+        var callsBeforeReading = model.Inputs.Count;
+
         var corpusAgent = (await client.GetFromJsonAsync<AgentResource>("/api/agents/nantes-corpus-classe?scopeRef=%2Finstance", ct))!;
         using var question = await client.PostAsJsonAsync("/api/runtime/runs", new CreateRuntimeRunRequest
         {
@@ -98,7 +123,7 @@ public sealed partial class DataSourceDatasetTests
         }
         Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
         Assert.AreEqual("nantes_corpus_query", run.Status.ToolCalls.Single().Name);
-        Assert.AreEqual(previousCalls + count, model.Inputs.Count, "Reading the published corpus must not reclassify its items.");
+        Assert.AreEqual(callsBeforeReading, model.Inputs.Count, "Reading the published corpus must not reclassify its items.");
         var published = completed.Manifest!.Artifacts.Single(artifact => artifact.Kind == KnowledgeArtifactKind.Inline);
         using var manifest = JsonDocument.Parse(Convert.FromBase64String(published.ContentBase64!));
         Assert.AreEqual(JsonValueKind.Object, model.CorpusResult.ValueKind, model.CorpusResult.ToString());
@@ -142,6 +167,9 @@ public sealed partial class DataSourceDatasetTests
         };
         var deadline = services.GetRequiredService<TimeProvider>().GetUtcNow().AddSeconds(30);
         var invoker = services.GetRequiredService<IRuntimeBoundToolInvoker>();
+
+        var authorized = await invoker.InvokeAsync(call, deadline, ct);
+        Assert.HasCount(count, authorized.GetProperty("documents").EnumerateArray().ToArray());
 
         var otherWorkspace = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
         Assert.AreNotEqual(context.WorkspaceId, otherWorkspace.WorkspaceId);

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Agentstration.Agents;
 using Agentstration.Bootstrap.Contracts;
+using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -18,8 +19,13 @@ using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.Stores;
+using Agentstration.Tools;
 using Agentstration.Web.Console;
+using Agentstration.Web.Features.Flows.Designer;
+using Agentstration.Web.FlowDesigner.State;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.AI;
@@ -43,14 +49,19 @@ public sealed partial class DataSourceDatasetTests
     public Task NantesProjectionPublishesAndResumesItsGovernedCorpus(bool postgres) =>
         RunNantesProfileAsync(postgres, publishCorpus: true);
 
-    private static async Task RunNantesProfileAsync(bool postgres, bool publishCorpus)
+    [TestMethod]
+    public Task NantesToolConstraintCorrectsOnlyOneClassification() =>
+        RunNantesProfileAsync(postgres: false, publishCorpus: false, withTool: true);
+
+    private static async Task RunNantesProfileAsync(bool postgres, bool publishCorpus, bool withTool = false)
     {
         if (postgres) StructuredStorageFixture.RequirePostgreSql();
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
         const string profileName = "rss-2-0-complete";
         using var catalog = new NantesBootstrapCatalog(profileName);
-        var model = new NantesClassifierFixture();
+        var model = new NantesClassifierFixture(withTool);
+        var tool = new ClassificationTool();
         var clock = new PublicationClock();
         await using var factory = Factory().WithWebHostBuilder(builder =>
         {
@@ -62,6 +73,11 @@ public sealed partial class DataSourceDatasetTests
             builder.ConfigureTestServices(services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model));
+                if (withTool)
+                {
+                    services.AddSingleton<IInternalMcpToolDefinitionProvider>(tool);
+                    services.AddSingleton<IInternalMcpToolHandler>(tool);
+                }
                 if (!publishCorpus) return;
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
                 services.AddSingleton(provider => new SealedOutputInterruption(ActivatorUtilities.CreateInstance<KnowledgeOutputPublisher>(provider)));
@@ -69,7 +85,9 @@ public sealed partial class DataSourceDatasetTests
             });
         });
         var services = factory.Services;
-        await using var worker = await AwpTestWorker.StartAsync(factory, clock: publishCorpus ? clock : null);
+        var pause = !publishCorpus && !withTool ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+        await using var worker = await AwpTestWorker.StartAsync(factory, pause is null ? null : inner => new HoldCollectionPage(inner, pause),
+            clock: publishCorpus ? clock : null);
         var profile = RssTransformationTestData.Read(profileName)
             .Where(resource => publishCorpus || resource.Metadata.Name != "nantes-classification-projection").ToArray();
         const int newsCount = 6;
@@ -107,9 +125,12 @@ public sealed partial class DataSourceDatasetTests
         var declarations = profile.Where(resource => resource.Kind
             is "Schema" or "DataMaterialization" or "Store" or "DataSource" or "DataSourceQueryExposure" or "Knowledge" or "KnowledgeBinding" or "Flow"
             || resource.Metadata.Name is "nantes-item-classifier" or "nantes-ollama-classifier"
+                or "rss-articles-producer" or "nantes-alerts-producer"
             || publishCorpus && (resource.Kind is "Projection" or "StoreProducerBinding"
                 || resource.Metadata.Name is "nantes-corpus-classe" or "nantes-ollama-chat")).Select(SubstituteFixture).ToArray();
         await catalog.WriteAsync(declarations, ct);
+        using var missing = await client.GetAsync("/api/flows/nantes-classification?scopeRef=%2Finstance", ct);
+        Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
         var applied = await ApplyProfileAsync();
         Assert.IsTrue(applied.Definition.Resources.Any(resource => resource is
             { Kind: FlowResourceKinds.Flow, Name: "nantes-classification", Disposition: BootstrapResourceDisposition.Create }));
@@ -141,6 +162,8 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(snapshot.Value.ScopeRef, versions[0].ScopeRef);
         Assert.AreEqual(first.DefinitionHash, versions[0].DefinitionHash);
 
+        await VerifyNantesDesignerAsync(client, flowClient, flow, withTool, ct);
+
         var newsAcquisition = await AcquireAsync(client, "rss-2-0-actualites");
         var alertAcquisition = await AcquireAsync(client, "nantes-metropole-alertes");
         if (publishCorpus)
@@ -155,6 +178,24 @@ public sealed partial class DataSourceDatasetTests
         var id = (await started.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("id").GetString()!;
         var runs = services.GetRequiredService<FlowRunService>();
         var execution = new FlowRunScope(rss.Context.TenantId, new(rss.Context.WorkspaceId), rss.Context.PrincipalId) { LogicalScopeRef = Owner };
+        // Lose the second page acknowledgement after the first five results are durable.
+        if (pause is not null)
+        {
+            while (!pause.Task.IsCompleted)
+            {
+                var active = (await runs.GetAsync(id, execution, ct))!.Value;
+                Assert.IsFalse(active.Status.IsTerminal(), JsonSerializer.Serialize(active.Error));
+                await Task.WhenAny(pause.Task, Task.Delay(25, ct));
+            }
+            Assert.HasCount(5, model.Inputs);
+            var assignments = services.GetRequiredService<RuntimeWorkerAssignmentService>();
+            var assignment = (await assignments.GetByTargetExactAsync(execution.ScopeRef, RuntimeAssignmentTargetKind.FlowRun, id, ct))!.Value;
+            await assignments.InterruptSupersededSessionsAsync(assignment.CurrentAttempt!.WorkerId, new(Guid.NewGuid()), ct);
+            await worker.DisposeAsync();
+            using var resumed = await client.PostAsync($"/api/flowRuns/{id}/resume?scopeRef=%2Finstance", null, ct);
+            Assert.AreEqual(HttpStatusCode.Accepted, resumed.StatusCode, await resumed.Content.ReadAsStringAsync(ct));
+        }
+        await using var replacement = pause is not null ? await AwpTestWorker.StartAsync(factory) : null;
         FlowRun result;
         do
         {
@@ -163,22 +204,38 @@ public sealed partial class DataSourceDatasetTests
         }
         while (!result.Status.IsTerminal());
         Assert.AreEqual(FlowRunStatus.Succeeded, result.Status, JsonSerializer.Serialize(result.Error));
-        VerifyOutput("actualites", "title", newsCount, newsAcquisition);
-        VerifyOutput("alertes", "titre", alertCount, alertAcquisition);
+        await VerifyOutputAsync("actualites", "title", newsCount, newsAcquisition);
+        await VerifyOutputAsync("alertes", "titre", alertCount, alertAcquisition);
+        if (withTool)
+        {
+            CollectionAssert.AreEquivalent(Enumerable.Range(0, newsCount).Select(index => $"Item {index}")
+                .Concat(Enumerable.Range(0, alertCount).Select(index => $"Alerte {index}")).ToArray(), tool.Calls.ToArray());
+        }
         Assert.AreEqual(newsCount + alertCount, model.Inputs.Count);
         Assert.AreEqual(1, model.Corrections);
 
-        void VerifyOutput(string unit, string field, int count, DataSourceAcquisitionResource acquisition)
+        async Task VerifyOutputAsync(string unit, string field, int count, DataSourceAcquisitionResource acquisition)
         {
             var rows = result.Output!.Value.GetProperty(unit).EnumerateArray().ToArray();
             Assert.HasCount(count, rows);
             Assert.AreEqual(count, model.Inputs.Count(item => item.GetProperty("source").GetString() == unit));
             Assert.AreEqual(count, rows.Select(row => row.GetProperty("provenance").GetProperty("classifierRunId").GetString()).Distinct().Count());
-            foreach (var row in rows)
+            // Compare the two-page traversal with one independent read in provider order.
+            var documents = services.GetRequiredService<DataSourceDocumentAccessService>();
+            var selection = (await documents.DescribeAsync(acquisition.Namespace, acquisition.Name, ct)).Selection;
+            var expected = await documents.QueryAsync(selection, new() { Profile = selection.Contract.Profile, PageSize = count, Query = Empty }, ct);
+            Assert.HasCount(count, expected.Page.Documents);
+            foreach (var (row, document) in rows.Zip(expected.Page.Documents))
             {
                 var original = row.GetProperty("original");
+                Assert.IsTrue(JsonElement.DeepEquals(document.Value, original));
+                Assert.AreEqual(1, model.Inputs.Count(input => input.GetProperty("source").GetString() == unit
+                    && JsonElement.DeepEquals(input.GetProperty("item"), original)));
                 Assert.IsTrue(original.TryGetProperty(field, out _));
                 var provenance = row.GetProperty("provenance");
+                Assert.AreEqual(document.Id, provenance.GetProperty("documentId").GetString());
+                Assert.AreEqual(document.Revision, provenance.GetProperty("revision").GetString());
+                Assert.AreEqual(acquisition.Name, provenance.GetProperty("acquisitionId").GetString());
                 Assert.AreEqual(acquisition.Uid, provenance.GetProperty("acquisitionUid").GetGuid());
                 Assert.AreEqual(acquisition.StructuredReceipt!.PublicationId, provenance.GetProperty("publicationId").GetString());
                 Assert.AreEqual(unit == "actualites" ? "vie-locale" : "mobilite", row.GetProperty("classification").GetProperty("categorie").GetString());
@@ -228,8 +285,74 @@ public sealed partial class DataSourceDatasetTests
                 document["provider"] = JsonSerializer.SerializeToNode(modelTemplate.Definition.Provider, JsonSerializerOptions.Web);
                 document["model"] = JsonSerializer.SerializeToNode(modelTemplate.Definition.Model, JsonSerializerOptions.Web);
             }
+            if (withTool && resource.Metadata.Name == "nantes-item-classifier")
+                document["tools"] = JsonSerializer.SerializeToNode(new[] { new ResourceReference(ClassificationTool.Name, Owner) }, JsonSerializerOptions.Web);
+            if (withTool && resource.Metadata.Name == "nantes-classification")
+            {
+                foreach (var step in document["graph"]!["steps"]!.AsArray().Where(step => step!["type"]!.GetValue<string>() == "agent"))
+                {
+                    step!["constraints"] = JsonSerializer.SerializeToNode<FlowAgentConstraint[]>([new FlowToolCallsConstraint
+                    {
+                        Id = "uses-fixture", Tool = ClassificationTool.Name, Operator = FlowToolCallOperator.Exactly,
+                        CountMode = FlowToolCallCountMode.Successful, Count = 1, Retries = 1, Correction = ClassificationTool.Correction
+                    }], JsonSerializerOptions.Web);
+                }
+            }
             return resource with { Definition = JsonSerializer.SerializeToElement(document) };
         }
+    }
+
+    private static async Task VerifyNantesDesignerAsync(HttpClient client, FlowApiClient flowClient, string flow, bool withTool, CancellationToken ct)
+    {
+        var opened = await new FlowDesignerBackend(flowClient).LoadAsync(new(ResourceNamespace.Default, flow, Owner, "1.0.0"), ct);
+        Assert.IsTrue(opened.IsReadOnly);
+        var graph = opened.Resource.Definition;
+        var diagram = FlowDesignerDocument.From(graph);
+        Assert.HasCount(13, diagram.Links);
+        foreach (var transition in graph.Transitions)
+        {
+            var port = transition.Id is "return-actualite" or "return-alerte" ? "result" : "input";
+            Assert.AreEqual(port, transition.TargetInput);
+            Assert.AreEqual(port, diagram.Links.Single(link => link.Id == transition.Id).TargetInput);
+        }
+        var revisions = graph.Steps.OfType<AgentFlowStepDefinition>().Select(step => step.Agent.RevisionUid).Distinct().ToArray();
+        Assert.IsNotNull(revisions.Single());
+        foreach (var (unit, classifier) in new[] { ("actualites", "classify-actualite"), ("alertes", "classify-alerte") })
+        {
+            var source = diagram.Nodes.Single(node => node.Name == $"read-{unit}").CollectionSource;
+            Assert.IsNotNull(source);
+            Assert.AreEqual("nantes-metropole-knowledge-local", source.Resource.Name);
+            Assert.AreEqual(Owner, source.Resource.ScopeRef);
+            Assert.AreEqual(unit, source.Output);
+            Assert.AreEqual("query", source.Operation);
+            Assert.AreEqual(FlowCollectionReadMode.Paged, source.Mode);
+            Assert.AreEqual(5, source.Arguments!.Value.GetProperty("request").GetProperty("pageSize").GetInt32());
+            CollectionAssert.AreEqual(new[] { "result", "page", "documents" }, source.ArrayPath.ToArray());
+            var step = graph.Steps.OfType<AgentFlowStepDefinition>().Single(step => step.Name == classifier);
+            Assert.AreEqual("nantes-item-classifier", step.Agent.ResourceId);
+            Assert.AreEqual(1L, step.Agent.Version);
+            Assert.AreEqual(Owner, step.Agent.ScopeRef);
+            var rule = step.Constraints!.Single();
+            if (withTool)
+            {
+                var constraint = Assert.IsInstanceOfType<FlowToolCallsConstraint>(rule);
+                Assert.AreEqual(ClassificationTool.Name, constraint.Tool);
+                Assert.IsNotNull(constraint.ToolUid);
+                Assert.IsNotNull(constraint.ToolGeneration);
+                Assert.AreEqual(FlowToolCallOperator.Exactly, constraint.Operator);
+                Assert.AreEqual(FlowToolCallCountMode.Successful, constraint.CountMode);
+                Assert.AreEqual(1, constraint.Count);
+                Assert.AreEqual(1, constraint.Retries);
+            }
+            else Assert.AreEqual(5, Assert.IsInstanceOfType<FlowOutputContractConstraint>(rule).Retries);
+        }
+        var agent = (await client.GetFromJsonAsync<AgentResource>("/api/agents/nantes-item-classifier?scopeRef=%2Finstance", ct))!;
+        Assert.IsEmpty(agent.Definition.Knowledge);
+        Assert.IsEmpty(agent.Definition.PrivateStores);
+        Assert.IsEmpty(agent.Definition.ContextProviders);
+        Assert.IsEmpty(agent.Definition.ToolSets);
+        if (withTool) Assert.AreEqual(ClassificationTool.Name, agent.Definition.Tools.Single().Name);
+        else Assert.IsEmpty(agent.Definition.Tools);
     }
 
     private sealed class NantesBootstrapCatalog(string profile) : IDisposable
@@ -248,15 +371,33 @@ public sealed partial class DataSourceDatasetTests
         public void Dispose() => Directory.Delete(Root, recursive: true);
     }
 
-    private sealed class NantesClassifierFixture : IChatClientResolver, IChatClient
+    private sealed class ClassificationTool : IInternalMcpToolHandler
+    {
+        public const string Operation = "test.classify";
+        public const string Correction = "Call the fixture for this item.";
+        public static string Name => AgentstrationToolProvider.ToolResourceName(Operation);
+        public ConcurrentQueue<string> Calls { get; } = new();
+        public InternalMcpToolDefinition Definition { get; } = new(Operation, "Classification fixture", null,
+            RssTransformationTestData.Json("""{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}"""),
+            RssTransformationTestData.Json("""{"type":"object"}"""));
+        public Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken ct)
+        {
+            Calls.Enqueue(invocation.Arguments.GetProperty("title").GetString()!);
+            return Task.FromResult<JsonElement?>(Empty);
+        }
+    }
+
+    private sealed class NantesClassifierFixture(bool withTool) : IChatClientResolver, IChatClient
     {
         public ConcurrentQueue<JsonElement> Inputs { get; } = new();
         public int Corrections { get; private set; }
+        public string? RejectedTitle { get; set; }
+        public int RejectedResponses { get; private set; }
         public JsonElement CorpusResult { get; private set; }
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken ct = default) => ValueTask.FromResult<IChatClient>(this);
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default)
         {
-            if (options?.Tools is { Count: > 0 } tools)
+            if (!withTool && options?.Tools is { Count: > 0 } tools)
             {
                 Assert.AreEqual("nantes_corpus_query", Assert.IsInstanceOfType<AIFunctionDeclaration>(tools.Single()).Name);
                 var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
@@ -272,8 +413,35 @@ public sealed partial class DataSourceDatasetTests
             var prompts = messages.Where(message => message.Role == ChatRole.User).ToArray();
             var input = RssTransformationTestData.Json(prompts[0].Text);
             var news = input.GetProperty("source").GetString() == "actualites";
-            var needsCorrection = !news && input.GetProperty("item").GetProperty("titre").GetString() == "Alerte 6";
-            if (prompts.Length > 1)
+            var title = input.GetProperty("item").GetProperty(news ? "title" : "titre").GetString();
+            var needsCorrection = title == "Alerte 6";
+            if (RejectedTitle is not null && title == RejectedTitle)
+            {
+                RejectedResponses++;
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "{}")) { FinishReason = ChatFinishReason.Stop });
+            }
+            if (withTool)
+            {
+                var tool = Assert.IsInstanceOfType<AIFunctionDeclaration>(options!.Tools!.Single());
+                Assert.AreEqual(ClassificationTool.Operation, tool.Name);
+                var outcome = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
+                if (outcome is null)
+                {
+                    if (prompts.Length == 1) Inputs.Enqueue(input);
+                    else
+                    {
+                        Assert.IsTrue(needsCorrection);
+                        Assert.HasCount(2, prompts);
+                        Assert.AreEqual(ClassificationTool.Correction, prompts[1].Text);
+                        Corrections++;
+                    }
+                    if (!needsCorrection || prompts.Length == 2)
+                        return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                            [new FunctionCallContent("classify", tool.Name, new Dictionary<string, object?> { ["title"] = title })]))
+                        { FinishReason = ChatFinishReason.ToolCalls });
+                }
+            }
+            else if (prompts.Length > 1)
             {
                 Assert.IsTrue(needsCorrection);
                 Assert.HasCount(2, prompts);
@@ -283,7 +451,7 @@ public sealed partial class DataSourceDatasetTests
             }
             else Inputs.Enqueue(input);
             var response = new JsonObject { ["categorie"] = news ? "vie-locale" : "mobilite", ["attentionImmediate"] = false };
-            if (needsCorrection && prompts.Length == 1) response["Schema"] = new JsonObject();
+            if (!withTool && needsCorrection && prompts.Length == 1) response["Schema"] = new JsonObject();
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, response.ToJsonString())) { FinishReason = ChatFinishReason.Stop });
         }
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

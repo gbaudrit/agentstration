@@ -75,6 +75,24 @@ Input tab also offers the same controls for keyboard use. The Designer saves
 the reviewed offer revision when selected. A declarative binding may use the
 active offer by leaving `outputRevision` absent. Publication validates the
 selection and arguments against the offer contract in both authoring paths.
+If the offer declares no array, choose another offer. If a saved offer becomes
+unavailable, select an authorized replacement or remove the binding to return
+to `itemsMapping`. A step accepts either `source` or a materialized input.
+
+Core freezes the arguments and records each page before the Worker receives
+its items. Each read has a 30-second deadline. A page may contain up to
+256 KiB and the admitted items together may occupy up to 1 MiB. The defaults
+are 32 pages and 32 items across the traversal, each configurable up to 128.
+A nonterminal page must advance the position even when it contains no items.
+A final empty page closes the traversal. Results preserve input order across
+pages and parallel child runs.
+
+Resume an interrupted root Flow under the same initiator and scope. Core
+checks current permissions and the lease before replaying a recorded page.
+A retained Knowledge query holds its original acquisition and publication for
+a 20-minute lease. If the ordinary four-minute cursor expires, Core can seek
+the next page on that publication. Previously completed children keep their
+results. Lease expiry or withdrawn access stops the traversal.
 
 ## Agent Tool call constraints
 
@@ -98,3 +116,17 @@ Core enforces a maximum before dispatch. When a minimum is missing, Core
 uses the configured correction or supplies a default. The retry budget and
 recorded calls are durable for each step invocation. Tool access continues
 to come from the Agent revision and its existing authorization.
+
+Choose a synchronous Tool that does not require approval. The Designer,
+validation and publication resolve one exposure on the selected Agent revision.
+When several Tools share a display name, use the catalogue ID shown alongside
+it. A saved UID or generation must still match. If the Tool has changed,
+review the available choices and select the intended exposure again.
+Publication records its ID, UID and generation.
+
+Choose `exactly`, `atLeast` or `atMost` and a count from 0 to 128.
+The `dispatched` mode counts a logical dispatch even if its execution fails.
+The `successful` mode counts confirmed successes and reserves capacity while a
+call is in flight. A denied call contributes to neither count. Each rule has
+its own budget of 0 to 10 corrections. Exhausting it routes the step to
+`error` with `agent_constraint_tool_count_unsatisfied`.
