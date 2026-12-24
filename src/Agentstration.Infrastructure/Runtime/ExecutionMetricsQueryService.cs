@@ -111,7 +111,6 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         if (latest is null) return null;
         var stable = latest.ETag == stored.ETag;
         var calls = FlowRunUsageMetrics.ReadModelCalls(events);
-        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable);
         var observations = calls.Select(item =>
         {
             var call = item.Call;
@@ -123,6 +122,8 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var tools = events.Where(entry => entry.Type is FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallCompleted
                 or FlowRunEventType.ToolCallFailed or FlowRunEventType.ToolCallGovernanceEvaluated)
             .Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
+        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable,
+            calls.Length == 0 ? VerifiedPublicationSteps(run, tools) : null);
         var assignment = includeCausality ? await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
             run.RootFlowRunId ?? run.Id, token) : null;
         var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
@@ -137,6 +138,22 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
             run, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
         { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
+    }
+
+    private static HashSet<string>? VerifiedPublicationSteps(FlowRun run, IReadOnlyList<ExecutionToolAttempt> tools)
+    {
+        if (run.DefinitionSnapshot.Graph is not { } graph || tools.Count == 0) return null;
+        // Only the pinned built-in publication operations are known here. An arbitrary
+        // Tool, an unresolved route or an absent journal entry supplies no such proof.
+        var completed = tools.Where(tool => tool.Terminal && tool.Outcome == "succeeded")
+            .Select(tool => (tool.StepName, tool.ToolId)).ToHashSet();
+        return graph.Steps.OfType<ToolFlowStepDefinition>()
+            .Where(step => step.Tool.ScopeRef == ResourceScopeRef.Instance
+                && step.Tool.ResolveNamespace(run.FlowId.Namespace) == ResourceNamespace.Default
+                && step.Tool.ResourceId is "agentstration.data-source.publication.prepare"
+                    or "agentstration.data-source.publication.seal" or "agentstration.data-source.publication.register"
+                && completed.Contains((step.Name, step.Tool.ResourceId)))
+            .Select(step => step.Name).ToHashSet(StringComparer.Ordinal);
     }
 
     private static DeferredToolRunCandidate[] DeferredToolRuns(RuntimeWorkerAssignment? assignment, string runId)

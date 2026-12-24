@@ -15,7 +15,11 @@ public static class FlowRunUsageMetrics
         .Select(entry => new FlowModelObservation(entry.StepId, entry.Call!, entry.Timestamp) { Sequence = entry.Sequence }).ToArray();
 
     public static ExecutionTokenMetrics Project(FlowRun run, IReadOnlyList<FlowRunEvent> events,
-        IReadOnlyList<FlowModelObservation> observations, bool journalFullyRead = true)
+        IReadOnlyList<FlowModelObservation> observations, bool journalFullyRead = true) =>
+        Project(run, events, observations, journalFullyRead, verifiedNonModelToolSteps: null);
+
+    public static ExecutionTokenMetrics Project(FlowRun run, IReadOnlyList<FlowRunEvent> events,
+        IReadOnlyList<FlowModelObservation> observations, bool journalFullyRead, IReadOnlySet<string>? verifiedNonModelToolSteps)
     {
         var callsByStep = observations.ToLookup(item => item.StepName);
         var evidenceByStep = events.Where(entry => entry.StepExecutionId is not null
@@ -59,7 +63,7 @@ public static class FlowRunUsageMetrics
                 units.Add(new([], null, CallsComplete: false));
         }
 
-        if (units.Count == 0 && journalFullyRead && IsDeterministic(run))
+        if (units.Count == 0 && journalFullyRead && (IsDeterministic(run) || IsNonModelCoordinator(run, verifiedNonModelToolSteps)))
             units.Add(new([], null, CallsComplete: true));
         else if (units.All(unit => unit.Calls.Count == 0 && unit.Aggregate is null) && run.TokenUsage.State == FlowRunTokenUsageState.Final)
         {
@@ -72,6 +76,22 @@ public static class FlowRunUsageMetrics
         if (!journalFullyRead)
             units.Add(new([], null, CallsComplete: false));
         return ExecutionTokenMetrics.FromUnits(units);
+    }
+
+    // A coordinator can have zero direct model work while its Tools and children
+    // have real, separately observed activity. Never use this as a no-Tools proof.
+    private static bool IsNonModelCoordinator(FlowRun run, IReadOnlySet<string>? verifiedNonModelToolSteps)
+    {
+        if (!run.Status.IsTerminal() || run.Steps.Count == 0 || run.DefinitionSnapshot.Graph is not { } graph
+            || run.TokenUsage.Direct is not { InvocationCount: 0, InputTokens: null, OutputTokens: null, TotalTokens: null })
+            return false;
+        var mappings = graph.Steps.OfType<TransformFlowStepDefinition>().Where(step => step.Function is null)
+            .Select(step => step.Name).ToHashSet(StringComparer.Ordinal);
+        return run.Steps.All(step => step.Usage is null && (step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
+            || step.StepType is "input" or "output" or "condition"
+            || step.StepType == "flow" && FlowRunRelationships.AttachedChildren(step).Any()
+            || step.StepType == "transform" && mappings.Contains(step.StepName)
+            || step.StepType == "tool" && verifiedNonModelToolSteps?.Contains(step.StepName) == true));
     }
 
     public static bool IsDeterministic(FlowRun run) => run.Status.IsTerminal() && (run.AuthorityCoordinated

@@ -102,6 +102,52 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
+    public async Task PublicationRequiresBothPinnedDefinitionAndCompletedToolToProveZeroDirectModelCalls()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        using var access = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(caller);
+        var workspace = new WorkspaceId(caller.WorkspaceId);
+        var scope = ResourceScopeRef.Workspace(workspace.Value);
+        var repository = factory.Services.GetRequiredService<IFlowRepository>();
+        var reader = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
+        const string operation = "agentstration.data-source.publication.seal";
+        foreach (var owner in new[] { ResourceScopeRef.Instance, scope })
+        {
+            var graph = new FlowGraphDefinition
+            {
+                EntryStep = "seal",
+                Steps = [new ToolFlowStepDefinition { Name = "seal", Tool = new(operation, ScopeRef: owner) }]
+            };
+            var saved = UsageRun($"publication-{owner.Kind}", [new()
+            {
+                StepName = "seal", StepType = "tool", Status = FlowStepRunStatus.Succeeded
+            }]);
+            var run = saved with
+            {
+                WorkspaceId = workspace, Scope = FlowRunScope.Workspace(caller.TenantId, workspace, caller.PrincipalId),
+                DefinitionSnapshot = saved.DefinitionSnapshot with { Graph = graph }
+            };
+            await repository.CreateRunAsync(run, default);
+            var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, scope, run.Id);
+            var missing = await reader.GetAsync(reference, default);
+            Assert.IsNotNull(missing);
+            Assert.IsNull(missing.Tokens.Total.Value);
+            Assert.AreEqual(ExecutionMetricCoverage.Unavailable, missing.Tools.Coverage);
+
+            await repository.AppendRunEventAsync(new(scope, run.Id, 0, FlowRunEventType.ToolCallCompleted, "seal",
+                JsonSerializer.SerializeToElement(new { ToolId = operation, ToolCallId = "seal", InvocationId = "attempt" }), Now), default);
+            var observed = await reader.GetAsync(reference, default);
+            Assert.IsNotNull(observed);
+            Assert.AreEqual(1, observed.Tools.ObservedAttempts);
+            if (owner == scope) Assert.IsNull(observed.Tokens.Total.Value);
+            else Assert.AreEqual(new ExecutionTokenMetric(0, ExecutionMetricCoverage.Complete, ExecutionTokenEvidence.NoModelCalls, 0),
+                observed.Tokens.Total);
+        }
+    }
+
+    [TestMethod]
     public void RepeatedFlowStepUsesDisjointEvidenceAndKeepsMissingCountersUnknown()
     {
         var firstAttempt = Guid.NewGuid();
