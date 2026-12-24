@@ -154,6 +154,8 @@ public sealed class KnowledgeSelectionTests
         Assert.IsFalse(switches[1].HasAttribute("checked"));
         Assert.Contains("published_query", component.Markup);
         Assert.Contains("Published description", component.Markup);
+        Assert.Contains("alpha_published_query", component.Markup);
+        Assert.Contains("alpha_recall", component.Markup);
 
         await switches[0].ChangeAsync(false);
         await component.FindAll("input[role=switch][aria-label='Include in offer']")[1].ChangeAsync(true);

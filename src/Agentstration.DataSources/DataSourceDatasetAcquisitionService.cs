@@ -70,16 +70,19 @@ public sealed partial class DataSourceDatasetAcquisitionService(
 
     public async Task<StoredResource<DataSourceAcquisitionResource>> StartAsync(DataSourceResource source,
         JsonElement callerParameters, string? correlationId, string? idempotencyKey,
-        Agentstration.Flows.FlowRunParent? parent, CancellationToken cancellationToken)
+        Agentstration.Flows.FlowRunParent? parent, CancellationToken cancellationToken, string? reviewedDigest = null)
     {
         await admission.WaitAsync(cancellationToken);
-        try { return await StartCoreAsync(source, callerParameters, correlationId, idempotencyKey, parent, cancellationToken); }
+        try { return await StartCoreAsync(source, callerParameters, correlationId, idempotencyKey, parent, reviewedDigest, cancellationToken); }
         finally { admission.Release(); }
     }
 
+    internal static string RequestDigest(DataSourceResource source, ResolvedDataSourceDataset dataset) =>
+        Digest(JsonSerializer.SerializeToUtf8Bytes(new { source.Uid, source.Generation, dataset }, JsonSerializerOptions.Web));
+
     private async Task<StoredResource<DataSourceAcquisitionResource>> StartCoreAsync(DataSourceResource source,
         JsonElement callerParameters, string? correlationId, string? idempotencyKey,
-        Agentstration.Flows.FlowRunParent? parent, CancellationToken cancellationToken)
+        Agentstration.Flows.FlowRunParent? parent, string? reviewedDigest, CancellationToken cancellationToken)
     {
         var context = execution.RequireContext("data_source_context_required");
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
@@ -94,6 +97,7 @@ public sealed partial class DataSourceDatasetAcquisitionService(
             if (prior is not null)
             {
                 if (prior.Value.DataSourceGeneration != source.Generation || prior.Value.Dataset is null || prior.Value.ParentFlow != parent
+                    || reviewedDigest is not null && reviewedDigest != prior.Value.RequestHash
                     || prior.Value.CreatedBy != context.PrincipalId || !ExecutionOriginEvidence.SameInvocation(
                         prior.Value.VerifiedOrigin, DataSourceExecutionContext.AdmissionOrigin(context, prior.Value.FlowRunId))
                     || !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(prior.Value.Dataset.Definition), JsonSerializer.SerializeToElement(source.Definition.Dataset))) throw Invalid("data_source_acquisition_idempotency_conflict", "The idempotency key identifies another configuration.");
@@ -106,7 +110,9 @@ public sealed partial class DataSourceDatasetAcquisitionService(
         if (!dataset.Definition.Retained && records.Count(item => item.Value.Dataset is { Definition.Retained: false }
             && !Terminal(item.Value.State)) >= MaximumActiveDirectAcquisitions)
             throw Invalid("data_source_direct_capacity", "The Workspace direct acquisition capacity has been reached.");
-        var hash = Digest(JsonSerializer.SerializeToUtf8Bytes(new { source.Uid, source.Generation, dataset }, JsonSerializerOptions.Web));
+        var hash = RequestDigest(source, dataset);
+        if (reviewedDigest is not null && reviewedDigest != hash)
+            throw Invalid("data_source_acquisition_source_changed", "The reviewed acquisition composition changed before dispatch.");
         foreach (var prior in records.Where(item => dataset.Definition.Retained && item.Value.DataSourceUid == source.Uid))
             if (!Terminal((await SynchronizeAsync(prior, cancellationToken)).Value.State))
                 throw Invalid("data_source_acquisition_already_running", "An acquisition is already active for this dataset.");

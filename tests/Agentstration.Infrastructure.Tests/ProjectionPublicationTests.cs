@@ -162,7 +162,7 @@ public sealed partial class KnowledgeMetadataTests
             .ReturnsAsync((ResourceAccessIdentity target, ResourceScopeRef _, ResourceAccessAction _, CancellationToken _) =>
                 new ResourceAccessDecision(target.Uid != revoked, ResourceAccessDecisionReasons.SameScope));
         var admission = new RuntimeKnowledgeAdmission(null!, null!, null!, null!, null!, null!, null!, null!, null!,
-            fixture.Clock, null!, null!, null!, null!, null!, fixture.Store, fixture.Context, policy.Object, null!, null!);
+            fixture.Clock, null!, null!, null!, null!, null!, fixture.Store, fixture.Context, policy.Object, null!, null!, null!);
         var contract = KnowledgeUnitOperationTools.Contract(tool, provider, "reviewed-definition", JsonSerializer.SerializeToElement(new { }), null, null);
         var admitted = RuntimeKnowledgeAdmission.Admit("context_query", new("query"), contract,
             new(new(owner, source.Namespace, source.Kind, source.Name), source.Uid),

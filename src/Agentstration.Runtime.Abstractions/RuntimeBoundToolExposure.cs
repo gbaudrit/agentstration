@@ -10,11 +10,14 @@ public sealed record RuntimeBoundContractReference(ScopedResourceAddress Address
 public sealed record RuntimeKnowledgeDataSource(ScopedResourceAddress Address, Guid Uid, long Generation)
 {
     public string? Operation { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReviewedDigest { get; init; }
 }
 
 public interface IRuntimeKnowledgeToolAcquisition
 {
     Task PrepareAsync(ToolExecutionContext context, CancellationToken cancellationToken);
+    Task<JsonElement> AcquireAsync(ToolExecutionContext context, CancellationToken cancellationToken);
 }
 
 /// <summary>Core-side admission evidence for one use of an existing operation.</summary>

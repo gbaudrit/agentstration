@@ -374,6 +374,51 @@ public sealed class KnowledgeBindingSafetyTests
             fixture.Planning.PreviewAsync(Agent([requirement], []), Scope, [], default);
     }
 
+    private static KnowledgeUnitToolContract Recall(StoreProfileVersionReference profile) =>
+        new(
+            new(new(Scope, Namespace, "Tool", "recall"), Guid.NewGuid(), 1,
+                new(Scope, Namespace, "ToolProvider", "memory"), Guid.NewGuid(), 1, "recall"),
+            "mapping", JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false }),
+            JsonSerializer.SerializeToElement(new { type = "object", properties = new { text = new { type = "string" } } }),
+            "Recall", "Read notes", true, profile, new(false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)));
+
+    [TestMethod]
+    public async Task UnitQualifiedPreviewRejectsCollisionsBeforePublishingAndPreservesTheReviewedSuffix()
+    {
+        var operation = new StoreOperationRequirement("recall");
+        var fixture = new Fixture(operation);
+        var profile = await fixture.PublishAsync("1.0.0");
+        var stored = await fixture.BindAsync(profile, unitCount: 2);
+        var address = new ScopedResourceAddress(Scope, Namespace, stored.Value.Kind, stored.Value.Name);
+        var source = new Mock<IKnowledgeUnitOperationTools>(MockBehavior.Strict);
+        source.Setup(value => value.DescribeAsync(It.IsAny<KnowledgeBindingResource>(), It.IsAny<KnowledgeUnitBinding>(),
+            operation, It.IsAny<CancellationToken>())).ReturnsAsync(Recall(profile));
+        var offers = new KnowledgeToolOfferService(fixture.Bindings, source.Object, fixture, fixture.Resources, fixture.Clock);
+        var proposal = await offers.PreviewAsync(address, default);
+        var first = proposal.Operations.Single(item => item.UnitKey == "docs");
+        var second = proposal.Operations.Single(item => item.UnitKey == "docs-area-1");
+        Assert.AreEqual("docs_recall", first.QualifiedName);
+        Assert.AreEqual("docs_area_1_recall", second.QualifiedName);
+        Assert.AreNotEqual(first.UnitUid, second.UnitUid);
+        Assert.IsFalse(KnowledgeToolNames.ValidSelection([("first-unit", "recall"), ("first.unit", "recall")]));
+
+        var conflict = await Assert.ThrowsExactlyAsync<KnowledgeProjectionException>(() =>
+            offers.PublishAsync(address, new(proposal.Digest,
+                [new(first.UnitUid, operation, "AREA_1_recall"), new(second.UnitUid, operation)]), stored.ETag, default));
+        Assert.AreEqual("knowledge_tool_offer_invalid", conflict.Code);
+        Assert.IsEmpty((await fixture.Bindings.GetAsync(address, default)).Value.ToolOfferPublications);
+
+        var publication = await offers.PublishAsync(address, new(proposal.Digest,
+            [new(first.UnitUid, operation), new(second.UnitUid, operation)]), stored.ETag, default);
+        Assert.IsTrue(publication.Operations.All(item => item.Name == "recall" && item.QualifiedName is null));
+        var requirement = new RuntimeKnowledgeRequirement("support", true, new(address, stored.Value.Uid),
+            ToolOfferDigest: publication.Digest, Operations: [new(first.UnitUid, "recall"), new(second.UnitUid, "recall")]);
+        var preview = await fixture.Planning.PreviewAsync(Agent([requirement], []), Scope, [], default);
+        CollectionAssert.AreEquivalent(new[] { "support_docs_recall", "support_docs_area_1_recall" },
+            preview.KnowledgeTools.Select(tool => tool.Name).ToArray());
+        fixture.Provider.VerifyNoOtherCalls();
+    }
+
     [TestMethod]
     public async Task OptionalKnowledgeRequiresItsSelectedContextWithoutGrantingTheSourceTool()
     {
@@ -383,12 +428,7 @@ public sealed class KnowledgeBindingSafetyTests
         var address = new ScopedResourceAddress(Scope, Namespace, stored.Value.Kind, stored.Value.Name);
         var unit = stored.Value.Definition.Units.Single();
         var operation = unit.Operations.Single();
-        var contract = new KnowledgeUnitToolContract(
-            new(new(Scope, Namespace, "Tool", "recall"), Guid.NewGuid(), 1,
-                new(Scope, Namespace, "ToolProvider", "memory"), Guid.NewGuid(), 1, "recall"),
-            "mapping", JsonSerializer.SerializeToElement(new { type = "object", additionalProperties = false }),
-            JsonSerializer.SerializeToElement(new { type = "object", properties = new { text = new { type = "string" } } }),
-            "Recall", "Read notes", true, profile, new(false, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)));
+        var contract = Recall(profile);
         var source = new Mock<IKnowledgeUnitOperationTools>(MockBehavior.Strict);
         source.Setup(value => value.DescribeAsync(It.IsAny<KnowledgeBindingResource>(), unit, operation, It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => contract);
@@ -475,7 +515,7 @@ public sealed class KnowledgeBindingSafetyTests
     public async Task BootstrapRejectsInvalidOrCollidingUnitAliasesBeforeCreatingABinding(string alias)
     {
         var fixture = new Fixture();
-        var handler = new KnowledgeBindingBootstrapResourceHandler(fixture.Definitions, fixture.Bindings, null!, fixture.Profiles, fixture.Resources, null!, null!, null!, null!);
+        var handler = new KnowledgeBindingBootstrapResourceHandler(fixture.Definitions, fixture.Bindings, null!, fixture.Profiles, fixture.Resources, null!, null!, null!, null!, null!);
         var read = new StoreOperationRequirement("read_text", "asc.content/1", "1.0.0");
         var list = new StoreOperationRequirement("list", "asc.content/1", "1.0.0");
         var document = new BootstrapResourceDocument
@@ -678,7 +718,7 @@ public sealed class KnowledgeBindingSafetyTests
             var policy = instancePolicy ?? Shared with
             { Isolation = existing is null ? InitiatorIsolationMode.PerInitiatorIdentity : InitiatorIsolationMode.PerInitiatorRun };
             var units = Enumerable.Range(0, unitCount).Select(index => new KnowledgeUnitDefinition(
-                index == 0 ? "docs" : $"docs-{index}", "Documents", true, new(selected))).ToArray();
+                index == 0 ? "docs" : $"docs-area-{index}", "Documents", true, new(selected))).ToArray();
             var knowledge = await Definitions.CreateAsync(new("notes", new("Notes", units), Scope), default);
             var version = (await Definitions.PublishAsync(new(Scope, Namespace, KnowledgeKinds.Knowledge, "notes"), "1.0.0", knowledge.ETag, default)).Value;
             return await Bindings.CreateAsync(new("notes", new(KnowledgeDefinitionService.Reference(version), policy,

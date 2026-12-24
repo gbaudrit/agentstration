@@ -40,7 +40,7 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
         var result = new List<PlannedAgentKnowledge>();
         foreach (var requirement in requirements)
         {
-            if (requirement is null || !ValidName(requirement.Key) || !requirementKeys.Add(requirement.Key) || requirement.Description?.Length > 2000
+            if (requirement is null || !KnowledgeToolNames.ValidName(requirement.Key) || !requirementKeys.Add(requirement.Key) || requirement.Description?.Length > 2000
                 || requirement.Operations?.Count > 64 || requirement.ContextProviders?.Count > 16)
                 throw Invalid("Choose distinct and bounded Knowledge requirements.");
             var selection = requirement.Operations ?? [];
@@ -74,8 +74,12 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
                     if (operation is null) throw Invalid("Select operations by their exact unit and reviewed name.");
                     var declared = offer.Operations.SingleOrDefault(item => item.UnitUid == operation.UnitUid && item.Name == operation.Name)
                         ?? throw Invalid("The selected operation does not belong to the approved Knowledge offer.");
+                    if (declared.Operation.Operation == "acquire"
+                        && binding.Definition.Units.Single(unit => unit.UnitUid == declared.UnitUid).DataSource is { } source
+                        && source.Address.ScopeRef != consumer)
+                        throw Invalid("Acquisition requires the Data Source execution scope.");
                     var alias = ToolAlias(requirement.Key, declared.UnitKey, declared.Name);
-                    if (!ValidName(alias) || !names.Add(alias))
+                    if (!KnowledgeToolNames.ValidName(alias) || !names.Add(alias))
                         throw new AgentDefinitionValidationException("agent_tool_name_collision",
                             "A Knowledge Tool name conflicts with another callable Tool or exceeds its length limit.");
                     toolSelections.Add(new(alias, declared));
@@ -97,13 +101,7 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
     }
 
     internal static string ToolAlias(string requirement, string unit, string operation) =>
-        $"{requirement}_{Canonical(unit)}_{operation}";
-
-    private static string Canonical(string value) => string.Concat(value.Select(character =>
-        char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));
-
-    private static bool ValidName(string value) => value is { Length: > 0 and <= 64 } && char.IsAsciiLetter(value[0])
-        && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');
+        $"{requirement}_{KnowledgeToolNames.Qualify(unit, operation)}";
 
     private static AgentDefinitionValidationException Invalid(string message) => new("agent_knowledge_invalid", message);
 }

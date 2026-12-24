@@ -34,7 +34,7 @@ internal sealed class RuntimeKnowledgeAdmission(
     AgentKnowledgeBindings bindings, AgentPrivateStoreBindings privateStores, StoreBoundToolInvoker storeTools, StoreRetirementService retirement,
     StoreProducerRegistry producers, IResourceStore resources, ICurrentRequestContext current,
     IResourceAccessPolicyService access, KnowledgeDefinitionService definitions,
-    DataSourceQueryToolService queryTools) : IRuntimeKnowledgeAdmission
+    DataSourceQueryToolService queryTools, DataSourceManagementService dataSources) : IRuntimeKnowledgeAdmission
 {
     private const string StateType = "knowledge-admission";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -57,7 +57,7 @@ internal sealed class RuntimeKnowledgeAdmission(
             foreach (var tool in use.Tools)
             {
                 var unit = use.Binding.Definition.Units.Single(item => item.UnitUid == tool.Offer.UnitUid);
-                if (!tool.Offer.Contract.RequiresApproval && await AcquisitionTargetAsync(unit.DataSource, consumer, ct) is null) continue;
+                if (!tool.Offer.Contract.RequiresApproval && await AcquisitionTargetAsync(unit.DataSource, tool.Offer, consumer, ct) is null) continue;
                 var source = tool.Offer.Contract.Source;
                 result.Add(new(DeferredReferencePrefix + tool.Alias, source.Address.Namespace, source.Address.ScopeRef,
                     source.Uid, source.Generation));
@@ -80,9 +80,16 @@ internal sealed class RuntimeKnowledgeAdmission(
     }
 
     private async Task<RuntimeKnowledgeDataSource?> AcquisitionTargetAsync(KnowledgeDataSourceReference? reference,
-        ResourceScopeRef consumer, CancellationToken ct)
+        KnowledgeUnitToolOffer offer, ResourceScopeRef consumer, CancellationToken ct)
     {
-        if (reference is null || reference.Address.ScopeRef != consumer) return null;
+        if (reference is null) return null;
+        if (offer.Operation.Operation == "acquire")
+        {
+            if (reference.Address.ScopeRef != consumer)
+                throw Invalid("knowledge_target_denied", "Acquisition requires the Data Source execution scope.");
+            return new(reference.Address, reference.Uid, reference.Generation) { ReviewedDigest = offer.Contract.MappingDigest };
+        }
+        if (reference.Address.ScopeRef != consumer) return null;
         var source = (await resources.GetExactAsync<DataSourceResource>(reference.Address, ct))?.Value;
         return source?.Uid == reference.Uid && source.Generation == reference.Generation && source.Definition.Dataset is { Retained: true }
             ? new(reference.Address, reference.Uid, reference.Generation) : null;
@@ -188,7 +195,7 @@ internal sealed class RuntimeKnowledgeAdmission(
                 admittedTools.Add(Admit(selected.Alias, selected.Offer.Operation,
                     selected.Offer.Contract with { Description = selected.Offer.Description },
                     Target(unit), consumer, runId, invocationId, agent.ParticipantId, use.Binding.Uid,
-                    await AcquisitionTargetAsync(unit.DataSource, consumer, ct), unit.DataSource?.Generation));
+                    await AcquisitionTargetAsync(unit.DataSource, selected.Offer, consumer, ct), unit.DataSource?.Generation));
             }
             foreach (var provider in admittedProviders[use.Key])
             {
@@ -310,6 +317,10 @@ internal sealed class RuntimeKnowledgeAdmission(
             || target.Uid != source.Uid || admitted.TargetGeneration != source.Generation)
             throw Invalid("knowledge_target_unavailable", "The admitted Data Source is unavailable.");
         await RequireUseAsync(source, consumer, ct);
+        if (admitted.KnowledgeDataSource is { Operation: "acquire" } acquisition
+            && (!KnowledgeAcquireTool.Matches(tool) || acquisition.ReviewedDigest is null
+                || await dataSources.KnowledgeAcquisitionDigestAsync(source, ct) != acquisition.ReviewedDigest))
+            throw Invalid("knowledge_tool_changed", "The reviewed acquisition composition is no longer available.");
         if (admitted.UsesDataSourceQueryCursor)
             await queryTools.ValidateRetainedUseAsync(tool, source, ct);
         return null;

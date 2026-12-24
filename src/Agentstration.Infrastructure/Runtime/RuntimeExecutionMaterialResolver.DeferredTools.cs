@@ -87,10 +87,18 @@ public sealed partial class RuntimeExecutionMaterialResolver
             var stored = await resources.GetExactAsync<ToolResource>(
                 ScopedResourceAddress.Create(scope, tool.Namespace, ToolResourceKinds.Tool, name), cancellationToken);
             if (stored?.Value is not { } exact || exact.Uid != uid || exact.Generation != generation
-                || !(tool.KnowledgeDataSource is null ? IsPublishedDeferredTool(exact) : IsPublishedInternalTool(exact)))
+                || !IsAuthorizedDeferredSource(tool, exact))
                 throw InvalidSelection();
         }
     }
+
+    private static bool IsAuthorizedDeferredSource(RuntimeExecutionToolMaterial tool, ToolResource exact) =>
+        tool.KnowledgeDataSource switch
+        {
+            null => IsPublishedDeferredTool(exact),
+            { Operation: "acquire" } target => target.ReviewedDigest is not null && KnowledgeAcquireTool.Matches(exact),
+            _ => IsPublishedInternalTool(exact)
+        };
 
     private static bool IsPublishedDeferredTool(ToolResource tool) => tool.Definition.Execution.Mode == ToolExecutionMode.Deferred
         && IsPublishedInternalTool(tool);
