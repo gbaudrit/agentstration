@@ -47,6 +47,7 @@ public sealed class RuntimeFlowCollectionTraversal(
                 if (index != 0) throw PositionUnavailable();
                 var bounded = clock.GetUtcNow() + MaximumTraversalDuration;
                 var lease = await reader.AdmitAsync(context, ct);
+                ct.ThrowIfCancellationRequested();
                 ValidateLease(lease);
                 admitted = new(arguments.Clone(), lease, lease.ExpiresAt < bounded ? lease.ExpiresAt : bounded);
                 if (!await SaveAsync(run, id, admitted, parentId: null, ct))
@@ -54,26 +55,27 @@ public sealed class RuntimeFlowCollectionTraversal(
             }
             if (!JsonElement.DeepEquals(arguments, admitted.Arguments))
                 throw Error("foreach_source_arguments_changed", "The arguments of an admitted collection cannot change.");
-            if (admitted.ExpiresAt <= clock.GetUtcNow())
-                throw Error("foreach_source_lease_expired", "The admitted collection lease expired.");
+            EnsureActive(admitted, ct);
 
             context = context with { Arguments = admitted.Arguments };
             await reader.AuthorizeAsync(context, admitted.Lease, ct);
             var pages = await GetPagesAsync(run, id, ct);
+            EnsureActive(admitted, ct);
             if (index < pages.Length)
                 return pages[index].ToPage();
             if (index != pages.Length || pages.LastOrDefault() is { NextPosition: null })
                 throw PositionUnavailable();
 
             var next = await reader.ReadAsync(context, admitted.Lease, pages.LastOrDefault()?.NextPosition, ct);
-            if (admitted.ExpiresAt <= clock.GetUtcNow())
-                throw Error("foreach_source_lease_expired", "The admitted collection lease expired.");
+            EnsureActive(admitted, ct);
             var receipt = AdmitPage(run, step, source, index, pages, next);
+            EnsureActive(admitted, ct);
             if (!await SaveAsync(run, $"{id}/{index}", receipt, id, ct))
             {
                 pages = await GetPagesAsync(run, id, ct);
-                return index < pages.Length ? pages[index].ToPage() : throw PositionUnavailable();
+                receipt = index < pages.Length ? pages[index] : throw PositionUnavailable();
             }
+            EnsureActive(admitted, ct);
             return receipt.ToPage();
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !token.IsCancellationRequested)
@@ -160,6 +162,13 @@ public sealed class RuntimeFlowCollectionTraversal(
             items.Add(envelope);
         }
         return items.ToArray();
+    }
+
+    private void EnsureActive(Admission admission, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (admission.ExpiresAt <= clock.GetUtcNow())
+            throw Error("foreach_source_lease_expired", "The admitted collection lease expired.");
     }
 
     private void ValidateLease(FlowCollectionSourceLease lease)
