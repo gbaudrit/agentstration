@@ -6,13 +6,13 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
 
 <FormSection Title="@T("Versions")">
-    @if (error) { <ErrorState Title="@T("Error")" Message=""><button type="button" class="button-secondary" @onclick="LoadAsync">@T("RefreshVersions")</button></ErrorState> }
-    <CollectionView TItem="KnowledgeVersionResource" Items="versions" Compact ShowViewSwitch="false"
+    @if (error || VersionsError) { <ErrorState Title="@T("Error")" Message=""><button type="button" class="button-secondary" @onclick="LoadAsync">@T("RefreshVersions")</button></ErrorState> }
+    <CollectionView TItem="KnowledgeVersionResource" Items="Versions" Compact ShowViewSwitch="false"
         IdentityLabel="@T("Version")" InformationLabels="@(new[] { T("PublishedAt"), T("Units") })"
-        IsExpanded="item => item.Uid == selectedVersion" ShowItems="@(versions.Count > 0)" RowTestId="knowledge-version-row">
+        IsExpanded="item => item.Uid == selectedVersion" ShowItems="@(Versions.Count > 0)" RowTestId="knowledge-version-row">
         <ContentState>
-            @if (busy) { <LoadingState /> }
-            else if (!error) { <EmptyState Title="@T("NoVersions")" Message="" /> }
+            @if (busy || VersionsLoading) { <LoadingState /> }
+            else if (!error && !VersionsError) { <EmptyState Title="@T("NoVersions")" Message="" /> }
         </ContentState>
         <Identity Context="item"><CollectionVersion Label="@T("Version")" Value="@item.Version" /></Identity>
         <Information Context="item">
@@ -23,7 +23,7 @@
             <CollectionActions ResourceName="@item.Version">
                 <Primary>
                     <button type="button" class="button-secondary" aria-expanded="@(item.Uid == selectedVersion ? "true" : "false")"
-                        @onclick="() => ToggleVersion(item.Uid)">@T(item.Uid == selectedVersion ? "CloseDetails" : "ReadVersion")</button>
+                        @onclick="() => ToggleVersionAsync(item)">@T(item.Uid == selectedVersion ? "CloseDetails" : "ReadVersion")</button>
                 </Primary>
             </CollectionActions>
         </Actions>
@@ -83,33 +83,35 @@
     [Parameter, EditorRequired] public ResourceScopeRef BindingOwner { get; set; }
     [Parameter] public bool CanPublish { get; set; }
     [Parameter] public bool CanEditBindings { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<KnowledgeVersionResource> Versions { get; set; } = [];
+    [Parameter] public bool VersionsLoading { get; set; }
+    [Parameter] public bool VersionsError { get; set; }
+    [Parameter] public Guid? SelectedVersion { get; set; }
+    [Parameter] public EventCallback<string> SelectVersion { get; set; }
+    [Parameter] public EventCallback ReloadVersions { get; set; }
 
     private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<KnowledgeVersionResource> versions = [];
     private IReadOnlyList<KnowledgeBindingResource> bindings = [];
-    private Guid? selectedVersion, selectedBinding;
+    private Guid? selectedVersion, lastSelectedVersion, selectedBinding;
     private bool creating, busy, error;
     private string version = "1.0.0";
     private ScopedResourceAddress Address => new(Definition.Value.ScopeRef!.Value, Definition.Value.Namespace,
         Definition.Value.Kind, Definition.Value.Name);
     private string T(string key) => Localizer["Definitions." + key].Value;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override Task OnInitializedAsync() => ExecuteAsync(LoadBindingsAsync);
+
+    protected override void OnParametersSet()
+    {
+        if (lastSelectedVersion == SelectedVersion) return;
+        SetExpandedVersion(lastSelectedVersion = SelectedVersion);
+    }
 
     private Task LoadAsync() => ExecuteAsync(async ct =>
     {
-        await LoadVersionsAsync(ct);
-        selectedVersion ??= versions.FirstOrDefault()?.Uid;
+        await ReloadVersions.InvokeAsync();
         await LoadBindingsAsync(ct);
     });
-
-    private async Task LoadVersionsAsync(CancellationToken ct)
-    {
-        var address = Address;
-        var uid = Definition.Value.Uid;
-        versions = (await ReadAllAsync((skip, take, token) => Client.ListVersionsAsync(address, skip, take, token), ct))
-            .Where(item => item.Knowledge == address && item.KnowledgeUid == uid).ToArray();
-    }
 
     private async Task LoadBindingsAsync(CancellationToken ct) =>
         bindings = await ReadAllAsync(Client.ListBindingsAsync, ct);
@@ -120,8 +122,9 @@
         var publication = await Client.PublishAsync(Address, version.Trim(), Definition.ETag, ct);
         if (publication.Value.Knowledge != Address || publication.Value.KnowledgeUid != Definition.Value.Uid)
             throw new InvalidOperationException("The response did not match the requested Knowledge definition.");
-        await LoadVersionsAsync(ct);
-        ToggleVersion(publication.Value.Uid, force: true);
+        await ReloadVersions.InvokeAsync();
+        await SelectVersion.InvokeAsync(publication.Value.Version);
+        SetExpandedVersion(publication.Value.Uid);
         version = "";
     });
 
@@ -129,9 +132,16 @@
         bindings.Where(binding => binding.Definition.Version == new KnowledgeVersionReference(
             new(item.ScopeRef!.Value, item.Namespace, item.Kind, item.Name), item.Uid, item.Digest)).ToArray();
 
-    private void ToggleVersion(Guid uid, bool force = false)
+    private async Task ToggleVersionAsync(KnowledgeVersionResource item)
     {
-        selectedVersion = !force && selectedVersion == uid ? null : uid;
+        var expand = selectedVersion != item.Uid;
+        SetExpandedVersion(expand ? item.Uid : null);
+        if (expand) await SelectVersion.InvokeAsync(item.Version);
+    }
+
+    private void SetExpandedVersion(Guid? uid)
+    {
+        selectedVersion = uid;
         selectedBinding = null;
         creating = false;
     }

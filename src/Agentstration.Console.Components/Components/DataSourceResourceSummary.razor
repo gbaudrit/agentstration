@@ -7,6 +7,12 @@
 
 <ResourceSummary TestId="data-source-summary">
     @if (QuickActions is not null) { <ResourceQuickActions Title="@Shared["QuickActions"]">@QuickActions</ResourceQuickActions> }
+    @if (AfterQuickActions is not null)
+    {
+        <CascadingValue TValue="RenderFragment" Name="ResourceOverviewAfterQuickActions" Value="default">
+            @AfterQuickActions
+        </CascadingValue>
+    }
     @AdditionalContent
     @if (Identity is not null) { @Identity }
     else
@@ -34,6 +40,7 @@
     [Parameter, EditorRequired] public DataSourceResource Resource { get; set; } = null!;
     [Parameter] public RenderFragment? Identity { get; set; }
     [Parameter] public RenderFragment? QuickActions { get; set; }
+    [CascadingParameter(Name = "ResourceOverviewAfterQuickActions")] public RenderFragment? AfterQuickActions { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public bool ConfigurationInitiallyCollapsed { get; set; } = true;
     [Parameter] public bool ShowConfigurationViewSwitch { get; set; } = true;

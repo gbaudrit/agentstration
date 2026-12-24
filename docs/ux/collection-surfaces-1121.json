@@ -7692,26 +7692,73 @@
       }
     },
     {
-      "id": "agent-bound-tools",
-      "source": "src/Agentstration.Console.Components/Components/Pages/AgentBoundTools.razor",
-      "line": 26,
+      "id": "system-explorer-resources",
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInventory.razor",
+      "line": 14,
       "host": "console",
-      "routes": ["/agents/{Name}"],
-      "renderer": "CollectionView",
-      "itemType": "AgentKnowledgeToolPreview",
-      "identityLabel": "BoundToolName",
-      "scope": false,
-      "state": false,
-      "actions": false,
-      "informationKeys": ["Description"],
-      "validation": "source-adopted-current-validation-pending"
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "SystemGraphNode",
+      "identityLabel": "Name",
+      "scope": true,
+      "state": true,
+      "actions": true,
+      "informationKeys": [
+        "Kind",
+        "Owner",
+        "State",
+        "Evidence"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / SystemExplorerTests.Workspace / SystemExplorerTests.Technical",
+        "domainSpecifications": [],
+        "routeEvidence": [],
+        "interpretation": "The shared inventory pages the received authorized observation and preserves selection, filters and docking. Existing component regressions cover the behavior; this source audit does not claim populated browser coverage. The reusable journey remains gated by maintainer validation and merge under #1201."
+      },
+      "trackingIssue": 1201
     },
     {
-      "id": "agent-selected-knowledge-operations",
+      "id": "system-explorer-links",
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInventory.razor",
+      "line": 26,
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "ResourceCollectionTemplate",
+      "itemType": "SystemExplorerLink",
+      "identityLabel": "WorkspaceSource",
+      "scope": false,
+      "state": false,
+      "actions": true,
+      "informationKeys": [
+        "WorkspaceLinkType",
+        "WorkspaceTarget",
+        "WorkspaceReference"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "verification": {
+        "sourceReviewed": true,
+        "sharedContract": "CollectionPresentationTests / SystemExplorerTests.Workspace / SystemExplorerTests.Technical",
+        "domainSpecifications": [],
+        "routeEvidence": [],
+        "interpretation": "The shared inventory pages the received authorized observation and preserves selection, filters and docking. Existing component regressions cover the behavior; this source audit does not claim populated browser coverage. The reusable journey remains gated by maintainer validation and merge under #1201."
+      },
+      "trackingIssue": 1201
+    },
+    {
+      "id": "agent-knowledge-selected-operations",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentKnowledgeConfiguration.razor",
       "line": 57,
       "host": "console",
-      "routes": ["/agents/new", "/agents/{Name}"],
+      "routes": [
+        "/agents/new",
+        "/agents/{Name}"
+      ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeUnitToolOffer",
       "identityLabel": "Operations",
@@ -7719,29 +7766,49 @@
       "state": false,
       "actions": true,
       "informationKeys": [],
-      "validation": "source-adopted-current-validation-pending"
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1609,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Lists the operations already selected for the Agent and their removal controls. Browser coverage remains tracked in #1609."
+      }
     },
     {
       "id": "knowledge-definition-units",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
       "line": 35,
       "host": "console",
-      "routes": ["/knowledge/definitions/{Name}"],
+      "routes": [
+        "/knowledge/definitions/{Name}"
+      ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeUnitDefinition",
       "identityLabel": "UnitKey",
       "scope": false,
       "state": true,
       "actions": false,
-      "informationKeys": ["UnitDescription", "Operations"],
-      "validation": "source-adopted-current-validation-pending"
+      "informationKeys": [
+        "UnitDescription",
+        "Operations"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1608,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Shows saved definition units and whether each unit is required. Browser coverage remains tracked in #1608."
+      }
     },
     {
-      "id": "knowledge-definition-unit-operations",
+      "id": "knowledge-definition-operation-requirements",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
       "line": 175,
       "host": "console",
-      "routes": ["/knowledge/definitions/new", "/knowledge/definitions/{Name}"],
+      "routes": [
+        "/knowledge/definitions/new",
+        "/knowledge/definitions/{Name}"
+      ],
       "renderer": "CollectionView",
       "itemType": "StoreOperationRequirement",
       "identityLabel": "Operations",
@@ -7749,37 +7816,89 @@
       "state": false,
       "actions": true,
       "informationKeys": [],
-      "validation": "source-adopted-current-validation-pending"
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1608,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Lists operation requirements in the editable Knowledge unit. Browser coverage remains tracked in #1608."
+      }
     },
     {
-      "id": "knowledge-versions",
+      "id": "knowledge-definition-versions",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
       "line": 10,
       "host": "console",
-      "routes": ["/knowledge/definitions/{Name}"],
+      "routes": [
+        "/knowledge/definitions/{Name}"
+      ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeVersionResource",
       "identityLabel": "Version",
       "scope": false,
       "state": false,
       "actions": true,
-      "informationKeys": ["PublishedAt", "Units"],
-      "validation": "source-adopted-current-validation-pending"
+      "informationKeys": [
+        "PublishedAt",
+        "Units"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1608,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Lists immutable Knowledge publications and expands exact publication facts. Browser coverage remains tracked in #1608."
+      }
     },
     {
       "id": "knowledge-version-local-bindings",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
       "line": 37,
       "host": "console",
-      "routes": ["/knowledge/definitions/{Name}"],
+      "routes": [
+        "/knowledge/definitions/{Name}"
+      ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeBindingResource",
       "identityLabel": "Bindings.Name",
       "scope": false,
       "state": false,
       "actions": true,
-      "informationKeys": ["Units"],
-      "validation": "source-adopted-current-validation-pending"
+      "informationKeys": [
+        "Units"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1611,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Lists local bindings of the selected exact Knowledge publication. Browser coverage remains tracked in #1611."
+      }
+    },
+    {
+      "id": "agent-bound-knowledge-tools",
+      "source": "src/Agentstration.Console.Components/Components/Pages/AgentBoundTools.razor",
+      "line": 26,
+      "host": "console",
+      "routes": [
+        "/agents/{Name}"
+      ],
+      "renderer": "CollectionView",
+      "itemType": "AgentKnowledgeToolPreview",
+      "identityLabel": "Knowledge.BoundToolName",
+      "scope": false,
+      "state": false,
+      "actions": false,
+      "informationKeys": [
+        "Description"
+      ],
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1609,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Shows the preview of bound Knowledge Tools and their descriptions on the saved Agent. Browser coverage remains tracked in #1609."
+      }
     }
   ],
   "specialized": [
@@ -18496,16 +18615,31 @@
       "id": "store-producer-freshness",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreProducersPanel.razor",
       "host": "console",
-      "routes": ["/stores/{Name}"],
+      "routes": [
+        "/stores/{Name}"
+      ],
       "renderer": "native-specialized",
       "adaptation": "Shows each producer's freshness, publication time and authorized refresh or edit actions. Browser coverage is tracked in #1606.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "knowledge-published-units",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
+      "host": "console",
+      "routes": [
+        "/knowledge/definitions/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Lists stable keys and descriptions in the selected Knowledge publication. Browser coverage is tracked in #1608.",
       "validation": "source-reviewed-current-validation-pending"
     },
     {
       "id": "knowledge-unit-bindings",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeLocalBindings.razor",
       "host": "console",
-      "routes": ["/knowledge/definitions/{Name}"],
+      "routes": [
+        "/knowledge/definitions/{Name}"
+      ],
       "renderer": "native-specialized",
       "adaptation": "Groups target selection, available operations and readiness by published unit. Browser coverage is tracked in #1611.",
       "validation": "source-reviewed-current-validation-pending"
@@ -18514,7 +18648,9 @@
       "id": "knowledge-unit-tool-offers",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeLocalBindings.razor",
       "host": "console",
-      "routes": ["/knowledge/definitions/{Name}"],
+      "routes": [
+        "/knowledge/definitions/{Name}"
+      ],
       "renderer": "native-specialized",
       "adaptation": "Shows unavailable operations and Tool offers with published unit identities, input schemas and approval requirements. Browser coverage is tracked in #1612.",
       "validation": "source-reviewed-current-validation-pending"
@@ -18523,7 +18659,10 @@
       "id": "agent-knowledge-tool-preview",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentKnowledgeConfiguration.razor",
       "host": "console",
-      "routes": ["/agents/new", "/agents/{Name}"],
+      "routes": [
+        "/agents/new",
+        "/agents/{Name}"
+      ],
       "renderer": "native-specialized",
       "adaptation": "Lists existing Tool names alongside the qualified names for selected Knowledge operations. Browser coverage is tracked in #1609.",
       "validation": "source-reviewed-current-validation-pending"
@@ -18541,6 +18680,127 @@
       "renderer": "native-specialized",
       "adaptation": "Shows scoped conversion diagnostics with the original code and schema pointer.",
       "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "system-explorer-system-members",
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemExplorer.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Authored System members retain exact owner, namespace and UID links and authorized membership commands; selectors remain controls of the same definition.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1201."
+      }
+    },
+    {
+      "id": "system-explorer-link-evidence",
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInspector.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Inspection preserves directed link paths, original steps, selected publications and ToolDefinition evidence; exact metadata remains disclosure content.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1201."
+      }
+    },
+    {
+      "id": "resource-overview-relationship-links",
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelationshipMapCard.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "The resource overview provides an accessible link list and expands the observed Tool-to-unit paths. The diagram and list share selection state.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Component coverage verifies selection and the expanded link. The reusable browser scenario remains gated under #1201."
+      }
+    },
+    {
+      "id": "system-graph-supporting-link-paths",
+      "source": "src/Agentstration.Console.Components/Components/SystemGraphLinkPaths.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}",
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Both link inspectors show the observed paths supplied as evidence for the selected relation. This native list preserves the alias and exact endpoint names.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Component coverage verifies the localized path list. The reusable browser scenario remains gated under #1201."
+      }
+    },
+    {
+      "id": "system-reconciliation-review",
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemReconciliation.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer/reconciliation"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "Read-only reconciliation lists scoped consumers, blockers and reviewed steps with before/after bindings. Consumer and version choices remain review controls; no application command is introduced.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1202,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1202."
+      }
+    },
+    {
+      "id": "system-explorer-operational-evidence",
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemOperationsPanel.razor",
+      "host": "console",
+      "routes": [
+        "/system-explorer"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "The bounded volatile observation lists scoped Runs, placements, attempts and Flow bindings with exact navigation. Partial samples never imply a complete global execution catalog.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1203,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1203."
+      }
+    },
+    {
+      "id": "resource-relations-accessible-resources",
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelations/ResourceRelations.razor",
+      "host": "console",
+      "routes": [
+        "/agents/{Name}",
+        "/flows/{FlowId}"
+      ],
+      "renderer": "native-specialized",
+      "adaptation": "The shared resource-detail Relations component offers an accessible received-resource list alongside its diagram, preserving the exact root, direction, visible types and selection. Agent and Flow routes identify representative common-layout hosts; the full supported-kind list remains in resource-relations.md.",
+      "validation": "source-reviewed-current-validation-pending",
+      "trackingIssue": 1201,
+      "verification": {
+        "sourceReviewed": true,
+        "routeEvidence": [],
+        "interpretation": "Existing .NET component regressions cover this renderer. The inventory audit is not browser proof; the reusable scenario remains gated under #1201."
+      }
     }
   ],
   "sourceAudit": [
@@ -19668,6 +19928,41 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/StructuredModelSchemaPicker.razor",
       "classification": "non-collection-control",
       "reason": "Options select one exact published Schema, version and entity set."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemExplorer.razor",
+      "classification": "inventoried",
+      "reason": "The native authored membership list is inventoried; Agent, revision, deployment, scope and runtime choices are form controls."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/SystemExplorerInspector.razor",
+      "classification": "inventoried",
+      "reason": "The native selected-link evidence list retains path and step provenance rather than presenting an independent resource catalog."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelationshipMapCard.razor",
+      "classification": "inventoried",
+      "reason": "The shared overview renders the accessible link list and exact link evidence."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/SystemGraphLinkPaths.razor",
+      "classification": "inventoried",
+      "reason": "The shared inspector lists authorized supporting paths supplied by the graph."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemReconciliation.razor",
+      "classification": "inventoried",
+      "reason": "The native reconciliation review contains ordered consumer steps and blockers; version pickers and selection checkboxes belong to the review form."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/SystemOperationsPanel.razor",
+      "classification": "inventoried",
+      "reason": "The native operational evidence list preserves scoped Run and Flow binding identities and nested placement/attempt facts."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/ResourceRelations/ResourceRelations.razor",
+      "classification": "inventoried",
+      "reason": "The native accessible resource list is inventoried; depth and kind choices are graph controls rather than additional collections."
     }
   ],
   "reconciliation": {

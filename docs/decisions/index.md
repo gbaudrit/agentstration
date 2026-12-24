@@ -441,3 +441,21 @@ Use **Proposed** when implementation or repository evidence does not establish a
 321. [ADR-0321 — Projections own publication and govern Run payloads](0321-projections-own-publication-and-govern-run-payloads.md)
 
 322. [ADR-0322 — Disabled Knowledge withholds admitted results](0322-disabled-knowledge-withholds-admitted-results.md)
+
+323. [ADR-0323 — System Explorer streams provisional authorized observations](0323-system-explorer-streams-provisional-authorized-observations.md)
+
+324. [ADR-0324 — Agent deployments record exact durable assignments](0324-agent-deployments-record-exact-durable-assignments.md)
+
+325. [ADR-0325 — Tool access summaries preserve authorized provenance](0325-tool-access-summaries-preserve-authorized-provenance.md)
+
+326. [ADR-0326 — System Explorer projects declared external service origins](0326-system-explorer-projects-declared-external-service-origins.md)
+
+327. [ADR-0327 — SystemGraph is an authorized rebuildable semantic projection](0327-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+328. [ADR-0328 — SystemGraph impact uses authorized family evidence](0328-system-graph-impact-uses-authorized-family-evidence.md)
+
+329. [ADR-0329 — Authored systems and replaceable Explorer rendering](0329-authored-systems-and-replaceable-explorer-rendering.md)
+
+330. [ADR-0330 — Reconciliation preview reviews selected authorized evidence](0330-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+331. [ADR-0331 — System operations is a separate authorized volatile overlay](0331-system-operations-is-a-separate-authorized-volatile-overlay.md)

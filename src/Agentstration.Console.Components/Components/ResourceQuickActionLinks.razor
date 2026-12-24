@@ -1,0 +1,10 @@
+@namespace Agentstration.Web.Components
+
+@foreach (var action in Actions)
+{
+    <a class="@(action.Primary ? "button-primary" : "button-secondary")" href="@action.Href" data-testid="@action.TestId"><UiIcon Name="@action.Icon" />@action.Label</a>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ResourceQuickAction> Actions { get; set; } = [];
+}

@@ -74,7 +74,7 @@ body:
           exceptions: []
           limitations: []
         ```
-        
+
         Reassess materially changed candidates before integration into main.
     validations:
       required: true

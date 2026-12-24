@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 using Moq;
@@ -34,5 +35,51 @@ public sealed class RuntimeRunAdmissionTests
         Assert.AreEqual("runtime_parameter_unsupported", error.Code);
         store.Verify(s => s.CreateAsync(It.IsAny<RuntimeRun>(), It.IsAny<CancellationToken>()), Times.Never());
         queue.Verify(q => q.EnqueueAsync(It.IsAny<RuntimeRunQueueItem>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [TestMethod]
+    public async Task RunAdmissionPersistsTheExactRevisionAndDeployment()
+    {
+        var scope = RuntimeRunScope.Workspace(Guid.NewGuid(), new(Guid.NewGuid()), Guid.NewGuid());
+        var deployment = new RuntimeDeploymentReference(Guid.NewGuid(), Guid.NewGuid(), scope.ScopeRef, ResourceNamespace.Default, "production");
+        const string definitionHash = "admitted-revision";
+        var agentId = Guid.NewGuid();
+        var revisionId = Guid.NewGuid();
+        var reference = new RuntimeAgentReference("test-agent", 3)
+        {
+            ScopeRef = ResourceScopeRef.Instance,
+            ResourceUid = agentId,
+            RevisionUid = revisionId,
+            DefinitionHash = definitionHash,
+            Deployment = deployment
+        };
+        var definition = new ExecutableAgentDefinition
+        {
+            AgentId = agentId, AgentKey = reference.ResourceId, DisplayName = "Test Agent",
+            Description = "", AgentVersion = reference.Version, EffectiveInstructions = "",
+            ModelProfileName = "model", RuntimeProfileName = "runtime", EffectiveToolNames = [],
+            MiddlewareIds = [], ContextProviderIds = [], Capabilities = [], Handler = "test",
+            DefinitionHash = definitionHash
+        };
+        var resolved = new ResolvedRuntimeAgent(definition.AgentId, definition.AgentKey, definition.AgentVersion,
+            "", "revision", definition.RuntimeProfileName, definition.ModelProfileName, definition, true, "Ready", null)
+        {
+            AgentScopeRef = reference.ScopeRef,
+            RevisionUid = revisionId,
+            Deployment = deployment
+        };
+        var agents = new Mock<IRuntimeAgentResolver>();
+        agents.Setup(x => x.ResolveAsync(reference, It.IsAny<CancellationToken>())).ReturnsAsync(resolved);
+        var store = new Mock<IRuntimeRunStore>();
+        store.Setup(x => x.CreateAsync(It.IsAny<RuntimeRun>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RuntimeRun run, CancellationToken _) => new StoredRuntimeRun(run, "etag", run.Status.CreatedAt));
+        var runtime = new RuntimeRunService(store.Object, Mock.Of<IRuntimeRunQueue>(), Mock.Of<IRuntimeRunExecutionScope>(),
+            Mock.Of<IAgentRuntimePreparationService>(), agents.Object, Mock.Of<IRuntimeAgentAccessValidator>(),
+            new RuntimeRunStateManager(store.Object, TimeProvider.System), TimeProvider.System);
+
+        var stored = await runtime.CreateAsync(scope, reference,
+            new() { Messages = [new(RuntimeMessageRole.User, "test prompt")] }, new(), RuntimeRunOrigin.Console, "operator", default);
+
+        Assert.AreEqual(reference, stored.Value.Properties.Agent);
     }
 }

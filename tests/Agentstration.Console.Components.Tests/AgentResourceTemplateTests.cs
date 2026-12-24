@@ -24,6 +24,26 @@ namespace Agentstration.Web.Tests;
 public sealed class AgentResourceTemplateTests
 {
     [TestMethod]
+    public async Task RelationshipMapOpensInOverviewAndLeavesWhenOverviewCloses()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var handler = new AgentHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http, ResourceScopeRef.Instance, graph: true);
+        await context.Services.GetRequiredService<ConsoleContextState>().EnsureLoadedAsync(CancellationToken.None);
+        var page = context.Render<AgentEditor>(p => p.Add(c => c.Name, "welcome"));
+
+        page.WaitForAssertion(() =>
+        {
+            Assert.IsNotNull(page.Find(".resource-header-toolbar [data-testid=agent-header-run]"));
+            Assert.IsNotNull(page.Find(".agent-resource-summary > .relationship-map-host [data-testid=resource-relationship-map]"));
+            Assert.HasCount(1, page.FindAll("[data-testid=resource-relationship-map]"));
+        });
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        Assert.IsEmpty(page.FindAll("[data-testid=resource-relationship-map]"));
+    }
+
+    [TestMethod]
     public async Task ToolSectionShowsSavedKnowledgeAndMemoryAliasesFromThePreviewApi()
     {
         using var culture = new TestCultureScope("en-US");
@@ -698,9 +718,12 @@ public sealed class AgentResourceTemplateTests
         }
     }
 
-    private static BunitContext Context(HttpClient http, ResourceScopeRef? scope = null, ResourceListContextProvider? provider = null)
+    private static BunitContext Context(HttpClient http, ResourceScopeRef? scope = null, bool graph = false, ResourceListContextProvider? provider = null)
     {
+        provider ??= new ResourceListContextProvider();
+        if (graph) provider.Permissions = provider.Permissions.Append(AuthorizationPermissions.RunsExecute).ToHashSet(StringComparer.Ordinal);
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext(provider);
+        if (graph) context.Services.AddSingleton<ISystemGraphStreamClient>(new SystemExplorerApiClient(http));
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
         foreach (var section in new[] { "overview", "definition/identity", "definition/configuration", "definition/model-execution", "definition/tools", "definition/knowledge", "definition/contracts", "yaml", "access" })

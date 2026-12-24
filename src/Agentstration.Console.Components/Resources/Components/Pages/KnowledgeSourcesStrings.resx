@@ -323,6 +323,10 @@
   <data name="Definitions.PublishedAt" xml:space="preserve"><value>Published</value></data>
   <data name="Definitions.Digest" xml:space="preserve"><value>Digest</value></data>
   <data name="Definitions.RefreshVersions" xml:space="preserve"><value>Reload versions</value></data>
+  <data name="Definitions.RelationshipVersion" xml:space="preserve"><value>Publication shown in the graph</value></data>
+  <data name="Definitions.RelationshipVersionButton" xml:space="preserve"><value>Version {0}</value></data>
+  <data name="Definitions.LoadingVersions" xml:space="preserve"><value>Loading versions…</value></data>
+  <data name="Definitions.UnavailableVersion" xml:space="preserve"><value>Requested version unavailable</value></data>
   <data name="Definitions.NoVersions" xml:space="preserve"><value>No published versions</value></data>
   <data name="Definitions.NoBindings" xml:space="preserve"><value>No bindings for this version</value></data>
   <data name="Definitions.CloseDetails" xml:space="preserve"><value>Close details</value></data>

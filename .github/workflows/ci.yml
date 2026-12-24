@@ -214,7 +214,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.lane == 'Integration' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -326,6 +326,7 @@ jobs:
             @{ Name = 'Agentstration.Api.Artifacts.Tests'; Tests = 38; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Management.Api.Tests'; Group = 'management-api'; Tests = 117; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Knowledge.Integration.Tests'; Group = 'management-api'; Tests = 4; Warning = 1920; Failure = 2560 },
+            @{ Name = 'Agentstration.SystemGraph.Api.Tests'; Group = 'management-api'; Tests = 34; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Stores.Integration.Tests'; Group = 'management-api'; Tests = 9; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Management.Models.Api.Tests'; Group = 'management-api'; Tests = 39; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Management.Bootstrap.Tests'; Tests = 34; Warning = 500; Failure = 700 },
@@ -355,7 +356,7 @@ jobs:
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
     # Shard A also collects coverage for the full Fast lane.
-    timeout-minutes: ${{ matrix.shard == 'a' && 30 || 20 }}
+    timeout-minutes: ${{ matrix.shard == 'a' && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix:

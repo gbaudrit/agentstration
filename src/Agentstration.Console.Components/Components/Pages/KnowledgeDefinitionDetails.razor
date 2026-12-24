@@ -1,6 +1,7 @@
 @page "/knowledge/definitions/new"
 @page "/knowledge/definitions/{Name}"
 @using Agentstration.Knowledge.Contracts
+@using Agentstration.SystemGraph.Contracts
 @using Agentstration.Stores
 @implements IDisposable
 @inject KnowledgeDefinitionsApiClient Client
@@ -27,7 +28,7 @@ else
         Name="@(saved?.Value.Definition.DisplayName ?? Name)" ResourceType="@T("Identity")" IconName="brain"
         Description="@saved?.Value.Definition.Description" LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync" ShowRefreshAction
         SectionState="sections" SectionPresentations="Presentations" SectionTestIdPrefix="knowledge" TestId="knowledge-details"
-        AdditionalSections="AdditionalSections" Busy="busy" HasDraft="@(CanEdit && dirty)" Feedback="@Feedback" Yaml="@ResourceYaml">
+        AdditionalSections="AdditionalSections" RelationshipSelector="PublishedVersionSelector" SelectedRelationshipRoot="@PublicationRoot" Busy="busy" HasDraft="@(CanEdit && dirty)" Feedback="@Feedback" Yaml="@ResourceYaml">
         <OverviewContent>
             @if (saved is { Value: var knowledge })
             {
@@ -63,7 +64,9 @@ else
             @if (section == "versions" && saved is not null)
             {
                 <KnowledgeVersionsPanel @key="(saved.Value.Uid, BindingOwner)" Definition="saved" BindingOwner="BindingOwner"
-                    CanPublish="@(CanEdit && !dirty)" CanEditBindings="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)" />
+                    CanPublish="@(CanEdit && !dirty)" CanEditBindings="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)"
+                    Versions="versions" VersionsLoading="versionsLoading" VersionsError="versionsError" SelectedVersion="@SelectedVersion?.Uid"
+                    SelectVersion="ChooseVersion" ReloadVersions="LoadVersionsAsync" />
             }
         </AdditionalContent>
         <DraftActions>
@@ -79,6 +82,7 @@ else
     [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceQuery { get; set; }
     [SupplyParameterFromQuery(Name = "uid")] public Guid? ExpectedUid { get; set; }
     [SupplyParameterFromQuery(Name = "context")] public string? ContextQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "version")] public string? VersionQuery { get; set; }
     private readonly CancellationTokenSource cancellation = new();
     private readonly ResourceSectionState sections = new();
     private readonly EditContext editContext = new(new object());
@@ -88,7 +92,14 @@ else
     private ResourceAddress? requestedAddress;
     private ResourceLoadState load = new(ResourceLoadStatus.Loading);
     private (string? Name, string? Namespace, string? Owner, string? Context, Guid? Uid)? loadedRoute;
-    private int loadRevision;
+    private int loadRevision, versionsRevision;
+    private IReadOnlyList<KnowledgeVersionResource> versions = [];
+    private string? selectedVersion, appliedVersionQuery;
+    private readonly string relationshipVersionsId = $"knowledge-relationship-versions-{Guid.NewGuid():N}";
+    private bool versionsLoading, versionsError;
+    private KnowledgeVersionResource? SelectedVersion => selectedVersion is null ? versions.FirstOrDefault()
+        : versions.FirstOrDefault(item => item.Version == selectedVersion);
+    private string? PublicationRoot => SelectedVersion is { } published ? SystemGraphIds.Definition(published.Uid) : null;
     private ResourceScopeRef? creationScope;
     private string name = "", displayName = "", resourceNamespace = ResourceNamespace.Default.Value, labels = "";
     private string? error, description;
@@ -106,6 +117,48 @@ else
         : string.Empty;
     private string T(string key) => Localizer["Definitions." + key].Value;
     private RenderFragment Feedback => @<text>@if (error is not null) { <p role="alert" class="field-error">@error</p> }</text>;
+    private RenderFragment PublishedVersionSelector => @<text>
+        @if (versionsLoading)
+        {
+            <span class="relationship-version-status" role="status">@T("LoadingVersions")</span>
+        }
+        else if (versionsError)
+        {
+            <button type="button" class="button-secondary" @onclick="LoadVersionsAsync">@T("RefreshVersions")</button>
+        }
+        else if (versions.Count == 0)
+        {
+            <span class="relationship-version-status" role="status">@T("NoVersions")</span>
+        }
+        else
+        {
+            var active = SelectedVersion?.Version;
+            <div class="relationship-version-picker">
+                <button type="button" class="button-secondary relationship-version-trigger" popovertarget="@relationshipVersionsId"
+                    title="@T("RelationshipVersion")" data-testid="knowledge-relationship-version">
+                    @(active is null ? T("UnavailableVersion") : Localizer["Definitions.RelationshipVersionButton", active].Value)
+                    <TablerIcon Name="chevron-down" />
+                </button>
+                <div id="@relationshipVersionsId" class="relationship-version-popover" popover="auto" role="group" aria-label="@T("RelationshipVersion")">
+                    @foreach (var item in versions)
+                    {
+                        var isActive = item.Version == active;
+                        <button @key="item.Uid" type="button" class="relationship-version-option" aria-pressed="@(isActive ? "true" : "false")"
+                            autofocus="@isActive" popovertarget="@relationshipVersionsId" popovertargetaction="hide" @onclick="() => ChooseVersion(item.Version)">
+                            @item.Version
+                            @if (isActive) { <TablerIcon Name="check" /> }
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+    </text>;
+
+    private void ChooseVersion(string version)
+    {
+        if (versions.Any(item => item.Version == version)) selectedVersion = version;
+    }
+
     private IReadOnlyList<ResourceNavigationItem> AdditionalSections => [new("versions", T("Versions"), "code")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
     {
@@ -199,9 +252,15 @@ else
     {
         await Context.EnsureLoadedAsync(cancellation.Token);
         var route = (Name, NamespaceQuery, ScopeQuery ?? Context.Current?.SelectedScopeRef, ContextQuery, ExpectedUid);
-        if (loadedRoute == route) return;
+        if (loadedRoute == route)
+        {
+            if (appliedVersionQuery != VersionQuery) selectedVersion = appliedVersionQuery = VersionQuery;
+            return;
+        }
         loadedRoute = route;
         saved = null;
+        versions = [];
+        selectedVersion = appliedVersionQuery = VersionQuery;
         requestedAddress = null;
         await LoadAsync();
     }
@@ -236,6 +295,7 @@ else
             saved = loaded;
             Discard();
             load = new(ResourceLoadStatus.Ready);
+            await LoadVersionsAsync();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
@@ -249,6 +309,37 @@ else
             if (revision != loadRevision) return;
             load = new(ResourceLoadStatus.Failed) { HasContent = saved is not null };
         }
+    }
+
+    private async Task LoadVersionsAsync()
+    {
+        if (saved is not { Value: var knowledge }) return;
+        var revision = ++versionsRevision;
+        var definitionRevision = loadRevision;
+        var address = Address(knowledge);
+        versionsLoading = true;
+        versionsError = false;
+        bool IsCurrent() => revision == versionsRevision && definitionRevision == loadRevision;
+        try
+        {
+            var publications = new List<KnowledgeVersionResource>();
+            for (var skip = 0; ; skip += 100)
+            {
+                var page = await Client.ListVersionsAsync(address, skip, 100, cancellation.Token);
+                if (!IsCurrent()) return;
+                publications.AddRange(page.Value.Where(item => item.Knowledge == address && item.KnowledgeUid == knowledge.Uid && item.Uid != Guid.Empty));
+                if (page.NextLink is null || page.Value.Count == 0) break;
+            }
+            versions = publications;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (IsRequestFailure(exception))
+        {
+            if (!IsCurrent()) return;
+            versions = [];
+            versionsError = true;
+        }
+        finally { if (IsCurrent()) versionsLoading = false; }
     }
 
     private void Discard()
