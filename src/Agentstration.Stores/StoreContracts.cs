@@ -70,11 +70,27 @@ public interface IStoreExecutionLeaseReader
 public sealed record AdoptStoreModelRequest(string Version, string Format, SchemaBinding Model,
     string? ExpectedSchemaHash = null);
 
+public sealed record StoreModelChange(string EntitySet, string? PropertyPath, bool Added,
+    string? PreviousDefault = null, string? Default = null);
+
+public sealed record StoreModelAdoptionPreview(string? PreviousVersion, string Version, string DefinitionHash,
+    IReadOnlyList<StoreModelChange> Changes, int ProducerCount, int MappingCount, int PublicationCount,
+    bool HasMoreChanges = false)
+{
+    public const int MaximumChanges = 64;
+}
+
 public interface IStoreModelFormat
 {
     string Format { get; }
     IReadOnlyList<string> EntitySets(SchemaBindingSnapshot model, CancellationToken cancellationToken);
     void EnsureAdditive(StoreModelRevision previous, SchemaBindingSnapshot next, CancellationToken ct);
+
+    IReadOnlyList<StoreModelChange> CompareAdditive(StoreModelRevision previous, SchemaBindingSnapshot next, CancellationToken ct)
+    {
+        EnsureAdditive(previous, next, ct);
+        return [];
+    }
 }
 
 public interface IStoreCollectionSchemaValidator

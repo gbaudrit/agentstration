@@ -22,7 +22,7 @@ An accepted decision can still require implementation.
 |---|---|---|
 | Native input | The application adapts XML to logical JSON before structured ASC ingestion. | **Planned** in [#1459](https://github.com/gbaudrit/agentstration/issues/1459) under [ADR-0347](../decisions/0347-asc-sdk-negotiates-native-structured-input.md). The standalone SDK must support inline, progressive and authorized retained input. |
 | Storage ownership | Independent DataSpaces share a Storage. The public Storage contract still declares collections. | [ADR-0348](../decisions/0348-dataspaces-and-storage-collections-during-transition.md) transfers final removal to [#1970](https://github.com/gbaudrit/agentstration/issues/1970) for the Store transition. |
-| Historical defaults | A compatible model can add a defaulted property. Adoption currently rejects changing an existing default. | **Planned** in [#1463](https://github.com/gbaudrit/agentstration/issues/1463) under [ADR-0349](../decisions/0349-adopted-read-models-own-default-values.md). An explicitly adopted read model may change an existing default. |
+| Historical defaults | A compatible model could add a defaulted property. Adoption rejected changes to an existing default. | [#1463](https://github.com/gbaudrit/agentstration/issues/1463) implements [ADR-0349](../decisions/0349-adopted-read-models-own-default-values.md). An explicitly adopted read model can replace an existing scalar default. |
 | Direct ingestion | An Agent or Flow can submit a governed immutable publication without a Data Source. [#1469](https://github.com/gbaudrit/agentstration/issues/1469) tracks a remaining diagnostic logging issue. | [ADR-0350](../decisions/0350-structured-tools-declare-operations-and-selectors.md) keeps mutations outside the initial ingestion Tool. Application writes remain available separately. |
 | Historical queries | A published Query can read an exact acquisition or publication. Knowledge uses its own cursor. [#1461](https://github.com/gbaudrit/agentstration/issues/1461) tracks a lookup limit on long Snapshot histories. | **Not implemented yet.** [ADR-0350](../decisions/0350-structured-tools-declare-operations-and-selectors.md) leaves the shared Snapshot selector and Query continuation to [#1991](https://github.com/gbaudrit/agentstration/issues/1991) for qualification. |
 
@@ -39,9 +39,40 @@ The [converter](https://github.com/gbaudrit/agentstration/issues/1455)
 emits native numeric and Boolean defaults. ASC also accepts quoted numeric
 and Boolean literals written by earlier converter versions. It decodes text,
 UUID, date and date-time defaults once, preserving embedded quotes and explicit
-time offsets. The executable profile rejects invalid defaults during the model
-check. Defaults affect missing properties only. A permitted explicit null,
+time offsets. The executable profile checks defaults against declared string
+length, decimal precision and scale, and date-time precision before adoption.
+Defaults affect missing properties only. A permitted explicit null,
 false, zero or empty string keeps its stored value.
+
+### Reviewing a Store model revision
+
+In the Store model view, select a published CSDL schema and enter a new
+model version. **Check compatibility and impact** compares the candidate
+with the latest adoption, checks each set with the provider and shows new
+sets, added properties and changed defaults. Producer counts refer to the
+Store's current bindings and their recorded mappings and publications.
+They do not count every historical acquisition. The preview lists up to 64
+changes and links the comparison to the full candidate schema. It displays
+only visible producers bound to this Store and the mapping version pinned
+by each binding. For Data Sources, **Show Queries and Tools** uses the
+authorized inventories in the current scope. Each list shows up to 32 entries.
+If one inventory is unavailable, the other remains visible.
+
+The preview and adoption endpoints use the same request and Store
+`If-Match` header. `POST /api/stores/{name}/adopt/preview` persists nothing.
+**Adopt model** calls `POST /api/stores/{name}/adopt` and repeats the checks,
+including the exact schema hash. The Store and existing entity sets keep
+their identifiers. To acquire newly selected properties, explicitly review
+and bind a mapping to the new revision. Published Queries and Tools retain
+their version selection rules and approved outputs.
+
+A model may replace an existing non-key scalar default while keeping the
+property type, facets and nullability. A default cannot be removed, and an
+existing property without a default keeps that strategy. A new property must
+allow missing values or declare a supported default. For example, a read
+started with a default of 7 keeps 7 across pages after a later adoption
+sets it to 8. Only a read selecting the later revision uses 8. The original
+publication, record identities and stored payloads remain unchanged.
 
 ## Consumer inventory
 

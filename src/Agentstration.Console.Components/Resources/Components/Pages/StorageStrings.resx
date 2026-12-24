@@ -293,6 +293,26 @@
   <data name="Store.StartAdoption" xml:space="preserve"><value>Choose a schema</value></data>
   <data name="Store.AdoptionHelp" xml:space="preserve"><value>Choose a published CSDL schema version, review its definition and assign a version to the model in this store.</value></data>
   <data name="Store.PublishedSchemaVersion" xml:space="preserve"><value>Published schema version</value></data>
+  <data name="Store.PreviewAdoption" xml:space="preserve"><value>Check compatibility and impact</value></data>
+  <data name="Store.Impact" xml:space="preserve"><value>Impact of adoption</value></data>
+  <data name="Store.ProviderAccepted" xml:space="preserve"><value>The provider accepts model version {0}. Adoption will check compatibility again.</value></data>
+  <data name="Store.ProviderRefused" xml:space="preserve"><value>The provider refused this model. Review the types and defaults before trying again.</value></data>
+  <data name="Store.ImpactCompared" xml:space="preserve"><value>Changes from model version {0}</value></data>
+  <data name="Store.SetAdded" xml:space="preserve"><value>New entity set</value></data>
+  <data name="Store.PropertyAdded" xml:space="preserve"><value>New property</value></data>
+  <data name="Store.DefaultChanged" xml:space="preserve"><value>Default changes from {0} to {1}.</value></data>
+  <data name="Store.ImpactProducers" xml:space="preserve"><value>This Store has {0} producer bindings, {1} versioned mappings and {2} producers with a retained publication.</value></data>
+  <data name="Store.ImpactMapping" xml:space="preserve"><value>Mapping {0}, version {1}</value></data>
+  <data name="Store.ImpactUnavailable" xml:space="preserve"><value>Some dependencies could not be checked.</value></data>
+  <data name="Store.ImpactLoading" xml:space="preserve"><value>Checking visible producers…</value></data>
+  <data name="Store.InspectConsumers" xml:space="preserve"><value>Show Queries and Tools</value></data>
+  <data name="Store.QueriesUnavailable" xml:space="preserve"><value>The Query inventory is unavailable.</value></data>
+  <data name="Store.ToolsUnavailable" xml:space="preserve"><value>The Tool inventory is unavailable.</value></data>
+  <data name="Store.VisibleQueries" xml:space="preserve"><value>Visible Queries in this scope ({0})</value></data>
+  <data name="Store.VisibleTools" xml:space="preserve"><value>Visible Tool versions in this scope ({0})</value></data>
+  <data name="Store.ImpactVisibility" xml:space="preserve"><value>Only accessible producers and consumers are shown, up to {0} entries per list.</value></data>
+  <data name="Store.ImpactTruncated" xml:space="preserve"><value>Only the first {0} changes are shown. Review the complete candidate schema before adoption.</value></data>
+  <data name="Store.ImpactRetained" xml:space="preserve"><value>Existing mappings, published Queries and Tools keep their versions. Review a new mapping to acquire added properties. Only reads that select this model use its defaults for missing values. Stored records stay unchanged.</value></data>
   <data name="Store.CandidateSchema" xml:space="preserve"><value>Schema preview</value></data>
   <data name="Store.LoadingSchemas" xml:space="preserve"><value>Loading CSDL schemas…</value></data>
   <data name="Store.LoadingVersions" xml:space="preserve"><value>Loading versions…</value></data>

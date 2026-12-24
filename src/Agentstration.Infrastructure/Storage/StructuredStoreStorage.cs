@@ -7,6 +7,7 @@ using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Microsoft.OData.Edm;
 
 namespace Agentstration.Infrastructure.Storage;
 
@@ -18,24 +19,58 @@ internal sealed class CsdlStoreModelFormat(AscStructuredIngestionLimits limits) 
         var parsed = BuiltinCsdlJsonFormatHandler.Parse(model.Content, model.Dialect, cancellationToken, out var edm);
         if (!parsed.IsValid || edm?.EntityContainer is not { } container)
             throw new StoreException("store_model_invalid", "The model requires a valid entity container.");
-        return container.Elements.OfType<Microsoft.OData.Edm.IEdmEntitySet>().Select(set => set.Name)
+        return container.Elements.OfType<IEdmEntitySet>().Select(set => set.Name)
             .Order(StringComparer.Ordinal).ToArray();
     }
 
-    public void EnsureAdditive(StoreModelRevision previous, SchemaBindingSnapshot next, CancellationToken ct)
+    public void EnsureAdditive(StoreModelRevision previous, SchemaBindingSnapshot next, CancellationToken ct) =>
+        _ = CompareAdditive(previous, next, ct);
+
+    public IReadOnlyList<StoreModelChange> CompareAdditive(StoreModelRevision previous, SchemaBindingSnapshot next, CancellationToken ct)
     {
+        var changes = new List<StoreModelChange>();
         try
         {
             foreach (var set in previous.EntitySets)
             {
                 ct.ThrowIfCancellationRequested();
-                Model(next, set.Name).EnsureAdditiveFrom(Model(previous.Model, set.Name));
+                var before = Model(previous.Model, set.Name);
+                var after = Model(next, set.Name);
+                after.EnsureAdditiveFrom(before);
+                Compare(set.Name, "", before.EntitySet.EntityType, after.EntitySet.EntityType, changes, ct);
             }
+            return changes;
         }
         catch (AscException exception)
         {
             throw new StoreException("store_model_incompatible", exception.Message, 409);
         }
+    }
+
+    private static void Compare(string set, string prefix, IEdmStructuredType before, IEdmStructuredType after,
+        List<StoreModelChange> changes, CancellationToken ct)
+    {
+        foreach (var property in after.StructuralProperties())
+        {
+            ct.ThrowIfCancellationRequested();
+            // Compatibility was checked for the complete model. Retain one extra
+            // entry only to indicate that the preview has been truncated.
+            if (changes.Count > StoreModelAdoptionPreview.MaximumChanges) return;
+            var path = prefix + property.Name;
+            if (before.FindProperty(property.Name) is not IEdmStructuralProperty previous)
+            {
+                changes.Add(new(set, path, true, Default: property.DefaultValueString));
+                continue;
+            }
+
+            if (!CsdlDocumentModel.HaveSameDefault(previous, property))
+                changes.Add(new(set, path, false, previous.DefaultValueString, property.DefaultValueString));
+            if (Element(previous.Type) is IEdmComplexType oldType && Element(property.Type) is IEdmComplexType newType)
+                Compare(set, path + "/", oldType, newType, changes, ct);
+        }
+
+        static IEdmType Element(IEdmTypeReference reference) =>
+            reference.IsCollection() ? reference.AsCollection().ElementType().Definition : reference.Definition;
     }
 
     private CsdlDocumentModel Model(SchemaBindingSnapshot snapshot, string set)
