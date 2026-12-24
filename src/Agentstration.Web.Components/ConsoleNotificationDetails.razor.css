@@ -1,0 +1,30 @@
+.notice-details {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    font-size: .875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.notice-details p { margin: 0; white-space: pre-wrap; }
+
+.notice-full-message { font-weight: 600; }
+
+.notice-facts {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-2);
+    margin: 0;
+}
+
+.notice-facts > div {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+    gap: 8px;
+    padding: 7px 10px;
+}
+
+.notice-facts > div + div { border-top: 1px solid var(--border); }
+.notice-facts dt, .notice-initiator { color: var(--muted); }
+.notice-facts dd { margin: 0; font-weight: 600; white-space: pre-wrap; }

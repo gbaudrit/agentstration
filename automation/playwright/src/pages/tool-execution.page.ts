@@ -63,6 +63,9 @@ export class ToolExecutionPage {
     await expect(this.runner.getByRole('heading', { name: expected.input })).toBeVisible();
     await expect(this.page.getByTestId(TestIds.toolExecution.simulateMode)).toContainText(expected.simulation);
     await expect(this.page.getByTestId(TestIds.toolExecution.executeMode)).toContainText(expected.realExecution);
+    const severity = this.field('severity');
+    await expect(severity.getByText(expected.severity, { exact: true })).toBeVisible();
+    await expect(severity.locator('option:not([value=""])')).toHaveText([...expected.severityOptions]);
   }
 
   public async assertSimulationReady(): Promise<void> {

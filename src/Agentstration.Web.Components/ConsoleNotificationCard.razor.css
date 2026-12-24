@@ -1,0 +1,86 @@
+.console-notice {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--text);
+}
+
+.console-notice-unread { border-inline-start: 3px solid var(--primary); }
+
+.notice-title {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: start;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.notice-title:hover { color: var(--primary); }
+
+.notice-title span {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.notice-tags, .notice-meta, .notice-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px 8px;
+    min-width: 0;
+}
+
+.notice-category, .notice-preview, .notice-sender {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.notice-category {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 8px;
+    color: var(--muted);
+    font-size: .73rem;
+}
+
+.notice-preview { margin: 0; font-size: .875rem; }
+
+.notice-meta {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: .77rem;
+}
+
+.notice-sender { flex: 1 1 5rem; }
+.notice-controls { flex: 0 0 auto; margin-inline-start: auto; }
+.notice-controls time { white-space: nowrap; }
+.notice-controls .icon-button { min-width: 36px; text-decoration: none; }
+.notice-controls a { color: var(--primary); }
+
+.notice-inline-details {
+    min-width: 0;
+    max-height: min(13rem, 38dvh);
+    overflow: auto;
+    overscroll-behavior-inline: contain;
+    padding: 10px 11px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-2);
+}
+
+.notice-run-link { display: inline-block; margin-top: 8px; color: var(--primary); font-size: .8rem; }

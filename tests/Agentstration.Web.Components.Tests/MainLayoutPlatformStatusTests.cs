@@ -3,6 +3,7 @@ using Agentstration.Web.Components.Models;
 using Agentstration.Web.Components.State;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -68,6 +69,109 @@ public sealed class MainLayoutPlatformStatusTests
 
         rendered.WaitForAssertion(() => Assert.AreEqual(expectedMessage,
             rendered.Find("[data-testid='console-notifications-panel'] [role='alert']").TextContent));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Category", "Storage", "Sent by Daily backup", "Started by Alice", "View run")]
+    [DataRow("fr-FR", "Catégorie", "Stockage", "Émis par Daily backup", "Lancé par Alice", "Voir l’exécution")]
+    public void CategorizedNotificationsHaveACompactSummaryAndOrderedDetails(
+        string locale, string categoryLabel, string storage, string sender, string initiator, string execution)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        var source = new CategorizedNotificationSource();
+        context.Services.AddSingleton<IConsoleNotificationSource>(source);
+        var rendered = RenderAgentsRoute(context);
+
+        rendered.Find("[data-testid='console-notifications-trigger']").Click();
+
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual(categoryLabel, rendered.Find(".notification-filter span").TextContent);
+            Assert.AreEqual(storage, rendered.Find("option[value='storage']").TextContent);
+            StringAssert.Contains(rendered.Find(".console-notice").TextContent, sender);
+            Assert.AreEqual("5% remaining.", rendered.Find(".notice-preview").TextContent);
+            Assert.AreEqual("false", rendered.Find(".notice-toggle").GetAttribute("aria-expanded"));
+            Assert.IsEmpty(rendered.FindAll(".notice-description"));
+        });
+
+        Assert.AreEqual("/flows/backup?context=%2Finstance#overview", rendered.Find(".notice-controls a").GetAttribute("href"));
+        rendered.Find(".notice-toggle").Click();
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("true", rendered.Find(".notice-toggle").GetAttribute("aria-expanded"));
+            Assert.AreEqual("The next backup may run out of space.", rendered.Find(".notice-description").TextContent);
+            CollectionAssert.AreEqual(new[] { "Volume", "Free space" }, rendered.FindAll(".notice-inline-details dt").Select(label => label.TextContent).ToArray());
+            Assert.AreEqual(initiator, rendered.Find(".notice-initiator").TextContent);
+            Assert.IsFalse(rendered.Find(".console-notice").ClassList.Contains("console-notice-unread"));
+            Assert.HasCount(1, rendered.FindAll(".console-notice-unread"));
+            Assert.AreEqual(1, source.ReadCalls);
+        });
+        rendered.Find(".notice-toggle").Click();
+        Assert.IsEmpty(rendered.FindAll(".notice-description"));
+
+        rendered.Find(".notification-filter select").Change("storage");
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".console-notice")));
+        rendered.Find(".notice-title").Click();
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
+            Assert.IsTrue(rendered.FindAll(".reader-actions button")[1].GetAttribute("aria-disabled") == "true");
+        });
+        rendered.Find(".reader-close").Click();
+        Assert.IsEmpty(rendered.FindAll(".reader-content"));
+
+        rendered.Find(".notification-filter select").Change(string.Empty);
+        rendered.WaitForAssertion(() => Assert.HasCount(2, rendered.FindAll(".console-notice")));
+        rendered.Find(".notice-title").Click();
+        var clipboard = rendered.FindComponent<CopyableValue>().Instance.Value;
+        Assert.IsNotNull(clipboard);
+        StringAssert.Contains(clipboard, "Low disk space");
+        StringAssert.Contains(clipboard, "5% remaining.");
+        StringAssert.Contains(clipboard, "The next backup may run out of space.");
+        StringAssert.Contains(clipboard, sender);
+        StringAssert.Contains(clipboard, initiator);
+        StringAssert.Contains(clipboard, "Volume — /data");
+        StringAssert.Contains(clipboard, "Free space — 12 GB");
+        StringAssert.Contains(clipboard, "/flows/backup?context=%2Finstance#overview");
+        StringAssert.Contains(clipboard, "/flow-runs/daily-backup");
+
+        rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
+            Assert.IsEmpty(rendered.FindAll(".reader-content .notice-initiator"));
+            Assert.IsFalse(rendered.FindComponent<CopyableValue>().Instance.Value!.Contains(initiator, StringComparison.Ordinal));
+            Assert.IsEmpty(rendered.FindAll(".console-notice-unread"));
+            Assert.AreEqual(2, source.ReadCalls);
+        });
+        rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowRight" });
+        Assert.AreEqual("Backup started", rendered.Find(".reader-content h2").TextContent);
+        rendered.Find("dialog").KeyDown(new KeyboardEventArgs { Key = "ArrowLeft" });
+        Assert.AreEqual("Low disk space", rendered.Find(".reader-content h2").TextContent);
+        rendered.FindAll(".reader-actions a").Single(link => link.TextContent.Trim() == execution).Click();
+        rendered.WaitForAssertion(() => Assert.IsEmpty(rendered.FindAll("[data-testid='console-notifications-panel']")));
+    }
+
+    [TestMethod]
+    public void NotificationDatesUseCalendarDaysAndLocalizedClockFormats()
+    {
+        using var culture = new CultureScope("fr-FR");
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<TimeProvider>(new NotificationClock());
+        var card = context.Render<ConsoleNotificationCard>(parameters => parameters.Add(value => value.Item,
+            new NotificationItem(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch, UiStatus.Info)));
+        Assert.AreEqual("Hier à 00:00", card.Find("time").TextContent);
+        card.Render(parameters => parameters.Add(value => value.Item,
+            new NotificationItem(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch.AddDays(-1), UiStatus.Info)));
+        Assert.AreEqual("31/12/1969 à 00:00", card.Find("time").TextContent);
+    }
+
+    private sealed class NotificationClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddDays(1);
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
     [TestMethod]
@@ -157,13 +261,56 @@ public sealed class MainLayoutPlatformStatusTests
     {
         public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(
             new ConsoleContextSnapshot(Guid.NewGuid(), "Test user", Guid.NewGuid(), "dev", "Development",
-                Guid.NewGuid(), "default", "Default workspace", new HashSet<string> { "runs/read" }, []));
+                Guid.NewGuid(), "default", "Default workspace", new HashSet<string> { "runs/read", "runs/execute" }, []));
+    }
+
+    private sealed class CategorizedNotificationSource : IConsoleNotificationSource
+    {
+        private readonly NotificationItem storage = new(Guid.NewGuid(), "Low disk space", "5% remaining.", DateTimeOffset.UnixEpoch, UiStatus.Warning)
+        {
+            Category = "storage",
+            Sender = new("flow", "Daily backup"),
+            InitiatedBy = new("principal", "Alice"),
+            Description = "The next backup may run out of space.",
+            Infos = [KeyValuePair.Create("Volume", "/data"), KeyValuePair.Create("Free space", "12 GB")],
+            ExecutionUrl = "/flow-runs/daily-backup",
+            ActionUrl = "/flows/backup?context=%2Finstance#overview"
+        };
+
+        private readonly NotificationItem other = new(Guid.NewGuid(), "Backup started", "Scheduled for today.", DateTimeOffset.UnixEpoch.AddMinutes(-1), UiStatus.Info)
+        {
+            Sender = new("principal", "Alice") { Reference = "alice" },
+            InitiatedBy = new("principal", "Alice") { Reference = "alice" }
+        };
+
+        private readonly HashSet<Guid> readIds = [];
+        public int ReadCalls { get; private set; }
+
+        public Task MarkReadAsync(string scopeRef, Guid id, CancellationToken cancellationToken)
+        {
+            ReadCalls++;
+            readIds.Add(id);
+            return Task.CompletedTask;
+        }
+
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
+            Task.FromResult(new ConsoleNotificationInbox(
+                (category == "storage" ? new[] { storage } : [storage, other])
+                    .Select(item => item with { IsRead = readIds.Contains(item.Id) }).ToArray(),
+                2 - readIds.Count)
+            {
+                Categories = ["storage"]
+            });
+
+        public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class UnavailableNotificationSource : IConsoleNotificationSource
     {
-        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, CancellationToken cancellationToken) =>
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
             Task.FromException<ConsoleNotificationInbox>(new HttpRequestException("Work API unavailable."));
+
+        public Task MarkReadAsync(string scopeRef, Guid id, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
     }

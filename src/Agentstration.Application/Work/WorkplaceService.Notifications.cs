@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Work;
 using Agentstration.Work.Contracts;
@@ -16,7 +15,21 @@ public sealed partial class WorkplaceService
         string? CorrelationId = null,
         string? SourceRunId = null,
         string? SourceStepId = null,
-        string? SourceToolCallId = null);
+        string? SourceToolCallId = null)
+    {
+        public string? Category { get; init; }
+        public string? Severity { get; init; }
+        public WorkNotificationDetails? Details { get; init; }
+        public WorkNotificationActor? Sender { get; init; }
+        public WorkNotificationActor? InitiatedBy { get; init; }
+    }
+
+    public const string NotificationCategoryPattern = "^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$";
+    public const int MaximumNotificationCategoryLength = 64;
+    public const int MaximumNotificationDescriptionLength = 8_000;
+    public const int MaximumNotificationInfoCount = 20;
+    public const int MaximumNotificationInfoKeyLength = 100;
+    public const int MaximumNotificationInfoValueLength = 500;
 
     public sealed record NotificationDelivery(WorkNotification Notification, bool Recovered);
 
@@ -24,18 +37,34 @@ public sealed partial class WorkplaceService
 
     public async Task<int> UnreadCountAsync(WorkspaceId workspaceId, CancellationToken token) => (await repository.ListNotificationsAsync(workspaceId, true, token)).Count;
 
-    public async Task<WorkNotification> MarkNotificationReadAsync(WorkspaceId workspaceId, WorkNotificationId id, CancellationToken token) { var value = await repository.GetNotificationAsync(workspaceId, id, token) ?? throw new KeyNotFoundException($"Notification '{id}' was not found."); if (value.ReadAt is not null) return value; var updated = value with { ReadAt = timeProvider.GetUtcNow(), Version = value.Version + 1 }; await repository.SaveNotificationAsync(updated, value.Version, token); await PublishAsync(new NotificationUpdatedEvent(EventId(), workspaceId.Value, Sequence(), updated.ReadAt.Value, updated), token); return updated; }
+    public async Task<WorkNotification> MarkNotificationReadAsync(WorkspaceId workspaceId, WorkNotificationId id, CancellationToken token)
+    {
+        var notification = await repository.GetNotificationAsync(workspaceId, id, token)
+            ?? throw new KeyNotFoundException($"Notification '{id}' was not found.");
+        if (notification.ReadAt is not null)
+            return notification;
+
+        var updated = notification with { ReadAt = timeProvider.GetUtcNow(), Version = notification.Version + 1 };
+        try
+        {
+            await repository.SaveNotificationAsync(updated, notification.Version, token);
+        }
+        catch (WorkplaceConcurrencyException)
+        {
+            if (await repository.GetNotificationAsync(workspaceId, id, token) is { ReadAt: not null } alreadyRead)
+                return alreadyRead;
+            throw;
+        }
+
+        await PublishAsync(new NotificationUpdatedEvent(EventId(), workspaceId.Value, Sequence(), updated.ReadAt.Value, updated), token);
+        return updated;
+    }
 
     public async Task MarkAllNotificationsReadAsync(WorkspaceId workspaceId, CancellationToken token) { foreach (var value in await repository.ListNotificationsAsync(workspaceId, true, token)) await MarkNotificationReadAsync(workspaceId, value.Id, token); await PublishAsync(new UnreadNotificationCountChangedEvent(EventId(), workspaceId.Value, Sequence(), timeProvider.GetUtcNow(), 0), token); }
 
     public async Task<NotificationDelivery> DeliverNotificationAsync(DeliverNotificationCommand command, CancellationToken token)
     {
-        ArgumentNullException.ThrowIfNull(command);
-        var title = Required(command.Title, nameof(command.Title), 200);
-        var message = Required(command.Message, nameof(command.Message), 4_000);
-        if (command.ActionUrl is { Length: > 2_048 }) throw new WorkValidationException("notification_action_url_too_long", "Notification actionUrl cannot exceed 2048 characters.");
-        if (command.ActionUrl is { } actionUrl && (actionUrl.Length == 0 || actionUrl[0] != '/' || actionUrl.StartsWith("//", StringComparison.Ordinal) || actionUrl.Contains('\\')))
-            throw new WorkValidationException("notification_action_url_invalid", "Notification actionUrl must be a local absolute path.");
+        command = ValidateNotification(command);
         var id = WorkNotificationId.New();
 
         var notification = new WorkNotification
@@ -43,8 +72,13 @@ public sealed partial class WorkplaceService
             Id = id,
             WorkspaceId = command.WorkspaceId,
             Kind = WorkNotificationKind.Information,
-            Title = title,
-            Message = message,
+            Title = command.Title,
+            Message = command.Message,
+            Category = command.Category,
+            Severity = command.Severity,
+            Details = command.Details,
+            Sender = command.Sender,
+            InitiatedBy = command.InitiatedBy,
             CreatedAt = timeProvider.GetUtcNow(),
             ActionUrl = command.ActionUrl,
             CorrelationId = command.CorrelationId,
@@ -66,6 +100,58 @@ public sealed partial class WorkplaceService
         await PublishAsync(new UnreadNotificationCountChangedEvent(EventId(), command.WorkspaceId.Value, Sequence(), notification.CreatedAt, await UnreadCountAsync(command.WorkspaceId, token)), token);
         return new(notification, false);
     }
+
+    public static DeliverNotificationCommand ValidateNotification(DeliverNotificationCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var title = Required(command.Title, nameof(command.Title), 200);
+        var message = Required(command.Message, nameof(command.Message), 4_000);
+        if (command.ActionUrl is { Length: > 2_048 }) throw new WorkValidationException("notification_action_url_too_long", "Notification actionUrl cannot exceed 2048 characters.");
+        if (command.ActionUrl is { } actionUrl && !IsLocalNotificationActionUrl(actionUrl))
+            throw new WorkValidationException("notification_action_url_invalid", "Notification actionUrl must be a local absolute path.");
+        if (command.Category is { } category &&
+            (category.Length > MaximumNotificationCategoryLength || category != category.Trim() || !NotificationCategoryRegex().IsMatch(category)))
+            throw new WorkValidationException("notification_category_invalid", "Notification category must be an identifier of at most 64 characters.");
+        var severity = command.Severity?.ToLowerInvariant();
+        if (severity is not (null or "info" or "success" or "warning" or "error"))
+            throw new WorkValidationException("notification_severity_invalid", "Notification severity must be info, success, warning, or error.");
+
+        WorkNotificationDetails? details = null;
+        if (command.Details is { } supplied)
+        {
+            if (supplied.Infos is { Count: > MaximumNotificationInfoCount })
+                throw new WorkValidationException("notification_infos_too_many", "Notification details accept at most 20 information rows.");
+            var description = supplied.Description is null ? null
+                : Required(supplied.Description, "description", MaximumNotificationDescriptionLength);
+            var infos = supplied.Infos?.Select(row =>
+            {
+                if (row is null)
+                    throw new WorkValidationException("notification_info_invalid", "Each information row must contain a key and value.");
+                return new WorkNotificationInfo(
+                    Required(row.Key, "info key", MaximumNotificationInfoKeyLength),
+                    Required(row.Value, "info value", MaximumNotificationInfoValueLength));
+            }).ToArray();
+            if (description is null && infos is not { Length: > 0 })
+                throw new WorkValidationException("notification_details_empty", "Notification details require a description or information rows.");
+            details = new(description, infos);
+        }
+
+        return command with
+        {
+            Title = title,
+            Message = message,
+            Category = command.Category?.ToLowerInvariant(),
+            Severity = severity,
+            Details = details
+        };
+    }
+
+    public static bool IsLocalNotificationActionUrl(string url) =>
+        url.Length is > 0 and <= 2_048 && url[0] == '/' && !url.StartsWith("//", StringComparison.Ordinal)
+        && !url.Contains('\\') && !url.Any(char.IsControl);
+
+    [System.Text.RegularExpressions.GeneratedRegex(NotificationCategoryPattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex NotificationCategoryRegex();
 
     private async Task CreateNotificationAsync(WorkspaceId workspaceId, WorkNotificationKind kind, string title, string message, InteractionId? interactionId, WorkTaskId? taskId, PendingActionId? actionId, string? url, CancellationToken token)
     {

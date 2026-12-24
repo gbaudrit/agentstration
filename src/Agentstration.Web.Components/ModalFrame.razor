@@ -3,7 +3,7 @@
 
 @if (IsOpen)
 {
-    <dialog @ref="dialog" class="dialog @Class" role="@Role" aria-modal="true" aria-labelledby="@TitleId" aria-busy="@Busy.ToString().ToLowerInvariant()">
+    <dialog @ref="dialog" class="dialog @Class" role="@Role" aria-modal="true" aria-labelledby="@TitleId" @onkeydown="OnKeyDown" aria-busy="@Busy.ToString().ToLowerInvariant()">
         <button type="button" hidden data-modal-close @onclick="CloseAsync"></button>
         @ChildContent
     </dialog>
@@ -16,6 +16,7 @@
     [Parameter] public string? Class { get; set; }
     [Parameter] public string Role { get; set; } = "dialog";
     [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<KeyboardEventArgs> OnKeyDown { get; set; }
     [Parameter] public EventCallback OnClosed { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
     private ElementReference dialog;

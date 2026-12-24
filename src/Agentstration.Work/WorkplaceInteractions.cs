@@ -50,6 +50,12 @@ public sealed record WorkTaskArtifact(
     WorkTaskArtifactId Id, WorkspaceId WorkspaceId, WorkTaskId WorkTaskId, string? FlowRunId,
     string Name, string ContentType, long Length, string StorageKey, DateTimeOffset CreatedAt, int Sequence = 1);
 
+public sealed record WorkNotificationInfo(string Key, string Value);
+
+public sealed record WorkNotificationDetails(string? Description, IReadOnlyList<WorkNotificationInfo>? Infos);
+
+public sealed record WorkNotificationActor(string Kind, string Reference, string? DisplayName);
+
 public sealed record WorkNotification
 {
     public required WorkNotificationId Id { get; init; }
@@ -63,6 +69,11 @@ public sealed record WorkNotification
     public InteractionId? InteractionId { get; init; }
     public PendingActionId? PendingActionId { get; init; }
     public string? ActionUrl { get; init; }
+    public string? Category { get; init; }
+    public string? Severity { get; init; }
+    public WorkNotificationDetails? Details { get; init; }
+    public WorkNotificationActor? Sender { get; init; }
+    public WorkNotificationActor? InitiatedBy { get; init; }
     public string? CorrelationId { get; init; }
     public string? SourceRunId { get; init; }
     public string? SourceStepId { get; init; }

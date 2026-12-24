@@ -2,10 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Agentstration.Application.Work;
 using Agentstration.Extensions;
 using Agentstration.Extensions.Aep;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Declarative;
@@ -43,12 +45,26 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         SelectConsoleContext(workspaceClient, ResourceScopeRef.Workspace(business.WorkspaceId));
         const string inboxPath = "/api/work/notifications";
         const string toolPath = "/api/tools/agentstration.work.notification.create/run?scopeRef=%2Finstance";
-        var arguments = JsonSerializer.SerializeToElement(new { title = "Instance notice", message = "A notification from the Console." });
+        var arguments = JsonSerializer.SerializeToElement(new
+        {
+            title = "Instance notice",
+            message = "A notification from the Console.",
+            category = "STORAGE",
+            severity = "WaRnInG",
+            actionUrl = "/flows/backup?scopeRef=%2Finstance#overview",
+            details = new
+            {
+                description = "The next backup could run out of space.",
+                infos = new[] { new { key = "Volume", value = "/data" }, new { key = "Free space", value = "12 GB" } }
+            }
+        });
 
         using var simulation = await instanceClient.PostAsJsonAsync(toolPath, new RunToolRequest(arguments, ToolRunMode.Simulate));
         Assert.AreEqual(HttpStatusCode.OK, simulation.StatusCode, await simulation.Content.ReadAsStringAsync());
         var preview = await simulation.Content.ReadFromJsonAsync<RunToolResponse>();
         Assert.IsTrue(preview?.Output?.GetProperty("dryRun").GetBoolean() == true);
+        Assert.AreEqual("warning", preview.Output.Value.GetProperty("severity").GetString());
+        Assert.IsTrue(JsonElement.DeepEquals(arguments.GetProperty("details"), preview.Output.Value.GetProperty("details")));
         Assert.IsEmpty((await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!.Items);
 
         using var unauthorizedScope = await workspaceClient.PostAsJsonAsync(toolPath, new RunToolRequest(arguments, ToolRunMode.Execute));
@@ -69,15 +85,48 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.AreEqual("Instance notice", item.Title);
         Assert.AreEqual("A notification from the Console.", item.Message);
         Assert.IsFalse(item.IsRead);
+        Assert.AreEqual("storage", item.Category);
+        Assert.AreEqual("warning", item.Severity);
+        Assert.AreEqual("/flows/backup?scopeRef=%2Finstance#overview", item.ActionUrl);
+        Assert.AreEqual("The next backup could run out of space.", item.Details?.Description);
+        CollectionAssert.AreEqual(new[] { new WorkNotificationInfo("Volume", "/data"), new WorkNotificationInfo("Free space", "12 GB") },
+            item.Details?.Infos?.ToArray());
+        Assert.AreEqual("principal", item.Sender?.Kind);
+        Assert.AreEqual(item.Sender, item.InitiatedBy);
+        Assert.IsNull(item.FlowRunId);
+        CollectionAssert.AreEqual(new[] { "storage" }, inbox.Categories.ToArray());
+        Assert.HasCount(1, (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath + "?category=StOrAgE"))!.Items);
+        var otherCategory = (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath + "?category=other"))!;
+        Assert.IsEmpty(otherCategory.Items);
+        Assert.AreEqual(1, otherCategory.UnreadCount);
         Assert.AreEqual(1, inbox.UnreadCount);
         Assert.IsEmpty((await workspaceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!.Items);
+
+        var readPath = $"{inboxPath}/{item.Id:D}/read";
+        using var wrongContext = await workspaceClient.PostAsync(readPath, null);
+        Assert.AreEqual(HttpStatusCode.NotFound, wrongContext.StatusCode);
+        Assert.AreEqual(1, (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!.UnreadCount);
+
+        var secondArguments = JsonSerializer.SerializeToElement(new { title = "Other notice", message = "Still unread." });
+        using var second = await instanceClient.PostAsJsonAsync(toolPath, new RunToolRequest(secondArguments, ToolRunMode.Execute));
+        Assert.AreEqual(HttpStatusCode.OK, second.StatusCode, await second.Content.ReadAsStringAsync());
+
+        using var read = await instanceClient.PostAsync(readPath, null);
+        Assert.AreEqual(HttpStatusCode.NoContent, read.StatusCode, await read.Content.ReadAsStringAsync());
+        using var repeated = await instanceClient.PostAsync(readPath, null);
+        Assert.AreEqual(HttpStatusCode.NoContent, repeated.StatusCode);
+        var partiallyRead = (await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath))!;
+        Assert.AreEqual(1, partiallyRead.UnreadCount);
+        Assert.IsTrue(partiallyRead.Items.Single(value => value.Id == item.Id).IsRead);
+        Assert.IsFalse(partiallyRead.Items.Single(value => value.Id != item.Id).IsRead);
 
         using var marked = await instanceClient.PostAsync(inboxPath + "/read-all", null);
         Assert.AreEqual(HttpStatusCode.NoContent, marked.StatusCode, await marked.Content.ReadAsStringAsync());
         var readInbox = await instanceClient.GetFromJsonAsync<WorkNotificationInboxResponse>(inboxPath);
         Assert.IsNotNull(readInbox);
-        Assert.IsTrue(readInbox.Items.Single().IsRead);
+        Assert.IsTrue(readInbox.Items.All(value => value.IsRead));
         Assert.AreEqual(0, readInbox.UnreadCount);
+        Assert.AreEqual(item.Details?.Description, readInbox.Items.Single(value => value.Id == item.Id).Details?.Description);
     }
 
     [TestMethod]
@@ -132,6 +181,34 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             JsonSerializer.SerializeToElement(new { title = "Preview", message = "Not persisted", dryRun = true }),
             ToolDefinitionCallerKind.Console), default);
         Assert.AreEqual(true, preview?.GetProperty("dryRun").GetBoolean());
+        foreach (var details in new[] { """{"description":"Description only"}""", """{"infos":[{"key":"Volume","value":"/data"}]}""" })
+        {
+            var content = JsonSerializer.SerializeToElement(new
+            {
+                title = "Title",
+                message = "Message",
+                details = JsonSerializer.Deserialize<JsonElement>(details)
+            });
+            var simulated = await handler.ExecuteAsync(new(
+                context.TenantId, new WorkspaceId(context.WorkspaceId), context.PrincipalId, "partial-detail", null,
+                content, ToolDefinitionCallerKind.Console)
+            {
+                Simulation = true
+            }, default);
+            Assert.IsTrue(JsonElement.DeepEquals(content.GetProperty("details"), simulated!.Value.GetProperty("details")));
+        }
+        foreach (var details in new[] { """{}""", """{"infos":[]}""", """{"infos":[{"key":" ","value":"value"}]}""", """{"description":"Details","unknown":"extra"}""" })
+        {
+            var content = JsonSerializer.SerializeToElement(new
+            {
+                title = "Title",
+                message = "Message",
+                details = JsonSerializer.Deserialize<JsonElement>(details)
+            });
+            await Assert.ThrowsAsync<ToolDefinitionInvocationException>(async () => await handler.ExecuteAsync(new(
+                context.TenantId, new WorkspaceId(context.WorkspaceId), context.PrincipalId, "invalid-detail", null,
+                content, ToolDefinitionCallerKind.Console), default));
+        }
         Assert.IsEmpty(await factory.Services.GetRequiredService<IWorkplaceRepository>()
             .ListNotificationsAsync(new WorkspaceId(context.WorkspaceId), null, default));
     }
@@ -266,7 +343,11 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         var flows = factory.Services.GetRequiredService<FlowService>();
 
         await CreateAndPublishAsync(flows, workspaceId, "notification-delivery", "1.0.0", DeliveryGraph(schemas.Input, schemas.Output), true);
-        await CreateAndPublishAsync(flows, workspaceId, "news-parent", "1.0.0", ParentGraph(schemas.Input, schemas.Output), true);
+        await CreateAndPublishAsync(flows, workspaceId, "news-parent", "1.0.0", ParentGraph(schemas.Input, schemas.Output), true, "Daily backup");
+        var identities = factory.Services.GetRequiredService<IIdentityStore>();
+        var principal = await identities.GetPrincipalAsync(context.PrincipalId, default);
+        Assert.IsNotNull(principal);
+        await identities.UpdatePrincipalAsync(principal with { DisplayName = "Alice" }, default);
         var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
         await definitions.PutAsync(NotificationToolDefinition("notification.send", "notification-delivery", scope, schemas), null, true, default);
         await definitions.PutAsync(NotificationToolDefinition("news.alert", "news-parent", scope, schemas), null, true, default);
@@ -314,6 +395,55 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.AreEqual(delivery.Value.Id, notification.SourceRunId);
         Assert.AreEqual("create-notification", notification.SourceStepId);
         StringAssert.Contains(notification.SourceToolCallId, "step:create-notification");
+        Assert.AreEqual("flow", notification.Sender?.Kind);
+        Assert.AreEqual("Daily backup", notification.Sender?.DisplayName);
+        StringAssert.EndsWith(notification.Sender!.Reference, "/news-parent");
+        Assert.AreEqual(new WorkNotificationActor("principal", context.PrincipalId.ToString("D"), "Alice"), notification.InitiatedBy);
+
+        var unrelatedId = Guid.NewGuid().ToString("N");
+        await factory.Services.GetRequiredService<IFlowRepository>().CreateRunAsync(delivery.Value with
+        {
+            Id = unrelatedId,
+            Scope = delivery.Value.Scope with { PrincipalId = Guid.NewGuid() }
+        }, default);
+        await factory.Services.GetRequiredService<WorkplaceService>().DeliverNotificationAsync(
+            new(workspaceId, "Another run", "Another owner in the same workspace", SourceRunId: unrelatedId), default);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, scope);
+        var inbox = await client.GetFromJsonAsync<WorkNotificationInboxResponse>("/api/work/notifications");
+        Assert.IsNotNull(inbox);
+        var visible = inbox.Items.Single(value => value.Id == notification.Id.Value);
+        Assert.AreEqual(delivery.Value.Id, visible.FlowRunId);
+        Assert.AreEqual("create-notification", visible.FlowStepName);
+        Assert.IsNull(inbox.Items.Single(value => value.Title == "Another run").FlowRunId);
+        using var allowed = await client.GetAsync($"/api/flowRuns/{visible.FlowRunId}");
+        Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
+        using var denied = await client.GetAsync($"/api/flowRuns/{unrelatedId}");
+        Assert.AreEqual(HttpStatusCode.NotFound, denied.StatusCode);
+
+
+        var scheduledWorkId = WorkItemId.New();
+        var triggerUid = Guid.NewGuid().ToString("N");
+        await factory.Services.GetRequiredService<IWorkItemRepository>().CreateAsync(WorkItem.Create(
+            scheduledWorkId, workspaceId, context.PrincipalId, "trigger", "Run backup", DateTimeOffset.UnixEpoch,
+            title: "Nightly schedule", metadata: new Dictionary<string, string> { ["triggerUid"] = triggerUid }), default);
+        var scheduledId = Guid.NewGuid().ToString("N");
+        await factory.Services.GetRequiredService<IFlowRepository>().CreateRunAsync(root.Value with
+        {
+            Id = scheduledId,
+            InvocationOrigin = FlowInvocationOrigin.Trigger,
+            Trigger = FlowRunTrigger.Schedule,
+            WorkItemResourceId = scheduledWorkId.ToString()
+        }, default);
+        var handler = factory.Services.GetServices<IInternalMcpToolHandler>()
+            .Single(value => value.Definition.Name == AgentstrationInternalTools.NotificationCreate);
+        var sent = await handler.ExecuteAsync(new(context.TenantId, workspaceId, context.PrincipalId,
+            "scheduled-alert", null, arguments, ToolDefinitionCallerKind.Flow, RunId: scheduledId), default);
+        var scheduledNotice = await factory.Services.GetRequiredService<IWorkplaceRepository>().GetNotificationAsync(
+            workspaceId, new WorkNotificationId(sent!.Value.GetProperty("notificationId").GetGuid()), default);
+        Assert.IsNotNull(scheduledNotice);
+        Assert.AreEqual("Daily backup", scheduledNotice.Sender?.DisplayName);
+        Assert.AreEqual(new WorkNotificationActor("trigger", triggerUid, "Nightly schedule"), scheduledNotice.InitiatedBy);
 
         var current = await flows.GetAsync(workspaceId, new FlowId("notification-delivery"), default);
         Assert.IsNotNull(current);
@@ -330,7 +460,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
         Assert.AreEqual(FlowCallVersionStrategy.Active, Assert.IsInstanceOfType<FlowCallStepDefinition>(parent!.Value.Graph!.Steps.Single(value => value.Name == "deliver")).Flow.VersionStrategy);
     }
 
-    private static async Task CreateAndPublishAsync(FlowService flows, WorkspaceId workspaceId, string name, string version, FlowGraphDefinition graph, bool activate)
+    private static async Task CreateAndPublishAsync(FlowService flows, WorkspaceId workspaceId, string name, string version, FlowGraphDefinition graph, bool activate, string? displayName = null)
     {
         await flows.CreateAsync(workspaceId, new CreateFlowCommand(
             name,
@@ -338,7 +468,7 @@ public sealed class NotificationDeliveryApiTests : ModelManagementApiTestBase
             version,
             true,
             GraphOnlyDefinition(),
-            Graph: graph), ResourceNamespace.Default, default);
+            Graph: graph, DisplayName: displayName), ResourceNamespace.Default, default);
         await flows.PublishVersionAsync(workspaceId, new FlowId(name), version, activate, default);
     }
 

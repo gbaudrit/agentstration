@@ -87,7 +87,7 @@
                             <span class="tool-run-managed-input" data-testid="tool-run-dry-run-managed">✓ @T("DryRunManaged")</span>
                         }
                     </div>
-                    <JsonSchemaInputEditor @key="inputResetIdentity" Schema="ExecutionSchema?.Input" Value="runInput" ValueChanged="ChangeRunInput" ValidationChanged="UpdateRunValidation" LockedValues="ManagedRunValues" Disabled="submitting" />
+                    <JsonSchemaInputEditor @key="inputResetIdentity" Schema="ExecutionSchema?.Input" PresentInput="PresentExecutionInput" Value="runInput" ValueChanged="ChangeRunInput" ValidationChanged="UpdateRunValidation" LockedValues="ManagedRunValues" Disabled="submitting" />
                 </div>
                 @if (runError is not null)
                 {
@@ -163,6 +163,28 @@
     private ToolResource? executionSnapshot;
     private Guid inputResetIdentity = Guid.NewGuid();
     private ToolSchema? ExecutionSchema => (executionSnapshot ?? tool)?.Definition.Schema;
+    private static readonly string[] NotificationSeverities = ["info", "success", "warning", "error"];
+
+    private JsonSchemaInputNode PresentExecutionInput(JsonSchemaInputNode root)
+    {
+        if ((executionSnapshot ?? tool)?.Definition is not
+            { ExternalId: AgentstrationInternalTools.NotificationCreate, Provider.Name: AgentstrationToolProvider.Name })
+            return root;
+
+        return root with
+        {
+            Properties = root.Properties.Select(field => field.Name == "severity"
+                ? field with
+                {
+                    Title = T("NotificationSeverity"),
+                    Description = T("NotificationSeverityHelp"),
+                    AllowedValues = NotificationSeverities.Select(value => JsonSerializer.SerializeToElement(value)).ToArray(),
+                    ChoiceLabels = NotificationSeverities.ToDictionary(value => value, value => T($"NotificationSeverity.{value}"), StringComparer.Ordinal)
+                }
+                : field).ToArray()
+        };
+    }
+
     private bool InputContractChanged => executionSnapshot is not null && tool is not null
         && JsonSerializer.Serialize(executionSnapshot.Definition.Schema) != JsonSerializer.Serialize(tool.Definition.Schema);
     private long loadVersion;

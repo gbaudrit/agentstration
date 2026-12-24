@@ -1,0 +1,120 @@
+@using Agentstration.Web.Components.Localization
+@using Microsoft.Extensions.Localization
+@inject IStringLocalizer<MainLayoutStrings> Localizer
+@inject TimeProvider Clock
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="notification-reader-host">
+    <ModalFrame IsOpen="@(Item is not null)" TitleId="@titleId" Class="notification-reader" OnKeyDown="NavigateWithKeyAsync" OnClose="OnClose">
+        @if (Item is { } item)
+        {
+            <header class="reader-header">
+                <span aria-live="polite">@Localizer["NotificationPosition", Index + 1, Count]</span>
+                <div class="reader-tools">
+                    <CopyableValue Value="@ConsoleNotificationText.ClipboardText(Localizer, item, Clock, Navigation.ToAbsoluteUri)" HideValue Label="@Localizer["NotificationCopy"]" />
+                    <button type="button" class="icon-button reader-close" aria-label="@Localizer["NotificationCloseReader"]" @onclick="OnClose" autofocus>
+                        <UiIcon Name="x" />
+                    </button>
+                </div>
+            </header>
+            <section @ref="readingArea" class="reader-content" tabindex="0" aria-labelledby="@titleId">
+                <h2 id="@titleId">@item.Title</h2>
+                @if (ReadError)
+                {
+                    <p class="error-panel" role="alert">@Localizer["NotificationMarkReadFailed"]</p>
+                }
+                <div class="reader-tags">
+                    <StatusBadge Text="@Localizer[$"NotificationTone.{item.Status}"]" Status="@item.Status" />
+                    @if (item.Category is { } category)
+                    {
+                        <span class="reader-category">@ConsoleNotificationText.Category(Localizer, category)</span>
+                    }
+                </div>
+                <div class="reader-meta">
+                    @if (ConsoleNotificationText.Actor(Localizer, item.Sender) is { } sender)
+                    {
+                        <span>@Localizer["NotificationSender", sender]</span>
+                    }
+                    <time datetime="@item.Timestamp.ToString("O")">@ConsoleNotificationText.Timestamp(Localizer, item.Timestamp, Clock)</time>
+                </div>
+                <ConsoleNotificationDetails Item="item" ShowMessage="true" />
+            </section>
+            <footer class="reader-footer">
+                <div class="reader-actions reader-navigation">
+                    <button class="button-secondary" type="button" aria-disabled="@(!CanMove(-1) ? "true" : null)" @onclick="() => MoveAsync(-1)">
+                        <UiIcon Name="chevron-left" /> @Localizer["NotificationPrevious"]
+                    </button>
+                    <button class="button-secondary" type="button" aria-disabled="@(!CanMove(1) ? "true" : null)" @onclick="() => MoveAsync(1)">
+                        @Localizer["NotificationNext"] <UiIcon Name="chevron-right" />
+                    </button>
+                </div>
+                @if (item.ExecutionUrl is not null || item.ActionUrl is not null)
+                {
+                    <div class="reader-actions">
+                        @if (item.ExecutionUrl is { } execution)
+                        {
+                            <a class="button-secondary" href="@execution" @onclick="OnNavigate">@Localizer["NotificationViewRun"]</a>
+                        }
+                        @if (item.ActionUrl is { } action)
+                        {
+                            <a class="button-primary" href="@action" @onclick="OnNavigate"><UiIcon Name="link" /> @Localizer["NotificationOpenLink"]</a>
+                        }
+                    </div>
+                }
+            </footer>
+        }
+    </ModalFrame>
+</div>
+
+@code {
+    [Parameter] public NotificationItem? Item { get; set; }
+    [Parameter] public int Index { get; set; }
+    [Parameter] public int Count { get; set; }
+    [Parameter] public bool ReadError { get; set; }
+    [Parameter] public EventCallback<int> OnMove { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnNavigate { get; set; }
+    private readonly string titleId = $"notification-reader-{Guid.NewGuid():N}";
+    private ElementReference readingArea;
+    private Guid? renderedItemId;
+    private IJSObjectReference? module;
+
+    private bool CanMove(int offset) => Item is not null && Index + offset >= 0 && Index + offset < Count;
+
+    private Task MoveAsync(int offset) => CanMove(offset) ? OnMove.InvokeAsync(offset) : Task.CompletedTask;
+
+    private Task NavigateWithKeyAsync(KeyboardEventArgs args)
+    {
+        if (args.AltKey || args.CtrlKey || args.MetaKey || args.ShiftKey)
+            return Task.CompletedTask;
+
+        return args.Key switch
+        {
+            "ArrowLeft" => MoveAsync(-1),
+            "ArrowRight" => MoveAsync(1),
+            _ => Task.CompletedTask
+        };
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var previousId = renderedItemId;
+        renderedItemId = Item?.Id;
+        if (previousId is null || renderedItemId is null || previousId == renderedItemId)
+            return;
+
+        module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/resource-ui.js");
+        await module.InvokeVoidAsync("scrollToTop", readingArea);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null)
+        {
+            try { await module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

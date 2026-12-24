@@ -29,6 +29,12 @@ public static class WorkEndpoints
         notifications.MapGet("", GetNotificationInboxAsync)
             .WithSummary("Get the latest notifications and unread count for the current context")
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        notifications.MapPost("/{notificationId:guid}/read", MarkNotificationReadAsync)
+            .WithSummary("Mark one notification in the current context as read")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
         notifications.MapPost("/read-all", MarkNotificationsReadAsync)
             .WithSummary("Mark notifications in the current context as read")
             .Produces(StatusCodes.Status204NoContent)
@@ -38,13 +44,87 @@ public static class WorkEndpoints
     }
 
     private static async Task<WorkNotificationInboxResponse> GetNotificationInboxAsync(
-        WorkplaceService service, ICurrentRequestContext requestContext, CancellationToken token)
+        string? category, WorkplaceService service, FlowRunService flowRuns, IFlowRunExecutionScope executionScopes,
+        ICurrentRequestContext requestContext, CancellationToken token)
     {
-        var notifications = await service.ListNotificationsAsync(CurrentWorkspace(requestContext), null, token);
-        return new(
-            notifications.Take(50).Select(item => new WorkNotificationInboxItem(
-                item.Id.Value, item.Kind, item.Title, item.Message, item.CreatedAt, item.ReadAt is not null)).ToArray(),
-            notifications.Count(item => item.ReadAt is null));
+        var current = requestContext.Current;
+        var workspaceId = new WorkspaceId(current.WorkspaceId);
+        var notifications = await service.ListNotificationsAsync(workspaceId, null, token);
+        var latest = notifications.Where(item => category is null || string.Equals(item.Category, category, StringComparison.OrdinalIgnoreCase)).Take(50).ToArray();
+        var logicalScope = requestContext.AccessMode switch
+        {
+            ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
+            ControlPlaneAccessMode.Tenant or ControlPlaneAccessMode.TenantAdministration => ResourceScopeRef.Tenant(current.TenantId),
+            _ => ResourceScopeRef.Workspace(current.WorkspaceId)
+        };
+        var scope = new FlowRunScope(current.TenantId, workspaceId, current.PrincipalId)
+        {
+            LogicalScopeRef = logicalScope.Kind == ResourceScopeKind.Workspace || workspaceId == default ? null : logicalScope
+        };
+        var readableRuns = new Dictionary<string, FlowRun>(StringComparer.Ordinal);
+        var runIds = latest.Select(item => item.SourceRunId).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        if (runIds.Length > 0 && await CanOpenNotificationRunsAsync(executionScopes, scope, token))
+        {
+            foreach (var runId in runIds)
+            {
+                var stored = await flowRuns.GetAsync(runId, scope, token);
+                if (stored?.Value.Scope.AccessScopeRef == logicalScope)
+                    readableRuns.Add(runId, stored.Value);
+            }
+        }
+
+        return new(latest.Select(item =>
+        {
+            var run = item.SourceRunId is { } sourceId ? readableRuns.GetValueOrDefault(sourceId) : null;
+            return new WorkNotificationInboxItem(item.Id.Value, item.Kind, item.Title, item.Message, item.CreatedAt, item.ReadAt is not null)
+            {
+                Category = item.Category?.ToLowerInvariant(),
+                ActionUrl = item.ActionUrl is { } url && WorkplaceService.IsLocalNotificationActionUrl(url) ? url : null,
+                Severity = item.Severity,
+                Details = item.Details,
+                Sender = item.Sender,
+                InitiatedBy = item.InitiatedBy,
+                FlowRunId = run?.Id,
+                FlowStepName = run?.Steps.FirstOrDefault(step => step.StepName == item.SourceStepId)?.StepName
+            };
+        }).ToArray(), notifications.Count(item => item.ReadAt is null))
+        {
+            Categories = notifications.Select(item => item.Category).OfType<string>().Select(value => value.ToLowerInvariant()).Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal).ToArray()
+        };
+    }
+
+    private static async Task<bool> CanOpenNotificationRunsAsync(
+        IFlowRunExecutionScope executionScopes, FlowRunScope scope, CancellationToken token)
+    {
+        try
+        {
+            await executionScopes.ValidateAsync(scope, token);
+            return true;
+        }
+        catch (FlowValidationException exception) when (exception.Code == "flow_run_authorization_denied")
+        {
+            return false;
+        }
+    }
+
+    private static async Task<IResult> MarkNotificationReadAsync(
+        Guid notificationId, WorkplaceService service, ICurrentRequestContext requestContext, CancellationToken token)
+    {
+        try
+        {
+            await service.MarkNotificationReadAsync(CurrentWorkspace(requestContext), new(notificationId), token);
+            return Results.NoContent();
+        }
+        catch (KeyNotFoundException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "work_notification_not_found");
+        }
+        catch (WorkplaceConcurrencyException)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "work_notification_conflict",
+                detail: "The notification changed while it was being marked as read.");
+        }
     }
 
     private static async Task<IResult> MarkNotificationsReadAsync(
