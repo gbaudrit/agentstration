@@ -30,7 +30,10 @@ public partial class ToolDefinitionEditor
     private ConsoleContextState? contextState;
     private bool subscribed;
     private bool loading, saving, loadingContract, contractLoaded, invalidInput, confirmDelete, historyLoading, historyLoaded, disposed;
-    private string? loadedKey, error, historyError;
+    private string? loadedKey, error, historyError, saveNotice;
+    private ElementReference noticeElement;
+    private bool focusNotice;
+
     private long loadVersion, contractVersion;
     private ResourceLoadState loadState = new(ResourceLoadStatus.Loading);
     private EditContext formContext;
@@ -77,6 +80,14 @@ public partial class ToolDefinitionEditor
         else if (!HasPermission("resources/read")) { ++loadVersion; ClearResource(); loadState = new(ResourceLoadStatus.Forbidden); }
         StateHasChanged();
     });
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusNotice) return;
+        focusNotice = false;
+        if (!disposed && (error is not null || newerSnapshot is not null || saveNotice is not null && !IsDirty))
+            await noticeElement.FocusAsync();
+    }
+
     protected override Task OnParametersSetAsync()
     {
         if (AddressKey == loadedKey) return Task.CompletedTask;
@@ -86,7 +97,7 @@ public partial class ToolDefinitionEditor
     private Task RefreshAsync() => disposed || saving || loading ? Task.CompletedTask : LoadAsync();
     private async Task LoadAsync()
     {
-        var request = ++loadVersion; var key = loadedKey; loading = true; error = null;
+        var request = ++loadVersion; var key = loadedKey; loading = true; error = saveNotice = null;
         loadState = new(resource is null ? ResourceLoadStatus.Loading : ResourceLoadStatus.Refreshing) { HasContent = resource is not null };
         if (string.IsNullOrWhiteSpace(Name)) { loading = false; Navigation.NavigateTo(ResourceOwnershipContext.PreserveNavigation("/tools/definitions/new", Services)); return; }
         try
@@ -137,7 +148,8 @@ public partial class ToolDefinitionEditor
     private static bool Matches(ToolDefinitionResource value, string name, ResourceNamespace ns, ResourceScopeRef? owner, Guid? uid) => value.Kind == ToolResourceKinds.ToolDefinition && value.Name == name && value.Namespace == ns && (owner is null || value.ScopeRef == owner) && (uid is null || value.Uid == uid);
     private void ClearResource()
     {
-        contractVersion++; resource = null; snapshot = newerSnapshot = null; acquisitionDefinition = null; error = historyError = null;
+        focusNotice = false;
+        contractVersion++; resource = null; snapshot = newerSnapshot = null; acquisitionDefinition = null; error = historyError = saveNotice = null;
         flows = []; versions = []; usages = []; historyLoaded = historyLoading = confirmDelete = invalidInput = saving = loading = false;
         savedFingerprint = savedFlowSelection = ""; model = new(); ReplaceContext();
     }
@@ -154,7 +166,7 @@ public partial class ToolDefinitionEditor
         loadedContractVersion = model.FlowVersion; contractLoaded = false; invalidInput = false; ReplaceContext();
         savedFlowSelection = FlowSelection; savedFingerprint = Fingerprint;
     }
-    private void FieldChanged(object? sender, FieldChangedEventArgs args) { messages.Clear(args.FieldIdentifier); formContext.NotifyValidationStateChanged(); }
+    private void FieldChanged(object? sender, FieldChangedEventArgs args) { saveNotice = null; messages.Clear(args.FieldIdentifier); formContext.NotifyValidationStateChanged(); }
     private async Task FlowSelectionChangedAsync() { model.FlowVersion = Selected()?.ActiveVersion ?? ""; await LoadContractAsync(); }
     private async Task LoadContractAsync() { if (Selected() is null) { ClearContract(); return; } await RefreshContractAsync(); }
     private async Task<bool> RefreshContractAsync()
@@ -180,10 +192,12 @@ public partial class ToolDefinitionEditor
     private async Task SaveAsync()
     {
         if (!CanMutate || saving || loading || resource is null || snapshot is null) return;
+        saveNotice = null;
         if (invalidInput || !formContext.Validate()) { if (definitionForm is not null) await definitionForm.RevealValidationAsync(); return; }
         if (model.TotalTimeoutSeconds < model.TimeoutSeconds)
         {
             error = T("ExecutionBudgetInvalid");
+            focusNotice = true;
             return;
         }
         var unchanged = FlowSelection == savedFlowSelection;
@@ -227,7 +241,22 @@ public partial class ToolDefinitionEditor
             if (!Matches(saved.Value, original.Name, original.Namespace, original.ScopeRef, original.Uid)) { ClearResource(); loadState = new(ResourceLoadStatus.NotFound); return; }
             ApplySnapshot(saved); historyLoaded = false;
             if (acquisitionDefinition is null && Selected() is not null) await RefreshContractAsync();
-            if (Current(request, key)) { savedFlowSelection = FlowSelection; savedFingerprint = Fingerprint; }
+            if (!Current(request, key)) return;
+            savedFlowSelection = FlowSelection;
+            savedFingerprint = Fingerprint;
+            saveNotice = properties.Publish ? T("DefinitionPublished", saved.Value.Definition.Version) : T("DefinitionSaved");
+            focusNotice = true;
+        }
+        catch (AgentstrationApiException exception) when (exception.IsConcurrencyConflict)
+        {
+            if (!Current(request, key)) return;
+            // Reuse the dirty refresh path. Only an explicit discard adopts the newer snapshot and ETag.
+            saving = false;
+            historyLoaded = false;
+            await LoadAsync();
+            if (!Current(request + 1, key) || resource is null) return;
+            if (newerSnapshot is null) error = T("DefinitionConflictReload");
+            focusNotice = true;
         }
         catch (OperationCanceledException) when (disposed || cancellation.IsCancellationRequested) { }
         catch (Exception exception) { if (Current(request, key)) error = exception.Message; }

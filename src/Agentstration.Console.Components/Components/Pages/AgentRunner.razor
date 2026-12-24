@@ -16,7 +16,7 @@
 
 <UnsavedNavigationGuard IsDirty="@HasRunDraft" HasUnsavedChanges="@(() => HasRunDraft)" />
 <PageTitle>@T("PageTitle")</PageTitle>
-<div data-testid="flow-observability-agent-runner" data-interactive="@(interactive ? "true" : "false")">
+<div @ref="runner" data-testid="flow-observability-agent-runner" data-interactive="@(interactive ? "true" : "false")">
     <ResourceDetailsTemplate Name="@(state.Run?.Name ?? agent?.Definition.DisplayName ?? T("PageTitle"))" TechnicalName="@(state.Run?.Id ?? agent?.Name)" Namespace="@(state.Run is null ? agent?.Namespace.Value : null)"
                              ScopeRef="@(state.Run?.Scope.AccessScopeRef ?? agent?.ScopeRef)" ResourceType="@(state.Run is null ? T("Agent") : I("Run"))" Domain="agent" IconName="robot" CollectionHref="@(agent is null ? BackUrl : null)" CollectionLabel="@AgentLabels["Agents"]"
                              Description="@(state.Run is null ? agent?.Definition.Description : state.Run.Id)"
@@ -95,7 +95,7 @@
             <div class="@(tab is "Activity" or "Causality" ? null : "runner-tab-content")" hidden="@(section != RunSection(tab))">
                 @if (tab == "Response")
                 {
-                    <div class="runner-response"><pre>@(string.IsNullOrWhiteSpace(state.Response) ? I("WaitingResponse") : state.Response)</pre></div>
+                    <div class="runner-response"><pre>@ResponseText</pre></div>
                 }
                 else if (tab == "Execution")
                 {
@@ -127,6 +127,7 @@
                 else if (tab == "Tools")
                 {
                     <ExecutionToolCalls @key="state.Run.Id" Calls="@ExecutionInspectionProjection.RuntimeTools(state.Run, state.Events)"
+                        EmptyMessage="@(state.State == RuntimeRunState.WaitingForTool ? I("WaitingToolCalls") : null)"
                         Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="state.Run.ExecutionScopeRef" RunId="@state.Run.Id" />
                 }
                 else if (tab == "Tokens")
@@ -265,6 +266,10 @@
     private bool connectionLost;
     private bool preparing;
     private bool interactive;
+    private ElementReference runner;
+    private bool focusAfterStop;
+    private string ResponseText => !string.IsNullOrWhiteSpace(state.Response) ? state.Response
+        : state.State.IsTerminal() ? I("EmptyTerminalResponse", I($"RunState.{state.State}")) : I("WaitingResponse");
     private bool IsBusy => state.Run is not null && !state.State.IsTerminal();
     private bool CanRun => !disposed && !loading && ContextState.HasPermission("runs/execute") && modelResolution is not null
         && modelResolution.Status is not ("providerUnavailable" or "modelUnavailable" or "invalidConfiguration");
@@ -283,6 +288,14 @@
     private string RawResponse => JsonSerializer.Serialize(new { run = state.Run, events = state.Events }, PrettyJson);
 
     protected override void OnAfterRender(bool firstRender) { if (!firstRender) return; interactive = true; StateHasChanged(); }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusAfterStop) return;
+        focusAfterStop = false;
+        if (!disposed && state.State.IsTerminal())
+            await JavaScript.InvokeVoidAsync("agentstrationRuns.focusStatusAfterStop", cancellation.Token, runner);
+    }
 
     protected override Task OnParametersSetAsync() => LoadAsync(false);
     private Task RetryLoadAsync() => agent is null ? LoadAsync(true) : RefreshAsync();
@@ -419,7 +432,7 @@
         { if (revision == loadVersion) errorMessage = exception.Message; }
         finally { if (revision == loadVersion) creating = false; }
     }
-    private async Task CancelAsync()
+    private async Task CancelAsync(MouseEventArgs activation)
     {
         if (state.Run is not { } current || !CanCancel) return;
         var revision = loadVersion;
@@ -429,6 +442,8 @@
             if (revision != loadVersion) return;
             ValidateRun(cancelled, current.Properties.Agent, current.ExecutionScopeRef, current.Id);
             state.Refresh(cancelled);
+            // Keyboard and assistive activation have no pointer click count.
+            focusAfterStop = activation.Detail == 0 && state.State.IsTerminal();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) when (exception is AgentstrationApiException or InvalidOperationException) { if (revision == loadVersion) errorMessage = exception.Message; }

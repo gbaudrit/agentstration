@@ -11,6 +11,8 @@
   <data name="Tab.Trace" xml:space="preserve"><value>Trace</value></data>
   <data name="Tab.Raw" xml:space="preserve"><value>Données brutes</value></data>
   <data name="WaitingResponse" xml:space="preserve"><value>En attente de la réponse de l’agent…</value></data>
+  <data name="EmptyTerminalResponse" xml:space="preserve"><value>{0} — aucune réponse de l’agent.</value></data>
+  <data name="WaitingToolCalls" xml:space="preserve"><value>En attente du démarrage des appels d’outils. Certains appels peuvent nécessiter une approbation. Consultez l’activité pour suivre la progression.</value></data>
   <data name="RunId" xml:space="preserve"><value>Identifiant d’exécution</value></data>
   <data name="Status" xml:space="preserve"><value>État</value></data>
   <data name="Duration" xml:space="preserve"><value>Durée</value></data>

@@ -23,7 +23,20 @@ else
         Yaml="@SavedYaml" YamlReadOnly="true" YamlTitle="@T("DefinitionYaml")" YamlDescription="@T("DefinitionYamlHelp")"
         TestId="resource-tool-definition-editor" SectionTestIdPrefix="tool-definition">
         <Actions>@if (CanMutate) { <button class="button-danger" type="button" disabled="@(saving || loading)" @onclick="() => confirmDelete = true">@T("Delete")</button> }</Actions>
-        <Feedback>@if (error is not null) { <div class="form-alert form-alert-danger" role="alert">@error</div> }@if (newerSnapshot is not null) { <div class="form-alert form-alert-warning" role="status">@T("DefinitionRefreshDraftConflict")</div> }</Feedback>
+        <Feedback>
+            @if (error is not null)
+            {
+                <div @ref="noticeElement" class="form-alert form-alert-danger" tabindex="-1" role="alert">@error</div>
+            }
+            else if (newerSnapshot is not null)
+            {
+                <div @ref="noticeElement" class="form-alert form-alert-warning" tabindex="-1" role="status">@T("DefinitionConflictRecovery")</div>
+            }
+            else if (saveNotice is not null && !IsDirty)
+            {
+                <div @ref="noticeElement" class="form-alert form-alert-success" tabindex="-1" role="status">@saveNotice</div>
+            }
+        </Feedback>
         <OverviewMetrics>@if (resource is not null) { <MetricCard Label="@T("DefinitionGeneration")" Value="@resource.Generation.ToString(System.Globalization.CultureInfo.CurrentCulture)" /><MetricCard Label="@T("RelayVersion")" Value="@resource.Definition.Version" /> }</OverviewMetrics>
         <OverviewSummary Context="identity">@if (resource is not null) { <ToolDefinitionResourceSummary Resource="resource" Identity="identity" /> }</OverviewSummary>
         <DefinitionContent Context="path">
