@@ -9,6 +9,7 @@ using Agentstration.Infrastructure.Agents;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.ConnectedServices;
 using Agentstration.Infrastructure.Flows;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Infrastructure.Sources;
 using Agentstration.ModelProviders;
@@ -52,8 +53,8 @@ public sealed class RegistrationContractTests
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolDefinitionProvider)] = (61, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolHandler)] = (61, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolDefinitionProvider)] = (62, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolHandler)] = (62, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton)
@@ -87,6 +88,7 @@ public sealed class RegistrationContractTests
         AssertSingleton<ConnectedServiceAcquisitionExecutor>(services);
         AssertSingleton<DataMaterializationService>(services);
         AssertSingleton<DataMaterializationBindingService>(services);
+        AssertSingleton<KnowledgeAcquireTool>(services, typeof(KnowledgeAcquireTool));
         AssertSingleton<IDataMaterializationSamples>(services);
         AssertSingleton<ConnectedServiceBoundValues>(services);
         AssertSingleton<ICurrentRequestContext>(services);

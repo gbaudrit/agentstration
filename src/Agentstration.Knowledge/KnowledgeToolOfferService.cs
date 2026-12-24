@@ -47,10 +47,10 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
                 var previous = proposal.Operations.SingleOrDefault(operation => operation.UnitUid == choice.UnitUid && operation.Operation == choice.Operation)
                     ?? throw Invalid("The selected operation does not belong to the current proposal.");
                 var name = choice.Name ?? previous.Name;
-                return previous with { Name = name, Description = choice.Description ?? previous.Description };
+                return previous with { Name = name, Description = choice.Description ?? previous.Description, QualifiedName = null };
             }).OrderBy(item => item.UnitUid).ThenBy(item => item.Name, StringComparer.Ordinal).ToArray();
-            if (selected.GroupBy(item => item.UnitUid).Any(unit => !ValidUnitNames(unit.Select(item => (item.Operation, (string?)item.Name)))))
-                throw Invalid("Operations of one unit must have valid and distinct callable names.");
+            if (!KnowledgeToolNames.ValidSelection(selected.Select(item => (item.UnitKey, item.Name))))
+                throw Invalid("Selected operations must have valid and distinct unit-qualified names.");
             var digest = Digest(new { proposal.BindingUid, proposal.BindingGeneration, proposal.Version, selected });
             var retained = binding.ToolOfferPublications.SingleOrDefault(item => item.Digest == digest);
             if (retained is null && binding.ToolOfferPublications.Count >= 128)
@@ -83,34 +83,20 @@ public sealed class KnowledgeToolOfferService(KnowledgeBindingService bindings, 
                 var contract = unit.DataSource is not null && operation is { Operation: "query", Profile: null }
                     && plannedQueries is not null && plannedQueries.TryGetValue(unit.UnitUid, out var planned)
                     ? planned : await tools.DescribeAsync(binding, unit, operation, ct);
-                var name = Normalize(operation.Operation);
-                if (contract is null || !ValidName(name))
+                var name = KnowledgeToolNames.Normalize(operation.Operation);
+                if (contract is null || !KnowledgeToolNames.ValidName(name))
                 {
                     unavailable.Add($"{key}/{operation.Operation}");
                     continue;
                 }
-                operations.Add(new(unit.UnitUid, key, operation, name, contract.Description, contract));
+                operations.Add(new(unit.UnitUid, key, operation, name, contract.Description, contract)
+                {
+                    QualifiedName = KnowledgeToolNames.Qualify(key, name)
+                });
             }
         return new(binding.Uid, binding.Generation, exact,
             Digest(new { binding.Uid, binding.Generation, exact, operations, unavailable }), operations, unavailable);
     }
-
-    internal static string Normalize(string value) => string.Concat(value.Select(character =>
-        char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));
-
-    public static bool ValidUnitNames(IEnumerable<(StoreOperationRequirement Operation, string? Name)> operations)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (operation, alias) in operations)
-        {
-            var name = alias ?? Normalize(operation.Operation);
-            if (!ValidName(name) || !names.Add(name)) return false;
-        }
-        return true;
-    }
-
-    internal static bool ValidName(string value) => value is { Length: > 0 and <= 64 } && char.IsAsciiLetter(value[0])
-        && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');
 
     private static string Digest<T>(T value) => "sha256:" + Convert.ToHexStringLower(
         SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions.Web)));

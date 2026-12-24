@@ -158,9 +158,9 @@ public sealed class DataSourceAcquisitionService(
     }
 
     public Task<StoredResource<DataSourceAcquisitionResource>> StartKnowledgeToolAcquisitionAsync(
-        DataSourceResource source, string idempotencyKey, string correlationId, CancellationToken ct) =>
+        DataSourceResource source, string idempotencyKey, string correlationId, CancellationToken ct, string? reviewedDigest = null) =>
         StartCoreAsync(source.Namespace, source.Name, source.ScopeRef, JsonSerializer.SerializeToElement(new { }),
-            correlationId, idempotencyKey, null, null, null, source, ct);
+            correlationId, idempotencyKey, null, null, null, source, ct, reviewedDigest);
 
     public async Task<StoredResource<DataSourceAcquisitionResource>> StartFromSuccessfulAcquisitionAsync(
         ResourceNamespace templateNamespace,
@@ -190,7 +190,7 @@ public sealed class DataSourceAcquisitionService(
         string? idempotencyKey,
         string? targetName,
         DataSourceAcquisitionResource? template,
-        FlowRunParent? parent, DataSourceResource? expectedSource, CancellationToken cancellationToken)
+        FlowRunParent? parent, DataSourceResource? expectedSource, CancellationToken cancellationToken, string? reviewedDigest = null)
     {
         var context = RequireContext();
         var logicalScope = execution.ConsumerScope;
@@ -218,7 +218,7 @@ public sealed class DataSourceAcquisitionService(
                     throw Error("data_source_acquisition_template_source_changed", "The fixed dataset composition has changed.");
                 var datasetResult = await (datasets ?? throw Error("data_source_dataset_unavailable", "Dataset acquisition is unavailable."))
                     .StartAsync(source.Value, template is null ? parameters : JsonSerializer.SerializeToElement(new { }),
-                        correlationId, idempotencyKey, parent, cancellationToken);
+                        correlationId, idempotencyKey, parent, cancellationToken, reviewedDigest);
                 await AuditAsync(SecurityAuditActions.DataSourceAcquisitionStarted, datasetResult.Value.Name, context, cancellationToken);
                 return datasetResult;
             }
@@ -227,6 +227,8 @@ public sealed class DataSourceAcquisitionService(
                     $"Data Source '{source.Value.Address}' does not pin an exact Data Source Profile identity.");
             var profile = await profiles.ResolveActiveAsync(sourceOwnerScope, source.Value.Namespace,
                 source.Value.Definition.Profile!, profileUid, cancellationToken);
+            if (reviewedDigest is not null && reviewedDigest != DataSourceManagementService.AcquisitionProfileDigest(source.Value, profile))
+                throw Error("data_source_acquisition_source_changed", "The reviewed acquisition profile changed before dispatch.");
             var configurationIssues = DataSourceProfileService.ValidateConfiguration(
                 profile.Definition.ConfigurationSchema, source.Value.Definition.Configuration);
             if (configurationIssues.Count != 0)

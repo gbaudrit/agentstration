@@ -120,6 +120,7 @@
                     <ResourceActivationToggle Label="@T("IncludeTool")" Enabled="@draft.Selected"
                         EnabledChanged="value => draft.Selected = value" Disabled="@(busy || !CanEdit)" />
                     <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" Disabled="@(busy || !CanEdit)" /></FormField>
+                    <p>@T("QualifiedName") <code>@KnowledgeToolNames.Qualify(draft.Operation.UnitKey, draft.Name)</code></p>
                     <FormField Label="@T("ToolDescription")"><ClearableText @bind-Value="draft.Description" Disabled="@(busy || !CanEdit)" /></FormField>
                     @if (draft.Operation.Contract.RequiresApproval) { <p>@T("RequiresApproval")</p> }
                     <details>
@@ -130,7 +131,10 @@
             }
             @if (CanEdit)
             {
-                <FormActions><button type="button" class="button-primary" disabled="@busy" @onclick="PublishToolsAsync">@T("PublishTools")</button></FormActions>
+                var validNames = KnowledgeToolNames.ValidSelection(offer.Where(item => item.Selected)
+                    .Select(item => (item.Operation.UnitKey, item.Name)));
+                @if (!validNames) { <p role="alert">@T("InvalidNames")</p> }
+                <FormActions><button type="button" class="button-primary" disabled="@(busy || !validNames)" @onclick="PublishToolsAsync">@T("PublishTools")</button></FormActions>
             }
         </FormSection>
     }

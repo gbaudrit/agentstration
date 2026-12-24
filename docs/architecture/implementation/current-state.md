@@ -302,6 +302,22 @@ model adoption records stable EntitySet identities independently of the profile
 and content publication.
 [ADR-0311](../../decisions/0311-store-profiles-select-storage-and-store-type.md)
 
+In the Console, `/stores/bind` and `/stores/provision` open the same wizard.
+Select an existing shared Store or a published profile version. Preview checks
+the selection without allocating space. Confirmation submits the reviewed
+request again for authorization. Borrowing uses the exact Store address and UID,
+preserves ownership and never calls `store.ensure`.
+
+Before publication, `GET /api/knowledge-bindings/{name}/tool-offers/preview`
+returns the unit key, the reviewable operation name and its `qualifiedName`.
+For example, the `incidents` and `procedures` units can each offer `recall`.
+Their proposed names are `incidents_recall` and `procedures_recall`.
+The Console recomputes these names when an administrator edits a suffix.
+Review and Bootstrap reject duplicate qualified names ignoring case, including
+collisions caused by normalizing punctuation in the unit keys. The approved
+publication retains the unit identity and suffix. Agent admission adds the
+requirement prefix and rechecks the full catalogue and its 64-character limit.
+
 On admission, the Core resolves shared Knowledge instances and private Agent
 Stores using the installation identity, ownership scope and selected isolation
 policy. Shared unit bindings can refer to an explicitly authorized common Store.

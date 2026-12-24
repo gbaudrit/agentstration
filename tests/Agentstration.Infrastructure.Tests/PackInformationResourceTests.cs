@@ -421,6 +421,80 @@ public sealed class PackInformationResourceTests
     }
 
     [TestMethod]
+    public async Task AgentExportKeepsPortableRequirementsWithoutTheLocalPrivateBinding()
+    {
+        var context = new CurrentRequestContext();
+        var workspace = Guid.NewGuid();
+        using var request = context.Push(new(Guid.NewGuid(), Guid.NewGuid(), workspace));
+        var owner = ResourceScopeRef.Workspace(workspace);
+        var ns = ResourceNamespace.Default;
+        var sources = new MemoryResourceStore(context);
+        var local = new ScopedResourceAddress(owner, ns, StoreProfileKinds.Definition, "local-profile");
+        var publication = new StoreProfileVersionResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = owner,
+            Kind = StoreProfileKinds.Version,
+            Metadata = new() { Name = "local-version" },
+            Uid = Guid.NewGuid(),
+            Definition = local,
+            DefinitionUid = Guid.NewGuid(),
+            Version = "1.0.0",
+            Digest = "local-publication-digest",
+            PublishedAt = DateTimeOffset.UnixEpoch,
+            Snapshot = new(null!, null!, JsonSerializer.SerializeToElement(
+                new { locator = "local-bank", connection = "fixture-only" }), null!, null, StoreDeletionGuarantee.None)
+        };
+        sources.Add(publication);
+        var policy = new StoreBindingPolicy(StoreVisibility.Private, StoreLifetime.Durable, InitiatorIsolationMode.PerInitiatorIdentity);
+        var binding = new AgentPrivateStoreRequirement(Guid.NewGuid(), "notes",
+            new(null, StoreProfileManagementService.Reference(publication), policy), []);
+        var agent = new AgentResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            ScopeRef = owner,
+            Kind = AgentResourceKinds.Agent,
+            Metadata = new() { Name = "helper" },
+            Uid = Guid.NewGuid(),
+            Definition = new()
+            {
+                DisplayName = "Helper",
+                Instructions = "Read notes",
+                ModelProfile = new("test"),
+                PrivateStores = [binding],
+                Knowledge = [new("optional", false, null)]
+            }
+        };
+        sources.Add(agent);
+        var catalog = new WorkspacePackResourceCatalog(sources, null!, null!, null!);
+        var bindings = new Dictionary<PackCompositionResourceKey, string>
+        {
+            [new(local.Kind, local.Name, ns) { BindingScope = owner }] = "memory"
+        };
+        var key = new PackCompositionResourceKey(agent.Kind, agent.Name);
+        var manifest = await catalog.ExportAsync(key, bindings, default);
+        var requirement = manifest.GetProperty("privateStoreRequirements")[0];
+        Assert.AreEqual("memory", requirement.GetProperty("profile").GetProperty("binding").GetString());
+        Assert.AreEqual("1.0.0", requirement.GetProperty("version").GetString());
+        Assert.AreEqual("perInitiatorIdentity", requirement.GetProperty("policy").GetProperty("isolation").GetString());
+        Assert.AreEqual(0, manifest.GetProperty("knowledgeRequirements")[0].GetProperty("operations").GetArrayLength());
+        Assert.IsFalse(manifest.GetProperty("definition").TryGetProperty("privateStores", out _));
+        Assert.IsFalse(manifest.GetProperty("definition").TryGetProperty("knowledge", out _));
+        foreach (var value in new[] { agent.Uid, workspace, binding.BindingUid, publication.Uid, publication.DefinitionUid })
+            Assert.DoesNotContain(value.ToString(), manifest.GetRawText());
+        foreach (var localOnly in new[] { local.Name, publication.Digest, "local-bank", "fixture-only" })
+            Assert.DoesNotContain(localOnly, manifest.GetRawText());
+
+        var existing = new BorrowedStoreReference(new(owner, ns, StoreResourceKinds.Store, "bound-memory"), Guid.NewGuid());
+        sources.Add(agent with
+        {
+            Definition = agent.Definition with
+            { PrivateStores = [binding with { Target = new(existing, null, policy) }] }
+        });
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => catalog.ExportAsync(key, bindings, default));
+    }
+
+    [TestMethod]
     public async Task CompositionKeepsHomonymousStorageBindingsDistinctAndPortable()
     {
         var context = new CurrentRequestContext();
@@ -458,6 +532,18 @@ public sealed class PackInformationResourceTests
         await using var stream = new MemoryStream(archived.ToArray());
         var archive = await reader.ReadAsync(stream, "profiles.zip", default);
         Assert.HasCount(2, archive.Manifest.Definition.Bindings);
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(archived.ToArray()));
+        CollectionAssert.AreEquivalent(archive.Manifest.Definition.Resources.Append("pack.json").ToArray(),
+            zip.Entries.Select(entry => entry.FullName).ToArray());
+        foreach (var entry in zip.Entries)
+        {
+            using var content = new StreamReader(entry.Open());
+            var json = await content.ReadToEndAsync();
+            Assert.DoesNotContain(workspace.ToString(), json);
+            foreach (var field in new[] { "installationUid", "storeUid", "runId", "grants", "locator",
+                "useLeases", "secret", "toolExposures", "memoryContent" })
+                Assert.DoesNotContain($"\"{field}\"", json);
+        }
         foreach (var resource in archive.Resources)
         {
             var storage = resource.Manifest.GetProperty("definition").GetProperty("storage");

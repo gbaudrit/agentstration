@@ -413,6 +413,35 @@ public sealed class PortableInformationPackApiTests : ModelManagementApiTestBase
             var saved = await agents.GetAgentAsync(installed.Value.Definition.Namespace, agent.Name, default);
             Assert.AreEqual(selected.Value.Uid, saved!.Value.Definition.PrivateStores.Single().Target.Profile!.Uid);
             Assert.IsNull(saved.Value.Definition.Knowledge.Single().Binding);
+            var privateStore = saved.Value.Definition.PrivateStores.Single();
+            var stores = host.Services.GetRequiredService<StoreBindingService>();
+            var original = await ResolveAsync(saved.Value);
+            Assert.AreEqual(ProvisioningState.Succeeded, original.Status.ProvisioningState);
+            var upgraded = archive with
+            {
+                Manifest = archive.Manifest with
+                { Metadata = archive.Manifest.Metadata with { Version = "2.0.0" } }
+            };
+            foreach (var candidate in new[] { archive, upgraded })
+            {
+                var reapplied = await packs.InstallAsync(candidate, true, [new("memory", new(name, ResourceScopeRef.Instance))], default);
+                var current = (await agents.GetAgentAsync(reapplied.Value.Definition.Namespace, agent.Name, default))!.Value;
+                Assert.AreEqual(saved.Value.Uid, current.Uid);
+                var requirement = current.Definition.PrivateStores.Single();
+                Assert.AreEqual(privateStore.BindingUid, requirement.BindingUid);
+                Assert.AreEqual(privateStore.Target, requirement.Target);
+                Assert.IsEmpty(requirement.Operations);
+                Assert.IsNull(current.Definition.Knowledge.Single().Binding);
+                Assert.IsEmpty(current.Definition.Knowledge.Single().Operations ?? []);
+                Assert.AreEqual(original.Uid, (await ResolveAsync(current)).Uid);
+            }
+
+            Task<StoreResource> ResolveAsync(AgentResource resource)
+            {
+                var memory = resource.Definition.PrivateStores.Single();
+                return stores.ResolveAsync(memory.Target, ResourceScopeRef.Instance, resource.Namespace,
+                    new(new(AgentResourceKinds.Agent, resource.Uid), memory.BindingUid, [], null, null), "Notes", default);
+            }
         }
     }
 

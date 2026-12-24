@@ -261,6 +261,12 @@ public sealed partial class StorageApiTests
             || waiting.State == RuntimeAssignmentState.WaitingForTool && waiting.DeferredBatch?.Next?.Approval is null);
         Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
         Assert.IsNotNull(waiting.DeferredBatch!.PreparationKey);
+        var retirement = services.GetRequiredService<StoreRetirementService>();
+        var held = await retirement.PreviewAsync(Exact(store), ct);
+        var current = await services.GetRequiredService<StoreService>().GetAsync(scope, store.Namespace, store.Name, ct);
+        Assert.IsTrue(current.Value.Provisioning!.UseLeases.Any(lease =>
+            lease.GrantUid == waiting.Id.Value && lease.ExecutionScope == run.ExecutionScopeRef));
+        Assert.IsFalse(held.CanRetire);
         Assert.IsEmpty(waiting.Turns);
         Assert.IsNull(model.PreparedContext);
         Assert.HasCount(2, provider.Recalls);
@@ -276,6 +282,10 @@ public sealed partial class StorageApiTests
             run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
         }
         Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
+        var released = await retirement.PreviewAsync(Exact(store), ct);
+        Assert.AreEqual(held.ActiveReferences - 1, released.ActiveReferences);
+        Assert.IsTrue(released.ActiveReferences > 0, "Other retained borrowers must remain protected.");
+        Assert.IsFalse(released.CanRetire);
         Assert.HasCount(3, provider.Recalls);
         Assert.AreEqual((provider.Creations.ToArray()[1], "prepare this context"), provider.Recalls.Last());
         StringAssert.Contains(model.PreparedContext!, "memory 2");
@@ -305,6 +315,7 @@ public sealed partial class StorageApiTests
 
     private sealed class HindsightRecallModel : IChatClientResolver, IChatClient
     {
+        public FunctionCallContent? PrivateCall { get; set; }
         public string? ReceivedResults { get; private set; }
         public string? PreparedContext { get; private set; }
 
@@ -323,6 +334,13 @@ public sealed partial class StorageApiTests
             }
 
             var names = options?.Tools?.OfType<AIFunctionDeclaration>().Select(tool => tool.Name).ToArray() ?? [];
+            if (PrivateCall is { } call)
+            {
+                Assert.IsTrue(names.Contains(call.Name));
+                ReceivedResults = null;
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]))
+                { FinishReason = ChatFinishReason.ToolCalls });
+            }
             if (names.Length == 0)
             {
                 PreparedContext = string.Join("\n", messages.Select(message => message.Text));

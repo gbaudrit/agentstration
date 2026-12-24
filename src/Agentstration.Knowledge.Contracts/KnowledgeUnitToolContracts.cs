@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Stores;
 
@@ -14,7 +15,36 @@ public sealed record KnowledgeUnitToolContract(KnowledgeOperationToolReference S
     KnowledgeToolExecution Execution);
 
 public sealed record KnowledgeUnitToolOffer(Guid UnitUid, string UnitKey, StoreOperationRequirement Operation,
-    string Name, string? Description, KnowledgeUnitToolContract Contract);
+    string Name, string? Description, KnowledgeUnitToolContract Contract)
+{
+    // Review-only display value. Persist the original unit key and reviewed suffix.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? QualifiedName { get; init; }
+}
+
+public static class KnowledgeToolNames
+{
+    public static string Normalize(string value) => string.Concat(value.Select(character =>
+        char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));
+
+    public static string Qualify(string unit, string name) => $"{Normalize(unit)}_{name}";
+
+    public static bool ValidSelection(IEnumerable<(string Unit, string Name)> selection)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (unit, name) in selection)
+        {
+            if (string.IsNullOrEmpty(unit) || !ValidName(name)) return false;
+            var qualified = Qualify(unit, name);
+            // Reserve at least one character and the separator for an Agent requirement.
+            if (qualified.Length > 62 || !names.Add(qualified)) return false;
+        }
+        return true;
+    }
+
+    public static bool ValidName(string value) => value is { Length: > 0 and <= 64 } && char.IsAsciiLetter(value[0])
+        && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');
+}
 
 public sealed record KnowledgeToolOfferReview(string ProposalDigest, IReadOnlyList<KnowledgeToolOfferChoice> Operations);
 public sealed record KnowledgeToolOfferChoice(Guid UnitUid, StoreOperationRequirement Operation, string? Name = null, string? Description = null);

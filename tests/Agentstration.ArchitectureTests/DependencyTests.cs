@@ -1565,7 +1565,8 @@ public sealed class DependencyTests
                 // Declarative fixtures are shared only by these bounded Bootstrap modules.
                 if (include.Replace('\\', '/') == "../BootstrapDeclarativeTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
-                        or "Agentstration.Management.Bootstrap.Startup.Tests") continue;
+                        or "Agentstration.Management.Bootstrap.Startup.Tests"
+                        or "Agentstration.Management.Bootstrap.Scenarios.Tests") continue;
 
                 // This fixture belongs to the test root and is compiled into
                 // independently bounded Bootstrap test processes.
