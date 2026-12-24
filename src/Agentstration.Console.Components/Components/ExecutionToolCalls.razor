@@ -26,7 +26,7 @@
     </div>
     @if (Calls.Count == 0)
     {
-        <p class="muted">@T("NoToolCalls")</p>
+        <p class="muted">@(EmptyMessage ?? T("NoToolCalls"))</p>
     }
     else
     {
@@ -80,6 +80,7 @@
     [Parameter, EditorRequired] public ResourceScopeRef Scope { get; set; }
     [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
 
+    [Parameter] public string? EmptyMessage { get; set; }
     [Parameter] public bool Embedded { get; set; }
 
     private readonly HashSet<(string, string)> expanded = [];

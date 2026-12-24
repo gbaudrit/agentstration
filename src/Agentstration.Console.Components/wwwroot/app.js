@@ -58,6 +58,17 @@ window.agentstrationEnrollment = {
     }
 };
 
+window.agentstrationRuns = {
+    focusStatusAfterStop: function (runner) {
+        // Do not move focus if the user has already moved to another control.
+        if (document.activeElement !== document.body) return;
+        const status = runner?.querySelector(".resource-header .status-indicator");
+        if (!status) return;
+        status.tabIndex = -1;
+        status.focus();
+    }
+};
+
 window.agentstrationDataSources = {
     focusTab: function (element) {
         if (!(element instanceof HTMLElement)) {
