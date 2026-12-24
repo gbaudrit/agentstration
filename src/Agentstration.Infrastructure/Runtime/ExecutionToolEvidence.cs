@@ -8,6 +8,7 @@ internal static class ExecutionToolEvidence
     internal static ExecutionToolMetrics Project(IReadOnlyList<ExecutionToolAttempt> events,
         IReadOnlyList<ExecutionModelObservation> models, bool noTools, RuntimeWorkerAssignment? assignment, string runId)
     {
+        var deferredCallIds = DeferredCallIds(assignment, runId);
         var attempts = events.GroupBy(entry => (entry.CallId, entry.InvocationId))
             .Select(group =>
             {
@@ -15,11 +16,12 @@ internal static class ExecutionToolEvidence
                 return latest.EstimatedResultTokens is >= 0 ? latest : latest with
                 { EstimatedResultTokens = group.LastOrDefault(entry => entry.EstimatedResultTokens is >= 0)?.EstimatedResultTokens };
             })
-            .ToArray();
-        var deferredCallIds = DeferredCallIds(assignment, runId);
-        var completed = attempts.Where(attempt => attempt.Terminal)
-            .ToLookup(attempt => deferredCallIds.TryGetValue((attempt.CallId, attempt.InvocationId), out var modelCallId)
-                ? modelCallId : RuntimeToolCallIdentity.FromModelCallId(attempt.CallId));
+            .Select(attempt => attempt with
+            {
+                ModelToolCallId = deferredCallIds.TryGetValue((attempt.CallId, attempt.InvocationId), out var modelCallId)
+                    ? modelCallId : RuntimeToolCallIdentity.FromModelCallId(attempt.CallId)
+            }).ToArray();
+        var completed = attempts.Where(attempt => attempt.Terminal).ToLookup(attempt => attempt.ModelToolCallId);
         var following = new Dictionary<(string CallId, string InvocationId), ExecutionModelObservation>();
         foreach (var model in models.OrderBy(call => call.StartedAt).ThenBy(call => call.Sequence).ThenBy(call => call.Id))
         {

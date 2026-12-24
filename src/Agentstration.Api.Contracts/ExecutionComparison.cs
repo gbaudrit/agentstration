@@ -23,10 +23,21 @@ public sealed record ComparedExecution(
     DateTimeOffset CreatedAt, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt, decimal? DurationMilliseconds,
     ExecutionComparisonTokens Direct, ExecutionComparisonTokens Inclusive, string InclusiveState, ComparedPreparation Preparation,
     ComparedTools DirectTools, bool HasIncompleteCausalEvidence, bool HasUnknownToolConsumption, bool DependencyReadLimitReached,
-    ComparedDirectEvidence DirectEvidence, ExecutionComparisonDeltas? Deltas);
+    ComparedDirectEvidence DirectEvidence, ExecutionComparisonDeltas? Deltas)
+{
+    public ExecutionEvidencePage<ComparedDependency> Dependencies { get; init; } = new(0, []);
+    public ExecutionEvidencePage<ComparedModelCall> InclusiveCalls { get; init; } = new(0, []);
+    public ExecutionEvidencePage<ComparedModelCall> PreparationCalls { get; init; } = new(0, []);
+}
+
+public sealed record ComparedDependency(ExecutionComparisonReference Parent, ExecutionComparisonReference Child,
+    string Kind, ExecutionComparisonTokens Direct);
 
 public sealed record ExecutionComparisonTokens(ComparedTokenMetric Input, ComparedTokenMetric Output, ComparedTokenMetric ProviderTotal,
-    int ObservedModelCalls, string ModelCallCoverage);
+    int ObservedModelCalls, string ModelCallCoverage)
+{
+    public bool? ComponentsMatchTotal { get; init; }
+}
 
 public sealed record ComparedTokenMetric(long? Value, string Coverage, IReadOnlyList<string> Provenance, int ReportingModelCalls);
 
@@ -34,16 +45,23 @@ public sealed record ComparedTools(int ObservedCalls, int ObservedAttempts, stri
     long? EstimatedResultTokens, int AttemptsWithResultEstimate)
 {
     public ExecutionEvidencePage<ComparedTool> Tools { get; init; } = new(0, []);
+    public bool MissingDetails { get; init; }
 }
 
 public sealed record ComparedTool(string Id, string? Namespace, string Name, int ObservedCalls,
     long? FollowingModelTotalTokens, ExecutionEvidencePage<ComparedToolAttempt> Attempts)
 {
     public string? TechnicalId { get; init; }
+    public decimal? DirectShare { get; init; }
+    public decimal? InclusiveShare { get; init; }
 }
 
 public sealed record ComparedToolAttempt(string? Outcome, int? EstimatedResultTokens, ComparedCallTokens? FollowingModelTokens,
-    bool SharedModelCall);
+    bool SharedModelCall)
+{
+    public string? CallId { get; init; }
+    public Guid? FollowingModelCallId { get; init; }
+}
 
 public sealed record ComparedPreparation(ExecutionComparisonTokens Attributed, string EvidenceCoverage,
     bool ObservedReusedPublication, bool ObservedSharedPreparation, bool HasUnknownAttribution,
@@ -79,6 +97,16 @@ public sealed record ComparedDefinition(string Id, string? Version, string? Name
 
 public sealed record ComparedModelCall(Guid Id, string? Model, string? ProviderContribution, string? ModelProfile,
     string AgentName, Guid? AgentRevisionUid, string? ParticipantId, string? StepName, Guid? StepExecutionId, Guid? TurnId,
-    Guid? TurnAttemptId, DateTimeOffset StartedAt, DateTimeOffset CompletedAt, bool Succeeded, ComparedCallTokens Tokens);
+    Guid? TurnAttemptId, DateTimeOffset StartedAt, DateTimeOffset CompletedAt, bool Succeeded, ComparedCallTokens Tokens)
+{
+    public ExecutionComparisonReference? Source { get; init; }
+    public long? CumulativeProviderTotal { get; init; }
+    public string CumulativeCoverage { get; init; } = "Unavailable";
+    public IReadOnlyList<string> ReceivedToolCallIds { get; init; } = [];
+    public bool ReceivedToolCallIdsTruncated { get; init; }
+}
 
-public sealed record ComparedCallTokens(long? Input, long? Output, long? Total);
+public sealed record ComparedCallTokens(long? Input, long? Output, long? Total)
+{
+    public bool? ComponentsMatchTotal { get; init; }
+}
