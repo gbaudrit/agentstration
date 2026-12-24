@@ -221,8 +221,11 @@ Before claiming live qualification, record protected-main run evidence for:
 5. Recreate the first preview with a new secret name. Exercise a publication or
    cleanup failure and confirm there is no false success or unowned deletion.
 
-Live Azure qualification is pending the trusted-main merge and administrator setup;
-offline tests alone do not establish these external access guarantees.
+The [historical deployment](https://github.com/gbaudrit/agentstration/actions/runs/46246776083)
+and [mail delivery record](https://github.com/gbaudrit/agentstration/issues/1448)
+establish retrieval, login and receipt for that installation. Track remaining
+restart, isolation, rotation and recovery checks in
+[#1912](https://github.com/gbaudrit/agentstration/issues/1912).
 
 Azure CLI REST failures use HTTP-reason wrappers such as `Not Found({...})`.
 The adapter retains only bounded structured error codes from these bodies.

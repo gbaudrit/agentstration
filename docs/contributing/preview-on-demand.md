@@ -30,14 +30,17 @@ rebuilding the Worker. Both packages must grant this repository **Actions access
 Write** for publication; deployment uses only `packages: read` and the ephemeral
 `GITHUB_TOKEN`. No bootstrap PAT is needed.
 
-The form accepts a server branch, tag, full commit SHA, or `pr:NUMBER` for a PR in
-this repository. A branch/PR is resolved once to its exact current SHA. An image
-must have been published **for that SHA**. A newer unbuilt commit never falls back
-to an older image. Fork PRs are refused in this first manual entrypoint.
+For a branch, tag or full commit SHA, the server image must have been published
+**for the resolved SHA**. Choose the Worker independently by branch, tag, SHA
+or same-repository PR. The default `published` uses the newest GitHub-listed
+tagged Worker image and skips untagged attestations.
 
-The Worker defaults to `published`: the newest GitHub-listed tagged Worker image,
-excluding untagged attestation manifests. Alternatively select its own branch,
-tag, SHA or same-repository PR. This choice is independent of the server revision.
+For `revision=pr:NUMBER`, choose an open same-repository PR. The selector freezes
+its head and ordered GUIDs. [CI determines the affected components](preview-automation.md#selective-images)
+and overrides `worker_revision`. Each affected component requires an image built
+from the exact head. Unchanged components reuse their newest tagged private
+publications. Check each component's build SHA and digest alongside the requested
+SHA. A reused server must contain identical selected profile content.
 The selected index digest is frozen before platform-specific config inspection.
 OCI source/version labels must match the component catalogue and version file
 at that exact source SHA, and the platform must be Linux amd64. Core catalogue identities and AWP protocol stay fixed. A new AEP catalogue may
@@ -60,14 +63,14 @@ The existing `preview-deployment` environment stays restricted to `main`.
 | --- | --- |
 | `operation` | `validate` (default), `deploy`, `status`, or `destroy` |
 | `environment_id` | Stable lowercase identifier, at most 40 characters; use a different ID for another preview, e.g. `pr-123` |
-| `revision` | Already-published server revision, default `main` |
+| `revision` | Exact published server branch, tag or SHA (default `main`), or `pr:NUMBER` for selective images |
 | `provider` | `azure-vm`; future providers reuse the portable contract |
 | `database` | `sqlite` (default) or `postgresql`; changing a live database requires reset first |
 | `vm_size_profile` | Environment variable slot 1–5, default 1 |
 | `ttl_hours` | Whole number 1–168, default 2; expiry enforced by scheduled reconciliation |
 | `data_mode` | `preserve` (default), or explicit `reset` on `destroy` only |
 | `test_profile` | `readiness` (default) or `none`; exact-image/healthy-container checks remain mandatory |
-| `worker_revision` | `published` (default) or an independent already-published Worker revision |
+| `worker_revision` | `published` (default) or a published Worker revision. Ignored for PR selection. |
 
 All Azure identity, storage and platform variables remain in **the GitHub
 environment**, including `AZURE_PREVIEW_OS_PROFILE`, `AZURE_PREVIEW_IMAGE_VERSION`
@@ -139,9 +142,10 @@ same-repository PR selects its current head SHA. Multiple linked PRs produce a
 numbered choice and no deployment; no linked open PR produces a request for an
 explicit reference. Closed PRs are ignored during automatic discovery. An
 explicit `ref` accepts the same branch/tag/full SHA/`pr:NUMBER` forms as the manual
-workflow. Fork PRs are refused. An image must already exist for the exact selected
-SHA; this command does not build or publish one and never falls back to another
-revision. A moving branch/PR is frozen once at admission.
+workflow. Fork PRs are refused. Linked PRs and explicit `ref=pr:NUMBER` use the
+frozen head for selective image resolution. An ordinary issue selects its own
+extension labels and does not inherit the linked PR's GUIDs. Use the PR itself
+for an ordered profile selection. Commands never build or publish images.
 
 Only `ref` and `database` are supported on `deploy` and `redeploy`. Other arguments, duplicate
 keys, multiple commands and shell/Markdown syntax are refused. SQLite, size
@@ -154,10 +158,10 @@ The stable environment is `pr-N` for PR comments, with protected hostname
 `dev-pr-N.agentstration.cloud`; ordinary issues retain `issue-N` and
 `dev-issue-N.agentstration.cloud`. These are distinct environments even when an
 issue links to that PR. Repeated deploy commands update that environment
-with data preservation. After pushing to a PR, publish its exact server image
-and post a **new** `/preview deploy` comment to update the same environment; pushes
-and label changes alone do not deploy. A command already admitted keeps its original
-SHA even if the branch moves. Changing database requires a full reset first.
+with data preservation. After pushing to a PR, wait for the required publications
+and post a **new** `/preview deploy` comment. A stale PR command fails its head or
+profile recheck. [Automatic opt-in](preview-automation.md) independently reacts
+to changed intent. Changing database requires a full reset first.
 **`/preview destroy` fully resets owned infrastructure and application data**,
 including disks and public IP. The manual form still offers explicit preserve
 mode for recovery/maintenance.
@@ -262,8 +266,9 @@ resources or incomplete cleanup instead of treating every missing VM as absence.
 Add `preview:extension:foundry` to the issue or PR, then post `/preview deploy`. The
 live label list is frozen with the command and rechecked before the image digests
 are announced. A label change while the run is queued requires a new command.
-Removing a label and posting `/preview deploy` stops that extension. Labels alone
-do not trigger deployment. No deployment label means server + MAF worker only.
+Removing a label and posting `/preview deploy` stops that extension. Extension
+labels alone do not grant automatic opt-in. Without extension labels the stack
+uses the server, Worker and selected core database.
 The `extension:*` backlog labels do not affect the deployed selection.
 
 Each selected AEP image must be privately published with an implemented
@@ -271,9 +276,10 @@ Each selected AEP image must be privately published with an implemented
 The catalogue may belong to an open packaging PR and need not exist in `main` yet.
 For example, OpenAPI can be previewed on its packaging PR before merge. A missing
 source catalogue, public/unreadable package or absent tagged image fails before
-provisioning. Admission freezes well-formed IDs; selection verifies publication. Each
-extension defaults to its own newest tagged published delivery, independently of
-the server PR, and is frozen by digest. There is no implicit local inference.
+provisioning. Admission freezes well-formed IDs. Selection verifies publication
+and pins each digest. On PR inputs, affected selected extensions require the
+exact head. Other extensions use their newest tagged delivery. No inference
+service starts implicitly.
 The digest announcement is the reviewable selection for that run.
 
 The **Preview extension labels** workflow synchronizes selectable labels when
@@ -362,14 +368,13 @@ disposable issue and already-published same-repository PR to verify:
    ambiguous discovery. The SHA and original digests appear before execution.
 3. A real non-writer command has no dispatch/feedback side effect; changed commands
    and revoked author permissions fail closed.
-4. A successful deploy returns the protected URL; a missing image or failed
-   announcement/execution yields a safe failure rather than a URL.
+4. A missing image or failed announcement stops deployment. Failed initialization
+   can retain a freshly verified administrative URL while execution stays fenced.
 5. Status uses the recorded state; destroy removes only that issue's infrastructure,
    disks/IP/data and route. Run the original manual form as a compatibility check.
 
-Record actual workflow/run evidence in #1382. New workflows cannot be qualified
-through the protected main boundary before merge. No live cloud deployment is
-claimed by PR preparation.
+Record actual workflow/run evidence for #1382 and #1388 in
+[#1930](https://github.com/gbaudrit/agentstration/issues/1930).
 
 ## Inspect and remove a preview
 
@@ -420,7 +425,7 @@ environment. Its target is a contract fixture, not a deployable operator request
 
 ### Qualify PR commands and feedback after merge
 
-1. Publish a private server image for an open same-repository PR's exact head SHA.
+1. Choose an open same-repository PR. Verify private publication for each affected component at its exact head.
    If extensions are wanted, publish their private images with valid source
    catalogue/version metadata (packaging may remain unmerged); apply the desired `preview:extension:*` labels to the PR.
 2. As a human maintainer, post `/preview deploy` on that PR. Confirm admission is
@@ -428,19 +433,19 @@ environment. Its target is a contract fixture, not a deployable operator request
    to readiness, and the protected `dev-pr-N.agentstration.cloud` URL works.
 3. Check the card's commit, database, selected extensions, expiry warning and
    collapsed image details against the public request/result artifacts.
-4. Push a new commit, publish its server image, then post a new deploy command.
+4. Push a new commit, verify the selected publications, then post a new deploy command.
    Confirm the same `pr-N` environment updates without resetting data. The older
    command's card must retain its own revision.
 5. Post `/preview status`, including after PR closure. Confirm it reads saved
    state. Post `/preview destroy` and confirm removal of owned VM, disks, IP and
    application data; the shared services remain. Do not leave billable resources.
-6. Qualify a missing exact server image: no Azure execution should start, and the
+6. For a PR that changes the server, qualify a missing exact server image. No Azure execution should start, and the
    card must explain which image to publish. Check a refused fork or revoked
    requester without granting extra permissions. Never publish fake human commands
    using an automation identity to simulate this event qualification.
 
-These actual GitHub/Azure checks are pending until trusted-main merge; offline
-unit tests do not establish event delivery or cloud readiness.
+See [qualification and historical evidence](preview-qualification.md) for the
+remaining checks in [#1931](https://github.com/gbaudrit/agentstration/issues/1931).
 
 ## GUID configuration selected by a PR
 

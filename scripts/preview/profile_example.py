@@ -16,7 +16,31 @@ import urllib.error
 import urllib.request
 
 GUID = '2e65e8a4-0f73-49b6-ae24-636a65d7e793'
+WAIT_GUID = '75676998-b05f-4341-bfeb-d7f5ea2970fa'
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def check_missing_openapi(request):
+    """Observe the required contribution through the authenticated startup API."""
+    request('/api/auth/local/login', {'userName': 'admin', 'password': 'admin'})
+    deadline = time.monotonic() + 30
+    waiting_attempt = None
+    while time.monotonic() < deadline:
+        snapshot = request('/api/bootstrap/startup')
+        attempt = snapshot['attemptId']
+        resources = request('/api/bootstrap/startup/resources?kind=ExtensionContribution&attemptId=' + attempt)
+        states = {row['state'] for row in resources['items']
+                  if (row.get('dependency') or {}).get('extensionId') == 'Agentstration.Extensions.OpenApi'}
+        if snapshot['ready'] or not snapshot['administrationReady'] or request('/startup/ready', status_only=True) != 204:
+            raise RuntimeError('Expected administration only while OpenAPI is absent.')
+        if request('/health/ready', status_only=True) != 503:
+            raise RuntimeError('Execution readiness did not stay fenced.')
+        if snapshot['state'] == 'running' and 'waiting' in states:
+            waiting_attempt = attempt
+        if snapshot['state'] == 'failed' and 'failed' in states and waiting_attempt == attempt:
+            return
+        time.sleep(.25)
+    raise RuntimeError('Missing OpenAPI did not produce both waiting and failed states in one attempt.')
 
 
 def smoke(published, worker_published):
@@ -49,10 +73,26 @@ def smoke(published, worker_published):
             'Agentstration__AdditionalSettings__0': 'deploy/profiles/previews/' + GUID + '/' + GUID + '.appsettings.json',
             # Public disposable Development fixture, used only on loopback and deleted on completion.
             'Agentstration__Bootstrap__Secrets__AdminPassword': 'admin'}
+        if worker_published is None:
+            fixture = Path(__file__).parent / 'fixtures' / (WAIT_GUID + '.appsettings.json')
+            target = app / 'deploy/profiles/previews' / WAIT_GUID / fixture.name
+            target.parent.mkdir(exist_ok=True)
+            shutil.copyfile(fixture, target)
+            configuration['Agentstration__AdditionalSettings__1'] = target.relative_to(app).as_posix()
+            configuration['Agentstration__Bootstrap__ExtensionDependencyTimeout'] = '00:00:08'
         opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        def request(path, data=None):
+        def request(path, data=None, *, status_only=False):
             payload = None if data is None else json.dumps(data).encode()
-            with opener.open(urllib.request.Request(base + path, payload, {'Content-Type':'application/json'}), timeout=10) as response:
+            try:
+                response = opener.open(urllib.request.Request(base + path, payload, {'Content-Type':'application/json'}), timeout=10)
+            except urllib.error.HTTPError as error:
+                if not status_only:
+                    raise
+                with error:
+                    return error.code
+            with response:
+                if status_only:
+                    return response.status
                 raw = response.read()
                 if not raw:
                     return None
@@ -66,7 +106,7 @@ def smoke(published, worker_published):
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline and process.poll() is None:
                 try:
-                    request('/health/ready')
+                    request('/startup/ready' if worker_published is None else '/health/ready')
                     return process
                 except (ValueError, urllib.error.URLError, TimeoutError):
                     time.sleep(.25)
@@ -78,6 +118,14 @@ def smoke(published, worker_published):
             process.wait(timeout=30)
         with (directory / 'private-startup.log').open('wb') as log:
             process = start(log)
+            if worker_published is None:
+                try:
+                    check_missing_openapi(request)
+                finally:
+                    stop(process)
+                print(json.dumps({'guid': WAIT_GUID, 'openapi': ['waiting', 'failed'],
+                                  'administrationReady': True, 'readiness': False}))
+                return
             worker_environment = {**os.environ, 'ASPNETCORE_URLS':'http://127.0.0.1:0',
                 'Logging__LogLevel__Default':'Warning',
                 'Agentstration__RuntimeWorker__AuthorityUrl':base,
@@ -121,6 +169,8 @@ def smoke(published, worker_published):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--published', type=Path, required=True, help='Release dotnet publish output for Agentstration.Web')
-    parser.add_argument('--worker-published', type=Path, required=True, help='Release publish output for the MAF Worker')
+    scenario = parser.add_mutually_exclusive_group(required=True)
+    scenario.add_argument('--worker-published', type=Path, help='Release publish output for the MAF Worker')
+    scenario.add_argument('--missing-openapi', action='store_true', help='Check local pending and failed Bootstrap without an extension')
     args = parser.parse_args()
-    smoke(args.published.resolve(), args.worker_published.resolve())
+    smoke(args.published.resolve(), None if args.missing_openapi else args.worker_published.resolve())
