@@ -1,3 +1,4 @@
+@using Blazor.Diagrams.Core.Extensions
 @implements IAsyncDisposable
 @inject IStringLocalizer<FlowDesignerStrings> Localizer
 @inject IJSRuntime JSRuntime
@@ -73,6 +74,7 @@
     private bool synchronizingSelection, disposed;
     private long selectionRevision;
     private bool fitAfterRender;
+    private (double Zoom, Point Pan)? lastFit;
     private ElementReference canvasElement;
     private DotNetObjectReference<FlowCanvas>? dotNetReference;
     private IJSObjectReference? canvasModule;
@@ -289,6 +291,9 @@
 
     private void OnContainerChanged()
     {
+        // Keep a fitted graph visible when the workspace changes size, but respect user zoom and pan.
+        if (lastFit == (diagram.Zoom, diagram.Pan))
+            fitAfterRender = true;
         foreach (var node in diagram.Nodes)
             node.ReinitializePorts();
         TryFit();
@@ -303,7 +308,16 @@
 
         try
         {
-            diagram.ZoomToFit(80);
+            // The measured diagram excludes the toolbar and the collection strip.
+            // Center the entire document, even when a step or link is selected.
+            if (diagram.Nodes.GetBounds() is not { } bounds) return;
+            const double padding = 32;
+            var zoom = Math.Min(1, Math.Min(container.Width / (bounds.Width + 2 * padding),
+                container.Height / (bounds.Height + 2 * padding)));
+            diagram.SetZoom(zoom);
+            diagram.SetPan(container.Width / 2 - bounds.Center.X * diagram.Zoom,
+                container.Height / 2 - bounds.Center.Y * diagram.Zoom);
+            lastFit = (diagram.Zoom, diagram.Pan);
             fitAfterRender = false;
         }
         catch (ArgumentException)

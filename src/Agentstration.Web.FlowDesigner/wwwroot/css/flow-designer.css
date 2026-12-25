@@ -208,7 +208,9 @@
 .inspector-resource-summary-link .ui-icon{flex:0 0 auto;width:14px;height:14px}
 .inspector-resource-summary-link:hover strong,.inspector-resource-summary-link:focus-visible strong{text-decoration:underline}
 .inspector-configure-step{display:flex;width:100%;align-items:center;justify-content:center;gap:7px}
-.step-settings-backdrop{position:fixed;z-index:120;inset:0;display:grid;padding:24px;place-items:center;background:rgba(8,19,35,.58);backdrop-filter:blur(2px)}
+dialog.step-settings-backdrop:modal{width:100vw;height:100dvh;max-width:none;max-height:none;padding:0;overflow:hidden;border:0;border-radius:0;background:transparent;box-shadow:none}
+dialog.step-settings-backdrop::backdrop{background:rgba(8,19,35,.58);backdrop-filter:blur(2px)}
+.step-settings-surface{display:grid;height:100%;place-items:center}
 .step-settings-dialog{display:grid;width:min(1180px,calc(100vw - 48px));height:min(900px,calc(100dvh - 48px));grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden;border:1px solid var(--border);border-radius:14px;background:var(--surface);box-shadow:0 28px 80px rgba(8,19,35,.35)}
 .step-settings-header,.step-settings-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 22px;border-bottom:1px solid var(--border)}
 .step-settings-header h2{margin:3px 0 4px;font-size:1.25rem}
@@ -255,7 +257,6 @@
 .step-settings-empty h3,.step-settings-empty p{margin:4px 0}
 
 @media(max-width:800px){
-    .step-settings-backdrop{padding:0}
     .step-settings-dialog{width:100vw;height:100dvh;border:0;border-radius:0}
     .step-settings-header,.step-settings-body,.step-settings-footer{padding:16px}
     .step-settings-tabs{padding:0 10px;overflow-x:auto}
@@ -310,9 +311,33 @@ dialog.flow-draft-run-dialog .dialog-actions { flex-wrap: wrap; }
 .flow-port-choices button{min-height:36px;text-align:left;overflow-wrap:anywhere}
 .flow-port-handle .diagram-port{touch-action:none}
 
-.flow-collection-resources{position:absolute;bottom:12px;left:12px;display:flex;gap:6px;max-width:calc(100% - 24px);overflow:auto;z-index:10}
+/* Let the diagram measure the space between the controls. Drop choices use the
+   same grid area because their coordinates are relative to the diagram. */
+.flow-designer-page .flow-diagram-canvas{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;height:100%}
+.flow-diagram-canvas>.flow-zoom-controls{position:relative;inset:auto;grid-area:1/1;justify-self:end;margin:12px}
+.flow-designer-page .flow-diagram-canvas>.diagram-canvas{grid-area:2/1;height:100%;min-height:0}
+.flow-port-choices,.flow-connection-feedback{grid-area:2/1/3/2}
+.flow-collection-resources{grid-area:3/1;display:flex;gap:6px;margin:12px;overflow:auto}
+.flow-collection-resources:empty{display:none}
+@container flow-designer (max-width:620px){
+    .flow-editor-shell.inspector-open>.flow-inspector,.flow-editor-shell.palette-open>.step-palette{top:64px}
+    .flow-editor-shell.palette-open .designer-view-controls{left:12px}
+    .flow-editor-shell.focus-mode .flow-zoom-controls{margin-top:60px}
+}
+@container flow-designer (max-width:350px){
+    .flow-diagram-canvas>.flow-zoom-controls{margin-top:60px}
+}
+
 .flow-collection-resource{display:flex;align-items:center;gap:4px;padding:4px;border:1px dashed var(--primary);border-radius:8px;background:var(--surface);white-space:nowrap}
 .flow-collection-resource button,.flow-collection-handle{min-height:32px;border:1px solid var(--border);border-radius:5px;background:var(--surface-2);color:var(--text);cursor:pointer}
 .flow-collection-resource [data-collection-unit]{border-style:dashed;color:var(--primary)}
-.flow-collection-handle{position:absolute;right:12px;bottom:10px;display:grid;place-items:center;min-width:32px;touch-action:none}
-.flow-collection-handle svg{width:16px;height:16px}
+.flow-diagram-canvas .flow-node.foreach .flow-node-copy{align-content:start}
+.flow-diagram-canvas .flow-node.foreach .flow-node-copy strong{display:block;white-space:nowrap}
+.flow-node.foreach .flow-port-inspect.processing-start{left:-16px;top:2px}
+.flow-node.foreach .flow-port-inspect.processing-result{left:32px;top:2px}
+.flow-collection-handle,.flow-diagram-canvas .flow-node>code.flow-collection-caption{position:absolute;left:12px;bottom:12px;width:144px;height:40px}
+.flow-collection-handle{display:flex;align-items:center;justify-content:center;gap:6px;padding:3px 6px;touch-action:none}
+.flow-collection-handle svg{flex:none;width:16px;height:16px}
+.flow-diagram-canvas .flow-node code.flow-collection-caption{display:grid;align-content:center;gap:2px;margin:0;text-align:left}
+.flow-collection-caption span,.flow-collection-caption strong{overflow:hidden;text-overflow:ellipsis}
+.flow-collection-caption strong{font-size:.77rem;color:var(--primary)}

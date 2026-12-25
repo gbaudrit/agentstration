@@ -19,7 +19,7 @@ public partial class FlowDesigner
 {
     private async Task AddStepAsync(string type)
     {
-        var index = Editor.State.Resource!.Definition.Steps.Count; var name = Unique(type);
+        var name = Unique(type);
         var defaultAgent = agents.FirstOrDefault();
         FlowStepDefinition step = type switch
         {
@@ -56,8 +56,8 @@ public partial class FlowDesigner
         };
         var errorTransition = errorEvent is null
             ? null
-            : ErrorOutputTransition(Editor.State.Resource.Definition, name, errorEvent);
-        await DispatchAsync(new AddStepCommand(step, new(40 + index * 180, 250), errorTransition));
+            : ErrorOutputTransition(Editor.State.Resource!.Definition, name, errorEvent);
+        await DispatchAsync(new AddStepCommand(step, FlowGraphAutoLayout.NewStepPosition(Editor.State.Diagram), errorTransition));
         await SelectStepAsync(name);
     }
 

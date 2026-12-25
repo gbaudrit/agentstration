@@ -61,6 +61,8 @@ public partial class FlowDesigner
     private bool? paletteVisibility;
     private bool? inspectorVisibility;
     private bool showStepSettings;
+    private ElementReference editorShell;
+    private string? stepSettingsTriggerAttribute;
     private FlowStepSettingsTab activeStepSettingsTab = FlowStepSettingsTab.General;
     private long layoutRevision;
     private long flowCallRenderRevision;
@@ -177,6 +179,7 @@ public partial class FlowDesigner
         if (ReadOnly) return;
         await OpenStepSettingsAsync(drop.Step);
         if (SelectedStep is not ForeachFlowStepDefinition) return;
+        stepSettingsTriggerAttribute = drop.Resource is null ? "data-collection-step" : null;
         collectionDrop = drop;
         activeStepSettingsTab = FlowStepSettingsTab.Input;
     }
@@ -264,7 +267,7 @@ public partial class FlowDesigner
         if (!firstRender || disposed) return;
 
         var imported = await JS.InvokeAsync<IJSObjectReference>(
-            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-designer-workspace.js?v=20261013-1");
+            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-designer-workspace.js?v=20261220-1");
         if (disposed) { if (imported is not null) await imported.DisposeAsync(); return; }
         workspaceModule = imported;
         selfReference = DotNetObjectReference.Create(this);
@@ -335,15 +338,27 @@ public partial class FlowDesigner
     private async Task OpenStepSettingsAsync(string name)
     {
         await SelectStepAsync(name);
-        activeStepSettingsTab = FlowStepSettingsTab.General;
-        showStepSettings = SelectedStep is not null;
+        OpenSelectedStepSettings();
+        stepSettingsTriggerAttribute = "data-step-settings";
     }
     private void OpenSelectedStepSettings()
     {
+        stepSettingsTriggerAttribute = null;
         activeStepSettingsTab = FlowStepSettingsTab.General;
         showStepSettings = SelectedStep is not null;
     }
-    private void CloseStepSettings() => showStepSettings = false;
+    private void CloseStepSettings()
+    {
+        showStepSettings = false;
+        // The compact inspector drawer would cover the node regaining focus.
+        if (stepSettingsTriggerAttribute is not null) inspectorVisibility = null;
+    }
+    private async Task RestoreStepSettingsFocusAsync()
+    {
+        // Selecting or editing a step can rebuild its node before ModalFrame restores focus.
+        if (workspaceModule is not null && stepSettingsTriggerAttribute is { } trigger && SelectedStep is { } step)
+            await workspaceModule.InvokeVoidAsync("restoreStepSettingsFocus", editorShell, trigger, step.Name);
+    }
     private async Task LayoutAsync(bool vertical)
     {
         await DispatchAsync(new ApplyAutoLayoutCommand(vertical));
@@ -372,7 +387,7 @@ public partial class FlowDesigner
     {
         if (showStepSettings)
         {
-            showStepSettings = false;
+            CloseStepSettings();
             return InvokeAsync(StateHasChanged);
         }
         if (!focusMode || showRun) return Task.CompletedTask;

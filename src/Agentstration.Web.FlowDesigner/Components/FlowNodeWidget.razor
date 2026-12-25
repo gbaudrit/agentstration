@@ -1,5 +1,5 @@
 <div class="flow-node @Node.Source.Type" aria-label="@DisplayName">
-    <button type="button" class="flow-node-settings" title="@Localizer["ConfigureStep"]" aria-label="@Localizer["ConfigureStepNamed", Node.Source.DisplayName]"
+    <button type="button" class="flow-node-settings" data-step-settings="@Node.Source.Name" title="@Localizer["ConfigureStep"]" aria-label="@Localizer["ConfigureStepNamed", Node.Source.DisplayName]"
             @onclick="OpenSettingsAsync" @onclick:stopPropagation="true" @onpointerdown:stopPropagation="true">
         <UiIcon Name="settings" />
     </button>
@@ -27,17 +27,21 @@
     <span class="flow-node-icon" aria-hidden="true"><UiIcon Name="@FlowStepIcons.Name(Node.Source.Type)" /></span>
     <span class="flow-node-copy"><strong title="@DisplayName">@DisplayName</strong><small>@Node.Source.Type</small></span>
     @if (Node.Source.Resource is not null) { <code title="@Node.Source.Resource">@(Node.Source.Type == "agent" ? Localizer["CalledAgentNode", Interactions?.DescribeResource?.Invoke(Node.Source.Name) ?? Short(Node.Source.Resource)].Value : Short(Node.Source.Resource))</code> }
-    @if (Node.Source.CollectionSource is { } collection)
-    {
-        var label = Localizer["Foreach.ConnectedCollection", collection.Resource.Name, collection.Output];
-        <code data-testid="flow-collection-port" title="@label">@label</code>
-    }
     @if (Node.Source.Type == "foreach" && !Node.Locked)
     {
-        <button type="button" class="flow-collection-handle" data-collection-step="@Node.Source.Name" title="@Localizer["Foreach.ConnectSource"]"
-                aria-label="@Localizer["Foreach.ConnectSource"]" @onclick="OpenCollectionAsync" @onclick:stopPropagation="true">
+        var action = Localizer["Foreach.ConnectSourceNamed", DisplayName];
+        <button type="button" class="flow-collection-handle" data-collection-step="@Node.Source.Name" title="@action"
+                aria-label="@action" @onclick="OpenCollectionAsync" @onclick:stopPropagation="true">
             <UiIcon Name="database" />
+            @if (Node.Source.CollectionSource is { } collection)
+            {
+                @CollectionCaption(collection)
+            }
         </button>
+    }
+    else if (Node.Source.CollectionSource is { } source)
+    {
+        @CollectionCaption(source)
     }
     @for (var index = 0; index < SideOutputs.Count; index++)
     {
@@ -61,6 +65,12 @@
     [Parameter, EditorRequired] public FlowDiagramNode Node { get; set; } = default!;
     private IReadOnlyList<FlowDiagramPort> SideOutputs => Node.Outputs.Where(port => port.Alignment != Blazor.Diagrams.Core.Models.PortAlignment.Bottom).ToArray();
     private string DisplayName => FlowInspectorPresentation.StepDisplayLabel(Localizer, Node.Source.DisplayName);
+    private RenderFragment CollectionCaption(FlowCollectionSource source) =>
+        @<code class="flow-collection-caption" data-testid="flow-collection-port"
+               title="@Localizer["Foreach.ConnectedCollection", source.Resource.Name, source.Output]">
+            <span>@source.Resource.Name</span>
+            <strong>@source.Output</strong>
+        </code>;
     private string PortTitle(string port) => (port == "input" ? Node.Input : port == "result" ? Node.ProcessingResult : Node.Outputs.FirstOrDefault(output => output.EventName == port))?.ContractProblem
         ?? Interactions?.DescribePort?.Invoke(Node.Source.Name, port) ?? Localizer["InspectPortNamed", port];
     private Task InspectPortAsync(string port) => Interactions?.InspectPortAsync?.Invoke(Node.Source.Name, port) ?? Task.CompletedTask;

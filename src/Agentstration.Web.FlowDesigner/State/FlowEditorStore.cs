@@ -3,6 +3,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.FlowDesigner.Backend;
+using Agentstration.Web.FlowDesigner.Diagramming;
 
 namespace Agentstration.Web.FlowDesigner.State;
 
@@ -24,11 +25,12 @@ public sealed record FlowDesignerDocument(IReadOnlyList<FlowDesignerNode> Nodes,
 {
     public static FlowDesignerDocument From(FlowGraphDefinition definition, IReadOnlyDictionary<string, IReadOnlyList<FlowDesignerOutput>>? flowCallOutputs = null)
     {
+        var positions = FlowGraphAutoLayout.DisplayPositions(definition);
         var nodes = definition.Steps.Select((step, index) =>
         {
             var resolvedOutputs = step is FlowCallStepDefinition && flowCallOutputs?.TryGetValue(step.Name, out var outputs) == true ? outputs : null;
             return new FlowDesignerNode(step.Name, step.Type(), step.DisplayName ?? step.Name,
-                definition.Designer.NodePositions.TryGetValue(step.Name, out var position) ? position : new(index * 200, 50),
+                positions[index],
                 step switch { AgentFlowStepDefinition agent => agent.Agent.ResourceId, RouterFlowStepDefinition router => $"{router.Candidates.Count} routes", FlowCallStepDefinition flow => flow.Flow.ResourceId, RepeatFlowStepDefinition repeat => $"{repeat.Flow.ResourceId} · ≤ {repeat.MaximumIterations}", ToolFlowStepDefinition tool => tool.Tool.ResourceId, ToolRouteFlowStepDefinition route => route.ToolSet.ResourceId, _ => null },
                 resolvedOutputs?.Select(output => output.Name).ToArray()
                     ?? (step is FlowCallStepDefinition
@@ -217,9 +219,53 @@ public sealed record ApplyAutoLayoutCommand(bool Vertical) : IFlowEditorCommand
 
 internal static class FlowGraphAutoLayout
 {
-    private const double PrimarySpacing = 320;
-    private const double SecondarySpacing = 210;
+    private const double ColumnSpacing = FlowDiagramNode.RenderedWidth + 64;
+    private const double RowSpacing = FlowDiagramNode.RenderedHeight + 78;
     private const double Margin = 100;
+
+    public static IReadOnlyList<FlowNodePosition> DisplayPositions(FlowGraphDefinition definition)
+    {
+        // Reserve all authored cards first, including those later in the step list.
+        // Generated positions are a projection only and never enter the saved graph.
+        var saved = definition.Designer.NodePositions;
+        var positions = new List<FlowNodePosition>(definition.Steps.Count);
+        var columns = Math.Max(3, (int)Math.Ceiling(Math.Sqrt(definition.Steps.Count)));
+        var slot = 0;
+        foreach (var step in definition.Steps)
+        {
+            // Start a process on its own row so its body and return can stay together.
+            if (step.Region() is not null && slot % columns != 0)
+                slot += columns - slot % columns;
+            if (saved.TryGetValue(step.Name, out var position))
+            {
+                positions.Add(position);
+                slot++;
+                continue;
+            }
+
+            positions.Add(NextFreePosition(saved.Values, columns, ref slot));
+        }
+        return positions;
+    }
+
+    public static FlowNodePosition NewStepPosition(FlowDesignerDocument document)
+    {
+        var slot = 0;
+        return NextFreePosition(document.Nodes.Select(node => node.Position), 3, ref slot);
+    }
+
+    private static FlowNodePosition NextFreePosition(IEnumerable<FlowNodePosition> occupied, int columns, ref int slot)
+    {
+        FlowNodePosition candidate;
+        do
+        {
+            candidate = new(slot % columns * ColumnSpacing, 50 + slot / columns * RowSpacing);
+            slot++;
+        }
+        while (occupied.Any(other => Math.Abs(other.X - candidate.X) < FlowDiagramNode.RenderedWidth + 24
+            && Math.Abs(other.Y - candidate.Y) < FlowDiagramNode.RenderedHeight + 24));
+        return candidate;
+    }
 
     public static IReadOnlyDictionary<string, FlowNodePosition> Arrange(FlowGraphDefinition definition, bool vertical)
     {
@@ -232,16 +278,17 @@ internal static class FlowGraphAutoLayout
             .OrderBy(layer => layer.Key)
             .ToArray();
         var largestLayer = layers.Max(layer => layer.Count());
+        var secondarySpacing = vertical ? ColumnSpacing : RowSpacing;
         var positions = new Dictionary<string, FlowNodePosition>(StringComparer.Ordinal);
 
         foreach (var layer in layers)
         {
             var nodes = layer.OrderBy(step => stepOrder[step.Name]).ToArray();
-            var offset = (largestLayer - nodes.Length) * SecondarySpacing / 2;
+            var offset = (largestLayer - nodes.Length) * secondarySpacing / 2;
             for (var index = 0; index < nodes.Length; index++)
             {
-                var primary = Margin + layer.Key * PrimarySpacing;
-                var secondary = Margin + offset + index * SecondarySpacing;
+                var primary = Margin + layer.Key * ColumnSpacing;
+                var secondary = Margin + offset + index * secondarySpacing;
                 positions[nodes[index].Name] = vertical ? new(secondary, primary) : new(primary, secondary);
             }
         }

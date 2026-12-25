@@ -96,7 +96,7 @@ else
         </div>
     }
 
-    <section class="flow-editor-shell @WorkspaceClasses">
+    <section @ref="editorShell" class="flow-editor-shell @WorkspaceClasses">
         @if (Editor.State.Mode is FlowEditorMode.Designer or FlowEditorMode.Split)
         {
             <FlowStepPalette ReadOnly="ReadOnly" ShowAllErrorTransitions="showAllErrorTransitions" ClosePaletteDrawer="ClosePaletteDrawer"
@@ -152,17 +152,17 @@ else
                         <UiIcon Name="settings" />
                         <span>@T("ConfigureStep")</span>
                     </button>
-                    @if (showStepSettings)
-                    {
-                        <div class="step-settings-backdrop" @onpointerdown="CloseStepSettings">
-                            <section class="step-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="step-settings-title" data-testid="step-settings-dialog" @onpointerdown:stopPropagation="true">
+                    <ModalFrame IsOpen="showStepSettings" TitleId="step-settings-title" Class="step-settings-backdrop"
+                                OnClose="CloseStepSettings" OnClosed="RestoreStepSettingsFocusAsync">
+                        <div class="step-settings-surface" @onpointerdown="CloseStepSettings">
+                            <section class="step-settings-dialog" data-testid="step-settings-dialog" @onpointerdown:stopPropagation="true">
                                 <header class="step-settings-header">
                                     <div>
                                         <span class="eyebrow">@T($"Step.{SelectedStep.Type()}")</span>
                                         <h2 id="step-settings-title">@T("ConfigureStepTitle", SelectedStep.DisplayName ?? SelectedStep.Name)</h2>
                                         <code>@SelectedStep.Name</code>
                                     </div>
-                                    <button type="button" class="step-settings-close" aria-label="@T("CloseStepSettings")" @onclick="CloseStepSettings"><UiIcon Name="x" /></button>
+                                    <button type="button" class="step-settings-close" autofocus aria-label="@T("CloseStepSettings")" @onclick="CloseStepSettings"><UiIcon Name="x" /></button>
                                 </header>
                                 <nav class="step-settings-tabs" role="tablist" aria-label="@T("StepSettingsSections")">
                                     @foreach (var tab in Enum.GetValues<FlowStepSettingsTab>())
@@ -268,7 +268,7 @@ else
                                 </footer>
                             </section>
                         </div>
-                    }
+                    </ModalFrame>
                 }
 
                 <hr /><h3>@T("Transitions")</h3>

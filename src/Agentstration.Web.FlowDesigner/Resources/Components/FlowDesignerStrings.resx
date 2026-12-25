@@ -326,4 +326,5 @@
   <data name="Validation.TargetInput" xml:space="preserve"><value>Select an input available on the target step.</value></data>
   <data name="Validation.ProcessInput" xml:space="preserve"><value>Use result to return from the process and input to start the step.</value></data>
   <data name="Validation.PublishRefused" xml:space="preserve"><value>Run validation and correct the draft errors before publishing.</value></data>
+  <data name="Foreach.ConnectSourceNamed" xml:space="preserve"><value>Connect a collection source for {0}</value></data>
 </root>

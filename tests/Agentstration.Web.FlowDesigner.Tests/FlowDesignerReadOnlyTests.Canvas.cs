@@ -134,6 +134,60 @@ public sealed partial class FlowDesignerReadOnlyTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Connect a collection source for ")]
+    [DataRow("fr-FR", "Relier une source de collection pour ")]
+    public async Task CanvasFitsAllStepsAndNamesEachCollectionAction(string locale, string action)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.ComponentFactories.AddStub<FlowPortRenderer>();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true)
+            .SetResult(new(0, 0, 364, 410));
+        FlowDesignerNode Loop(string unit, double x) => new($"read-{unit}", "foreach", $"read-{unit}",
+            new(x, 30), null, ["completed", "process", "error"])
+        {
+            CollectionSource = new() { Kind = "knowledge", Resource = new("metropolitan-news-collection"), Output = unit, Operation = "list" }
+        };
+        var requested = new List<string>();
+        var document = new FlowDesignerDocument([Loop("news", -120), Loop("alerts", 520)], []);
+        var rendered = context.Render<FlowCanvas>(parameters => parameters
+            .Add(component => component.Document, document)
+            .Add(component => component.SelectedStepName, "read-news")
+            .Add(component => component.CollectionBindingRequested, (CollectionSourceDrop drop) => requested.Add(drop.Step)));
+        var diagram = GetDiagram(rendered.Instance);
+        rendered.WaitForAssertion(() => AssertCentered(364, 410));
+
+        foreach (var unit in new[] { "news", "alerts" })
+        {
+            var handle = rendered.Find($"[data-collection-step='read-{unit}']");
+            Assert.AreEqual(action + "read-" + unit, handle.GetAttribute("aria-label"));
+            Assert.AreEqual(unit, handle.QuerySelector(".flow-collection-caption strong")!.TextContent);
+            handle.Click();
+        }
+        CollectionAssert.AreEqual(new[] { "read-news", "read-alerts" }, requested);
+
+        await rendered.InvokeAsync(() => diagram.SetContainer(new(0, 0, 1100, 520)));
+        AssertCentered(1100, 520);
+        await rendered.InvokeAsync(() => diagram.UpdatePan(40, 60));
+        var pan = diagram.Pan;
+        await rendered.InvokeAsync(() => diagram.SetContainer(new(0, 0, 364, 410)));
+        Assert.AreEqual(pan, diagram.Pan);
+        await rendered.InvokeAsync(rendered.Instance.Center);
+        AssertCentered(364, 410);
+
+        void AssertCentered(double width, double height)
+        {
+            var first = diagram.GetScreenPoint(-120, 30);
+            var last = diagram.GetScreenPoint(520 + FlowDiagramNode.RenderedWidth, 30 + FlowDiagramNode.RenderedHeight);
+            Assert.IsTrue(first.X > 0 && first.Y > 0 && last.X < width && last.Y < height);
+            Assert.AreEqual(width - last.X, first.X, 0.01);
+            Assert.AreEqual(height - last.Y, first.Y, 0.01);
+        }
+    }
+
+    [TestMethod]
     public void CanvasLeavesTheMouseWheelToPageScrollingAndSupportsExplicitAndCtrlWheelZoom()
     {
         using var culture = new CultureScope("en-US");

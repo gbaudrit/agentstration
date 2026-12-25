@@ -321,4 +321,5 @@
   <data name="Validation.TargetInput" xml:space="preserve"><value>Sélectionnez une entrée disponible sur l’étape cible.</value></data>
   <data name="Validation.ProcessInput" xml:space="preserve"><value>Utilisez result pour revenir du traitement et input pour démarrer l’étape.</value></data>
   <data name="Validation.PublishRefused" xml:space="preserve"><value>Lancez la vérification et corrigez les erreurs du brouillon avant de publier.</value></data>
+  <data name="Foreach.ConnectSourceNamed" xml:space="preserve"><value>Relier une source de collection pour {0}</value></data>
 </root>
