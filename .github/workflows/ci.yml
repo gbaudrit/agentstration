@@ -220,10 +220,17 @@ jobs:
       matrix:
         include:
           - lane: Fast
+            solution: Fast
             minimum-tests: 4144
             parallel-modules: 4
-          - lane: Integration
-            minimum-tests: 954
+          # Reuse the two checked Integration inventories without enabling coverage.
+          - lane: Integration-A
+            solution: CoverageA
+            minimum-tests: 563
+            parallel-modules: 2
+          - lane: Integration-B
+            solution: CoverageB
+            minimum-tests: 904
             parallel-modules: 2
     steps:
       - name: Check out repository
@@ -233,7 +240,7 @@ jobs:
         with:
           sdk-version: ${{ needs.build.outputs.sdk-version }}
       - name: Test the functional lane
-        run: dotnet test --solution Agentstration.Tests.${{ matrix.lane }}.slnx --configuration Release --no-build --minimum-expected-tests ${{ matrix.minimum-tests }} --max-parallel-test-modules ${{ matrix.parallel-modules }}
+        run: dotnet test --solution Agentstration.Tests.${{ matrix.solution }}.slnx --configuration Release --no-build --minimum-expected-tests ${{ matrix.minimum-tests }} --max-parallel-test-modules ${{ matrix.parallel-modules }}
 
   aep-tests:
     name: aep-tests
