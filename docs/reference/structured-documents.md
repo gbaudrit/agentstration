@@ -1,6 +1,6 @@
 # Governed structured documents
 
-## Structured acquisition on the integration branch
+## Structured acquisition
 
 For a structured Data Source, choose a Store with an adopted model, preview
 the correspondence from the logical source schema and confirm the mapping. RSS
@@ -14,13 +14,53 @@ and [the consumer review in #1970](https://github.com/gbaudrit/agentstration/iss
 track the move to Store ownership. See [updating existing configurations](storages.md#updating-existing-configurations)
 before deploying over an earlier development installation.
 
+## Structured ingestion decisions
+
+The table records the historical baseline on
+[main at 00066685](https://github.com/gbaudrit/agentstration/commit/000666858041bb8137464a9ef7ecc311424f508f)
+and the decisions for [#1685](https://github.com/gbaudrit/agentstration/issues/1685).
+The [consumer inventory](#consumer-inventory) below describes the Store and
+Projection contracts on the [milestone 22 integration base](https://github.com/gbaudrit/agentstration/commit/8ca44b9be79555626579c1ae6d70e09d095a4282).
+An accepted decision can still require implementation.
+
+| Area | Verified on main at `00066685` | Decision and remaining work |
+|---|---|---|
+| Native input | The application adapts XML to logical JSON before structured ASC ingestion. | **Planned** in [#1459](https://github.com/gbaudrit/agentstration/issues/1459) under [ADR-0347](../decisions/0347-asc-sdk-negotiates-native-structured-input.md). The standalone SDK must support inline, progressive and authorized retained input. |
+| Storage ownership | Independent DataSpaces share a Storage. The public Storage contract still declares collections. | [ADR-0348](../decisions/0348-dataspaces-and-storage-collections-during-transition.md) records the transition completed in [#1970](https://github.com/gbaudrit/agentstration/issues/1970). |
+| Historical defaults | A compatible model can add a defaulted property. Adoption currently rejects changing an existing default. | **Planned** in [#1463](https://github.com/gbaudrit/agentstration/issues/1463) under [ADR-0349](../decisions/0349-adopted-read-models-own-default-values.md). An explicitly adopted read model may change an existing default. |
+| Direct ingestion | An Agent or Flow can submit a governed immutable publication without a Data Source. [#1469](https://github.com/gbaudrit/agentstration/issues/1469) tracked a diagnostic logging issue. | [ADR-0350](../decisions/0350-structured-tools-declare-operations-and-selectors.md) keeps mutations outside the initial ingestion Tool. Application writes remain available separately. |
+| Historical queries | A published Query can read an exact acquisition or publication. Knowledge uses its own cursor. [#1461](https://github.com/gbaudrit/agentstration/issues/1461) tracked a lookup limit on long Snapshot histories. | [#1991](https://github.com/gbaudrit/agentstration/issues/1991) implements the governed Snapshot selector and Query continuation described in [ADR-0350](../decisions/0350-structured-tools-declare-operations-and-selectors.md). |
+
+[ADR-0286](../decisions/0286-csdl-conversion-declares-entity-shape-and-key-supply.md)
+defines the initial CSDL 4.01 conversion subset. A JSON Schema `$ref` resolves a
+schema. It does not infer a relationship. The
+[related-set profile](https://github.com/gbaudrit/agentstration/issues/1465)
+can use one declared, required outbound reference per EntitySet, with a
+scalar foreign key to another set's simple key. It publishes the related
+sets atomically and restricts navigation to authorized paths. Check the
+provider's capabilities before adopting the model. The
+[converter checks](https://github.com/gbaudrit/agentstration/issues/1455)
+still identify differences between generated and accepted CSDL defaults.
+
+## Consumer inventory
+
+Under [ADR-0311](../decisions/0311-store-profiles-select-storage-and-store-type.md),
+the Store is the independently governed logical space formerly called a
+DataSpace. Each Store has its own identity and adopted model.
+A published Store profile pins the Storage and StoreType. Collection declarations
+belong to the Store. The public `StorageProperties` contract and the Storage
+binding digest omit them. [#1970](https://github.com/gbaudrit/agentstration/issues/1970)
+reconciles the [earlier consumer inventory](https://github.com/gbaudrit/agentstration/issues/1457#issuecomment-8024128563)
+across the Store transition.
+
 | Consumer | Status |
 |---|---|
 | Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use Store receipts. The Data Source contract rejects collection fields. |
 | Storage Console and API | Storage editing retains connection, configuration, limits and grants. Storage collection controls and routes are removed. Declare collections on the scoped Store. |
 | Direct document gateway and PostgreSQL | Core verifies the Store UID, collection UID, exact Storage binding and approved operations. The provider receives the selected Store declaration or model through ASC. |
-| Tools and retained readers | Query relays pin the published Query and use the selected acquisition. Immutable Store reads preserve the Store, model revision, EntitySet and publication. Document and batch Artifact identities include the owning Store UID. |
-| Nantes Bootstrap profile | Both Data Sources use direct content storage. The separate JSONB Storage supplies infrastructure for an explicitly configured Store. |
+| Tools and retained readers | Query relays pin the published Query and use the selected acquisition or reviewed Snapshot offer. Immutable Store reads preserve the Store, model revision, EntitySet and publication. Document and batch Artifact identities include the owning Store UID. |
+| [Nantes alerts profile](https://github.com/gbaudrit/agentstration/tree/8ca44b9be79555626579c1ae6d70e09d095a4282/deploy/bootstrap/profiles/nantes-alertes) | Both Data Sources in `nantes-alertes` use direct content storage. The separate JSONB Storage supplies infrastructure for an explicitly configured Store. |
+| [Structured Nantes profile](https://github.com/gbaudrit/agentstration/tree/8ca44b9be79555626579c1ae6d70e09d095a4282/deploy/bootstrap/profiles/rss-2-0-complete) | In `rss-2-0-complete`, RSS maps `/items` to `RssItems` and Nantes OpenAPI maps `/results` to `NantesAlerts`. The two Stores share the PostgreSQL JSONB Storage `rss-2-0-postgresql`. The Knowledge binding exposes the published Query Tool for each source. |
 | Structured Knowledge output and Snapshot queries | Preserve exact Store publications or use a declared Store ingestion design. Storage collection declarations no longer configure Knowledge. |
 
 ## Structured ingestion and document limits
@@ -94,6 +134,10 @@ Store materialization can read a sealed publication in bounded pages when the
 provider grants both document reads and OData queries. It verifies the whole
 membership and per-record digests before reconstructing the original order.
 
+For new structured destinations, follow
+[Store model adoption](#store-model-adoption-and-postgresql-development-storage).
+The independent ASC content profile still serves nonstructured content.
+
 ## Contract and responsibilities
 
 | Boundary | Responsibility |
@@ -102,11 +146,11 @@ membership and per-record digests before reconstructing the original order.
 | ASC OData | Optional `odata/4.01@1.0` grammar/model binding through Microsoft.OData.Core; no generic public parser AST |
 | AEP | Authenticated contribution discovery, typed capabilities and the existing protected `/aep/storage/bindings` exchange |
 | Connected Service | Typed host, port, database, username and secured password exports; existing Parameter and Secret resolution |
-| Storage | Exact implementation, service and export references and the common operation envelope |
-| Store | Logical collection declarations, policies, adopted models and EntitySets |
+| Storage | Exact implementation, service and export pins and common operation envelope |
+| Store | Exact Store profile publication, logical collection declarations and policies, adopted model and EntitySet identities |
 | Infrastructure document gateway | Current scope, Use and permission checks; intersection and operation-specific narrowing; late AEP binding; audit and tracing |
-| ToolDefinitions / relays | Explicit immutable Tool publication with the approved operation, target and policy |
-| Knowledge | Acquisition/projection composition, immutable publication, canonical Artifact materializations, exact Snapshot selection and retention leases |
+| ToolDefinitions / relays | Explicit Tool publication with fixed destination, operation and contract |
+| Projection and Knowledge access | Acquisition and Projection composition, immutable publication, canonical Artifact materializations, exact Snapshot selection and retention leases |
 
 No agent argument chooses a physical SQL schema, table, connection string or
 credentials. A Storage Type binds compatible service exports explicitly; it does
@@ -121,7 +165,7 @@ sequenceDiagram
     participant Extension as AEP / ASC provider
     participant Database as Optional PostgreSQL
     Caller->>Tool: Public operation arguments
-    Tool->>Product: Fixed exact Store, Storage, collection and profile
+    Tool->>Product: Bound operation and exact Store target
     Product->>Product: Reauthorize current scope, Use, operation and limits
     Product->>Service: Resolve explicit exports and short-lived Secret capability
     Product->>Extension: Protected binding on existing AEP channel
@@ -217,7 +261,9 @@ creates only; replacement and deletion require the current revision. Retrying an
 uncertain mutation must preserve request ID, deadline and arguments. There is no
 automatic mutation retry. Structured errors include conflict, unsupported profile,
 invalid query/reference, schema validation, limit, timeout/cancellation and
-unavailable exact version. Errors and traces do not log document bodies or Secrets.
+unavailable exact version. Avoid enabling verbose MCP payload tracing during
+ingestion. [#1469](https://github.com/gbaudrit/agentstration/issues/1469)
+tracks exposure of submitted content at Trace level.
 
 ## Optional PostgreSQL extension
 
@@ -263,48 +309,70 @@ required or exposed by this delivery.
 
 ## API, Tools and Console
 
-Create a Store using `POST /api/stores`. Include collection declarations
-on the Store, or use `PUT /api/stores/{name}/collections` with its exact
-scope, namespace and ETag. Review the adopted schema on the Store. Its Storage
-retains the connection, envelope and capability limits.
+Create a Store using `POST /api/stores`. Specify either an exact
+`profileVersion` or a `newProfile` to publish. The profile fixes the
+underlying Storage. Include any collection declarations on the Store.
+If creation returns `202 Accepted`, check provisioning before adoption.
 
-Structured Data Source acquisition uses an exact Store, adopted model,
-EntitySet and mapping. Store writes and ingestion Tools use the same exact
-coordinates. Governed Tools and Flows pin the declared operation and schema.
-Content acquisition continues to access a content-capable Storage directly.
+For the named [Store routes](https://github.com/gbaudrit/agentstration/blob/8ca44b9be79555626579c1ae6d70e09d095a4282/src/Agentstration.Stores.Api/StoresApi.cs#L124-L168),
+supply `scopeRef` and optional `resourceNamespace` query parameters.
+The historical `/api/storages/{name}/collections/{uid}` routes no longer
+serve this workflow.
+
+| Operation | Purpose |
+| --- | --- |
+| `PUT /api/stores/{name}/collections` | Replace collection declarations with the current ETag in `If-Match`. |
+| `POST /api/stores/{name}/adopt` | Adopt a reviewed model using the current ETag in `If-Match`. Supply `expectedSchemaHash` for subsequent revisions. |
+| `POST /api/stores/{name}/ingestion-tools` | Publish an immutable ingestion Tool whose destination matches the route. |
+| `POST /api/stores/{name}/related-ingestions` | Publish related EntitySets atomically with a supporting provider. |
+| `POST /api/stores/{name}/writes` | Supply `storeUid` in the query and `modelRevisionUid` in the body for an authorized application write. |
+
+Tool publication and execution have separate permission checks. Consumers
+must have access to the published operation. Caller arguments cannot replace
+a target fixed by the relay. Existing published Flows keep their approved Tool
+contracts. The `store.publications.ingest` operation publishes immutable
+results. It does not expose mutable application writes.
 
 ## Structured acquisitions and document granularity
 
-A structured Data Source publishes data through the selected Store and
-adopted EntitySet. The acquisition receipt records the exact publication and
-provenance. Subsequent acquisitions preserve the identities of retained results.
+Structured acquisition binds the exact Store, adopted model, EntitySet and
+mapping. The old `documentCollectionUid` field is no longer a valid Data Source
+selection. Each acquisition retains its own immutable publication and Artifact
+evidence. Subsequent acquisitions preserve the identities of retained results.
 
 For an OpenAPI acquisition returning `{ "total_count": 88, "results": [...] }`,
-the complete response is one document. Its collection schema can describe nested
-objects, arrays and local definitions. `results/any(a:a/status eq 'EN COURS')`
-selects complete response documents containing a matching alert; it does not
-flatten, trim or count individual array entries. JSON strings retain the profile's
-string comparison semantics even when their date-time format is validated.
+choose the structural mapping according to the required record shape.
 
-Publishing one queryable record per array element uses `json.explode` with
-`path: /results` and the exact item schema. Configure it in Data Source or
-Knowledge binding transformations before materialization. One logical Artifact
-retains the collection identity. The Store materializes independent records.
-`artifact.explode` separately creates multiple Artifacts. Schema selection alone
-does not extract data. The collection query model must describe the stored record,
-for example the sub-schema `/properties/results/items`, rather than the acquisition
-envelope. See [transformation functions](transformation-functions.md).
-The builtin HTTP acquisition has a different output envelope (`mediaType` and
-textual `content`); consumers must use the actual operation's output shape.
+- Select the enclosing object to keep `results` nested. A predicate such as
+  `results/any(a:a/status eq 'EN COURS')` selects whole response documents.
+- Select the `results` collection as the materialization root for one queryable
+  record per item. Review the item schema and the proposed mapping before
+  publication. The standard path requires no `json.explode` step.
+
+Explicit [transformation functions](transformation-functions.md) remain
+available for business transformations. Use `artifact.explode` only when
+separate Artifacts are required. The builtin HTTP acquisition has its own
+envelope (`mediaType` and textual `content`). Technical adaptation produces the
+logical input to the mapping.
 
 ## Structured Knowledge
 
-A projection can retain the sealed Store references of its input Artifacts.
+A Projection can retain the sealed Store references of its input Artifacts.
 The Snapshot records the contribution, Store, model revision, entity set,
 publication digest, mapping digest, member identities and record contract.
 Different contributions can reference different entity sets. A query selects
 one exact publication. If a contribution contains several publications, select
 the desired `publicationId` along with its `snapshotId`.
+
+A published Query with a Snapshot policy can read an authorized contribution
+from a retained Knowledge Snapshot. A Snapshot Tool requires a reviewed
+offer and an exact Query version. The offer controls whether it can
+discover metadata, use the current Snapshot or select an exact Snapshot.
+Continue with `request.cursor` alone. Execution keeps the original Snapshot
+and publication and rechecks authorization on each page. See
+[#1991](https://github.com/gbaudrit/agentstration/issues/1991).
+The Projection content API retains its
+[Knowledge Query cursor](../decisions/0319-core-shortens-knowledge-query-continuations.md).
 
 Configure `definition.structuredOutput` to publish new structured projection
 output. Choose a Store, an adopted model revision, an entity-set identity and
@@ -349,16 +417,16 @@ and `debut desc` for its alerts. `eq(true)` and Boolean `$filter` options are in
 ## Deterministic validation
 
 The provider test project runs the same MCP cases with a bounded memory fixture
-and, when `AGENTSTRATION_TEST_ASC_POSTGRES` is set, a dedicated local PostgreSQL.
-Product tests exercise real AEP contributions, late-bound Secrets, MCP, separate
-agent relays, acquired JSON normalization and historical Snapshot queries. They
-require neither an LLM nor internet access at execution time.
+and, when `AGENTSTRATION_TEST_ASC_POSTGRES` is set, a dedicated local PostgreSQL
+database. Set this variable for the API checks below. They exercise Store
+ownership, schema binding, Agent and Flow ingestion, restart recovery and
+historical Snapshot queries without a live LLM or internet access at execution time.
 
 ```bash
 dotnet test --solution tests/Agentstration.Extensions.PostgreSql.slnx -c Release
 dotnet test --project tests/Agentstration.Api.DataSources.Tests -c Release \
-  --filter 'FullyQualifiedName~StorageCollectionsNoLongerExposeMutableRoutes|FullyQualifiedName~CollectionAdoptsExactParentSubschema|FullyQualifiedName~CollectionManagementAcceptsLocalSchemaDefinitions|FullyQualifiedName~StructuredStoreRetainsItsModelAndPublicationsAcrossCoreRestart' \
-  --minimum-expected-tests 4
+  --filter 'FullyQualifiedName~StorageCollectionsNoLongerExposeMutableRoutes|FullyQualifiedName~CollectionAdoptsExactParentSubschema|FullyQualifiedName~CollectionManagementAcceptsLocalSchemaDefinitions|FullyQualifiedName~StructuredStoreRetainsItsModelAndPublicationsAcrossCoreRestart|FullyQualifiedName~WorkspaceAgentAndFlowPublishIndependentSealedReceiptsWithoutADataSource|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge' \
+  --minimum-expected-tests 6
 ```
 
 The PostgreSQL CI workflow supplies a disposable loopback database and runs the
@@ -491,8 +559,8 @@ No IDs or physical selectors become caller-editable relay arguments.
 ## Store model adoption and PostgreSQL development storage
 
 A Store is a scoped resource with its own UID and provider-authorized
-model revisions. Create it with an exact Storage reference, then adopt a
-reviewed CSDL JSON 4.01 Schema through the Store Console or the
+model revisions. [Create it from a profile](#api-tools-and-console), then
+adopt a reviewed CSDL JSON 4.01 Schema through the Store Console or the
 `/api/stores/{name}/adopt` operation. Adoption checks the observed
 resource ETag and provider support before saving the model and derived
 entity-set UIDs.

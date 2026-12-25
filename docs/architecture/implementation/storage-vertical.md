@@ -234,19 +234,28 @@ Console/Workplace UX gates owned by #1033/#1065.
 
 ## Structured document extension
 
-[#1150](https://github.com/gbaudrit/agentstration/issues/1150) adds bounded logical
-collections to Storage configuration and a provider-neutral document gateway.
+[#1150](https://github.com/gbaudrit/agentstration/issues/1150) introduced
+Storage-owned collections and a provider-neutral document gateway.
+[ADR-0348](../../decisions/0348-dataspaces-and-storage-collections-during-transition.md)
+records the transition. A published Store profile selects a Storage revision
+and a compatible StoreType. The Store owns any collection declarations.
+They are outside the Storage binding digest.
 Storage-family projects retain their inward-only dependencies. Infrastructure
-composes ASC and AEP; the optional autonomous PostgreSQL extension references only
-the standalone protocol SDKs, optional OData grammar and Npgsql. Content operations
-and local defaults retain their existing contracts. Query relays fix exact
-Storage/collection/profile pins. Knowledge composes immutable document publications
-and canonical Artifact materializations with its existing Snapshot lifecycle.
-Data Sources can also pin a document collection for JSON-object acquisitions:
-each acquisition owns an immutable publication, exact Artifact evidence and
-producer-governed retention. Collection-schema validation follows the selected
-ASC profile through the existing Storage definition validator boundary; it does
-not alter generic Schema resources or the acquisition's declared output contract.
+composes ASC and AEP. The autonomous PostgreSQL extension uses the standalone
+protocol SDKs, optional OData grammar and Npgsql.
+
+[ADR-0311](../../decisions/0311-store-profiles-select-storage-and-store-type.md)
+evolves the [DataSpace](../../decisions/0287-dataspaces-replace-storage-owned-document-collections.md)
+into the operational Store. The adopted model supplies the EntitySets.
+Structured Data Source acquisition pins the mapping and model revision and
+registers the immutable publication as Artifact evidence. A
+[Projection](../../decisions/0321-projections-own-publication-and-govern-run-payloads.md)
+can retain this evidence in a Snapshot or publish its own output to a Store.
+A published Query with a Snapshot policy can select an authorized Snapshot
+member. A reviewed Tool can expose that selection. Query continuations preserve
+the selected member across pages. Direct reads through the Projection content
+API use their own selection and continuation.
+See the [current behavior and pending changes](../../reference/structured-documents.md#structured-ingestion-decisions).
 
 [Structured documents](../../reference/structured-documents.md) specifies the
 capabilities, query subset, operator setup, Console/API behavior and deterministic
