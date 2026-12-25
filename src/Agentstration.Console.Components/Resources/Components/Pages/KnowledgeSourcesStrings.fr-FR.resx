@@ -358,4 +358,5 @@
   <data name="Bindings.DiscoveryHelp" xml:space="preserve"><value>La découverte renvoie uniquement les métadonnées autorisées. Sélectionnez séparément le Tool de requête pour lire le contenu.</value></data>
   <data name="Bindings.PinRelease" xml:space="preserve"><value>Épingler cette opération sur Knowledge {0}</value></data>
   <data name="Bindings.ExactRelease" xml:space="preserve"><value>Utiliser uniquement Knowledge {0}</value></data>
+  <data name="Bindings.OfferDraft" xml:space="preserve"><value>Offre en brouillon. Les modifications prendront effet après publication.</value></data>
 </root>

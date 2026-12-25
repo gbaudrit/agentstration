@@ -174,6 +174,8 @@ public sealed class KnowledgeSelectionTests
         var component = RenderBindings(context, api);
 
         await component.FindAll("button").Single(button => button.TextContent == "Review Tool offer").ClickAsync(new());
+        Assert.Contains("Draft offer.", component.Markup);
+        Assert.DoesNotContain("Tool offer published.", component.Markup);
         var switches = component.FindAll("input[role=switch][aria-label='Include in offer']");
         Assert.HasCount(2, switches);
         Assert.IsTrue(switches[0].HasAttribute("checked"));
@@ -187,6 +189,8 @@ public sealed class KnowledgeSelectionTests
         await switches[0].ChangeAsync(false);
         await component.FindAll("input[role=switch][aria-label='Include in offer']")[1].ChangeAsync(true);
         await component.FindAll("button").Single(button => button.TextContent == "Publish Tool offer").ClickAsync(new());
+        Assert.Contains("Tool offer published.", component.Markup);
+        Assert.DoesNotContain("Draft offer.", component.Markup);
         var selected = api.Review?.Operations.Single();
         Assert.IsNotNull(selected);
         Assert.AreEqual("recall", selected.Operation.Operation);

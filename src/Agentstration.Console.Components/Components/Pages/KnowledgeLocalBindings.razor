@@ -148,7 +148,8 @@
             }
         </FormSection>
     }
-    @if (!dirty && saved?.Value.ActiveToolOffer is not null) { <p role="status">@T("OfferPublished")</p> }
+    @if (proposal is not null && CanEdit) { <p role="status">@T("OfferDraft")</p> }
+    else if (!dirty && saved?.Value.ActiveToolOffer is not null) { <p role="status">@T("OfferPublished")</p> }
 </FormSection>
 
 @code {

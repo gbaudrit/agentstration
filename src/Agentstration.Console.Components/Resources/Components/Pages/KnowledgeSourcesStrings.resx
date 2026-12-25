@@ -358,4 +358,5 @@
   <data name="Bindings.DiscoveryHelp" xml:space="preserve"><value>Discovery returns authorized metadata only. Select the Query Tool separately to read content.</value></data>
   <data name="Bindings.PinRelease" xml:space="preserve"><value>Pin this operation to Knowledge {0}</value></data>
   <data name="Bindings.ExactRelease" xml:space="preserve"><value>Use Knowledge {0} only</value></data>
+  <data name="Bindings.OfferDraft" xml:space="preserve"><value>Draft offer. Changes take effect when you publish.</value></data>
 </root>
