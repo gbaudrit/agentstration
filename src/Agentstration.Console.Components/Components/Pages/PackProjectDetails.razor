@@ -102,9 +102,12 @@
                         <div><strong>@T("ResourceBindings")</strong><small>@T("BindingsRetained")</small></div>
                         @foreach (var binding in preview.Bindings)
                         {
-                            <FormField Label="@BindingKindLabel(binding.TargetKind)"><LabelContent>@binding.DisplayName <small>@(binding.Required ? T("Required") : T("Optional")) · @BindingKindLabel(binding.TargetKind)</small></LabelContent><ChildContent><ClearableSelect TValue="string" Value="@Convert.ToString(SelectedBinding(binding.Name), System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => BindingChanged(binding.Name, new ChangeEventArgs { Value = changed })" disabled="@(commandBusy || !CanInstallPermission)">
+                            var selection = SelectedBinding(binding.Name);
+                            <FormField Label="@BindingKindLabel(binding.TargetKind)" Help="@(informationOptions.Selected(binding.TargetKind, selection)?.Label)">
+                                <LabelContent>@binding.DisplayName <small>@(binding.Required ? T("Required") : T("Optional")) · @BindingKindLabel(binding.TargetKind)</small></LabelContent>
+                                <ChildContent><ClearableSelect TValue="string" Value="@selection" ValueChanged="changed => BindingChanged(binding.Name, new ChangeEventArgs { Value = changed })" disabled="@(commandBusy || !CanInstallPermission)">
                                     <option value="">@T("SelectBinding", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>
-                                    @if (SelectedBinding(binding.Name) is { Length: > 0 } retained && !BindingOptions(binding.TargetKind).Contains(retained, StringComparer.Ordinal)) { <option value="@retained" disabled>@T("Project.RetainedBindingReference")</option> }
+                                    @if (selection is { Length: > 0 } retained && !BindingOptions(binding.TargetKind).Contains(retained, StringComparer.Ordinal)) { <option value="@retained" disabled>@T("Project.RetainedBindingReference")</option> }
                                     @if (binding.TargetKind == PackBindingTargetKind.ModelProfile)
                                     {
                                         @foreach (var profile in modelProfiles)
@@ -156,8 +159,8 @@
                                             <option value="@target.Key">@target.Label</option>
                                         }
                                     }
-                                </ClearableSelect>
-                            </ChildContent></FormField>
+                                </ClearableSelect></ChildContent>
+                            </FormField>
                         }
                     </section>
                 }
