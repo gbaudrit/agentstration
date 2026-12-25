@@ -76,7 +76,17 @@
 
         <div hidden="@(activeTab != RunTab.Summary)">
             <section class="metric-grid"><MetricCard Label="@T("Status")" Value="@RunStatusLabel(run)" Status="@RunStatusTone(run)" /><MetricCard Label="@T("Duration")" Value="@Duration(run.StartedAt, run.CompletedAt)" Status="UiStatus.Neutral" /></section>
-            <FormSection Title="@Shared["Identity"]"><dl class="resource-details"><dt>@T("RunIdentifier")</dt><dd><CopyableValue Value="@run.Id" /></dd><dt>@T("FlowAndVersion")</dt><dd><a href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@run.FlowId.Namespace/@run.FlowId.Value · @run.FlowVersion</a></dd><dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@run.CorrelationId" /></dd></dl></FormSection>
+            <FormSection Title="@Shared["Identity"]">
+                <dl class="resource-details">
+                    <dt>@T("RunIdentifier")</dt><dd><CopyableValue Value="@run.Id" /></dd>
+                    @if (run.ProcessOrigin is { } unitOrigin)
+                    {
+                        <dt>@T("ProcessUnitKey")</dt><dd><CopyableValue Value="@unitOrigin.UnitKey" /></dd>
+                    }
+                    <dt>@T("FlowAndVersion")</dt><dd><a href="@ConsoleResourceUrls.Flow(run.FlowId, run.DefinitionScopeRef)">@run.FlowId.Namespace/@run.FlowId.Value · @run.FlowVersion</a></dd>
+                    <dt>@T("CorrelationId")</dt><dd><CopyableValue Value="@run.CorrelationId" /></dd>
+                </dl>
+            </FormSection>
             <FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary"><CollectionView TItem="SavedSetting" Items="SavedConfiguration" ItemAttributes="SettingAttributes" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { Shared["Saved"].Value })"><Identity Context="setting"><strong class="configuration-key">@setting.Label</strong></Identity><Information Context="setting"><CollectionValue Label="@Shared["Saved"]"><span class="configuration-value">@setting.Value</span></CollectionValue></Information></CollectionView></FormSection>
     @if (run.ProcessOrigin is { } process)
     {

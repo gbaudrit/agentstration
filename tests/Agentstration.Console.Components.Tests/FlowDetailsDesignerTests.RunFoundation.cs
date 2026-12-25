@@ -13,24 +13,32 @@ namespace Agentstration.Web.Tests;
 public sealed partial class FlowDetailsDesignerTests
 {
     [TestMethod]
-    [DataRow("en-US", "Process of Collect — Unit 7", "Unit key unit-6")]
-    [DataRow("fr-FR", "Process de Collect — Unité 7", "Clé d’unité unit-6")]
-    public void ProcessDetailsShowTheHumanOrdinalAndTheEventKey(string language, string title, string key)
+    [DataRow("en-US", "Process of Collect — Unit 7", "Unit key")]
+    [DataRow("fr-FR", "Process de Collect — Unité 7", "Clé d’unité")]
+    public async Task ProcessDetailsShowTheHumanOrdinalAndTheEventKey(string language, string title, string keyLabel)
     {
         using var locale = new TestCultureScope(language);
         using var context = RunLayoutContext();
         var run = LayoutRun("process-execution");
         var definition = new FlowProcessDefinitionOrigin(run.FlowId, run.DefinitionSnapshot.ScopeRef, run.FlowVersion,
             "snapshot", "source-hash", "collect", "Collect", "process", "unit-hash");
-        run = run with { ProcessOrigin = new(definition, "owner-execution", "collect", 1, null, "unit-6", 6, null) };
+        const string unitKey = "unit-6";
+        run = run with { ProcessOrigin = new(definition, "owner-execution", "collect", 1, null, unitKey, 6, null) };
         context.Services.AddSingleton<IFlowApiClient>(new FlowClientStub { RunLoader = _ => Task.FromResult(run) });
         var cut = context.Render<FlowRunDetails>(p => p.Add(value => value.RunId, run.Id));
         cut.WaitForAssertion(() =>
         {
             var template = cut.FindComponent<ResourceDetailsTemplate>().Instance;
             Assert.AreEqual(title, template.Name);
-            StringAssert.Contains(template.Description!, key);
+            Assert.AreEqual($"{run.Id} · {keyLabel} {unitKey}", template.Description);
         });
+        var field = cut.FindAll(".resource-details dt").Single(term => term.TextContent == keyLabel).NextElementSibling!;
+        Assert.AreEqual(unitKey, field.QuerySelector("code")!.TextContent);
+        var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-ui.js");
+        var copy = module.SetupVoid("copyText", unitKey);
+        copy.SetVoidResult();
+        await field.QuerySelector(".copy-value")!.ClickAsync(new());
+        Assert.HasCount(1, copy.Invocations);
     }
 
     [TestMethod]
