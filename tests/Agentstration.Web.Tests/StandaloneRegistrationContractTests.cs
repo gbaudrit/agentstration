@@ -66,7 +66,13 @@ public sealed class StandaloneRegistrationContractTests
             testingDirectory = composition.TestingDataDirectory;
             var services = builder.Services;
 
-            AssertProductDescriptorCardinality(services);
+            string[] graphFamilies =
+            [
+                "agent-information", "agents", "authored-systems", "connected-services", "data-sources-and-queries",
+                "extensions", "flows", "functions", "knowledge", "models-and-runtime-profiles", "schemas",
+                "storage", "stores", "tools", "triggers"
+            ];
+            AssertProductDescriptorCardinality(services, graphFamilies.Length);
             AssertSingleDescriptor<IRuntimeRunExecutionScope>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IModelProfileReferenceValidator>(services, ServiceLifetime.Singleton);
             AssertSingleDescriptor<IChatClientResolver>(services, ServiceLifetime.Singleton);
@@ -98,6 +104,10 @@ public sealed class StandaloneRegistrationContractTests
             AssertStorageProvider<IWorkItemRepository>();
             AssertStorageProvider<IFlowRepository>();
             AssertStorageProvider<IRuntimeRunStore>();
+            var contributors = provider.GetServices<ISystemGraphContributor>().ToArray();
+            CollectionAssert.AreEquivalent(graphFamilies, contributors.Select(contributor => contributor.Family).ToArray());
+            foreach (var contributor in contributors)
+                Assert.AreEqual(contributor.Family, contributor.Coverage.Family);
             using var scope = provider.CreateScope();
             Assert.AreSame<object>(scope.ServiceProvider.GetRequiredService<ISystemExplorerClient>(), scope.ServiceProvider.GetRequiredService<ISystemGraphStreamClient>());
             var identity = scope.ServiceProvider.GetRequiredService<LocalIdentityDbContext>();
@@ -123,14 +133,14 @@ public sealed class StandaloneRegistrationContractTests
         }
     }
 
-    private static void AssertProductDescriptorCardinality(IServiceCollection services)
+    private static void AssertProductDescriptorCardinality(IServiceCollection services, int graphFamilyCount)
     {
         var contributions = new Dictionary<Type, int>
         {
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = 4,
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = 2,
             [typeof(Agentstration.Reconciliation.Contracts.IReconciliationPreviewService)] = 1,
-            [typeof(ISystemGraphContributor)] = 14,
+            [typeof(ISystemGraphContributor)] = graphFamilyCount,
             [typeof(ISecretVaultProvider)] = 2,
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 4,
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 1,
