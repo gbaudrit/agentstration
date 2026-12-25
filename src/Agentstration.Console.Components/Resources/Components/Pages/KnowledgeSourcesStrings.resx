@@ -145,6 +145,9 @@
   <data name="ProjectionStepProgress" xml:space="preserve"><value>{0} of {1} steps completed.</value></data>
   <data name="ProjectionElapsed" xml:space="preserve"><value>Elapsed: {0}</value></data>
   <data name="ProjectionRefreshUnavailable" xml:space="preserve"><value>Progress could not be refreshed. Processing may still continue; try refreshing again.</value></data>
+  <data name="ProjectionDisabled" xml:space="preserve"><value>This Data Projection is disabled. Enable it before starting a projection.</value></data>
+  <data name="ProjectionAcquisitionMissing" xml:space="preserve"><value>No matching acquisition was found. Run an acquisition on the linked Data Source, then retry the projection.</value></data>
+  <data name="ProjectionAcquisitionEmpty" xml:space="preserve"><value>The acquisition has no publishable content. Check the Data Source output before retrying the projection.</value></data>
   <data name="ProjectionFailed" xml:space="preserve"><value>Projection did not succeed: {0}</value></data>
   <data name="ProjectionAccepted" xml:space="preserve"><value>Projection accepted. Progress will refresh automatically.</value></data>
   <data name="FlowRunNewTab" xml:space="preserve"><value>Open Flow Run {0} in a new tab.</value></data>
