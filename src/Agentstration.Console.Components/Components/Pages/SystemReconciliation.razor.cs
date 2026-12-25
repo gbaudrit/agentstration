@@ -51,7 +51,22 @@ public partial class SystemReconciliation
     private void Select(string id, bool value) { ++revision; if (value) selected.Add(id); else selected.Remove(id); review = null; reviewedRequest = null; revalidated = false; }
     private string Version(string id) => versions.GetValueOrDefault(id, "");
     private void ChangeVersion(string id, string? value) { ++revision; versions[id] = value ?? ""; review = null; reviewedRequest = null; revalidated = false; }
-    private string NodeLabel(SystemGraphNode node) => $"{node.Identity.Kind} · {node.Identity.OwnerScope.Value} · {node.Identity.Namespace}/{node.Identity.Name} · {node.Evidence?.Publication ?? node.Evidence?.Generation?.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "—"}";
+    private string NodeLabel(SystemGraphNode node)
+    {
+        var category = T(node.State switch
+        {
+            "definition" => "Definition",
+            "recorded-generation" => "RecordedGeneration",
+            "draft" => "Draft",
+            "publication" or "published" => "Publication",
+            "reference-identity" => "ReferenceIdentity",
+            "recorded-deployment-configuration" => "DeploymentConfigurationState",
+            "declared-external-service" => "WorkspaceExternalState",
+            _ => "Metadata"
+        });
+        var version = node.Evidence?.Publication ?? node.Evidence?.Generation?.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "—";
+        return $"{category} {version} · {node.Identity.Kind} · {node.Identity.OwnerScope.Value} · {node.Identity.Namespace}/{node.Identity.Name}";
+    }
     private Task CompareAsync() => RunAsync(async (token, current) =>
     {
         var result = await Client.CompareAsync(actor, resourceNamespace, from, to, token);

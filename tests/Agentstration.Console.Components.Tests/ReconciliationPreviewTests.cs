@@ -14,6 +14,39 @@ namespace Agentstration.Web.Tests;
 public sealed class ReconciliationPreviewTests
 {
     [TestMethod]
+    [DataRow("en-US", "Definition", "Recorded generation")]
+    [DataRow("fr-FR", "Définition", "Génération enregistrée")]
+    public void BothSelectorsDistinguishTheDefinitionFromItsRecordedGeneration(string culture, string definition, string recorded)
+    {
+        using var currentCulture = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        var uid = Guid.NewGuid();
+        var profile = new SystemGraphIdentity(uid, ResourceScopeRef.Instance, ResourceNamespace.Default, "ModelProfile", "reasoning-default");
+        var definitionId = SystemGraphIds.Definition(uid);
+        var generationId = SystemGraphIds.Generation(uid, 1);
+        Register(context, new Ports
+        {
+            Candidates =
+            [
+                new(definitionId, profile, "definition", new(1)),
+                new(generationId, profile, "recorded-generation", new(1))
+            ]
+        });
+
+        var page = context.Render<Agentstration.Web.Components.Pages.SystemReconciliation>();
+        page.WaitForElement("select");
+        var selectors = page.FindAll("select");
+        Assert.HasCount(2, selectors);
+        foreach (var selector in selectors)
+        {
+            Assert.AreEqual($"{definition} 1 · ModelProfile · /instance · default/reasoning-default",
+                selector.QuerySelector($"option[value='{definitionId}']")?.TextContent);
+            Assert.AreEqual($"{recorded} 1 · ModelProfile · /instance · default/reasoning-default",
+                selector.QuerySelector($"option[value='{generationId}']")?.TextContent);
+        }
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Reconciliation preview", "Inspect affected consumers", "Build review", "Revalidate review")]
     [DataRow("fr-FR", "Prévisualisation de réconciliation", "Examiner les consommateurs concernés", "Préparer la revue", "Revalider la revue")]
     public async Task ReviewIsExplicitLocalizedAndClearedAfterAStaleRevalidation(string culture, string title, string inspect, string build, string revalidate)
@@ -73,6 +106,7 @@ public sealed class ReconciliationPreviewTests
     private sealed class Ports : ISystemExplorerClient, IReconciliationClient, IConsoleContextProvider, IConsoleNavigationContext
     {
         private readonly ResourceScopeRef owner = ResourceScopeRef.Workspace(Guid.NewGuid());
+        public IReadOnlyList<SystemGraphNode>? Candidates { get; init; }
         public ReconciliationPreviewRequest? Request { get; private set; }
         public bool RejectRevalidation { get; set; }
         public TaskCompletionSource<ReconciliationPreview>? Pending { get; set; }
@@ -85,7 +119,7 @@ public sealed class ReconciliationPreviewTests
         public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(new ConsoleContextSnapshot(
             Guid.NewGuid(), "Operator", owner.Value, ConsoleContextKind.Workspace, Guid.NewGuid(), "tenant", "Tenant", Guid.NewGuid(), "workspace", "Workspace", new HashSet<string> { "resources/read" }, [], []));
         public Task<SystemGraphPage> ReadAsync(ResourceScopeRef context, ResourceNamespace ns, string? root, string? cursor, CancellationToken ct) =>
-            Task.FromResult(new SystemGraphPage([Node("old", "ModelProfile"), Node("current", "ModelProfile")], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null));
+            Task.FromResult(new SystemGraphPage(Candidates ?? [Node("old", "ModelProfile"), Node("current", "ModelProfile")], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null));
         public Task<SystemGraphChangeResult> CompareAsync(ResourceScopeRef context, ResourceNamespace ns, string from, string to, CancellationToken ct)
         {
             var agent = Node("agent-v1", "AgentRevision");
