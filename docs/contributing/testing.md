@@ -250,7 +250,11 @@ in the central classifier. Uncatalogued extensions retain product checks.
 | Explicitly owned files in a shared test project (`ci.testPaths`) | Declared owners and explicit shared dependencies | Skipped unless another input requires product checks |
 | Several implemented extensions, with optional documentation | Those extensions | Skipped |
 | `scripts/ci/extensions/**` | All implemented AEP extensions | Skipped |
-| Generic AEP enrollment smoke/Compose or shared AEP protocol | All implemented AEP extensions | Protocol changes retain product/AEP checks; packaging smokes alone do not |
+| Generic AEP enrollment smoke/Compose | All implemented AEP extensions | Skipped |
+| AEP protocol, client or Microsoft.Extensions.AI adapter used by the Worker | All implemented AEP extensions, Worker and server | Retained with AEP checks |
+| ASC abstractions | OpenDAL, PostgreSQL and server | Retained |
+| Worker and server libraries, including JSON Schema to EDM | Worker and server | Retained |
+| Root `LICENSE` or `NOTICE` copied into the images | All implemented images | Skipped |
 | Common image builder, unknown packaging helper, generic recipe or OCI workflow | All affected image families, including server/Worker | Skipped unless a product input is also changed |
 | Shared .NET/build settings, central `scripts/ci/**` outside `extensions/`, or the main CI workflow | All implemented images | Retained |
 | Mixed product/extension changes, shared test fixtures or declared shared dependencies | Dependent images | Retained |

@@ -220,9 +220,12 @@ python3 scripts/packaging/images.py build --extension foundry \
 
 Requirements: Docker Buildx with OCI archive/attestation support, Python 3.11+,
 and network access to build dependencies. Skopeo is needed for staging/publication.
-The archive and delivery manifest must be retained together. CI retains them for
-seven days; preserve release artifacts elsewhere before expiry if later promotion
-is required.
+CI retains the archive for seven days and small evidence for 30 days. Preserve
+the original archive, `delivery.json`, smoke evidence and publication receipts
+together before expiry. The archive SHA-256 covers the tar file. The OCI digest
+identifies the image index. The Actions ZIP checksum applies to the download.
+Resolving base tags again can select new digests even for the same source commit.
+Record both pinned bases and promote the tested archive to preserve its identity.
 
 ## Private preview and official release
 
@@ -283,8 +286,17 @@ Copying uses Skopeo `--all --preserve-digests` to retain the OCI index and
 attestations. The destination must support those media types; a registry that
 cannot preserve the artifact fails publication. The publisher validates the
 archive checksum and refuses replacement of a tag with a different digest.
-Deployment consumers must retain the actual digest reference, not resolve a
-mutable convenience tag at deployment time.
+Deploy by the digest reference in the publication receipt.
+
+If publication stops after a successful copy, retain the original workflow
+evidence. Compare the source, catalogue, archive checksum and expected index
+digest before resuming an authorized delivery. The publisher accepts an
+identical destination digest without copying again. It stops on a conflicting
+digest or an access error. Never replace a release tag to resolve a conflict.
+An expired archive requires a new validation and a fresh release decision.
+The offline retry test exercises these decisions with simulated registries.
+Live public recovery and release authorization remain pending under
+[#1384](https://github.com/gbaudrit/agentstration/issues/1384).
 
 ## OpenAPI extension
 
@@ -496,10 +508,12 @@ current tag path also invokes Docker Hub.
 authentication `1`, capability `microsoft-agent-framework/1.0`, and execution
 material versions `1.0`/`1.1` remain separate. See [ADR-0254](../decisions/0254-maf-worker-images-have-independent-awp-releases.md).
 
-Preview request validation accepts delivered Workers advertising execution material
-`1.2` for durable graph recovery or `1.4` for deferred Tool calls driven by a published policy.
-Both use AWP `1.0`. Each image's catalogue and runtime registration must advertise
-the same execution material versions.
+The current Worker advertises execution materials `1.0`, `1.1`, `1.2`, `1.4` and `1.5`.
+Version `1.2` supports durable graph recovery, `1.4` supports deferred Tool calls
+and `1.5` supports opt-in sequential workflows with deferred Tools
+([ADR-0306](../decisions/0306-sequential-workflows-resume-a-whole-assignment.md)).
+All use AWP `1.0`. Preview requests also accept older deliveries with a supported
+subset. The catalogue for each delivery must match its runtime registration.
 
 ```sh
 python3 scripts/packaging/images.py describe --image maf-worker
@@ -508,9 +522,9 @@ python3 scripts/packaging/images.py build --image maf-worker \
 ```
 
 The historical `--extension` spelling and workflow dispatch input `extension`
-remain supported for compatibility; they select a catalogue image ID. The manual
-**OCI images** selector offers `foundry` and `maf-worker` and defaults to validation
-without publication. Private Worker previews target
+remain supported for compatibility; they select a catalogue image ID. For the manual
+**OCI images** workflow, enter `maf-worker` in the `extension` input. The workflow
+defaults to validation without publication. Private Worker previews target
 `ghcr.io/gbaudrit/agentstration-worker-maf:sha-<full-source-sha>`. Establish private
 package visibility and repository Actions Write access before opting into
 `publish_preview`; missing/inaccessible/public metadata blocks the upload.
@@ -601,11 +615,12 @@ used repository Actions tokens; anonymous pull was denied. That original check
 did not include authority enrollment; subsequent deliveries add the Compose gate
 above. Linux amd64 is the currently supported image platform.
 
-Docker Hub publication remains deferred by maintainer decision. Do not create an
-`extension/foundry/v0.1.0` release tag to validate private previews: that tag also
-requests Docker Hub publication. Keep #1291 open for its deferred public delivery
-criteria; the pilot does not claim a complete compatibility matrix or a published
-Docker Hub release. No extension tag or image is published merely by adding the catalogue.
+Docker Hub publication remains deferred by maintainer decision.
+[#1384](https://github.com/gbaudrit/agentstration/issues/1384) tracks all public
+criteria for Foundry, the other nine extensions and the Worker. Keep official
+tags out of private qualification. For example, `extension/foundry/v0.1.0`
+also requests Docker Hub publication. The pilot establishes only the tested
+private combination.
 
 ## OpenDal private image
 

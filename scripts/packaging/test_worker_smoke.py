@@ -36,12 +36,11 @@ class WorkerEvidenceTests(unittest.TestCase):
         api.call.side_effect = [{"status": 3, "output": {"echo": "value"}}, placement]
         self.assertEqual({"runId": "run", "assignmentId": "assignment", "attemptId": "attempt"},
                          completed_flow(api, "run", {"echo": "value"}, "worker", "session"))
-        for actual in ("another-worker", "worker"):
+        for field in ("workerId", "workerSessionId"):
             wrong = copy.deepcopy(placement)
-            wrong["attempts"][0]["workerId"] = actual
-            wrong["attempts"][0]["workerSessionId"] = "another-session"
+            wrong["attempts"][0][field] = "unexpected"
             api.call.side_effect = [{"status": 3, "output": {"echo": "value"}}, wrong]
-            with self.assertRaises(ValueError):
+            with self.subTest(field=field), self.assertRaises(ValueError):
                 completed_flow(api, "run", {"echo": "value"}, "worker", "session")
         api.call.side_effect = [{"status": 3, "output": {"echo": "wrong"}}]
         with self.assertRaises(ValueError):
