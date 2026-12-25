@@ -128,8 +128,9 @@ public sealed partial class DataSourceQueryService
         Func<DataSourceResource, DataSourceDocumentSelection, Guid, Guid, CancellationToken, Task<DataSourceQueryAcquisitionPin>> prepareLatest, CancellationToken ct)
     {
         await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.RunsExecute, ct);
-        if (request.Cursor is not null) throw Error("data_source_traversal_invalid");
+        if (request.Cursor is not null || HasSnapshotArguments(request)) throw Error("data_source_traversal_invalid");
         var query = await ResolveAsync(reference, followCompatible ? expectedContract : null, ct);
+        if (query.Definition.Snapshot is not null) throw Error("data_source_traversal_invalid");
         if (query.ContractDigest != expectedContract) throw Error("data_source_query_contract_mismatch");
         var selection = query.Definition.Selection;
         if (requiredAcquisition is not null)
@@ -157,6 +158,7 @@ public sealed partial class DataSourceQueryService
     public async Task AuthorizeTraversalAsync(RetainedQueryTraversal traversal, CancellationToken ct)
     {
         var query = await ResolveAsync(traversal.Query, ct);
+        if (query.Definition.Snapshot is not null) throw Error("data_source_traversal_invalid");
         if (query.Uid != traversal.VersionUid || query.DefinitionDigest != traversal.DefinitionDigest
             || query.ContractDigest != traversal.ContractDigest)
             throw Error("data_source_query_contract_mismatch");

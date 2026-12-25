@@ -6,6 +6,12 @@ Proposed, [#1649](https://github.com/gbaudrit/agentstration/issues/1649).
 
 ## Decision
 
+The adapter handles acquisition Queries. Snapshot Queries and discovery
+keep the selection and member identity defined in
+[ADR-0323](0323-knowledge-versions-govern-snapshot-queries-and-tools.md)
+and [ADR-0324](0324-snapshot-discovery-and-current-reads.md). They remain
+available through their own Tools and are excluded from acquisition traversal.
+
 A Knowledge collection source resolves a local binding, a unit, and a reviewed
 Query offer. The authority verifies the binding and offer generation, the exact
 Tool and its provider, the caller schema, and current Use permissions. It pins

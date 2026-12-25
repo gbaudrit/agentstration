@@ -45,7 +45,7 @@ internal sealed class KnowledgeCollectionSourceReader(
                 var binding = stored.Value;
                 if (binding.ScopeRef is not { } scope) continue;
                 foreach (var publication in binding.ToolOfferPublications.Where(publication => publication.BindingGeneration == binding.Generation))
-                    foreach (var offer in publication.Operations.Where(offer => offer.Operation is { Operation: "query", Profile: null }))
+                    foreach (var offer in publication.Operations.Where(IsAcquisitionQuery))
                     {
                         var source = new FlowCollectionSource
                         {
@@ -140,6 +140,9 @@ internal sealed class KnowledgeCollectionSourceReader(
         ResolveOfferAsync(context.Binding, context.Run.DefinitionSnapshot.ScopeRef, context.Run.FlowId.Namespace,
             context.Run.Scope.AccessScopeRef, ct);
 
+    private static bool IsAcquisitionQuery(KnowledgeUnitToolOffer offer) =>
+        offer.Operation is { Operation: "query", Profile: null } && offer.Contract.Snapshot is null;
+
     private async Task<ResolvedOffer> ResolveOfferAsync(FlowCollectionSource source, ResourceScopeRef owner,
         ResourceNamespace ownerNamespace, ResourceScopeRef consumer, CancellationToken ct)
     {
@@ -152,7 +155,7 @@ internal sealed class KnowledgeCollectionSourceReader(
             && value.Version == binding.Definition.Version && value.BindingGeneration == binding.Generation)
             ?? throw InvalidOffer();
         if (reviewed.Operations.Where(value =>
-            value.UnitKey == source.Output && value.Operation is { Operation: "query", Profile: null }
+            value.UnitKey == source.Output && IsAcquisitionQuery(value)
             && (source.Operation is null || source.Operation == value.Name)).Take(2).ToArray() is not [var offer])
             throw InvalidOffer();
         var unit = binding.Definition.Units.SingleOrDefault(value => value.UnitUid == offer.UnitUid);
@@ -167,7 +170,7 @@ internal sealed class KnowledgeCollectionSourceReader(
 
         var available = await publications.ListAsync(target.Address.ScopeRef, target.Uid, ct);
         var published = available.SingleOrDefault(value => value.Tool == toolRef && value.Exposed
-            && !value.Generic && !value.Legacy && value.Definition is not null);
+            && !value.Generic && !value.Legacy && value.Snapshot is null && value.Definition is not null);
         if (published?.Definition is not { ScopeRef: { } scope, Namespace: { } ns } definition)
             throw InvalidOffer();
         var invocation = await definitions.GetInvocationAsync(ToolDefinitionService.VersionName(definition.Name, published.ToolVersion), ns, ct, scope);

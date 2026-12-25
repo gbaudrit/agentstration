@@ -155,6 +155,58 @@ public sealed class DataSourceNamedQueryTests
 
     [TestMethod]
     [TestCategory("Component")]
+    public async Task RetainedTraversalKeepsItsAcquisitionAndRejectsSnapshotQueriesAndSelectors()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var input = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        fixture.ReturnPage(input, "alpha");
+        var draft = await fixture.CreateQueryAsync();
+        var original = await fixture.PublishAsync(draft, "1.0.0");
+        var reference = fixture.Reference(draft.Value);
+        Task<RetainedQueryTraversal> Admit(DataSourceQueryExecutionRequest request, string contract) =>
+            fixture.Queries.AdmitTraversalAsync(reference, request, contract, false, new(input.Name, input.Uid), Guid.NewGuid(),
+                (_, _, _, _, _) => throw new InvalidOperationException("The acquisition is already pinned."), default);
+
+        var retained = await Admit(new(), original.ContractDigest);
+        foreach (var request in new DataSourceQueryExecutionRequest[]
+        {
+            new() { SnapshotId = "S1" }, new() { Contribution = "news" },
+            new() { ArtifactId = "article" }, new() { KnowledgeVersion = "1.0.0" }
+        })
+            await AssertInvalidAsync(() => Admit(request, original.ContractDigest));
+
+        var updated = await fixture.Queries.UpdateAsync(original.ScopeRef!.Value, original.Namespace, original.QueryName,
+            original.Definition with
+            {
+                Snapshot = new("news", "articles", 1, ["news"], true, true)
+                { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" },
+                Fields = [new("dataset", Filter: true)],
+                Query = Json("{}")
+            }, draft.ETag, default);
+        var snapshot = await fixture.PublishAsync(updated, "2.0.0");
+        fixture.Store.Invocations.Clear();
+        await AssertInvalidAsync(() => Admit(new(), snapshot.ContractDigest));
+        var incompatible = new RetainedQueryTraversal(reference with { Version = snapshot.Version }, snapshot.Uid,
+            snapshot.DefinitionDigest, snapshot.ContractDigest, retained.Documents);
+        await AssertInvalidAsync(() => fixture.Queries.ReadTraversalAsync(incompatible, new(0), default));
+        fixture.Store.VerifyNoOtherCalls();
+        fixture.Gateway.VerifyNoOtherCalls();
+
+        var (page, _) = await fixture.Queries.ReadTraversalAsync(retained, new(0), default);
+        Assert.AreEqual(original.Uid, page.QueryVersionUid);
+        Assert.AreEqual(input.Uid, page.Result.AcquisitionUid);
+        Assert.AreEqual("alpha", page.Result.Page.Documents.Single().Id);
+
+        static async Task AssertInvalidAsync(Func<Task> action)
+        {
+            var error = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(action);
+            Assert.AreEqual("data_source_traversal_invalid", error.Code);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     [DataRow(false, true, true)]
     [DataRow(true, true, true)]
     [DataRow(false, true, false)]

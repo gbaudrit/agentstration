@@ -49,7 +49,11 @@ producer contracts. Worker and assignment limits can further restrict parallelis
 
 A ForEach can iterate on a published resource output using its `source`.
 The binding declares the resource, unit, offer, arguments, response array,
-and read mode. A reviewed Knowledge Query offer is one implementation.
+and read mode. For Knowledge, select a reviewed Data Source Query offer
+backed by an acquisition. Snapshot Queries and discovery have separate
+[selection and continuation rules](guides/knowledge-snapshot-queries.md).
+Use their published Tools for those reads. The ForEach source picker only
+lists compatible acquisition offers.
 
 ```yaml
 source:
