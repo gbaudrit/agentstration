@@ -54,7 +54,7 @@
                     </button>
                 </div>
             </div>
-            @if (AtLimit)
+            @if (AtLimit && entryError != "SelectionLimit")
             {
                 <p class="comparison-note" role="status">@T("SelectionLimit")</p>
             }
@@ -445,7 +445,7 @@
             <small class="comparison-delta" title="@(delta.Reason == "zero_baseline" ? T("ZeroBaselineExplanation") : null)">@FormatDelta(delta, duration)</small>
             @if (delta.Reason == "zero_baseline")
             {
-                <small class="comparison-quality">@T("ZeroBaseline")</small>
+                <small class="comparison-quality">&#32;@T("ZeroBaseline")</small>
             }
         }
     </text>;
