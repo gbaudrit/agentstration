@@ -19945,6 +19945,11 @@
       "reason": "The shared overview renders the accessible link list and exact link evidence."
     },
     {
+      "source": "src/Agentstration.Console.Components/Components/ResourceQuickActionLinks.razor",
+      "classification": "non-collection-control",
+      "reason": "The links are commands for a single previewed resource. Agent and Data Source previews offer Open and, when permitted, Edit. Only eligible Agents offer Run."
+    },
+    {
       "source": "src/Agentstration.Console.Components/Components/SystemGraphLinkPaths.razor",
       "classification": "inventoried",
       "reason": "The shared inspector lists authorized supporting paths supplied by the graph."
