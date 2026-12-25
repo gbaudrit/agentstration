@@ -52,7 +52,15 @@ public sealed class SystemsApiTests : ModelManagementApiTestBase
         Assert.AreEqual(SystemGraphIds.Definition(member.Value.Uid), edge.Target);
         var impact = (await client.GetFromJsonAsync<SystemGraphImpactResult>($"/api/system-graph/impact?namespace={ns.Value}&root={Uri.EscapeDataString(edge.Target)}"))!;
         Assert.IsFalse(impact.Nodes.Any(node => node.Identity.ResourceUid == original.Uid));
-        using (var request = Request(HttpMethod.Delete, path, renamed.ETag, null))
+        var removePath = path.Replace("?", $"/members/{member.Value.Uid}?", StringComparison.Ordinal);
+        var removed = await MutateAsync(client, HttpMethod.Delete, removePath, renamed.ETag, null);
+        Assert.IsEmpty(removed.Members);
+        Assert.AreEqual(renamed.Generation + 1, removed.Generation);
+        var emptyGraph = (await client.GetFromJsonAsync<SystemGraphPage>($"/api/system-graph?namespace={ns.Value}"))!;
+        Assert.IsFalse(emptyGraph.Relations.Any(item => item.Kind == "system-membership"));
+        var restored = await MutateAsync(client, HttpMethod.Post, path.Replace("?", "/members?", StringComparison.Ordinal), removed.ETag, new AddSystemMemberRequest(membership));
+        Assert.AreEqual(membership, restored.Members.Single());
+        using (var request = Request(HttpMethod.Delete, path, restored.ETag, null))
             Assert.AreEqual(HttpStatusCode.NoContent, (await client.SendAsync(request)).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(path)).StatusCode);
         using (scopes.PushSystem())
@@ -117,9 +125,14 @@ public sealed class SystemsApiTests : ModelManagementApiTestBase
         var ns = new ResourceNamespace("systems-identities");
         var store = factory.Services.GetRequiredService<IResourceStore>();
         var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var tenant = new Tenant(Guid.NewGuid(), "systems-foreign", "Foreign", TenantStatus.Active, DateTimeOffset.UnixEpoch);
+        await factory.Services.GetRequiredService<IIdentityStore>().AddTenantAsync(tenant, default);
+        var foreignScope = ResourceScopeRef.Tenant(tenant.Id);
+        StoredResource<ModelProfileResource> foreign;
         StoredResource<ModelProfileResource> old;
         using (scopes.PushSystem())
         {
+            foreign = await store.PutExactAsync(foreignScope, Profile(foreignScope, ns), null, true, default);
             old = await store.PutExactAsync(owner, Profile(owner, ns), null, true, default);
             await store.DeleteExactAsync(new(owner, ns, old.Value.Kind, old.Value.Name), old.ETag, default);
             var replacement = await store.PutExactAsync(owner, Profile(owner, ns), null, true, default);
@@ -129,11 +142,15 @@ public sealed class SystemsApiTests : ModelManagementApiTestBase
         var system = (await (await client.PostAsJsonAsync("/api/systems/", new CreateSystemRequest("identity-system", "Identity", ScopeRef: owner, Namespace: ns))).Content.ReadFromJsonAsync<SystemView>())!;
         var path = $"/api/systems/identity-system/members?scopeRef={Uri.EscapeDataString(owner.Value)}&namespace={ns.Value}";
         foreach (var member in new[] { new SystemMember(old.Value.Uid, owner, ns, old.Value.Kind, old.Value.Name),
-            new SystemMember(old.Value.Uid, ResourceScopeRef.Tenant(Guid.NewGuid()), ns, old.Value.Kind, old.Value.Name) })
+            new SystemMember(old.Value.Uid, ResourceScopeRef.Tenant(Guid.NewGuid()), ns, old.Value.Kind, old.Value.Name),
+            new SystemMember(foreign.Value.Uid, foreignScope, ns, foreign.Value.Kind, foreign.Value.Name) })
         {
             using var request = Request(HttpMethod.Post, path, system.ETag, new AddSystemMemberRequest(member));
             Assert.AreEqual(HttpStatusCode.UnprocessableEntity, (await client.SendAsync(request)).StatusCode);
         }
+        var unchanged = (await client.GetFromJsonAsync<SystemView>(path.Replace("/members?", "?", StringComparison.Ordinal)))!;
+        Assert.IsEmpty(unchanged.Members);
+        Assert.AreEqual(system.ETag, unchanged.ETag);
     }
 
     private static HttpRequestMessage Request(HttpMethod method, string path, string etag, object? body)
@@ -142,7 +159,7 @@ public sealed class SystemsApiTests : ModelManagementApiTestBase
         if (body is not null) request.Content = JsonContent.Create(body);
         return request;
     }
-    private static async Task<SystemView> MutateAsync(HttpClient client, HttpMethod method, string path, string etag, object body)
+    private static async Task<SystemView> MutateAsync(HttpClient client, HttpMethod method, string path, string etag, object? body)
     {
         using var request = Request(method, path, etag, body);
         using var response = await client.SendAsync(request);
