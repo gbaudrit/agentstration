@@ -692,10 +692,14 @@
 
     private string? ProjectionFailureText(string? code, string? detail, bool showReference = true)
     {
-        var key = code switch
+        // A failed refresh carries the acquisition's own code. Only translate the adapter's fixed message.
+        var key = (code, detail) switch
         {
-            "knowledge_projection_acquisition_missing" => "ProjectionAcquisitionMissing",
-            "knowledge_projection_acquisition_empty" => "ProjectionAcquisitionEmpty",
+            (_, "The required acquisition refresh failed.") => "ProjectionAcquisitionRefreshFailed",
+            ("knowledge_refresh_timeout", "The acquisition refresh timed out.") => "ProjectionAcquisitionRefreshTimeout",
+            ("knowledge_refresh_unavailable", "The concurrent refresh is unavailable.") => "ProjectionAcquisitionRefreshUnavailable",
+            ("knowledge_projection_acquisition_missing", _) => "ProjectionAcquisitionMissing",
+            ("knowledge_projection_acquisition_empty", _) => "ProjectionAcquisitionEmpty",
             _ => null
         };
         if (key is null) return detail;

@@ -148,6 +148,9 @@
   <data name="ProjectionDisabled" xml:space="preserve"><value>This Data Projection is disabled. Enable it before starting a projection.</value></data>
   <data name="ProjectionAcquisitionMissing" xml:space="preserve"><value>No matching acquisition was found. Run an acquisition on the linked Data Source, then retry the projection.</value></data>
   <data name="ProjectionAcquisitionEmpty" xml:space="preserve"><value>The acquisition has no publishable content. Check the Data Source output before retrying the projection.</value></data>
+  <data name="ProjectionAcquisitionRefreshFailed" xml:space="preserve"><value>The required acquisition refresh failed. Check the linked Data Source before retrying the projection.</value></data>
+  <data name="ProjectionAcquisitionRefreshTimeout" xml:space="preserve"><value>The acquisition refresh timed out.</value></data>
+  <data name="ProjectionAcquisitionRefreshUnavailable" xml:space="preserve"><value>The concurrent acquisition refresh is unavailable.</value></data>
   <data name="ProjectionFailed" xml:space="preserve"><value>Projection did not succeed: {0}</value></data>
   <data name="ProjectionAccepted" xml:space="preserve"><value>Projection accepted. Progress will refresh automatically.</value></data>
   <data name="FlowRunNewTab" xml:space="preserve"><value>Open Flow Run {0} in a new tab.</value></data>
