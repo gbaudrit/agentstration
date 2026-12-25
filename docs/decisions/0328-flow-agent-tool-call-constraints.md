@@ -1,4 +1,4 @@
-# ADR-0324 — Tool call constraints on Flow Agent steps
+# ADR-0328 — Tool call constraints on Flow Agent steps
 
 ## Status
 

@@ -342,6 +342,14 @@ public sealed record ToolExecutionScope
     public bool? PersistArguments { get; init; }
 }
 
+/// <summary>Core-only identity preserved from the admitted participant through a reviewed relay.</summary>
+public sealed record RuntimeQueryDispatch(string? Invocation, ResourceScopeRef? Scope, string? Release, bool Transient)
+{
+    public Guid? Publication { get; init; }
+    public string? Name { get; init; }
+    public string? Version { get; init; }
+}
+
 public interface IToolDispatchGate
 {
     ValueTask<ToolInvocationResult> DispatchAsync(Func<CancellationToken, ValueTask<ToolInvocationResult>> dispatch, CancellationToken ct);
@@ -350,7 +358,7 @@ public interface IToolDispatchGate
 public sealed record ToolExecutionContext
 {
     [JsonIgnore] public IToolDispatchGate? DispatchGate { get; init; }
-
+    [JsonIgnore] public RuntimeQueryDispatch? QueryDispatch { get; init; }
     [JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
     [JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
     [JsonIgnore] public string? BoundParticipantId { get; init; }

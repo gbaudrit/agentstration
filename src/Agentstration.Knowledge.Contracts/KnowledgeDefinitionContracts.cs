@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Stores;
 
@@ -15,7 +16,11 @@ public sealed record KnowledgeUnitRequirements(IReadOnlyList<StoreOperationRequi
     InitiatorIsolationMode? RequiredIsolation = null, StoreDeletionGuarantee MinimumRemoval = StoreDeletionGuarantee.None);
 
 public sealed record KnowledgeUnitDefinition(string Key, string Description, bool Required, KnowledgeUnitRequirements Requirements);
-public sealed record KnowledgeDefinition(string DisplayName, IReadOnlyList<KnowledgeUnitDefinition> Units, string? Description = null, bool Enabled = true);
+public sealed record KnowledgeDefinition(string DisplayName, IReadOnlyList<KnowledgeUnitDefinition> Units, string? Description = null, bool Enabled = true)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeReleaseManifest? Manifest { get; init; }
+}
 public sealed record KnowledgeUnit(Guid Uid, KnowledgeUnitDefinition Definition);
 public sealed record CreateKnowledgeRequest(string Name, KnowledgeDefinition Definition, ResourceScopeRef? ScopeRef = null,
     ResourceNamespace? Namespace = null)
@@ -25,6 +30,8 @@ public sealed record CreateKnowledgeRequest(string Name, KnowledgeDefinition Def
 
 public sealed record KnowledgeResource : Resource
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<int, KnowledgeMajorState>? MajorStates { get; init; }
     public required KnowledgeDefinition Definition { get; init; }
     public IReadOnlyDictionary<string, Guid> UnitIdentities { get; init; } = new Dictionary<string, Guid>();
 }
@@ -38,6 +45,10 @@ public sealed record KnowledgeVersionResource : Resource, IImmutableResource
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public required IReadOnlyList<KnowledgeUnit> Units { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeReleaseManifest? Manifest { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<KnowledgeReleaseComponent>? Components { get; init; }
     public required DateTimeOffset PublishedAt { get; init; }
 }
 

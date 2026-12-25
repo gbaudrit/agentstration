@@ -121,7 +121,8 @@ public sealed partial class KnowledgeProjectionService(
     ISecurityAuditWriter audit,
     TimeProvider timeProvider,
     IKnowledgeOutputPublisher outputPublisher, IKnowledgeHistoryMaintenance? history = null, IStructuredIngestion? ingestion = null,
-    ProjectionManagementService? projectionDefinitions = null, StoreService? stores = null, KnowledgeAccessOptions? publicationOptions = null)
+    ProjectionManagementService? projectionDefinitions = null, StoreService? stores = null,
+    KnowledgeDefinitionService? knowledgeDefinitions = null, KnowledgeAccessOptions? publicationOptions = null)
 {
     public const string OrchestrationFlowName = "knowledge-snapshot-orchestration-builtin";
     public const string OrchestrationVersion = "1.0.0";
@@ -259,7 +260,8 @@ public sealed partial class KnowledgeProjectionService(
                 scopeRef, source.Value.Namespace, KnowledgeResourceKinds.KnowledgeProjection, projectionId), cancellationToken));
             if (previous is not null)
             {
-                if (previous.Value.RequestHash != requestHash || !MatchesOrigin(previous.Value))
+                if (previous.Value.RequestHash != requestHash || !MatchesOrigin(previous.Value)
+                    || previous.Value.KnowledgeVersion != source.Value.Definition.KnowledgeVersion)
                     throw Error("knowledge_projection_idempotency_conflict", "This request identity belongs to a different projection configuration.");
                 previous = await AuthorizeDeliveryAsync(previous, context, callerScope, cancellationToken);
                 if (previous.Value.State != KnowledgeProjectionState.Running) return previous;
@@ -270,6 +272,7 @@ public sealed partial class KnowledgeProjectionService(
                     return previous;
                 }
             }
+            await RequireFeedAsync(source.Value.Definition.KnowledgeVersion, source.Value.Uid, callerScope ?? executionScope, cancellationToken);
             var correlationId = previous?.Value.CorrelationId ?? (string.IsNullOrWhiteSpace(request.CorrelationId) ? projectionId : request.CorrelationId.Trim());
             var resolvedInputs = leasedInputs;
             var inputIssues = new List<KnowledgeProjectionInputIssue>();
@@ -346,6 +349,7 @@ public sealed partial class KnowledgeProjectionService(
                 Output = previous is null ? source.Value.Definition.Output : previous.Value.Output,
                 StructuredOutput = structuredOutput,
                 Projection = specification,
+                KnowledgeVersion = source.Value.Definition.KnowledgeVersion,
                 DestinationEvidence = destinationEvidence,
                 OutputRetention = source.Value.Definition.Lifecycle,
                 KnowledgeSourceUid = source.Value.Uid,
@@ -974,6 +978,8 @@ public sealed partial class KnowledgeProjectionService(
         IProgress<(int Processed, int Total)>? progress,
         CancellationToken cancellationToken)
     {
+        var consumer = projection.LogicalScopeRef ?? ResourceScopeRef.Workspace(context.WorkspaceId);
+        await RequireFeedAsync(projection.KnowledgeVersion, source.Uid, consumer, cancellationToken);
         var ids = manifest.Artifacts.Where(value => value.Kind != KnowledgeArtifactKind.Inline).Select(value => value.ArtifactId).ToArray();
         var evidence = await InWorkspaceAsync(() => artifacts.ResolveAsync(context.WorkspaceId, ids, cancellationToken));
         var byId = manifest.Artifacts.ToDictionary(value => value.ArtifactId, StringComparer.Ordinal);
@@ -985,7 +991,7 @@ public sealed partial class KnowledgeProjectionService(
                     $"Artifact '{value.ArtifactId}' does not match its declared digest.");
             return new KnowledgeSnapshotArtifact
             {
-                Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, value.ArtifactId),
+                Contribution = KnowledgeContributions.ForPublication(source.Uid, projection, declared),
                 ArtifactId = value.ArtifactId,
                 DataContract = value.DataContract ?? declared.DataContract,
                 RecordContract = value.RecordContract ?? declared.RecordContract,
@@ -1034,7 +1040,13 @@ public sealed partial class KnowledgeProjectionService(
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var address = ScopedResourceAddress.Create(scopeRef, source.Namespace, KnowledgeResourceKinds.KnowledgeSnapshot, name);
         var existing = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotResource>(address, cancellationToken));
-        if (existing is not null) return existing;
+        var release = await RequireFeedAsync(projection.KnowledgeVersion, source.Uid, consumer, cancellationToken);
+        if (existing is not null)
+        {
+            if (existing.Value.KnowledgeVersion != projection.KnowledgeVersion || existing.Value.ProjectionUid != projection.Uid)
+                throw Error("knowledge_snapshot_immutable_conflict", "The retained Snapshot has different production evidence.");
+            return existing;
+        }
         var snapshot = new KnowledgeSnapshotResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -1051,6 +1063,9 @@ public sealed partial class KnowledgeProjectionService(
             RequestHash = hash,
             PublishedAt = timeProvider.GetUtcNow(),
             PublishedBy = context.PrincipalId,
+            KnowledgeVersion = projection.KnowledgeVersion,
+            ProducingVersion = release?.Version,
+            KnowledgeUid = release?.KnowledgeUid,
             PublicationPartition = HistoryAddress(projection),
             LogicalScopeRef = projection.LogicalScopeRef,
             ProjectionId = projection.Name,
@@ -1077,21 +1092,32 @@ public sealed partial class KnowledgeProjectionService(
         var scopeRef = address.ScopeRef;
         for (var attempt = 0; attempt < 3; attempt++)
         {
+            var release = await RequireFeedAsync(snapshot.KnowledgeVersion, sourceUid, snapshot.LogicalScopeRef ?? scopeRef, cancellationToken);
             var current = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeSnapshotObservedResource>(address, cancellationToken));
+            var preserveActive = false;
             if (current?.Value.LastProjectionId is { } priorId && priorId != snapshot.ProjectionId)
             {
                 var prior = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(
                     ScopedResourceAddress.Create(scopeRef, address.Namespace, KnowledgeResourceKinds.KnowledgeProjection, priorId), cancellationToken));
                 var incoming = await InWorkspaceAsync(() => store.GetExactAsync<KnowledgeProjectionResource>(
                     ScopedResourceAddress.Create(scopeRef, address.Namespace, KnowledgeResourceKinds.KnowledgeProjection, snapshot.ProjectionId), cancellationToken));
-                if (prior is not null && incoming is not null && (prior.Value.CreatedAt > incoming.Value.CreatedAt
-                    || prior.Value.CreatedAt == incoming.Value.CreatedAt && string.CompareOrdinal(prior.Value.Name, incoming.Value.Name) > 0))
-                    return; // A late completion cannot displace a newer accepted projection.
+                if (prior is not null && incoming is not null && AcceptedLater(prior.Value, incoming.Value))
+                {
+                    // Another major may already have published. Never displace its newer operational head.
+                    if (!await CanAdvanceMajorAsync(current.Value, release, incoming.Value, cancellationToken)) return;
+                    preserveActive = true;
+                }
             }
             if (current?.Value.RetiringSnapshots.Contains(snapshot.Uid) == true || current?.Value.RetiredSnapshots.ContainsKey(snapshot.Uid) == true)
                 throw Error("knowledge_snapshot_content_retired", "The selected Snapshot content has been retired.");
-            var observed = new KnowledgeSnapshotObservedResource
+            var heads = KnowledgeSnapshotQueryService.WithHead(current?.Value, snapshot, release);
+            var observed = preserveActive ? current!.Value with
             {
+                Generation = checked(current.Value.Generation + 1),
+                KnowledgeHeads = heads
+            } : new KnowledgeSnapshotObservedResource
+            {
+                KnowledgeHeads = heads,
                 RetiringSnapshots = current?.Value.RetiringSnapshots ?? [],
                 RetiredSnapshots = current?.Value.RetiredSnapshots ?? new Dictionary<Guid, DateTimeOffset>(),
                 RetirementPendingSnapshots = current?.Value.RetirementPendingSnapshots ?? [],

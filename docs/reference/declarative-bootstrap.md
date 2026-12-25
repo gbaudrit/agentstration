@@ -1114,8 +1114,8 @@ ToolSet is skipped on subsequent applications.
 ```yaml
 dataset:
   storage:
-    resourceRef: {name: nantes-alertes-jsonb}
-  documentCollection: alertes
+    resourceRef: {name: nantes-alertes-content}
+  rule: {read: true, write: true, list: true, stat: true, prefix: ""}
   acquisition:
     operation:
       resourceRef: {name: nantes-operations, output: alertes}
@@ -1130,8 +1130,14 @@ permissions. Missing, wrong-kind, ambiguous and unsupported forward references f
 Type selectors also require `version`; extension-owned types continue to use
 `extensionContribution`. Storage `connectedService.resourceRef` resolves its exact
 revision and type; each explicit `{requirementId, exportName}` mapping resolves the
-complete authoritative export descriptor. `documentCollection` resolves a unique
-collection name within the selected Storage, never across storages.
+complete authoritative export descriptor.
+
+This example stores content directly. Structured ingestion instead uses
+`materializationBinding` with the selected Store and adopted model. A Storage
+manifest with `definition.collections` fails preview with
+`bootstrap_storage_collections_require_store`, even for an empty list.
+A dataset with `documentCollection` or `documentCollectionUid` fails with
+`bootstrap_dataset_collection_retired`. See [updating existing configurations](storages.md#updating-existing-configurations).
 
 An explicit `ConnectedServiceOperationDiscovery` instruction declares
 `connectedService: {resourceRef: {name: ...}}` and an `operations` array of

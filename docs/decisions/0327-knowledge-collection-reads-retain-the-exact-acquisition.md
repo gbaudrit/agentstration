@@ -1,4 +1,4 @@
-# ADR-0323 — Knowledge collection reads retain the exact acquisition
+# ADR-0327 — Knowledge collection reads retain the exact acquisition
 
 ## Status
 

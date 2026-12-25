@@ -21,7 +21,7 @@
     YamlTitle="@T("KnowledgeSourceYaml")" YamlDescription="@T("KnowledgeSourceYamlHelp")" TestId="resource-knowledge-source-details" SectionTestIdPrefix="knowledge-source">
     <Actions>@if (CanEdit) { <button class="button-danger" type="button" disabled="@busy" data-testid="knowledge-source-delete" @onclick="() => confirmDelete = true">@T("Delete")</button> }</Actions>
     <OverviewMetrics>@if (source is not null && readiness is not null) {
-            <MetricCard Label="@T("Readiness")" Value="@T(readiness.Ready ? "Ready" : "NotReady")" Detail="@(IsUnresolvedDraft ? T("DisabledDraftNotReady") : readiness.Issues.Count == 0 ? T("NoIssues") : string.Join(" · ", readiness.Issues))" Status="@(readiness.Ready ? UiStatus.Success : UiStatus.Warning)" />
+            <MetricCard Label="@T("Readiness")" Value="@T(readiness.Ready ? "Ready" : "NotReady")" Detail="@(IsUnresolvedDraft ? T("DisabledDraftNotReady") : readiness.Issues.Count == 0 ? T("NoIssues") : string.Join(" · ", readiness.Issues.Select(ReadinessIssueLabel)))" Status="@(readiness.Ready ? UiStatus.Success : UiStatus.Warning)" />
             <MetricCard Label="@T("Generation")" Value="@source.Generation.ToString()" Detail="@T(source.Definition.Enabled ? "Enabled" : "Disabled")" Status="@(source.Definition.Enabled ? UiStatus.Info : UiStatus.Warning)" />
             <MetricCard Label="@T("ActiveSnapshot")" Value="@(ActiveSnapshot?.Snapshot.Name ?? T("None"))" TruncateValue Detail="@T("SnapshotCount", snapshots.Count)" HelpText="@ActiveSnapshot?.Snapshot.Name" Status="@(ActiveSnapshot is null ? UiStatus.Warning : UiStatus.Success)" Url="@(ActiveSnapshot is null ? null : SnapshotsUrl)" />
             <MetricCard Label="@T("ToolExposure")" Value="@(exposure is null ? T("NotPublished") : exposure.ToolSetVersion)" Detail="@(exposure is null ? T("ExposureHelp") : $"{exposure.ToolSet.Name} · {exposure.Operations.Count} {T("Operations")}")" Status="@(exposure is null ? UiStatus.Neutral : UiStatus.Success)" />
@@ -603,7 +603,7 @@
             failed = started.Value.State is KnowledgeProjectionState.Failed or KnowledgeProjectionState.Cancelled or KnowledgeProjectionState.TimedOut;
             if (started.Value.State == KnowledgeProjectionState.Failed) await ReadProjectionFailureAsync(started.Value, revision);
             if (revision != sourceRevision || disposed) return;
-            message = failed ? T("ProjectionFailed", started.Value.ErrorMessage ?? started.Value.ErrorCode ?? T($"ProjectionState.{started.Value.State}"))
+            message = failed ? T("ProjectionFailed", ProjectionFailureText(started.Value.ErrorCode, started.Value.ErrorMessage) ?? started.Value.ErrorCode ?? T($"ProjectionState.{started.Value.State}"))
                 : started.Value.PublicationWarning is not null ? null
                 : T(started.Value.State == KnowledgeProjectionState.Succeeded ? "ProjectionCompleted" : "ProjectionAccepted");
         }
@@ -640,7 +640,7 @@
         var diagnostic = Agentstration.Schemas.DataContracts.ParseFailure(failedRun?.Error?.Details);
         projectionFailureCode = diagnostic?.Code ?? failedRun?.Error?.Code ?? projection.ErrorCode ?? "knowledge_projection_failed";
         projectionFailureDetails = failedRun?.Error?.Details;
-        projectionFailureMessage = projection.ErrorMessage ?? T("ProjectionFailed", projectionFailureCode);
+        projectionFailureMessage = ProjectionFailureText(projection.ErrorCode ?? projectionFailureCode, projection.ErrorMessage) ?? T("ProjectionFailed", projectionFailureCode);
         // Authoritative execution diagnostics replace an earlier launch/transport message.
         message = null;
         projectionFailureStage = projection.FailureStage ?? (failedRun?.Status == FlowRunStatus.Succeeded
@@ -686,6 +686,31 @@
         if (failure.Status is ResourceLoadStatus.Forbidden or ResourceLoadStatus.NotFound) { ClearPrivate(); loadState = failure; }
         else { failed = true; message = exception.Message; }
     }
+    // Readiness still returns unstructured issue text. Preserve unrelated diagnostics.
+    private string ReadinessIssueLabel(string issue) =>
+        issue == "KnowledgeSource is disabled." ? T("ProjectionDisabled") : issue;
+
+    private string? ProjectionFailureText(string? code, string? detail, bool showReference = true)
+    {
+        // A failed refresh carries the acquisition's own code. Only translate the adapter's fixed message.
+        var key = (code, detail) switch
+        {
+            (_, "The required acquisition refresh failed.") => "ProjectionAcquisitionRefreshFailed",
+            ("knowledge_refresh_timeout", "The acquisition refresh timed out.") => "ProjectionAcquisitionRefreshTimeout",
+            ("knowledge_refresh_unavailable", "The concurrent refresh is unavailable.") => "ProjectionAcquisitionRefreshUnavailable",
+            ("knowledge_projection_acquisition_missing", _) => "ProjectionAcquisitionMissing",
+            ("knowledge_projection_acquisition_empty", _) => "ProjectionAcquisitionEmpty",
+            _ => null
+        };
+        if (key is null) return detail;
+
+        // Required inputs carry the binding or acquisition name only in the diagnostic.
+        // Optional inputs already display their structured binding name next to the reason.
+        var text = T(key);
+        return showReference && detail?.Split('\'', 3) is ["Binding " or "Data Source acquisition ", { Length: > 0 } name, _]
+            ? $"{name} · {text}" : text;
+    }
+
     private string PublicationWarningText(KnowledgePublicationLimitWarning warning) =>
         T("PublicationDocumentLimit", warning.PublishedDocuments, warning.ReceivedDocuments, warning.OmittedDocuments, warning.MaximumDocuments);
     private static UiStatus ProjectionTone(KnowledgeProjectionState state) => state switch { KnowledgeProjectionState.Succeeded => UiStatus.Success, KnowledgeProjectionState.Failed or KnowledgeProjectionState.Cancelled or KnowledgeProjectionState.TimedOut => UiStatus.Warning, _ => UiStatus.Info };
@@ -820,7 +845,7 @@
     </CollectionView>
                         @foreach (var issue in selected.InputIssues)
                         {
-                            <p class="inline-warning"><strong>@issue.BindingName</strong> · @issue.Message <code>@issue.Code</code></p>
+                            <p class="inline-warning"><strong>@issue.BindingName</strong> · @ProjectionFailureText(issue.Code, issue.Message, showReference: false) <code>@issue.Code</code></p>
                         }
                     </section>
                 }

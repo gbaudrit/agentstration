@@ -119,15 +119,7 @@ public sealed partial class DataSourceDatasetTests
         }
         finally { root.Delete(recursive: true); }
 
-        void Configure(IWebHostBuilder builder) => builder
-            .UseSetting("Data:Directory", root.FullName)
-            .UseSetting("Data:ControlPlanePath", Path.Combine(root.FullName, "control-plane.db"))
-            .UseSetting("Data:FlowPath", Path.Combine(root.FullName, "flow.db"))
-            .UseSetting("Data:RuntimePath", Path.Combine(root.FullName, "runtime.db"))
-            .UseSetting("Data:WorkPlanePath", Path.Combine(root.FullName, "work.db"))
-            .UseSetting("ConnectionStrings:Identity", "Data Source=" + Path.Combine(root.FullName, "identity.db"))
-            .UseSetting("Agentstration:Authentication:DataProtectionKeysPath", Path.Combine(root.FullName, "keys"))
-            .UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
+        void Configure(IWebHostBuilder builder) => ConfigureStructuredRestart(builder, root);
 
         static void AssertDestination(DataSourceAcquisitionResource acquisition, StructuredIngestionDesign design)
         {
@@ -154,4 +146,14 @@ public sealed partial class DataSourceDatasetTests
             return description;
         }
     }
+
+    private static void ConfigureStructuredRestart(IWebHostBuilder builder, DirectoryInfo root) => builder
+        .UseSetting("Data:Directory", root.FullName)
+        .UseSetting("Data:ControlPlanePath", Path.Combine(root.FullName, "control-plane.db"))
+        .UseSetting("Data:FlowPath", Path.Combine(root.FullName, "flow.db"))
+        .UseSetting("Data:RuntimePath", Path.Combine(root.FullName, "runtime.db"))
+        .UseSetting("Data:WorkPlanePath", Path.Combine(root.FullName, "work.db"))
+        .UseSetting("ConnectionStrings:Identity", "Data Source=" + Path.Combine(root.FullName, "identity.db"))
+        .UseSetting("Agentstration:Authentication:DataProtectionKeysPath", Path.Combine(root.FullName, "keys"))
+        .UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
 }

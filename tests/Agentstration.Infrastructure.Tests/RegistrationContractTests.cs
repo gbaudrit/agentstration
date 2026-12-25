@@ -8,6 +8,7 @@ using Agentstration.Infrastructure;
 using Agentstration.Infrastructure.Agents;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Infrastructure.ConnectedServices;
+using Agentstration.Infrastructure.DataSources;
 using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Runtime;
@@ -53,8 +54,8 @@ public sealed class RegistrationContractTests
             [typeof(IAepEnrollmentResourceProvisioner)] = (5, ServiceLifetime.Singleton),
             [typeof(Agentstration.Parameters.IParameterUsageProvider)] = (4, ServiceLifetime.Singleton),
             [typeof(IToolExecutionEventSink)] = (3, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolDefinitionProvider)] = (62, ServiceLifetime.Singleton),
-            [typeof(IInternalMcpToolHandler)] = (62, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolDefinitionProvider)] = (63, ServiceLifetime.Singleton),
+            [typeof(IInternalMcpToolHandler)] = (63, ServiceLifetime.Singleton),
             [typeof(IFlowVersionActivationGuard)] = (4, ServiceLifetime.Singleton),
             [typeof(IFlowDeletionGuard)] = (3, ServiceLifetime.Singleton),
             [typeof(IWorkExecutionScopeAccessor)] = (2, ServiceLifetime.Singleton)
@@ -70,6 +71,11 @@ public sealed class RegistrationContractTests
                 directImplementations.Select(descriptor => descriptor.ImplementationType).Distinct().ToArray(),
                 $"Duplicate contribution for {contract.FullName}.");
         }
+
+        Assert.HasCount(1, services.Where(d => d.ServiceType == typeof(IInternalMcpToolDefinitionProvider)
+            && d.ImplementationType == typeof(SnapshotQueryToolDefinitionProvider)).ToArray());
+        Assert.HasCount(1, services.Where(d => d.ServiceType == typeof(IInternalMcpToolHandler)
+            && d.ImplementationType == typeof(SnapshotQueryMcpTool)).ToArray());
 
         var accidentalDuplicates = services
             .Where(descriptor => descriptor.ServiceType.Namespace?.StartsWith("Agentstration", StringComparison.Ordinal) == true)

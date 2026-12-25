@@ -21,7 +21,7 @@
                 <Information Context="item">
                     <CollectionValue Label="@T("Queries.Version")"><CollectionVersion Label="@T("Queries.Version")" Value="@item.ToolVersion" Compact /></CollectionValue>
                     <CollectionValue Label="@T("Queries.QueryVersion")">@(item.Generic ? T("Queries.Generic") : item.Legacy ? T("Queries.Legacy") : item.QueryName + " / " + (item.SelectedQueryVersion ?? T("Queries.Latest")))</CollectionValue>
-                    <CollectionValue Label="@T("DatasetContentAcquisition")">@(item.Acquisition?.Id ?? T("Queries.LatestAcquisition"))</CollectionValue>
+                    <CollectionValue Label="@T("DatasetContentAcquisition")">@(item.Snapshot is { } offer ? OfferLabel(offer) : item.Acquisition?.Id ?? T("Queries.LatestAcquisition"))</CollectionValue>
                 </Information>
                 <Actions Context="item">@if (CanWrite && !item.Managed && item.Definition is { } definition && definition.ScopeRef == Owner)
                     { <a class="button-secondary" href="@DefinitionUrl(definition)" data-testid="dataset-query-tool-edit">@T("Queries.EditTool")</a> }</Actions>
@@ -293,6 +293,12 @@
     }
     private string ToolUrl(ResourceReference value) => DataSourceQueryNavigation.Tool(value, Services);
     private static string DefinitionUrl(ResourceReference value) => $"/tools/definitions/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString((value.Namespace ?? ResourceNamespace.Default).Value)}&scopeRef={Uri.EscapeDataString(value.ScopeRef!.Value.Value)}";
+    private string OfferLabel(DataSourceSnapshotTool offer)
+    {
+        var mode = offer.FixedSnapshotId ?? T("Queries.Snapshot." + (offer.Discovery ? "Discovery"
+            : offer.Current && offer.Exact ? "Both" : offer.Current ? "Current" : "Exact"));
+        return $"{offer.Release} · {mode} · {string.Join(", ", offer.Members)}";
+    }
     private string T(string key) => Localizer[key];
     public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
 }

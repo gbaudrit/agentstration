@@ -15,14 +15,14 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     IResourceAccessPolicyService policies, DataSourceDocumentAccessService documents,
     ICurrentRequestContext current, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
     IDataSourceDocumentCursorProtector protector, TimeProvider clock, ISecurityAuditWriter audit, IDataSourceQueryProfile profile,
-    DataSourceContentOptions? contentOptions = null)
+    DataSourceContentOptions? contentOptions = null, IDataSourceSnapshotGateway? snapshots = null)
 {
     private readonly DataSourceContentOptions limits = contentOptions ?? new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> publicationGates = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DataSourceExecutionContext execution = new(current, scopes);
     private sealed record Continuation(string Format, string ReferenceHash, DataSourceQueryReference Exact,
-        Guid VersionUid, string DefinitionDigest, string InnerCursor, JsonElement? EffectiveQuery = null);
+        Guid VersionUid, string DefinitionDigest, string InnerCursor, JsonElement? EffectiveQuery = null, SnapshotReceipt? Snapshot = null);
 
     public async Task<IReadOnlyList<StoredResource<DataSourceQueryResource>>> ListAsync(ResourceScopeRef scope,
         Guid sourceUid, CancellationToken ct)
@@ -130,6 +130,8 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             if (!draft.Value.Definition.Enabled) throw Error("data_source_query_disabled");
             var model = await documents.ResolveAsync(draft.Value.Definition.Selection, token);
             var shape = DescribeShape(draft.Value.Definition, model.Documents);
+            if (draft.Value.Definition.Snapshot is not null && shape is not { GroupSchema: null })
+                throw Error("data_source_query_snapshot_contract");
             var existing = await resources.GetExactAsync<DataSourceQueryVersionResource>(new(scope, ns,
                 DataSourceResourceKinds.DataSourceQueryVersion, VersionName(name, version)), token);
             if (existing is not null)
@@ -226,6 +228,8 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         var shape = DescribeShape(definition, description.Documents) ?? throw Error("data_source_query_invalid");
         if (request.Execution is null) return new(shape, null, shape.Query);
         if (request.Execution.Cursor is not null) throw Error("data_source_query_cursor_invalid");
+        if (definition.Snapshot is not null || HasSnapshotArguments(request.Execution))
+            throw Error("data_source_query_snapshot_publication_required");
         var effective = profile.Apply(definition, shape, request.Execution);
         var result = await documents.QueryAsync(description.Selection, new()
         {
@@ -246,16 +250,20 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
 
     public async Task<DataSourceQueryExecutionResult> ExecuteAsync(DataSourceQueryReference reference,
         DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible,
-        Guid? contextPreparationId, CancellationToken ct)
+        Guid? contextPreparationId, CancellationToken ct,
+        DataSourceSnapshotTool? tool = null, SnapshotCaller? caller = null, bool throughTool = false)
     {
         await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.RunsExecute, ct);
         DataSourceQueryVersionResource version;
         string? innerCursor = null;
         JsonElement? effective = null;
-        var referenceHash = Digest(new { reference, expectedContract, acquisition });
+        SnapshotReceipt? receipt = null;
+        var referenceHash = tool is null && caller is null
+            ? Digest(new { reference, expectedContract, acquisition })
+            : Digest(new { reference, expectedContract, acquisition, tool, caller });
         if (request.Cursor is { } cursor)
         {
-            if (cursor.Length < 1 || cursor.Length > limits.NamedQueryMaximumCursorCharacters || request.PageSize is not null || request.Filters is not null || request.Orderby is not null
+            if (HasSnapshotArguments(request) || cursor.Length < 1 || cursor.Length > limits.NamedQueryMaximumCursorCharacters || request.PageSize is not null || request.Filters is not null || request.Orderby is not null
                 || request.AcquisitionId is not null && request.AcquisitionId != acquisition?.Id) throw Error("data_source_query_cursor_invalid");
             Continuation continuation;
             try { continuation = JsonSerializer.Deserialize<Continuation>(protector.Unprotect(cursor), Json) ?? throw new JsonException(); }
@@ -267,8 +275,19 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
                 throw Error("data_source_query_cursor_invalid");
             innerCursor = continuation.InnerCursor;
             effective = continuation.EffectiveQuery;
+            receipt = continuation.Snapshot;
         }
         else version = await ResolveAsync(reference, followCompatible ? expectedContract : null, ct);
+        if (version.Definition.Snapshot is not null)
+        {
+            if (throughTool && tool is null || acquisition is not null || request.AcquisitionId is not null || contextPreparationId is not null
+                || (innerCursor is null) != (receipt is null) || (caller is null) != (tool is null))
+                throw Error("data_source_query_snapshot_selection");
+            return await ExecuteSnapshotAsync(reference, request, expectedContract, version, tool, caller, receipt,
+                referenceHash, innerCursor, effective, ct);
+        }
+        if (HasSnapshotArguments(request) || receipt is not null || tool is not null)
+            throw Error("data_source_query_snapshot_not_applicable");
         if (expectedContract is not null && version.ContractDigest != expectedContract) throw Error("data_source_query_contract_mismatch");
         var selection = version.Definition.Selection;
         if (acquisition is not null)
@@ -306,6 +325,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         if (value is null || value.Selection?.Contract?.Profile is null || string.IsNullOrWhiteSpace(value.DisplayName) || value.DisplayName.Length > 200
             || value.Query.ValueKind != JsonValueKind.Object || JsonSerializer.SerializeToUtf8Bytes(value.Query).Length > 8192)
             throw Error("data_source_query_invalid");
+        ValidateSnapshotPolicy(value);
         return value with
         {
             Query = value.Query.Clone(),
@@ -320,6 +340,8 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     }
     internal static string Contract(DataSourceQueryProperties value)
     {
+        if (value.Snapshot is not null)
+            return Digest(new { Query = Contract(value with { Snapshot = null }), value.Snapshot });
         // Filter/order/paging change values, not the exposed result shape. Unknown profile options remain conservative.
         var shape = value.Query.EnumerateObject().Where(p => value.Selection.Contract.Profile.Id != "odata/4.01"
             || p.Name is not ("$filter" or "$orderby" or "$top" or "$skip"))
@@ -342,7 +364,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             : Digest(contract);
     }
     internal static string Digest<T>(T value) => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, Json)));
-    private static string VersionName(string name, string version) => "query-" + Digest(new { name, version });
+    private static string VersionName(string name, string version) => DataSourceSnapshotPolicy.VersionName(name, version);
     private static void Version(string version)
     {
         if (string.IsNullOrWhiteSpace(version) || version.Length > 32 || version.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '.' and not '-'))

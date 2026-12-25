@@ -40,7 +40,7 @@ else
             {
                 <a class="button-secondary" href="@toolUrl"><UiIcon Name="arrow-up-right" />@L("Queries.OpenTool")</a>
             }
-            @if (CanManage && saved is not null)
+            @if (CanManage && saved is not null && (LatestVersion?.Definition.Snapshot is null || Exposed))
             {
                 <ResourceActivationToggle Enabled="Exposed" EnabledChanged="ChangeExposureAsync"
                     Disabled="@(busy || versions.Count == 0 || !saved.Value.Definition.Enabled && !Exposed)"
@@ -220,6 +220,10 @@ else
                 </FormSection>
             }
         }
+        @if (draft?.Selection is { Direct: false, StorePublication: null } && !IsDefault)
+        {
+            <SnapshotQueryPolicy Value="draft.Snapshot" ValueChanged="ChangePolicyAsync" Disabled="@(QueryName is not null && !CanEdit)" />
+        }
         @if (CanEdit && saved is not null && draft is not null)
         {
             <FormSection Title="@L("Queries.Publication")">
@@ -248,7 +252,13 @@ else
 
     private DataSourceQueryVersionResource? PreviewVersion => versions.FirstOrDefault(version => version.Version == runVersion);
     private DataSourceDocumentSelection? PreviewSelection => PreviewVersion?.Definition.Selection ?? draft?.Selection;
-    private bool NeedsAcquisition => PreviewSelection is { Direct: false, StorePublication: null };
+    private DataSourceSnapshotPolicy? Policy => PreviewVersion is { } selected ? selected.Definition.Snapshot : draft?.Snapshot;
+    private DataSourceSnapshotEvidence? evidence;
+    private string snapshotId = "", contribution = "", artifactId = "";
+    private JsonElement? history;
+    private string? historyCursor;
+    private string S(string key) => L("Queries.Snapshot." + key);
+    private bool NeedsAcquisition => Policy is null && PreviewSelection is { Direct: false, StorePublication: null };
 
     private RenderFragment PreviewPanel => @<div class="resource-editor-view">
         <FormSection Title="@L("Queries.Preview")">
@@ -274,7 +284,7 @@ else
                     @if (versions.Count > 0)
                     {
                         <FormField Label="@L("Queries.QueryVersion")">
-                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="runVersion" @bind-Value:after="ClearPreview"
+                            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="runVersion" @bind-Value:after="ResetTarget"
                                 disabled="@busy" data-testid="query-preview-version">
                                 <option value="">@L(CanEdit ? "Queries.Draft" : "Queries.CurrentDefinition")</option>
                                 @foreach (var version in versions) { <option value="@version.Version">@version.Version</option> }
@@ -282,6 +292,57 @@ else
                         </FormField>
                     }
                 </FormGrid>
+                @if (Policy is { } policy)
+                {
+                    <p data-testid="snapshot-policy-summary">@policy.Knowledge · @(policy.Major).x · @policy.Unit · @policy.Projection
+                        · @(policy.Current && policy.Exact ? S("Both") : policy.Current ? S("Current") : S("Exact"))</p>
+                    @if (PreviewVersion is null) { <p role="status">@S("PublishedOnly")</p> }
+                    else
+                    {
+                        <FormGrid>
+                            <FormField Label="@S("Member")">
+                                <ClearableSelect TValue="string" @bind-Value="contribution" @bind-Value:after="ClearPreview" data-testid="snapshot-member">
+                                    <option value="">@S("Unambiguous")</option>
+                                    @foreach (var entry in policy.Members) { <option value="@entry">@entry</option> }
+                                </ClearableSelect>
+                            </FormField>
+                            @if (policy.Exact)
+                            {
+                                <FormField Label="@S("SnapshotId")" Required="@(!policy.Current)" Help="@(policy.Current ? S("Omit") : null)">
+                                    <ClearableText @bind-Value="snapshotId" @bind-Value:after="ClearPreview" maxlength="200" data-testid="snapshot-id" />
+                                </FormField>
+                            }
+                            <FormField Label="@S("Artifact")">
+                                <ClearableText @bind-Value="artifactId" @bind-Value:after="ClearPreview" maxlength="200" />
+                            </FormField>
+                        </FormGrid>
+                        @if (policy.Discovery && CanRun)
+                        {
+                            <button type="button" class="button-secondary" disabled="@busy" @onclick="() => HistoryAsync(null)">@S("Discovery")</button>
+                            @if (history is { } list)
+                            {
+                                <ul>
+                                    @foreach (var item in list.EnumerateArray())
+                                    {
+                                        @foreach (var member in item.GetProperty("members").EnumerateArray())
+                                        {
+                                            <li><button type="button" class="button-secondary" @onclick="() => SelectSnapshot(item, member)">
+                                                @item.GetProperty("publishedAt").GetDateTimeOffset().ToLocalTime().ToString("g")
+                                                · @item.GetProperty("producingVersion") · @member.GetProperty("contribution")
+                                                · @item.GetProperty("snapshotId")
+                                            </button></li>
+                                        }
+                                    }
+                                </ul>
+                                @if (list.GetArrayLength() == 0) { <p role="status">@S("None")</p> }
+                                @if (historyCursor is not null)
+                                {
+                                    <button type="button" class="button-secondary" disabled="@busy" @onclick="() => HistoryAsync(historyCursor)">@L("Queries.Next")</button>
+                                }
+                            }
+                        }
+                    }
+                }
                 <DataSourceQueryParameters @key="runVersion" @ref="previewParameters" Shape="@(PreviewVersion is { } version ? version.Shape : shape)"
                     Fields="@(PreviewVersion is { } published ? published.Definition.Fields : draft.Fields)" Disabled="busy" Changed="OnCriteriaChanged" />
                 <FormActions Busy="busy">
@@ -292,16 +353,25 @@ else
                         </button>
                     }
                     <button type="button" class="button-primary query-preview-command"
-                        disabled="@(busy || !CanRun || PreviewVersion is null && !ReadyToSave || NeedsAcquisition && selectedAcquisition.Length == 0)"
+                        disabled="@(busy || !CanRun || Policy is not null && (PreviewVersion is null || !Policy.Current && string.IsNullOrWhiteSpace(snapshotId)) || PreviewVersion is null && !ReadyToSave || NeedsAcquisition && selectedAcquisition.Length == 0)"
                         @onclick="PreviewAsync" data-testid="query-preview-run">
                         <UiIcon Name="play-circle" />@L(PreviewVersion is not null ? "Queries.Run" : PreviewSelection?.Direct == true ? "Queries.ReadSource" : "Queries.Preview")
                     </button>
                 </FormActions>
             }
         </FormSection>
+        @if (CanEdit && saved is not null && PreviewVersion?.Definition.Snapshot is not null)
+        {
+            <SnapshotToolOffer @key="runVersion" Query="saved.Value" Published="PreviewVersion" Cancellation="cancellation.Token" />
+        }
         @if (result is not null)
         {
             <FormSection Title="@L("Queries.Results")">
+                @if (evidence is { } read)
+                {
+                    <p data-testid="snapshot-evidence">@read.Knowledge · @read.Release · @read.Projection · @read.ProducingVersion
+                        · <CopyableValue Value="@read.SnapshotId" /> · @read.Contribution · <CopyableValue Value="@read.ArtifactId" /></p>
+                }
                 @if (criteriaChanged) { <p class="muted" role="status">@L("Queries.PreviewCriteriaChanged")</p> }
                 @if (NeedsAcquisition) { <p class="muted"><CopyableValue Value="@result.AcquisitionId" /></p> }
                 <DataSourceQueryResultTable Result="result" />
@@ -357,7 +427,7 @@ else
                 };
             }
             draft = new(saved?.Value.Name ?? "", saved is null && DuplicateOf is not null ? "" : definition.DisplayName,
-                definition.Selection, definition.Enabled, JsonText(definition.Query), definition.Fields);
+                definition.Selection, definition.Enabled, JsonText(definition.Query), definition.Fields) { Snapshot = definition.Snapshot };
             if (editContext is not null) editContext.OnFieldChanged -= MarkDirty;
             editContext = new(draft);
             editContext.OnFieldChanged += MarkDirty;
@@ -383,7 +453,7 @@ else
     private DataSourceQueryProperties Definition() => new()
     {
         DisplayName = draft!.DisplayName.Trim(), Selection = draft.Selection, Enabled = draft.Enabled,
-        Query = JsonSerializer.Deserialize<JsonElement>(draft.Options), Fields = draft.Fields
+        Query = JsonSerializer.Deserialize<JsonElement>(draft.Options), Fields = draft.Fields, Snapshot = draft.Snapshot
     };
     private void MarkDirty(object? sender, FieldChangedEventArgs args) => dirty = true;
     private Task ChangeFieldsAsync(IReadOnlyList<DataSourceQueryField> fields)
@@ -416,8 +486,42 @@ else
         ClearPreview();
     });
 
+    private Task ChangePolicyAsync(DataSourceSnapshotPolicy? value)
+    {
+        draft!.Snapshot = value;
+        dirty = true;
+        ResetTarget();
+        return Task.CompletedTask;
+    }
+
+    private void ResetTarget()
+    {
+        snapshotId = contribution = artifactId = "";
+        history = null;
+        historyCursor = null;
+        ClearPreview();
+    }
+
+    private Task HistoryAsync(string? cursor) => PerformAsync(async () =>
+    {
+        history = null;
+        historyCursor = null;
+        var page = await Client.ListSnapshotsAsync(saved!.Value, runVersion, new(Cursor: cursor), cancellation.Token);
+        history = page.GetProperty("items");
+        if (page.TryGetProperty("nextCursor", out var next)) historyCursor = next.GetString();
+    });
+
+    private void SelectSnapshot(JsonElement item, JsonElement member)
+    {
+        ClearPreview();
+        snapshotId = item.GetProperty("snapshotId").GetString()!;
+        contribution = member.GetProperty("contribution").GetString()!;
+        artifactId = member.GetProperty("artifactId").GetString()!;
+    }
+
     private void ClearPreview()
     {
+        evidence = null;
         result = null;
         nextCursor = null;
         effective = null;
@@ -433,7 +537,13 @@ else
 
     private Task PreviewAsync() => PerformAsync(async () =>
     {
-        var request = new DataSourceQueryExecutionRequest { AcquisitionId = NeedsAcquisition ? EmptyAsNull(selectedAcquisition) : null };
+        var request = Policy is null
+            ? new DataSourceQueryExecutionRequest { AcquisitionId = NeedsAcquisition ? EmptyAsNull(selectedAcquisition) : null }
+            : new DataSourceQueryExecutionRequest
+            {
+                SnapshotId = Policy.Exact ? EmptyAsNull(snapshotId.Trim()) : null,
+                Contribution = EmptyAsNull(contribution), ArtifactId = EmptyAsNull(artifactId.Trim())
+            };
         if (previewParameters is not null && !previewParameters.TryApply(request, out request, out error, out errorDetails)) return;
         if (PreviewVersion is not null)
         {
@@ -461,6 +571,7 @@ else
     private async Task RunPublishedCoreAsync(DataSourceQueryExecutionRequest request)
     {
         var execution = await Client.ExecuteQueryAsync(saved!.Value, runVersion, request, cancellation.Token);
+        evidence = execution.Snapshot;
         result = execution.Result;
         effective = execution.EffectiveQuery;
         nextCursor = execution.NextCursor;
@@ -550,6 +661,7 @@ else
     private sealed class Draft(string name, string displayName, DataSourceDocumentSelection selection, bool enabled,
         string options, IReadOnlyList<DataSourceQueryField>? fields)
     {
+        public DataSourceSnapshotPolicy? Snapshot { get; set; }
         public string Name { get; set; } = name;
         public string DisplayName { get; set; } = displayName;
         public bool Enabled { get; } = enabled;

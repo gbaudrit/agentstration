@@ -97,6 +97,8 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IKnowledgeArtifactReferenceValidator, KnowledgeArtifactReferenceValidator>();
         services.AddSingleton<IKnowledgeSnapshotArtifactResolver, KnowledgeSnapshotArtifactResolver>();
         services.AddSingleton<KnowledgeSnapshotService>();
+        services.AddSingleton<KnowledgeSnapshotQueryService>();
+        services.AddSingleton<IDataSourceSnapshotGateway, PublishedSnapshotGateway>();
         if (enableHostedServices) services.AddHostedService<DataSourceAcquisitionRecoveryWorker>();
         services.AddSingleton<KnowledgeSourceToolExposureService>();
         return services;

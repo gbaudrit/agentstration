@@ -212,6 +212,13 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
         properties["pageSize"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = maximumPageSize };
         if (!direct) properties["acquisitionId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 128 };
         properties["cursor"] = new JsonObject { ["type"] = "string", ["maxLength"] = documentOptions.NamedQueryMaximumCursorCharacters };
+        AddOptions(properties, available, fields, limits);
+        return schema;
+    }
+
+    internal static void AddOptions(JsonObject properties, IReadOnlyList<DataSourceQueryableField> available,
+        IReadOnlyList<DataSourceQueryField>? fields, AscStructuredIngestionLimits limits)
+    {
         var filters = available.Where(field => fields?.Any(option => option.Name == field.Name && option.Filter) == true).ToArray();
         var sort = available.Where(field => fields?.Any(option => option.Name == field.Name && option.Sort) == true).ToArray();
         if (filters.Length > 0) properties["filters"] = JsonSerializer.SerializeToNode(new
@@ -242,7 +249,6 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
                 }
             }
         }, Json);
-        return schema;
     }
 
     private static JsonElement ExclusiveUnion(JsonElement[] branches)

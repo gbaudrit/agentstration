@@ -507,4 +507,35 @@
   <data name="Queries.LinkedTool" xml:space="preserve"><value>Linked Tool</value></data>
   <data name="Queries.OpenToolSet" xml:space="preserve"><value>Open the source ToolSet</value></data>
   <data name="Queries.PreviewCriteriaChanged" xml:space="preserve"><value>These are the previous results. Run the Query again to apply the current criteria.</value></data>
+  <data name="Queries.Snapshot.Policy" xml:space="preserve"><value>Knowledge Snapshots</value></data>
+  <data name="Queries.Snapshot.Help" xml:space="preserve"><value>Select the source, explicit field rights and the direct contributions allowed in this Query. A published Knowledge release is required for execution.</value></data>
+  <data name="Queries.Snapshot.Use" xml:space="preserve"><value>Read retained Snapshots</value></data>
+  <data name="Queries.Snapshot.Knowledge" xml:space="preserve"><value>Knowledge name</value></data>
+  <data name="Queries.Snapshot.KnowledgeUid" xml:space="preserve"><value>Knowledge UID</value></data>
+  <data name="Queries.Snapshot.Projection" xml:space="preserve"><value>Projection name</value></data>
+  <data name="Queries.Snapshot.ProjectionUid" xml:space="preserve"><value>Projection UID</value></data>
+  <data name="Queries.Snapshot.Unit" xml:space="preserve"><value>Unit name</value></data>
+  <data name="Queries.Snapshot.Major" xml:space="preserve"><value>Knowledge major version</value></data>
+  <data name="Queries.Snapshot.Members" xml:space="preserve"><value>Allowed contributions, separated by commas</value></data>
+  <data name="Queries.Snapshot.Current" xml:space="preserve"><value>Current Snapshot</value></data>
+  <data name="Queries.Snapshot.Exact" xml:space="preserve"><value>Exact Snapshot</value></data>
+  <data name="Queries.Snapshot.Both" xml:space="preserve"><value>Current or exact Snapshot</value></data>
+  <data name="Queries.Snapshot.Fixed" xml:space="preserve"><value>Fixed Snapshot</value></data>
+  <data name="Queries.Snapshot.Discovery" xml:space="preserve"><value>List authorized Snapshots</value></data>
+  <data name="Queries.Snapshot.Invalid" xml:space="preserve"><value>Check the names, UIDs, major version, contributions and selection modes.</value></data>
+  <data name="Queries.Snapshot.Tool" xml:space="preserve"><value>Publish a Snapshot Tool</value></data>
+  <data name="Queries.Snapshot.Approval" xml:space="preserve"><value>Choose a Tool declared in the selected release. Listing Snapshots and reading content require separate grants.</value></data>
+  <data name="Queries.Snapshot.ToolName" xml:space="preserve"><value>Declared Tool name</value></data>
+  <data name="Queries.Snapshot.Release" xml:space="preserve"><value>Approved Knowledge version</value></data>
+  <data name="Queries.Snapshot.Member" xml:space="preserve"><value>Contribution</value></data>
+  <data name="Queries.Snapshot.Mode" xml:space="preserve"><value>Allowed selection</value></data>
+  <data name="Queries.Snapshot.SnapshotId" xml:space="preserve"><value>Snapshot identifier</value></data>
+  <data name="Queries.Snapshot.Artifact" xml:space="preserve"><value>Artifact identifier (optional)</value></data>
+  <data name="Queries.Snapshot.Follow" xml:space="preserve"><value>Follow compatible versions in this major</value></data>
+  <data name="Queries.Snapshot.Rejected" xml:space="preserve"><value>Publication failed. Check the release, Tool and approved selection.</value></data>
+  <data name="Queries.Snapshot.PublishedOnly" xml:space="preserve"><value>Select a published Query version to read a Snapshot.</value></data>
+  <data name="Queries.Snapshot.Unambiguous" xml:space="preserve"><value>Resolve only if unique</value></data>
+  <data name="Queries.Snapshot.Omit" xml:space="preserve"><value>Leave blank for the current Snapshot.</value></data>
+  <data name="Queries.Snapshot.None" xml:space="preserve"><value>No authorized Snapshots found.</value></data>
+  <data name="Queries.Snapshot.Rights" xml:space="preserve"><value>Approve these options for the current release and compatible updates.</value></data>
 </root>

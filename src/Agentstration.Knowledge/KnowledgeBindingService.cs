@@ -78,23 +78,32 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         foreach (var unit in version.Units)
         {
             var readiness = selected.TryGetValue(unit.Uid, out var selection)
-                ? await ValidateUnitAsync(unit, selection, binding, ct) : KnowledgeUnitReadiness.Unbound;
+                ? await ValidateUnitAsync(version, unit, selection, binding, ct) : KnowledgeUnitReadiness.Unbound;
             statuses.Add(new(unit.Uid, unit.Definition.Key, unit.Definition.Required, readiness));
         }
         return (version, new(statuses.All(unit => !unit.Required || unit.Readiness != KnowledgeUnitReadiness.Unbound), statuses));
     }
 
-    private async Task<KnowledgeUnitReadiness> ValidateUnitAsync(KnowledgeUnit unit, KnowledgeUnitBinding selection,
+    private async Task<KnowledgeUnitReadiness> ValidateUnitAsync(KnowledgeVersionResource version, KnowledgeUnit unit,
+        KnowledgeUnitBinding selection,
         KnowledgeBindingResource binding, CancellationToken ct)
     {
         var scope = binding.ScopeRef!.Value;
         var requirements = unit.Definition.Requirements;
         var count = (selection.DataSource is null ? 0 : 1) + (selection.ExistingStore is null ? 0 : 1)
             + (selection.StoreProfile is null ? 0 : 1);
+        var discovery = new StoreOperationRequirement(KnowledgeToolNames.ListSnapshots);
+        var chosen = selection.Operations?.Contains(discovery) == true;
         if (count != 1 || selection.PublishedQueryTool is not null && selection.DataSource is null
+            || chosen != (selection.PublishedDiscoveryTool is not null)
+            || chosen && (selection.DataSource is not { } target ||
+                !KnowledgeToolNames.OffersDiscovery(version, unit.Definition.Key, target.Uid) ||
+                selection.PublishedDiscoveryTool is not { ScopeRef: { } owner, Namespace: { } ns } tool ||
+                owner != target.Address.ScopeRef || ns != target.Address.Namespace || string.IsNullOrWhiteSpace(tool.Name) ||
+                selection.PublishedQueryTool == tool)
             || selection.Operations is not { Count: <= 32 }
             || selection.Operations.Distinct().Count() != selection.Operations.Count
-            || !selection.Operations.All(requirements.Operations.Contains))
+            || !selection.Operations.All(operation => operation == discovery || requirements.Operations.Contains(operation)))
             throw Error("knowledge_unit_selection_invalid", "Choose one target and only operations from the unit contract.");
         if (selection.DataSource is { } source)
         {
@@ -142,7 +151,7 @@ public sealed class KnowledgeBindingService(IResourceStore resources, IResourceS
         IReadOnlyList<StoreOperationRequirement> operations, StoreBindingPolicy? storePolicy) =>
         storePolicy is null && requirements.RequiredIsolation is null or InitiatorIsolationMode.None
         && requirements.MinimumRemoval == StoreDeletionGuarantee.None
-        && operations.All(operation => operation is { Profile: null, Operation: "acquire" or "query" });
+        && operations.All(operation => operation is { Profile: null, Operation: "acquire" or "query" or KnowledgeToolNames.ListSnapshots });
 
     public static bool CanBorrow(StoreBindingPolicy policy, StoreBindingPolicy? adoptedPolicy) =>
         policy.MinimumRemoval == StoreDeletionGuarantee.None && !policy.RetireOnExpiry

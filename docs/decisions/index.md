@@ -442,10 +442,14 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 322. [ADR-0322 — Disabled Knowledge withholds admitted results](0322-disabled-knowledge-withholds-admitted-results.md)
 
-323. [ADR-0323 — Knowledge collection reads retain the exact acquisition](0323-knowledge-collection-reads-retain-the-exact-acquisition.md)
+323. [ADR-0323 — Knowledge versions govern Snapshot Queries and Tools](0323-knowledge-versions-govern-snapshot-queries-and-tools.md)
 
-324. [ADR-0324 — Tool call constraints on Flow Agent steps](0324-flow-agent-tool-call-constraints.md)
+324. [ADR-0324 — Snapshot discovery and Current reads](0324-snapshot-discovery-and-current-reads.md)
 
 325. [ADR-0325 — Flow transitions name the target input](0325-flow-transitions-name-the-target-input.md)
 
 326. [ADR-0326 — ForEach admits collection pages before processing](0326-foreach-admits-collection-pages-before-processing.md)
+
+327. [ADR-0327 — Knowledge collection reads retain the exact acquisition](0327-knowledge-collection-reads-retain-the-exact-acquisition.md)
+
+328. [ADR-0328 — Tool call constraints on Flow Agent steps](0328-flow-agent-tool-call-constraints.md)

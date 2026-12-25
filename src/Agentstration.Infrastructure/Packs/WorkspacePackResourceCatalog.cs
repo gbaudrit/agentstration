@@ -7,6 +7,7 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Infrastructure.Declarative;
+using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Models;
 using Agentstration.Packs;
@@ -400,7 +401,8 @@ public sealed class WorkspacePackResourceCatalog(
                     var selected = offer?.Operations.SingleOrDefault(operation => operation.UnitUid == item.UnitUid && operation.Name == item.Name)
                         ?? throw new InvalidOperationException("The selected Tool offer is missing.");
                     return new AgentPackInformationBindings.SelectedOperation(selected.UnitKey, selected.Name,
-                        AgentPackInformationBindings.OperationContract(selected.Operation, selected.Contract));
+                        AgentPackInformationBindings.OperationContract(selected.Operation, selected.Contract))
+                    { PinKnowledgeRelease = item.PinKnowledgeRelease };
                 }).ToArray(), JsonOptions);
                 entry["contextProviders"] = JsonSerializer.SerializeToNode((use.ContextProviders ?? []).Select(digest =>
                 {
@@ -558,8 +560,7 @@ public sealed class WorkspacePackResourceCatalog(
         var definition = stored.Value;
         var versions = await PublicationsAsync<KnowledgeVersionResource>(definition.ScopeRef!.Value, KnowledgeKinds.Version,
             item => item.KnowledgeUid == definition.Uid, ct);
-        var publication = versions.Where(item => item.DisplayName == definition.Definition.DisplayName
-            && item.Description == definition.Definition.Description && SameJson(item.Units.Select(unit => unit.Definition).ToArray(), definition.Definition.Units))
+        var publication = versions.Where(item => KnowledgeDefinitionService.MatchesDefinition(item, definition.Definition))
             .MaxBy(item => item.PublishedAt);
         if (publication is null && versions.Count > 0)
             throw new InvalidOperationException("Publish the current Knowledge definition before exporting it.");
