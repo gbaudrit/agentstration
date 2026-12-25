@@ -10,6 +10,10 @@
     font-size: .875rem;
 }
 
+.store-adoption-impact {
+    overflow-wrap: anywhere;
+}
+
 .store-model-facts dd {
     margin: .25rem 0 0;
     overflow-wrap: anywhere;

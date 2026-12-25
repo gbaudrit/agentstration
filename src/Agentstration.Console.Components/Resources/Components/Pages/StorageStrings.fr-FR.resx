@@ -292,6 +292,26 @@
   <data name="Store.StartAdoption" xml:space="preserve"><value>Choisir un schéma</value></data>
   <data name="Store.AdoptionHelp" xml:space="preserve"><value>Sélectionnez une version publiée d’un schéma CSDL, vérifiez sa définition et donnez une version au modèle dans cet espace de stockage.</value></data>
   <data name="Store.PublishedSchemaVersion" xml:space="preserve"><value>Version publiée du schéma</value></data>
+  <data name="Store.PreviewAdoption" xml:space="preserve"><value>Vérifier la compatibilité et les effets</value></data>
+  <data name="Store.Impact" xml:space="preserve"><value>Effets de l’adoption</value></data>
+  <data name="Store.ProviderAccepted" xml:space="preserve"><value>Le fournisseur accepte la version {0} du modèle. La compatibilité sera de nouveau vérifiée lors de l’adoption.</value></data>
+  <data name="Store.ProviderRefused" xml:space="preserve"><value>Le fournisseur a refusé ce modèle. Vérifiez les types et les valeurs par défaut avant de réessayer.</value></data>
+  <data name="Store.ImpactCompared" xml:space="preserve"><value>Modifications depuis la version {0} du modèle</value></data>
+  <data name="Store.SetAdded" xml:space="preserve"><value>Nouvel ensemble d’entités</value></data>
+  <data name="Store.PropertyAdded" xml:space="preserve"><value>Nouvelle propriété</value></data>
+  <data name="Store.DefaultChanged" xml:space="preserve"><value>La valeur par défaut passe de {0} à {1}.</value></data>
+  <data name="Store.ImpactProducers" xml:space="preserve"><value>Ce Store possède {0} liaisons de producteurs, {1} correspondances versionnées et {2} producteurs avec une publication conservée.</value></data>
+  <data name="Store.ImpactMapping" xml:space="preserve"><value>Correspondance {0}, version {1}</value></data>
+  <data name="Store.ImpactUnavailable" xml:space="preserve"><value>Certaines dépendances n’ont pas pu être vérifiées.</value></data>
+  <data name="Store.ImpactLoading" xml:space="preserve"><value>Vérification des producteurs visibles…</value></data>
+  <data name="Store.InspectConsumers" xml:space="preserve"><value>Afficher les requêtes et les outils</value></data>
+  <data name="Store.QueriesUnavailable" xml:space="preserve"><value>L’inventaire des requêtes est indisponible.</value></data>
+  <data name="Store.ToolsUnavailable" xml:space="preserve"><value>L’inventaire des outils est indisponible.</value></data>
+  <data name="Store.VisibleQueries" xml:space="preserve"><value>Requêtes visibles dans ce périmètre ({0})</value></data>
+  <data name="Store.VisibleTools" xml:space="preserve"><value>Versions d’outils visibles dans ce périmètre ({0})</value></data>
+  <data name="Store.ImpactVisibility" xml:space="preserve"><value>Seuls les producteurs et consommateurs accessibles apparaissent, dans la limite de {0} entrées par liste.</value></data>
+  <data name="Store.ImpactTruncated" xml:space="preserve"><value>Seules les {0} premières modifications apparaissent. Vérifiez le schéma complet avant l’adoption.</value></data>
+  <data name="Store.ImpactRetained" xml:space="preserve"><value>Les correspondances, requêtes et outils publiés conservent leurs versions. Vérifiez une nouvelle correspondance pour acquérir les propriétés ajoutées. Seules les lectures qui sélectionnent ce modèle utilisent ses valeurs par défaut pour les propriétés absentes. Les enregistrements stockés restent inchangés.</value></data>
   <data name="Store.CandidateSchema" xml:space="preserve"><value>Aperçu du schéma à adopter</value></data>
   <data name="Store.LoadingSchemas" xml:space="preserve"><value>Chargement des schémas CSDL…</value></data>
   <data name="Store.LoadingVersions" xml:space="preserve"><value>Chargement des versions…</value></data>

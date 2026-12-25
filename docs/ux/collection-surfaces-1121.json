@@ -18493,6 +18493,33 @@
       "validation": "source-reviewed-current-validation-pending"
     },
     {
+      "id": "store-adoption-model-changes",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreDetails.razor",
+      "host": "console",
+      "routes": ["/stores/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Lists up to 64 model changes before adoption. Shows the affected entity set or property and the change to its default, with a notice for additional changes.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "store-adoption-producer-impact",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreAdoptionSources.razor",
+      "host": "console",
+      "routes": ["/stores/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Shows the visible producers bound to the Store and their pinned mappings during model review. Only an authorized Data Source offers consumer inspection.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "store-adoption-consumers",
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreAdoptionSources.razor",
+      "host": "console",
+      "routes": ["/stores/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "Shows bounded lists of visible Queries and published Tool versions for the selected producer. Separate unavailable states distinguish missing access from empty results.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
       "id": "store-producer-freshness",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreProducersPanel.razor",
       "host": "console",
@@ -18562,6 +18589,11 @@
     }
   ],
   "sourceAudit": [
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/StoreAdoptionSources.razor",
+      "classification": "inventoried",
+      "reason": "The Store model adoption preview groups pinned producer bindings and authorized Query and Tool inventories by producer."
+    },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreBindingPage.razor",
       "classification": "non-collection-control",
