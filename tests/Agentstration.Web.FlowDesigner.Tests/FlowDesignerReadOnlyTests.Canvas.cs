@@ -108,6 +108,75 @@ public sealed partial class FlowDesignerReadOnlyTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ReturningToInputDoesNotReplayACollectionPortDrop(bool reopenSettings, bool materialized)
+    {
+        using var context = CreateContext();
+        var binding = new ResourceReference("news", TestScope, ResourceNamespace.Default);
+        FlowCollectionSourceChoice Choice(string unit) => new("knowledge", binding, unit, $"list-{unit}", "live", unit, true,
+            JsonSerializer.SerializeToElement(new { type = "object" }),
+            JsonSerializer.SerializeToElement(new { type = "array", items = new { type = "object" } }));
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "existing",
+            Steps = [
+                new ForeachFlowStepDefinition
+                {
+                    Name = "existing",
+                    Source = new() { Kind = "knowledge", Resource = binding, Output = "articles", Operation = "list-articles" }
+                },
+                new ForeachFlowStepDefinition { Name = "loop" }],
+            Transitions = []
+        };
+        var backend = new BackendStub(readOnly: false, graph);
+        context.Services.AddSingleton<IFlowDesignerBackend>(backend);
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub
+        {
+            CollectionSources = [Choice("articles"), Choice("alerts")]
+        });
+        context.Services.AddSingleton<FlowEditorStore>();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new(0, 0, 1024, 768));
+        var rendered = context.Render<FlowDesignerComponent>(parameters => parameters.Add(component => component.ResourceId, "sample"));
+        var store = context.Services.GetRequiredService<FlowEditorStore>();
+        static ForeachFlowStepDefinition Loop(FlowGraphDefinition definition) =>
+            definition.Steps.OfType<ForeachFlowStepDefinition>().Single(step => step.Name == "loop");
+
+        var canvas = rendered.FindComponent<FlowCanvas>().Instance;
+        await rendered.InvokeAsync(() => canvas.CompleteCollectionBinding("loop", 0, "articles"));
+        Assert.AreEqual("articles", Loop(store.State.Resource!.Definition).Source?.Output);
+        rendered.Find("[data-testid='foreach-source-unit']").Change(materialized ? "" : "1");
+        if (materialized) rendered.Find("[data-testid='foreach-collection']").Change("\"${input.records}\"");
+        AssertSelection(Loop(store.State.Resource.Definition));
+        var revision = store.State.LocalRevision;
+
+        if (reopenSettings)
+        {
+            rendered.Find(".step-settings-close").Click();
+            rendered.Find("[data-step-settings='loop']").Click();
+        }
+        else rendered.Find("[data-testid='step-settings-tab-configuration']").Click();
+        rendered.Find("[data-testid='step-settings-tab-input']").Click();
+        AssertSelection(Loop(store.State.Resource.Definition));
+        Assert.AreEqual(revision, store.State.LocalRevision);
+
+        rendered.Find(".step-settings-close").Click();
+        await rendered.Find("[data-testid='flow-designer-save']").ClickAsync(new());
+        var saved = await backend.LoadAsync(backend.LoadedTarget!, default);
+        AssertSelection(Loop(saved.Resource.Definition));
+
+        void AssertSelection(ForeachFlowStepDefinition loop)
+        {
+            Assert.AreEqual(materialized ? null : "alerts", loop.Source?.Output);
+            Assert.AreEqual(materialized ? "${input.records}" : null, loop.ItemsMapping?.GetString());
+        }
+    }
+
+    [TestMethod]
     public async Task CanvasForwardsUserSelectionAndDeselectWithoutEchoingParentSynchronization()
     {
         using var context = CreateContext();

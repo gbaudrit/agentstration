@@ -168,7 +168,7 @@ else
                                     @foreach (var tab in Enum.GetValues<FlowStepSettingsTab>())
                                     {
                                         <button type="button" role="tab" aria-selected="@(activeStepSettingsTab == tab)" class="@(activeStepSettingsTab == tab ? "active" : null)"
-                                                data-testid="@($"step-settings-tab-{tab.ToString().ToLowerInvariant()}")" @onclick="() => activeStepSettingsTab = tab">@T($"StepSettingsTab.{tab}")</button>
+                                                data-testid="@($"step-settings-tab-{tab.ToString().ToLowerInvariant()}")" @onclick="() => SelectStepSettingsTab(tab)">@T($"StepSettingsTab.{tab}")</button>
                                     }
                                 </nav>
                                 <div class="step-settings-body">

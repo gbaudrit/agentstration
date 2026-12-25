@@ -181,7 +181,7 @@ public partial class FlowDesigner
         if (SelectedStep is not ForeachFlowStepDefinition) return;
         stepSettingsTriggerAttribute = drop.Resource is null ? "data-collection-step" : null;
         collectionDrop = drop;
-        activeStepSettingsTab = FlowStepSettingsTab.Input;
+        SelectStepSettingsTab(FlowStepSettingsTab.Input);
     }
 
     private int resourceLoadRevision;
@@ -344,11 +344,18 @@ public partial class FlowDesigner
     private void OpenSelectedStepSettings()
     {
         stepSettingsTriggerAttribute = null;
-        activeStepSettingsTab = FlowStepSettingsTab.General;
+        SelectStepSettingsTab(FlowStepSettingsTab.General);
         showStepSettings = SelectedStep is not null;
+    }
+    private void SelectStepSettingsTab(FlowStepSettingsTab tab)
+    {
+        // Returning to Input creates a new inspector. A drop only applies to the visit it opened.
+        if (tab != FlowStepSettingsTab.Input) collectionDrop = null;
+        activeStepSettingsTab = tab;
     }
     private void CloseStepSettings()
     {
+        collectionDrop = null;
         showStepSettings = false;
         // The compact inspector drawer would cover the node regaining focus.
         if (stepSettingsTriggerAttribute is not null) inspectorVisibility = null;
