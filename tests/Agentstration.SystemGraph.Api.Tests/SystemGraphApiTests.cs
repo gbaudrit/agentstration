@@ -27,6 +27,27 @@ namespace Agentstration.Management.Tests;
 public sealed class SystemGraphApiTests : ModelManagementApiTestBase
 {
     [TestMethod]
+    public async Task CoverageReportsEveryRegisteredFamilyAndTheUnavailableEntryIdentityPort()
+    {
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
+        var rows = await client.GetFromJsonAsync<SystemGraphContributorCoverage[]>("/api/system-graph/coverage");
+        Assert.IsNotNull(rows);
+        var contributors = factory.Services.GetServices<ISystemGraphContributor>().ToArray();
+        CollectionAssert.AreEquivalent(contributors.Select(value => value.Family).Append("entries").ToArray(),
+            rows.Select(row => row.Family).ToArray());
+        foreach (var contributor in contributors)
+        {
+            var row = rows.Single(item => item.Family == contributor.Family);
+            CollectionAssert.AreEquivalent(contributor.Coverage.Supported.ToArray(), row.Supported.ToArray());
+            CollectionAssert.AreEquivalent(contributor.Coverage.Unavailable.ToArray(), row.Unavailable.ToArray());
+        }
+        var entries = rows.Single(row => row.Family == "entries");
+        Assert.IsEmpty(entries.Supported);
+        Assert.AreEqual("native-entry-identity-port-not-available", entries.Unavailable.Single());
+    }
+
+    [TestMethod]
     public async Task ExactPublishedChainRebuildsFromSqliteWithoutCreatingResourcesOrRebindingHomonyms()
     {
         await using var factory = Factory();
