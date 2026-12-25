@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.Asc.Client;
+using Agentstration.Asc.Server;
 using Agentstration.Extensions.PostgreSql;
 using Asc.Samples.StructuredDocuments;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -148,33 +149,52 @@ public sealed partial class DocumentConformanceTests
         public AscDocumentClient Client { get; private set; } = null!;
         public StructuredSampleAccess Access => Factory.Services.GetRequiredService<StructuredSampleAccess>();
         public static async Task<Host> StartAsync(bool postgres, IAscDocumentProvider? fixture = null, string? profileId = null, JsonElement? schema = null,
-            AscStructuredIngestionLimits? serverLimits = null, AscStructuredIngestionLimits? providerLimits = null)
+            AscStructuredIngestionLimits? serverLimits = null, AscStructuredIngestionLimits? providerLimits = null,
+            AscDocumentContext? structured = null, DelegatingHandler? handler = null)
         {
             IAscDocumentProvider provider = fixture ?? new MemoryDocumentProvider(schema ?? Schema, TimeProvider.System);
             if (postgres)
             {
                 var connection = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
                 if (string.IsNullOrWhiteSpace(connection)) Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the dedicated real PostgreSQL lane.");
-                var postgresProvider = new PostgreSqlDocumentProvider(connection, schema ?? Schema, limits: providerLimits); await postgresProvider.InitializeAsync(CancellationToken.None);
-                // Each case gets a unique physical StoreId via a provider-only partition wrapper.
-                provider = new PartitionProvider(postgresProvider, Guid.NewGuid().ToString("N"));
+                var postgresProvider = structured?.ModelBinding is { } binding
+                    ? new PostgreSqlDocumentProvider(connection, binding, limits: providerLimits)
+                    : new PostgreSqlDocumentProvider(connection, schema ?? Schema, limits: providerLimits);
+                await postgresProvider.InitializeAsync(CancellationToken.None);
+                // Only the legacy sample shares a fixed StoreId. Model-driven cases already own a distinct Store UID.
+                provider = structured is not null ? postgresProvider : new PartitionProvider(postgresProvider, Guid.NewGuid().ToString("N"));
             }
             var host = new Host();
             host.Factory = new WebApplicationFactory<StructuredSampleAccess>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IAscDocumentProvider>();
                 services.AddSingleton(provider);
+                if (structured is not null)
+                {
+                    services.RemoveAll<AscDocumentServer>();
+                    services.AddSingleton(new AscDocumentServer((_, store, selection, ct) =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        AscValidation.Require(store == structured.Store && selection.Target == structured.Selection.Target,
+                            "forbidden", "The requested model or Store is outside the fixture.");
+                        return ValueTask.FromResult(new AscDocumentBinding(store, structured.Policy, provider,
+                            (_, _) => ValueTask.FromResult(structured with { Selection = selection }))
+                        { ModelBinding = structured.ModelBinding });
+                    }, TimeProvider.System, ingestionLimits: serverLimits));
+                }
                 if (serverLimits is not null)
                 {
                     services.RemoveAll<AscStructuredIngestionLimits>();
                     services.AddSingleton(serverLimits);
                 }
             }));
-            var http = host.Factory.CreateClient();
+            var http = handler is null ? host.Factory.CreateClient() : host.Factory.CreateDefaultClient(handler);
             if (profileId is not null) host.Access.Policy = host.Access.Policy with { QueryProfiles = [profileId] };
             http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", host.Access.Token);
             host.Mcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new("http://localhost/mcp") }, http));
-            host.Client = await AscDocumentClient.ConnectAsync(host.Mcp, "ascdoc", StructuredSampleAccess.Store, new("sample")); return host;
+            host.Client = await AscDocumentClient.ConnectAsync(host.Mcp, "ascdoc",
+                structured?.Store ?? StructuredSampleAccess.Store, structured?.Selection ?? new("sample"));
+            return host;
         }
         public AscDocumentPut Put(string id, string value) => new(Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow.AddMinutes(2), id, Json(value));
         public AscDocumentQuery Query(string query, int size = 50) => new(Guid.NewGuid().ToString("N"), Client.Description.QueryProfiles.Single().Reference, Json(query), size);
