@@ -133,24 +133,42 @@ public sealed partial class SystemGraphQueryService(
         if (families.Length == 0 || families.Select(value => value.Family).Distinct(StringComparer.Ordinal).Count() != families.Length)
             throw new SystemGraphException("system_graph_unavailable");
         bool CanInspect(string id) => access.TryGetValue(id, out var value) && value.InspectBindings;
+        // A definition, its recorded pins and their binding owner can share an exact identity.
+        // Coalesce duplicate checks only within this node pass. The independent observation
+        // and the relation guards below must always obtain fresh decisions.
+        var nodeAccess = new Dictionary<SystemGraphIdentity, SystemGraphAccess>();
+        async ValueTask<SystemGraphAccess> EvaluateNodeAsync(SystemGraphIdentity identity)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (nodeAccess.TryGetValue(identity, out var decision)) return decision;
+            using (metadataScope?.Enter())
+                decision = await authorization.EvaluateAsync(identity, context, ct);
+            if (nodeAccess.Count < MaximumNodes) nodeAccess.Add(identity, decision);
+            return decision;
+        }
+        // Resolve edges only after both endpoints have been considered. Keep a bounded
+        // working set for this observation, never across observations or requests.
+        List<(SystemGraphIdentity? Guard, SystemGraphRelation[] Edges)>? pending = [];
+        var remaining = MaximumRelations;
         await foreach (var contribution in ReadSourcesAsync(context, ct))
         {
-            var bindingsAllowed = true;
-            if (contribution.BindingOwner is { } owner)
+            if (pending is not null && contribution.Relations.Count != 0)
             {
-                using (metadataScope?.Enter())
+                if (contribution.Relations.Count > remaining)
+                    pending = null;
+                else
                 {
-                    var ownerAccess = await authorization.EvaluateAsync(owner, context, ct);
-                    bindingsAllowed = ownerAccess.Discover && ownerAccess.InspectBindings;
+                    pending.Add((contribution.BindingOwner, contribution.Relations.ToArray()));
+                    remaining -= contribution.Relations.Count;
                 }
             }
+            var bindingsAllowed = contribution.BindingOwner is not { } owner
+                || await EvaluateNodeAsync(owner) is { Discover: true, InspectBindings: true };
             foreach (var node in contribution.Nodes)
             {
                 if (!bindingsAllowed && node.Id != contribution.BindingOwnerNodeId) continue;
                 if (query.Namespace is { } ns && node.Identity.Namespace != ns) continue;
-                SystemGraphAccess allowed;
-                using (metadataScope?.Enter())
-                    allowed = await authorization.EvaluateAsync(node.Identity, context, ct);
+                var allowed = await EvaluateNodeAsync(node.Identity);
                 if (!allowed.Discover || (node.State.StartsWith("recorded-", StringComparison.Ordinal) || node.State == "reference-identity" || node.ExternalService is not null) && !allowed.InspectBindings
                     || !await DeploymentVisibleAsync(node, context, ct)) continue;
                 var visible = allowed.InspectBindings ? node : node with { Evidence = null, Deployment = null };
@@ -161,23 +179,37 @@ public sealed partial class SystemGraphQueryService(
                 if (nodes.Count > MaximumNodes) throw new SystemGraphException("system_graph_limit_exceeded");
             }
         }
-        // A second bounded source pass filters endpoints before retaining any relation.
-        // Hidden endpoints therefore cannot consume the public relation budget.
-        await foreach (var contribution in ReadSourcesAsync(context, ct))
+        if (pending is not null)
         {
-            if (contribution.BindingOwner is { } owner)
-            {
-                using (metadataScope?.Enter())
-                {
-                    var ownerAccess = await authorization.EvaluateAsync(owner, context, ct);
-                    if (!ownerAccess.Discover || !ownerAccess.InspectBindings) continue;
-                }
-            }
-            foreach (var edge in contribution.Relations)
+            foreach (var item in pending)
+                await AddVisibleRelationsAsync(item.Guard, item.Edges);
+        }
+        else
+        {
+            // Fall back to the streaming second pass. Hidden or duplicate edges must
+            // never exhaust the authorized relation budget or cause truncation.
+            await foreach (var contribution in ReadSourcesAsync(context, ct))
+                await AddVisibleRelationsAsync(contribution.BindingOwner, contribution.Relations);
+        }
+
+        async ValueTask AddVisibleRelationsAsync(SystemGraphIdentity? guard, IReadOnlyList<SystemGraphRelation> edgesToCheck)
+        {
+            ct.ThrowIfCancellationRequested();
+            // Recheck the owner just before retaining the first eligible relation.
+            foreach (var edge in edgesToCheck)
                 if (nodes.ContainsKey(edge.Source) && nodes.ContainsKey(edge.Target)
                     && (edge.ViaNodeId is null || nodes.ContainsKey(edge.ViaNodeId) && access[edge.ViaNodeId].InspectBindings)
                     && (edge.Kind == "system-membership" || access[edge.Source].InspectBindings && access[edge.Target].InspectBindings))
                 {
+                    if (guard is { } owner)
+                    {
+                        using (metadataScope?.Enter())
+                        {
+                            var ownerAccess = await authorization.EvaluateAsync(owner, context, ct);
+                            if (!ownerAccess.Discover || !ownerAccess.InspectBindings) break;
+                        }
+                        guard = null;
+                    }
                     relations.Add(edge.RestrictPath(CanInspect));
                     if (relations.Count > MaximumRelations) throw new SystemGraphException("system_graph_limit_exceeded");
                 }

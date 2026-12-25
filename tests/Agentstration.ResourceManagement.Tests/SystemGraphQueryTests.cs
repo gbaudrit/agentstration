@@ -52,6 +52,80 @@ public sealed class SystemGraphQueryTests
     }
 
     [TestMethod]
+    public async Task RepeatedIdentitiesShareOnlyTheNodePassAndRetainFreshRelationGuards()
+    {
+        var fixture = new Fixture();
+        var owner = fixture.First.Identity;
+        var source = fixture.Contributor.Items[1];
+        var edge = source.Relations.Single();
+        fixture.Contributor.Items.Add(new([fixture.First], [edge, edge with { SourceField = "other" }])
+        { BindingOwner = owner, BindingOwnerNodeId = fixture.First.Id });
+        fixture.Contributor.Items.Add(new([fixture.First], [edge with { Target = "missing" }])
+        { BindingOwner = owner, BindingOwnerNodeId = fixture.First.Id });
+        var page = await fixture.Service.QueryAsync(new(), default);
+        Assert.HasCount(2, page.Relations);
+        Assert.AreEqual(2, fixture.Contributor.Reads);
+        // Each of two independent observations checks the identity once for nodes
+        // and once for the contribution with eligible relations.
+        Assert.AreEqual(4, fixture.Access.Evaluations.Count(identity => identity == owner));
+        fixture.Access.Hidden.Add(FirstUid);
+        var revoked = await fixture.Service.QueryAsync(new(), default);
+        Assert.HasCount(1, revoked.Nodes);
+        Assert.IsEmpty(revoked.Relations);
+    }
+
+    [TestMethod]
+    public async Task ChangedOwnerAccessBetweenNodeAndRelationPassesIsRechecked()
+    {
+        var fixture = new Fixture();
+        var guard = Node(Guid.NewGuid(), "binding-owner");
+        var source = fixture.Contributor.Items[1];
+        fixture.Contributor.Items[1] = source with { BindingOwner = guard.Identity, BindingOwnerNodeId = source.Nodes.Single().Id };
+        fixture.Access.OnEvaluation = identity =>
+        {
+            if (identity != guard.Identity) return;
+            if (fixture.Access.Evaluations.Count(item => item == identity) % 2 == 0)
+                fixture.Access.Hidden.Add(identity.ResourceUid);
+            else
+                fixture.Access.Hidden.Remove(identity.ResourceUid);
+        };
+        var page = await fixture.Service.QueryAsync(new(), default);
+        Assert.HasCount(2, page.Nodes);
+        Assert.IsEmpty(page.Relations);
+    }
+
+    [TestMethod]
+    public async Task DistinctIdentitiesAndTheSecondObservationNeverShareNodeDecisions()
+    {
+        var fixture = new Fixture();
+        var alias = fixture.First.Identity with { Name = "other-name" };
+        fixture.Contributor.Items.Add(new([fixture.First with { Id = "different-address", Identity = alias }], []));
+        fixture.Contributor.OnRead = () =>
+        {
+            if (fixture.Contributor.Reads == 2) fixture.Access.Hidden.Add(FirstUid);
+        };
+        await AssertCodeAsync("system_graph_changed", () => fixture.Service.QueryAsync(new(), default));
+        Assert.AreEqual(2, fixture.Access.Evaluations.Count(identity => identity == fixture.First.Identity));
+        Assert.AreEqual(2, fixture.Access.Evaluations.Count(identity => identity == alias));
+    }
+
+    [TestMethod]
+    public async Task OverflowOfPendingRelationsReplaysSourcesWithoutDroppingOrDuplicatingVisibleEdges()
+    {
+        var fixture = new Fixture();
+        var edge = fixture.Contributor.Items[1].Relations.Single();
+        var last = edge with { SourceField = "after-limit" };
+        fixture.Contributor.Items.Add(new([], [last]));
+        var original = await fixture.Service.QueryAsync(new(), default);
+        fixture.Contributor.Items[^1] = new([], [.. Enumerable.Repeat(edge, 19999), last]);
+        var reads = fixture.Contributor.Reads;
+        var replay = await fixture.Service.QueryAsync(new(), default);
+        Assert.AreEqual(4, fixture.Contributor.Reads - reads);
+        Assert.AreEqual(original.Snapshot, replay.Snapshot);
+        CollectionAssert.AreEquivalent(new[] { edge, last }, replay.Relations.ToArray());
+    }
+
+    [TestMethod]
     [DataRow(false, false, 0, false)]
     [DataRow(false, true, 0, false)]
     [DataRow(true, false, 2, false)]
@@ -320,7 +394,14 @@ public sealed class SystemGraphQueryTests
         public string Key { get; set; } = "principal/instance";
         public SystemGraphAccess Access { get; set; } = new(true, true);
         public Task<SystemGraphReadContext> GetContextAsync(CancellationToken cancellationToken) => Task.FromResult(new SystemGraphReadContext(Key, [ResourceScopeRef.Instance]));
-        public Task<SystemGraphAccess> EvaluateAsync(SystemGraphIdentity identity, SystemGraphReadContext context, CancellationToken cancellationToken) => Task.FromResult(Hidden.Contains(identity.ResourceUid) ? new(false, false) : Access);
+        public Action<SystemGraphIdentity>? OnEvaluation { get; set; }
+        public List<SystemGraphIdentity> Evaluations { get; } = [];
+        public Task<SystemGraphAccess> EvaluateAsync(SystemGraphIdentity identity, SystemGraphReadContext context, CancellationToken cancellationToken)
+        {
+            Evaluations.Add(identity);
+            OnEvaluation?.Invoke(identity);
+            return Task.FromResult(Hidden.Contains(identity.ResourceUid) ? new(false, false) : Access);
+        }
     }
 
     private sealed class Clock : TimeProvider

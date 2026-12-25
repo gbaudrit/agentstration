@@ -116,10 +116,19 @@ neither execution placement nor accepted decisions. Ownership, authorization,
 invocation and Worker placement remain separate.
 
 Flow version enumeration uses native bounded pages in both SQLite and PostgreSQL.
-Each authorized observation collects nodes first, then scans relations and retains
-only those with authorized endpoints before applying the relation budget. Hidden
-relations cannot exhaust that public budget. The second observation repeats both
-phases; no raw cross-family edge index is retained.
+For strict inventory and impact reads, each observation evaluates nodes first.
+Repeated appearances of the same UID, owner scope, namespace, kind and name can
+share one decision within that node pass. After 10,000 distinct decisions, new
+identities are checked directly. The second observation starts with fresh
+decisions and reads the family stores again.
+
+While collecting nodes, the service temporarily holds at most 20,000 candidate
+relations with their binding owners. If more candidates arrive, it discards that
+buffer and streams the families again for the relation pass. Both paths check
+visible endpoints and recheck the binding owner before admitting an eligible
+relation. Only distinct authorized relations count against the public limit.
+The buffer expires with the observation. Streaming responses retain their
+separate per-batch checks.
 
 Derived pin/reference nodes require binding inspection rights on the consumer that
 discloses them as well as the target. A hidden consumer cannot change public pin
