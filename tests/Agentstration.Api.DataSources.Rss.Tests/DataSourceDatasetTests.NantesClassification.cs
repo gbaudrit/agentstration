@@ -180,7 +180,7 @@ public sealed partial class DataSourceDatasetTests
         var alertAcquisition = await AcquireAsync(client, "nantes-metropole-alertes");
         if (publishCorpus)
         {
-            await VerifyNantesCorpusPublicationAsync(services, client, rss.Context, model, newsAcquisition, alertAcquisition, newsCount + alertCount, clock, ct);
+            await VerifyNantesCorpusPublicationAsync(services, client, rss.Context, model, newsAcquisition, alertAcquisition, newsCount, alertCount, clock, ct);
             return;
         }
 

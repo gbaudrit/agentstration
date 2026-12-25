@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
@@ -20,9 +21,24 @@ public sealed partial class DataSourceDatasetTests
 {
     private static async Task VerifyNantesCorpusPublicationAsync(IServiceProvider services, HttpClient client,
         RequestContext context, NantesClassifierFixture model, DataSourceAcquisitionResource news,
-        DataSourceAcquisitionResource alerts, int count, PublicationClock clock, CancellationToken ct)
+        DataSourceAcquisitionResource alerts, int newsCount, int alertCount, PublicationClock clock, CancellationToken ct)
     {
         const string name = "nantes-classified-records";
+        var count = newsCount + alertCount;
+        var documents = services.GetRequiredService<DataSourceDocumentAccessService>();
+        var originals = new Dictionary<(string Source, string Id), (string Revision, JsonElement Value)>();
+        await ReadOriginalsAsync(news, "actualites", newsCount);
+        await ReadOriginalsAsync(alerts, "alertes", alertCount);
+
+        async Task ReadOriginalsAsync(DataSourceAcquisitionResource acquisition, string source, int size)
+        {
+            var selection = (await documents.DescribeAsync(acquisition.Namespace, acquisition.Name, ct)).Selection;
+            var page = await documents.QueryAsync(selection, new() { Profile = selection.Contract.Profile, PageSize = size, Query = Empty }, ct);
+            Assert.HasCount(size, page.Page.Documents);
+            foreach (var document in page.Page.Documents)
+                originals.Add((source, document.Id), (document.Revision, document.Value.Clone()));
+        }
+
         var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
         var projections = services.GetRequiredService<KnowledgeProjectionService>();
         var stores = services.GetRequiredService<StoreService>();
@@ -132,16 +148,27 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(count, returned.Select(row => row.GetProperty("Id").GetGuid()).Distinct().Count());
         var key = (JsonElement row) => row.GetProperty("provenance").GetProperty("classifierRunId").GetString();
         var expected = manifest.RootElement.EnumerateArray().OrderBy(key, StringComparer.Ordinal).ToArray();
+        Assert.HasCount(count, expected);
+        Assert.IsTrue(returned.All(row => !string.IsNullOrWhiteSpace(key(row))));
+        Assert.AreEqual(count, returned.Select(key).Distinct(StringComparer.Ordinal).Count());
         foreach (var (left, right) in expected.Zip(returned.OrderBy(key, StringComparer.Ordinal)))
         {
             var businessRecord = JsonSerializer.SerializeToElement(right.EnumerateObject()
                 .Where(field => field.Name != "Id").ToDictionary(field => field.Name, field => field.Value, StringComparer.Ordinal));
             Assert.IsTrue(JsonElement.DeepEquals(left, businessRecord), $"Validated record {key(left)} differs from the governed read.");
-            var acquisition = right.GetProperty("source").GetString() == "actualites" ? news : alerts;
+            var unit = right.GetProperty("source").GetString()!;
+            var acquisition = unit == "actualites" ? news : alerts;
             var provenance = right.GetProperty("provenance");
+            var documentId = provenance.GetProperty("documentId").GetString()!;
+            Assert.IsTrue(originals.Remove((unit, documentId), out var original), $"Unexpected or repeated {unit} document {documentId}.");
+            Assert.AreEqual(original.Revision, provenance.GetProperty("revision").GetString());
+            Assert.IsTrue(JsonElement.DeepEquals(original.Value, right.GetProperty("original")));
+            Assert.AreEqual(unit == "actualites" ? "vie-locale" : "mobilite", right.GetProperty("classification").GetProperty("categorie").GetString());
+            Assert.AreEqual(acquisition.Name, provenance.GetProperty("acquisitionId").GetString());
             Assert.AreEqual(acquisition.Uid, provenance.GetProperty("acquisitionUid").GetGuid());
             Assert.AreEqual(acquisition.StructuredReceipt!.PublicationId, provenance.GetProperty("publicationId").GetString());
         }
+        Assert.IsEmpty(originals);
 
         var bindingService = services.GetRequiredService<KnowledgeBindingService>();
         var binding = (await bindingService.GetAsync(new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, "nantes-metropole-knowledge-local"), ct)).Value;
