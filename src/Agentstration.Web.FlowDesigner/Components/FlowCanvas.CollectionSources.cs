@@ -9,15 +9,25 @@ public sealed record CollectionSourceDrop(string Step, ResourceReference? Resour
 
 public partial class FlowCanvas
 {
+    [Parameter] public ResourceScopeRef? CollectionOwner { get; set; }
+    [Parameter] public ResourceNamespace CollectionNamespace { get; set; } = ResourceNamespace.Default;
     [Parameter] public IReadOnlyList<FlowCollectionSourceChoice> CollectionChoices { get; set; } = [];
     [Parameter] public EventCallback<CollectionSourceDrop> CollectionBindingRequested { get; set; }
 
+    // A Bootstrap reference may omit either coordinate. Resolve it for display and drops
+    // without changing the authored graph or its publication hash.
+    private ResourceReference ResolveCollectionResource(ResourceReference resource) => resource with
+    {
+        ScopeRef = resource.ScopeRef ?? CollectionOwner,
+        Namespace = resource.Namespace ?? CollectionNamespace
+    };
+
     private IReadOnlyList<ResourceReference> CollectionResources => CollectionChoices.Where(choice => choice.Active)
         .Select(choice => choice.Resource).Concat(Document.Nodes.Select(node => node.CollectionSource?.Resource).OfType<ResourceReference>())
-        .Distinct().ToArray();
+        .Select(ResolveCollectionResource).Distinct().ToArray();
 
     private IEnumerable<string> ConnectedUnits(ResourceReference resource) => Document.Nodes
-        .Select(node => node.CollectionSource).OfType<FlowCollectionSource>().Where(source => resource == source.Resource)
+        .Select(node => node.CollectionSource).OfType<FlowCollectionSource>().Where(source => resource == ResolveCollectionResource(source.Resource))
         .Select(source => source.Output).Distinct(StringComparer.Ordinal);
 
     [JSInvokable]

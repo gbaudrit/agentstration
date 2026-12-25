@@ -16,6 +16,60 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    [DataRow("default")]
+    [DataRow("pack.news")]
+    public async Task CollectionDropsResolveOmittedCoordinatesAgainstTheFlowOwner(string ns)
+    {
+        using var context = CreateContext();
+        var binding = new ResourceReference("news", TestScope, new(ns));
+        var schema = JsonSerializer.SerializeToElement(new { type = "array", items = new { type = "object" } });
+        FlowCollectionSourceChoice Choice(ResourceReference resource, string unit) =>
+            new("knowledge", resource, unit, $"list-{unit}", "live", unit, true, JsonSerializer.SerializeToElement(new { type = "object" }), schema);
+        ForeachFlowStepDefinition Loop(string unit, ResourceReference resource) => new()
+        {
+            Name = $"read-{unit}",
+            Source = new() { Kind = "knowledge", Resource = resource, Output = unit, Operation = $"list-{unit}" }
+        };
+        var first = Loop("news", new(binding.Name, TestScope));
+        var second = Loop("alerts", new(binding.Name));
+        var graph = new FlowGraphDefinition { EntryStep = first.Name, Steps = [first, second], Transitions = [] };
+        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly: false, graph));
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub
+        {
+            CollectionSources = [
+                Choice(binding, "news"), Choice(binding, "alerts"),
+                Choice(binding with { Namespace = new("other") }, "other-unit"),
+                Choice(binding with { ScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) }, "external-unit")]
+        });
+        context.Services.AddSingleton<FlowEditorStore>();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new Rectangle(0, 0, 1024, 768));
+        var designer = context.Render<FlowDesignerComponent>(parameters => parameters
+            .Add(component => component.ResourceId, "parent").Add(component => component.ScopeRef, TestScope)
+            .Add(component => component.Namespace, new ResourceNamespace(ns)));
+        var editor = context.Services.GetRequiredService<FlowEditorStore>();
+        var cards = designer.FindAll("[data-collection-resource]");
+        Assert.HasCount(3, cards);
+        Assert.AreEqual(2, cards[0].QuerySelectorAll("[data-collection-unit]").Length);
+        Assert.IsNull(first.Source!.Resource.Namespace);
+        Assert.IsNull(second.Source!.Resource.ScopeRef);
+
+        var canvas = designer.FindComponent<FlowCanvas>().Instance;
+        await designer.InvokeAsync(() => canvas.CompleteCollectionBinding(first.Name, 0, null));
+        var options = designer.Find("[data-testid='foreach-source-unit']").TextContent;
+        StringAssert.Contains(options, "alerts");
+        Assert.IsFalse(options.Contains("other-unit", StringComparison.Ordinal));
+        Assert.IsFalse(options.Contains("external-unit", StringComparison.Ordinal));
+        await designer.InvokeAsync(() => canvas.CompleteCollectionBinding(first.Name, 0, "alerts"));
+        var changed = (ForeachFlowStepDefinition)editor.State.Resource!.Definition.Steps[0];
+        Assert.AreEqual("alerts", changed.Source!.Output);
+        Assert.AreEqual("list-alerts", changed.Source.Operation);
+        Assert.AreEqual("live", changed.Source.OutputRevision);
+        Assert.AreEqual(binding, changed.Source.Resource);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Array to process")]
     [DataRow("fr-FR", "Tableau à parcourir")]
     public async Task CollectionAuthoringUsesThePublishedOfferAndDisplaysOnlyTheUsedOutput(string cultureName, string arrayLabel)

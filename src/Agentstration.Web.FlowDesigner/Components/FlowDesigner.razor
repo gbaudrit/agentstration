@@ -111,7 +111,7 @@ else
                     <button type="button" aria-label="@T(focusMode ? "ExitFocusMode" : "EnterFocusMode")" aria-pressed="@focusMode" @onclick="ToggleFocusMode"><UiIcon Name="@(focusMode ? "minimize" : "maximize")" /></button>
                 </div>
                 <FlowCanvas @ref="canvas" Document="Editor.State.Diagram" Revision="Editor.State.LocalRevision" ResolvedOutputsRevision="flowCallRenderRevision" FitRevision="layoutRevision"
-                            CollectionChoices="collectionChoices" CollectionBindingRequested="OpenCollectionBindingAsync" IsReadOnly="ReadOnly" EntryStep="@Editor.State.Resource.Definition.EntryStep" SelectedStepName="@Editor.State.Selection.StepName"
+                            CollectionOwner="OwnerScope" CollectionNamespace="Namespace" CollectionChoices="collectionChoices" CollectionBindingRequested="OpenCollectionBindingAsync" IsReadOnly="ReadOnly" EntryStep="@Editor.State.Resource.Definition.EntryStep" SelectedStepName="@Editor.State.Selection.StepName"
                             SelectedTransitionId="@Editor.State.Selection.TransitionId" ShowAllErrorTransitions="showAllErrorTransitions" SelectedStepChanged="SelectStepAsync"
                             StepSettingsRequested="OpenStepSettingsAsync" InspectPortAsync="InspectPortAsync" DescribePort="DescribePort" ConnectionProblem="ConnectionProblem" TargetInputProblem="TargetInputProblem" DescribeResource="DescribeStepResource"
                             SelectedTransitionChanged="SelectTransitionAsync"
