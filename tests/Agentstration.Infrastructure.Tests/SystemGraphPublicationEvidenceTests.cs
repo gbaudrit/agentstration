@@ -3,11 +3,13 @@ using Agentstration.ConnectedServices;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.SystemGraph;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Moq;
@@ -201,6 +203,110 @@ public sealed partial class KnowledgeMetadataTests
         Assert.AreEqual(new SystemGraphRelation(SystemGraphIds.Definition(fixture.Source.Uid), SystemGraphIds.Definition(revision.ProfileUid),
             "dynamic-dependency", "definition.profile", "family-selected-profile"),
             graph.SelectMany(item => item.Relations).Single(edge => edge.SourceField == "definition.profile"));
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(false, "recorded-dependency-review", "tool_set_member_provider_unavailable")]
+    [DataRow(true, "generation-drift", "tool_set_member_provider_stale")]
+    public async Task DisabledProviderOnlyReportsGenerationDriftWhenTheToolSetPinDiffers(
+        bool advanceGeneration, string expectedAssessment, string expectedRouteError)
+    {
+        var fixture = new DataSourceAcquisitionFixture();
+        var store = fixture.Store;
+        var scope = fixture.Owner;
+        var clock = new HistoryClock();
+        var provider = new ToolProviderResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolProvider,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Metadata = new() { Name = "reader" },
+            Definition = new() { DisplayName = "Reader", ProviderType = ToolProviderType.Mcp, Mcp = new() { Internal = true }, Enabled = false }
+        };
+        var tool = new ToolResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.Tool,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Metadata = new() { Name = "read" },
+            Definition = new()
+            {
+                DisplayName = "Read",
+                ExternalId = "read",
+                Provider = new(provider.Name, scope),
+                Schema = new() { Input = JsonSerializer.SerializeToElement(new { type = "object" }) },
+                Discovery = new() { Available = true, FirstSeenAt = clock.Now, LastSeenAt = clock.Now }
+            }
+        };
+        var set = new ToolSetResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSet,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Metadata = new() { Name = "readers" },
+            Definition = new()
+            {
+                DisplayName = "Readers",
+                Members = [new() { Tool = new(tool.Name, scope), Capability = "read", Route = "read" }]
+            }
+        };
+        store.Add(provider);
+        store.Add(tool);
+        store.Add(set);
+        var scopes = new Mock<IResourceScopeResolver>(MockBehavior.Strict);
+        scopes.Setup(port => port.ResolveAsync(scope, default))
+            .ReturnsAsync(new ResolvedResourceScope(new(1, scope, scope.Kind, scope.TargetKey, null), []));
+        var references = new ResourceReferenceResolver(store, scopes.Object);
+        var writes = new Mock<IResourceScopeOperations>(MockBehavior.Strict);
+        writes.Setup(port => port.WriteAsync(set, scope, AuthorizationPermissions.ResourcesWrite,
+            It.IsAny<Func<CancellationToken, Task<StoredResource<ToolSetVersionResource>>>>(), default))
+            .Returns((Resource _, ResourceScopeRef _, string _, Func<CancellationToken, Task<StoredResource<ToolSetVersionResource>>> write,
+                CancellationToken token) => write(token));
+        var sets = new ToolSetService(store, references, writes.Object, new Audit(), clock);
+        var publication = (await sets.PublishExactAsync(scope, set.Namespace, set.Name, set.Definition.Version, default)).Value;
+        var member = publication.Members.Single();
+        Assert.AreEqual(provider.Uid, member.ProviderUid);
+        Assert.AreEqual(provider.Generation, member.ProviderGeneration);
+
+        if (advanceGeneration)
+        {
+            provider = provider with
+            {
+                Generation = provider.Generation + 1,
+                Definition = provider.Definition with { DisplayName = "Updated reader" }
+            };
+            store.Add(provider);
+        }
+        var error = await Assert.ThrowsExactlyAsync<ToolSetValidationException>(() =>
+            sets.ResolveRouteExactAsync(scope, set.Namespace, set.Name, publication.Version, member.Capability, member.Route, default));
+        Assert.AreEqual(expectedRouteError, error.Code);
+
+        var context = new SystemGraphReadContext("fixture", [scope]);
+        var access = new Mock<ISystemGraphAuthorization>(MockBehavior.Strict);
+        access.Setup(port => port.GetContextAsync(default)).ReturnsAsync(context);
+        access.Setup(port => port.EvaluateAsync(It.IsAny<SystemGraphIdentity>(), context, default)).ReturnsAsync(new SystemGraphAccess(true, true));
+        var catalog = PublicationCatalog(Identity(provider), Identity(tool));
+        var graph = new SystemGraphQueryService([new ToolSystemGraphContributor(store, catalog, references)], access.Object, clock);
+        var root = SystemGraphIds.Definition(provider.Uid);
+        var pin = SystemGraphIds.Generation(member.ProviderUid, member.ProviderGeneration);
+        var impact = await graph.AnalyzeAsync(new(root), default);
+        var evidence = impact.Nodes.Single(node => node.Id == root).Evidence!;
+        Assert.IsFalse(evidence.Enabled);
+        Assert.AreEqual(provider.Generation, evidence.Generation);
+        Assert.AreEqual(expectedAssessment, impact.Paths.Single(path => path.Nodes[^1] == pin).Assessment);
+        var consumer = impact.Paths.Single(path => path.Nodes[^1] == SystemGraphIds.Publication(set.Uid, publication.Version));
+        Assert.AreEqual(pin, consumer.Relations[^1].Target);
+        Assert.AreEqual("members[read].provider", consumer.Relations[^1].SourceField);
+
+        ResourceIdentitySnapshot Identity(Resource value) =>
+            new(value.Uid, scope, value.Namespace, value.Kind, value.Name, value.Generation, null, "etag");
     }
 
     private static IResourceIdentityCatalog PublicationCatalog(params ResourceIdentitySnapshot[] current)
