@@ -152,6 +152,11 @@
   <data name="OpsState_ready" xml:space="preserve"><value>Ready</value></data>
   <data name="OpsState_reconciling" xml:space="preserve"><value>Reconciling</value></data>
   <data name="OpsState_provisioning" xml:space="preserve"><value>Provisioning</value></data>
+  <data name="OpsState_accepted" xml:space="preserve"><value>Accepted</value></data>
+  <data name="OpsState_validating" xml:space="preserve"><value>Validating</value></data>
+  <data name="OpsState_creating" xml:space="preserve"><value>Creating</value></data>
+  <data name="OpsState_updating" xml:space="preserve"><value>Updating</value></data>
+  <data name="OpsState_canceled" xml:space="preserve"><value>Canceled</value></data>
   <data name="OpsState_deleting" xml:space="preserve"><value>Deleting</value></data>
   <data name="OpsState_notprovisioned" xml:space="preserve"><value>Not provisioned</value></data>
 <data name="OpsConnecting" xml:space="preserve"><value>Connecting to authorized evidence…</value></data>

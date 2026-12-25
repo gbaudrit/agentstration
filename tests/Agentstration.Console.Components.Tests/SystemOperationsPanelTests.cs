@@ -37,6 +37,40 @@ public sealed class SystemOperationsPanelTests
         component.WaitForAssertion(() => Assert.IsEmpty(component.FindAll("dl")));
         Assert.AreEqual(1, client.Reads);
     }
+
+    [TestMethod]
+    [DataRow("accepted", "Accepted", "Accepté")]
+    [DataRow("validating", "Validating", "Validation en cours")]
+    [DataRow("creating", "Creating", "Création en cours")]
+    [DataRow("updating", "Updating", "Mise à jour en cours")]
+    [DataRow("succeeded", "Succeeded", "Réussi")]
+    [DataRow("failed", "Failed", "Échoué")]
+    [DataRow("deleting", "Deleting", "Suppression en cours")]
+    [DataRow("canceled", "Canceled", "Annulé")]
+    [DataRow("unrecognized-state", "Unknown", "Inconnu")]
+    public async Task AgentProvisioningStateIsLocalizedInTheLivePanel(string state, string english, string french)
+    {
+        foreach (var (culture, label, expected) in new[] { ("en-US", "Provisioning", english), ("fr-FR", "Provisionnement", french) })
+        {
+            using var selectedCulture = new TestCultureScope(culture);
+            using var context = new BunitContext();
+            var client = new Client();
+            context.Services.AddSingleton(TimeProvider.System);
+            context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
+            context.Services.AddSingleton<ISystemOperationsClient>(client);
+            var scope = ResourceScopeRef.Instance;
+            var component = context.Render<SystemOperationsPanel>(p => p.Add(v => v.Root, "root").Add(v => v.Context, scope).Add(v => v.Namespace, ResourceNamespace.Default));
+            await component.Find("input").ChangeAsync(true);
+            var facts = new SystemOperationalFacts("root", new(Guid.NewGuid(), scope, ResourceNamespace.Default, "Agent", "safe"),
+                "definition", state, "unknown", "unknown", null, [], scope, scope, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, "attested-window", false, []);
+            await client.Frames.Writer.WriteAsync(new(Guid.NewGuid(), 1, 0, "snapshot", DateTimeOffset.UnixEpoch, facts));
+            component.WaitForElement("dl");
+            var term = component.FindAll("dl dt").Single(item => item.TextContent == label);
+            Assert.AreEqual(expected, term.NextElementSibling?.TextContent, culture);
+            await component.Find("input").ChangeAsync(false);
+        }
+    }
+
     [TestMethod]
     public async Task StalledFrameCancelsBeforeIteratorDisposalAndClearsStaleFacts()
     {

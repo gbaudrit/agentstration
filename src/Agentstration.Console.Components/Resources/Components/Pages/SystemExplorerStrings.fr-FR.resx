@@ -152,6 +152,11 @@
   <data name="OpsState_ready" xml:space="preserve"><value>Prêt</value></data>
   <data name="OpsState_reconciling" xml:space="preserve"><value>Réconciliation en cours</value></data>
   <data name="OpsState_provisioning" xml:space="preserve"><value>Provisionnement</value></data>
+  <data name="OpsState_accepted" xml:space="preserve"><value>Accepté</value></data>
+  <data name="OpsState_validating" xml:space="preserve"><value>Validation en cours</value></data>
+  <data name="OpsState_creating" xml:space="preserve"><value>Création en cours</value></data>
+  <data name="OpsState_updating" xml:space="preserve"><value>Mise à jour en cours</value></data>
+  <data name="OpsState_canceled" xml:space="preserve"><value>Annulé</value></data>
   <data name="OpsState_deleting" xml:space="preserve"><value>Suppression en cours</value></data>
   <data name="OpsState_notprovisioned" xml:space="preserve"><value>Non provisionné</value></data>
 <data name="OpsConnecting" xml:space="preserve"><value>Connexion aux données autorisées…</value></data>
