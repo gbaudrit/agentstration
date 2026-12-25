@@ -15,6 +15,8 @@ public sealed class DataSourceQueryToolResolver(InternalMcpToolProjectionService
 {
     public Task<ToolRelayTarget> ResolveAsync(ResourceScopeRef consumer, CancellationToken ct) =>
         ResolveAsync(consumer, DataSourceQueryToolDefinitionProvider.Name, ct);
+    public Task<ToolRelayTarget> ResolveSnapshotAsync(ResourceScopeRef consumer, CancellationToken ct) =>
+        ResolveAsync(consumer, SnapshotQueryToolDefinitionProvider.Name, ct);
     public Task<ToolRelayTarget> ResolveGovernedAsync(ResourceScopeRef consumer, CancellationToken ct) =>
         ResolveAsync(consumer, GovernedDataSourceQueryToolDefinitionProvider.Name, ct);
 
@@ -95,7 +97,8 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
             var followCompatible = input.TryGetProperty("followCompatible", out var follow) && follow.GetBoolean();
             var observed = false;
             var result = await queries.ExecuteAsync(query, request, contract, acquisition, followCompatible,
-                invocation.ContextPreparationId, ct, usageEvidence is null ? null : ReportPreparationAsync);
+                invocation.ContextPreparationId, ct, throughTool: true,
+                observePreparation: usageEvidence is null ? null : ReportPreparationAsync);
             if (!observed && usageEvidence is not null && result.Result.AcquisitionUid != Guid.Empty)
                 await usageEvidence.RecordPreparationAsync(invocation, ExecutionCausalEvidenceKind.ReusedPreparation, null, ct);
             return JsonSerializer.SerializeToElement(result, Json);

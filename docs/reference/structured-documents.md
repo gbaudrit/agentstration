@@ -9,14 +9,18 @@ the Store, model revision, entity set and mapping. Acquisitions publish
 through ASC. Query and Tools use the retained publication. Content acquisition
 accepts a content-capable Storage or an explicitly enabled direct acquisition.
 
-The cutover in [#1457](https://github.com/gbaudrit/agentstration/issues/1457)
-has the following consumer inventory.
+[The original inventory](https://github.com/gbaudrit/agentstration/issues/1457#issuecomment-8024128563)
+and [the consumer review in #1970](https://github.com/gbaudrit/agentstration/issues/1970)
+track the move to Store ownership. See [updating existing configurations](storages.md#updating-existing-configurations)
+before deploying over an earlier development installation.
 
 | Consumer | Status |
 |---|---|
 | Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use Store receipts. The Data Source contract rejects collection fields. |
-| Storage Console, direct document endpoints and collection Tool relays | Removed. Governed Store writes and direct ingestion Tools are tracked in [#1468](https://github.com/gbaudrit/agentstration/issues/1468) and [#1469](https://github.com/gbaudrit/agentstration/issues/1469). |
-| PostgreSQL preview and Nantes fixtures | The Nantes Data Sources materialize into separate entity sets in two Stores, sharing one PostgreSQL JSONB Storage binding. |
+| Storage Console and API | Storage editing retains connection, configuration, limits and grants. Storage collection controls and routes are removed. Declare collections on the scoped Store. |
+| Direct document gateway and PostgreSQL | Core verifies the Store UID, collection UID, exact Storage binding and approved operations. The provider receives the selected Store declaration or model through ASC. |
+| Tools and retained readers | Query relays pin the published Query and use the selected acquisition. Immutable Store reads preserve the Store, model revision, EntitySet and publication. Document and batch Artifact identities include the owning Store UID. |
+| Nantes Bootstrap profile | Both Data Sources use direct content storage. The separate JSONB Storage supplies infrastructure for an explicitly configured Store. |
 | Structured Knowledge output and Snapshot queries | Preserve exact Store publications or use a declared Store ingestion design. Storage collection declarations no longer configure Knowledge. |
 
 ## Structured ingestion and document limits
@@ -90,12 +94,6 @@ Store materialization can read a sealed publication in bounded pages when the
 provider grants both document reads and OData queries. It verifies the whole
 membership and per-record digests before reconstructing the original order.
 
-## Previous collection design
-
-The sections below describe the previous collection contract and the remaining
-Knowledge implementation. The original delivery had a separate ASC content
-profile and an autonomous PostgreSQL JSONB provider.
-
 ## Contract and responsibilities
 
 | Boundary | Responsibility |
@@ -104,9 +102,10 @@ profile and an autonomous PostgreSQL JSONB provider.
 | ASC OData | Optional `odata/4.01@1.0` grammar/model binding through Microsoft.OData.Core; no generic public parser AST |
 | AEP | Authenticated contribution discovery, typed capabilities and the existing protected `/aep/storage/bindings` exchange |
 | Connected Service | Typed host, port, database, username and secured password exports; existing Parameter and Secret resolution |
-| Storage | Exact implementation/service/export pins, common operation envelope and logical collection declarations |
+| Storage | Exact implementation, service and export references and the common operation envelope |
+| Store | Logical collection declarations, policies, adopted models and EntitySets |
 | Infrastructure document gateway | Current scope, Use and permission checks; intersection and operation-specific narrowing; late AEP binding; audit and tracing |
-| ToolDefinitions / relays | Explicit immutable Tool publication; fixed Storage revision, collection, policy and profile |
+| ToolDefinitions / relays | Explicit immutable Tool publication with the approved operation, target and policy |
 | Knowledge | Acquisition/projection composition, immutable publication, canonical Artifact materializations, exact Snapshot selection and retention leases |
 
 No agent argument chooses a physical SQL schema, table, connection string or
@@ -290,7 +289,7 @@ string comparison semantics even when their date-time format is validated.
 Publishing one queryable record per array element uses `json.explode` with
 `path: /results` and the exact item schema. Configure it in Data Source or
 Knowledge binding transformations before materialization. One logical Artifact
-retains the collection identity, while Storage materializes independent records;
+retains the collection identity. The Store materializes independent records.
 `artifact.explode` separately creates multiple Artifacts. Schema selection alone
 does not extract data. The collection query model must describe the stored record,
 for example the sub-schema `/properties/results/items`, rather than the acquisition
@@ -357,8 +356,9 @@ require neither an LLM nor internet access at execution time.
 
 ```bash
 dotnet test --solution tests/Agentstration.Extensions.PostgreSql.slnx -c Release
-dotnet test --project tests/Agentstration.Api.Resources.Tests -c Release \
-  --filter 'FullyQualifiedName~TwoAgentRelaysUseLateBoundExports|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge'
+dotnet test --project tests/Agentstration.Api.DataSources.Tests -c Release \
+  --filter 'FullyQualifiedName~StorageCollectionsNoLongerExposeMutableRoutes|FullyQualifiedName~CollectionAdoptsExactParentSubschema|FullyQualifiedName~CollectionManagementAcceptsLocalSchemaDefinitions|FullyQualifiedName~StructuredStoreRetainsItsModelAndPublicationsAcrossCoreRestart' \
+  --minimum-expected-tests 4
 ```
 
 The PostgreSQL CI workflow supplies a disposable loopback database and runs the
@@ -369,10 +369,13 @@ blocked until maintainer UX approval and merge, as required by `AGENTS.md`.
 
 See ADRs [0220](../decisions/0220-asp-document-capabilities-and-open-query-profiles.md),
 [0221](../decisions/0221-bounded-standard-odata-query-profile.md),
-[0222](../decisions/0222-logical-document-collections-remain-storage-configuration.md),
 [0223](../decisions/0223-postgresql-jsonb-is-an-autonomous-asp-provider.md),
 [0224](../decisions/0224-structured-snapshots-pin-immutable-document-publications.md)
 and [0225](../decisions/0225-structured-storage-does-not-define-memory-policy.md).
+The Storage-owned design described in the proposal
+[ADR-0222](../decisions/0222-logical-document-collections-remain-storage-configuration.md)
+is historical. For current Store Profile selection, see
+[ADR-0311](../decisions/0311-store-profiles-select-storage-and-store-type.md).
 
 ### Knowledge Tool proposals and contribution selection
 

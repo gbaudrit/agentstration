@@ -355,7 +355,7 @@ public partial class PackProjectDetails
     }
     private string BindingKindLabel(PackBindingTargetKind kind) => T($"Binding.{kind}");
     private string PreviewMessage(string buildVersion) => preview?.CanInstall == true
-        ? T("BuildReadyForWorkspace", buildVersion)
+        ? T("BuildReadyForScope", buildVersion)
         : preview?.AlreadyInstalled == true
             ? T("BuildAlreadyInstalled", buildVersion)
             : T("BuildConflicts", buildVersion, preview?.Namespace.ToString() ?? string.Empty);

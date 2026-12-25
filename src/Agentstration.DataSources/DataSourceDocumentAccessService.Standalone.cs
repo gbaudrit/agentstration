@@ -25,10 +25,32 @@ public sealed partial class DataSourceDocumentAccessService
         catch (StoreException exception) { throw Error(exception.Code); }
     }
 
+    internal async Task<DataSourceDocumentQueryResult> QuerySnapshotAsync(DataSourceDocumentSelection selected,
+        SnapshotTarget target, DataSourceDocumentQueryRequest request, CancellationToken ct)
+    {
+        var caller = await RequireReadAsync(ct);
+        await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
+        await AuthorizeSourceAsync(selected, caller, ct);
+        var publication = target.Publication;
+        var address = publication.Address;
+        var retained = selected with
+        {
+            Source = new(address.Name, address.ScopeRef, address.Namespace),
+            SourceUid = publication.StoreUid,
+            AcquisitionScope = execution.ConsumerScope,
+            StorePublication = publication,
+            ReadModelRevisionUid = target.Evidence.ReadModelRevisionUid
+        };
+        return await QueryStandaloneAsync(retained, publication, request, caller, ct,
+            target.Consumer with { ConsumerScopeRef = execution.ConsumerScope });
+    }
+
     private async Task<DataSourceDocumentQueryResult> QueryStandaloneAsync(DataSourceDocumentSelection selection,
-        StoreMaterializationReference publication, DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct)
+        StoreMaterializationReference publication, DataSourceDocumentQueryRequest request, RequestContext caller, CancellationToken ct,
+        StorageResolutionContext? snapshotConsumer = null)
     {
         var consumer = ValidateStandaloneSelection(selection, publication);
+        if (snapshotConsumer is not null) consumer = snapshotConsumer;
         if (request.AcquisitionId is not null || request.Profile != selection.Contract.Profile)
             throw Error("data_source_document_query_invalid");
         var hash = Hash(selection);

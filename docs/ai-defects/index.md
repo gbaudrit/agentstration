@@ -8,7 +8,7 @@ An AI Defect CAR complements Architecture Decision Records: an ADR explains a si
 
 Create a CAR when an AI agent resolves an issue labeled `ai-defect`. The label is a provenance and quality signal, not an issue type or severity:
 
-- keep exactly one issue type label such as `bug` or `technical-task`;
+- keep the applicable non-review classification label such as `bug` or `technical-task`; native Review Tasks instead use the family and specialization labels from their dedicated review form;
 - assign priority independently from observed impact;
 - apply `ai-defect` to the corrective pull request so repository validation can require the CAR.
 

@@ -1,4 +1,4 @@
-# ADR-0323 — Project direct execution metrics from durable evidence
+# ADR-0325 — Project direct execution metrics from durable evidence
 
 ## Status
 

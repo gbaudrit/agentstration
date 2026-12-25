@@ -66,8 +66,8 @@ JSON storage accepts a collection of object records under one logical Artifact.
 By default the acquired root object is one record, with its root contract. Use
 `json.explode` and an exact item Schema to select `/results` into multiple records
 at Data Source transformations, on a Knowledge binding, or before publication.
-Document Storage writes one independently queryable row per record; built-in local
-Storage writes one physical JSON file per record. The whole Artifact remains a
+A structured Store writes one independently queryable row per record. Built-in
+local Storage writes one physical JSON file per record. The whole Artifact remains a
 single array with a derived collection contract. Its detail page shows membership
 and the row contract without reading the files, and explicitly reads a selected
 record on demand. `artifact.explode` instead creates independent Artifacts.
@@ -274,7 +274,7 @@ refresh failure leaves processing in progress and offers an explicit refresh.
 
 ## Querying structured acquisition content
 
-For a Data Source backed by structured document Storage, open **Content** and
+For a Data Source with a structured Store destination, open **Content** and
 choose a successful retained acquisition. Its query panel reads that acquisition's
 immutable publication. The acquired JSON preview remains available. Save the
 query under a display name and technical name to create an independent draft.
@@ -316,9 +316,11 @@ An OData payload such as `{"$select":"results"}` selects the envelope property;
 a matching item without filtering items inside the returned array. Per-item
 queries require an explicit transformation before publication.
 
-Storage administration configures collections and their contracts/capabilities;
-its query/Tool-publication block is no longer displayed. Underlying mutable
-document APIs remain available and do not address acquisition publications.
+Use Storage administration for the connection and provider limits. Manage
+document collections on the [Store](../reference/structured-documents.md#logical-collections).
+For structured ingestion, select a Store, an adopted model and a mapping to
+its EntitySet. Queries and Tools read the retained publication. The former
+Storage collection endpoints have been removed.
 
 See [ADR-0227](../decisions/0227-data-source-document-tools-select-latest-or-exact-acquisitions.md)
 and [ADR-0228](../decisions/0228-data-source-queries-evolve-independently-from-tool-exposures.md).

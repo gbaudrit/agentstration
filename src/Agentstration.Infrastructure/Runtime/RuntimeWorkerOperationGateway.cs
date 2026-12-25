@@ -371,6 +371,8 @@ public sealed class RuntimeWorkerOperationGateway(
                 BoundExposure = request.Tool.BoundExposure,
                 KnowledgeDataSource = request.ContextPreparation is null ? request.Tool.KnowledgeDataSource : null,
                 ContextPreparationId = request.ContextPreparation is null ? null : request.DeferredInvocationId ?? request.ToolCallId,
+                QueryDispatch = new($"{request.Agent.ParticipantId}:{request.Agent.RevisionUid:N}:{request.StepExecutionId:N}",
+                    request.ExecutionScopeRef, request.Tool.KnowledgeDataSource?.SnapshotRelease, request.TransientPayloads),
                 BoundParticipantId = request.Agent.ParticipantId,
                 BoundInvocationId = request.Tool.BoundExposure?.InvocationId,
                 BoundConsumerScope = request.LogicalScopeRef ?? request.ExecutionScopeRef,

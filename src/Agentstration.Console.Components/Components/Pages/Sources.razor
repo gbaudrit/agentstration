@@ -130,7 +130,27 @@ else
                     <section class="source-pack-bindings"><h3>@T("PackBindingsTitle")</h3><p>@T("PackBindingsHelp")</p>
                     @foreach (var binding in packPreview.Bindings)
                     {
-                        <FormField Label="@BindingKindLabel(binding.TargetKind)" Class="source-pack-binding"><LabelContent><span class="source-pack-binding-heading"><span><strong>@BindingKindLabel(binding.TargetKind)</strong><small><code>@binding.Name</code></small></span><StatusBadge Text="@(binding.Required ? T("Required") : T("Optional"))" Status="@(binding.Required ? UiStatus.Info : UiStatus.Neutral)" /></span></LabelContent><ChildContent><ClearableSelect TValue="string" Value="@Convert.ToString(PackBindingValue(binding.Name), System.Globalization.CultureInfo.InvariantCulture)" disabled="@packInstalling" ValueChanged="changed => SetPackBindingAsync(binding.Name, new ChangeEventArgs { Value = changed })"><option value="">@F("SelectPackBindingTarget", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>@if (!string.IsNullOrEmpty(PackBindingValue(binding.Name)) && !PackChoices(binding.TargetKind).Any(choice => choice.Key == PackBindingValue(binding.Name))) { <option value="@PackBindingValue(binding.Name)" disabled>@T("RetainedProvider")</option> }@if (PackInformationTargets.Supports(binding.TargetKind) && PackChoices(binding.TargetKind).Count == 0) { <option disabled>@T("NoBindingTarget")</option> }@foreach (var choice in PackChoices(binding.TargetKind)) { <option value="@choice.Key">@choice.Label</option> }</ClearableSelect></ChildContent></FormField>
+                        var selection = PackBindingValue(binding.Name);
+                        var choices = PackChoices(binding.TargetKind);
+                        <FormField Label="@BindingKindLabel(binding.TargetKind)" Class="source-pack-binding" Help="@(informationOptions.Selected(binding.TargetKind, selection)?.Label)">
+                            <LabelContent>
+                                <span class="source-pack-binding-heading">
+                                    <span><strong>@BindingKindLabel(binding.TargetKind)</strong><small><code>@binding.Name</code></small></span>
+                                    <StatusBadge Text="@(binding.Required ? T("Required") : T("Optional"))" Status="@(binding.Required ? UiStatus.Info : UiStatus.Neutral)" />
+                                </span>
+                            </LabelContent>
+                            <ChildContent>
+                                <ClearableSelect TValue="string" Value="@selection" disabled="@packInstalling" ValueChanged="changed => SetPackBindingAsync(binding.Name, new ChangeEventArgs { Value = changed })">
+                                    <option value="">@F("SelectPackBindingTarget", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>
+                                    @if (!string.IsNullOrEmpty(selection) && !choices.Any(choice => choice.Key == selection))
+                                    {
+                                        <option value="@selection" disabled>@T("RetainedProvider")</option>
+                                    }
+                                    @if (PackInformationTargets.Supports(binding.TargetKind) && choices.Count == 0) { <option disabled>@T("NoBindingTarget")</option> }
+                                    @foreach (var choice in choices) { <option value="@choice.Key">@choice.Label</option> }
+                                </ClearableSelect>
+                            </ChildContent>
+                        </FormField>
                     }
                     </section>
                 }

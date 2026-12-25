@@ -18,14 +18,35 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
     IResourceStore resources, IResourceAccessPolicyService access, DataSourceManagementService dataSources) : IKnowledgeUnitOperationTools
 {
     internal static bool SupportsDirectTool(StoreOperationRequirement operation) =>
-        operation is { Operation: "acquire" or "query", Profile: null, ProfileVersion: null };
+        operation is { Operation: "acquire" or "query" or KnowledgeToolNames.ListSnapshots, Profile: null, ProfileVersion: null };
 
     public async Task<KnowledgeUnitToolContract?> DescribeAsync(KnowledgeBindingResource binding, KnowledgeUnitBinding unit,
         StoreOperationRequirement operation, CancellationToken ct)
     {
         var scope = binding.ScopeRef!.Value;
         if (unit.DataSource is { } source)
-            return await DescribeDirectAsync(scope, source, unit.PublishedQueryTool, operation, ct);
+        {
+            var listing = operation.Operation == KnowledgeToolNames.ListSnapshots;
+            var contract = await DescribeDirectAsync(scope, source, listing ? unit.PublishedDiscoveryTool : unit.PublishedQueryTool, operation, ct);
+            if (contract is null || operation.Operation == "acquire") return contract;
+            var tool = (await resources.GetExactAsync<ToolResource>(contract.Source.Address, ct))?.Value;
+            if (tool is null) return null;
+            if (await queries.SnapshotAdmissionAsync(tool, null, ct) is { } snapshot)
+            {
+                if (listing != snapshot.Offer.Discovery) return null;
+                var version = (await resources.GetExactAsync<KnowledgeVersionResource>(binding.Definition.Version.Address, ct))?.Value;
+                if (version is null || version.Uid != binding.Definition.Version.Uid || version.Digest != binding.Definition.Version.Digest
+                    || version.KnowledgeUid != snapshot.Policy.KnowledgeUid || version.Version != snapshot.Offer.Release
+                    || !version.Units.Any(u => u.Uid == unit.UnitUid && u.Definition.Key == snapshot.Policy.Unit)) return null;
+                return contract with
+                {
+                    Snapshot = snapshot.Offer,
+                    MappingDigest = Convert.ToHexStringLower(SHA256.HashData(
+                        JsonSerializer.SerializeToUtf8Bytes(new { contract.MappingDigest, snapshot.Offer, version.Digest })))
+                };
+            }
+            return listing ? null : contract;
+        }
 
         var profile = unit.StoreProfile;
         if (profile is null && unit.ExistingStore is { } existing)
@@ -64,7 +85,8 @@ internal sealed class KnowledgeUnitOperationTools(StoreBoundToolInvoker storeToo
         var selected = available.Where(item => item.Tool == selection && !item.Generic && !item.Legacy
             && item.Acquisition is null && (item.Exposed || plannedReactivation && item.Managed))
             .Take(2).ToArray();
-        if (selected is not [var query]) return null;
+        if (selected is not [var query]
+            || (query.Snapshot?.Discovery == true) != (operation.Operation == KnowledgeToolNames.ListSnapshots)) return null;
         var tool = (await resources.GetExactAsync<ToolResource>(new(toolScope, toolNamespace, ToolResourceKinds.Tool, selection.Name), ct))?.Value;
         if (tool is null || !tool.Definition.Enabled || tool.Definition.Schema is not { } schema
             || tool.Definition.Provider is not { ScopeRef: { } providerScope, Namespace: { } providerNamespace } providerRef)

@@ -1012,12 +1012,19 @@ public sealed partial class KnowledgeSourceEditorTests
                 ? Task.FromResult(new ResourceSnapshot<ProjectionResource>(source, "\"etag-2\""))
                 : throw new NotSupportedException();
         }
-        public Task<ResourceSnapshot<ProjectionResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string etag, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<ResourceSnapshot<ProjectionResource>> SetEnabledAsync(ResourceNamespace @namespace, string name, bool enabled, string etag, CancellationToken cancellationToken = default)
+        {
+            if (source is null) throw new NotSupportedException();
+            source = source with { Definition = source.Definition with { Enabled = enabled } };
+            return Task.FromResult(new ResourceSnapshot<ProjectionResource>(source, CurrentEtag));
+        }
         public Task DeleteAsync(ResourceNamespace @namespace, string name, string etag, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<KnowledgeSourceReadiness> GetReadinessAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken = default)
         {
             ReadinessCalls++;
             if (DependenciesStale) return Task.FromResult(new KnowledgeSourceReadiness(false, false, null, ["Pinned Data Source dependency for binding 'documentation' is stale."]));
+            if (source is { Definition.Enabled: false, Composition: not null })
+                return Task.FromResult(new KnowledgeSourceReadiness(false, false, null, ["KnowledgeSource is disabled."], source.Composition.ProjectionFlow));
             return source is { Definition.Enabled: false, Composition: null }
                 ? Task.FromResult(new KnowledgeSourceReadiness(false, false, null, ["Non-executable draft"]))
                 : Task.FromResult(new KnowledgeSourceReadiness(true, true,

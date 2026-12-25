@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Resources;
 using Agentstration.Stores;
 
@@ -12,7 +13,11 @@ public sealed record KnowledgeToolExecution(bool Deferred, TimeSpan AttemptTimeo
 
 public sealed record KnowledgeUnitToolContract(KnowledgeOperationToolReference Source, string MappingDigest, JsonElement CallerSchema,
     JsonElement? OutputSchema, string Label, string? Description, bool RequiresApproval, StoreProfileVersionReference? StoreProfile,
-    KnowledgeToolExecution Execution);
+    KnowledgeToolExecution Execution)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DataSourceSnapshotTool? Snapshot { get; init; }
+}
 
 public sealed record KnowledgeUnitToolOffer(Guid UnitUid, string UnitKey, StoreOperationRequirement Operation,
     string Name, string? Description, KnowledgeUnitToolContract Contract)
@@ -24,6 +29,13 @@ public sealed record KnowledgeUnitToolOffer(Guid UnitUid, string UnitKey, StoreO
 
 public static class KnowledgeToolNames
 {
+    public const string ListSnapshots = "list_snapshots";
+
+    public static bool OffersDiscovery(KnowledgeVersionResource version, string unit, Guid sourceUid) =>
+        version.Manifest?.Operations.Any(operation => operation.Unit == unit && operation.Discovery &&
+            operation.Tools.Any(tool => tool.Discovery) && version.Components?.Any(component =>
+                component.Unit == unit && component.Query == operation.Query && component.SourceUid == sourceUid) == true) == true;
+
     public static string Normalize(string value) => string.Concat(value.Select(character =>
         char.IsAsciiLetterOrDigit(character) ? char.ToLowerInvariant(character) : '_'));
 

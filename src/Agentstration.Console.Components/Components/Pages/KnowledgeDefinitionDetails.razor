@@ -1,6 +1,7 @@
 @page "/knowledge/definitions/new"
 @page "/knowledge/definitions/{Name}"
 @using Agentstration.Knowledge.Contracts
+@using System.Text.Json
 @using Agentstration.Stores
 @implements IDisposable
 @inject KnowledgeDefinitionsApiClient Client
@@ -62,7 +63,7 @@ else
         <AdditionalContent Context="section">
             @if (section == "versions" && saved is not null)
             {
-                <KnowledgeVersionsPanel @key="(saved.Value.Uid, BindingOwner)" Definition="saved" BindingOwner="BindingOwner"
+                <KnowledgeVersionsPanel @key="(saved.Value.Uid, BindingOwner)" Definition="saved" DefinitionChanged="LifecycleChanged" BindingOwner="BindingOwner"
                     CanPublish="@(CanEdit && !dirty)" CanEditBindings="@Context.HasPermission(AuthorizationPermissions.ResourcesWrite)" />
             }
         </AdditionalContent>
@@ -92,11 +93,25 @@ else
     private ResourceScopeRef? creationScope;
     private string name = "", displayName = "", resourceNamespace = ResourceNamespace.Default.Value, labels = "";
     private string? error, description;
+    private string manifest = "";
+    private bool invalidManifest;
+    private KnowledgeReleaseManifest? release;
+    private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private const string ExampleManifest = """
+        {
+          "operations": [{
+            "unit": "articles", "query": "titles", "queryVersion": "1.0.0",
+            "fields": [{ "name": "title", "return": true, "filter": false, "sort": false }],
+            "members": ["news"], "current": true, "exact": true,
+            "tools": [{ "name": "SearchArticles", "version": "1.0.0", "current": true, "exact": true }]
+          }]
+        }
+        """;
     private bool busy, dirty;
     private bool CanEdit => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
         && (Name is null || saved is not null && saved.Value.ScopeRef == Owner
             && ResourceOwnershipContext.CanManage(saved.Value.ScopeRef, Services));
-    private bool Complete => !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName)
+    private bool Complete => !invalidManifest && !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName)
         && units.All(unit => !string.IsNullOrWhiteSpace(unit.Key) && !string.IsNullOrWhiteSpace(unit.Description) && !unit.InvalidOperation);
     private ResourceScopeRef Owner => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? ResourceScopeRef.Instance.Value);
     private ResourceScopeRef BindingOwner => ResourceScopeRef.Parse(Context.Current?.SelectedScopeRef ?? Owner.Value);
@@ -193,7 +208,41 @@ else
         {
             <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="Add"><UiIcon Name="plus" /> @T("AddUnit")</button></FormActions>
         }
+        <FormSection Title="@T("ReleaseManifest")">
+            <FormField Label="@T("ReleaseManifest")" Help="@T("ReleaseHelp")">
+                <ChildContent>
+                    <ClearableText Multiline @bind-Value="manifest" @bind-Value:after="ManifestChanged" Disabled="@(!CanEdit || busy)"
+                        class="form-code-editor" rows="8" maxlength="65536" data-testid="knowledge-release-manifest" />
+                </ChildContent>
+                <Validation>
+                    @if (invalidManifest)
+                    {
+                        <span class="validation-message" data-testid="knowledge-release-invalid">@T("ReleaseInvalid")</span>
+                    }
+                </Validation>
+            </FormField>
+            <details><summary>@T("ReleaseExample")</summary><pre><code>@ExampleManifest</code></pre></details>
+        </FormSection>
     </text>;
+
+    private void ManifestChanged()
+    {
+        Changed();
+        invalidManifest = false;
+        release = null;
+        if (string.IsNullOrWhiteSpace(manifest)) return;
+        try
+        {
+            release = JsonSerializer.Deserialize<KnowledgeReleaseManifest>(manifest, ManifestJson);
+            invalidManifest = release?.Operations is not { Count: > 0 and <= 64 };
+        }
+        catch (JsonException) { invalidManifest = true; }
+    }
+
+    private void LifecycleChanged(ResourceSnapshot<KnowledgeResource> value)
+    {
+        if (saved?.Value.Uid == value.Value.Uid) saved = value;
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -253,6 +302,9 @@ else
 
     private void Discard()
     {
+        release = saved?.Value.Definition.Manifest;
+        manifest = release is null ? "" : JsonSerializer.Serialize(release, ManifestJson);
+        invalidManifest = false;
         displayName = saved?.Value.Definition.DisplayName ?? "";
         name = saved?.Value.Name ?? "";
         description = saved?.Value.Definition.Description ?? "";
@@ -286,7 +338,7 @@ else
         var unitDefinitions = units.Select(unit => new KnowledgeUnitDefinition(unit.Key.Trim(), unit.Description.Trim(), unit.Required,
             unit.Requirements with { Operations = unit.Operations.ToArray() })).ToArray();
         var result = await Client.SaveAsync(new CreateKnowledgeRequest(name, new(displayName, unitDefinitions, description,
-            saved?.Value.Definition.Enabled ?? true), Name is null ? creationScope ?? Owner : Owner, ResourceNamespace.Parse(resourceNamespace))
+            saved?.Value.Definition.Enabled ?? true) { Manifest = release }, Name is null ? creationScope ?? Owner : Owner, ResourceNamespace.Parse(resourceNamespace))
             { Tags = Name is null ? AgentEditorModel.ParseMap(labels, "tag") : null },
             saved is null ? null : Address(saved.Value), saved?.ETag, cancellation.Token);
         saved = result;

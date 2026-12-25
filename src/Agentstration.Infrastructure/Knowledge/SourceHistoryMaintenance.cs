@@ -180,7 +180,7 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         if (autonomous && !partition.Any(snapshot => snapshot.Uid == observed.Value.ActiveSnapshotUid && policyFor(snapshot) is not null))
             return;
         var now = clock.GetUtcNow();
-        var eligible = partition.Where(snapshot => snapshot.Uid != observed.Value.ActiveSnapshotUid
+        var eligible = partition.Where(snapshot => !IsDesignated(observed.Value, snapshot.Uid)
             && !observed.Value.RetiredSnapshots.ContainsKey(snapshot.Uid) && policyFor(snapshot) is { } policy
             && (!policy.KeepHistory || snapshot.PublishedAt + policy.HistoryRetention <= now));
         foreach (var snapshot in Batch(eligible.OrderBy(value => value.PublishedAt).ThenBy(value => value.Uid), round, 16, out _))
@@ -190,12 +190,15 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         }
     }
 
+    private static bool IsDesignated(KnowledgeSnapshotObservedResource state, Guid uid) =>
+        state.ActiveSnapshotUid == uid || state.KnowledgeHeads?.Values.Any(head => head.Uid == uid) == true;
+
     private async Task RetireSnapshotAsync(ScopedResourceAddress key, KnowledgeSnapshotResource snapshot,
         IReadOnlyList<KnowledgeSnapshotResource> all, bool autonomous, CancellationToken ct)
     {
         var scope = key.ScopeRef;
         var observed = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));
-        if (observed is null || observed.Value.ActiveSnapshotUid == snapshot.Uid || observed.Value.RetiredSnapshots.ContainsKey(snapshot.Uid)) return;
+        if (observed is null || IsDesignated(observed.Value, snapshot.Uid) || observed.Value.RetiredSnapshots.ContainsKey(snapshot.Uid)) return;
         var pendingBeforeClaim = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, ct);
         if (pendingBeforeClaim.Any(value => value.Value.Name == snapshot.ProjectionId && value.Value.State == KnowledgeProjectionState.Running)) return;
         var claimed = observed.Value.RetiringSnapshots.Contains(snapshot.Uid) ? observed
@@ -213,7 +216,7 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         var projections = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, ct);
         if (projections.Any(value => value.Value.Name == snapshot.ProjectionId && value.Value.State == KnowledgeProjectionState.Running)) return;
         var states = await WorkspaceListAsync<KnowledgeSnapshotObservedResource>(KnowledgeResourceKinds.KnowledgeSnapshotObservedState, ct);
-        if (states.Any(value => value.Value.ActiveSnapshotUid == snapshot.Uid)) return;
+        if (states.Any(value => IsDesignated(value.Value, snapshot.Uid))) return;
         var retired = RetiredSnapshots(states);
         var success = true;
         var acquisitions = autonomous
@@ -242,7 +245,7 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
             success &= await publications.RetireAsync(reference, ct);
         }
         var latest = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));
-        if (latest is null || latest.Value.ActiveSnapshotUid == snapshot.Uid) return;
+        if (latest is null || IsDesignated(latest.Value, snapshot.Uid)) return;
         var retiredInPartition = latest.Value.RetiredSnapshots.ToDictionary(pair => pair.Key, pair => pair.Value);
         if (success) retiredInPartition[snapshot.Uid] = clock.GetUtcNow();
         _ = await InWorkspaceAsync(() => resources.PutExactAsync(scope, latest.Value with

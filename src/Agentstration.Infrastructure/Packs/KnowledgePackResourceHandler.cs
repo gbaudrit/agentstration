@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Packs;
@@ -23,7 +22,7 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
             if (!declaration.Definition.Enabled)
                 throw new PackValidationException("knowledge_definition_disabled", "A disabled Knowledge definition cannot be published.");
             SchemaManagementService.ValidatePublicationVersion(version);
-            if (plan.Managed && await ExistsAsync(plan.Namespace, resource.Name, ct))
+            if (declaration.Definition.Manifest is not null || plan.Managed && await ExistsAsync(plan.Namespace, resource.Name, ct))
                 await ValidateRetainedPublicationAsync(Address(plan.Namespace, resource.Name), version, declaration.Definition, ct);
         }
     }
@@ -66,7 +65,7 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
     {
         var declaration = Read(resource);
         var address = Address(ns, resource.Name);
-        if (etag is not null && declaration.Publication is { } requested)
+        if ((etag is not null || declaration.Definition.Manifest is not null) && declaration.Publication is { } requested)
             await ValidateRetainedPublicationAsync(address, requested, declaration.Definition, ct);
         var saved = etag is null
             ? await knowledge.CreateAsync(new(resource.Name, declaration.Definition, address.ScopeRef, ns), ct)
@@ -76,22 +75,25 @@ internal sealed class KnowledgePackResourceHandler(KnowledgeDefinitionService kn
 
     public async Task PublishAsync(PackResourceDocument resource, ManagedPackResource saved, CancellationToken ct)
     {
-        if (Read(resource).Publication is { } version)
-            await knowledge.PublishAsync(Address(saved.Namespace, saved.Name), version, saved.VersionToken, ct);
+        var declaration = Read(resource);
+        if (declaration.Publication is not { } version) return;
+        var address = Address(saved.Namespace, saved.Name);
+        if (declaration.Definition.Manifest is not null &&
+            await knowledge.ValidatePublicationAsync(address, version, declaration.Definition, ct))
+        {
+            var owner = await knowledge.GetAsync(address, ct);
+            if (owner.ETag != saved.VersionToken) throw new ResourceConcurrencyException("Refresh the managed Knowledge before publication.");
+            return;
+        }
+        await knowledge.PublishAsync(address, version, saved.VersionToken, ct);
     }
 
     private async Task ValidateRetainedPublicationAsync(ScopedResourceAddress address, string version,
         KnowledgeDefinition desired, CancellationToken ct)
     {
-        try
-        {
-            var retained = (await knowledge.GetVersionAsync(address, version, ct)).Value;
-            var published = new KnowledgeDefinition(retained.DisplayName, retained.Units.Select(unit => unit.Definition).ToArray(),
-                retained.Description);
-            if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(published), JsonSerializer.SerializeToElement(desired)))
-                throw new ResourceConcurrencyException("This Knowledge version already has another publication.");
-        }
-        catch (KnowledgeProjectionException exception) when (exception.Code == "knowledge_version_unavailable") { }
+        try { _ = await knowledge.ValidatePublicationAsync(address, version, desired, ct); }
+        catch (KnowledgeProjectionException exception)
+        { throw new PackValidationException(exception.Code, exception.Message); }
     }
 
     private ScopedResourceAddress Address(ResourceNamespace ns, string name) =>

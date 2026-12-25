@@ -69,6 +69,20 @@ foreach ($name in @('DotnetSelected', 'AepSelected', 'ExtensionImagesSelected'))
     Must-Fail { & $gate @failure } "Required validation accepted a missing selection: $name"
 }
 $ci = Get-Content (Join-Path $root '.github/workflows/ci.yml') -Raw
+# Assert-CoverageInventory above proves the two solution files partition Integration.
+# Check that the uninstrumented matrix actually runs each of them and Fast once.
+$functional = ($ci -split '(?m)^  functional-tests:')[1] -split '(?m)^  [a-z][a-z-]*:' | Select-Object -First 1
+$rows = [regex]::Matches($functional, '(?m)^          - lane: (\S+)\s+solution: (\S+)\s+minimum-tests: (\d+)\s+parallel-modules: (\d+)')
+Require ($rows.Count -eq 3 -and [regex]::Matches($functional, '(?m)^\s*- lane:').Count -eq 3) 'Expected Fast and two Integration jobs.'
+$expected = @{ Fast = 'Fast 4144 4'; 'Integration-A' = 'CoverageA 563 2'; 'Integration-B' = 'CoverageB 904 2' }
+foreach ($row in $rows) {
+    $lane = $row.Groups[1].Value
+    $settings = ($row.Groups[2..4].Value -join ' ')
+    Require ($expected[$lane] -eq $settings) "Missing, duplicate or incorrect functional lane: $lane"
+    $expected.Remove($lane)
+}
+Require ($functional.Contains('dotnet test --solution Agentstration.Tests.${{ matrix.solution }}.slnx --configuration Release --no-build --minimum-expected-tests ${{ matrix.minimum-tests }} --max-parallel-test-modules ${{ matrix.parallel-modules }}')) 'Use the checked solution and execution limits.'
+Require ($functional -notmatch '--(coverage|filter)' -and $functional.Contains('fail-fast: false')) 'Functional jobs must run all cases without coverage collection.'
 Require ($ci.Contains('needs: [changes, build, functional-tests, aep-tests, extension-images]')) 'The required check must wait for the selected image validation.'
 Require ($ci.Contains('EXTENSION_IMAGES_SELECTED: ${{ needs.changes.outputs.extension-images }}') -and $ci.Contains('EXTENSION_IMAGES_RESULT: ${{ needs.extension-images.result }}')) 'The result gate must receive image selection and status.'
 Require ($ci.Contains('run: ./scripts/ci/assert-validation-results.ps1')) 'CI must execute the tested result gate.'

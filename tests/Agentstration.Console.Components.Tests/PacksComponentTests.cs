@@ -140,7 +140,16 @@ public sealed class PacksComponentTests
         var select = page.WaitForElement(".pack-binding-editor select");
         StringAssert.Contains(select.TextContent, "Shared documentation");
         Assert.IsTrue(page.FindAll("button").Single(button => button.TextContent.Trim() == "Install Pack").HasAttribute("disabled"));
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.BackupSelection });
+        var descriptionId = select.GetAttribute("aria-describedby");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(descriptionId));
+        StringAssert.Contains(page.Find($"#{descriptionId}").TextContent, "Shared documentation — /instance · catalog/docs-backup");
+        await select.ChangeAsync(new() { Value = string.Empty });
+        Assert.IsFalse(page.Find($"#{descriptionId}").TextContent.Contains("Shared documentation", StringComparison.Ordinal));
+        Assert.IsTrue(page.FindAll("button").Single(button => button.TextContent.Trim() == "Install Pack").HasAttribute("disabled"));
         await select.ChangeAsync(new() { Value = PackCatalogHandler.Selection });
+        StringAssert.Contains(page.Find($"#{descriptionId}").TextContent, "Shared documentation — /instance · catalog/docs");
+        Assert.IsFalse(page.Find($"#{descriptionId}").TextContent.Contains("docs-backup", StringComparison.Ordinal));
         await page.FindAll("button").Single(button => button.TextContent.Trim() == "Install Pack").ClickAsync(new());
         Assert.AreEqual(false, client.LastReplaceExisting);
         Assert.AreEqual(new ResourceReference("docs", ResourceScopeRef.Instance, new("catalog")), client.LastBindings.Single().Target);

@@ -37,6 +37,29 @@ internal static class KnowledgeDefinitionEndpoints
                     http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
             .Produces<KnowledgeResource>().WithSummary("Edit a Knowledge definition")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapPut("/{name}/majors/{major:int}", (string scopeRef, string? resourceNamespace, string name, int major,
+            SetKnowledgeMajorStateRequest body, HttpContext http, KnowledgeDefinitionService service, CancellationToken ct) =>
+                KnowledgeProjectionEndpoints.ExecuteAsync(async () => Result(await service.SetMajorStateAsync(
+                    Address(scopeRef, resourceNamespace, name), major, body.State, http.Request.Headers.IfMatch.FirstOrDefault(), ct), http.Response)))
+            .Produces<KnowledgeResource>().WithSummary("Change the lifecycle of a published Knowledge major")
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
+        group.MapGet("/projections/{name}/releases", (string name, Guid uid, string scopeRef, string? resourceNamespace,
+            int? skip, int? take, HttpRequest http, KnowledgeDefinitionService service, CancellationToken ct) =>
+                KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
+                {
+                    var offset = skip ?? 0;
+                    var limit = take ?? 50;
+                    if (offset < 0 || limit is < 1 or > 100)
+                        throw new KnowledgeProjectionException("knowledge_page_invalid", "The requested Knowledge release page is invalid.");
+                    var producer = new ScopedResourceAddress(ResourceScopeRef.Parse(scopeRef),
+                        ResourceNamespace.Parse(resourceNamespace), ProjectionKinds.Projection, name);
+                    var page = await service.ListProjectionReleasesAsync(producer, uid, offset, limit + 1, ct);
+                    var next = page.Count > limit
+                        ? $"{http.Path}?uid={uid:D}&scopeRef={Uri.EscapeDataString(scopeRef)}&resourceNamespace={Uri.EscapeDataString(producer.Namespace.Value)}&skip={checked(offset + limit)}&take={limit}"
+                        : null;
+                    return Results.Ok(new PagedResponse<KnowledgeVersionResource>(page.Take(limit).ToArray(), next));
+                })).Produces<PagedResponse<KnowledgeVersionResource>>().WithSummary("List active Knowledge releases for a Projection")
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources);
         group.MapGet("/{name}/versions", (string scopeRef, string? resourceNamespace, string name, int? skip, int? take,
             HttpRequest http, KnowledgeDefinitionService service, CancellationToken ct) => KnowledgeProjectionEndpoints.ExecuteAsync(async () =>
             {

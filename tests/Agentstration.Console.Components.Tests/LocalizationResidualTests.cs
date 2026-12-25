@@ -55,6 +55,10 @@ public sealed class LocalizationResidualTests
             Assert.AreEqual("Bootstrap", L<BootstrapProfilesStrings>(services)["Title"].Value);
             Assert.AreEqual("Sélectionner une ressource compatible", L<BootstrapProfilesStrings>(services)["SelectCompatibleResource"].Value);
             Assert.AreEqual("Profil de modèle", L<BootstrapProfilesStrings>(services)["BindingTargetKind.ModelProfile"].Value);
+            Assert.Contains("Déclarez les collections de documents sur le Store",
+                L<BootstrapProfilesStrings>(services)["Diagnostic.bootstrap_storage_collections_require_store"].Value);
+            Assert.Contains("sélectionnez un Store, un modèle adopté et un mappage",
+                L<BootstrapProfilesStrings>(services)["Diagnostic.bootstrap_dataset_collection_retired"].Value);
         }
         finally { CultureInfo.CurrentCulture = originalCulture; CultureInfo.CurrentUICulture = originalUiCulture; }
     }

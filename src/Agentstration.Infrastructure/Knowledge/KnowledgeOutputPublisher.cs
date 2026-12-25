@@ -145,7 +145,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 : await publications.PrepareAsync(target!, projection.Name + ":" + item.ArtifactId, bytes, cancellationToken);
             result.Add(new()
             {
-                Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, item.ArtifactId),
+                Contribution = KnowledgeContributions.ForPublication(source.Uid, projection, item),
                 ArtifactId = item.ArtifactId,
                 Content = reference,
                 DataContract = contract,
@@ -181,7 +181,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                     result.Add(new()
                     {
                         ArtifactId = item.ArtifactId,
-                        Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, item.ArtifactId),
+                        Contribution = KnowledgeContributions.ForPublication(source.Uid, projection, item),
                         Content = reference,
                         DataContract = JsonRecordProjection.Collection(record, allowEmpty: true, maximumRecords: receipt.Count),
                         RecordContract = record,
@@ -230,6 +230,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                         Provenance: item.Provenance), cancellationToken);
                 catalogued.Add(item with
                 {
+                    PreparedArtifactId = projection.KnowledgeVersion is null ? null : item.ArtifactId,
                     ArtifactId = artifact.ArtifactId.ToString(),
                     ProducerFlowRunId = artifact.ProducerFlowRunId,
                     ProducerFlowStepId = artifact.ProducerFlowStepId,

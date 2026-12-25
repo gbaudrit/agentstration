@@ -17,6 +17,7 @@ using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -789,14 +790,32 @@ public sealed partial class StorageApiTests : ModelManagementApiTestBase
     [TestMethod]
     public async Task HttpUpdatesRequireETagAndExplicitReconciliation()
     {
-        await using var factory = Factory();
+        // Development throws on JSON binding failures before the Storage handlers execute.
+        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true)));
         using var client = factory.CreateClient();
         var scope = await TenantScope(client);
         SelectConsoleContext(client, scope);
         var type = await CreateType(client, scope);
-        using var response = await client.PostAsJsonAsync("/api/storages", new CreateStorageRequest("concurrent", Properties(type), scope));
+        var create = new CreateStorageRequest("concurrent", Properties(type), scope);
+        var obsolete = JsonSerializer.SerializeToNode(create, JsonSerializerOptions.Web)!;
+        obsolete["properties"]!["collections"] = JsonSerializer.SerializeToNode(new[] { new { name = "retired-collection" } });
+        using var rejected = await client.PostAsJsonAsync("/api/storages", obsolete);
+        await InvalidStorageBody(rejected);
+        using var missingName = await client.GetAsync($"/api/storages/concurrent?scopeRef={Uri.EscapeDataString(scope.Value)}");
+        await Status(missingName, HttpStatusCode.NotFound);
+
+        using var response = await client.PostAsJsonAsync("/api/storages", create);
         await Status(response, HttpStatusCode.Created);
         var resource = (await response.Content.ReadFromJsonAsync<StorageResource>())!;
+        var edit = JsonSerializer.SerializeToNode(new PutStorageRequest(resource.Definition), JsonSerializerOptions.Web)!;
+        edit["properties"]!["Collections"] = new System.Text.Json.Nodes.JsonArray();
+        using var update = await Send(client, HttpMethod.Put, Path(resource), edit, resource.ETag!);
+        await InvalidStorageBody(update);
+        using var reconcile = await Send(client, HttpMethod.Post, Path(resource, "/reconcile"), edit, resource.ETag!);
+        await InvalidStorageBody(reconcile);
+        Assert.AreEqual(resource.ETag, (await client.GetFromJsonAsync<StorageResource>(Path(resource)))!.ETag);
+        Assert.IsEmpty((await client.GetFromJsonAsync<PagedResponse<StoreResource>>("/api/stores"))!.Value);
         using var missing = await client.PutAsJsonAsync(Path(resource), new PutStorageRequest(resource.Definition));
         await Problem(missing, (HttpStatusCode)428, "storage_etag_required");
         using var first = await Send(client, HttpMethod.Put, Path(resource), new PutStorageRequest(resource.Definition with { DisplayName = "Changed" }), resource.ETag!);
@@ -1150,6 +1169,16 @@ public sealed partial class StorageApiTests : ModelManagementApiTestBase
     }
     private static async Task Status(HttpResponseMessage response, HttpStatusCode status) =>
         Assert.AreEqual(status, response.StatusCode, await response.Content.ReadAsStringAsync());
+    private static async Task InvalidStorageBody(HttpResponseMessage response)
+    {
+        await Status(response, HttpStatusCode.BadRequest);
+        Assert.AreEqual("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("retired-collection", body);
+        using var json = JsonDocument.Parse(body);
+        Assert.AreEqual(400, json.RootElement.GetProperty("status").GetInt32());
+    }
+
     private static async Task Problem(HttpResponseMessage response, HttpStatusCode status, string code)
     {
         await Status(response, status);

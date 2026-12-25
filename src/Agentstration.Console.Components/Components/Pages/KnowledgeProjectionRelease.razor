@@ -1,0 +1,90 @@
+@using Agentstration.Knowledge.Contracts
+@implements IDisposable
+@inject KnowledgeDefinitionsApiClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+
+<FormField Label="@T("Label")" Help="@T("Help")">
+    <ClearableSelect TValue="string" @bind-Value="selection" @bind-Value:after="SelectAsync"
+        Disabled="@(Disabled || busy || failed)" data-testid="projection-release">
+        <option value="">@T("None")</option>
+        @if (Value is not null && !versions.Any(item => Reference(item) == Value))
+        {
+            <option disabled value="@Key(Value)">@T("Unavailable")</option>
+        }
+        @foreach (var version in versions)
+        {
+            <option value="@Key(Reference(version))">@version.Knowledge.Name · @version.Version</option>
+        }
+    </ClearableSelect>
+    @if (Value is not null)
+    {
+        <details><summary>@T("Identity")</summary><code>@Value.Uid</code> · <code>@Value.Digest</code></details>
+    }
+    @if (busy) { <LoadingState /> }
+    else if (failed)
+    {
+        <p role="alert">@T("Failed")</p>
+        <button type="button" class="button-secondary" @onclick="LoadAsync">@T("Retry")</button>
+    }
+    else if (Value is not null && !versions.Any(item => Reference(item) == Value))
+    {
+        <p role="status">@T("Unavailable")</p>
+    }
+    else if (versions.Count == 0) { <p role="status">@T("Empty")</p> }
+</FormField>
+
+@code {
+    [Parameter, EditorRequired] public ProjectionResource Projection { get; set; } = null!;
+    [Parameter] public KnowledgeVersionReference? Value { get; set; }
+    [Parameter] public EventCallback<KnowledgeVersionReference?> ValueChanged { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<KnowledgeVersionResource> versions = [];
+    private bool busy, failed;
+    private string selection = "";
+    private string T(string key) => Localizer["ProjectionRelease." + key].Value;
+    private static string Key(KnowledgeVersionReference? reference) =>
+        reference is null ? "" : $"{reference.Uid:D}/{reference.Digest}";
+
+    private static KnowledgeVersionReference Reference(KnowledgeVersionResource release) =>
+        new(new(release.ScopeRef!.Value, release.Namespace, release.Kind, release.Name), release.Uid, release.Digest);
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+    protected override void OnParametersSet() => selection = Key(Value);
+
+    private async Task LoadAsync()
+    {
+        busy = true;
+        failed = false;
+        try
+        {
+            var result = new List<KnowledgeVersionResource>();
+            for (var skip = 0; ; skip += 100)
+            {
+                var page = await Client.ListProjectionReleasesAsync(Projection, skip, 100, cancellation.Token);
+                result.AddRange(page.Value.Where(release =>
+                    release.ScopeRef == Projection.ScopeRef && release.Namespace == Projection.Namespace &&
+                    release.Kind == KnowledgeKinds.Version && release.Manifest is not null &&
+                    release.Components?.Any(component => component.ProjectionUid == Projection.Uid) == true));
+                if (page.NextLink is null || page.Value.Count == 0) break;
+            }
+            versions = result;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or
+            InvalidOperationException or JsonException or OperationCanceledException)
+        { failed = true; }
+        finally { busy = false; }
+    }
+
+    private async Task SelectAsync()
+    {
+        if (Disabled || busy || failed) return;
+        var chosen = versions.Select(Reference).SingleOrDefault(item => Key(item) == selection);
+        if (chosen is not null || string.IsNullOrEmpty(selection)) await ValueChanged.InvokeAsync(chosen);
+        else selection = Key(Value);
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}
