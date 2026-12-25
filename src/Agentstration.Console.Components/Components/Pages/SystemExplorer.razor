@@ -194,8 +194,10 @@
                 {
                     <div class="explorer-canvas">
                         <SystemGraphDiagram @ref="diagram" @key="(revision, windowOffset, Perspective, technicalDiagram, maximized)" Page="visualPage!" FillContainer Options="EffectiveDiagramOptions" LoadingChanged="DiagramLoadingChanged" RelationshipLabels="RelationshipLabels" OverlayNotes="overlayNotes" Label="@T("DiagramLabel")" Selected="Select" LinkSelected="SelectLink" Failed="DiagramFailed" />
-                        <div class="explorer-viewport" role="group" aria-label="@T("RelationsViewport")"><button class="icon-button" type="button" title="@T("RelationsZoomIn")" aria-label="@T("RelationsZoomIn")" @onclick="() => diagram?.ZoomInAsync() ?? Task.CompletedTask">+</button><button class="icon-button" type="button" title="@T("RelationsZoomOut")" aria-label="@T("RelationsZoomOut")" @onclick="() => diagram?.ZoomOutAsync() ?? Task.CompletedTask">−</button><button class="icon-button" type="button" title="@T("RelationsFit")" aria-label="@T("RelationsFit")" @onclick="() => diagram?.FitAsync() ?? Task.CompletedTask"><TablerIcon Name="focus-2" /></button></div>
-                        <div class="explorer-legend"><span><i></i>@T("WorkspaceManaged")</span><span><TablerIcon Name="cloud" />@T("RelationsKind.ExternalService")</span></div>
+                        <div class="explorer-canvas-footer">
+                            <div class="explorer-viewport" role="group" aria-label="@T("RelationsViewport")"><button class="icon-button" type="button" title="@T("RelationsZoomIn")" aria-label="@T("RelationsZoomIn")" @onclick="() => diagram?.ZoomInAsync() ?? Task.CompletedTask">+</button><button class="icon-button" type="button" title="@T("RelationsZoomOut")" aria-label="@T("RelationsZoomOut")" @onclick="() => diagram?.ZoomOutAsync() ?? Task.CompletedTask">−</button><button class="icon-button" type="button" title="@T("RelationsFit")" aria-label="@T("RelationsFit")" @onclick="() => diagram?.FitAsync() ?? Task.CompletedTask"><TablerIcon Name="focus-2" /></button></div>
+                            <div class="explorer-legend"><span><i></i>@T("WorkspaceManaged")</span><span><TablerIcon Name="cloud" />@T("RelationsKind.ExternalService")</span></div>
+                        </div>
                     </div>
                 }
                 @if (diagramFailed) { <p role="status">@T("DiagramUnavailable")</p> }

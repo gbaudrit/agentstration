@@ -27,7 +27,7 @@ form { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem; margin:1rem 0;
 .explorer-stage.has-selection { grid-template-columns:minmax(0,1fr) var(--explorer-inspector-width); }
 .explorer-stage.has-library.has-selection { grid-template-columns:var(--explorer-library-width) minmax(0,1fr) var(--explorer-inspector-width); }
 .explorer-stage-main { min-width:0; min-height:0; height:100%; overflow:hidden; }
-.explorer-canvas { position:relative; height:100%; width:100%; min-width:0; min-height:0; overflow:hidden; background:var(--surface); }
+.explorer-canvas { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto; position:relative; height:100%; width:100%; min-width:0; min-height:0; overflow:hidden; background:var(--surface); }
 .explorer-library { display:flex; flex-direction:column; min-height:0; min-width:0; height:100%; border-right:1px solid var(--border); background:var(--surface-2,var(--surface)); }
 .explorer-library[hidden] { display:none; }
 .explorer-inventory-header { flex-shrink:0; display:flex; justify-content:space-between; align-items:center; gap:.5rem; padding:.6rem .75rem; border-bottom:1px solid var(--border); background:var(--surface-2,var(--surface)); font-size:.8rem; }
@@ -38,8 +38,9 @@ form { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem; margin:1rem 0;
 .explorer-bottom-inventory { position:relative; display:flex; flex-direction:column; width:100%; min-width:0; height:var(--explorer-bottom-height); min-height:8rem; overflow:hidden; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--surface); }
 .explorer-bottom-content { min-height:0; flex:1; overflow:auto; }
 .explorer-bottom-content ::deep .explorer-inventory { border:0; border-radius:0; }
-.explorer-viewport { position:absolute; bottom:.75rem; left:.75rem; display:flex; gap:.15rem; border:1px solid var(--border); padding:.25rem; border-radius:.6rem; background:var(--surface); box-shadow:var(--shadow-sm); }
-.explorer-legend { position:absolute; bottom:.75rem; right:.75rem; display:flex; gap:.75rem; color:var(--muted); font-size:.7rem; background:var(--surface); border-radius:.5rem; padding:.45rem; pointer-events:none; }
+.explorer-canvas-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem .75rem; min-width:0; padding:.4rem .75rem; border-top:1px solid var(--border); }
+.explorer-viewport { display:flex; flex-wrap:wrap; gap:.15rem; border:1px solid var(--border); padding:.25rem; border-radius:.6rem; background:var(--surface); box-shadow:var(--shadow-sm); }
+.explorer-legend { display:flex; flex:1 1 10rem; flex-wrap:wrap; justify-content:flex-end; min-width:0; gap:.25rem .75rem; color:var(--muted); font-size:.7rem; overflow-wrap:anywhere; }
 .explorer-legend span { display:flex; align-items:center; gap:.35rem; }
 .explorer-legend i { width:.7rem; height:.7rem; background:var(--primary); border-radius:.15rem; }
 .explorer-legend ::deep svg { width:1rem; height:1rem; }
@@ -81,7 +82,6 @@ form { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem; margin:1rem 0;
  .explorer-workspace-toolbar { grid-column:1/-1; grid-row:1; justify-self:center; }
  .explorer-window-count { grid-column:2; grid-row:2; }
  .explorer-scope-controls { grid-column:1; grid-row:2; }
- .explorer-legend { max-width:55%; flex-wrap:wrap; }
 }
 @media(max-width:600px) {
  .explorer-workspace-toolbar ::deep .graph-technical-filter { order:1; flex-basis:100%; }
@@ -90,5 +90,4 @@ form { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem; margin:1rem 0;
  .explorer-display-controls button span { font-size:.72rem; }
  .explorer-window-count { font-size:.65rem; }
  .explorer-observation time { margin-inline-start:0; }
- .explorer-legend { bottom:4rem; }
 }

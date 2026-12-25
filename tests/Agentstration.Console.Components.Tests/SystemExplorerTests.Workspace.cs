@@ -13,6 +13,25 @@ namespace Agentstration.Web.Tests;
 public sealed partial class SystemExplorerTests
 {
     [TestMethod]
+    [DataRow("en-US", "Fit diagram to view", "Managed resource", "External service")]
+    [DataRow("fr-FR", "Ajuster le diagramme à la vue", "Ressource gérée", "Service externe")]
+    public async Task FittedDiagramAndLocalizedControlsHaveSeparateLayoutRegions(string culture, string fit, string managed, string external)
+    {
+        using var locale = new TestCultureScope(culture);
+        var client = new StreamClient(); using var context = StreamContext(client);
+        client.Photo = new([StreamNode(client.Owner, "diagram-fixture")], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+        var cut = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+        cut.WaitForElement(".explorer-canvas > [role=region]");
+        var footer = cut.Find(".explorer-canvas > .explorer-canvas-footer");
+        Assert.HasCount(3, footer.QuerySelectorAll(".explorer-viewport button[aria-label]"));
+        CollectionAssert.AreEqual(new[] { managed, external },
+            footer.QuerySelectorAll(".explorer-legend span").Select(label => label.TextContent.Trim()).ToArray());
+        Assert.IsNull(footer.QuerySelector("[role=region]"));
+        await cut.Find($".explorer-viewport button[aria-label='{fit}']").ClickAsync();
+        Assert.AreEqual("fit", context.JSInterop.Invocations.Last(call => call.Identifier == "viewport").Arguments[1]);
+    }
+
+    [TestMethod]
     public async Task FailedInternalExplorationKeepsTheModalAndClearsThePreviousObservation()
     {
         using var locale = new TestCultureScope("en-US");
