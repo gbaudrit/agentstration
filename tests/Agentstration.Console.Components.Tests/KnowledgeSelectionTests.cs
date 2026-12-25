@@ -233,6 +233,28 @@ public sealed class KnowledgeSelectionTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Preview Tools", "Select a local binding", "No Tools are exposed")]
+    [DataRow("fr-FR", "Prévisualiser les Tools", "Sélectionnez une liaison locale", "Cette configuration n’expose aucun Tool")]
+    public async Task UnboundKnowledgeDistinguishesRequiredInputFromAnEmptyPreview(
+        string culture, string action, string required, string empty)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new KnowledgeApi();
+        using var context = Console(api);
+        var model = new AgentEditorModel { Name = "reader", Knowledge = [new("support", true, null)] };
+        var page = context.Render<AgentKnowledgeConfiguration>(p => p.Add(c => c.Model, model)
+            .Add(c => c.Scope, ResourceScopeRef.Instance));
+        StringAssert.Contains(page.Find("[role=alert]").TextContent, required);
+        Assert.IsTrue(page.FindAll("button").Single(button => button.TextContent == action).HasAttribute("disabled"));
+        await page.Find("input[role=switch]").ChangeAsync(false);
+        Assert.IsEmpty(page.FindAll("[role=alert]"));
+        await page.FindAll("button").Single(button => button.TextContent == action).ClickAsync(new());
+        StringAssert.Contains(page.Find("[role=status]").TextContent, empty);
+        await page.Find("input[role=switch]").ChangeAsync(true);
+        Assert.IsEmpty(page.FindAll("[role=status]"));
+    }
+
+    [TestMethod]
     public async Task DiscoveryIsAnIndependentBindingChoiceAndCanBeRemovedWithoutChangingTheQuery()
     {
         using var locale = new TestCultureScope("en-US");
@@ -426,6 +448,8 @@ public sealed class KnowledgeSelectionTests
         {
             var path = request.RequestUri!.AbsolutePath;
             if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
+            if (path == "/api/agents/knowledge-preview")
+                return Reply(new Agentstration.Agents.AgentKnowledgePreview([], [], []));
             if (path == "/api/knowledge-bindings/local" && request.Method == HttpMethod.Put)
             {
                 SavedBinding = await request.Content!.ReadFromJsonAsync<KnowledgeBindingDefinition>(token);

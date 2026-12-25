@@ -162,4 +162,6 @@
   <data name="Knowledge.Operations" xml:space="preserve"><value>Opérations exposées</value></data>
   <data name="Knowledge.ChooseOperation" xml:space="preserve"><value>Sélectionner une opération</value></data>
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Retirer l’opération</value></data>
+  <data name="Knowledge.BindingRequired" xml:space="preserve"><value>Sélectionnez une liaison locale pour ce besoin de connaissances obligatoire.</value></data>
+  <data name="Knowledge.NoTools" xml:space="preserve"><value>Cette configuration n’expose aucun Tool.</value></data>
 </root>

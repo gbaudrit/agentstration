@@ -162,4 +162,6 @@
   <data name="Knowledge.Operations" xml:space="preserve"><value>Exposed operations</value></data>
   <data name="Knowledge.ChooseOperation" xml:space="preserve"><value>Select an operation</value></data>
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Remove operation</value></data>
+  <data name="Knowledge.BindingRequired" xml:space="preserve"><value>Select a local binding for this required Knowledge need.</value></data>
+  <data name="Knowledge.NoTools" xml:space="preserve"><value>No Tools are exposed by this configuration.</value></data>
 </root>
