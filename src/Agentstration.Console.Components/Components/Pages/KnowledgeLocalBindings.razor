@@ -38,11 +38,11 @@
     {
         <FormSection @key="draft.Unit.Uid" Title="@draft.Unit.Definition.Key">
             <p>@draft.Unit.Definition.Description</p>
-            @if (draft.Saved?.DataSource is { } sourceReference)
+            @if (draft.Saved?.DataSource is { } sourceReference && draft.Target == sourceReference.Uid)
             {
                 <a class="resource-name-link" href="@ResourceLink("/data-sources", sourceReference.Address)">@sourceReference.Address.Name</a>
             }
-            @if (draft.Saved?.ExistingStore is { } storeReference)
+            @if (draft.Saved?.ExistingStore is { } storeReference && draft.Target == storeReference.Uid)
             {
                 <a class="resource-name-link" href="@ResourceLink("/stores", storeReference.Address)">@storeReference.Address.Name</a>
             }
@@ -280,6 +280,8 @@
         var updated = await Client.SaveBindingAsync(new(Address.Name, binding, Owner, Address.Namespace),
             saved is null ? null : Address, saved?.ETag, ct);
         if (!AcceptBinding(updated)) return;
+        drafts = Publication.Units.Select(unit => new UnitDraft(unit,
+            updated.Value.Definition.Units.SingleOrDefault(item => item.UnitUid == unit.Uid))).ToArray();
         status = await Client.GetBindingStatusAsync(Address, ct);
         await Saved.InvokeAsync(updated.Value);
     });

@@ -286,6 +286,26 @@ public sealed class KnowledgeSelectionTests
     }
 
     [TestMethod]
+    public async Task ClearingTheTargetRemovesThePreviousResourceLinkAndHelp()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var api = new KnowledgeApi { WithRelease = true, WithDiscovery = true };
+        using var context = Console(api);
+        var page = RenderBindings(context, api);
+        var link = "a.resource-name-link";
+        var select = page.FindAll("select").Single(control => control.TextContent.Contains("default/news", StringComparison.Ordinal));
+        var help = select.GetAttribute("aria-describedby");
+        Assert.IsNotNull(help);
+        StringAssert.Contains(page.Find(link).GetAttribute("href")!, "/data-sources/news");
+        await select.ChangeAsync("");
+        Assert.IsEmpty(page.FindAll(link));
+        Assert.IsEmpty(page.FindAll($"[id='{help}']"));
+        await page.FindAll("button").Single(button => button.TextContent == "Save binding").ClickAsync(new());
+        Assert.IsEmpty(api.SavedBinding!.Units);
+        Assert.IsEmpty(page.FindAll(link));
+    }
+
+    [TestMethod]
     public void DirectProjectionOffersStatusUntilAHistoricalSnapshotIsSelected()
     {
         using var api = new KnowledgeApi();
