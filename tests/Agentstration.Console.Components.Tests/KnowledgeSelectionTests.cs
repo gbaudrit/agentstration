@@ -235,6 +235,8 @@ public sealed class KnowledgeSelectionTests
         using var api = new KnowledgeApi { WithRelease = true, WithDiscovery = true };
         using var context = Console(api);
         var page = RenderBindings(context, api);
+        var identity = page.Find("small[id$='-help']").TextContent;
+        StringAssert.Contains(identity, "/instance · default/news");
         var discovery = "input[role=switch][aria-label='List Snapshots by publication date']";
         Assert.IsFalse(page.Find(discovery).HasAttribute("checked"));
         Assert.IsEmpty(page.FindAll("[data-testid=binding-discovery-tool]"));

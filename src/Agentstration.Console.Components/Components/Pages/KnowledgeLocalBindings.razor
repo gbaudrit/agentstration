@@ -47,7 +47,7 @@
                 <a class="resource-name-link" href="@ResourceLink("/stores", storeReference.Address)">@storeReference.Address.Name</a>
             }
             <FormGrid>
-                <FormField Label="@T("Target")">
+                <FormField Label="@T("Target")" Help="@TargetIdentity(draft)">
                     <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" @bind-Value:after="() => TargetChanged(draft)" Disabled="@(busy || !CanEdit)">
                         <option value="">@T("Unbound")</option>
                         @if (draft.Saved?.StoreProfile is { } retained)
@@ -369,6 +369,17 @@
             if (operation.Operation == "query") draft.QueryToolName = "";
         }
         Changed();
+    }
+
+    private string? TargetIdentity(UnitDraft draft)
+    {
+        if (draft.Target is not { } target) return null;
+        Resource? selected = sources.FirstOrDefault(item => item.Uid == target)
+            ?? (Resource?)stores.FirstOrDefault(item => item.Uid == target)
+            ?? profiles.FirstOrDefault(item => item.Uid == target);
+        var savedTarget = draft.Saved?.DataSource?.Address ?? draft.Saved?.ExistingStore?.Address ?? draft.Saved?.StoreProfile?.Address;
+        var address = selected is null ? savedTarget : Exact(selected);
+        return address is { } value ? $"{value.ScopeRef} · {value.Namespace}/{value.Name}" : null;
     }
 
     private static ScopedResourceAddress Exact(Resource resource) =>
