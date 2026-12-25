@@ -80,6 +80,44 @@ public sealed class ModelProfilePickerTests
     }
 
     [TestMethod]
+    [DataRow(System.Net.HttpStatusCode.Forbidden, "You do not have permission")]
+    [DataRow(System.Net.HttpStatusCode.ServiceUnavailable, "Model profiles could not be loaded")]
+    public async Task LookupFailureRetainsExactSelectionAndAllowsRetry(System.Net.HttpStatusCode status, string message)
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var profile = Summary("saved", "Saved profile", ResourceScopeRef.Instance);
+        profile = profile with { Properties = profile.Properties with { Provider = profile.Properties.Provider with { Namespace = "shared.models" } } };
+        var unavailable = true;
+        context.Services.AddSingleton<IModelProfilesClient>(new FakeModelProfilesClient([profile])
+        {
+            Lookup = (search, _) => search == "retry" && unavailable
+                ? Task.FromException<ModelProfileLookupPageResponse>(new AgentstrationApiException("failure", "fixture", status))
+                : Task.FromResult(new ModelProfileLookupPageResponse([profile], null))
+        });
+        var changes = 0;
+        var rendered = context.Render<ModelProfilePicker>(p => p
+            .Add(value => value.Value, profile.Name)
+            .Add(value => value.ScopeRef, profile.ScopeRef)
+            .Add(value => value.SelectedChanged, _ => changes++));
+        await rendered.Find("[data-testid=model-profile-toggle]").ClickAsync(new());
+        rendered.Find("[data-testid=model-profile-search]").Input("retry");
+
+        rendered.WaitForAssertion(() => StringAssert.Contains(rendered.Find("[role=alert]").TextContent, message));
+        Assert.AreEqual("/modelproviders/ollama-local?namespace=shared.models", rendered.Find(".model-profile-facts a").GetAttribute("href"));
+        unavailable = false;
+        await rendered.Find("[role=alert] button").ClickAsync(new());
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.IsEmpty(rendered.FindAll("[role=alert]"));
+            Assert.AreEqual("retry", rendered.Find("[data-testid=model-profile-search]").GetAttribute("value"));
+            Assert.IsTrue(rendered.Find("[data-testid=model-profile-choice]").HasAttribute("disabled"));
+            Assert.AreEqual(0, changes);
+        });
+    }
+
+    [TestMethod]
     public async Task DisposingDuringInitialLookupStopsTheSelectionContinuation()
     {
         using var context = new BunitContext().WithCollectionPresentation();

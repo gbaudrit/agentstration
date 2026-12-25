@@ -143,6 +143,61 @@ public sealed partial class SchemaConsoleTests
     }
 
     [TestMethod]
+    public async Task ClearedSchemaFormatCanBeReselectedAndSavedWithoutLosingTheDraft()
+    {
+        var client = new SchemaClientStub([]);
+        using var context = Context(client);
+        var page = context.Render<SchemaEditor>();
+        page.Find("[data-testid=schema-display-name]").Input("Keep this draft");
+        page.Find("[data-wizard-step=configuration]").Click();
+        page.Find("[data-testid=schema-add-property]").Click();
+        var format = page.FindAll("select").Single(select => select.GetAttribute("value") == SchemaFormatIds.JsonSchema);
+        var id = format.Id;
+        await format.ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+        await page.Find("[data-testid=schema-save]").ClickAsync(new());
+
+        page.WaitForAssertion(() =>
+        {
+            Assert.IsNull(client.Created);
+            Assert.IsFalse(page.Find($"select[id='{id}']").HasAttribute("disabled"));
+            Assert.IsNotEmpty(page.Find($"[id='{id}-messages']").TextContent.Trim());
+            Assert.IsEmpty(page.FindAll(".form-alert-warning"));
+        });
+        page.Find($"select[id='{id}']").Change(SchemaFormatIds.JsonSchema);
+        await page.Find("[data-testid=schema-save]").ClickAsync(new());
+
+        Assert.IsNotNull(client.Created);
+        Assert.AreEqual("Keep this draft", client.Created.Properties.DisplayName);
+        Assert.AreEqual(SchemaFormatIds.JsonSchema, client.Created.Properties.Format);
+        Assert.IsTrue(client.Created.Properties.Content.GetProperty("properties").TryGetProperty("field1", out _));
+    }
+
+    [TestMethod]
+    public async Task ReselectingXmlAfterClearingTheFormatKeepsTheAppliedSchema()
+    {
+        const string schema = """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="retained" type="xs:string" /></xs:schema>""";
+        var client = new SchemaClientStub([]);
+        using var context = Context(client);
+        var page = context.Render<SchemaEditor>();
+        page.Find("[data-testid=schema-display-name]").Input("XML draft");
+        page.Find("[data-wizard-step=configuration]").Click();
+        var id = page.FindAll("select").Single(select => select.GetAttribute("value") == SchemaFormatIds.JsonSchema).Id;
+        var selector = $"select[id='{id}']";
+        page.Find(selector).Change(BuiltinXmlSchemaFormatHandler.Format);
+        var editor = page.FindComponent<SchemaSourceEditor>();
+        await page.InvokeAsync(() => editor.Instance.ValueChanged.InvokeAsync(schema));
+        await page.Find("[data-testid=schema-apply-source]").ClickAsync(new());
+
+        await page.Find(selector).ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+        page.Find(selector).Change(BuiltinXmlSchemaFormatHandler.Format);
+        await page.Find("[data-testid=schema-save]").ClickAsync(new());
+
+        Assert.IsNotNull(client.Created);
+        Assert.AreEqual(BuiltinXmlSchemaFormatHandler.Format, client.Created.Properties.Format);
+        Assert.AreEqual(schema, client.Created.Properties.Content.GetString());
+    }
+
+    [TestMethod]
     public void UnknownFormatRemainsInspectableWithExplicitDiagnostic()
     {
         using var context = Context(new SchemaClientStub([Schema("application/protobuf")]));
@@ -499,6 +554,7 @@ public sealed partial class SchemaConsoleTests
         public string? RequestedVersion { get; private set; }
         public SchemaProperties? UpdatedProperties { get; private set; }
         public string? UpdatedEtag { get; private set; }
+        public ValidateSchemaDefinitionRequest? LastValidation { get; private set; }
         public Exception? ReadFailure { get; set; }
         public Exception? WriteFailure { get; set; }
         public ResourceSnapshot<SchemaResource>? ReadOverride { get; set; }
@@ -511,22 +567,42 @@ public sealed partial class SchemaConsoleTests
         public Task<IReadOnlyList<SchemaFormatDescriptor>> GetFormatsAsync(
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<SchemaFormatDescriptor>>([
-                new(SchemaFormatIds.JsonSchema, "JSON Schema",
-                    new(BuiltinJsonSchemaFormatHandler.ProviderId, BuiltinJsonSchemaFormatHandler.ProviderVersion),
-                    [BuiltinJsonSchemaFormatHandler.Draft202012],
-                    SchemaFormatCapabilities.ValidateDefinition | SchemaFormatCapabilities.ValidateInstance
-                        | SchemaFormatCapabilities.VisualAuthoring | SchemaFormatCapabilities.InstancePreview,
-                    true)
+                new BuiltinJsonSchemaFormatHandler().Descriptor,
+                new BuiltinXmlSchemaFormatHandler().Descriptor,
+                new BuiltinCsdlJsonFormatHandler().Descriptor,
+                new("demo", "Demo", new("demo", "1.0"), ["v1", "v2"], SchemaFormatCapabilities.ValidateDefinition, true)
             ]);
         public Task<SchemaFormatValidationResult> ValidateDefinitionAsync(ValidateSchemaDefinitionRequest request,
-            CancellationToken cancellationToken = default) => Task.FromResult(SchemaFormatValidationResult.Valid);
+            CancellationToken cancellationToken = default)
+        {
+            LastValidation = request;
+            ISchemaFormatHandler? handler = request.Format switch
+            {
+                SchemaFormatIds.JsonSchema => new BuiltinJsonSchemaFormatHandler(),
+                SchemaFormatIds.CsdlJson => new BuiltinCsdlJsonFormatHandler(),
+                _ => null
+            };
+            return handler is null ? Task.FromResult(SchemaFormatValidationResult.Valid)
+                : handler.ValidateDefinitionAsync(request.Definition, request.Dialect, cancellationToken).AsTask();
+        }
         public Task<SchemaFormatValidationResult> ValidateInstanceAsync(ValidateSchemaInstanceRequest request,
             CancellationToken cancellationToken = default) => Task.FromResult(SchemaFormatValidationResult.Valid);
         public Task<ResourceSnapshot<SchemaResource>> GetSchemaAsync(ResourceScopeRef scopeRef,
             ResourceNamespace ns, string name, CancellationToken cancellationToken = default) =>
             ReadFailure is not null ? Task.FromException<ResourceSnapshot<SchemaResource>>(ReadFailure) : Task.FromResult(ReadOverride ?? new ResourceSnapshot<SchemaResource>(savedResource ?? schemas.Single(), readEtag));
+        public CreateSchemaRequest? Created { get; private set; }
         public Task<ResourceSnapshot<SchemaResource>> CreateAsync(CreateSchemaRequest request,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            CancellationToken cancellationToken = default)
+        {
+            Created = request;
+            savedResource = Schema(request.Properties.Format) with
+            {
+                Metadata = new() { Name = request.Name, Namespace = request.Namespace ?? ResourceNamespace.Default },
+                ScopeRef = request.ScopeRef,
+                Definition = request.Properties
+            };
+            return Task.FromResult(new ResourceSnapshot<SchemaResource>(savedResource, readEtag));
+        }
         public Task<ResourceSnapshot<SchemaResource>> UpdateAsync(ResourceScopeRef scopeRef,
             ResourceNamespace ns, string name, PutSchemaRequest request, string etag,
             CancellationToken cancellationToken = default)

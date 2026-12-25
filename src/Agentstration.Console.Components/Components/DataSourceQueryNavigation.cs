@@ -9,11 +9,13 @@ internal static class DataSourceQueryNavigation
     public static string Tool(ResourceReference tool, IServiceProvider services) =>
         ResourceOwnershipContext.Resource(services, "/tools", tool.Name, tool.Namespace ?? ResourceNamespace.Default, tool.ScopeRef);
 
+    public static bool IsDefault(DataSourceQueryResource query) => query.Name == $"get-{query.Definition.Selection.SourceUid:N}";
+
     public static string Destination(DataSourceQueryResource query, IServiceProvider services, bool edit)
     {
         if (query.ScopeRef is not { } owner) return "";
         var path = ResourceOwnershipContext.Resource(services, "/data-source-queries", query.Name, query.Namespace, owner);
-        return edit ? QueryHelpers.AddQueryString(path, "view", "definition") : path;
+        return path + (edit ? "#definition/configuration" : "#overview");
     }
 
     public static string Create(DataSourceResource source, ResourceScopeRef scope, IServiceProvider services,

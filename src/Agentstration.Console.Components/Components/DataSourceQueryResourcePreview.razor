@@ -32,7 +32,7 @@
     private bool disposed;
     private string SelectionKey => $"{Context.Current?.UserId:D}|{Context.Current?.SelectedScopeRef}|{(Address.ScopeRef == default ? string.Empty : Address.ScopeRef.Value)}|{Address.Namespace}|{Address.Kind}|{Address.Name}";
     private string SavedHref(bool edit) => resource is null ? "" : DataSourceQueryNavigation.Destination(resource, Services, edit);
-    private bool CanEdit => resource is not null && !resource.Governance.IsManaged
+    private bool CanEdit => resource is not null && !DataSourceQueryNavigation.IsDefault(resource) && !resource.Governance.IsManaged
         && Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && resource.ScopeRef?.Value == Context.Current?.SelectedScopeRef
         && ResourceOwnershipContext.CanManage(resource.ScopeRef, Services);
     protected override void OnInitialized() => Context.Changed += ContextChanged;

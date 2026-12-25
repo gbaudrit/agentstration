@@ -5796,7 +5796,7 @@
     {
       "id": "data-source-queries-data-source-query-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceQueries.razor",
-      "line": 53,
+      "line": 58,
       "host": "console",
       "routes": [
         "/data-sources/new",
@@ -7522,10 +7522,11 @@
     {
       "id": "data-source-query-saved-summary",
       "source": "src/Agentstration.Console.Components/Components/DataSourceQueryResourceSummary.razor",
-      "line": 19,
+      "line": 22,
       "host": "console",
       "routes": [
-        "/data-sources/{Name}#queries"
+        "/data-sources/{Name}#queries",
+        "/data-source-queries/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "ConfigurationEntry",
@@ -7536,19 +7537,19 @@
       "informationKeys": [
         "Saved"
       ],
-      "validation": "source-adopted-and-regression-mapped",
+      "validation": "source-adopted-current-validation-pending",
       "verification": {
         "sourceReviewed": true,
         "domainSpecifications": [
           "tests/shared-forms.spec.ts"
         ],
         "routeEvidence": [],
-        "interpretation": "Saved Parameter configuration shared between overview and lazy exact-address Preview; current validation is recorded in collection-previews-1257.md."
+        "interpretation": "DataSourceQueryViewsTests and DataSourceQueryResourcePreviewTests check saved identity and configuration independently of the editor draft."
       },
       "compactAdoption": {
         "decision": "shared-frame-business-contract",
-        "domainSemantics": "Saved Parameter type and public configuration value. These are settings without resource identity, state, owner or row commands.",
-        "evidenceStatus": "Current source and component checks; historical captures do not certify the new layout."
+        "domainSemantics": "Saved query selection and options belong to the enclosing Query. Standalone details supply the saved source and published schema.",
+        "evidenceStatus": "The #1273 captures predate the separate authoring route added by #1511."
       }
     },
     {
@@ -19423,7 +19424,7 @@
     {
       "source": "src/Agentstration.Console.Components/Components/DataSourceQueryResourceSummary.razor",
       "classification": "inventoried",
-      "reason": "Saved Data Source Query configuration is shared by the native embedded query overview and exact-address Preview. Draft JSON remains in the existing native editor."
+      "reason": "The embedded editor, standalone authoring overview and exact-address Preview share the saved Query Summary. Draft values stay inside the editor."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Pages/OperationContentContractEditor.razor",

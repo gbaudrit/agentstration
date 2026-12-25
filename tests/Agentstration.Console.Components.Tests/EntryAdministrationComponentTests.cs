@@ -319,6 +319,33 @@ public sealed partial class EntryAdministrationComponentTests
     }
 
     [TestMethod]
+    public async Task ClearingADashboardRoleRequiresReselectionAndRetainsOtherFields()
+    {
+        using var context = CreateContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var client = new FakeEntryAdministrationApiClient();
+        context.Services.AddSingleton<IEntryAdministrationApiClient>(client);
+        var rendered = context.Render<Workspaces>();
+        rendered.Find(".workspace-settings textarea").Change("Unrelated draft");
+        const string primaryRole = "[data-testid=dashboard-entry-group-primary] [data-testid=dashboard-entry-role]";
+        await rendered.Find(primaryRole).ParentElement!.QuerySelector(".field-clear")!.ClickAsync(new());
+
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.IsTrue(rendered.Find("[data-testid=dashboard-publish]").HasAttribute("disabled"));
+            Assert.AreEqual("true", rendered.Find(primaryRole).GetAttribute("aria-invalid"));
+            StringAssert.Contains(rendered.Find(".workspace-entry-config .validation-message").TextContent, "Role");
+        });
+        rendered.Find(primaryRole).Change(nameof(DashboardItemRole.Featured));
+        rendered.WaitForAssertion(() => Assert.IsFalse(rendered.Find("[data-testid=dashboard-publish]").HasAttribute("disabled")));
+        await rendered.Find("[data-testid=dashboard-publish]").ClickAsync(new());
+
+        Assert.IsNotNull(client.SavedDashboard);
+        Assert.AreEqual("Unrelated draft", client.SavedDashboard.Description);
+        Assert.HasCount(1, client.SavedDashboard.Entries.Where(entry => entry.Role == DashboardItemRole.Featured));
+    }
+
+    [TestMethod]
     public async Task DashboardEditorUsesSearchableIconPickerWhenPublishing()
     {
         using var context = CreateContext();

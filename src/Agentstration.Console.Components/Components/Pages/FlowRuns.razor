@@ -6,7 +6,24 @@
 <div data-testid="flow-observability-runs">
 <PageHeader Title="@T("Title")" Description="@T("Description")"><Actions><a class="button-secondary" href="/flows">@T("Definitions")</a></Actions></PageHeader>
 <nav class="section-tabs"><a href="/flows">@T("Definitions")</a><a class="active" href="/flow-runs">@T("Runs")</a><a href="/flows#deployments">@T("Deployments")</a></nav>
-<div class="filter-bar"><select aria-label="@T("ExecutionKind")" @bind="kind"><option value="flow">@T("NamedRuns")</option><option value="process">@T("ProcessRuns")</option><option value="all">@T("AllRunKinds")</option></select><SearchBox @bind-Value="search" Placeholder="@T("SearchPlaceholder")" /><select @bind="status"><option value="">@T("AllStatuses")</option>@foreach(var value in Enum.GetValues<FlowRunStatus>()){<option value="@value">@StatusLabel(value)</option>}</select><select @bind="trigger"><option value="">@T("AllTriggers")</option>@foreach(var value in Enum.GetValues<FlowRunTrigger>()){<option value="@value">@TriggerLabel(value)</option>}</select><input @bind="version" placeholder="@T("Version")" /><input @bind="deployment" placeholder="@T("Deployment")" /></div>
+<FilterBar>
+    <select aria-label="@T("ExecutionKind")" @bind="kind">
+        <option value="flow">@T("NamedRuns")</option>
+        <option value="process">@T("ProcessRuns")</option>
+        <option value="all">@T("AllRunKinds")</option>
+    </select>
+    <SearchBox @bind-Value="search" Placeholder="@T("SearchPlaceholder")" />
+    <select aria-label="@T("Status")" @bind="status">
+        <option value="">@T("AllStatuses")</option>
+        @foreach (var value in Enum.GetValues<FlowRunStatus>()) { <option value="@value">@StatusLabel(value)</option> }
+    </select>
+    <select aria-label="@T("Trigger")" @bind="trigger">
+        <option value="">@T("AllTriggers")</option>
+        @foreach (var value in Enum.GetValues<FlowRunTrigger>()) { <option value="@value">@TriggerLabel(value)</option> }
+    </select>
+    <input aria-label="@T("Version")" @bind="version" placeholder="@T("Version")" />
+    <input aria-label="@T("Deployment")" @bind="deployment" placeholder="@T("Deployment")" />
+</FilterBar>
 @if (loadError is not null) { <ErrorState Message="@loadError" /> } else if(runs is null){<LoadingState Message="@T("Loading")"/>}else if(Filtered.Count==0){<EmptyState Title="@T("EmptyTitle")" Message="@T("EmptyMessage")"/>}else{<RunGrid Runs="Filtered" />}
 </div>
 @code {

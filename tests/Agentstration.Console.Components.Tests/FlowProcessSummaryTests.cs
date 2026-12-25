@@ -14,6 +14,25 @@ namespace Agentstration.Web.Tests;
 public sealed class FlowProcessSummaryTests
 {
     [TestMethod]
+    [DataRow("en-US", "Filters", "Status", "Trigger", "Deployment")]
+    [DataRow("fr-FR", "Filtres", "État", "Déclencheur", "Déploiement")]
+    public void RunHistoryFiltersHaveLocalizedAccessibleNames(string culture, string filters, string status, string trigger, string deployment)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton(DispatchProxy.Create<IFlowApiClient, HistoryClient>());
+        var rendered = context.Render<FlowRuns>();
+
+        var group = rendered.Find(".filter-bar[role=group]");
+        Assert.AreEqual(filters, group.GetAttribute("aria-label"));
+        Assert.IsNotNull(group.QuerySelector($"select[aria-label='{status}']"));
+        Assert.IsNotNull(group.QuerySelector($"select[aria-label='{trigger}']"));
+        Assert.IsNotNull(group.QuerySelector("input[aria-label='Version']"));
+        Assert.IsNotNull(group.QuerySelector($"input[aria-label='{deployment}']"));
+    }
+
+    [TestMethod]
     public void HistorySeparatesProcessUnitsAndHonorsTheExactExecutionScope()
     {
         using var locale = new TestCultureScope("en-US");

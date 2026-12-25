@@ -66,9 +66,16 @@ else
                     Detail="@(name is null ? null : L("Queries.OpenTool"))" Url="@toolUrl" Status="UiStatus.Success" TruncateValue />
             }
         </OverviewMetrics>
-        <OverviewConfiguration>
-            <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="LatestVersion" />
-        </OverviewConfiguration>
+        <OverviewSummary Context="identity">
+            @if (saved is not null)
+            {
+                <DataSourceQueryResourceSummary Resource="saved.Value" Identity="identity" ConfigurationTestId="query-configuration-summary">
+                    <Configuration>
+                        <DataSourceQueryConfigurationSummary SourceName="@source?.Definition.DisplayName" SourceUrl="@CollectionUrl" LatestVersion="LatestVersion" />
+                    </Configuration>
+                </DataSourceQueryResourceSummary>
+            }
+        </OverviewSummary>
         <DefinitionContent Context="section">
             @if (draft is not null)
             {
@@ -119,7 +126,7 @@ else
     private ResourceScopeRef Scope => ResourceScopeRef.Parse(QueryScope ?? Context.Current?.SelectedScopeRef ?? "/instance");
     private bool CanWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite);
     private bool CanManage => CanWrite && saved is { } item && ResourceOwnershipContext.CanManage(item.Value.ScopeRef, Services);
-    private bool IsDefault => saved is { } item && item.Value.Name == $"get-{item.Value.Definition.Selection.SourceUid:N}";
+    private bool IsDefault => saved is { } item && DataSourceQueryNavigation.IsDefault(item.Value);
     private bool CanEdit => CanManage && !IsDefault && saved?.Value.Governance.IsManaged == false;
     private bool CanUpdateTool => Exposed && exposure?.ContractDigest is { } contract
         && LatestVersion is { } latest && latest.ContractDigest != contract;

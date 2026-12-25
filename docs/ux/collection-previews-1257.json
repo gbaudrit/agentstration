@@ -1319,27 +1319,28 @@
         "DataSourceQueryResource"
       ],
       "family": "Data Source Queries",
-      "status": "implemented-smoke-passed",
-      "coordinates": "Persisted Query ScopeRef + namespace + technical name. Parent navigation is derived only from its saved Selection.Source reference; direct links also carry the query owner/namespace/name.",
-      "overview": "Native Data Source queries section selects the saved query overview through query/queryNamespace/queryOwner/queryView=overview.",
-      "edit": "The existing inline JSON query authoring form, selected explicitly with queryView=definition or its authorized owned unmanaged row action.",
+      "status": "source-adopted-current-validation-pending",
+      "coordinates": "Use the persisted Query owner, namespace and technical name with the active administrative context. The source link is a separate destination.",
+      "overview": "/data-source-queries/{Name}?namespace={namespace}&scopeRef={owner}&context={context}#overview",
+      "edit": "Dedicated Query authoring and Preview link to #definition/configuration on the same saved address. The embedded JSON editor keeps its own Edit command.",
       "rowActions": [
         "Open saved overview",
-        "Edit definition (authorized owned unmanaged)",
-        "Preview"
+        "Edit definition for writable, owned, unmanaged, non-default queries",
+        "Preview",
+        "Open linked Tool when exposed"
       ],
       "quickActions": [
-        "Open native saved overview",
-        "Edit existing definition (authorized owned unmanaged)"
+        "Open saved overview",
+        "Edit definition for writable, owned, unmanaged, non-default queries"
       ],
-      "summary": "DataSourceQueryResourceSummary renders actual metadata, generation, governance, saved selection/contract pin and saved query JSON. Native drafts remain separate.",
+      "summary": "DataSourceQueryResourceSummary displays the saved identity in standalone authoring, embedded inspection and Preview. Authoring supplies source and published schema. Embedded inspection and Preview use the saved selection and query JSON.",
       "loader": "One existing exact GetQueryAsync read; no query execution, content, versions, tools or source lookup in Preview. Host shell lives outside conditionally visited native query sections.",
       "tests": [
         "DataSourceQueryResourcePreviewTests",
         "DataSourceQueryViewsTests",
         "ResourceNavigationTests"
       ],
-      "validation": "Release component/shared builds passed. 12 exact Query Preview cases, 3 native query editor/publication cases and 22 resource navigation cases passed, including saved/draft separation and reserved Preview fragments. Browser/final broad checks pending. Final frozen-binary browser smoke: 4 cases passed; see evidence. Full Release build and Fast/Integration results are recorded in the rollout document. Final Release/Fast/Integration/browser results: evidence/1257/validation.json. The reusable #1258 scenario remains gated separately.",
+      "validation": "Historical #1273 evidence applies to the embedded editor. #1511 introduced the standalone destination. DataSourceQueryViewsTests and DataSourceQueryResourcePreviewTests cover the current Summary, exact edit links and read-only actions. The original captures predate these changes.",
       "evidence": "evidence/1257/data-source-queries/README.md"
     },
     {
@@ -2368,7 +2369,7 @@
       "host": "console",
       "inventoryCategory": "frames",
       "decision": "adopted-embedded-resource-catalog",
-      "reason": "Actual persisted DataSourceQueryResource has its own saved metadata and native inline authoring form; exact Preview and saved Summary are adopted."
+      "reason": "Persisted Queries open the standalone saved detail. Embedded JSON edit and exact on-demand Preview keep independent actions."
     },
     {
       "id": "connected-service-discovery-panel-connected-service-operation-resource",
@@ -6032,12 +6033,13 @@
       "id": "data-source-query-saved-summary",
       "source": "src/Agentstration.Console.Components/Components/DataSourceQueryResourceSummary.razor",
       "routes": [
-        "/data-sources/{Name}#queries"
+        "/data-sources/{Name}#queries",
+        "/data-source-queries/{Name}"
       ],
       "host": "console",
       "inventoryCategory": "frames",
       "decision": "shared-saved-summary-values",
-      "reason": "Saved Query identity/selection/query values are shared presentation data, not independent row resources."
+      "reason": "Saved Query identity and configuration render through the same family Summary with the values available to each caller."
     },
     {
       "id": "connected-service-operation-saved-summary",

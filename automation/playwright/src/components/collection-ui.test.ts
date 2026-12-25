@@ -89,7 +89,12 @@ test('repeated action initialization binds one keyboard handler and does not ski
     getBoundingClientRect: () => ({ left: 8, bottom: 32 }),
     setAttribute: () => {},
   };
-  const panel = { style: {}, offsetWidth: 180, offsetHeight: 80, showPopover: () => {}, hidePopover: () => {} };
+  const attributes = new Map<string, string>();
+  const panel = {
+    style: {}, offsetWidth: 180, offsetHeight: 80, showPopover: () => {}, hidePopover: () => {},
+    hasAttribute: (name: string) => attributes.has(name),
+    setAttribute: (name: string, value: string) => attributes.set(name, value),
+  };
   const root = Object.assign(new EventTarget(), {
     isConnected: true, open: false,
     querySelector: (selector: string) => selector === 'summary' ? trigger : panel,
@@ -98,6 +103,7 @@ test('repeated action initialization binds one keyboard handler and does not ski
   });
   const arrow = () => root.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowDown' }));
   module.attachActions(root);
+  assert.equal(attributes.get('popover'), 'manual');
   module.attachActions(root);
   trigger.focus();
   arrow();

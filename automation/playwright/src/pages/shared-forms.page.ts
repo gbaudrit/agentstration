@@ -44,11 +44,22 @@ export class SharedFormsPage {
     await expect(this.page.locator('.workspace .form-field label button')).toHaveCount(0);
   }
 
-  public async exerciseEditorClearing(locale: SupportedTestLocale): Promise<void> {
+  public async exerciseEditorClearing(locale: SupportedTestLocale, definition: SharedFormCase): Promise<void> {
     const field = this.editableText().first();
     const url = this.page.url();
     await field.fill('UX shared draft');
     await this.clearField(field, locale);
+    if (definition.id === 'parameter' || definition.id === 'model-profile') {
+      // The clear button intentionally stays outside the Tab order (#1272).
+      const clear = field.locator('..').getByRole('button');
+      await field.pressSequentially('Draft');
+      await expect(clear).toBeVisible();
+      await field.press('ControlOrMeta+a');
+      await field.press('Backspace');
+      await expect(field).toHaveValue('');
+      await expect(clear).toHaveCount(0);
+      await expect(field).toBeFocused();
+    }
     await expect(this.page).toHaveURL(url);
     await this.assertWithinViewport();
   }

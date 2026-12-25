@@ -57,6 +57,7 @@ else
     private SchemaResource? schema;
     private ResourceSnapshot<SchemaResource>? latestSnapshot;
     private IReadOnlyList<SchemaFormatDescriptor> formats = [];
+    private (string Format, string Dialect)? clearedSelection;
     private IReadOnlyList<SchemaVersionResource> versions = [];
     private SchemaVersionResource? selectedVersion;
     private string? etag, yamlEtag, error, message, loadedKey, destination, loadedVersion, observedVersionQuery;
@@ -159,6 +160,7 @@ else
     private void ClearPrivate()
     {
         revision++; busy = refreshing = false; schema = null; latestSnapshot = null; selectedVersion = null; versions = []; model = new(); formContext = null;
+        clearedSelection = null;
         etag = yamlEtag = error = message = loadedVersion = observedVersionQuery = null; rawYaml = yamlBaseline = ""; baseline = JsonSerializer.Serialize(model);
         touched = sourceDirty = invalidInput = publicationTouched = exposureTouched = false; publishVersion = functionVersion = "1.0.0"; functionName = functionDisplayName = string.Empty;
     }
@@ -267,12 +269,25 @@ else
     }
     private Task<SchemaFormatValidationResult> ValidateDefinitionAsync(ValidateSchemaDefinitionRequest request) => Client.ValidateDefinitionAsync(request, cancellation.Token);
     private Task<SchemaFormatValidationResult> ValidateInstanceAsync(ValidateSchemaInstanceRequest request) => Client.ValidateInstanceAsync(request, cancellation.Token);
-    private void ChangeFormat(string format) { model.Format = format; model.Dialect = SelectedFormatDescriptor?.Dialects.FirstOrDefault() ?? ""; if (format == BuiltinXmlSchemaFormatHandler.Format) model.Content = JsonSerializer.SerializeToElement("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" />"); MarkDirty(); }
+    private void ChangeFormat(string format)
+    {
+        var previous = clearedSelection;
+        clearedSelection = string.IsNullOrEmpty(format) ? (model.Format, model.Dialect) : null;
+        model.Format = format;
+        model.Dialect = previous is { } selection && selection.Format == format
+            ? selection.Dialect
+            : SelectedFormatDescriptor?.Dialects.FirstOrDefault() ?? "";
+        if (format == BuiltinXmlSchemaFormatHandler.Format && model.Content.ValueKind != JsonValueKind.String)
+        {
+            model.Content = JsonSerializer.SerializeToElement("<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" />");
+        }
+        MarkDirty();
+    }
     private Task ChangeContent(SchemaEditorModel observed, long request, JsonElement value) { if (disposed || request != revision || !ReferenceEquals(observed, model) || !CanEdit || busy) return Task.CompletedTask; model.Content = value.Clone(); FormContext.NotifyFieldChanged(FormContext.Field(nameof(model.Content))); return Task.CompletedTask; }
     private void SourceDraftChanged(SchemaEditorModel observed, long request, bool value) { if (!disposed && request == revision && ReferenceEquals(observed, model) && CanEdit && !busy) sourceDirty = value; }
     private string EditUrl(SchemaResource value) => ResourceOwnershipContext.Resource(Services, "/schemas", value.Name, value.Namespace, value.ScopeRef);
     private string VersionUrl(string version) => EditUrl(schema!) + "&version=" + Uri.EscapeDataString(version) + "#versions";
-    private RenderFragment Feedback => @<div>@if (error is not null) { <div class="form-alert form-alert-danger" role="alert">@error</div> }@if (message is not null) { <div class="form-alert form-alert-success" role="status">@message</div> }@if (latestSnapshot is not null) { <div class="form-alert form-alert-warning" role="status">@T("RefreshDraftConflict")</div> }@if (!loading && !FormatAvailable) { <div class="form-alert form-alert-warning" role="status">@T("UnavailableFormat", model.Format)</div> }</div>;
+    private RenderFragment Feedback => @<div>@if (error is not null) { <div class="form-alert form-alert-danger" role="alert">@error</div> }@if (message is not null) { <div class="form-alert form-alert-success" role="status">@message</div> }@if (latestSnapshot is not null) { <div class="form-alert form-alert-warning" role="status">@T("RefreshDraftConflict")</div> }@if (!loading && !FormatAvailable && !string.IsNullOrEmpty(model.Format)) { <div class="form-alert form-alert-warning" role="status">@T("UnavailableFormat", model.Format)</div> }</div>;
     private RenderFragment YamlActions => @<button class="button-secondary" type="button" @onclick="ApplyRawYaml" disabled="@(busy || !CanEdit || FormDirty || sourceDirty)">@T("ApplyToForm")</button>;
     private RenderFragment ReturnToDefinition => @<button class="button-secondary" type="button" @onclick='() => ShowSection("definition/identity")'>@T("Tab.Definition")</button>;
     private RenderFragment DefinitionForm(IReadOnlyDictionary<string,ResourceSectionPresentation> presentations) => @<ResourceDefinitionForm @key="model" @ref="form" EditContext="FormContext" Id="schema-definition-form" FormName="schema-definition" FieldLabels="FieldLabels" Sections="presentations"
@@ -283,10 +298,18 @@ else
     private RenderFragment IdentityContent => @<ResourceIdentityEditor ResourceKind="@SchemaResourceKinds.Schema" IsNew="IsNew" NamespaceEditable="IsNew" ReadOnly="@(!CanEdit)" @bind-DisplayName="model.DisplayName" @bind-TechnicalName="model.Name" @bind-Namespace="model.Namespace" @bind-ScopeRef="model.Scope" @bind-Description="model.Description" @bind-Labels="model.Tags" LabelsReadOnly="true"
         DisplayNameTestId="schema-display-name" TechnicalNameTestId="schema-name" NamespaceTestId="schema-namespace" TestId="schema-definition"><AdditionalPanels>@if (schema?.Definition.SourceEvidence is { } evidence) { <FormSection Title="@T("SourceEvidence")"><pre class="runner-json">@JsonSerializer.Serialize(evidence)</pre></FormSection> }</AdditionalPanels></ResourceIdentityEditor>;
     private RenderFragment ConfigurationContent { get { var observed = model; var request = revision; return @<FormSection Title="@T("Configuration")"><FormGrid>
-        <FormField Label="@T("Format")"><ClearableSelect TValue="string" Value="@model.Format" ValueExpression="@(() => model.Format)" ValueChanged="ChangeFormat" disabled="@(!IsNew || busy)">@foreach (var available in AvailableFormats) { <option value="@available.Format">@FormatLabel(available) (@available.Format)</option> }@if (!FormatAvailable) { <option value="@model.Format">@model.Format</option> }</ClearableSelect></FormField>
+        <FormField Label="@T("Format")" Required="true">
+            <ChildContent>
+                <ClearableSelect TValue="string" Value="@model.Format" ValueExpression="@(() => model.Format)" ValueChanged="ChangeFormat" disabled="@(!IsNew || busy)">
+                    @foreach (var available in AvailableFormats) { <option value="@available.Format">@FormatLabel(available) (@available.Format)</option> }
+                    @if (!FormatAvailable) { <option value="@model.Format">@model.Format</option> }
+                </ClearableSelect>
+            </ChildContent>
+            <Validation><ValidationMessage For="@(() => model.Format)" /></Validation>
+        </FormField>
         <FormField Label="@T("Dialect")"><ClearableSelect TValue="string" @bind-Value="model.Dialect" disabled="@(!IsNew || busy)">@foreach (var value in SelectedFormatDescriptor?.Dialects ?? []) { <option value="@value">@value</option> }@if (!FormatAvailable) { <option value="@model.Dialect">@model.Dialect</option> }</ClearableSelect></FormField>
     </FormGrid><section class="panel schema-designer-panel" data-testid="schema-designer" tabindex="-1" aria-invalid="@(IsNew && sourceDirty ? "true" : null)">
-        <SchemaDocumentEditor Format="@model.Format" Dialect="@model.Dialect" Descriptor="SelectedFormatDescriptor" Value="model.Content" ValueChanged="value => ChangeContent(observed, request, value)" DraftChanged="value => SourceDraftChanged(observed, request, value)" Disabled="busy" ReadOnly="@(!CanEdit)" DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
+        <SchemaDocumentEditor Format="@model.Format" Dialect="@model.NormalizedDialect" Descriptor="SelectedFormatDescriptor" Value="model.Content" ValueChanged="value => ChangeContent(observed, request, value)" DraftChanged="value => SourceDraftChanged(observed, request, value)" Disabled="busy" ReadOnly="@(!CanEdit)" DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
         <ValidationMessage For="@(() => model.Content)" />
     </section></FormSection>; } }
     private RenderFragment VersionsContent => @<div class="resource-editor-view">@if (schema is not null) {
