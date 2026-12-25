@@ -35,6 +35,20 @@ public sealed partial class KnowledgeMetadataTests
             Artifacts = [previous.Artifacts.Single() with { Content = publication with { Key = "alternate" } }]
         };
         fixture.Store.Add(alternate);
+        // Fill the rest of page one with another partition. Only the local history may be retired.
+        for (var index = 3; index < 1000; index++)
+            fixture.Store.Add(alternate with { Uid = Guid.NewGuid(), Metadata = new() { Name = $"alternate-{index}" } });
+        var olderPublication = publication with { Key = "older-local" };
+        var older = previous with
+        {
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "older-local" },
+            PublishedAt = previous.PublishedAt.AddHours(-1),
+            Artifacts = [previous.Artifacts.Single() with { ArtifactId = "older-local", Content = olderPublication }]
+        };
+        fixture.Store.Add(older);
+        var page = await fixture.Store.ListExactAsync<KnowledgeSnapshotResource>(older.ScopeRef!.Value, older.Kind, 1000, 1, default);
+        Assert.AreEqual(older.Uid, page.Single().Value.Uid);
         fixture.Store.Add(fixture.Observed with
         {
             Metadata = new() { Name = partition.Name },
@@ -44,13 +58,17 @@ public sealed partial class KnowledgeMetadataTests
         var (history, publications) = CreateHistory(fixture, clock, [source], publication.Target);
         publications.Setup(port => port.RetireAsync(publication, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
+        publications.Setup(port => port.RetireAsync(olderPublication, It.IsAny<CancellationToken>())).ReturnsAsync(true);
         await history.MaintainAsync(source, default);
 
         var local = await ObservedHistoryAsync(fixture);
+        Assert.IsTrue(local.RetiredSnapshots.ContainsKey(older.Uid));
         Assert.IsTrue(local.RetiredSnapshots.ContainsKey(previous.Uid));
         Assert.IsFalse(local.RetiredSnapshots.ContainsKey(alternate.Uid));
         Assert.IsFalse(local.RetirementPendingSnapshots.Contains(alternate.Uid));
-        publications.Verify(port => port.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Once());
+        publications.Verify(port => port.RetireAsync(publication, It.IsAny<CancellationToken>()), Times.Once());
+        publications.Verify(port => port.RetireAsync(olderPublication, It.IsAny<CancellationToken>()), Times.Once());
+        publications.Verify(port => port.RetireAsync(It.IsAny<StoragePublicationReference>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [TestMethod]

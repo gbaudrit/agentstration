@@ -60,7 +60,7 @@ jobs:
       - name: Bootstrap Store producer bindings on PostgreSQL
         run: dotnet test --project tests/Agentstration.Api.DataSources.Rss.Tests --configuration Release --filter 'FullyQualifiedName~BootstrapMaterializationAndStoreCanBePlannedAndReappliedBeforeRssAcquisition' --minimum-expected-tests 1
       - name: Direct ingestion and sealed Store queries without a Data Source
-        run: dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --no-build --filter 'FullyQualifiedName~WorkspaceAgentAndFlowPublishIndependentSealedReceiptsWithoutADataSource|FullyQualifiedName~QueryAndGenericToolKeepTheSealedStorePublicationWithoutADataSource' --minimum-expected-tests 2
+        run: dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --no-build --filter 'FullyQualifiedName~WorkspaceAgentAndFlowPublishIndependentSealedReceiptsWithoutADataSource|FullyQualifiedName~QueryAndGenericToolKeepTheSealedStorePublicationWithoutADataSource|FullyQualifiedName~PublishedRelayRecoversASealedReplyWithoutLoggingProtectedContent' --minimum-expected-tests 3
       - name: RSS publication, Artifact acknowledgement recovery and retained reads
         run: dotnet test --project tests/Agentstration.Api.DataSources.Rss.Tests --configuration Release --no-build --filter 'FullyQualifiedName~StructuredRssRetainsOneQueryablePublicationWhenArtifactAcknowledgementIsLost' --minimum-expected-tests 1
       - name: Publish independent provider

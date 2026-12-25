@@ -88,13 +88,36 @@ public sealed partial class AepMcpTransport(
             transportOptions.ConnectionTimeout = deadline;
             clientOptions = new() { InitializationTimeout = deadline, DiscoverProbeTimeout = deadline };
         }
+        // The SDK traces raw JSON-RPC requests and responses. A protected binding can carry
+        // both credentials and document contents through either of these two loggers.
+        var diagnostics = protectedHeaders is { Count: > 0 } ? new ProtectedTransportLogs(loggerFactory) : loggerFactory;
         var transport = new HttpClientTransport(
             transportOptions,
             http,
-            loggerFactory,
+            diagnostics,
             ownsHttpClient: true);
-        return McpClient.CreateAsync(transport, clientOptions, loggerFactory: loggerFactory,
+        return McpClient.CreateAsync(transport, clientOptions, loggerFactory: diagnostics,
             cancellationToken: cancellationToken);
+    }
+
+    private sealed class ProtectedTransportLogs(ILoggerFactory factory) : ILoggerFactory
+    {
+        public ILogger CreateLogger(string categoryName) => new EventLogger(factory.CreateLogger(categoryName));
+        public void AddProvider(ILoggerProvider provider) => throw new NotSupportedException();
+        public void Dispose() { } // The host owns the factory.
+
+        private sealed class EventLogger(ILogger logger) : ILogger
+        {
+            public bool IsEnabled(LogLevel logLevel) => logger.IsEnabled(logLevel);
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (logger.IsEnabled(logLevel))
+                    logger.Log(logLevel, new EventId(eventId.Id), "Protected MCP event {EventNumber}", eventId.Id);
+            }
+        }
     }
 
     private HttpClient CreateHttpClient(

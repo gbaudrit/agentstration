@@ -64,7 +64,8 @@ public sealed class KnowledgeSnapshotService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var snapshot = await RequireSnapshotAsync(scopeRef, id.Value, id.Namespace, cancellationToken);
-        return await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
+        var observed = await LoadObservedAsync(SnapshotHistoryAddress(snapshot.Value, scopeRef), cancellationToken);
+        return View(snapshot.Value, observed);
     }
 
     public async Task<IReadOnlyList<KnowledgeSnapshotView>> ListAsync(
@@ -76,15 +77,28 @@ public sealed class KnowledgeSnapshotService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsRead, cancellationToken);
         var scopeRef = ResourceScopeRef.Workspace(context.WorkspaceId);
         var source = await RequireSourceAsync(KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? scopeRef, sourceId, cancellationToken);
-        var values = await InWorkspaceAsync(() => store.ListExactAsync<KnowledgeSnapshotResource>(scopeRef,
-            KnowledgeResourceKinds.KnowledgeSnapshot, 0, 1000, cancellationToken));
-        var current = CurrentHistoryAddress(scopeRef, source.Value, context);
-        var result = new List<KnowledgeSnapshotView>();
-        foreach (var snapshot in values.Where(value => value.Value.KnowledgeSourceUid == source.Value.Uid && IsVisible(value.Value, context))
-                     .OrderByDescending(value => value.Value.PublishedAt))
+        // The store pages the whole Workspace. Filter each page but order the visible history globally.
+        const int pageSize = 1000;
+        var history = new List<KnowledgeSnapshotResource>();
+        for (var skip = 0; ; skip += pageSize)
         {
-            var view = await ViewAsync(snapshot.Value, scopeRef, cancellationToken);
-            result.Add(view with { IsCurrentDestination = SnapshotHistoryAddress(snapshot.Value, scopeRef) == current });
+            var page = await InWorkspaceAsync(() => store.ListExactAsync<KnowledgeSnapshotResource>(scopeRef,
+                KnowledgeResourceKinds.KnowledgeSnapshot, skip, pageSize, cancellationToken));
+            foreach (var item in page)
+                if (item.Value.KnowledgeSourceUid == source.Value.Uid && IsVisible(item.Value, context))
+                    history.Add(item.Value);
+            if (page.Count < pageSize) break;
+        }
+        var current = CurrentHistoryAddress(scopeRef, source.Value, context);
+        var states = new Dictionary<ScopedResourceAddress, StoredResource<KnowledgeSnapshotObservedResource>?>();
+        var result = new List<KnowledgeSnapshotView>(history.Count);
+        foreach (var snapshot in history.OrderByDescending(value => value.PublishedAt))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var address = SnapshotHistoryAddress(snapshot, scopeRef);
+            if (!states.TryGetValue(address, out var observed))
+                states.Add(address, observed = await LoadObservedAsync(address, cancellationToken));
+            result.Add(View(snapshot, observed) with { IsCurrentDestination = address == current });
         }
         return result;
     }
@@ -104,7 +118,7 @@ public sealed class KnowledgeSnapshotService(
         var snapshot = await RequireSnapshotAsync(scopeRef, observed.Value.ActiveSnapshotName, sourceId.Namespace, cancellationToken);
         if (snapshot.Value.Uid != observed.Value.ActiveSnapshotUid || SnapshotHistoryAddress(snapshot.Value, scopeRef) != address)
             throw Error("knowledge_snapshot_active_unavailable", "The active Knowledge Snapshot record is unavailable.");
-        return (await ViewAsync(snapshot.Value, scopeRef, cancellationToken)) with { IsCurrentDestination = true };
+        return View(snapshot.Value, observed) with { IsCurrentDestination = true };
     }
 
     public async Task<KnowledgeSnapshotResource> ResolveForRetrievalAsync(
@@ -200,12 +214,10 @@ public sealed class KnowledgeSnapshotService(
             throw Error("knowledge_snapshot_content_retired", "This Snapshot no longer accepts new content leases.");
     }
 
-    private async Task<KnowledgeSnapshotView> ViewAsync(
+    private static KnowledgeSnapshotView View(
         KnowledgeSnapshotResource snapshot,
-        ResourceScopeRef scopeRef,
-        CancellationToken cancellationToken)
+        StoredResource<KnowledgeSnapshotObservedResource>? observed)
     {
-        var observed = await LoadObservedAsync(SnapshotHistoryAddress(snapshot, scopeRef), cancellationToken);
         if (observed?.Value.RetiredSnapshots.TryGetValue(snapshot.Uid, out var retiredAt) == true)
         {
             return new(snapshot with { ContentRetiredAt = retiredAt }, KnowledgeSnapshotLifecycleState.Retired)
