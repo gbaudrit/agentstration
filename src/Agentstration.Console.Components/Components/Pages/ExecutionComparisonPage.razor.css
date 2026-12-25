@@ -1,4 +1,5 @@
 .comparison-page {
+    --muted: color-mix(in srgb, var(--color-text-secondary) 70%, var(--text));
     display: grid;
     gap: 1rem;
     min-width: 0;
@@ -62,7 +63,7 @@
     height: 1.65rem;
     flex: none;
     border-radius: .35rem;
-    background: var(--series-accent);
+    background: color-mix(in srgb, var(--series-accent) 90%, black);
     color: #fff;
     font-weight: 750;
 }
@@ -90,7 +91,11 @@
 .comparison-picker { border-top: 1px solid var(--border); margin-top: .9rem; padding-top: .9rem; }
 .comparison-pages { margin-top: .65rem; }
 .comparison-note { margin: .55rem 0 0; color: var(--muted); font-size: .85rem; }
-.comparison-table-frame { overflow-x: auto; }
+.comparison-table-frame {
+    overflow-x: auto;
+    scroll-padding-inline: .5rem;
+}
+.comparison-table ::deep .status-badge { color: var(--text); }
 .comparison-table {
     border-spacing: 0;
     width: 100%;
@@ -116,6 +121,8 @@
     background: var(--surface-2);
     font-size: .86rem;
 }
+/* Let keyboard users reach every control even when the metric column is wide. */
+.comparison-table-frame:has(:focus-visible) .comparison-table tr > :first-child { position: static; }
 .comparison-table thead th {
     background: color-mix(in srgb, var(--series-accent, var(--primary)) 15%, var(--surface));
     vertical-align: top;
@@ -225,7 +232,12 @@
     .comparison-toolbar h2 { width: 100%; }
     .comparison-toolbar-actions { width: 100%; }
     .comparison-view-group button { min-height: 2.5rem; }
-    .comparison-table tr > :first-child { min-width: 7rem; max-width: 7rem; }
+    .comparison-table tr > :first-child {
+        position: static;
+        min-width: 7rem;
+        max-width: 7rem;
+        overflow-wrap: anywhere;
+    }
     .comparison-table th, .comparison-table td { min-width: 9.5rem; padding: .5rem; }
 }
 .comparison-tool-details, .comparison-notice { overflow-wrap: anywhere; }

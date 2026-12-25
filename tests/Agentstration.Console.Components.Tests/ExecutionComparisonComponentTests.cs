@@ -40,7 +40,9 @@ public sealed partial class ExecutionComparisonComponentTests
         var cut = context.Render<ExecutionComparisonPage>();
         cut.WaitForAssertion(() =>
         {
-            Assert.HasCount(3, cut.FindAll("thead th a"));
+            var frame = cut.Find(".comparison-table-frame[role=region][tabindex='0']");
+            Assert.AreEqual(cut.Find("h1").TextContent.Trim(), frame.GetAttribute("aria-label"));
+            Assert.HasCount(3, frame.QuerySelectorAll("thead th a"));
             Assert.IsTrue(cut.FindAll(".comparison-heading-title").All(title => title.TextContent == defaultTitle));
             Assert.AreEqual("/runs/agent-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[0].GetAttribute("href"));
             Assert.AreEqual("/flow-runs/flow-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[1].GetAttribute("href"));
@@ -167,9 +169,11 @@ public sealed partial class ExecutionComparisonComponentTests
     }
 
     [TestMethod]
-    public void ShowsAnAbsoluteIncreaseWithoutAPercentageWhenTheBaselineIsZero()
+    [DataRow("en-US", "Zero reference", "The reference is zero")]
+    [DataRow("fr-FR", "Référence nulle", "La référence vaut zéro")]
+    public void ShowsAnAbsoluteIncreaseWithoutAPercentageWhenTheBaselineIsZero(string locale, string reason, string explanation)
     {
-        using var culture = new CultureScope("fr-FR");
+        using var culture = new CultureScope(locale);
         using var context = new BunitContext();
         var provider = new ComparisonContext();
         var client = new ComparisonClient { ZeroBaseline = true };
@@ -188,9 +192,44 @@ public sealed partial class ExecutionComparisonComponentTests
             Assert.DoesNotContain("%", delta.TextContent);
             Assert.DoesNotContain("∞", delta.TextContent);
             StringAssert.Contains(delta.TextContent, "+1");
-            StringAssert.Contains(delta.GetAttribute("title"), "La référence vaut zéro");
+            StringAssert.Contains(delta.GetAttribute("title"), explanation);
+            StringAssert.Contains(cells[1].TextContent, $"{delta.TextContent} {reason}");
         });
         Assert.AreEqual("0", cut.Find("tbody tr .comparison-delta").TextContent.Trim());
+    }
+
+    [TestMethod]
+    public void AddingANinthRunFromHistoryAnnouncesTheLimitOnceAndAllowsRecovery()
+    {
+        using var culture = new CultureScope("en-US");
+        using var context = new BunitContext();
+        var provider = new ComparisonContext();
+        provider.Snapshot = provider.Snapshot with { SelectedScopeRef = "/instance", SelectedKind = ConsoleContextKind.Instance };
+        var selection = Configure(context, provider, new ComparisonClient());
+        using var handler = new PickerCatalog();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://example.test/") };
+        context.Services.AddSingleton<IRuntimeApiClient>(new RuntimeApiClient(http));
+        for (var index = 0; index < ExecutionComparisonRequest.MaxRuns; index++)
+            Assert.IsTrue(selection.Add(Option("AgentRun", "/instance", $"selected-{index}")));
+
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>()
+            .NavigateTo("/execution-comparison?addAgentRun=agent-1");
+        var cut = context.Render<ExecutionComparisonPage>();
+        cut.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("You can compare up to 8 runs.", cut.Find(".comparison-notice[role=alert]").TextContent.Trim());
+            Assert.IsEmpty(cut.FindAll(".comparison-note[role=status]"));
+            Assert.HasCount(8, selection.Runs);
+            Assert.IsTrue(cut.Find(".comparison-add").HasAttribute("disabled"));
+        });
+
+        cut.Find(".comparison-remove").Click();
+        cut.WaitForAssertion(() =>
+        {
+            Assert.HasCount(7, selection.Runs);
+            Assert.DoesNotContain("You can compare up to 8 runs.", cut.Markup);
+            Assert.IsFalse(cut.Find(".comparison-add").HasAttribute("disabled"));
+        });
     }
 
     [TestMethod]
@@ -393,6 +432,7 @@ public sealed partial class ExecutionComparisonComponentTests
             {
                 Content = request.RequestUri.AbsolutePath switch
                 {
+                    "/api/runtime/runs/agent-1" => JsonContent.Create(agent),
                     "/api/runtime/runs" => JsonContent.Create(new RuntimeRunPageResponse(
                         [agent, agent with { Id = "active", Status = agent.Status with { State = RuntimeRunState.Running } }], null)),
                     "/api/flowRuns" => JsonContent.Create(new FlowRunPageResponse(
