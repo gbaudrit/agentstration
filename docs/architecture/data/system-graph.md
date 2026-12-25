@@ -188,7 +188,7 @@ old-context layout from committing. The adapter remains capped at 100 nodes and
 20 seconds. Local assets/shadow-root styles isolate the renderer; no graphical
 field or persisted layout enters the semantic model. Node is a build dependency.
 [ADR-0329](../../decisions/0329-authored-systems-and-replaceable-explorer-rendering.md)
-and [ADR-0323](../../decisions/0323-system-explorer-streams-provisional-authorized-observations.md)
+and [ADR-0332](../../decisions/0332-system-explorer-streams-provisional-authorized-observations.md)
 record authority, progressive delivery and limits. New reusable UX scenario #1201
 remains deferred until explicit UX validation and merged owning UX PRs; existing
 regressions and implementation smoke remain required now.
@@ -289,7 +289,7 @@ existing Worker-details permission. Runs without deployment/configuration UIDs
 remain unattributed. Observation time, bounded sample coverage and unknown physical
 infrastructure/pool membership are visible. Saving an assignment does not route
 work, change adoption policy or establish placement. See
-[ADR-0324](../../decisions/0324-agent-deployments-record-exact-durable-assignments.md).
+[ADR-0333](../../decisions/0333-agent-deployments-record-exact-durable-assignments.md).
 
 An Agent's published `AgentRevision` records are listed in the **Definition**
 perspective. Publishing/preparing a revision does not create an environment/target
@@ -324,7 +324,7 @@ Agent revisions. Unknown legacy origins remain unknown.
 The summary contracts typed ToolDefinition paths with their original steps retained
 for inspection. It changes no executable closure or resource. A ToolSet is an access
 grouping; C4 container boundaries require actual execution units. See
-[ADR-0325](../../decisions/0325-tool-access-summaries-preserve-authorized-provenance.md).
+[ADR-0334](../../decisions/0334-tool-access-summaries-preserve-authorized-provenance.md).
 
 ### Resource-centered component
 

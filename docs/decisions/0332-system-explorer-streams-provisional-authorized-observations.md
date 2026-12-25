@@ -1,4 +1,4 @@
-# ADR-0323: System Explorer streams provisional authorized observations
+# ADR-0332: System Explorer streams provisional authorized observations
 
 ## Status
 

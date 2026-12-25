@@ -1,4 +1,4 @@
-# ADR-0324: Agent deployments record exact durable assignments
+# ADR-0333: Agent deployments record exact durable assignments
 
 ## Status
 

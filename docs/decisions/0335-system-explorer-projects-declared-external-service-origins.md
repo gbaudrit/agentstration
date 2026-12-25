@@ -1,4 +1,4 @@
-# ADR-0326: System Explorer projects declared external service origins
+# ADR-0335: System Explorer projects declared external service origins
 
 ## Status
 
