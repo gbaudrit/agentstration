@@ -40,7 +40,9 @@ public sealed partial class ExecutionComparisonComponentTests
         var cut = context.Render<ExecutionComparisonPage>();
         cut.WaitForAssertion(() =>
         {
-            Assert.HasCount(3, cut.FindAll("thead th a"));
+            var frame = cut.Find(".comparison-table-frame[role=region][tabindex='0']");
+            Assert.AreEqual(cut.Find("h1").TextContent.Trim(), frame.GetAttribute("aria-label"));
+            Assert.HasCount(3, frame.QuerySelectorAll("thead th a"));
             Assert.IsTrue(cut.FindAll(".comparison-heading-title").All(title => title.TextContent == defaultTitle));
             Assert.AreEqual("/runs/agent-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[0].GetAttribute("href"));
             Assert.AreEqual("/flow-runs/flow-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[1].GetAttribute("href"));
