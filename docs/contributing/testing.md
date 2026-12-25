@@ -88,12 +88,12 @@ On the Knowledge and Memory branch, the [hosted measurements at 73365d53](https:
 
 For each pair, run both Release test executables with `--list-tests --progress off` before and after the move. Compare the multiset of discovered names, including each parameter row and its multiplicity. This comparison preserved all 228 cases. The execution and peak measurements are recorded in [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614).
 
-For [#2661](https://github.com/gbaudrit/agentstration/issues/2661), the [hosted run](https://github.com/gbaudrit/agentstration/actions/runs/51778196083/job/160075183885) and [retry](https://github.com/gbaudrit/agentstration/actions/runs/51778196083/job/160086604302) showed working-set failures despite passing tests. The same seven Integration processes now share the 140 cases as follows. The hosted minimum for each process matches its full case count. The API-only host, per-test state, worker limits and coverage shards stay unchanged.
+For [#2661](https://github.com/gbaudrit/agentstration/issues/2661), the [hosted run](https://github.com/gbaudrit/agentstration/actions/runs/51778196083/job/160075183885) and [retry](https://github.com/gbaudrit/agentstration/actions/runs/51778196083/job/160086604302) showed working-set failures despite passing tests. The [first redistribution](https://github.com/gbaudrit/agentstration/actions/runs/51812977737/job/160185432664) at [6fe0b7f6](https://github.com/gbaudrit/agentstration/commit/6fe0b7f6b5f50fdd7956372869f6309ab0343d55) kept all 140 cases but Scenarios and Progress reached 744.8 and 724.3 MiB. The new Composition process isolates profile composition and extension configuration. The table compares the original distribution at [7a248369](https://github.com/gbaudrit/agentstration/commit/7a248369ed667f5535ef0a4d3280968539e88d09) with the eight Integration processes. The hosted minimum for each process matches its full case count. The API-only host, per-test state, worker limits and coverage shards stay unchanged.
 
 | Management modules in order | Before | After | Coverage | Warning / failure per process (MiB) |
 | --- | ---: | ---: | --- | ---: |
-| Bootstrap, Bootstrap.Startup, Bootstrap.Scenarios | 37 + 22 + 9 | 35 + 17 + 16 | A | 500 / 700 |
-| Bootstrap.Plans, Bootstrap.Progress | 16 + 7 | 12 + 11 | A | 500 / 700 |
+| Bootstrap, Bootstrap.Startup, Bootstrap.Scenarios | 37 + 22 + 9 | 31 + 17 + 9 | A | 500 / 700 |
+| Bootstrap.Plans, Bootstrap.Progress, Bootstrap.Composition.Integration | 16 + 7 + 0 | 12 + 9 + 13 | A | 500 / 700 |
 | Aep, Aep.Automatic | 39 + 10 | 34 + 15 | B | 832 / 1024 |
 
 The #1044 reconciliation moves the 12 ToolDefinition and 5 relay API cases into the existing `Agentstration.Api.Tests` assembly, retaining the existing per-assembly host/Worker fixture pattern and preserving test namespaces and method names. Each assembly owns its fixture sources; the opt-in host instrumentation remains owned by the test root. Before redistribution, all 133 Management API cases passed, but [the retained CI diagnostic](https://github.com/gbaudrit/agentstration/actions/runs/42512171729/job/128828401591) measured 2831.1 MiB against its unchanged 2560 MiB ceiling. At that baseline, redistribution preserved all 1099 Integration cases (40 API and 116 Management API). Subsequent #1079 moved five Storage execution cases into Management Storage and added one StorageType administration case, leaving 112 Management API cases. Keep the existing process/worker limits and memory ceilings, and retain new diagnostic measurements before claiming a memory improvement.
@@ -216,10 +216,11 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Management.Api.Tests` | Integration | Hosted Management API tests using the API-only test profile |
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog and startup contracts using the API-only test profile |
-| `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Enrollment policies, additional settings, startup completion and versioned Assistant/documentation profiles |
+| `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Startup completion and versioned Assistant/documentation profiles |
+| `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Integration | Enrollment policies, additional settings, extension selectors and configuration, catalog drift and target order |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Integration | Instance initialization, profile discovery and connected service startup |
 | `Agentstration.Management.Bootstrap.Plans.Tests` | Integration | Multi-target plans, Pack origin, future targets and producer bindings |
-| `Agentstration.Management.Bootstrap.Progress.Tests` | Integration | Durable progress, catalog drift, target order, cancellation and deferred validation |
+| `Agentstration.Management.Bootstrap.Progress.Tests` | Integration | Durable progress, cancellation and deferred validation |
 | `Agentstration.Management.Security.Tests` | Integration | Identity, authorization, local-account, and interactive Security boundaries |
 | `Agentstration.Management.Aep.Tests` | Integration | AEP enrollment lifecycle using the API-only test profile and host-free SQLite checks for governed bundle inventory |
 | `Agentstration.Management.Aep.Automatic.Tests` | Integration | Automatic and phased enrollment, shared keys and storage contributions |

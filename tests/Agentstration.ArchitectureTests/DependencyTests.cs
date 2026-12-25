@@ -1566,12 +1566,14 @@ public sealed class DependencyTests
                 if (include.Replace('\\', '/') == "../BootstrapDeclarativeTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
                         or "Agentstration.Management.Bootstrap.Startup.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests") continue;
 
                 // This fixture belongs to the test root and is compiled into
                 // independently bounded Bootstrap test processes.
                 if (include.Replace('\\', '/') == "../BootstrapApiOnlyWebApplicationFactory.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Startup.Tests"
@@ -1579,6 +1581,7 @@ public sealed class DependencyTests
 
                 if (include.Replace('\\', '/') == "../BootstrapApplicationTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Scenarios.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
 
