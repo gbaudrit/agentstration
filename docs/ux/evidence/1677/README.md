@@ -20,3 +20,5 @@ At 390 × 844 the first navigation link occupied (12,797) to (62,835). The Platf
 The Console checks comprised 11 focused Store, Projection and Pack component cases and 19 Knowledge and Agent cases. All 30 passed, with zero skipped in the completed selections. These results are separate from implementation CI and maintainer acceptance.
 
 [Contracts functional test inventory](contracts.md) · [Runtime functional test inventory](runtime.md). Each inventory is a record of scoped checks. The independent security decision remains outstanding.
+
+[Separate correction branch checks](corrections/README.md) include pre-integration images and component renders.
