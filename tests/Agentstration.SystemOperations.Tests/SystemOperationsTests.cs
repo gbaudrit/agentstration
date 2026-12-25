@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
@@ -125,6 +126,37 @@ public sealed class SystemOperationsTests
         Assert.IsNull(quotas.TryAcquire(Guid.NewGuid()));
         foreach (var lease in leases) lease.Dispose();
         Assert.IsNotNull(quotas.TryAcquire(actor));
+    }
+    [TestMethod]
+    public async Task SnapshotTraceCorrelatesTheVisibleGraphNodeWithoutRunOrScopeTags()
+    {
+        using var fixture = new Fixture();
+        fixture.Rows = [fixture.Run()];
+        using var parent = new Activity("local-observation").SetIdFormat(ActivityIdFormat.W3C).Start();
+        var observed = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == SystemOperationsTelemetry.Name,
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+                options.TraceId == parent.TraceId ? ActivitySamplingResult.AllData : ActivitySamplingResult.None,
+            ActivityStopped = observed.Add
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var query = new SystemOperationsQuery(fixture.Root.Id);
+        var snapshot = await fixture.Service.SnapshotAsync(query, default);
+        Assert.IsNotNull(snapshot.Facts);
+        Assert.HasCount(1, observed);
+        var span = observed[0];
+        Assert.AreEqual("system-operations.snapshot", span.OperationName);
+        Assert.AreEqual(parent.TraceId, span.TraceId);
+        Assert.AreEqual(parent.SpanId, span.ParentSpanId);
+        Assert.AreEqual(snapshot.Facts.NodeId, span.GetTagItem("resource.graph_id"));
+        Assert.HasCount(1, span.TagObjects.ToArray());
+
+        fixture.Available = false;
+        Assert.IsNull((await fixture.Service.SnapshotAsync(query, default)).Facts);
+        Assert.HasCount(1, observed);
     }
     [TestMethod]
     public void MetricDimensionsCannotContainResourceRunWorkerOrUserIdentifiers()

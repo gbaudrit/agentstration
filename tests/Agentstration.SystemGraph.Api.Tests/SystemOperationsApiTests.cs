@@ -28,6 +28,7 @@ public sealed class SystemOperationsApiTests : ModelManagementApiTestBase
         var owner = ResourceScopeRef.Workspace(current.WorkspaceId);
         var ns = ResourceNamespace.Parse("operations-fixture");
         StoredResource<AgentResource> agent;
+        RuntimeRun run;
         using (scopes.PushSystem())
         {
             agent = await resources.PutExactAsync(owner, new AgentResource
@@ -40,7 +41,7 @@ public sealed class SystemOperationsApiTests : ModelManagementApiTestBase
                 Definition = new() { DisplayName = "Safe", Instructions = "private-instructions", ModelProfile = new("metadata-only") }
             }, null, true, default);
             var scope = RuntimeRunScope.Workspace(current.TenantId, new(current.WorkspaceId), current.PrincipalId);
-            var run = new RuntimeRun
+            run = new RuntimeRun
             {
                 Id = "attested-run",
                 Name = "attested-run",
@@ -96,13 +97,37 @@ public sealed class SystemOperationsApiTests : ModelManagementApiTestBase
             }).Build();
         // Bound connection setup and each frame independently of earlier metadata reads.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var query = new SystemOperationsQuery(root, ns);
         await connection.StartAsync(deadline.Token);
-        await using var stream = connection.StreamAsync<SystemOperationsFrame>("WatchAsync", new SystemOperationsQuery(root, ns), deadline.Token).GetAsyncEnumerator(deadline.Token);
+        Guid initialEpoch;
+        await using (var initial = connection.StreamAsync<SystemOperationsFrame>("WatchAsync", query, deadline.Token).GetAsyncEnumerator(deadline.Token))
+        {
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+            Assert.IsTrue(await initial.MoveNextAsync());
+            Assert.AreEqual("snapshot", initial.Current.Kind);
+            Assert.AreEqual(root, initial.Current.Upsert!.NodeId);
+            CollectionAssert.AreEqual(new[] { "attested-run" }, initial.Current.Upsert.Runs.Select(run => run.RunId).ToArray());
+            initialEpoch = initial.Current.Epoch;
+        }
+
+        // A new transport subscription must start from a fresh authorized snapshot.
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        await connection.StopAsync(deadline.Token);
+        using (scopes.PushSystem())
+            await runs.CreateAsync(run with { Id = "during-disconnect", Name = "during-disconnect" }, deadline.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(30));
+        await connection.StartAsync(deadline.Token);
+        await using var stream = connection.StreamAsync<SystemOperationsFrame>("WatchAsync", query, deadline.Token).GetAsyncEnumerator(deadline.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         Assert.IsTrue(await stream.MoveNextAsync());
         var first = stream.Current;
         Assert.AreEqual("snapshot", first.Kind); Assert.AreEqual(1L, first.Sequence);
+        Assert.AreNotEqual(initialEpoch, first.Epoch);
+        Assert.AreEqual(0L, first.BaseSequence);
         Assert.AreEqual(root, first.Upsert!.NodeId);
+        Assert.AreEqual(owner, first.Upsert.DataScope);
+        CollectionAssert.AreEquivalent(new[] { "attested-run", "during-disconnect" }, first.Upsert.Runs.Select(run => run.RunId).ToArray());
+        Assert.AreEqual(2, first.Upsert.Metrics!.ObservedSucceeded);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
         using (scopes.PushSystem())
             await resources.DeleteExactAsync(new(owner, ns, AgentResourceKinds.Agent, "same-name"), agent.ETag, default);
