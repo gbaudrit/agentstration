@@ -33,7 +33,8 @@ public sealed class PackInformationTargetTests
         };
 
         var options = await client.LoadAsync(preview, context, default);
-        Assert.AreEqual(PackCatalogHandler.Selection, options.Choices(PackBindingTargetKind.Storage).Single().Key);
+        CollectionAssert.AreEquivalent(new[] { PackCatalogHandler.Selection, PackCatalogHandler.BackupSelection },
+            options.Choices(PackBindingTargetKind.Storage).Select(choice => choice.Key).ToArray());
         Assert.AreEqual("/instance|default:source", options.Choices(PackBindingTargetKind.DataSource).Single().Key);
         Assert.AreEqual("/instance|default:memory", options.Choices(PackBindingTargetKind.StoreProfile).Single().Key);
         Assert.HasCount(2, options.Choices(PackBindingTargetKind.KnowledgeBinding));
@@ -50,6 +51,7 @@ public sealed class PackInformationTargetTests
 internal sealed class PackCatalogHandler : HttpMessageHandler
 {
     public const string Selection = "/instance|catalog:docs";
+    public const string BackupSelection = "/instance|catalog:docs-backup";
     public static PackBindingPreview StorageBinding => new("destination", PackBindingTargetKind.Storage, "Documentation", null, true, [], null, false);
     public bool DenyStorage { get; set; }
     public static PackInformationTargets Client(HttpClient http) => new(new StoragesApiClient(http), new DataSourcesApiClient(http),
@@ -91,7 +93,11 @@ internal sealed class PackCatalogHandler : HttpMessageHandler
         {
             "/api/storages?scopeRef=%2Finstance&skip=0&take=100" => DenyStorage
                 ? new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { title = "denied" }) }
-                : Ok(new PagedResponse<StorageResource>([storage, storage with { ScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) }], null)),
+                : Ok(new PagedResponse<StorageResource>([
+                    storage,
+                    storage with { Uid = Guid.NewGuid(), Metadata = storage.Metadata with { Name = "docs-backup" } },
+                    storage with { ScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) }
+                ], null)),
             "/api/datasources" => Ok(new DataSourceResource[]
             {
                 new() { ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSourceResourceKinds.DataSource, ScopeRef = scope,

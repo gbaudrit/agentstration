@@ -22,7 +22,7 @@
                 <FormField Label="@T("Prefix")">
                     <ClearableText Value="@requirement.Key" ValueChanged="value => ChangeAsync(position, requirement with { Key = value })" Disabled="@(ReadOnly || busy)" />
                 </FormField>
-                <FormField Label="@T("Binding")">
+                <FormField Label="@T("Binding")" Help="@(binding is null ? null : $"{binding.Namespace}/{binding.Name}")">
                     <ClearableSelect TValue="Guid?" Value="@(requirement.Binding?.Uid)" ValueChanged="value => ChooseAsync(position, requirement, value)"
                         Disabled="@(ReadOnly || busy || !loaded)">
                         <option value="">@T("Unbound")</option>
@@ -32,6 +32,10 @@
                 <ResourceActivationToggle Label="@T("Required")" Enabled="requirement.Required" Disabled="@(ReadOnly || busy)"
                     EnabledChanged="value => ChangeAsync(position, requirement with { Required = value })" />
             </FormGrid>
+            @if (requirement.Required && requirement.Binding is null)
+            {
+                <p role="alert">@T("BindingRequired")</p>
+            }
             @if (offer is not null)
             {
                 @foreach (var group in offer.Operations.GroupBy(operation => operation.UnitKey, StringComparer.Ordinal))
@@ -98,18 +102,25 @@
     {
         <FormActions>
             @if (!ReadOnly) { <button type="button" class="button-secondary" disabled="@busy" @onclick="AddAsync">@T("Add")</button> }
-            <button type="button" class="button-secondary" disabled="@busy" @onclick="PreviewAsync">@T("Preview")</button>
+            <button type="button" class="button-secondary" disabled="@(busy || Model.Knowledge.Any(item => item.Required && item.Binding is null))" @onclick="PreviewAsync">@T("Preview")</button>
         </FormActions>
     }
     @if (preview is not null)
     {
-        <ul>
-            @foreach (var name in preview.ExistingTools) { <li><code>@name</code></li> }
-            @foreach (var tool in preview.KnowledgeTools)
-            {
-                <li><details><summary><code>@tool.Name</code> @tool.Description</summary><pre>@tool.InputSchema.GetRawText()</pre></details></li>
-            }
-        </ul>
+        @if (preview.ExistingTools.Count == 0 && preview.KnowledgeTools.Count == 0)
+        {
+            <p role="status">@T("NoTools")</p>
+        }
+        else
+        {
+            <ul>
+                @foreach (var name in preview.ExistingTools) { <li><code>@name</code></li> }
+                @foreach (var tool in preview.KnowledgeTools)
+                {
+                    <li><details><summary><code>@tool.Name</code> @tool.Description</summary><pre>@tool.InputSchema.GetRawText()</pre></details></li>
+                }
+            </ul>
+        }
     }
 </FormSection>
 
@@ -196,12 +207,16 @@
     {
         if (ReadOnly) return;
         Model.Knowledge = requirements;
+        if (loaded) error = false;
         preview = null;
         await Changed.InvokeAsync();
     }
 
     private Task PreviewAsync() => ExecuteAsync(async (client, ct) =>
-        preview = await client.PreviewAgentKnowledgeAsync(Model.ToRequest(), Scope, ct));
+    {
+        preview = null;
+        preview = await client.PreviewAgentKnowledgeAsync(Model.ToRequest(), Scope, ct);
+    });
 
     private async Task ExecuteAsync(Func<KnowledgeDefinitionsApiClient, CancellationToken, Task> action)
     {

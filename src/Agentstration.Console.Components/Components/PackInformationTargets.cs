@@ -83,7 +83,10 @@ internal sealed class PackTargetOptions : Dictionary<PackBindingTargetKind, Pack
 {
     public IReadOnlyList<PackTargetChoice> Choices(PackBindingTargetKind kind) => TryGetValue(kind, out var values) ? values : [];
 
+    public PackTargetChoice? Selected(PackBindingTargetKind kind, string? key) =>
+        key is null ? null : Choices(kind).FirstOrDefault(choice => choice.Key == key);
+
     public bool Satisfies(PackBindingPreview binding, string? selected) =>
         string.IsNullOrWhiteSpace(selected) ? !binding.Required
-            : !PackInformationTargets.Supports(binding.TargetKind) || Choices(binding.TargetKind).Any(choice => choice.Key == selected);
+            : !PackInformationTargets.Supports(binding.TargetKind) || Selected(binding.TargetKind, selected) is not null;
 }

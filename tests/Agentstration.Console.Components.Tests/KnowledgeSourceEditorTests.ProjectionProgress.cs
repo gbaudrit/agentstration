@@ -52,6 +52,85 @@ public sealed partial class KnowledgeSourceEditorTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "This Data Projection is disabled.", "The Data Projection was enabled.", "The Data Projection was disabled.")]
+    [DataRow("fr-FR", "Cette projection de données est désactivée.", "La projection de données a été activée.", "La projection de données a été désactivée.")]
+    public async Task ResolvedProjectionLocalizesReadinessAndActivationFeedback(string language, string reason, string enabled, string disabled)
+    {
+        using var culture = new TestCultureScope(language);
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source with
+        {
+            Definition = source.Definition with { Enabled = false },
+            Composition = new()
+            {
+                DependencyHash = "resolved",
+                ProjectionFlow = new("knowledge-projection-builtin", ResourceNamespace.Default, "1.0.0", true, ProjectionInputSchema, null, KnowledgeFlowContracts.Projection)
+            }
+        });
+        await using var context = CreateContext(client);
+        var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
+        const string toggle = "[data-testid=knowledge-source-enabled]";
+        Assert.Contains(reason, rendered.Markup);
+        Assert.DoesNotContain("KnowledgeSource is disabled.", rendered.Markup);
+        await rendered.Find(toggle).ChangeAsync(true);
+        Assert.Contains(enabled, rendered.Find(".form-alert-success").TextContent);
+        Assert.DoesNotContain(reason, rendered.Markup);
+        await rendered.Find(toggle).ChangeAsync(false);
+        Assert.Contains(disabled, rendered.Find(".form-alert-success").TextContent);
+        Assert.Contains(reason, rendered.Markup);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "No matching acquisition", "no publishable content")]
+    [DataRow("fr-FR", "Aucune acquisition correspondante", "aucun contenu publiable")]
+    public async Task ProjectionLocalizesAcquisitionFailuresAndPreservesReferences(string language, string missing, string empty)
+    {
+        using var culture = new TestCultureScope(language);
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source);
+        var failed = (await client.StartProjectionAsync(source.Namespace, source.Name, new())).Value with
+        {
+            State = KnowledgeProjectionState.Failed,
+            FailureStage = KnowledgeProjectionStage.Acquisition,
+            ErrorCode = "knowledge_projection_acquisition_missing",
+            ErrorMessage = "Binding 'input-1' has no matching acquisition.",
+            InputIssues = [new("optional", "knowledge_projection_acquisition_empty", "The acquisition has no content.")]
+        };
+        client.Projections.Clear();
+        client.ProjectionStarter = (_, _) =>
+        {
+            client.Projections.Add(failed);
+            return Task.FromResult(new ResourceSnapshot<KnowledgeProjectionResource>(failed, "etag"));
+        };
+        await using var context = CreateContext(client);
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
+        var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
+        const string start = "[data-testid=knowledge-start-projection]";
+        await rendered.Find(start).ClickAsync(new MouseEventArgs());
+        var summary = rendered.Find(".contract-failure-summary").TextContent;
+        Assert.Contains(missing, summary);
+        Assert.Contains("input-1", summary);
+        var issue = rendered.Find("[data-testid=knowledge-projection-provenance] .inline-warning").TextContent;
+        Assert.Contains(empty, issue);
+        Assert.Contains("optional", issue);
+        Assert.Contains("knowledge_projection_acquisition_empty", issue);
+
+        client.Projections.Clear();
+        failed = failed with
+        {
+            ErrorCode = "knowledge_projection_acquisition_empty",
+            ErrorMessage = "Data Source acquisition 'sample-02' exposes no publishable artifacts.",
+            InputIssues = []
+        };
+        await rendered.Find(start).ClickAsync(new MouseEventArgs());
+        summary = rendered.Find(".contract-failure-summary").TextContent;
+        Assert.Contains(empty, summary);
+        Assert.Contains("sample-02", summary);
+        Assert.DoesNotContain(missing, summary);
+        Assert.IsFalse(rendered.Find(start).HasAttribute("disabled"));
+    }
+
+    [TestMethod]
     public async Task FailedProjectionStillRefreshesHistoryAndAllowsAnExplicitRetry()
     {
         using var culture = new TestCultureScope("en-US");

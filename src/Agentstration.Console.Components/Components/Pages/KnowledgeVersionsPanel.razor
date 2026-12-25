@@ -8,6 +8,7 @@
 
 <FormSection Title="@T("Versions")">
     @if (error) { <ErrorState Title="@T("Error")" Message=""><button type="button" class="button-secondary" @onclick="LoadAsync">@T("RefreshVersions")</button></ErrorState> }
+    <div class="knowledge-versions">
     <CollectionView TItem="KnowledgeVersionResource" Items="versions" Compact ShowViewSwitch="false"
         IdentityLabel="@T("Version")" InformationLabels="@(new[] { T("PublishedAt"), T("Units") })"
         IsExpanded="item => item.Uid == selectedVersion" ShowItems="@(versions.Count > 0)" RowTestId="knowledge-version-row">
@@ -102,6 +103,7 @@
             </FormSection>
         </Details>
     </CollectionView>
+    </div>
     @if (CanPublish)
     {
         <FormGrid><FormField Label="@T("Version")">

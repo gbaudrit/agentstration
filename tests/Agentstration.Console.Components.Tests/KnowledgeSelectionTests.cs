@@ -174,6 +174,8 @@ public sealed class KnowledgeSelectionTests
         var component = RenderBindings(context, api);
 
         await component.FindAll("button").Single(button => button.TextContent == "Review Tool offer").ClickAsync(new());
+        Assert.Contains("Draft offer.", component.Markup);
+        Assert.DoesNotContain("Tool offer published.", component.Markup);
         var switches = component.FindAll("input[role=switch][aria-label='Include in offer']");
         Assert.HasCount(2, switches);
         Assert.IsTrue(switches[0].HasAttribute("checked"));
@@ -187,6 +189,8 @@ public sealed class KnowledgeSelectionTests
         await switches[0].ChangeAsync(false);
         await component.FindAll("input[role=switch][aria-label='Include in offer']")[1].ChangeAsync(true);
         await component.FindAll("button").Single(button => button.TextContent == "Publish Tool offer").ClickAsync(new());
+        Assert.Contains("Tool offer published.", component.Markup);
+        Assert.DoesNotContain("Draft offer.", component.Markup);
         var selected = api.Review?.Operations.Single();
         Assert.IsNotNull(selected);
         Assert.AreEqual("recall", selected.Operation.Operation);
@@ -229,12 +233,37 @@ public sealed class KnowledgeSelectionTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Preview Tools", "Select a local binding", "No Tools are exposed")]
+    [DataRow("fr-FR", "Prévisualiser les Tools", "Sélectionnez une liaison locale", "Cette configuration n’expose aucun Tool")]
+    public async Task UnboundKnowledgeDistinguishesRequiredInputFromAnEmptyPreview(
+        string culture, string action, string required, string empty)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new KnowledgeApi();
+        using var context = Console(api);
+        var model = new AgentEditorModel { Name = "reader", Knowledge = [new("support", true, null)] };
+        var page = context.Render<AgentKnowledgeConfiguration>(p => p.Add(c => c.Model, model)
+            .Add(c => c.Scope, ResourceScopeRef.Instance));
+        StringAssert.Contains(page.Find("[role=alert]").TextContent, required);
+        Assert.IsTrue(page.FindAll("button").Single(button => button.TextContent == action).HasAttribute("disabled"));
+        await page.Find("input[role=switch]").ChangeAsync(false);
+        Assert.IsEmpty(page.FindAll("[role=alert]"));
+        await page.FindAll("button").Single(button => button.TextContent == action).ClickAsync(new());
+        StringAssert.Contains(page.Find("[role=status]").TextContent, empty);
+        await page.Find("input[role=switch]").ChangeAsync(true);
+        Assert.IsEmpty(page.FindAll("[role=status]"));
+    }
+
+    [TestMethod]
     public async Task DiscoveryIsAnIndependentBindingChoiceAndCanBeRemovedWithoutChangingTheQuery()
     {
         using var locale = new TestCultureScope("en-US");
         using var api = new KnowledgeApi { WithRelease = true, WithDiscovery = true };
         using var context = Console(api);
         var page = RenderBindings(context, api);
+        var identity = page.FindAll("small[id$='-help']").Single(item => item.TextContent.Contains("default/news", StringComparison.Ordinal));
+        StringAssert.Contains(identity.TextContent, "/instance · default/news");
+        Assert.IsNotNull(page.Find($"select[aria-describedby='{identity.Id}']"));
         var discovery = "input[role=switch][aria-label='List Snapshots by publication date']";
         Assert.IsFalse(page.Find(discovery).HasAttribute("checked"));
         Assert.IsEmpty(page.FindAll("[data-testid=binding-discovery-tool]"));
@@ -254,6 +283,26 @@ public sealed class KnowledgeSelectionTests
         Assert.IsNull(unit.PublishedDiscoveryTool);
         Assert.AreEqual("read-titles", unit.PublishedQueryTool?.Name);
         Assert.AreEqual("query", unit.Operations.Single().Operation);
+    }
+
+    [TestMethod]
+    public async Task ClearingTheTargetRemovesThePreviousResourceLinkAndHelp()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var api = new KnowledgeApi { WithRelease = true, WithDiscovery = true };
+        using var context = Console(api);
+        var page = RenderBindings(context, api);
+        var link = "a.resource-name-link";
+        var select = page.FindAll("select").Single(control => control.TextContent.Contains("default/news", StringComparison.Ordinal));
+        var help = select.GetAttribute("aria-describedby");
+        Assert.IsNotNull(help);
+        StringAssert.Contains(page.Find(link).GetAttribute("href")!, "/data-sources/news");
+        await select.ChangeAsync("");
+        Assert.IsEmpty(page.FindAll(link));
+        Assert.IsEmpty(page.FindAll($"[id='{help}']"));
+        await page.FindAll("button").Single(button => button.TextContent == "Save binding").ClickAsync(new());
+        Assert.IsEmpty(api.SavedBinding!.Units);
+        Assert.IsEmpty(page.FindAll(link));
     }
 
     [TestMethod]
@@ -419,6 +468,8 @@ public sealed class KnowledgeSelectionTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/agents/knowledge-preview")
+                return Reply(new Agentstration.Agents.AgentKnowledgePreview([], [], []));
             if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
             if (path == "/api/knowledge-bindings/local" && request.Method == HttpMethod.Put)
             {
