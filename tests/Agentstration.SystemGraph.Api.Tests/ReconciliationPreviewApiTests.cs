@@ -91,13 +91,24 @@ public sealed class ReconciliationPreviewApiTests : ModelManagementApiTestBase
             await policies.PutAsync(new(new(profile.Value.Uid, sourceOwner, ns, ModelResourceKinds.ModelProfile), [new(owner, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]), null, default);
         }
         using var client = factory.CreateClient(); SelectConsoleContext(client, owner);
-        var request = new ReconciliationPreviewRequest(SystemGraphIds.Generation(profile.Value.Uid, 1), SystemGraphIds.Definition(profile.Value.Uid),
+        var currentProfile = SystemGraphIds.Definition(profile.Value.Uid);
+        var pinnedProfile = SystemGraphIds.Generation(profile.Value.Uid, 1);
+        var impact = (await client.GetFromJsonAsync<SystemGraphImpactResult>(
+            $"/api/system-graph/impact?namespace={ns.Value}&root={Uri.EscapeDataString(currentProfile)}"))!;
+        var drift = impact.Paths.Single(path => path.Nodes.SequenceEqual([currentProfile, pinnedProfile]));
+        Assert.AreEqual("generation-drift", drift.Assessment);
+        Assert.AreEqual(2L, impact.Nodes.Single(node => node.Id == currentProfile).Evidence!.Generation);
+        Assert.AreEqual(1L, impact.Nodes.Single(node => node.Id == pinnedProfile).Evidence!.Generation);
+        Assert.IsTrue(impact.Paths.Any(path => path.Nodes.SequenceEqual(
+            [currentProfile, pinnedProfile, SystemGraphIds.Definition(revision.Value.Uid), SystemGraphIds.Publication(flowUid, "1.0")])));
+        var request = new ReconciliationPreviewRequest(pinnedProfile, currentProfile,
             [SystemGraphIds.Definition(revision.Value.Uid), SystemGraphIds.Publication(flowUid, "1.0")], ns,
             new Dictionary<string, string> { [SystemGraphIds.Publication(flowUid, "1.0")] = "2.0" });
         using var response = await client.PostAsJsonAsync("/api/system-reconciliation/preview", request);
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         Assert.IsTrue(response.Headers.CacheControl!.NoStore);
         var preview = (await response.Content.ReadFromJsonAsync<ReconciliationPreview>())!;
+        Assert.AreEqual("generation-drift", preview.ChangeAssessment);
         Assert.HasCount(2, preview.Steps);
         Assert.AreEqual("AgentRevision", preview.Steps[0].Identity.Kind);
         Assert.AreEqual("Flow", preview.Steps[1].Identity.Kind);
