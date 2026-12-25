@@ -18,6 +18,7 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
+using Agentstration.Security.Contracts;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
@@ -236,12 +237,18 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             Generation = parameter.Value.Generation + 1,
             Definition = parameter.Value.Definition with { Value = Json("\"legal\"") }
         }, parameter.ETag, false, default);
+        var audit = factory.Services.GetRequiredService<ISecurityAuditStore>();
+        var priorEvents = (await audit.ListLatestAsync(100, default)).Select(item => item.Id).ToHashSet();
         using (var value = new SecretValue(Encoding.UTF8.GetBytes("synthetic-second")))
             await secrets.SetValueExactAsync(scope, secret.Value.Name, value, default);
         var second = await executor.ExecuteAsync(invocation with { CallId = "rotated" }, default);
         Assert.AreEqual("legal", second.Output?.GetProperty("store").GetProperty("id").GetString());
         Assert.AreEqual("synthetic-second", handler.LastSecret);
         CollectionAssert.AreEquivalent(beforeRotation, await ReadBindingsAsync(publicationId));
+        var rotationEvents = (await audit.ListLatestAsync(100, default)).Where(item => !priorEvents.Contains(item.Id)).ToArray();
+        Assert.IsTrue(rotationEvents.Any(item => item.Action == SecurityAuditActions.ResourceAccessEvaluated
+            && item.Outcome == SecurityAuditOutcome.Succeeded));
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(rotationEvents), StringComparison.Ordinal);
         Assert.AreEqual(first.Receipt.Relay?.PublicationUid, second.Receipt.Relay?.PublicationUid);
         Assert.HasCount(1, await definitions.ListVersionsAsync("live-relay", default, default));
         var published = ResourceManifestSerializer.ToJson((await definitions.ListVersionsAsync("live-relay", default, default))[0]);
@@ -295,6 +302,15 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         var repository = factory.Services.GetRequiredService<IFlowRepository>();
         var run = (await repository.GetRunExactAsync(scope, durable.Receipt.FlowRunId, default))!.Value;
         Assert.AreEqual("synthetic-second", handler.LastSecret);
+        var governance = await factory.Services.GetRequiredService<IToolGovernanceAuditReader>().ListAsync(new()
+        {
+            OwnerKind = ToolExecutionOwnerKind.FlowRun,
+            ScopeRef = scope,
+            RunId = run.Id
+        }, default);
+        Assert.IsNotEmpty(governance.Items);
+        Assert.IsTrue(governance.Items.All(item => item.Arguments is null));
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(governance), StringComparison.Ordinal);
         Assert.HasCount(1, run.SecretInputs);
         Assert.IsFalse(JsonSerializer.Serialize(run).Contains("synthetic-", StringComparison.Ordinal));
         Assert.IsTrue(SecretInputs.IsReference(run.Input.GetProperty("accessCode"), run.SecretInputs));

@@ -28,6 +28,30 @@ public sealed class SystemGraphQueryTests
     }
 
     [TestMethod]
+    public async Task RepeatedDefinitionEvidenceConvergesButConflictingGenerationsInvalidateTheRead()
+    {
+        var fixture = new Fixture();
+        var initial = await fixture.Service.QueryAsync(new(), default);
+        var source = fixture.Contributor.Items[1];
+        var changed = source.Nodes.Single() with { Evidence = new(2, "replacement-etag") };
+        var update = source with { Nodes = [changed] };
+        fixture.Contributor.Items[1] = update;
+        var current = await fixture.Service.QueryAsync(new(), default);
+        Assert.AreNotEqual(initial.Snapshot, current.Snapshot);
+
+        fixture.Contributor.Items.Add(update with { Nodes = [changed with { }], Relations = [source.Relations.Single() with { }] });
+        var replay = await fixture.Restart().QueryAsync(new(), default);
+        Assert.AreEqual(current.Snapshot, replay.Snapshot);
+        CollectionAssert.AreEqual(current.Nodes.ToArray(), replay.Nodes.ToArray());
+        CollectionAssert.AreEqual(current.Relations.ToArray(), replay.Relations.ToArray());
+        Assert.HasCount(2, replay.Nodes);
+        Assert.HasCount(1, replay.Relations);
+
+        fixture.Contributor.Items.Add(source);
+        await AssertCodeAsync("system_graph_changed", () => fixture.Service.QueryAsync(new(), default));
+    }
+
+    [TestMethod]
     [DataRow(false, false, 0, false)]
     [DataRow(false, true, 0, false)]
     [DataRow(true, false, 2, false)]
