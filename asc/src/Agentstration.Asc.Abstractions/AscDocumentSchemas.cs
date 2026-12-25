@@ -7,9 +7,13 @@ namespace Agentstration.Asc.Abstractions;
 public static class AscDocumentSchemas
 {
     public static IReadOnlyList<string> Operations { get; } = ["describe", "get", "put", "delete", "query", "check_model", "ingest", "ingest_related", "follow_related", "write", "prepare", "seal", "inspect", "retire"];
+    public static IReadOnlyList<string> NativeOperations { get; } = ["describe_inputs", "ingest_native", "stage_input", "abort_input"];
     public static JsonElement Input(string operation) => operation switch
     {
-        "describe" => For<AscDocumentInvocation<AscDescribeRequest>>(),
+        "stage_input" => For<AscDocumentInvocation<AscNativeChunk>>(),
+        "abort_input" => For<AscDocumentInvocation<AscNativeAbort>>(),
+        "ingest_native" => For<AscDocumentInvocation<AscNativeIngest>>(),
+        "describe" or "describe_inputs" => For<AscDocumentInvocation<AscDescribeRequest>>(),
         "get" => For<AscDocumentInvocation<AscDocumentGet>>(),
         "put" => For<AscDocumentInvocation<AscDocumentPut>>(),
         "delete" => For<AscDocumentInvocation<AscDocumentDelete>>(),
@@ -24,6 +28,10 @@ public static class AscDocumentSchemas
     };
     public static JsonElement Output(string operation) => operation switch
     {
+        "describe_inputs" => For<AscDocumentReply<AscNativeDescription>>(),
+        "stage_input" => For<AscDocumentReply<AscNativeChunkResult>>(),
+        "abort_input" => For<AscDocumentReply<AscSessionResult>>(),
+        "ingest_native" => For<AscDocumentReply<AscNativeReceipt>>(),
         "describe" => For<AscDocumentReply<AscDocumentDescription>>(),
         "get" or "put" => For<AscDocumentReply<AscDocument>>(),
         "delete" => For<AscDocumentReply<AscDocumentDeleted>>(),
