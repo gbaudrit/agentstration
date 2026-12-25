@@ -90,11 +90,12 @@ belongs only on the authorized snapshot trace, never metric labels.
   Concurrent relevant change requires resynchronization.
 - The initial cohort excludes inferred historic identities, step-level Agent
   duration/token aggregation, global fleet health and hierarchy-wide duration totals.
-- Existing transports can retain physical Workspace coordinates for Instance/Tenant
-  invocations alongside explicit logical scope. This differs from the eventual
-  exact-scope direction of accepted ADR-0180. Both coordinates are exposed as
-  stored; no migration or definition-owner substitution conceals the drift.
-  Maintainer review is required for that architectural drift; ADR-0180 is unchanged.
+- For administrative invocations, [ADR-0185](0185-administrative-execution-uses-governed-operational-workspaces.md)
+  keeps execution state in the governed operational Workspace and retains the
+  Instance or Tenant as the logical authorization scope. This supersedes only
+  the direct Instance/Tenant persistence requirement of ADR-0180. The overlay
+  preserves both recorded coordinates separately from the immutable definition
+  owner and never derives logical scope from a Workspace identifier.
 - New reusable UX scenario #1203 remains deferred to explicit maintainer UX
   validation and a merged implementation PR. Core, adapter, HTTP/SignalR,
   component and temporary desktop/mobile checks remain required now.

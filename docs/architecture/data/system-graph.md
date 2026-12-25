@@ -250,10 +250,12 @@ Console defaults are 15 minutes / 50 runs; server bounds are 1–1440 minutes /
 one per connection. One-frame backpressure avoids queued ticks. Optional OTel
 dimensions are bounded family/coverage, never resource/run/worker IDs.
 
-Runtime/Flow can retain physical Workspace and explicit logical Instance/Tenant
-coordinates separately. Both are displayed; definition owner remains distinct.
-The accepted ADR-0180 exact-scope drift is recorded without inferring new scope
-or rewriting history. See [ADR-0331](../../decisions/0331-system-operations-is-a-separate-authorized-volatile-overlay.md).
+For administrative invocations, Runtime and Flow keep the operational Workspace
+for storage and the explicit Instance or Tenant for authorization, as specified
+by [ADR-0185](../../decisions/0185-administrative-execution-uses-governed-operational-workspaces.md).
+The overlay displays the recorded coordinates separately from the definition
+owner. It never infers logical scope from placement or rewrites history.
+See [ADR-0331](../../decisions/0331-system-operations-is-a-separate-authorized-volatile-overlay.md).
 Scenario #1203 retains its explicit UX validation and merge gates.
 
 

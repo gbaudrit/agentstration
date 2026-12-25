@@ -109,14 +109,16 @@ The API is executable without a renderer or live provider. Source history can be
 projected only while its family retains the evidence; a graph rebuild cannot
 restore purged family history.
 
-The DAT's mandatory operational-Workspace descriptions differ from exact
-FlowRunScope/FlowRunKey contracts, their tests and historical ADR-0180 wording.
-ADR-0185 records a different placement decision. This discrepancy remains visible:
-this vertical rewrites no accepted ADR and changes no execution storage or
-placement, nor does it normalize exact invocation identity to Workspace-only.
+[ADR-0185](0185-administrative-execution-uses-governed-operational-workspaces.md)
+places administrative execution in governed operational Workspaces and keeps
+the exact logical invocation scope. It supersedes the direct Instance/Tenant
+storage requirement of ADR-0180. FlowRunScope and FlowRunKey can still represent
+exact non-Workspace scopes. The graph preserves the coordinates attested by
+the family without changing placement or deriving authority from storage.
 
 Flow version enumeration uses native bounded pages in both SQLite and PostgreSQL.
-Each authorized observation collects nodes first, then scans relations and retains
-only those with authorized endpoints before applying the relation budget. Hidden
-relations cannot exhaust that public budget. The second observation repeats both
-phases; no raw cross-family edge index is retained.
+Each observation collects nodes first. It may buffer up to 20,000 raw relations
+until all nodes have been checked. On overflow it discards the buffer and reads
+the contributions again for the relation phase. Only visible relations count
+toward the public relation budget. The second observation independently repeats
+both phases. No raw edge index or access decision survives the observation.
