@@ -187,34 +187,52 @@ public sealed class SourceDetailsFoundationTests
         var snapshotUid = Guid.NewGuid();
         var channel = new SourceChannelDefinition
         {
-            Name = "stable", Provider = new() { Binding = "main" },
+            Name = "stable",
+            Provider = new() { Binding = "main" },
             Configuration = new() { OptionSet = "fixture", Version = "1.0.0", SchemaDigest = "schema" }
         };
         var snapshot = new SourceChannelSnapshotResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = SourceResourceKinds.SourceChannelSnapshot,
-            ScopeRef = ResourceScopeRef.Instance, Uid = snapshotUid, Metadata = new() { Name = "stable" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SourceResourceKinds.SourceChannelSnapshot,
+            ScopeRef = ResourceScopeRef.Instance,
+            Uid = snapshotUid,
+            Metadata = new() { Name = "stable" },
             Definition = new()
             {
-                SourceUid = source, SourceVersionUid = version.Uid, SourceVersion = version.Definition.Version,
-                Channel = channel.Name, RequestedConfiguration = channel.Configuration, ResolvedRevision = "revision",
-                ResolvedIntegrity = new("sha256", "snapshot"), Artifact = new("local", "application/zip", "snapshot", 1, 1, 1),
+                SourceUid = source,
+                SourceVersionUid = version.Uid,
+                SourceVersion = version.Definition.Version,
+                Channel = channel.Name,
+                RequestedConfiguration = channel.Configuration,
+                ResolvedRevision = "revision",
+                ResolvedIntegrity = new("sha256", "snapshot"),
+                Artifact = new("local", "application/zip", "snapshot", 1, 1, 1),
                 MaterializedAt = DateTimeOffset.UnixEpoch,
                 Provider = new()
                 {
-                    Uid = Guid.NewGuid(), ScopeRef = ResourceScopeRef.Instance, Namespace = new("providers"),
-                    Name = "provider", Generation = 1, ContributionId = "fixture"
+                    Uid = Guid.NewGuid(),
+                    ScopeRef = ResourceScopeRef.Instance,
+                    Namespace = new("providers"),
+                    Name = "provider",
+                    Generation = 1,
+                    ContributionId = "fixture"
                 }
             }
         };
         var refresh = new SourceChannelObservedResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = SourceResourceKinds.SourceChannelObservedState,
-            ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "stable" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SourceResourceKinds.SourceChannelObservedState,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "stable" },
             Definition = new()
             {
-                SourceUid = source, SourceVersionUid = version.Uid, Channel = channel.Name,
-                LastAttemptAt = DateTimeOffset.UnixEpoch, LastOutcome = SourceChannelRefreshOutcome.Created,
+                SourceUid = source,
+                SourceVersionUid = version.Uid,
+                Channel = channel.Name,
+                LastAttemptAt = DateTimeOffset.UnixEpoch,
+                LastOutcome = SourceChannelRefreshOutcome.Created,
                 CurrentSnapshotUid = snapshotUid
             }
         };
@@ -290,7 +308,7 @@ public sealed class SourceDetailsFoundationTests
         public Task<SourcePackInstallationPreview> PreviewPackAsync(SourcePackSelection selection, IReadOnlyList<PackBindingSelection> bindings, bool replaceExisting, CancellationToken token)
         {
             var pack = new PackInstallationPreview(new() { Publisher = "public", Name = selection.EntryName, Version = "1.0.0" }, [], false)
-                { TargetScope = ResourceScopeKind.Instance, Bindings = [PackCatalogHandler.StorageBinding] };
+            { TargetScope = ResourceScopeKind.Instance, Bindings = [PackCatalogHandler.StorageBinding] };
             return Task.FromResult(new SourcePackInstallationPreview(pack, new(selection.SourceVersionUid, "1.0.0", "public-digest",
                 selection.Channel, selection.SnapshotUid, "snapshot", selection.CatalogName, "packs.yaml", selection.EntryName, "docs.zip", "archive"), "preview"));
         }
