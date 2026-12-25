@@ -2,7 +2,11 @@
 
 ## Status
 
-Proposed, [#1646](https://github.com/gbaudrit/agentstration/issues/1646).
+Accepted
+
+The maintainer [approved this decision under #2118](https://github.com/gbaudrit/agentstration/issues/2118#issuecomment-8078051715)
+on the [`2b4a32c3` candidate](https://github.com/gbaudrit/agentstration/commit/2b4a32c34fa77dc39775ea32a41873d2e9601653).
+Implementation is tracked in [#1646](https://github.com/gbaudrit/agentstration/issues/1646).
 
 ## Context
 
