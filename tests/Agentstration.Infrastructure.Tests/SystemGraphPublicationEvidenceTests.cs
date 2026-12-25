@@ -35,14 +35,21 @@ public sealed partial class KnowledgeMetadataTests
         var schema = JsonSerializer.SerializeToElement(new { type = "object" });
         var version = new StorageTypeVersionDescriptor
         {
-            Version = "1.0.0", ConfigurationSchema = schema, SchemaDigest = StorageDigests.Schema(schema),
-            EnvelopeSchema = schema, EnvelopeSchemaDigest = StorageDigests.Schema(schema), RequiresConnectedService = true,
+            Version = "1.0.0",
+            ConfigurationSchema = schema,
+            SchemaDigest = StorageDigests.Schema(schema),
+            EnvelopeSchema = schema,
+            EnvelopeSchemaDigest = StorageDigests.Schema(schema),
+            RequiresConnectedService = true,
             Requirements = [new("tenant", true, export.Type, export.Protection)]
         };
         var type = new StorageTypeResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = StorageResourceKinds.StorageType,
-            ScopeRef = scope, Uid = Guid.NewGuid(), Metadata = new() { Name = "remote" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StorageResourceKinds.StorageType,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "remote" },
             Definition = new() { DisplayName = "Remote", PreferredVersion = version.Version, Versions = [version] }
         };
         store.Add(type);
@@ -51,18 +58,30 @@ public sealed partial class KnowledgeMetadataTests
         var definition = new StorageProperties
         {
             DisplayName = "Output",
-            Type = new() { Type = new(type.Name, scope), TypeUid = type.Uid, Version = version.Version,
-                SchemaDigest = version.SchemaDigest, ContractDigest = version.ContractDigest },
+            Type = new()
+            {
+                Type = new(type.Name, scope),
+                TypeUid = type.Uid,
+                Version = version.Version,
+                SchemaDigest = version.SchemaDigest,
+                ContractDigest = version.ContractDigest
+            },
             ConnectedService = new() { Service = new(service.Address, scope), ServiceUid = service.Uid, Generation = service.Generation },
             ConnectedServiceType = service.Definition.Type,
             Bindings = [new("tenant", export)],
-            Configuration = JsonSerializer.SerializeToElement(new { }), Envelope = JsonSerializer.SerializeToElement(new { })
+            Configuration = JsonSerializer.SerializeToElement(new { }),
+            Envelope = JsonSerializer.SerializeToElement(new { })
         };
         var storage = output.Target.Storage with { BindingDigest = StorageDigests.Binding(definition) };
         var storageResource = new StorageResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = StorageResourceKinds.Storage, ScopeRef = scope,
-            Uid = storage.StorageUid, Generation = storage.Generation, Metadata = new() { Name = storage.Storage.Name }, Definition = definition
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = StorageResourceKinds.Storage,
+            ScopeRef = scope,
+            Uid = storage.StorageUid,
+            Generation = storage.Generation,
+            Metadata = new() { Name = storage.Storage.Name },
+            Definition = definition
         };
         store.Add(storageResource);
         // Seed the immutable receipt at the same persistence boundary as the other Snapshot metadata tests.
@@ -119,24 +138,50 @@ public sealed partial class KnowledgeMetadataTests
         var ns = fixture.Source.Namespace;
         var tool = new ResolvedDataSourceToolBinding
         {
-            BindingName = "read", Capability = "fetch", ExternalToolId = "read",
-            ToolScopeRef = scope, ToolName = "source-reader", ToolNamespace = ns, ToolUid = Guid.NewGuid(), ToolGeneration = 3,
-            ProviderScopeRef = scope, ProviderName = "source-provider", ProviderNamespace = ns, ProviderUid = Guid.NewGuid(), ProviderGeneration = 5
+            BindingName = "read",
+            Capability = "fetch",
+            ExternalToolId = "read",
+            ToolScopeRef = scope,
+            ToolName = "source-reader",
+            ToolNamespace = ns,
+            ToolUid = Guid.NewGuid(),
+            ToolGeneration = 3,
+            ProviderScopeRef = scope,
+            ProviderName = "source-provider",
+            ProviderNamespace = ns,
+            ProviderUid = Guid.NewGuid(),
+            ProviderGeneration = 5
         };
         var revision = new DataSourceProfileRevisionResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSourceResourceKinds.DataSourceProfileRevision,
-            ScopeRef = scope, Uid = Guid.NewGuid(), Metadata = new() { Name = "feed-revision" },
-            ProfileUid = Guid.NewGuid(), ProfileName = "feed", ProfileGeneration = 4, Version = "1.0.0",
-            DefinitionHash = "definition", DependencyHash = "dependencies", PublishedAt = DateTimeOffset.UnixEpoch, PublishedBy = fixture.Caller.PrincipalId,
-            Definition = new() { DisplayName = "Feed", AcquisitionFlow = new() { Name = "acquire" },
-                ToolBindings = [new() { Name = tool.BindingName, Capability = tool.Capability, Tool = new(tool.ToolName, scope) }] },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = DataSourceResourceKinds.DataSourceProfileRevision,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Metadata = new() { Name = "feed-revision" },
+            ProfileUid = Guid.NewGuid(),
+            ProfileName = "feed",
+            ProfileGeneration = 4,
+            Version = "1.0.0",
+            DefinitionHash = "definition",
+            DependencyHash = "dependencies",
+            PublishedAt = DateTimeOffset.UnixEpoch,
+            PublishedBy = fixture.Caller.PrincipalId,
+            Definition = new()
+            {
+                DisplayName = "Feed",
+                AcquisitionFlow = new() { Name = "acquire" },
+                ToolBindings = [new() { Name = tool.BindingName, Capability = tool.Capability, Tool = new(tool.ToolName, scope) }]
+            },
             AcquisitionFlow = new("acquire", ns, "1.0.0", false, null, null, DataSourceFlowContracts.Acquisition, "flow-hash"),
             ToolBindings = [tool]
         };
         fixture.Store.Add(revision);
-        fixture.Store.Add(fixture.Source with { ProfileUid = revision.ProfileUid,
-            Definition = fixture.Source.Definition with { Profile = new(revision.ProfileName, scope) } });
+        fixture.Store.Add(fixture.Source with
+        {
+            ProfileUid = revision.ProfileUid,
+            Definition = fixture.Source.Definition with { Profile = new(revision.ProfileName, scope) }
+        });
         var catalog = PublicationCatalog(
             new(revision.ProfileUid, scope, ns, DataSourceResourceKinds.DataSourceProfile, revision.ProfileName, 6, null, "etag"),
             new(tool.ToolUid, scope, ns, ToolResourceKinds.Tool, tool.ToolName, 7, null, "etag"),

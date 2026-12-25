@@ -26,8 +26,12 @@ public sealed class SystemGraphFunctionAndTriggerTests
         var successor = original with { Version = "2.0.0" };
         var kind = new FunctionKindResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = FunctionResourceKinds.FunctionKind,
-            ScopeRef = scope, Uid = Guid.NewGuid(), Generation = 2, Metadata = new() { Name = "native" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = FunctionResourceKinds.FunctionKind,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 2,
+            Metadata = new() { Name = "native" },
             Governance = ResourceGovernance.Core("functions.native", successor.Version),
             Definition = new("Native", [original, successor])
         };
@@ -36,8 +40,12 @@ public sealed class SystemGraphFunctionAndTriggerTests
             JsonSerializer.SerializeToElement(new { implementation = new { id = "private-engine", version = "1.0.0" } }));
         var function = new TransformationFunctionResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = FunctionResourceKinds.TransformationFunction,
-            ScopeRef = scope, Uid = Guid.NewGuid(), Generation = 1, Metadata = new() { Name = "convert" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = FunctionResourceKinds.TransformationFunction,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 1,
+            Metadata = new() { Name = "convert" },
             Definition = new("Convert", [version])
         };
         store.Add(kind);
@@ -50,7 +58,7 @@ public sealed class SystemGraphFunctionAndTriggerTests
         AssertPublication(kind, successor.Version, FunctionDigests.Compute(successor), ResourceOriginKind.BuiltIn);
         var functionId = AssertPublication(function, version.Version, FunctionDigests.Compute(version), ResourceOriginKind.User);
         Assert.AreEqual(new SystemGraphRelation(functionId, originalId, "exact-dependency", "versions.functionKind", "recorded-pin")
-            { SelectedPublication = original.Version }, relations.Single(edge => edge.Kind == "exact-dependency"));
+        { SelectedPublication = original.Version }, relations.Single(edge => edge.Kind == "exact-dependency"));
         Assert.DoesNotContain("private-engine", JsonSerializer.Serialize(graph), StringComparison.Ordinal);
 
         string AssertPublication(Resource owner, string publication, string digest, ResourceOriginKind origin)
@@ -83,10 +91,14 @@ public sealed class SystemGraphFunctionAndTriggerTests
         var flow = new FlowResource(scope, new("daily"), "daily", null, "2.0.0", true, "2.0.0",
             new DirectFlowDefinition(new(FlowTargetKind.Agent, "unused")), new Dictionary<string, string>(), now, now, Graph: latestGraph);
         var pinned = new FlowVersion(scope, flow.Id, "1.0.0", null, flow.Definition, flow.Metadata,
-            now, graph, FlowDefinitionHash.Compute(graph)) { ResourceUid = flow.Uid };
+            now, graph, FlowDefinitionHash.Compute(graph))
+        { ResourceUid = flow.Uid };
         var current = pinned with
         {
-            Version = flow.Version, PublishedAt = now.AddDays(1), Graph = latestGraph, DefinitionHash = FlowDefinitionHash.Compute(latestGraph)
+            Version = flow.Version,
+            PublishedAt = now.AddDays(1),
+            Graph = latestGraph,
+            DefinitionHash = FlowDefinitionHash.Compute(latestGraph)
         };
         var repository = new Mock<IFlowRepository>(MockBehavior.Strict);
         repository.Setup(port => port.ListExactAsync(scope, 0, It.IsAny<int>(), default))
@@ -97,7 +109,8 @@ public sealed class SystemGraphFunctionAndTriggerTests
         var id = SystemGraphIds.Publication(flow.Uid, pinned.Version);
         var publication = publications.Single(item => item.BindingOwnerNodeId == id);
         Assert.AreEqual(new SystemGraphEvidence(ETag: "pinned-etag", Publication: pinned.Version,
-            Hash: pinned.DefinitionHash, OriginKind: nameof(ResourceOriginKind.User)) { PublishedAt = now },
+            Hash: pinned.DefinitionHash, OriginKind: nameof(ResourceOriginKind.User))
+        { PublishedAt = now },
             publication.Nodes.Single(node => node.Id == id).Evidence);
         Assert.AreEqual(new SystemGraphRelation(id, SystemGraphIds.Publication(function.Uid!.Value, function.Version),
             "exact-dependency", "graph.steps[convert].function", "recorded-pin"),
@@ -106,16 +119,25 @@ public sealed class SystemGraphFunctionAndTriggerTests
         var store = new MemoryResourceStore(new CurrentRequestContext());
         var target = new TriggerFlowTarget
         {
-            Name = flow.Id.Value, ScopeRef = scope, Namespace = flow.Id.Namespace, Uid = flow.Uid,
-            Version = pinned.Version, DefinitionHash = pinned.DefinitionHash
+            Name = flow.Id.Value,
+            ScopeRef = scope,
+            Namespace = flow.Id.Namespace,
+            Uid = flow.Uid,
+            Version = pinned.Version,
+            DefinitionHash = pinned.DefinitionHash
         };
         var trigger = new TriggerResource
         {
-            ApiVersion = ResourceApiVersions.CoreV1, Kind = TriggerResourceKinds.Trigger,
-            ScopeRef = scope, Uid = Guid.NewGuid(), Generation = 3, Metadata = new() { Name = "schedule" },
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = TriggerResourceKinds.Trigger,
+            ScopeRef = scope,
+            Uid = Guid.NewGuid(),
+            Generation = 3,
+            Metadata = new() { Name = "schedule" },
             Definition = new()
             {
-                DisplayName = "Schedule", Target = new() { Flow = target },
+                DisplayName = "Schedule",
+                Target = new() { Flow = target },
                 Source = new() { Schedule = new() { Type = TriggerScheduleType.Once, At = now.AddDays(2) } },
                 Input = JsonSerializer.SerializeToElement(new { value = "private-input" })
             }
@@ -126,7 +148,7 @@ public sealed class SystemGraphFunctionAndTriggerTests
         var source = SystemGraphIds.Definition(trigger.Uid);
         Assert.AreEqual(trigger.Generation, contribution.Nodes.Single(node => node.Id == source).Evidence!.Generation);
         Assert.AreEqual(new SystemGraphRelation(source, id, "exact-dependency", "definition.target.flow", "recorded-pin")
-            { SelectedPublication = pinned.Version }, contribution.Relations.Single());
+        { SelectedPublication = pinned.Version }, contribution.Relations.Single());
         Assert.DoesNotContain("private-input", JsonSerializer.Serialize(contribution), StringComparison.Ordinal);
         Assert.IsEmpty((await ReadAsync(target with { Uid = null })).Relations);
         Assert.IsEmpty((await ReadAsync(target with { Version = null })).Relations);

@@ -31,7 +31,9 @@ public sealed partial class KnowledgeMetadataTests
         var newOutput = output.Target.Storage with { Generation = 2, BindingDigest = "new-binding" };
         var newInput = Input("feed", "raw-b", scope) with
         {
-            DataSourceUid = input.DataSourceUid, DataSourceGeneration = 2, AcquisitionId = "acquisition-b"
+            DataSourceUid = input.DataSourceUid,
+            DataSourceGeneration = 2,
+            AcquisitionId = "acquisition-b"
         };
         var current = fixture.Source with
         {
