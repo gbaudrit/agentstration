@@ -131,6 +131,53 @@ public sealed partial class KnowledgeSourceEditorTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Check the linked Data Source", "refresh timed out", "concurrent acquisition refresh is unavailable")]
+    [DataRow("fr-FR", "Vérifiez la source de données liée", "délai d’actualisation de l’acquisition a expiré", "acquisition en cours est indisponible")]
+    public async Task ProjectionLocalizesAcquisitionRefreshWithoutReplacingProviderDetails(string language, string failure, string timeout, string unavailable)
+    {
+        using var culture = new TestCultureScope(language);
+        var source = ProjectedSource();
+        var client = new KnowledgeClientStub(source);
+        const string code = "data_source_acquisition_manifest_invalid";
+        const string detail = "Provider detail for sample-02.";
+        var failed = (await client.StartProjectionAsync(source.Namespace, source.Name, new())).Value with
+        {
+            State = KnowledgeProjectionState.Failed,
+            FailureStage = KnowledgeProjectionStage.Acquisition,
+            ErrorCode = code,
+            ErrorMessage = "The required acquisition refresh failed.",
+            InputIssues =
+            [
+                new("input-1", "knowledge_refresh_timeout", "The acquisition refresh timed out."),
+                new("input-2", "knowledge_refresh_unavailable", "The concurrent refresh is unavailable."),
+                new("input-3", code, detail),
+                new("input-4", "knowledge_refresh_failed", "The required acquisition refresh failed.")
+            ]
+        };
+        client.Projections.Clear();
+        client.ProjectionStarter = (_, _) =>
+        {
+            client.Projections.Add(failed);
+            return Task.FromResult(new ResourceSnapshot<KnowledgeProjectionResource>(failed, "etag"));
+        };
+        await using var context = CreateContext(client);
+        context.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().NavigateTo("/data-projections/" + source.Name + "#projections");
+        var rendered = context.Render<KnowledgeSourceDetails>(parameters => parameters.Add(value => value.Name, source.Name));
+        await rendered.Find("[data-testid=knowledge-start-projection]").ClickAsync(new MouseEventArgs());
+        Assert.Contains(failure, rendered.Find(".contract-failure-summary").TextContent);
+        var issues = rendered.FindAll("[data-testid=knowledge-projection-provenance] .inline-warning");
+        Assert.HasCount(4, issues);
+        Assert.Contains(timeout, issues[0].TextContent);
+        Assert.Contains(unavailable, issues[1].TextContent);
+        Assert.Contains(detail, issues[2].TextContent);
+        Assert.Contains(code, issues[2].TextContent);
+        Assert.Contains("input-3", issues[2].TextContent);
+        Assert.Contains(failure, issues[3].TextContent);
+        Assert.Contains("knowledge_refresh_failed", issues[3].TextContent);
+        Assert.IsFalse(rendered.Find("[data-testid=knowledge-start-projection]").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
     public async Task FailedProjectionStillRefreshesHistoryAndAllowsAnExplicitRetry()
     {
         using var culture = new TestCultureScope("en-US");

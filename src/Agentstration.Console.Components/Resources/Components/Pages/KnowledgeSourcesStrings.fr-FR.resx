@@ -148,6 +148,9 @@
   <data name="ProjectionDisabled" xml:space="preserve"><value>Cette projection de données est désactivée. Activez-la avant de lancer une projection.</value></data>
   <data name="ProjectionAcquisitionMissing" xml:space="preserve"><value>Aucune acquisition correspondante. Lancez une acquisition sur la source de données liée, puis relancez la projection.</value></data>
   <data name="ProjectionAcquisitionEmpty" xml:space="preserve"><value>L’acquisition ne contient aucun contenu publiable. Vérifiez la sortie de la source de données avant de relancer la projection.</value></data>
+  <data name="ProjectionAcquisitionRefreshFailed" xml:space="preserve"><value>L’actualisation de l’acquisition requise a échoué. Vérifiez la source de données liée avant de relancer la projection.</value></data>
+  <data name="ProjectionAcquisitionRefreshTimeout" xml:space="preserve"><value>Le délai d’actualisation de l’acquisition a expiré.</value></data>
+  <data name="ProjectionAcquisitionRefreshUnavailable" xml:space="preserve"><value>L’actualisation de l’acquisition en cours est indisponible.</value></data>
   <data name="ProjectionFailed" xml:space="preserve"><value>La projection n’a pas abouti : {0}</value></data>
   <data name="ProjectionAccepted" xml:space="preserve"><value>Projection acceptée. Le suivi s’actualise automatiquement.</value></data>
   <data name="FlowRunNewTab" xml:space="preserve"><value>Afficher l’exécution de Flow {0} dans un nouvel onglet.</value></data>
