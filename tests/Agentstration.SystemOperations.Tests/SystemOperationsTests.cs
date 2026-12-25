@@ -111,6 +111,67 @@ public sealed class SystemOperationsTests
         Assert.IsFalse(buffer.Apply(stream.Stop(Now, "revoked"), f.Root.Id)); Assert.IsNull(buffer.Facts);
     }
     [TestMethod]
+    public async Task FlowPublicationSuccessDeltaCountsOneRunAcrossAttemptsAndIgnoresAnOlderFrame()
+    {
+        using var f = new Fixture();
+        var workspace = ResourceScopeRef.Workspace(f.Context.WorkspaceId);
+        f.Context = f.Context with { CanInspectWorkers = true, InvocationScope = workspace, DataScope = workspace };
+        var flow = f.Root.Identity with { Kind = "Flow" };
+        var id = SystemGraphIds.Publication(flow.ResourceUid, "1.0.0");
+        f.Root = new(id, flow, "publication", new(Publication: "1.0.0", Hash: "flow-hash"));
+        var prior = new SystemWorkerEvidence(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, "interrupted",
+            Now.AddSeconds(-3), Now.AddSeconds(-2), Now.AddSeconds(-1), Now.AddSeconds(-1), "online");
+        var retry = new SystemWorkerEvidence(prior.WorkerId, Guid.NewGuid(), Guid.NewGuid(), 2, "active",
+            Now.AddSeconds(-1), Now, Now.AddSeconds(10), null, "online");
+        var placement = new SystemPlacementEvidence(Guid.NewGuid(), "assigned", [retry, prior]);
+        var running = f.Run() with
+        {
+            Family = "flow",
+            Publication = "1.0.0",
+            DefinitionHash = "flow-hash",
+            State = "running",
+            StartedAt = prior.AcquiredAt,
+            CompletedAt = null,
+            Placements = [placement]
+        };
+        f.Rows = [running];
+        var stream = new SystemOperationsStreamState();
+        var buffer = new SystemOperationsBuffer();
+        var initial = stream.Next(await f.Service.SnapshotAsync(new(id), default));
+        Assert.IsTrue(buffer.Apply(initial, id));
+        Assert.AreEqual("running", buffer.Facts!.Runs.Single().State);
+        Assert.AreEqual(new SystemRunMetrics(1, 0, 0, 0, null, null, null, "unavailable"), buffer.Facts.Metrics);
+
+        f.Time.Current = Now.AddSeconds(5);
+        var completed = retry with { AttemptState = "succeeded", CompletedAt = f.Time.Current };
+        var success = running with
+        {
+            State = "succeeded",
+            CompletedAt = f.Time.Current,
+            InputTokens = 11,
+            OutputTokens = 7,
+            TokenCoverage = "complete",
+            Placements = [placement with { State = "succeeded", Attempts = [completed, prior] }]
+        };
+        f.Rows = [success, success, success with { RunId = "other-version", Publication = "2.0.0" },
+            success with { RunId = "other-hash", DefinitionHash = "different" },
+            success with { RunId = "other-invocation", InvocationScope = ResourceScopeRef.Instance }];
+        var delta = stream.Next(await f.Service.SnapshotAsync(new(id), default));
+        Assert.AreEqual("delta", delta.Kind);
+        Assert.IsTrue(buffer.Apply(delta, id));
+        Assert.IsTrue(buffer.Apply(initial, id));
+        Assert.AreEqual(f.Time.Current, buffer.SampledAt);
+        var facts = buffer.Facts!;
+        Assert.AreEqual(flow, facts.Identity);
+        Assert.AreEqual("publication", facts.PublicationState);
+        Assert.AreEqual(initial.Upsert!.DependencyState, facts.DependencyState);
+        Assert.AreEqual(new SystemRunMetrics(0, 1, 0, 0, 8000d, 11, 7, "reported-complete"), facts.Metrics);
+        var run = facts.Runs.Single();
+        Assert.AreEqual(success.RunId, run.RunId);
+        Assert.AreEqual("succeeded", run.State);
+        CollectionAssert.AreEquivalent(new[] { completed, prior }, run.Placements.Single().Attempts.ToArray());
+    }
+    [TestMethod]
     public void SubscriptionQuotaIsBoundedPerActorAndGloballyAndReleaseIsIdempotent()
     {
         var quotas = new SystemOperationsSubscriptions(); var actor = Guid.NewGuid();
