@@ -316,4 +316,14 @@
   <data name="AgentConstraint.NumberInvalid" xml:space="preserve"><value>Enter a whole number within the allowed range.</value></data>
   <data name="AgentConstraint.Remove" xml:space="preserve"><value>Remove constraint</value></data>
   <data name="AgentConstraint.Add" xml:space="preserve"><value>Add a Tool call constraint</value></data>
+  <data name="Validation.Severity.Error" xml:space="preserve"><value>Error</value></data>
+  <data name="Validation.Severity.Warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="Validation.Severity.Information" xml:space="preserve"><value>Information</value></data>
+  <data name="Validation.CollectionOffer" xml:space="preserve"><value>Select a published collection source and an available operation.</value></data>
+  <data name="Validation.CollectionArray" xml:space="preserve"><value>Choose an array declared by the collection source.</value></data>
+  <data name="Validation.CollectionArguments" xml:space="preserve"><value>Check the collection arguments against the selected operation.</value></data>
+  <data name="Validation.CollectionBinding" xml:space="preserve"><value>Choose a bounded collection source and remove the item mapping and partition.</value></data>
+  <data name="Validation.TargetInput" xml:space="preserve"><value>Select an input available on the target step.</value></data>
+  <data name="Validation.ProcessInput" xml:space="preserve"><value>Use result to return from the process and input to start the step.</value></data>
+  <data name="Validation.PublishRefused" xml:space="preserve"><value>Run validation and correct the draft errors before publishing.</value></data>
 </root>

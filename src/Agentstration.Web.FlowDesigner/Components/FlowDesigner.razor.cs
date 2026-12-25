@@ -148,6 +148,12 @@ public partial class FlowDesigner
     private string IssueMessage(FlowValidationIssue issue) => issue.Code switch
     {
         "expression_step_unavailable" => T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty),
+        "foreach_source_contract_unavailable" => T("Validation.CollectionOffer"),
+        "foreach_source_array_missing" => T("Validation.CollectionArray"),
+        "foreach_source_arguments_invalid" => T("Validation.CollectionArguments"),
+        "foreach_source_invalid" => T("Validation.CollectionBinding"),
+        "transition_target_input_unknown" => T("Validation.TargetInput"),
+        "transition_target_input_region_invalid" => T("Validation.ProcessInput"),
         "agent_constraint_tool_unavailable" => T("AgentConstraint.ExposuresUnavailable"),
         "agent_constraint_invalid" => T("AgentConstraint.NumberInvalid"),
         _ => issue.Message

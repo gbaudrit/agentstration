@@ -150,6 +150,7 @@ public sealed partial class FlowDesignerReadOnlyTests
         public string? ReplacementError { get; set; }
         public FlowGraphDefinition? ReplacementDefinition { get; set; }
         public bool VersionConflict { get; set; }
+        public FlowValidationResponse Validation { get; init; } = new(true, []);
         public string? LastPublishVersion { get; private set; }
         public FlowDesignerTarget? LoadedTarget { get; private set; }
         public Task<FlowDesignerLoadResult> LoadAsync(FlowDesignerTarget target, CancellationToken cancellationToken)
@@ -184,11 +185,13 @@ public sealed partial class FlowDesignerReadOnlyTests
         public Task<FlowValidationResponse> ValidateAsync(FlowDesignerTarget target, CancellationToken cancellationToken)
         {
             ValidationCount++;
-            return Task.FromResult(new FlowValidationResponse(true, []));
+            return Task.FromResult(Validation);
         }
         public Task<FlowVersionResponse> PublishAsync(FlowDesignerTarget target, PublishFlowDraftRequest request, CancellationToken cancellationToken)
         {
             LastPublishVersion = request.Version;
+            if (!Validation.IsValid)
+                throw new FlowDesignerDraftInvalidException(new InvalidOperationException("flow_validation_failed"));
             if (VersionConflict)
                 throw new FlowDesignerVersionAlreadyPublishedException(request.Version, new InvalidOperationException("duplicate"));
             return Task.FromResult(new FlowVersionResponse(target.ResourceId, request.Version, null,

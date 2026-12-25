@@ -311,4 +311,14 @@
   <data name="AgentConstraint.NumberInvalid" xml:space="preserve"><value>Saisissez un nombre entier dans la plage autorisée.</value></data>
   <data name="AgentConstraint.Remove" xml:space="preserve"><value>Supprimer la contrainte</value></data>
   <data name="AgentConstraint.Add" xml:space="preserve"><value>Ajouter une contrainte d’appel d’outil</value></data>
+  <data name="Validation.Severity.Error" xml:space="preserve"><value>Erreur</value></data>
+  <data name="Validation.Severity.Warning" xml:space="preserve"><value>Avertissement</value></data>
+  <data name="Validation.Severity.Information" xml:space="preserve"><value>Information</value></data>
+  <data name="Validation.CollectionOffer" xml:space="preserve"><value>Sélectionnez une source de collection publiée et une opération disponible.</value></data>
+  <data name="Validation.CollectionArray" xml:space="preserve"><value>Choisissez un tableau déclaré par la source de collection.</value></data>
+  <data name="Validation.CollectionArguments" xml:space="preserve"><value>Vérifiez les arguments de la collection pour l’opération sélectionnée.</value></data>
+  <data name="Validation.CollectionBinding" xml:space="preserve"><value>Choisissez une source de collection avec des limites et retirez le mapping des éléments et la partition.</value></data>
+  <data name="Validation.TargetInput" xml:space="preserve"><value>Sélectionnez une entrée disponible sur l’étape cible.</value></data>
+  <data name="Validation.ProcessInput" xml:space="preserve"><value>Utilisez result pour revenir du traitement et input pour démarrer l’étape.</value></data>
+  <data name="Validation.PublishRefused" xml:space="preserve"><value>Lancez la vérification et corrigez les erreurs du brouillon avant de publier.</value></data>
 </root>
