@@ -6,3 +6,4 @@
 
 .conversation-list-card, .task-list-card { display: flex; flex-wrap: wrap; gap: .8rem; min-width: 0; }
 .conversation-list-card ::deep .collection-identity, .task-list-card ::deep .collection-identity { flex: 1 1 14rem; min-width: 0; }
+.task-list-card ::deep .collection-identity { max-width: 100%; }

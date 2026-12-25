@@ -47,6 +47,14 @@ test('Workplace populated entry, conversation, task, activity and notifications 
   await record(Checkpoints.collections.workplaceActivity);
   await pages.workplace.showTasks();
   await pages.workplace.waitForTask(taskId);
+  await pages.workplace.assertTaskCardsFit();
+  const viewport = page.viewportSize()!;
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await pages.workplace.assertTaskCardsFit();
+  } finally {
+    await page.setViewportSize(viewport);
+  }
   await record(Checkpoints.collections.workplaceTasks);
   await pages.workplace.openTask(product.workplaceUrl, workspace.workspaceName, taskId);
   await record(Checkpoints.collections.workplaceTask);

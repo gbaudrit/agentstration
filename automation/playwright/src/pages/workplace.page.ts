@@ -120,6 +120,19 @@ export class WorkplacePage {
     ).waitFor({ state: 'visible' });
   }
 
+  public async assertTaskCardsFit(): Promise<void> {
+    const cards = this.page.locator('.task-list-card');
+    await expect(cards.first()).toBeVisible();
+    await expect.poll(() => cards.evaluateAll(items => items.every(card => {
+      const bounds = card.getBoundingClientRect();
+      const copy = card.querySelector('.copy-value')?.getBoundingClientRect();
+      return copy && copy.width > 0 && copy.left >= bounds.left - 1 && copy.right <= bounds.right + 1;
+    }))).toBe(true);
+    expect(await this.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      await this.page.evaluate(() => window.innerWidth),
+    );
+  }
+
   public async openTask(workplaceUrl: string, workspaceName: string, taskId: string): Promise<void> {
     await this.open(`${workplaceUrl}/w/${encodeURIComponent(workspaceName)}/tasks/${encodeURIComponent(taskId)}`);
     await this.page.locator(
