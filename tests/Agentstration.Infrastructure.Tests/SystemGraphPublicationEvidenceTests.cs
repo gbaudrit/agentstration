@@ -84,7 +84,8 @@ public sealed partial class KnowledgeMetadataTests
         var snapshot = await SnapshotAsync(catalog);
         var pin = snapshot.Relations.Single(edge => edge.SourceField == "artifacts.binding.storageType");
         Assert.AreEqual(typeId, pin.Target);
-        Assert.AreEqual(version.ContractDigest, pin.ExpectedHash);
+        var observedContractDigest = pin.ExpectedHash;
+        Assert.AreEqual(version.ContractDigest, observedContractDigest);
         Assert.AreEqual(mapping, pin.BindingHash);
         Assert.AreEqual(storage.BindingDigest, snapshot.Relations.Single(edge => edge.SourceField == "artifacts.storage").BindingHash);
         Assert.AreEqual(serviceTypeId, snapshot.Relations.Single(edge => edge.SourceField == "artifacts.binding.connectedServiceType").Target);
