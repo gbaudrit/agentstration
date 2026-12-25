@@ -236,6 +236,20 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.IsFalse(preview.CanApply);
             Assert.AreEqual(BootstrapResourceDisposition.Invalid, preview.Resources.Single(item => item.Kind == "DataSource").Disposition);
         }
+        await File.WriteAllTextAsync(data, original);
+        var storage = Path.Combine(directory.Path, "complete/40-storage.yaml");
+        var valid = await File.ReadAllTextAsync(storage);
+        foreach (var declarations in new[] { "[]", "[{name: obsolete}]" })
+        {
+            await File.WriteAllTextAsync(storage, valid + $"\n  collections: {declarations}\n");
+            var preview = await management.PreviewAsync(new(["complete"]), context.PrincipalId, default);
+            Assert.IsFalse(preview.CanApply);
+            var rejected = preview.Resources.Single(item => item.Kind == "Storage");
+            Assert.AreEqual(BootstrapResourceDisposition.Invalid, rejected.Disposition);
+            Assert.AreEqual("bootstrap_storage_collections_require_store", rejected.Message);
+        }
+        await File.WriteAllTextAsync(storage, valid);
+        Assert.IsTrue((await management.PreviewAsync(new(["complete"]), context.PrincipalId, default)).CanApply);
         Assert.AreEqual(0, gateway.Starts);
     }
 

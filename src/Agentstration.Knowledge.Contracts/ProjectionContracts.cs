@@ -14,6 +14,8 @@ public static class ProjectionKinds
 
 public record ProjectionDefinition
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeVersionReference? KnowledgeVersion { get; init; }
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public bool Enabled { get; init; } = true;

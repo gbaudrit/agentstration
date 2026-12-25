@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
+using static Agentstration.Management.Tests.BootstrapApplicationTestFixture;
 using static Agentstration.Management.Tests.BootstrapConnectedServiceBindingFixture;
 
 namespace Agentstration.Management.Tests;

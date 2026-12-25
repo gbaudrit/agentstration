@@ -11,6 +11,8 @@ namespace Agentstration.DataSources;
 public interface IDataSourceQueryToolResolver
 {
     Task<ToolRelayTarget> ResolveAsync(ResourceScopeRef consumer, CancellationToken ct);
+    Task<ToolRelayTarget> ResolveSnapshotAsync(ResourceScopeRef consumer, CancellationToken ct) =>
+        throw new NotSupportedException("The Knowledge Snapshot Tool is unavailable.");
     Task<ToolRelayTarget> ResolveGovernedAsync(ResourceScopeRef consumer, CancellationToken ct);
 }
 
@@ -254,6 +256,13 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         var existing = await definitions.GetExactAsync(request.Name, ns, scope, ct);
         if (existing is not null && (!existing.Value.Metadata.Annotations.TryGetValue("agentstration.io/query-uid", out var owner)
             || owner != reference.QueryUid.ToString("D"))) throw DataSourceQueryService.Error("data_source_query_tool_conflict");
+        if (selected.Definition.Snapshot is not null || request.Snapshot is not null)
+        {
+            if (managed || request.Snapshot is not { } offer || request.Acquisition is not null || reference.Version is null
+                || request.Name != offer.Name || request.Version != offer.Version)
+                throw DataSourceQueryService.Error("data_source_query_snapshot_tool");
+            await queries.VerifyOfferAsync(selected, offer, ct);
+        }
         // Verify the selected acquisition and query contract without physically executing a query.
         var selection = selected.Definition.Selection;
         if (request.Acquisition is not null)
@@ -272,14 +281,17 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
         if (managed)
             bindings.Add(new LiteralToolArgumentBinding { Path = "/followCompatible", Value = JsonSerializer.SerializeToElement(true) });
 
-        if (request.Acquisition is not null)
+        if (request.Snapshot is not null)
+            bindings.Add(new LiteralToolArgumentBinding { Path = "/offer", Value = JsonSerializer.SerializeToElement(request.Snapshot, Json) });
+        else if (request.Acquisition is not null)
         {
             bindings.Add(new LiteralToolArgumentBinding { Path = "/acquisition", Value = JsonSerializer.SerializeToElement(request.Acquisition, Json) });
             bindings.Add(new LiteralToolArgumentBinding { Path = "/request/acquisitionId", Value = JsonSerializer.SerializeToElement(request.Acquisition.Id) });
         }
         else bindings.Add(new OmittedToolArgumentBinding { Path = "/acquisition" });
         ToolRelayTarget target;
-        if (managed) target = await native.ResolveGovernedAsync(scope, ct);
+        if (request.Snapshot is not null) target = await native.ResolveSnapshotAsync(scope, ct);
+        else if (managed) target = await native.ResolveGovernedAsync(scope, ct);
         else
         {
             var generic = await EnsureGenericAsync(scope, ns, ct);
@@ -310,7 +322,9 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
                     DisplayName = request.DisplayName,
                     Version = request.Version,
                     Publish = true,
-                    Description = (selection.Direct ? "Query the connected Data Source '" : "Read documents already acquired from Data Source '")
+                    Description = request.Snapshot is { } snapshot
+                        ? SnapshotDescription(snapshot, selected.Definition.DisplayName)
+                        : (selection.Direct ? "Query the connected Data Source '" : "Read documents already acquired from Data Source '")
                         + selected.Definition.Selection.Source.Name
                         + "' using saved Query '" + selected.Definition.DisplayName + "' (" + reference.Query.Name + "). "
                         + "All caller inputs are optional. Call with {} on the first call. "
@@ -328,7 +342,7 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             }, existing?.ETag, existing is null, ct);
         }
         catch (ToolDefinitionValidationException e) { throw new DataSourceValidationException(e.Code, "The Query Tool publication is invalid."); }
-        if (!managed)
+        if (!managed && request.Snapshot is null)
             await SynchronizeToolSetAsync(scope, selection.SourceUid, selection.Source, ct);
         return new(AgentstrationToolProvider.ToolResourceName(ToolDefinitionService.VersionName(request.Name, request.Version)), scope, ns);
     }
@@ -362,7 +376,11 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
                 if (managed && exposure?.Version != relay.Version) continue;
                 result.Add(new(new(AgentstrationToolProvider.ToolResourceName(version.Name), version.ScopeRef, version.Namespace),
                     query.QueryUid, query.Query.Name, relay.Version, query.Version, acquisition, DisplayName: relay.DisplayName,
-                    Definition: new(version.DefinitionName, version.ScopeRef, version.Namespace), Managed: managed, Exposed: exposure?.Enabled ?? true));
+                    Definition: new(version.DefinitionName, version.ScopeRef, version.Namespace), Managed: managed, Exposed: exposure?.Enabled ?? true)
+                {
+                    Snapshot = relay.Bindings.OfType<LiteralToolArgumentBinding>().SingleOrDefault(b => b.Path == "/offer")
+                    ?.Value.Deserialize<DataSourceSnapshotTool>(Json)
+                });
             }
             else
             {

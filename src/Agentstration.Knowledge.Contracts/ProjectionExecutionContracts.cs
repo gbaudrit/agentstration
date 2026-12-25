@@ -295,6 +295,8 @@ public sealed record KnowledgeProjectionResource : Resource, IExecutionOriginRec
 {
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
     public ProjectionReference? Projection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeVersionReference? KnowledgeVersion { get; init; }
     public ProjectionStoreEvidence? DestinationEvidence { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public KnowledgeProjectionPolicy? OutputRetention { get; init; }
@@ -393,6 +395,9 @@ public enum KnowledgeContentAvailability { Unknown, Retired }
 
 public sealed record KnowledgeSnapshotArtifact
 {
+    // Artifact registration may replace the prepared ID with a catalog identity.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreparedArtifactId { get; init; }
     public KnowledgeContributionSelection? Contribution { get; init; }
     public ResolvedDataContract? RecordContract { get; init; }
     public ResolvedDataContract? DataContract { get; init; }
@@ -411,6 +416,12 @@ public sealed record KnowledgeSnapshotArtifact
 
 public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KnowledgeVersionReference? KnowledgeVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProducingVersion { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? KnowledgeUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ScopedResourceAddress? PublicationPartition { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -436,8 +447,12 @@ public sealed record KnowledgeSnapshotResource : Resource, IImmutableResource
     public IReadOnlyList<KnowledgeSnapshotArtifact> Artifacts { get; init; } = [];
 }
 
+public sealed record KnowledgeSnapshotHead(string SnapshotId, Guid Uid);
+
 public sealed record KnowledgeSnapshotObservedResource : Resource
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, KnowledgeSnapshotHead>? KnowledgeHeads { get; init; }
     public IReadOnlyList<Guid> RetiringSnapshots { get; init; } = [];
     public IReadOnlyDictionary<Guid, DateTimeOffset> RetiredSnapshots { get; init; } = new Dictionary<Guid, DateTimeOffset>();
     public IReadOnlyList<Guid> RetirementPendingSnapshots { get; init; } = [];

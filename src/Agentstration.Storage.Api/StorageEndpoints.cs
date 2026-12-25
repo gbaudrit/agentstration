@@ -106,20 +106,23 @@ internal static class StorageEndpoints
                     ScopeRef = body.ScopeRef,
                     Definition = body.Properties
                 }, token), response, 201)))
-            .Produces<StorageResource>(201).WithSummary("Create a Storage with explicit export mappings")
+            .Produces<StorageResource>(201).ProducesProblem(StatusCodes.Status400BadRequest)
+            .WithSummary("Create a Storage with explicit export mappings")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         storages.MapPut("/{name}", async (string name, string scopeRef, string? @namespace, PutStorageRequest body,
             HttpRequest request, HttpResponse response, StorageManagementService service, CancellationToken token) =>
             await Execute(async () => Resource(await service.PutExactAsync(ResourceScopeRef.Parse(scopeRef), Ns(@namespace),
                 name, body.Properties, request.Headers.IfMatch.FirstOrDefault(), token), response)))
-            .Produces<StorageResource>().WithSummary("Update a Storage using If-Match")
+            .Produces<StorageResource>().ProducesProblem(StatusCodes.Status400BadRequest)
+            .WithSummary("Update a Storage using If-Match")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         storages.MapPost("/{name}/reconcile", async (string name, string scopeRef, string? @namespace,
             ReconcileStorageRequest body, HttpRequest request, HttpResponse response, StorageManagementService service,
             CancellationToken token) => await Execute(async () => Resource(await service.ReconcileAsync(
                 ResourceScopeRef.Parse(scopeRef), Ns(@namespace), name, body.Properties,
                 request.Headers.IfMatch.FirstOrDefault(), token), response)))
-            .Produces<StorageResource>().WithSummary("Observe drift or explicitly replace the complete Storage binding")
+            .Produces<StorageResource>().ProducesProblem(StatusCodes.Status400BadRequest)
+            .WithSummary("Observe drift or explicitly replace the complete Storage binding")
             .RequireAuthorization(AgentstrationPolicies.CanWriteResources);
         storages.MapPost("/{name}/deactivate", async (string name, string scopeRef, string? @namespace,
             HttpRequest request, HttpResponse response, StorageManagementService service, CancellationToken token) =>

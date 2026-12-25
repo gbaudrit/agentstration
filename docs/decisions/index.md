@@ -442,6 +442,10 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 322. [ADR-0322 — Disabled Knowledge withholds admitted results](0322-disabled-knowledge-withholds-admitted-results.md)
 
-323. [ADR-0323 — Project direct execution metrics from durable evidence](0323-project-direct-execution-metrics-from-durable-evidence.md)
+323. [ADR-0323 — Knowledge versions govern Snapshot Queries and Tools](0323-knowledge-versions-govern-snapshot-queries-and-tools.md)
 
-324. [ADR-0324 — Attribute inclusive execution usage through durable links](0324-attribute-inclusive-execution-usage-through-durable-links.md)
+324. [ADR-0324 — Snapshot discovery and Current reads](0324-snapshot-discovery-and-current-reads.md)
+
+325. [ADR-0325 — Project direct execution metrics from durable evidence](0325-project-direct-execution-metrics-from-durable-evidence.md)
+
+326. [ADR-0326 — Attribute inclusive execution usage through durable links](0326-attribute-inclusive-execution-usage-through-durable-links.md)

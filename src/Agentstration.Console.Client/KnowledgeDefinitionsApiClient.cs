@@ -21,12 +21,20 @@ public sealed class KnowledgeDefinitionsApiClient(HttpClient http)
         ? SendAsync<KnowledgeResource>(HttpMethod.Put, Path(exact), request.Definition, etag, ct)
         : SendAsync<KnowledgeResource>(HttpMethod.Post, "api/knowledge", request, null, ct);
 
+    public Task<ResourceSnapshot<KnowledgeResource>> SetMajorStateAsync(ScopedResourceAddress address, int major,
+        KnowledgeMajorState state, string etag, CancellationToken ct) =>
+        SendAsync<KnowledgeResource>(HttpMethod.Put, Path(address, major: major), new SetKnowledgeMajorStateRequest(state), etag, ct);
+
     public Task<ResourceSnapshot<KnowledgeVersionResource>> PublishAsync(ScopedResourceAddress address, string version, string etag,
         CancellationToken ct) => SendAsync<KnowledgeVersionResource>(HttpMethod.Post, Path(address, version), null, etag, ct);
 
     public Task<PagedResponse<KnowledgeVersionResource>> ListVersionsAsync(ScopedResourceAddress address, int skip, int take,
         CancellationToken ct) => ApiResponse.ReadAsync<PagedResponse<KnowledgeVersionResource>>(http,
             $"api/knowledge/{Uri.EscapeDataString(address.Name)}/versions?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(address.Namespace.Value)}&skip={skip}&take={take}", ct);
+
+    public Task<PagedResponse<KnowledgeVersionResource>> ListProjectionReleasesAsync(ProjectionResource projection,
+        int skip, int take, CancellationToken ct) => ApiResponse.ReadAsync<PagedResponse<KnowledgeVersionResource>>(http,
+            $"api/knowledge/projections/{Uri.EscapeDataString(projection.Name)}/releases?uid={projection.Uid:D}&scopeRef={Uri.EscapeDataString(projection.ScopeRef!.Value.Value)}&resourceNamespace={Uri.EscapeDataString(projection.Namespace.Value)}&skip={skip}&take={take}", ct);
 
     public Task<ResourceSnapshot<KnowledgeVersionResource>> ReadVersionAsync(ScopedResourceAddress address, string version, CancellationToken ct) =>
         SendAsync<KnowledgeVersionResource>(HttpMethod.Get, Path(address, version), null, null, ct);
@@ -78,9 +86,9 @@ public sealed class KnowledgeDefinitionsApiClient(HttpClient http)
         return new(value, response.Headers.ETag?.ToString() ?? throw new InvalidOperationException("The Knowledge ETag was absent."));
     }
 
-    private static string Path(ScopedResourceAddress address, string? version = null)
+    private static string Path(ScopedResourceAddress address, string? version = null, int? major = null)
     {
-        var suffix = version is null ? "" : "/versions/" + Uri.EscapeDataString(version);
+        var suffix = major is not null ? $"/majors/{major}" : version is null ? "" : "/versions/" + Uri.EscapeDataString(version);
         return $"api/knowledge/{Uri.EscapeDataString(address.Name)}{suffix}?scopeRef={Uri.EscapeDataString(address.ScopeRef.Value)}&resourceNamespace={Uri.EscapeDataString(address.Namespace.Value)}";
     }
 

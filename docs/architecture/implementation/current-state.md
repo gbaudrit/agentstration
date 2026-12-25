@@ -390,9 +390,9 @@ Management never constructs an `AIAgent`, resolves credentials, injects a model 
 
 ### Runtime Run vertical
 
-The scoped `ExecutionMetricsQueryService` projects direct metrics from the Runtime and Flow journals. It uses the model-call observations and disjoint Turn or Flow step aggregates with explicit per-field coverage. The Runtime assignment state transition uses the same accounting on terminal outcomes and preserves reported tokens when a later call fails before the Turn diagnostic. Tool result-size estimates are a separate quantity. [ADR-0323](../../decisions/0323-project-direct-execution-metrics-from-durable-evidence.md)
+The scoped `ExecutionMetricsQueryService` projects direct metrics from the Runtime and Flow journals. It uses the model-call observations and disjoint Turn or Flow step aggregates with explicit per-field coverage. The Runtime assignment state transition uses the same accounting on terminal outcomes and preserves reported tokens when a later call fails before the Turn diagnostic. Tool result-size estimates are a separate quantity. [ADR-0325](../../decisions/0325-project-direct-execution-metrics-from-durable-evidence.md)
 
-The inclusive view combines these direct contributions over authorized, verified Flow child, Tool dispatch, and Knowledge preparation relationships. Its traversal is bounded and counts each reachable execution and physical model call once. Preparation attributed to the selected execution is visible separately, and reused or shared publications carry no attributed usage. [ADR-0324](../../decisions/0324-attribute-inclusive-execution-usage-through-durable-links.md)
+The inclusive view combines these direct contributions over authorized, verified Flow child, Tool dispatch, and Knowledge preparation relationships. Its traversal is bounded and counts each reachable execution and physical model call once. Preparation attributed to the selected execution is visible separately, and reused or shared publications carry no attributed usage. [ADR-0326](../../decisions/0326-attribute-inclusive-execution-usage-through-durable-links.md)
 
 ```text
 Console / API / Work / Flow adapter

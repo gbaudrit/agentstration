@@ -10,7 +10,11 @@ public sealed record KnowledgeDataSourceReference(ScopedResourceAddress Address,
 public sealed record KnowledgeUnitBinding(Guid UnitUid, IReadOnlyList<StoreOperationRequirement> Operations,
     KnowledgeDataSourceReference? DataSource = null, BorrowedStoreReference? ExistingStore = null,
     StoreProfileVersionReference? StoreProfile = null, StoreBindingPolicy? StorePolicy = null,
-    ResourceReference? PublishedQueryTool = null);
+    ResourceReference? PublishedQueryTool = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceReference? PublishedDiscoveryTool { get; init; }
+}
 
 public sealed record KnowledgeBindingDefinition(KnowledgeVersionReference Version, StoreBindingPolicy Policy,
     IReadOnlyList<KnowledgeUnitBinding> Units);

@@ -21,9 +21,9 @@ internal sealed class KnowledgeDefinitionBootstrapResourceHandler(KnowledgeDefin
         var declaration = Parse(resource);
         var address = Address(operation, resource.Metadata);
         var existing = await resources.GetExactAsync<KnowledgeResource>(address, ct);
-        if (existing is not null && !Same(existing.Value.Definition, declaration.Content))
-            return new(BootstrapResourceDisposition.Conflict);
-        if (existing is not null && await PublishedAsync(address, declaration, ct))
+        var disposition = await CheckAsync(address, declaration, existing?.Value, ct);
+        if (disposition == BootstrapResourceDisposition.Conflict) return new(disposition);
+        if (disposition == BootstrapResourceDisposition.Skip)
         {
             planning.Register(Kind, resource.Metadata.Name, resource.Metadata.Namespace.Value, resource);
             return new(BootstrapResourceDisposition.Skip);
@@ -37,27 +37,35 @@ internal sealed class KnowledgeDefinitionBootstrapResourceHandler(KnowledgeDefin
         var declaration = Parse(resource);
         var address = Address(operation, resource.Metadata);
         var existing = await resources.GetExactAsync<KnowledgeResource>(address, ct);
-        if (existing is not null && !Same(existing.Value.Definition, declaration.Content))
-            return BootstrapResourceApplyResult.Conflict;
-        if (existing is not null && await PublishedAsync(address, declaration, ct))
-            return BootstrapResourceApplyResult.Skipped;
+        var disposition = await CheckAsync(address, declaration, existing?.Value, ct);
+        if (disposition == BootstrapResourceDisposition.Conflict) return BootstrapResourceApplyResult.Conflict;
+        if (disposition == BootstrapResourceDisposition.Skip) return BootstrapResourceApplyResult.Skipped;
         var saved = existing ?? await definitions.CreateAsync(new(address.Name, declaration.Content, address.ScopeRef, address.Namespace), ct);
         if (declaration.Publish is { } version)
             await definitions.PublishAsync(address, version, saved.ETag, ct);
         return BootstrapResourceApplyResult.Created;
     }
 
-    private async Task<bool> PublishedAsync(ScopedResourceAddress address, Declaration declaration, CancellationToken ct)
+    private async Task<BootstrapResourceDisposition> CheckAsync(ScopedResourceAddress address, Declaration declaration,
+        KnowledgeResource? existing, CancellationToken ct)
     {
-        if (declaration.Publish is not { } version) return true;
-        try
+        if (existing is not null && !Same(existing.Definition, declaration.Content))
         {
-            var read = (await definitions.GetVersionAsync(address, version, ct)).Value;
-            if (!Same(new(read.DisplayName, read.Units.Select(unit => unit.Definition).ToArray(), read.Description), declaration.Content))
-                throw new ResourceConcurrencyException("This Knowledge version already has another publication.");
-            return true;
+            // Reapplying an exact published release must not roll back a later published draft or accept local drift.
+            if (declaration.Publish is not { } requested || declaration.Content.Manifest is null ||
+                existing.Definition is not { Enabled: true, Manifest: not null })
+                return BootstrapResourceDisposition.Conflict;
+            var retained = await definitions.ListVersionsAsync(address, 0, int.MaxValue, ct);
+            return retained.Any(item => item.Version == requested &&
+                    KnowledgeDefinitionService.MatchesDefinition(item, declaration.Content)) &&
+                retained.Any(item => item.Version != requested &&
+                    KnowledgeDefinitionService.MatchesDefinition(item, existing.Definition))
+                ? BootstrapResourceDisposition.Skip : BootstrapResourceDisposition.Conflict;
         }
-        catch (KnowledgeProjectionException exception) when (exception.Code == "knowledge_version_unavailable") { return false; }
+        var published = declaration.Publish is { } version
+            ? await definitions.ValidatePublicationAsync(address, version, declaration.Content, ct)
+            : existing is not null;
+        return published ? BootstrapResourceDisposition.Skip : BootstrapResourceDisposition.Create;
     }
 
     private static ScopedResourceAddress Address(BootstrapResourceOperationContext operation, ResourceMetadata metadata) =>

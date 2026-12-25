@@ -153,6 +153,165 @@ public sealed class DataSourceNamedQueryTests
             It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Once());
     }
 
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(false, true, true)]
+    [DataRow(true, true, true)]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, true)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
+    public async Task SnapshotPagesRetainThePublicationAcrossRefreshAndDenySubstitutions(
+        bool throughTool, bool allowCurrent, bool allowExact)
+    {
+        var fixture = new Fixture();
+        using var context = fixture.Enter();
+        var input = fixture.Retain("N1", DateTimeOffset.UnixEpoch);
+        var original = fixture.Seal(input, "S1", "A", "B");
+        var sealedEmpty = fixture.Seal(fixture.Retain("archive", input.CompletedAt!.Value), "S1");
+        var empty = sealedEmpty with
+        {
+            Evidence = sealedEmpty.Evidence with { Contribution = "archive", ArtifactId = "artifact-archive" }
+        };
+        var successor = fixture.Seal(fixture.Retain("N2", DateTimeOffset.UnixEpoch.AddMinutes(1)), "S2", "C");
+        var current = original;
+        // The Tool can be narrower than its combined Query. Direct calls use the published policy itself.
+        var policy = new DataSourceSnapshotPolicy("news", "articles", 1, ["news", "archive"],
+            throughTool || allowCurrent, throughTool || allowExact)
+        { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" };
+        var draft = await fixture.CreateQueryAsync(policy);
+        var version = await fixture.PublishAsync(draft, "1.0.0");
+        var reference = fixture.Reference(draft.Value) with { Version = throughTool ? version.Version : null };
+        var admission = new SnapshotAdmission("1.0.0", "release", version.Version, version.DefinitionDigest,
+            version.ContractDigest, version.Definition.Fields!, policy.Members, allowCurrent, allowExact, false, "authorized");
+        var live = admission;
+        DataSourceSnapshotTool? offer = throughTool
+            ? new("search", "1.0.0", "1.0.0", policy.Members, allowCurrent, allowExact) : null;
+        SnapshotCaller? caller = throughTool ? new("publication", "run", "invocation") : null;
+        fixture.Gateway.Setup(service => service.AuthorizeAsync(It.IsAny<DataSourceQueryVersionResource>(),
+            It.IsAny<string?>(), offer, caller, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(() => live);
+        fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
+            caller, null, "news", null, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(() => current);
+        fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
+            caller, "S1", "news", null, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(original);
+        fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
+            caller, "S1", "archive", null, original.Consumer.ConsumerScopeRef, default)).ReturnsAsync(empty);
+        foreach (var target in new[] { original, empty, successor })
+            fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
+                caller, target.Evidence.SnapshotId, target.Evidence.Contribution, target.Evidence.ArtifactId, original.Consumer.ConsumerScopeRef, default))
+                .ReturnsAsync(target);
+
+        Task<DataSourceQueryExecutionResult> Run(DataSourceQueryExecutionRequest request, SnapshotCaller? other = null) =>
+            fixture.Queries.ExecuteAsync(reference, request, throughTool ? version.ContractDigest : null, null,
+                false, null, default, offer, other ?? caller, throughTool);
+        var omitted = new DataSourceQueryExecutionRequest { Contribution = "news", PageSize = 1 };
+        var exact = omitted with { SnapshotId = "S1" };
+        if (!allowCurrent || !allowExact)
+        {
+            var denied = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(allowCurrent ? exact : omitted));
+            Assert.AreEqual("data_source_query_snapshot_selection", denied.Code);
+            fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(), It.IsAny<StorageResolutionContext>(),
+                It.IsAny<StorageDocumentQuery>(), default, It.IsAny<Guid?>()), Times.Never());
+        }
+        var first = await Run(allowExact ? exact : omitted);
+        Assert.AreEqual("A", first.Result.Page.Documents.Single().Id);
+        Assert.AreEqual(original.Evidence, first.Snapshot);
+        Assert.IsNotNull(first.NextCursor);
+        if (!allowCurrent || !allowExact) return;
+        var next = new DataSourceQueryExecutionRequest { Cursor = first.NextCursor };
+        current = successor;
+        await fixture.PublishAsync(draft, "1.1.0");
+        await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next with { SnapshotId = "S2" }));
+        await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next with { Contribution = "alerts" }));
+        await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next with { ArtifactId = "other" }));
+        await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next with { Cursor = "invalid" }));
+        await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next with { AcquisitionId = input.Name }));
+        if (caller is not null)
+            await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next, caller with { Invocation = "other" }));
+        live = admission with { Authority = "revoked" };
+        await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next));
+        live = admission;
+        var second = await Run(next);
+        Assert.AreEqual(first.QueryVersionUid, second.QueryVersionUid);
+        Assert.AreEqual(first.Snapshot, second.Snapshot);
+        Assert.AreEqual("B", second.Result.Page.Documents.Single().Id);
+        Assert.AreEqual(1, second.Result.Records!.Single().MemberOrdinal);
+        Assert.IsNull(second.NextCursor);
+        var fresh = await Run(new() { Contribution = "news" });
+        Assert.AreEqual("C", fresh.Result.Page.Documents.Single().Id);
+        Assert.AreEqual("S2", fresh.Snapshot!.SnapshotId);
+        var replay = await Run(exact);
+        Assert.AreEqual(first.Snapshot, replay.Snapshot);
+        Assert.AreEqual("A", replay.Result.Page.Documents.Single().Id);
+
+        var archive = await Run(exact with { Contribution = "archive" });
+        Assert.AreEqual(empty.Evidence, archive.Snapshot);
+        Assert.IsEmpty(archive.Result.Page.Documents);
+        Assert.IsEmpty(archive.Result.Records!);
+        Assert.IsNull(archive.NextCursor);
+        fixture.Store.Verify(port => port.QueryAsync(empty.Publication, empty.Consumer, It.IsAny<StorageDocumentQuery>(),
+            default, empty.Evidence.ReadModelRevisionUid), Times.Once());
+
+        fixture.Clock.Now = fixture.Clock.Now.AddDays(1);
+        var expired = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => Run(next));
+        Assert.AreEqual("data_source_document_cursor_invalid", expired.Code);
+        fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(), It.IsAny<StorageResolutionContext>(),
+            It.IsAny<StorageDocumentQuery>(), default, It.IsAny<Guid?>()), Times.Exactly(5));
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task PublishedSnapshotQueryFiltersTheBusinessDayIndependentlyOfAcquisitionAndPublication()
+    {
+        var fixture = new Fixture(recordSchema: Json("""
+            {"type":"object","properties":{"dataset":{"type":"string"},"businessDate":{"type":"string"}},
+             "required":["dataset","businessDate"]}
+            """));
+        using var context = fixture.Enter();
+        // Same publication window as the Knowledge discovery test. Only the record carries businessDate.
+        var published = new DateTimeOffset(2026, 11, 17, 0, 0, 0, TimeSpan.Zero);
+        fixture.Clock.Now = published.AddDays(1);
+        var input = fixture.Retain("prices", published.AddDays(-1));
+        var target = fixture.Seal(input, "a", "0000000000");
+        var draft = await fixture.CreateQueryAsync(new("news", "articles", 1, ["news"], true, true)
+        { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" },
+            [new("dataset"), new("businessDate", Return: false, Filter: true)]);
+        var version = await fixture.PublishAsync(draft, "1.0.0");
+        var reference = fixture.Reference(draft.Value) with { Version = version.Version };
+        var admission = new SnapshotAdmission("1.0.0", "release", version.Version, version.DefinitionDigest,
+            version.ContractDigest, version.Definition.Fields!, ["news"], true, true, false, "authorized");
+        fixture.Gateway.Setup(service => service.AuthorizeAsync(It.IsAny<DataSourceQueryVersionResource>(),
+            It.IsAny<string?>(), null, null, target.Consumer.ConsumerScopeRef, default)).ReturnsAsync(admission);
+        fixture.Gateway.Setup(service => service.ResolveAsync(It.IsAny<DataSourceQueryVersionResource>(), admission,
+            null, "a", "news", It.IsAny<string?>(), target.Consumer.ConsumerScopeRef, default)).ReturnsAsync(target);
+
+        var profile = new ODataDataSourceQueryProfile();
+        var revision = target.Evidence.ReadModelRevisionUid;
+        var model = await fixture.Store.Object.DescribeAsync(target.Publication, target.Consumer, default, revision);
+        var records = Json("""[{"dataset":"prices","businessDate":"2026-11-15"}]""");
+        fixture.Store.Setup(port => port.QueryAsync(target.Publication, target.Consumer, It.IsAny<StorageDocumentQuery>(), default, revision))
+            .ReturnsAsync((StoreMaterializationReference _, StorageResolutionContext _, StorageDocumentQuery request, CancellationToken _, Guid? _) =>
+                profile.Evaluate(model, request.Query, records, 0, request.PageSize));
+
+        Task<DataSourceQueryExecutionResult> Read(DateOnly day) => fixture.Queries.ExecuteAsync(reference, new()
+        {
+            SnapshotId = "a",
+            Contribution = "news",
+            Filters = [new("businessDate", "eq", JsonSerializer.SerializeToElement(day))]
+        }, null, null, default);
+        var result = await Read(new(2026, 11, 15));
+        Assert.AreEqual(target.Evidence, result.Snapshot);
+        var row = result.Result.Page.Documents.Single().Value;
+        Assert.AreEqual("prices", row.GetProperty("dataset").GetString());
+        Assert.IsFalse(row.TryGetProperty("businessDate", out _));
+        foreach (var date in new[] { input.CompletedAt!.Value, published })
+        {
+            var empty = await Read(DateOnly.FromDateTime(date.UtcDateTime));
+            Assert.AreEqual(result.Snapshot, empty.Snapshot);
+            Assert.IsEmpty(empty.Result.Page.Documents);
+        }
+    }
+
     private sealed class Fixture
     {
         private readonly CurrentRequestContext context = new();
@@ -166,8 +325,9 @@ public sealed class DataSourceNamedQueryTests
         private readonly Guid entitySet = Guid.NewGuid();
         private readonly ResourceScopeRef owner;
 
-        public Fixture(DataSourceAcquisitionPolicy? policy = null)
+        public Fixture(DataSourceAcquisitionPolicy? policy = null, JsonElement? recordSchema = null)
         {
+            if (recordSchema is { } model) schema = model;
             owner = ResourceScopeRef.Workspace(caller.WorkspaceId);
             store = new(context);
             source = new()
@@ -196,7 +356,7 @@ public sealed class DataSourceNamedQueryTests
                 authorization.Setup(port => port.EnsurePermissionAsync(caller, permission, default)).Returns(Task.CompletedTask);
             var audit = new Mock<ISecurityAuditWriter>(MockBehavior.Loose);
             audit.Setup(port => port.WriteAsync(It.IsAny<SecurityAuditWrite>(), default)).Returns(Task.CompletedTask);
-            var clock = new FixedClock();
+            var clock = Clock;
             var protector = new DataSourceDocumentCursorProtector(new EphemeralDataProtectionProvider());
             var queryProfile = new ODataDataSourceQueryProfile();
             var scopes = new ResourceScopeOperationService(context, context, authorization.Object, null!, null!, scope.Object);
@@ -207,10 +367,36 @@ public sealed class DataSourceNamedQueryTests
                 sources, null!, null!, null!, null!, null!, clock);
             var documents = new DataSourceDocumentAccessService(acquisitions, sources, store, context, context, authorization.Object,
                 new DescendantResourceUseAuthorizer(scope.Object), null!, protector, clock, Store.Object);
-            Queries = new(store, scopes, null!, documents, context, context, authorization.Object, protector, clock, audit.Object, queryProfile);
+            Queries = new(store, scopes, null!, documents, context, context, authorization.Object, protector, clock, audit.Object, queryProfile, snapshots: Gateway.Object);
         }
 
         public DataSourceQueryService Queries { get; }
+        public FixedClock Clock { get; } = new();
+        public Mock<IDataSourceSnapshotGateway> Gateway { get; } = new(MockBehavior.Strict);
+        public SnapshotTarget Seal(DataSourceAcquisitionResource input, string snapshot, params string[] labels)
+        {
+            var revision = destination.ModelRevisionUid;
+            var publication = input.Publication!.Store! with
+            { Members = labels.Select(label => new StoreMaterializedRecord(label, "digest-" + label)).ToArray() };
+            var description = new StorageDocumentDescription(new(true, false, false, true, true, [new(profile.Id, profile.Version, profile.Encoding)]),
+                new(), [profile], schema, profile.ModelDigest);
+            Store.Setup(port => port.DescribeAsync(publication, consumer, default, revision)).ReturnsAsync(description);
+            if (labels.Length == 0)
+                Store.Setup(port => port.QueryAsync(publication, consumer,
+                        It.Is<StorageDocumentQuery>(query => query.Cursor == null && query.Profile == profile), default, revision))
+                    .ReturnsAsync(new StorageDocumentPage([], []));
+            for (var index = 0; index < labels.Length; index++)
+            {
+                var label = labels[index];
+                var before = index == 0 ? null : "provider-" + index;
+                var after = index + 1 == labels.Length ? null : "provider-" + (index + 1);
+                Store.Setup(port => port.QueryAsync(publication, consumer,
+                        It.Is<StorageDocumentQuery>(query => query.Cursor == before && query.Profile == profile), default, revision))
+                    .ReturnsAsync(new StorageDocumentPage([new(label, "revision", JsonSerializer.SerializeToElement(new { dataset = label }))], [], after));
+            }
+            return new(publication, consumer, new("news", "1.0.0", "release", "daily", snapshot, "1.0.0", "news",
+                "artifact-" + snapshot, publication.PublicationDigest, revision, null, null));
+        }
         public Mock<IStorePublicationQuery> Store { get; } = new(MockBehavior.Loose);
         public IDisposable Enter() => context.Push(caller);
 
@@ -268,19 +454,22 @@ public sealed class DataSourceNamedQueryTests
                         && query.Query.GetProperty("$filter").GetString() == "dataset eq '" + dataset + "'"), default, null))
                 .ReturnsAsync(new StorageDocumentPage([new(dataset, "revision", JsonSerializer.SerializeToElement(new { dataset }))], [], next));
 
-        public Task<StoredResource<DataSourceQueryResource>> CreateQueryAsync() => Queries.CreateAsync(new()
-        {
-            ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = DataSourceResourceKinds.DataSourceQuery,
-            Metadata = new() { Name = "by-dataset" },
-            ScopeRef = owner,
-            Definition = new()
+        public Task<StoredResource<DataSourceQueryResource>> CreateQueryAsync(DataSourceSnapshotPolicy? snapshot = null,
+            IReadOnlyList<DataSourceQueryField>? fields = null) => Queries.CreateAsync(new()
             {
-                DisplayName = "By dataset",
-                Selection = new() { Source = new(source.Name, owner, source.Namespace), SourceUid = source.Uid, AcquisitionScope = owner, Contract = new(profile) },
-                Query = Json("""{"$filter":"dataset eq 'alpha'"}""")
-            }
-        }, default);
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = DataSourceResourceKinds.DataSourceQuery,
+                Metadata = new() { Name = "by-dataset" },
+                ScopeRef = owner,
+                Definition = new()
+                {
+                    DisplayName = "By dataset",
+                    Selection = new() { Source = new(source.Name, owner, source.Namespace), SourceUid = source.Uid, AcquisitionScope = owner, Contract = new(profile) },
+                    Snapshot = snapshot,
+                    Fields = snapshot is null ? null : fields ?? [new("dataset", Filter: true)],
+                    Query = snapshot is null ? Json("""{"$filter":"dataset eq 'alpha'"}""") : Json("{}")
+                }
+            }, default);
 
         public Task<StoredResource<DataSourceQueryResource>> EditQueryAsync(StoredResource<DataSourceQueryResource> draft) =>
             Queries.UpdateAsync(owner, draft.Value.Namespace, draft.Value.Name,
@@ -305,6 +494,7 @@ public sealed class DataSourceNamedQueryTests
 
     private sealed class FixedClock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddDays(1);
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch.AddDays(1);
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 }

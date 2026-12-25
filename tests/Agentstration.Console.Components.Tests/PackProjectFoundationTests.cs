@@ -96,21 +96,38 @@ public sealed class PackProjectFoundationTests
     }
 
     [TestMethod]
-    public async Task FirstBuildInstallationUsesTheScopedStorageChosenInThePreview()
+    [DataRow("en-US", "Preview", "Build 1.2.3 is ready for the selected scope.", "Installed publisher/pack-name in the selected scope.")]
+    [DataRow("fr-FR", "Prévisualiser", "Le build 1.2.3 est prêt pour le périmètre sélectionné.", "publisher/pack-name installé dans le périmètre sélectionné.")]
+    public async Task FirstBuildInstallationUsesTheScopedStorageChosenInThePreview(string culture, string preview, string ready, string installed)
     {
-        using var locale = new TestCultureScope("en-US");
+        using var locale = new TestCultureScope(culture);
         using var api = new Handler { Bindings = [PackCatalogHandler.StorageBinding] };
         using var context = Context(api);
         var page = Render(context, api);
         page.WaitForElement("[data-testid=pack-project-identity-summary]");
         await Select(page, "builds");
-        page.FindAll("button").Single(button => button.TextContent.Trim() == "Preview").Click();
+        page.FindAll("button").Single(button => button.TextContent.Trim() == preview).Click();
         var select = page.WaitForElement(".studio-bindings select");
-        StringAssert.Contains(select.TextContent, "Shared documentation");
+        Assert.AreEqual(ready, page.Find("[data-testid=pack-project-status]").TextContent);
         Assert.IsTrue(page.Find("[data-testid=pack-project-install]").HasAttribute("disabled"));
+
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.BackupSelection });
+        var descriptionId = select.GetAttribute("aria-describedby");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(descriptionId));
+        Assert.AreEqual("Shared documentation — /instance · catalog/docs-backup", page.Find($"#{descriptionId}").TextContent);
+
+        await page.Find(".studio-bindings .field-clear").ClickAsync(new());
+        Assert.IsTrue(string.IsNullOrEmpty(select.GetAttribute("aria-describedby")));
+        Assert.IsEmpty(page.FindAll($"#{descriptionId}"));
+        Assert.IsTrue(page.Find("[data-testid=pack-project-install]").HasAttribute("disabled"));
+
         await select.ChangeAsync(new() { Value = PackCatalogHandler.Selection });
+        Assert.AreEqual(descriptionId, select.GetAttribute("aria-describedby"));
+        Assert.AreEqual("Shared documentation — /instance · catalog/docs", page.Find($"#{descriptionId}").TextContent);
+        Assert.IsFalse(page.Find("[data-testid=pack-project-install]").HasAttribute("disabled"));
         await page.Find("[data-testid=pack-project-install]").ClickAsync(new());
         Assert.IsNotNull(api.Install);
+        Assert.AreEqual(installed, page.Find("[data-testid=pack-project-status]").TextContent);
         Assert.IsFalse(api.Install.ReplaceExisting);
         Assert.AreEqual(new ResourceReference("docs", ResourceScopeRef.Instance, new("catalog")), api.Install.Bindings!.Single().Target);
     }

@@ -108,7 +108,8 @@
   <data name="Diagnostic.bootstrap_reference_invalid" xml:space="preserve"><value>Vérifiez la référence typée et les nom, version ou sortie requis.</value></data>
   <data name="Diagnostic.bootstrap_reference_kind_invalid" xml:space="preserve"><value>Le type de ressource référencée est incompatible avec ce champ.</value></data>
   <data name="Diagnostic.bootstrap_reference_not_available" xml:space="preserve"><value>Cette dépendance exacte est indisponible ou n’a pas été déclarée auparavant.</value></data>
-  <data name="Diagnostic.bootstrap_collection_not_unique" xml:space="preserve"><value>Sélectionnez une collection déclarée unique dans le stockage choisi.</value></data>
+  <data name="Diagnostic.bootstrap_storage_collections_require_store" xml:space="preserve"><value>Retirez les collections de la définition du stockage. Déclarez les collections de documents sur le Store.</value></data>
+  <data name="Diagnostic.bootstrap_dataset_collection_retired" xml:space="preserve"><value>Retirez le sélecteur de collection obsolète. Pour une sortie structurée, sélectionnez un Store, un modèle adopté et un mappage.</value></data>
   <data name="Diagnostic.bootstrap_collection_invalid" xml:space="preserve"><value>Un nom de collection est requis.</value></data>
   <data name="Diagnostic.bootstrap_dataset_invalid" xml:space="preserve"><value>Le jeu de données requiert un stockage, une opération et des paramètres d’acquisition structurés.</value></data>
   <data name="Diagnostic.bootstrap_storage_invalid" xml:space="preserve"><value>La configuration et l’enveloppe du stockage doivent être des objets.</value></data>

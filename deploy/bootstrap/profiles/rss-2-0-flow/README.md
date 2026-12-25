@@ -50,8 +50,9 @@ to the Flow; acquisition remains outside it.
 
 Inspect the same raw sample with **Recalculate preview**. Preview prepares inline
 Artifacts only. An explicit production acquisition publishes one independent JSON
-Artifact per article through the Data Source's configured Storage. A structured
-Storage collection must accept the four selected fields. Applying this profile
+Artifact per article through the Data Source's configured content Storage.
+For structured ingestion, map the four fields to an EntitySet in the selected
+Store's adopted model. Applying this profile
 neither calls the RSS endpoint nor acquires, publishes content, schedules refresh,
 changes existing Data Sources, nor activates a Knowledge Snapshot. Knowledge
 consumes the resulting item Artifacts without repeating the upstream conversion.

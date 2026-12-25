@@ -148,12 +148,10 @@ silently ignored unsupported keywords. Types contain at most 32 versions and 64
 requirements; a Storage contains at most 64 bindings. Opaque configuration is not
 a universal bucket/path/table contract.
 
-Collection document schemas are validated by the selected versioned document
-profile through its registered definition validator. The ASC profile supports
-bounded local definitions/references, nullable objects and asserted formats;
-see [structured documents](structured-documents.md). Errors identify the
-collection schema and include bounded field paths/codes. Shared Schema resource
-adoption is a separate evolution tracked by [#1172](https://github.com/gbaudrit/agentstration/issues/1172).
+The Store owns document collection schemas. Its validator checks inline or
+shared schemas against the selected document profile. The ASC profile supports
+bounded local definitions and references, nullable objects and asserted formats.
+Errors identify the collection field and reason. See [structured documents](structured-documents.md#logical-collections).
 
 ## Consumer and adapter ports
 
@@ -245,6 +243,42 @@ Both resources use the existing scoped document store, with SQLite by default an
 the same PostgreSQL document-store behavior. No EF migration, legacy Storage
 contract or dual read/write is introduced. Other verticals and their histories
 are preserved. See [ADR-0199](../decisions/0199-storages-own-explicit-service-export-bindings.md).
+
+## Updating existing configurations
+
+Storage supplies the connection, provider limits and access policy. Document
+collections belong to a scoped Store. Direct content access still works without
+a Store.
+
+1. Before deployment, back up the resource database, provider data and matching
+   configuration together. Inspect Storage manifests, API clients and persisted
+   Storage definitions for `collections`. Even `collections: []` belongs to the
+   retired format. Check the resource kind before editing. Keep Store collections
+   and model-derived EntitySets.
+2. Remove the member from Storage configuration inputs. Storage creation, update
+   and reconciliation reject unknown JSON members under `properties` with HTTP
+   400 before applying changes. [Bootstrap](declarative-bootstrap.md) rejects
+   `definition.collections`. Remove obsolete dataset selectors as well.
+3. For document access, declare collections on the Store with an exact compatible
+   Store Profile version. For structured ingestion, bind the producer to a
+   Store, adopted model, EntitySet and mapping. Review its scope and permissions
+   before applying. Do not copy a collection UID or reuse a publication from
+   another Store.
+4. Preview the corrected manifests before applying. On a supported installation,
+   reapply and verify the existing bindings, exact historical reads, direct
+   content and access restrictions again after restart.
+
+**Earlier persisted resources.** Changing the manifest does not rewrite a
+persisted Storage definition. A resource containing the retired member can fail
+to deserialize, even when the list is empty. Stop the upgrade if such resources
+must be preserved. Keep the matching application and data together until an
+explicit data transition is available. If rollback is needed, restore the
+matching backup. Ordinary startup does not migrate or erase history.
+
+For a **disposable development installation only**, explicitly provision a new
+empty resource database and matching empty provider storage, then apply the
+corrected profiles. A fresh setup does not recover old publications or preserve
+their identities. See [PostgreSQL layout requirements](structured-documents.md#diagnosing-publication-failures).
 
 See [Console administration](storage-console.md) for scoped routes, explicit mapping,
 reconciliation and UI delivery boundaries.

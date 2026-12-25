@@ -11,6 +11,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -22,22 +23,50 @@ public sealed partial class DataSourceDatasetTests
     public async Task KnowledgeRetainsDistinctStoreContractsAndSortsEachContributionChronologically()
     {
         StructuredStorageFixture.RequirePostgreSql();
-        await using var factory = Factory().WithWebHostBuilder(builder => builder.ConfigureAppConfiguration((_, configuration) =>
-            configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["Agentstration:Aep:SecretAccess:PublicBaseUrl"] = "http://localhost" })));
-        await using var worker = await AwpTestWorker.StartAsync(factory);
-        var fixture = await PrepareAsync(factory.Services, declareAcquisitionOutput: false, operationResult:
-            JsonSerializer.SerializeToElement(new
+        var root = Directory.CreateTempSubdirectory("agentstration-snapshot-query-");
+        StructuredStorageFixture? storage = null;
+        try
+        {
+            Fixture fixture;
+            NewsQuery news;
+            KnowledgeSnapshotResource snapshot;
+            await using (var factory = Factory().WithWebHostBuilder(b => ConfigureStructuredRestart(b, root)))
             {
-                results = new[]
-                {
-                    new { title = "A latest", titre = "A latest", publishedAt = "2026-12-03T08:30:00+01:00", debut = "2026-12-03T08:30:00+01:00" },
-                    new { title = "Z earlier", titre = "Z earlier", publishedAt = "2026-12-03T08:00:00+02:00", debut = "2026-12-03T08:00:00+02:00" }
-                }
-            }));
-        using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
-        using var client = factory.CreateClient();
-        SelectConsoleContext(client, Owner);
-        await using var storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+                await using var worker = await AwpTestWorker.StartAsync(factory);
+                fixture = await PrepareAsync(factory.Services, declareAcquisitionOutput: false, operationResult:
+                    JsonSerializer.SerializeToElement(new
+                    {
+                        results = new[]
+                        {
+                            new { title = "A latest", titre = "A latest", publishedAt = "2026-12-03T08:30:00+01:00", debut = "2026-12-03T08:30:00+01:00" },
+                            new { title = "Z earlier", titre = "Z earlier", publishedAt = "2026-12-03T08:00:00+02:00", debut = "2026-12-03T08:00:00+02:00" }
+                        }
+                    }));
+                using var caller = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+                using var client = factory.CreateClient();
+                SelectConsoleContext(client, Owner);
+                storage = await StructuredStorageFixture.StartAsync(factory.Services, client, Owner, true, legacyCollections: false);
+                (news, snapshot) = await VerifyKnowledgeStoresAsync(factory, fixture, client, storage);
+            }
+
+            // Reopen the same control plane with no acquisition Worker and the original provider.
+            await using var restarted = Factory().WithWebHostBuilder(b => ConfigureStructuredRestart(b, root));
+            using var resumed = restarted.CreateClient();
+            SelectConsoleContext(resumed, Owner);
+            storage.Bindings.SecretClient = resumed;
+            using var current = restarted.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+            await VerifyHistoricalQueryAsync(restarted.Services, news, snapshot);
+        }
+        finally
+        {
+            if (storage is not null) await storage.DisposeAsync();
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static async Task<(NewsQuery, KnowledgeSnapshotResource)> VerifyKnowledgeStoresAsync(
+        WebApplicationFactory<Program> factory, Fixture fixture, HttpClient client, StructuredStorageFixture storage)
+    {
         var sources = factory.Services.GetRequiredService<DataSourceManagementService>();
 
         async Task<(KnowledgeDataSourceBinding Binding, DataSourceAcquisitionResource Acquisition)> AddInput(
@@ -88,6 +117,7 @@ public sealed partial class DataSourceDatasetTests
             }
         }, default);
         var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
+        var published = await PublishNewsQueryAsync(factory.Services, id, source.Value, source.ETag, news.Acquisition);
         var exposure = await factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>().PublishAsync(id, "1.0.0", false, default);
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var selector = new KnowledgeContributionSelection("actualites", news.Acquisition.DataSourceUid);
@@ -140,6 +170,8 @@ public sealed partial class DataSourceDatasetTests
             { Query = JsonSerializer.SerializeToElement(new Dictionary<string, string> { ["$filter"] = label + " eq 'missing'" }) }, default);
             Assert.AreEqual("empty", empty.State);
         }
+        await VerifyNewsQueryAsync(factory.Services, client, published, snapshot, id);
+        return (published, snapshot);
     }
     [TestMethod]
     [DataRow(0)]

@@ -21,14 +21,15 @@ public sealed partial class ApiClientTests
         {
             Content = JsonContent.Create(new
             {
-                title = "storage_collection_schema_invalid",
+                title = "store_collection_schema_invalid",
                 validationIssues = new[]
             { new { path = "/definition/collections/0/schema/properties/date/format", code = "unsupported_schema", keyword = "format" } }
             })
         });
         using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
-        var error = await Assert.ThrowsAsync<AgentstrationApiException>(() => new StoragesApiClient(http).GetAsync(StorageAddress, default));
-        Assert.AreEqual("storage_collection_schema_invalid", error.ProblemTitle);
+        var error = await Assert.ThrowsAsync<AgentstrationApiException>(() => new StoresApiClient(http).CreateAsync(
+            new("documents", "Documents", StorageScope, Collections: [new() { Name = "alerts", DisplayName = "Alerts" }]), default));
+        Assert.AreEqual("store_collection_schema_invalid", error.ProblemTitle);
         Assert.AreEqual("/definition/collections/0/schema/properties/date/format", error.ValidationIssues.Single().Path);
         Assert.AreEqual("format", error.ValidationIssues.Single().Keyword);
     }

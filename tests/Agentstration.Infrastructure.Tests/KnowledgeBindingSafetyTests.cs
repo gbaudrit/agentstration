@@ -18,7 +18,7 @@ namespace Agentstration.Infrastructure.Tests;
 
 [TestClass]
 [TestCategory("Component")]
-public sealed class KnowledgeBindingSafetyTests
+public sealed partial class KnowledgeBindingSafetyTests
 {
     private static readonly ResourceScopeRef Scope = ResourceScopeRef.Instance;
     private static readonly ResourceNamespace Namespace = ResourceNamespace.Default;
@@ -650,6 +650,9 @@ public sealed class KnowledgeBindingSafetyTests
     private sealed class Fixture : IResourceScopeOperations
     {
         public FakeTimeProvider Clock { get; } = new();
+        public CurrentRequestContext Context { get; } = new();
+        public IInstallationIdentity Installation { get; }
+        public IResourceAccessPolicyService Access { get; }
         public MemoryResourceStore Resources { get; }
         public Mock<IStoreAllocation> Provider { get; } = new(MockBehavior.Strict);
         public StoreProfileManagementService Profiles { get; }
@@ -669,7 +672,7 @@ public sealed class KnowledgeBindingSafetyTests
         {
             selected = unitOperations;
             operations = [new("store.ensure", "asc.store/1", "1.0.0"), new("store.delete", "asc.store/1", "1.0.0"), .. selected];
-            var context = new CurrentRequestContext();
+            var context = Context;
             Resources = new(context);
             var installation = new InstallationUid(Guid.NewGuid());
             var identities = new Mock<IInstallationIdentity>();
@@ -698,6 +701,8 @@ public sealed class KnowledgeBindingSafetyTests
             Stores = new(Resources, this, null!, resolver.Object, access.Object, null!, [], Clock, profiles: Profiles);
             Allocations = new(identities.Object, Stores, Profiles, Resources, this, access.Object, Provider.Object, Clock);
             Retirement = new(Stores, Profiles, identities.Object, this, access.Object, Resources, context, Provider.Object, Clock);
+            Access = access.Object;
+            Installation = identities.Object;
             Definitions = new(Resources, this, access.Object, Clock);
             Bindings = new(Resources, this, access.Object, Definitions, Profiles);
             Instances = new(identities.Object, Resources, this, access.Object, context, Bindings, Allocations, Retirement, Clock);

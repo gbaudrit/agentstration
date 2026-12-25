@@ -7,7 +7,11 @@ using Agentstration.Runtime.Abstractions;
 
 namespace Agentstration.Infrastructure.Knowledge;
 
-internal sealed record PlannedKnowledgeTool(string Alias, KnowledgeUnitToolOffer Offer);
+internal sealed record PlannedKnowledgeTool(string Alias, KnowledgeUnitToolOffer Offer)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PinKnowledgeRelease { get; init; }
+}
 internal sealed record PlannedAgentKnowledge(string Key, KnowledgeBindingResource Binding, IReadOnlyList<PlannedKnowledgeTool> Tools,
     IReadOnlyList<KnowledgeContextProviderPublication> ContextProviders);
 
@@ -82,7 +86,9 @@ internal sealed class AgentKnowledgeBindings(KnowledgeBindingService bindings, I
                     if (!KnowledgeToolNames.ValidName(alias) || !names.Add(alias))
                         throw new AgentDefinitionValidationException("agent_tool_name_collision",
                             "A Knowledge Tool name conflicts with another callable Tool or exceeds its length limit.");
-                    toolSelections.Add(new(alias, declared));
+                    if (operation.PinKnowledgeRelease && declared.Contract.Snapshot is not { FollowMajor: true })
+                        throw Invalid("Only a reviewed Snapshot operation can pin its Knowledge release.");
+                    toolSelections.Add(new(alias, declared) { PinKnowledgeRelease = operation.PinKnowledgeRelease });
                 }
             }
             var contextSelections = new List<KnowledgeContextProviderPublication>();

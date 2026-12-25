@@ -21,6 +21,8 @@ const sidebars = {
       items: [
         'guides/official-assistant',
         'guides/agentstration-documentation-knowledge-source',
+        'guides/knowledge-releases',
+        'guides/knowledge-snapshot-queries',
       ],
     },
     {
@@ -111,6 +113,7 @@ const sidebars = {
             'architecture/implementation/current-state',
             'architecture/implementation/reconciliation-baseline-2026-09-28',
             'architecture/implementation/knowledge-reconciliation-2026-10-08',
+            'architecture/implementation/knowledge-query-versioning-impact',
             'architecture/implementation/hierarchical-resource-access-reconciliation-2026-10-26',
             'architecture/migration-inventory',
           ],

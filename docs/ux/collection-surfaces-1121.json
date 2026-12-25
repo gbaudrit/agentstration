@@ -18574,6 +18574,24 @@
       "validation": "source-reviewed-current-validation-pending"
     },
     {
+      "id": "projection-knowledge-release-choices",
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeProjectionRelease.razor",
+      "host": "console",
+      "routes": ["/data-projections/new", "/data-projections/{Name}/edit"],
+      "renderer": "native-specialized",
+      "adaptation": "The release selector retains the scoped Knowledge version, UID and digest. An unavailable saved release remains visible and disabled. Independent journey coverage is tracked by #1612.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
+      "id": "published-query-snapshot-members",
+      "source": "src/Agentstration.Console.Components/Components/DataSourceQueryAuthoring.razor",
+      "host": "console",
+      "routes": ["/data-source-queries/new", "/data-source-queries/{Name}"],
+      "renderer": "native-specialized",
+      "adaptation": "A published Query lists authorized Snapshot members by publication time and producing release. Choosing a member supplies the exact Snapshot, contribution and Artifact for the preview. Independent journey coverage is tracked by #1612.",
+      "validation": "source-reviewed-current-validation-pending"
+    },
+    {
       "id": "materialization-diagnostic-results",
       "source": "src/Agentstration.Console.Components/Components/Materializations/MaterializationDiagnostics.razor",
       "host": "console",
@@ -19666,8 +19684,18 @@
     },
     {
       "source": "src/Agentstration.Console.Components/Components/DataSourceQueryAuthoring.razor",
+      "classification": "inventoried",
+      "reason": "The authorized Snapshot member list is inventoried above. Acquisition, version and publication options configure the current Query and preview."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeProjectionRelease.razor",
+      "classification": "inventoried",
+      "reason": "Projection authoring selects an exact Knowledge release from the scoped inventory."
+    },
+    {
+      "source": "src/Agentstration.Console.Components/Components/SnapshotToolOffer.razor",
       "classification": "non-collection-control",
-      "reason": "Acquisition, version and publication options configure the current Query and preview."
+      "reason": "Contribution options and field-specific filter and sort checkboxes configure one Tool offer within its published Query policy."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/DataSourceQueryParameters.razor",
@@ -19677,7 +19705,7 @@
     {
       "source": "src/Agentstration.Console.Components/Components/KnowledgeSourceStorageSection.razor",
       "classification": "non-collection-control",
-      "reason": "Storage and collection choices configure one Snapshot destination."
+      "reason": "The output type and Storage selector configure one Snapshot destination. Structured output uses a Store."
     },
     {
       "source": "src/Agentstration.Console.Components/Components/Materializations/DataSourceStorageSection.razor",
