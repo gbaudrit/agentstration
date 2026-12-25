@@ -17,6 +17,10 @@ All four cases moved from generation 1 disabled to generation 2 Ready. Both the 
 
 Without a prior acquisition, each run reported `knowledge_projection_acquisition_missing`, kept the exact binding name input-1 and guided the operator to start acquisition. I started one [real acquisition](acquisition-fr-mobile.png) from the linked Data Source. The offline Flow returned zero artifacts by design. Retrying in the Console reported `knowledge_projection_acquisition_empty`, retained the acquisition identity, and suggested checking the output in the selected language. The two consecutive runs remained in each history.
 
+## Positive control
+
+A separate local acquisition returned an actual sealed text artifact created through the normal staging API. The real AWP runs on [English mobile](succeeded-en-mobile.png) and [French desktop](succeeded-fr-desktop.png) both succeeded with one input, a manifest and no error. The provenance linked the input to its acquisition. This was direct output without a retained Snapshot.
+
 ## Required refresh failure
 
 A new local sample Flow returned an unsupported artifact kind in its acquisition manifest. On a Projection requesting automatic refresh this correctly failed validation. The French summary underneath “Échec de l’acquisition” still read “The required acquisition refresh failed.” This was reproduced on a second real run.
@@ -31,8 +35,3 @@ The product sets this sentence in KnowledgeProjectionAdapters.cs, line 257, pass
 #2651 passed. The disabled, enabled and error screens retained an unobstructed menu, context picker and first mobile navigation link. The document stayed within the viewport in both languages. See [measurements and keyboard checks](../1717/README.md).
 
 The changes only affect human-readable status text and shared navigation here. The original form authoring and producer evidence on 41a8bf0d still applies. The offline direct-result profile has no compatible structured producer. Stale feed and publication timeout evidence comes from component tests. Keyboard and DOM checks do not establish screen-reader behavior.
-
-## Additional captures
-
-- [succeeded-en-mobile.png](succeeded-en-mobile.png)
-- [succeeded-fr-desktop.png](succeeded-fr-desktop.png)
