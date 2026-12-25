@@ -261,8 +261,9 @@ public sealed class KnowledgeSelectionTests
         using var api = new KnowledgeApi { WithRelease = true, WithDiscovery = true };
         using var context = Console(api);
         var page = RenderBindings(context, api);
-        var identity = page.Find("small[id$='-help']").TextContent;
-        StringAssert.Contains(identity, "/instance · default/news");
+        var identity = page.FindAll("small[id$='-help']").Single(item => item.TextContent.Contains("default/news", StringComparison.Ordinal));
+        StringAssert.Contains(identity.TextContent, "/instance · default/news");
+        Assert.IsNotNull(page.Find($"select[aria-describedby='{identity.Id}']"));
         var discovery = "input[role=switch][aria-label='List Snapshots by publication date']";
         Assert.IsFalse(page.Find(discovery).HasAttribute("checked"));
         Assert.IsEmpty(page.FindAll("[data-testid=binding-discovery-tool]"));
@@ -447,9 +448,9 @@ public sealed class KnowledgeSelectionTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var path = request.RequestUri!.AbsolutePath;
-            if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
             if (path == "/api/agents/knowledge-preview")
                 return Reply(new Agentstration.Agents.AgentKnowledgePreview([], [], []));
+            if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
             if (path == "/api/knowledge-bindings/local" && request.Method == HttpMethod.Put)
             {
                 SavedBinding = await request.Content!.ReadFromJsonAsync<KnowledgeBindingDefinition>(token);
