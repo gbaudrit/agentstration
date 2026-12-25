@@ -2,6 +2,8 @@
 
 Candidate [41a8bf0d](https://github.com/gbaudrit/agentstration/commit/41a8bf0d91617319b97877be0daa209b1fea346f) from [#1614](https://github.com/gbaudrit/agentstration/pull/1614). Codex Runtime ran targeted existing Release tests against deterministic local fixtures. Counts below cover each successful test case once, including parameterized rows. The independent security decisions remain open.
 
+**Final count after the isolated rerun** — 74 of 74 distinct Runtime cases passed at least once. The initial inventory below includes 72. [Two remaining cases and their prior outcomes](#hindsight-follow-up-on-1763) are detailed at the end. No result constitutes maintainer or independent security approval.
+
 | Review Task | Project | Method | Passed |
 |---|---|---|---:|
 | [#1712](https://github.com/gbaudrit/agentstration/issues/1712) | Infrastructure | [RetainedContextRequiresTheOriginalProducerAndCurrentGrant](https://github.com/gbaudrit/agentstration/blob/41a8bf0d91617319b97877be0daa209b1fea346f/tests/Agentstration.Infrastructure.Tests/ContextProducerAuthorizationTests.cs#L14) | 2 |
@@ -70,3 +72,22 @@ The initial attempt and retry use the same test code, fixture deadlines and cand
 ## Reused integration evidence
 
 For the selected Bootstrap and enrollment paths the [Integration job](https://github.com/gbaudrit/agentstration/actions/runs/51628345834/job/159587079050) on the same candidate and the [implementation matrix](https://github.com/gbaudrit/agentstration/blob/41a8bf0d91617319b97877be0daa209b1fea346f/docs/architecture/implementation/knowledge-memory-implementation-validation.md) provide the prior results. The job reports 1,375 passes and 92 skips across the lane. The test counts above exclude hosted runs.
+
+# Hindsight follow-up on [#1763](https://github.com/gbaudrit/agentstration/issues/1763)
+
+Candidate [`41a8bf0d91617319b97877be0daa209b1fea346f`](https://github.com/gbaudrit/agentstration/commit/41a8bf0d91617319b97877be0daa209b1fea346f) from [#1614](https://github.com/gbaudrit/agentstration/pull/1614). This addendum preserves the previous Runtime results and addresses the two outstanding cases only. The approval result also informs [#1736](https://github.com/gbaudrit/agentstration/issues/1736), with no duplicate count.
+
+## Isolated verification
+
+The Console correction build and local Web host had stopped before this run. Discovery selected exactly the two rows below in the existing Release assembly. Both ran with the original three-minute fixture deadlines, local SQLite and the deterministic Hindsight service fixture. No test, product code or timeout was changed.
+
+| Case | Previous attempts | Isolated run |
+|---|---|---|
+| [HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart (False,False)](https://github.com/gbaudrit/agentstration/blob/41a8bf0d91617319b97877be0daa209b1fea346f/tests/Agentstration.Stores.Integration.Tests/StorageApiTests.Hindsight.cs#L41-L146) | Initial cancellation while creating the profile. The focused retry cancelled on the first binding request, before restart. | Passed in 1m 00s 111ms |
+| [HindsightRecallApprovalsKeepBothTargetsAfterRebindingAndCoreRestart (True)](https://github.com/gbaudrit/agentstration/blob/41a8bf0d91617319b97877be0daa209b1fea346f/tests/Agentstration.Stores.Integration.Tests/StorageApiTests.HindsightApproval.cs#L32-L215) | The initial assignment reached `Failed` instead of `WaitingForTool` at line 145. The focused retry cancelled during profile creation, before this assertion. | Passed in 34s 035ms |
+
+After the ordinary Core restart, inspection used the original Store UID, profile version, owning scope and bank locator. The fixture recorded one creation. The Flow case reached the approval wait and completed with the two original targets after rebinding, Core restart and Worker replacement. The replacement Store was excluded and the model results contained neither bank locator.
+
+## Scope of the result
+
+Both outstanding rows passed. This brings [#1763](https://github.com/gbaudrit/agentstration/issues/1763) to 17 of 17 and the seven Runtime Review Tasks to 74 of 74 distinct local functional cases with at least one pass. The run adds no new cases to the denominator. The earlier attempts remain in the record. A passing isolated run does not explain the earlier divergence, establish live provider behavior or complete the independent security review.
