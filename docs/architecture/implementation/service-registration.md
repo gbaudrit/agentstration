@@ -152,9 +152,12 @@ The authoritative host loads and validates the frozen additional-settings select
 ## SystemGraph metadata projection
 
 `Infrastructure/Composition/SystemGraphServiceCollectionExtensions.cs` registers
-twelve explicit family contributors (Agents, Models, Flows, Tools, Schemas, Data
-Sources, Connected Services, Storage, Knowledge, Functions, Triggers and authored Systems), the
-metadata read scope and current RBAC/Discover/Use adapter. Inventory and impact
+one singleton `ISystemGraphContributor` for each of the fifteen
+[contributor families](../data/system-graph.md#family-coverage). The
+`agent-information` adapter in Infrastructure adds configured Knowledge and
+private Store bindings to the Agent nodes supplied by `agents`. The same
+composition method registers the metadata read scope and the adapter for
+current RBAC, Discover and Use checks. Inventory and impact
 interfaces share one singleton query service and its validated observations.
 The same singleton implements `ISystemGraphStreamService` for finite provisional
 NDJSON exploration; strict observation/cursor contracts remain separate.

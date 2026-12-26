@@ -34,18 +34,27 @@ Cancellation uses the request token.
 
 ## Family coverage
 
-| Owner | Evidence |
+Resources and Identity supply exact identities, origin kinds, the persisted
+scope hierarchy and current authorization. The table uses the family keys
+reported by `GET /api/system-graph/coverage`.
+
+| Contributor family | Evidence |
 | --- | --- |
-| Resources / Identity | Exact identities, source origin kind, persisted scope hierarchy and current authorization. |
-| Models / Runtime Profiles | Current exact ModelProfile and RuntimeProfile metadata. |
-| Agents | Definitions, owner-relative profile/Tool declarations, exact declared ToolSet selections, immutable revisions, recorded profile generations and revision hashes. |
-| Flows | Definitions, immutable versions and recorded Agent revision UIDs in direct, routing, workflow and orchestration definitions and top-level Agent/router graph steps. |
-| Tools | Provider metadata, relay generations, ToolDefinition publications and ToolSet member pins. |
-| Schemas / Functions | Schema publications and family-owned function/type versions and digests. |
-| Data Sources | Profile Tool/provider pins, dataset operation/Storage pins, Query publications and contract digests. |
-| Connected Services / Storage | Type contracts, operation/service generations, value references, provider contributions and collection Schema pins. |
-| Knowledge | Generated access-relay source-identity bindings, source input pins, Snapshot history and recorded input/output Storage and binding identities. |
-| Triggers | Recorded Flow UID/version targets. |
+| `agent-information` | Configured Knowledge bindings, reviewed Tool selections, private Store or profile pins and memory Tool aliases on Agent definitions and revisions. Invocation admission determines the actual targets and memory Tool sources. |
+| `agents` | Definitions, owner-relative profile and Tool declarations, ToolSet selections, immutable revisions, recorded generations, revision hashes and deployment configurations. |
+| `authored-systems` | Exact resource memberships recorded by the Systems family. These logical links stay outside executable impact paths. |
+| `connected-services` | Type publications, schema digests, operation and service generations, value references and declared public HTTP and HTTPS origins. |
+| `data-sources-and-queries` | Profile Tool and provider pins, dataset operation and Storage pins, structured Store destinations, Query publications and contract digests. |
+| `extensions` | Extension registration identities and display names. Provider availability remains unknown from registration alone. |
+| `flows` | Definitions, immutable versions and recorded Agent revision UIDs in direct, routing, workflow and orchestration definitions and top-level Agent/router graph steps. |
+| `functions` | Function kind and transformation versions, their digests and recorded function kind pins. |
+| `knowledge` | Knowledge publications and units, bindings, Projection pins, access relay source identities, Snapshot history and recorded input and output Storage generations. |
+| `models-and-runtime-profiles` | Current ModelProfile and RuntimeProfile metadata, ModelProfile provider references and provider links to Extension registrations. |
+| `schemas` | Schema definitions, publications and definition hashes. |
+| `storage` | Storage type contracts, provider contribution generations and Connected Service pins. |
+| `stores` | Store profile publications, Storage generations, model and collection Schema pins and producer bindings. Provider locators, resolution keys and Store content are excluded. |
+| `tools` | Provider metadata, relay generations, ToolDefinition publications, ToolSet member pins and Parameter or Secret identities. |
+| `triggers` | Recorded Flow UID and version targets. |
 
 Inspection reads recorded publication pins; it never invokes the publication-time
 Agent resolver. Flow-call/composition/function/schema references require recorded
@@ -53,10 +62,12 @@ UID evidence. Direct Flow Tool references use the existing owner-relative lookup
 and remain explicitly dynamic. Missing pins and unsupported relations do not prove
 no dependency exists. No content or provider is probed.
 
-`GET /api/system-graph/coverage` reports static supported and unavailable evidence.
-Historical Flow bindings without UIDs, opaque settings and native Entry identity
-integration remain unavailable. #1189 proposal refresh is not invented. Coverage
-limitations are not empty dependency findings.
+After checking the current authorization context, the coverage endpoint
+returns the static capabilities and limitations of the fifteen contributors
+without rebuilding the graph. A sixteenth row, `entries`, reports the missing
+native Entry identity port. It has no registered contributor. Historical Flow
+bindings without UIDs, opaque settings and proposal refresh (#1189) also
+remain unavailable. Missing evidence leaves the dependency unknown.
 
 ## Reverse impact and change comparison
 
@@ -104,23 +115,26 @@ catalogue identity but no bindings or relations. Use-only creates no catalogue
 visibility. Revision visibility follows its exact owning Agent. Hidden endpoints
 never enter public paths, counts, diagnostics or cursors.
 
-Each request rebuilds twice and rejects differing authorized observations. This
-is not a shared transaction or globally complete snapshot. Hashes exclude hidden
+Strict inventory, impact and change comparison requests rebuild the projection
+twice. A change in the authorization key or the digest of the authorized
+projection causes the request to fail with `system_graph_changed`. Independent
+stores share no transaction or globally complete snapshot. Hashes exclude hidden
 resources and observation time. Cursors expire after five minutes and after
 process restart. Reconstruction is limited to 10,000 authorized nodes and 20,000
 relations. SQLite is sufficient; there is no persistent graph database or cache.
 
-The older DAT's operational-Workspace placement narrative and the exact invocation
-contracts remain an explicit discrepancy, described in the ADR. This API changes
-neither execution placement nor accepted decisions. Ownership, authorization,
-invocation and Worker placement remain separate.
+For administrative invocations, [ADR-0185](../../decisions/0185-administrative-execution-uses-governed-operational-workspaces.md)
+places execution data in a governed operational Workspace. The selected Instance
+or Tenant remains the logical authorization scope. SystemGraph preserves the
+coordinates recorded by the family and never infers authority from storage
+or Worker placement.
 
 Flow version enumeration uses native bounded pages in both SQLite and PostgreSQL.
-For strict inventory and impact reads, each observation evaluates nodes first.
-Repeated appearances of the same UID, owner scope, namespace, kind and name can
-share one decision within that node pass. After 10,000 distinct decisions, new
-identities are checked directly. The second observation starts with fresh
-decisions and reads the family stores again.
+Each strict observation evaluates nodes first. Repeated appearances of the same
+UID, owner scope, namespace, kind and name can share one decision within that
+node pass. After 10,000 distinct decisions, new identities are checked directly.
+The second observation starts with fresh decisions and reads the family stores
+again.
 
 While collecting nodes, the service temporarily holds at most 20,000 candidate
 relations with their binding owners. If more candidates arrive, it discards that
@@ -286,7 +300,7 @@ resolver. Consumer Flow state, observed turns and direct-run metrics are separat
 At most 100 binding associations and eight groups per binding are shown; flags
 report truncation. The panel offers scoped Flow/step drill-down in both locales.
 Neither these associations nor their live updates enter semantic graph JSON or
-publication/impact closure. See ADR-0330.
+publication/impact closure. See [ADR-0331](../../decisions/0331-system-operations-is-a-separate-authorized-volatile-overlay.md).
 
 ### Definition photos and Agent deployment views
 
