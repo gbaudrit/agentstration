@@ -62,6 +62,19 @@ test('Workplace populated entry, conversation, task, activity and notifications 
   await record(Checkpoints.collections.workplaceNotifications);
   await pages.workplace.markFirstNotificationRead();
   await testInfo.attach('collection-observations', { body: JSON.stringify(observations, null, 2), contentType: 'application/json' });
+
+  try {
+    for (const [locale, width] of [['fr-FR', 390], ['en-US', 320]] as const) {
+      await pages.consoleAdministration.restoreLanguage(product.consoleUrl, locale);
+      await page.setViewportSize({ width, height: 844 });
+      await pages.workplace.openActivity(product.workplaceUrl, workspace.workspaceName);
+      await pages.workplace.showTasks();
+      await pages.workplace.assertTaskCopyRecovery(taskId, locale);
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+    await pages.consoleAdministration.restoreLanguage(product.consoleUrl, 'en-US');
+  }
 });
 
 test('populated collection contract: Pack resource selection and build history @collections @smoke', async ({ page, product }, testInfo) => {

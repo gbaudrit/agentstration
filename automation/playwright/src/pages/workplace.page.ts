@@ -1,6 +1,7 @@
 import { revealCollectionAction } from './collection-actions.js';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
+import { CopyFeedbackByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
 
 export interface WorkplaceRouteContext {
   workspaceName: string;
@@ -114,23 +115,70 @@ export class WorkplacePage {
     ).waitFor({ state: 'visible' });
   }
 
-  public async waitForTask(taskId: string): Promise<void> {
-    await this.page.locator(
+  private taskLink(taskId: string): Locator {
+    return this.page.locator(
       `[data-testid="${TestIds.workplace.taskCard}"][data-task-id="${attributeValue(taskId)}"]`,
-    ).waitFor({ state: 'visible' });
+    );
+  }
+
+  public async waitForTask(taskId: string): Promise<void> {
+    await this.taskLink(taskId).waitFor({ state: 'visible' });
   }
 
   public async assertTaskCardsFit(): Promise<void> {
     const cards = this.page.locator('.task-list-card');
     await expect(cards.first()).toBeVisible();
-    await expect.poll(() => cards.evaluateAll(items => items.every(card => {
+    await expect.poll(() => cards.evaluateAll(items => items.length > 0 && items.every(card => {
       const bounds = card.getBoundingClientRect();
-      const copy = card.querySelector('.copy-value')?.getBoundingClientRect();
-      return copy && copy.width > 0 && copy.left >= bounds.left - 1 && copy.right <= bounds.right + 1;
+      const fits = (element: Element) => {
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
+      };
+      const copy = card.querySelector('.copy-value');
+      const feedback = card.querySelector('.copy-feedback');
+      return copy && fits(copy) && (!feedback || fits(feedback));
     }))).toBe(true);
     expect(await this.page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       await this.page.evaluate(() => window.innerWidth),
     );
+  }
+
+  public async assertTaskCopyRecovery(taskId: string, locale: SupportedTestLocale): Promise<void> {
+    const text = CopyFeedbackByLocale[locale];
+    const filter = this.page.locator('#task-status');
+    await filter.selectOption('Completed');
+    await expect(this.page.locator('#tasks-panel .field-clear')).toBeVisible();
+    await expect(filter).toHaveValue('Completed');
+    const card = this.page.locator('.task-list-card').filter({ has: this.taskLink(taskId) });
+    const code = card.locator('.copyable-value code');
+    const copy = card.locator('.copy-value');
+    const feedback = card.locator('.copy-feedback');
+    await expect(code).toHaveText(taskId);
+    await this.assertTaskCardsFit();
+
+    const context = this.page.context();
+    await context.clearPermissions();
+    try {
+      await context.grantPermissions([], { origin: new URL(this.page.url()).origin });
+      await copy.press('Enter');
+      await expect(feedback).toHaveText(text.denied);
+      await expect(code).toBeVisible();
+      await this.assertTaskCardsFit();
+      await code.focus();
+      await expect(code).toBeFocused();
+      expect(await code.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+      await code.selectText();
+      expect(await this.page.evaluate(() => getSelection()?.toString())).toBe(taskId);
+      await this.assertTaskCardsFit();
+    } finally {
+      await context.clearPermissions();
+      await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    }
+
+    await copy.click();
+    await expect(feedback).toHaveText(text.copied);
+    await expect.poll(() => this.page.evaluate(() => navigator.clipboard.readText())).toBe(taskId);
+    await this.assertTaskCardsFit();
   }
 
   public async openTask(workplaceUrl: string, workspaceName: string, taskId: string): Promise<void> {

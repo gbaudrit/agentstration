@@ -7,3 +7,16 @@
 .conversation-list-card, .task-list-card { display: flex; flex-wrap: wrap; gap: .8rem; min-width: 0; }
 .conversation-list-card ::deep .collection-identity, .task-list-card ::deep .collection-identity { flex: 1 1 14rem; min-width: 0; }
 .task-list-card ::deep .collection-identity { max-width: 100%; }
+
+.task-list-card ::deep .copyable-value {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.task-list-card ::deep .copy-feedback {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+}
+
+/* Keep the identifier readable and the retry button still when focus leaves the code. */
+.task-list-card ::deep .copyable-value:has(.copy-feedback) code { white-space: normal; }
