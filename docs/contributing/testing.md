@@ -156,6 +156,15 @@ Each JSON report records total/passed/failed test counts, TRX availability, proc
 
 The [CI memory investigation for PR #1181](ci-memory-1181.md) retains the evidence and its limits. All three resource-family modules enforce the original 2432 MiB failure ceiling. The split bounds the workload retained in each process; it does not establish or repair a product memory leak.
 
+Data Sources diagnostics on the Linux runner warn at 2048 MiB and fail at
+3072 MiB. The [first #2713 run](https://github.com/gbaudrit/agentstration/actions/runs/51920600055/job/160529562476)
+and [its retry](https://github.com/gbaudrit/agentstration/actions/runs/51920600055/job/160538820560)
+completed 79 tests without failures and peaked at 2503.4 and 2462.1 MiB.
+Both exceeded the former 2432 MiB ceiling. The 3072 MiB ceiling keeps about
+570 MiB of headroom above the larger measurement. The warning still exposes
+memory growth. Exit codes, missing reports and test failures remain separate
+failure signals. A working-set warning alone does not establish an OOM.
+
 Bootstrap retains its original 500/700 MiB warning/failure limits in both the framework and scenario processes. The [PR #1224 investigation](ci-memory-1224.md) records the cumulative working-set breach and the unchanged 60-case inventory. Both modules remain in Integration and coverage shard A; module concurrency is unchanged.
 
 The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET 10.0.10/10.0.11, collected during #298. `Agentstration.Management.Api.Tests` was recalibrated during #745 from 108-test Release runs: 1784.1 MiB peak working set on Ubuntu 24.04.5 with .NET 10.0.12 and 1757.6 MiB on Windows 11 10.0.26200 with .NET 10.0.11. `Agentstration.Management.Security.Tests` was recalibrated from 59-test runs in the same change: 1193.7 MiB on Ubuntu and 1127.6 MiB on Windows. The consolidated `Agentstration.Api.Tests` baseline was collected on the same Windows build with .NET 10.0.11 during #142: 191 tests in 200 seconds, 1503.7 MiB peak working set, 1176.6 MiB peak private memory, and 1621.2 MiB aggregate `dotnet` working set. A warning is evidence to review the Linux and Windows trend; a failure caps regression relative to the retained baseline. Adjust these values only after retaining representative artifacts from both runner families.

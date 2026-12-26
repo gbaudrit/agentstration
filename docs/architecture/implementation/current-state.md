@@ -354,19 +354,18 @@ covers a direct Agent Run and the supported sequential Flow route. AWP 1.1 is
 the transport protocol. Direct material 1.4 and sequential material 1.5 are
 different execution contracts carried over it.
 
-For a root sequential orchestration with `flow.deferredTools` enabled, the
-implementation admits a bound Tool requiring approval even when it is the only
-reason to suspend. It still rejects independent Tool approvals. Required
-[context preparation](../runtime/dynamic-views.md#prepare-knowledge-and-private-store-access)
-before inference remains unavailable on graphless orchestration.
+For a root sequential orchestration with `flow.deferredTools` enabled, a bound
+Tool requiring approval can qualify the Flow by itself. Independent Tools
+requiring approval also qualify when their exact publication uses Deferred
+execution. An independent Immediate Tool requiring approval still fails
+admission, even when another participant Tool is eligible. See
+[ADR-0325](../../decisions/0325-sequential-flows-use-durable-tool-approvals.md)
+for this update to [ADR-0306](../../decisions/0306-sequential-workflows-resume-a-whole-assignment.md).
 
-This bound-call exception extends the approval restriction recorded in
-[ADR-0306](../../decisions/0306-sequential-workflows-resume-a-whole-assignment.md)
-and referenced by [ADR-0313](../../decisions/0313-store-producers-govern-context-freshness.md).
-The [binding](https://github.com/gbaudrit/agentstration/issues/1588) and
-[preparation](https://github.com/gbaudrit/agentstration/issues/1589) owners
-should confirm the distinction with the [architecture owner](https://github.com/gbaudrit/agentstration/issues/1570)
-before treating the exception as an accepted decision.
+Required [context preparation](../runtime/dynamic-views.md#prepare-knowledge-and-private-store-access)
+before inference remains unavailable on graphless orchestration. Use the
+requirements in [ADR-0313](../../decisions/0313-store-producers-govern-context-freshness.md)
+for that separate phase.
 
 A separate timing discrepancy predates this integration. The orchestration
 budget starts at persisted Run creation. ADR-0306 describes the first assigned
