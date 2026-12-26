@@ -1,12 +1,208 @@
 using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Runtime;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
+using Agentstration.Web.Hosting;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Application.Tests;
 
 public sealed partial class FlowTests
 {
+    [TestMethod]
+    public async Task ScopedDirectMetricsAgreeAcrossFamiliesAndExcludeToolEstimates()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var workspace = new WorkspaceId(caller.WorkspaceId);
+        var scope = ResourceScopeRef.Workspace(workspace.Value);
+        var flowRepository = factory.Services.GetRequiredService<IFlowRepository>();
+        var runtimeStore = factory.Services.GetRequiredService<IRuntimeRunStore>();
+        var reader = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
+        using var access = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(caller);
+
+        const string runId = "direct-metrics-shared-id";
+        const string neverReturned = "private-agent-and-flow-input";
+        var turnId = Guid.NewGuid();
+        var stepId = Guid.NewGuid();
+        var call = new RuntimeModelCall(Guid.NewGuid(), "agent", turnId, Now, true, true, false,
+            new(10, 2, 15), "local-contribution", "test-model")
+        { TurnAttemptId = Guid.NewGuid() };
+        var run = new RuntimeRun
+        {
+            WorkspaceId = workspace,
+            Scope = RuntimeRunScope.Workspace(caller.TenantId, workspace, caller.PrincipalId),
+            Id = runId,
+            Name = runId,
+            Properties = new()
+            {
+                Agent = new("agent", 17),
+                Execution = new(),
+                Input = new() { Messages = [new(RuntimeMessageRole.User, neverReturned)] }
+            },
+            Status = new() { State = RuntimeRunState.Succeeded, CreatedAt = Now, StartedAt = Now, CompletedAt = Now.AddSeconds(1) }
+        };
+        var flow = UsageRun(runId, [AgentStep("collect", FlowStepRunStatus.Succeeded, new(10, 2, 15)) with { UsageStepExecutionId = stepId }]) with
+        {
+            WorkspaceId = workspace,
+            Scope = FlowRunScope.Workspace(caller.TenantId, workspace, caller.PrincipalId),
+            Input = JsonSerializer.SerializeToElement(neverReturned),
+            StartedAt = Now,
+            CompletedAt = Now.AddSeconds(1)
+        };
+        await runtimeStore.CreateAsync(run, default);
+        await flowRepository.CreateRunAsync(flow, default);
+        await runtimeStore.AppendEventAsync(new()
+        {
+            ScopeRef = scope,
+            RunId = runId,
+            EventId = call.Id,
+            Timestamp = Now.AddSeconds(1),
+            Kind = RuntimeRunEventKind.ModelCallCompleted,
+            ModelCall = call
+        }, default);
+        await flowRepository.AppendRunEventAsync(new(scope, runId, 0, FlowRunEventType.ModelCallCompleted, "collect",
+            JsonSerializer.SerializeToElement(call with { StepExecutionId = stepId }, JsonOptions), Now.AddSeconds(1)), default);
+        await flowRepository.AppendRunEventAsync(new(scope, runId, 0, FlowRunEventType.ToolCallCompleted, "collect",
+            JsonSerializer.SerializeToElement(new
+            {
+                ToolCallId = "tool-call",
+                InvocationId = "tool-attempt",
+                EstimatedResultTokens = 900,
+                Result = neverReturned
+            }), Now), default);
+
+        var agent = await reader.GetAsync(new(ExecutionRunKind.AgentRun, scope, runId), default);
+        var measuredFlow = await reader.GetAsync(new(ExecutionRunKind.FlowRun, scope, runId), default);
+        Assert.IsNotNull(agent);
+        Assert.IsNotNull(measuredFlow);
+        Assert.AreEqual(new ExecutionTokenCounts(10, 2, 15), agent.ModelCalls.Single().Tokens);
+        Assert.AreEqual(agent.ModelCalls.Single().Tokens, measuredFlow.ModelCalls.Single().Tokens);
+        Assert.AreEqual(agent.Tokens.Total.Value, measuredFlow.Tokens.Total.Value);
+        Assert.AreEqual(agent.Tokens.ObservedModelCalls, measuredFlow.Tokens.ObservedModelCalls);
+        Assert.AreEqual(ExecutionMetricCoverage.Complete, measuredFlow.Tokens.Total.Coverage);
+        Assert.AreEqual(1, measuredFlow.Tools.ObservedAttempts);
+        Assert.AreEqual(900L, measuredFlow.Tools.EstimatedResultTokens);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), measuredFlow.Duration);
+        Assert.AreEqual(ExecutionMetricsState.Final, measuredFlow.State);
+        Assert.DoesNotContain(neverReturned, JsonSerializer.Serialize(new[] { agent, measuredFlow }));
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => reader.GetAsync(new(ExecutionRunKind.FlowRun,
+            ResourceScopeRef.Workspace(Guid.NewGuid()), runId), default));
+
+        var firstPage = await flowRepository.ReadRunEventPageAsync(scope, runId, 0, 1, default);
+        var secondPage = await flowRepository.ReadRunEventPageAsync(scope, runId, firstPage.Single().Sequence, 1, default);
+        Assert.AreEqual(FlowRunEventType.ToolCallCompleted, secondPage.Single().Type);
+    }
+
+    [TestMethod]
+    public async Task PublicationRequiresBothPinnedDefinitionAndCompletedToolToProveZeroDirectModelCalls()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
+        using var client = factory.CreateClient();
+        var caller = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        using var access = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(caller);
+        var workspace = new WorkspaceId(caller.WorkspaceId);
+        var scope = ResourceScopeRef.Workspace(workspace.Value);
+        var repository = factory.Services.GetRequiredService<IFlowRepository>();
+        var reader = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
+        const string operation = "agentstration.data-source.publication.seal";
+        foreach (var owner in new[] { ResourceScopeRef.Instance, scope })
+        {
+            var graph = new FlowGraphDefinition
+            {
+                EntryStep = "seal",
+                Steps = [new ToolFlowStepDefinition { Name = "seal", Tool = new(operation, ScopeRef: owner) }]
+            };
+            var saved = UsageRun($"publication-{owner.Kind}", [new()
+            {
+                StepName = "seal", StepType = "tool", Status = FlowStepRunStatus.Succeeded
+            }]);
+            var run = saved with
+            {
+                WorkspaceId = workspace,
+                Scope = FlowRunScope.Workspace(caller.TenantId, workspace, caller.PrincipalId),
+                DefinitionSnapshot = saved.DefinitionSnapshot with { Graph = graph }
+            };
+            await repository.CreateRunAsync(run, default);
+            var reference = new ExecutionRunReference(ExecutionRunKind.FlowRun, scope, run.Id);
+            var missing = await reader.GetAsync(reference, default);
+            Assert.IsNotNull(missing);
+            Assert.IsNull(missing.Tokens.Total.Value);
+            Assert.AreEqual(ExecutionMetricCoverage.Unavailable, missing.Tools.Coverage);
+
+            await repository.AppendRunEventAsync(new(scope, run.Id, 0, FlowRunEventType.ToolCallCompleted, "seal",
+                JsonSerializer.SerializeToElement(new { ToolId = operation, ToolCallId = "seal", InvocationId = "attempt" }), Now), default);
+            var observed = await reader.GetAsync(reference, default);
+            Assert.IsNotNull(observed);
+            Assert.AreEqual(1, observed.Tools.ObservedAttempts);
+            if (owner == scope) Assert.IsNull(observed.Tokens.Total.Value);
+            else Assert.AreEqual(new ExecutionTokenMetric(0, ExecutionMetricCoverage.Complete, ExecutionTokenEvidence.NoModelCalls, 0),
+                observed.Tokens.Total);
+        }
+    }
+
+    [TestMethod]
+    public void RepeatedFlowStepUsesDisjointEvidenceAndKeepsMissingCountersUnknown()
+    {
+        var firstAttempt = Guid.NewGuid();
+        var secondAttempt = Guid.NewGuid();
+        var run = UsageRun("step-attempts", [AgentStep("collect", FlowStepRunStatus.Succeeded, new(8, null, 13)) with
+        { UsageStepExecutionId = secondAttempt }]);
+        var body = JsonSerializer.SerializeToElement(new { usage = new { inputTokens = 8, totalTokens = 13 } });
+        var detailed = new FlowModelCall(Guid.NewGuid(), "first-agent", Guid.NewGuid(), Now, false, false, false, new(5, 0, 6))
+        { StepExecutionId = firstAttempt };
+        var detail = new FlowRunEvent(run.ExecutionScopeRef, run.Id, 1, FlowRunEventType.ModelCallCompleted, "collect",
+            JsonSerializer.SerializeToElement(detailed, JsonOptions), Now);
+        FlowRunEvent[] history = [detail, detail with { Sequence = 2 },
+            new(run.ExecutionScopeRef, run.Id, 3, FlowRunEventType.StepRunCompleted, "collect", body, Now) { StepExecutionId = secondAttempt }];
+
+        var metrics = FlowRunUsageMetrics.Project(run, history, FlowRunUsageMetrics.ReadModelCalls(history));
+
+        Assert.AreEqual(1, metrics.ObservedModelCalls);
+        Assert.AreEqual(new ExecutionTokenMetric(13, ExecutionMetricCoverage.Partial,
+            ExecutionTokenEvidence.ModelCalls | ExecutionTokenEvidence.RecordedAggregate, 1), metrics.Input);
+        Assert.AreEqual(0L, metrics.Output.Value);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, metrics.Output.Coverage);
+        Assert.AreEqual(19L, metrics.Total.Value);
+        var deterministic = run with { Steps = [new() { StepName = "output", StepType = "output", Status = FlowStepRunStatus.Succeeded }] };
+        Assert.AreEqual(new ExecutionTokenMetric(0, ExecutionMetricCoverage.Complete, ExecutionTokenEvidence.NoModelCalls, 0),
+            FlowRunUsageMetrics.Project(deterministic, [], []).Total);
+        Assert.AreEqual(ExecutionMetricCoverage.Unavailable, FlowRunUsageMetrics.Project(run, [], [], journalFullyRead: false).ModelCallCoverage);
+    }
+
+    [TestMethod]
+    public void StepCompletionDoesNotCompleteAMissingCallCounter()
+    {
+        var step = Guid.NewGuid();
+        var turn = Guid.NewGuid();
+        var run = UsageRun("partial-step-total", [AgentStep("collect", FlowStepRunStatus.Succeeded, new(12, 3, 12)) with
+        { UsageStepExecutionId = step }]);
+        var first = new FlowModelCall(Guid.NewGuid(), "agent", turn, Now, true, false, false, new(5, 0, 12))
+        { StepExecutionId = step };
+        var second = first with { Id = Guid.NewGuid(), Usage = new(7, 3, null) };
+        var completion = new FlowRunEvent(run.ExecutionScopeRef, run.Id, 1, FlowRunEventType.StepRunCompleted, "collect",
+            JsonSerializer.SerializeToElement(new { usage = new { inputTokens = 12, outputTokens = 3, totalTokens = 12 } }), Now)
+        { StepExecutionId = step };
+
+        var metrics = FlowRunUsageMetrics.Project(run, [completion], [new("collect", first, Now), new("collect", second, Now)]);
+
+        Assert.AreEqual(new ExecutionTokenMetric(12, ExecutionMetricCoverage.Partial,
+            ExecutionTokenEvidence.RecordedAggregate, 1), metrics.Total);
+        Assert.AreEqual(new ExecutionTokenMetric(12, ExecutionMetricCoverage.Complete,
+            ExecutionTokenEvidence.ModelCalls, 2), metrics.Input);
+        Assert.AreEqual(new ExecutionTokenMetric(3, ExecutionMetricCoverage.Complete,
+            ExecutionTokenEvidence.ModelCalls, 2), metrics.Output);
+        Assert.AreEqual(2, metrics.ObservedModelCalls);
+        Assert.AreEqual(ExecutionMetricCoverage.Complete, metrics.ModelCallCoverage);
+    }
+
     [TestMethod]
     public async Task FinalTokenUsageIsPersistedWithSeparateDirectAndInclusiveMetrics()
     {

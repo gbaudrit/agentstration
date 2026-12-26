@@ -58,6 +58,14 @@ window.agentstrationEnrollment = {
     }
 };
 
+// Native Tab scrolling can leave a partly visible control clipped by the comparison frame.
+document.addEventListener("focusin", event => {
+    const control = event.target;
+    if (control instanceof HTMLElement && control.matches(".comparison-table-frame :focus-visible")) {
+        control.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+    }
+});
+
 window.agentstrationDataSources = {
     focusTab: function (element) {
         if (!(element instanceof HTMLElement)) {

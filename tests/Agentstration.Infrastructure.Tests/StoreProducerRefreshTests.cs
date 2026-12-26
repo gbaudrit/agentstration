@@ -52,21 +52,23 @@ public sealed class StoreProducerRefreshTests
     {
         var fixture = new Fixture();
         var completed = new TaskCompletionSource<StoreProducerPublication>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Func<string, CancellationToken, Task> owner = (_, _) => Task.CompletedTask;
+        Func<string, CancellationToken, Task> observer = (_, _) => throw new AssertFailedException("A joining operation cannot own preparation.");
         fixture.Execution.Setup(api => api.RefreshAsync(It.IsAny<StoreResource>(), It.IsAny<StoreProducerBinding>(),
-            It.IsAny<Guid>(), It.IsAny<CancellationToken>())).Returns(completed.Task);
-        var first = fixture.RefreshAsync();
-        var joined = await fixture.RefreshAsync();
+            It.IsAny<Guid>(), owner, It.IsAny<CancellationToken>())).Returns(completed.Task);
+        var first = fixture.RefreshAsync(owner);
+        var joined = await fixture.RefreshAsync(observer);
         Assert.AreEqual(StoreProducerFreshness.Refreshing, joined.State);
         Assert.IsNotNull(joined.Binding.RefreshUid);
         var now = fixture.Clock.GetUtcNow();
         var receipt = new StoreProducerPublication(Guid.NewGuid(), "new", "digest", now, now);
         completed.SetResult(receipt);
         Assert.AreEqual(receipt, (await first).Binding.Publication);
-        var fresh = await fixture.RefreshAsync();
+        var fresh = await fixture.RefreshAsync(observer);
         Assert.AreEqual(StoreProducerFreshness.Fresh, fresh.State);
         Assert.AreEqual(receipt, fresh.Binding.Publication);
         fixture.Execution.Verify(api => api.RefreshAsync(It.IsAny<StoreResource>(), It.IsAny<StoreProducerBinding>(),
-            joined.Binding.RefreshUid.Value, It.IsAny<CancellationToken>()), Times.Once);
+            joined.Binding.RefreshUid.Value, owner, It.IsAny<CancellationToken>()), Times.Once);
         fixture.Execution.VerifyNoOtherCalls();
     }
 
@@ -139,5 +141,8 @@ public sealed class StoreProducerRefreshTests
         }
 
         public Task<StoreProducerStatus> RefreshAsync() => refresh.RefreshAsync(address, bindingUid, default);
+
+        public Task<StoreProducerStatus> RefreshAsync(Func<string, CancellationToken, Task> onExecutionStarted) =>
+            refresh.RefreshAsync(address, bindingUid, onExecutionStarted, default);
     }
 }

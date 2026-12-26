@@ -16,7 +16,8 @@ namespace Agentstration.Infrastructure.Knowledge;
 
 internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sources, DataSourceAcquisitionService acquisitions,
     IResourceStore resources, ICurrentRequestContext request, IRequestContextScopeFactory scopes, IAuthorizationService authorization,
-    IEnumerable<IToolExecutionEventSink> events, DataSourceContentOptions options, TimeProvider clock) : IRuntimeKnowledgeToolAcquisition
+    IEnumerable<IToolExecutionEventSink> events, DataSourceContentOptions options, TimeProvider clock,
+    Agentstration.Infrastructure.Runtime.ExecutionCausalEvidenceRecorder usageEvidence) : IRuntimeKnowledgeToolAcquisition
 {
     public async Task<JsonElement> AcquireAsync(ToolExecutionContext context, CancellationToken ct)
     {
@@ -36,7 +37,11 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
             || context.BoundConsumerScope != target.Address.ScopeRef
             || request.Current.VerifiedOrigin is not { IsValid: true })
             throw Failure("knowledge_acquisition_not_authorized", "The Knowledge Tool cannot acquire data in this execution scope.");
-        if (target.Operation == "query" && UsesRetainedQuerySelection(context.Arguments)) return null;
+        if (target.Operation == "query" && UsesRetainedQuerySelection(context.Arguments))
+        {
+            await usageEvidence.RecordPreparationAsync(context, ExecutionCausalEvidenceKind.ReusedPreparation, null, ct);
+            return null;
+        }
 
         var caller = request.Current;
         await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsRead, ct);
@@ -45,8 +50,14 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
             var source = await ResolveAsync(target, ct);
             var producer = await ProducerAsync(source, ct);
             var deadline = clock.GetUtcNow() + options.DirectQueryTimeout;
+            var key = "knowledge-tool-" + Convert.ToHexStringLower(SHA256.HashData(
+                Encoding.UTF8.GetBytes($"{owner.AssignmentId:D}:{owner.ToolCallId:D}")));
             var history = await HistoryAsync(source, target.ReviewedDigest, caller, ct);
-            if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } fresh) return fresh;
+            if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } fresh)
+            {
+                await RecordPreparationAsync(context, fresh, key, caller, ExecutionCausalEvidenceKind.ReusedPreparation, ct);
+                return fresh;
+            }
             if (producer is { RefreshOnDemand: false })
                 throw Failure("knowledge_acquisition_disabled", "The Data Source producer does not allow on-demand acquisition.");
             await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
@@ -55,8 +66,6 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
             activity?.SetTag("agentstration.run.id", context.RunId);
             activity?.SetTag("agentstration.tool.call_id", context.ToolCallId);
             activity?.SetTag("agentstration.data_source.uid", source.Uid.ToString("D"));
-            var key = "knowledge-tool-" + Convert.ToHexStringLower(SHA256.HashData(
-                Encoding.UTF8.GetBytes($"{owner.AssignmentId:D}:{owner.ToolCallId:D}")));
             DataSourceAcquisitionResource started;
             try
             {
@@ -66,12 +75,17 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
             catch (DataSourceAcquisitionException error) when (error.Code == "data_source_acquisition_already_running")
             {
                 history = await HistoryAsync(source, target.ReviewedDigest, caller, ct);
-                if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } completed) return completed;
+                if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } concurrentPublication)
+                {
+                    await RecordPreparationAsync(context, concurrentPublication, key, caller, ExecutionCausalEvidenceKind.SharedPreparation, ct);
+                    return concurrentPublication;
+                }
                 started = history.FirstOrDefault(item => CanJoin(item, caller)) ?? throw Failure(
                     "knowledge_acquisition_unavailable", "A concurrent Data Source acquisition could not be resolved. Retry the Tool to read its publication.");
             }
             activity?.SetTag("agentstration.data_source.acquisition_id", started.Name);
             activity?.SetTag("agentstration.flow.run_id", started.FlowRunId);
+            await RecordPreparationAsync(context, started, key, caller, ExecutionCausalEvidenceKind.SharedPreparation, ct);
             var result = await AwaitCompletionAsync(context, started, deadline, ct);
             if (result.State != DataSourceAcquisitionState.Succeeded || result.DataSourceUid != target.Uid
                 || result.DataSourceGeneration != target.Generation || target.Operation != "acquire" && !Retained(result))
@@ -83,6 +97,16 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
         {
             throw Failure("knowledge_acquisition_failed", "The Data Source acquisition required by this Knowledge Tool could not complete.");
         }
+    }
+
+    private Task RecordPreparationAsync(ToolExecutionContext context, DataSourceAcquisitionResource acquisition, string key,
+        RequestContext caller, ExecutionCausalEvidenceKind otherOwner, CancellationToken token)
+    {
+        var owned = acquisition.IdempotencyKey == key && acquisition.CreatedBy == caller.PrincipalId
+            && acquisition.ScopeRef == context.ScopeRef
+            && ExecutionOriginEvidence.SameInvocation(acquisition.VerifiedOrigin, caller.VerifiedOrigin);
+        return usageEvidence.RecordPreparationAsync(context,
+            owned ? ExecutionCausalEvidenceKind.AttributedPreparation : otherOwner, acquisition.FlowRunId, token);
     }
 
     private async Task<DataSourceResource> ResolveAsync(RuntimeKnowledgeDataSource target, CancellationToken ct)

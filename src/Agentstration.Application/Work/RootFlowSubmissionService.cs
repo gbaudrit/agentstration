@@ -172,7 +172,7 @@ public sealed class RootFlowSubmissionService(
         var workItemId = command.WorkItemId ?? (string.IsNullOrWhiteSpace(command.IdempotencyKey)
             ? Agentstration.Work.WorkItemId.New()
             : DeterministicWorkItemId(scope, command.Origin, command.IdempotencyKey));
-        var runId = $"flowrun-root-{workItemId.Value:N}";
+        var runId = RunIdFor(workItemId);
         var inputHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(command.Input.GetRawText()))).ToLowerInvariant();
         var existing = await repository.GetExactAsync(scope.ScopeRef, scope.PrincipalId, workItemId, cancellationToken);
         if (existing is not null)
@@ -371,6 +371,8 @@ public sealed class RootFlowSubmissionService(
 
     private static bool VersionMatches(FlowReference stored, FlowReference requested) =>
         requested.UseActiveVersion || string.Equals(stored.Version, requested.Version, StringComparison.Ordinal);
+
+    public static string RunIdFor(WorkItemId workItemId) => $"flowrun-root-{workItemId.Value:N}";
 
     private static WorkItemId DeterministicWorkItemId(FlowRunScope scope, FlowInvocationOrigin origin, string key)
     {

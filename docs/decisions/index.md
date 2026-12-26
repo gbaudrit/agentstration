@@ -456,6 +456,10 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 325. [ADR-0325 — Sequential Flows use durable Tool approvals](0325-sequential-flows-use-durable-tool-approvals.md)
 
+326. [ADR-0326 — Project direct execution metrics from durable evidence](0326-project-direct-execution-metrics-from-durable-evidence.md)
+
+327. [ADR-0327 — Attribute inclusive execution usage through durable links](0327-attribute-inclusive-execution-usage-through-durable-links.md)
+
 347. [ADR-0347 — The ASC SDK negotiates native structured input](0347-asc-sdk-negotiates-native-structured-input.md)
 
 348. [ADR-0348 — DataSpaces and Storage collections during the Store transition](0348-dataspaces-and-storage-collections-during-transition.md)

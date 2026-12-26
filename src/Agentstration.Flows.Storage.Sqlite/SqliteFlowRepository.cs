@@ -403,6 +403,21 @@ public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contex
         return documents.Select(document => Deserialize<FlowRunEvent>(document)).Where(runEvent => runEvent.Sequence > afterSequence).ToArray();
     }
 
+    public async Task<IReadOnlyList<FlowRunEvent>> ReadRunEventPageAsync(ResourceScopeRef executionScopeRef, string runId,
+        long afterSequence, int take, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var limit = Math.Clamp(take, 1, 1000);
+        // Event versions store the sequence, including rows with legacy key prefixes.
+        var documents = await context.Documents.FromSql($"""
+            SELECT * FROM "FlowResources"
+            WHERE "ScopeRef" = {executionScopeRef.Value} AND "Kind" = {RunEventKind} AND "FlowId" = {runId}
+                AND CAST("Version" AS INTEGER) > {afterSequence}
+            ORDER BY CAST("Version" AS INTEGER) LIMIT {limit}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return documents.Select(Deserialize<FlowRunEvent>).ToArray();
+    }
+
     public async Task<StoredInputRequest> CreateInputRequestAsync(InputRequest request, CancellationToken cancellationToken)
     {
         var owner = await GetRunExactAsync(request.ScopeRef, request.RunId, cancellationToken);

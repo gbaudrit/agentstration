@@ -261,6 +261,7 @@ const baseApplicationSurfaces: readonly ApplicationSurface[] = [
     pageObject: 'src/pages/execution-scopes.page.ts', journey: 'exercise-execution-scopes',
     specification: 'tests/execution-scopes.spec.ts', relatedSpecifications: ['tests/flow-observability.spec.ts'], coverage: 'covered',
   },
+  planned('execution-comparison', `${consolePages}/ExecutionComparisonPage.razor`, ['/execution-comparison'], 1990),
   coveredFlow('run-events', `${consolePages}/RunEvents.razor`, ['/run-events'], [], 'inspect-flow-observability'),
   coveredFlow('tasks', `${consolePages}/Tasks.razor`, ['/tasks', '/work'], [], 'inspect-flow-observability'),
   coveredFlow('task-details', `${consolePages}/TaskDetails.razor`, ['/tasks/{TaskId:guid}'], ['taskId'], 'inspect-flow-observability'),

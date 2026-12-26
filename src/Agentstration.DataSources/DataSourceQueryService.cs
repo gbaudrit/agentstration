@@ -270,7 +270,8 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     public async Task<DataSourceQueryExecutionResult> ExecuteAsync(DataSourceQueryReference reference,
         DataSourceQueryExecutionRequest request, string? expectedContract, DataSourceQueryAcquisitionPin? acquisition, bool followCompatible,
         Guid? contextPreparationId, CancellationToken ct,
-        DataSourceSnapshotTool? tool = null, SnapshotCaller? caller = null, bool throughTool = false)
+        DataSourceSnapshotTool? tool = null, SnapshotCaller? caller = null, bool throughTool = false,
+        Func<ExecutionCausalEvidenceKind, string, CancellationToken, Task>? observePreparation = null)
     {
         await authorization.EnsurePermissionAsync(execution.RequireContext("data_source_context_required"), AuthorizationPermissions.RunsExecute, ct);
         DataSourceQueryVersionResource version;
@@ -323,7 +324,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
             PageSize = innerCursor is null ? request.PageSize : null,
             AcquisitionId = request.AcquisitionId,
             Cursor = innerCursor
-        }, contextPreparationId, ct);
+        }, contextPreparationId, ct, observePreparation);
         var exact = reference with { Version = version.Version };
         var next = result.NextCursor is null ? null : protector.Protect(JsonSerializer.Serialize(new Continuation("query/v1",
             referenceHash, exact, version.Uid, version.DefinitionDigest, result.NextCursor, effective), Json));

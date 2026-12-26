@@ -186,6 +186,8 @@ public sealed partial class RuntimeWorkerExecutionService(
             PreparedContext = await ReadPreparedContextAsync(authorization.Assignment, material, agent, turn.StepExecutionId, lease.Token),
             RunId = material.RunId,
             TurnId = turn.Id,
+            TurnAttemptId = turn.AttemptId,
+            StepExecutionId = turn.StepExecutionId,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
             AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
         }, lease.Token);
@@ -221,6 +223,8 @@ public sealed partial class RuntimeWorkerExecutionService(
                 PreparedContext = await ReadPreparedContextAsync(authorization.Assignment, material, agent, turn.StepExecutionId, lease.Token),
                 RunId = material.RunId,
                 TurnId = turn.Id,
+                TurnAttemptId = turn.AttemptId,
+                StepExecutionId = turn.StepExecutionId,
                 StepName = StepName(authorization.Assignment, turn.StepExecutionId),
                 AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
             }, lease.Token);

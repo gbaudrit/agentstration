@@ -226,6 +226,7 @@ public sealed record ToolDefinitionInvocationContext(
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     [JsonIgnore] public Agentstration.Runtime.Abstractions.RuntimeQueryDispatch? QueryDispatch { get; init; }
     [JsonIgnore] public Guid? ContextPreparationId { get; init; }
+    [JsonIgnore] public ResourceScopeRef? ExecutionScopeRef { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public DateTimeOffset? ExecutionDeadline { get; init; }
     public IReadOnlyCollection<ResourceReference>? ExposedTools { get; init; }
@@ -318,6 +319,8 @@ public sealed record InternalMcpToolInvocation(
     public bool Simulation { get; init; }
     [JsonIgnore] public Agentstration.Runtime.Abstractions.RuntimeQueryDispatch? QueryDispatch { get; init; }
     [JsonIgnore] public Guid? ContextPreparationId { get; init; }
+    [JsonIgnore] public ResourceScopeRef? ExecutionScopeRef { get; init; }
+    [JsonIgnore] public string? ExecutionInvocationId { get; init; }
     [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 

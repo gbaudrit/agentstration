@@ -65,6 +65,7 @@ public static class ApiTransportEndpointRouteBuilderExtensions
         app.MapWorkplaceApi();
         app.MapFlowsApi();
         app.MapRuntimeApi();
+        app.MapExecutionComparisonApi();
         if (app.Environment.IsDevelopment()) app.MapModelDiagnostics();
         return app;
     }

@@ -131,7 +131,8 @@ public sealed class ToolDefinitionExecutor(
     IEnumerable<IWorkExecutionScopeAccessor>? executionScopeAccessors = null,
     IResourceReferenceResolver? references = null,
     Agentstration.Secrets.Abstractions.ISecretInputResolver? secretInputs = null,
-    TimeProvider? timeProvider = null) : IToolDefinitionExecutor
+    TimeProvider? timeProvider = null,
+    Agentstration.Infrastructure.Runtime.ExecutionCausalEvidenceRecorder? usageEvidence = null) : IToolDefinitionExecutor
 {
     private static readonly JsonSerializerOptions WebJsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -263,6 +264,8 @@ public sealed class ToolDefinitionExecutor(
             throw new ToolDefinitionInvocationException("tool_definition_submission_failed", exception.Message, exception);
         }
 
+        if (usageEvidence is not null)
+            await usageEvidence.RecordToolFlowAsync(invocation.ExecutionContext, submission.FlowRun.Run, cancellationToken);
         var completed = await AwaitCompletionAsync(submission.FlowRun.Run.Id, scope, cancellationToken);
 
         if (owner is not null && completed.Value.Status == FlowRunStatus.WaitingForInput)
