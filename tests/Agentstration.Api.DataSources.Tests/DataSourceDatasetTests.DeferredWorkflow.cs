@@ -19,13 +19,23 @@ namespace Agentstration.Management.Tests;
 public sealed partial class DataSourceDatasetTests
 {
     [TestMethod]
-    public async Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart()
+    [DataRow("unprotected")]
+    [DataRow("immediate")]
+    [DataRow("approved")]
+    [DataRow("denied")]
+    public async Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart(string scenario)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
+        var requiresApproval = scenario != "unprotected";
+        var immediate = scenario == "immediate";
+        var approved = scenario == "approved";
+        var childId = new FlowId("workflow-deferred-echo");
         using var probe = new DeferredKnowledgeProbe();
         using var model = new DeferredWorkflowModel();
         var directory = Directory.CreateTempSubdirectory("agentstration-deferred-workflow-");
+        var firstOrigin = new AwpOriginProbe();
+        var resumedOrigin = new AwpOriginProbe();
         try
         {
             var flowId = new FlowId("deferred-sequence");
@@ -33,13 +43,18 @@ public sealed partial class DataSourceDatasetTests
             RuntimeWorkerAssignment waiting;
             await using (var factory = DeferredFlowFactory(probe, directory.FullName, model))
             {
-                await using var worker = await AwpTestWorker.StartAsync(factory);
+                await using var worker = await AwpTestWorker.StartAsync(factory, firstOrigin.Intercept);
                 var fixture = await PrepareAsync(factory.Services);
                 using var scope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
                 var flows = factory.Services.GetRequiredService<FlowService>();
-                var deferredTool = await PublishWorkflowEchoAsync(flows, factory.Services.GetRequiredService<ToolDefinitionService>(), ct);
+                var definitions = factory.Services.GetRequiredService<ToolDefinitionService>();
+                var deferredTool = await PublishWorkflowEchoAsync(flows, definitions, ct, requiresApproval: requiresApproval && !immediate);
+                var tools = immediate
+                    ? new[] { deferredTool, await PublishWorkflowEchoAsync(flows, definitions, ct, "workflow-immediate-echo",
+                        ToolExecutionMode.Immediate, requiresApproval: true) }
+                    : new[] { deferredTool };
                 var first = await CreateDeferredKnowledgeAgentAsync(factory.Services, "prepare-draft", [], ct);
-                var second = await CreateDeferredKnowledgeAgentAsync(factory.Services, "verify-draft", [deferredTool], ct);
+                var second = await CreateDeferredKnowledgeAgentAsync(factory.Services, "verify-draft", tools, ct);
                 var flow = await flows.CreateExactAsync(Owner, new(flowId.Value, null, "1.0.0", true,
                     new OrchestrationFlowDefinition([
                         new(FlowTargetKind.Agent, first.Name, first.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture), ScopeRef: Owner),
@@ -63,17 +78,49 @@ public sealed partial class DataSourceDatasetTests
                     await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
                     waiting = (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
                 } while (waiting.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
+                if (immediate)
+                {
+                    Assert.AreEqual(RuntimeAssignmentState.Failed, waiting.State);
+                    Assert.AreEqual("deferred_workflow_tools_unsupported", waiting.CurrentAttempt?.ErrorCode);
+                    Assert.AreEqual(0, model.DecisionsToUseTool);
+                    Assert.IsNull(waiting.DeferredBatch);
+                    return;
+                }
                 Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, waiting.State, waiting.CurrentAttempt?.ErrorMessage);
                 Assert.AreEqual(RuntimeAssignmentAttemptState.Suspended, waiting.CurrentAttempt?.State);
                 Assert.AreEqual("verify-draft", waiting.DeferredBatch?.Next?.ParticipantId);
                 Assert.AreEqual(1, model.FirstParticipantCalls);
                 Assert.AreEqual(1, model.DecisionsToUseTool);
                 Assert.IsNull(model.ToolOutput);
+                var call = waiting.DeferredBatch!.Calls.Single();
+                if (requiresApproval)
+                {
+                    Assert.IsNotNull(call.Approval);
+                    Assert.IsNull(call.Approval.Decision);
+                    Assert.AreEqual(0, call.AttemptNumber);
+                    Assert.IsNull(call.ProtectedResult);
+                    Assert.IsEmpty((await factory.Services.GetRequiredService<FlowRunService>()
+                        .ListAsync(childId, null, 0, 10, run.Scope, ct)).Items);
+                }
                 Assert.AreEqual(JsonValueKind.String, waiting.Checkpoints.Single().Payload.ValueKind);
             }
 
             await using var restarted = DeferredFlowFactory(probe, directory.FullName, model);
-            await using var otherWorker = await AwpTestWorker.StartAsync(restarted);
+            if (requiresApproval)
+            {
+                using var approvalClient = restarted.CreateClient();
+                SelectConsoleContext(approvalClient, Owner);
+                var inputPath = $"/api/runtime/flow-runs/{run.Id}/inputs";
+                var input = (await approvalClient.GetFromJsonAsync<RuntimeToolApprovalInput[]>(inputPath, ct))!.Single();
+                Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().Id, input.Id);
+                for (var index = 0; index < 2; index++)
+                {
+                    using var decision = await approvalClient.PostAsJsonAsync($"{inputPath}/{input.Id}/response", new { value = approved }, ct);
+                    Assert.AreEqual(HttpStatusCode.Accepted, decision.StatusCode, await decision.Content.ReadAsStringAsync(ct));
+                }
+            }
+
+            await using var otherWorker = await AwpTestWorker.StartAsync(restarted, resumedOrigin.Intercept);
             var runs = restarted.Services.GetRequiredService<FlowRunService>();
             while (!run.Status.IsTerminal())
             {
@@ -81,16 +128,39 @@ public sealed partial class DataSourceDatasetTests
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
             Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
-            var completed = (await restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>()
-                .GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
+            firstOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
+            resumedOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
+            var assignmentsAfter = restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
+            RuntimeWorkerAssignment completed;
+            do
+            {
+                completed = (await assignmentsAfter.GetByTargetExactAsync(run.ExecutionScopeRef,
+                    RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
+                if (completed.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned)
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+            } while (completed.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
+            Assert.AreEqual(RuntimeAssignmentState.Succeeded, completed.State, completed.CurrentAttempt?.ErrorMessage);
+            var recorded = completed.DeferredBatch!.Calls.Single();
+            var denied = requiresApproval && !approved;
+            Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().Id, recorded.Id);
+            if (requiresApproval) Assert.AreEqual(approved, recorded.Approval!.Decision!.Approved);
+            Assert.AreEqual(denied ? 0 : 1, recorded.AttemptNumber);
+            Assert.AreEqual(denied ? "deferred_tool_approval_denied" : null, recorded.OutcomeCode);
             Assert.AreEqual(waiting.Id, completed.Id);
             Assert.HasCount(2, completed.Attempts);
             Assert.AreNotEqual(waiting.CurrentAttempt!.WorkerId, completed.CurrentAttempt!.WorkerId);
             Assert.IsEmpty(completed.Checkpoints);
             Assert.AreEqual(1, model.FirstParticipantCalls);
             Assert.AreEqual(1, model.DecisionsToUseTool);
-            Assert.AreEqual("retained draft", model.ToolOutput);
-            Assert.AreEqual("Verified retained draft", run.Output?.GetString());
+            Assert.AreEqual(1, model.Results);
+            Assert.AreEqual(denied ? "deferred_tool_approval_denied" : "retained draft", model.ToolOutput);
+            Assert.AreEqual(denied ? "Handled declined tool" : "Verified retained draft", run.Output?.GetString());
+            var children = (await runs.ListAsync(childId, null, 0, 10, run.Scope, ct)).Items;
+            Assert.HasCount(denied ? 0 : 1, children);
+            if (denied) return;
+            var child = children.Single().Value;
+            Assert.AreEqual(recorded.Id, child.ToolInvocationOwner?.ToolCallId);
+            Assert.AreEqual(FlowRunStatus.Succeeded, child.Status);
 
             var events = await restarted.Services.GetRequiredService<IFlowRepository>()
                 .ListRunEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, ct);
@@ -109,9 +179,9 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<ResourceReference> PublishWorkflowEchoAsync(FlowService flows, ToolDefinitionService definitions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, string name = "workflow-deferred-echo",
+        ToolExecutionMode mode = ToolExecutionMode.Deferred, bool requiresApproval = false)
     {
-        const string name = "workflow-deferred-echo";
         var schema = JsonSerializer.SerializeToElement(new
         {
             type = "object",
@@ -143,7 +213,8 @@ public sealed partial class DataSourceDatasetTests
                 InputSchema = schema,
                 OutputSchema = schema,
                 Flow = new() { Name = name, Version = "1.0.0", ScopeRef = Owner, UseActiveVersion = false },
-                Execution = new() { Mode = ToolExecutionMode.Deferred }
+                RequiresApproval = requiresApproval,
+                Execution = new() { Mode = mode }
             }
         }, null, true, cancellationToken);
         var published = await definitions.PublishAsync(Owner, name, ResourceNamespace.Default, "1.0.0", cancellationToken);
@@ -157,6 +228,7 @@ public sealed partial class DataSourceDatasetTests
         public int FirstParticipantCalls => Volatile.Read(ref firstParticipantCalls);
         public int DecisionsToUseTool => Volatile.Read(ref decisionsToUseTool);
         public string? ToolOutput { get; private set; }
+        public int Results { get; private set; }
 
         public ValueTask<IChatClient> ResolveAsync(string modelProfileName, CancellationToken cancellationToken = default) => ValueTask.FromResult<IChatClient>(this);
 
@@ -174,7 +246,15 @@ public sealed partial class DataSourceDatasetTests
             if (result is not null)
             {
                 Assert.AreEqual("verify-draft-call", result.CallId);
-                ToolOutput = JsonSerializer.SerializeToElement(result.Result).GetProperty("message").GetString();
+                Results++;
+                var value = JsonSerializer.SerializeToElement(result.Result);
+                if (value.TryGetProperty("code", out var error))
+                {
+                    ToolOutput = error.GetString();
+                    Assert.AreEqual("error", value.GetProperty("state").GetString());
+                    return Final("Handled declined tool");
+                }
+                ToolOutput = value.GetProperty("message").GetString();
                 return Final("Verified " + ToolOutput);
             }
             Interlocked.Increment(ref decisionsToUseTool);

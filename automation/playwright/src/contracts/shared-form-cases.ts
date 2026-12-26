@@ -14,7 +14,7 @@ export const SharedFormCases = [
   { id: 'tool-definition', path: '/tools/definitions/new', source: 'NewToolDefinition.razor' },
   { id: 'data-source', path: '/data-sources/new', source: 'DataSourceEditor.razor' },
   { id: 'data-source-profile', path: '/data-source-profiles/new', source: 'DataSourceProfileEditor.razor' },
-  { id: 'knowledge-source', path: '/knowledge-sources/new', source: 'KnowledgeSourceEditor.razor' },
+  { id: 'knowledge-source', path: '/data-projections/new', source: 'KnowledgeSourceEditor.razor' },
   { id: 'entry', path: '/entries/new?view=definition', source: 'EntryEditor.razor' },
   { id: 'schema', path: '/schemas/new', source: 'SchemaEditor.razor' },
   { id: 'source-registry', path: '/settings/source-registries/new?context=%2Finstance', source: 'SourceRegistries.razor' },

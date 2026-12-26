@@ -144,7 +144,7 @@ public sealed partial class AscDocumentServer(
                     Structured = context.Selection.Target is { } target && provider is IAscStructuredMaterializer structured
                         ? new(target, structured.StructuredCapabilities)
                         {
-                            WriteModes = provider is IAscDataSpaceWriter writer && context.Policy.WriteModes is { } granted
+                            WriteModes = provider is IAscStoreWriter writer && context.Policy.WriteModes is { } granted
                                 ? writer.WriteModes.Intersect(granted, StringComparer.Ordinal).ToArray() : null
                         } : null
                 };
@@ -156,16 +156,16 @@ public sealed partial class AscDocumentServer(
                     "invalid_result", "The model check changed the accepted target or returned excessive diagnostics.");
                 return modelCheck;
             case "write":
-                var write = AscValidation.Parse<AscDataSpaceWrite>(args);
+                var write = AscValidation.Parse<AscStoreWrite>(args);
                 AscValidation.Require(context.Policy.WriteModes!.Contains(write.Mode, StringComparer.Ordinal),
-                    "forbidden", "This DataSpace write operation is not authorized.");
-                AscValidation.Require(provider is IAscDataSpaceWriter && ((IAscDataSpaceWriter)provider).WriteModes.Contains(write.Mode, StringComparer.Ordinal),
+                    "forbidden", "This Store write operation is not authorized.");
+                AscValidation.Require(provider is IAscStoreWriter && ((IAscStoreWriter)provider).WriteModes.Contains(write.Mode, StringComparer.Ordinal),
                     "unsupported_capability", "The provider does not implement this write operation.");
                 AscValidation.RequestId(write.RequestId);
                 AscValidation.Deadline(write.NotAfter, clock, limits.DocumentRequestValidity);
                 AscValidation.Require(write.Records is { } && write.Records.Count <= limits.MaximumRecordsPerWrite, "limit_exceeded", "The write contains too many records.");
                 foreach (var record in write.Records) AscDocumentValidation.Document(record, context.Policy.MaximumDocumentBytes, limits);
-                var receipt = await ((IAscDataSpaceWriter)provider).WriteAsync(context, write, ct);
+                var receipt = await ((IAscStoreWriter)provider).WriteAsync(context, write, ct);
                 AscValidation.Require(receipt.Target == context.Selection.Target && receipt.Mode == write.Mode
                     && receipt.Producer == context.Subject && receipt.Publication.SchemaDigest == context.Selection.Target!.ModelDigest
                     && AscStructuredEvidence.IsDigest(receipt.Publication.Digest) && receipt.AffectedRecords is { } && receipt.AffectedRecords.Count <= limits.MaximumRecordsPerWrite,

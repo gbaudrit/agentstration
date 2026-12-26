@@ -1,0 +1,30 @@
+.knowledge-versions {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* The binding editor sits inside the expanded version row. Both grids must fit the details column. */
+.knowledge-versions ::deep .resource-collection .data-grid {
+    min-width: 0;
+    table-layout: fixed;
+}
+
+.knowledge-versions ::deep .resource-collection .data-grid th {
+    width: auto;
+}
+
+.knowledge-versions ::deep .collection-identity-cell .collection-identity {
+    max-width: 100%;
+}
+
+.knowledge-versions ::deep pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 620px) {
+    .knowledge-versions ::deep .collection-card,
+    .knowledge-versions ::deep .form-section {
+        padding: var(--space-2);
+    }
+}

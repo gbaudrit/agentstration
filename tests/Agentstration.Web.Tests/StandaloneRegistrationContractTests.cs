@@ -83,6 +83,13 @@ public sealed class StandaloneRegistrationContractTests
                 ValidateOnBuild = true,
                 ValidateScopes = true
             });
+            const string snapshotRelay = "datasource.queries.execute-snapshot";
+            var definition = provider.GetServices<IInternalMcpToolDefinitionProvider>()
+                .Single(item => item.Definition.Name == snapshotRelay).Definition;
+            var handler = provider.GetServices<IInternalMcpToolHandler>()
+                .Single(item => item.Definition.Name == snapshotRelay);
+            Assert.AreEqual(definition, handler.Definition);
+            Assert.IsFalse(definition.ExposeThroughMcp);
             var hostedServices = provider.GetServices<IHostedService>().ToArray();
             var deferred = hostedServices.OfType<BootstrapDeferredHostedServices>().Single();
             Assert.HasCount(1, deferred.Workers.OfType<BootstrapApplicationWorker>());
@@ -127,17 +134,18 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Secrets.ISecretUsageProvider)] = 2,
             [typeof(ISecretVaultProvider)] = 2,
             [typeof(Agentstration.Storage.Contracts.IStorageUsageProvider)] = 4,
-            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 2,
+            [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 1,
+            [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = 1,
             [typeof(IBootstrapContributionResourceResolver)] = 4,
-            [typeof(IBootstrapResourceHandler)] = 35,
+            [typeof(IBootstrapResourceHandler)] = 39,
             [typeof(NativeFunctionCatalogEntry)] = 7,
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
-            [typeof(IPackResourceHandler)] = 12,
+            [typeof(IPackResourceHandler)] = 14,
             [typeof(IAepEnrollmentResourceProvisioner)] = 5,
             [typeof(IToolExecutionEventSink)] = 3,
-            [typeof(IInternalMcpToolDefinitionProvider)] = 57,
-            [typeof(IInternalMcpToolHandler)] = 57,
+            [typeof(IInternalMcpToolDefinitionProvider)] = 63,
+            [typeof(IInternalMcpToolHandler)] = 63,
             [typeof(IFlowVersionActivationGuard)] = 4,
             [typeof(IFlowDeletionGuard)] = 3,
             [typeof(IWorkExecutionScopeAccessor)] = 2

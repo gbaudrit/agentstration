@@ -1,0 +1,22 @@
+apiVersion: agentstration.io/v1
+kind: Flow
+metadata: { name: investigation-reference-projection-flow }
+definition:
+  displayName: Offline reference projection
+  version: 1.0.0
+  metadata: { flow.contract: knowledge.projection/v1 }
+  spec: { flowKind: workflow, entryNodeId: input, nodes: [{ id: input, kind: input }], edges: [] }
+  graph:
+    entryStep: input
+    inputSchema:
+      type: object
+      properties: { knowledgeSourceId: {}, knowledgeSourceUid: {}, knowledgeSourceGeneration: {}, inputs: {}, artifacts: {}, parameters: {}, caller: {}, correlationId: {}, projectionId: {} }
+      required: [knowledgeSourceId, knowledgeSourceUid, knowledgeSourceGeneration, inputs, artifacts, parameters, caller, correlationId, projectionId]
+    steps:
+      - { type: input, name: input }
+      - { type: output, name: completed, outcome: success, outputMapping: { artifacts: [] } }
+    transitions:
+      - { id: input-completed, fromStep: input, event: completed, toStep: completed }
+    outputSchema: { type: object, properties: { artifacts: { type: array } }, required: [artifacts] }
+  publish: true
+  activate: true

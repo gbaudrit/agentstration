@@ -1,5 +1,5 @@
-@page "/knowledge-sources/new"
-@page "/knowledge-sources/{Name}/edit"
+@page "/data-projections/new"
+@page "/data-projections/{Name}/edit"
 @implements IDisposable
 @inject IKnowledgeSourcesClient Client
 @inject IDataSourcesClient DataSources
@@ -13,13 +13,13 @@
 @{ var presentations = SectionPresentations ?? OwnPresentations; }
 @if (IsNew || Embedded)
 {
-    @if (!Embedded) { <PageHeader CollectionHref="/knowledge-sources" CollectionLabel="@T("Title")" ScopeRef="ownerScope" Title="@T("CreateSource")" Description="@T("ProjectionEditorDescription")" TestId="knowledge-source-editor"></PageHeader><UnsavedNavigationGuard IsDirty="HasDraft" HasUnsavedChanges="@(() => HasDraft)" /> }
+    @if (!Embedded) { <PageHeader CollectionHref="/data-projections" CollectionLabel="@T("Title")" ScopeRef="ownerScope" Title="@T("CreateSource")" Description="@T("ProjectionEditorDescription")" TestId="knowledge-source-editor"></PageHeader><UnsavedNavigationGuard IsDirty="HasDraft" HasUnsavedChanges="@(() => HasDraft)" /> }
     @if (loading) { <LoadingState Message="@T("LoadingDetails")" /> } else { @EditorForm(presentations) }
 }
 else
 {
-    <ConsoleResourceDetailsTemplate CollectionHref="/knowledge-sources" CollectionLabel="@T("Title")" Resource="savedSource" RequestedAddress="@ResourceAddress.Create(ExistingNamespace, KnowledgeResourceKinds.KnowledgeSource, Name!)"
-        ResourceIdentity="@($"{loadedKey}|{savedSource?.Uid}")" Name="@(savedSource?.Definition.DisplayName ?? Name!)" ResourceType="@T("KnowledgeSource")" Domain="knowledge" IconName="database"
+    <ConsoleResourceDetailsTemplate CollectionHref="/data-projections" CollectionLabel="@T("Title")" Resource="savedSource" RequestedAddress="@ResourceAddress.Create(ExistingNamespace, KnowledgeResourceKinds.Projection, Name!)"
+        ResourceIdentity="@($"{loadedKey}|{savedSource?.Uid}")" Name="@(savedSource?.Definition.DisplayName ?? Name!)" ResourceType="@T("Projection")" Domain="knowledge" IconName="database"
         Description="@savedSource?.Definition.Description" SectionState="ownSections" DefinitionSections="DefinitionSections" SectionPresentations="presentations" LoadState="loadState" OnRefresh="RefreshAsync" OnRetry="RefreshAsync"
         HasDraft="HasDraft" Busy="busy" DefinitionReadOnlyReason="@(CanEdit ? null : ResourceReadOnlyReason.InsufficientPermissions)" Yaml="@SavedYaml"
         Enabled="model.Enabled" EnabledChanged="SetEnabled" EnabledDisabled="@(!CanEdit || busy)" TestId="knowledge-source-editor" SectionTestIdPrefix="knowledge-source-editor">
@@ -35,9 +35,9 @@ else
     [Parameter] public string? Name { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "namespace")] public string? Namespace { get; set; }
     [Parameter] public bool Embedded { get; set; }
-    [Parameter] public EventCallback<KnowledgeSourceResource> Saved { get; set; }
+    [Parameter] public EventCallback<ProjectionResource> Saved { get; set; }
     [Parameter, SupplyParameterFromQuery(Name = "scopeRef")] public string? ScopeRef { get; set; }
-    [Parameter] public ResourceSnapshot<KnowledgeSourceResource>? Snapshot { get; set; }
+    [Parameter] public ResourceSnapshot<ProjectionResource>? Snapshot { get; set; }
     [Parameter] public ResourceSectionState? SectionState { get; set; }
     [Parameter] public IReadOnlyDictionary<string, ResourceSectionPresentation>? SectionPresentations { get; set; }
     [Parameter] public EventCallback<string> SectionRequested { get; set; }
@@ -46,8 +46,9 @@ else
     [Parameter] public EventCallback<Exception> ResourceUnavailable { get; set; }
     [Parameter] public int DiscardRevision { get; set; }
     private int observedDiscard;
+    private bool chooseRelease;
     private KnowledgeSourceEditorModel model = new();
-    private KnowledgeSourceResource? savedSource;
+    private ProjectionResource? savedSource;
     private readonly ResourceSectionState ownSections = new();
     private ResourceDefinitionForm? form;
     private CreationWizard? wizard;
@@ -57,7 +58,7 @@ else
     private string baseline = "";
     private bool touched, invalidInput, disposed, validationFocus;
     private long loadRevision;
-    private ResourceSnapshot<KnowledgeSourceResource>? newerSnapshot, parameterSnapshot;
+    private ResourceSnapshot<ProjectionResource>? newerSnapshot, parameterSnapshot;
     private ResourceLoadStatus? unavailableStatus;
     private ResourceLoadState loadState => loading ? new(ResourceLoadStatus.Loading) : savedSource is not null ? new(ResourceLoadStatus.Ready) { HasContent = true } : new(unavailableStatus ?? ResourceLoadStatus.Failed) { Message = unavailableStatus is null ? message : null };
     private IKnowledgeSourcesClient ScopedClient => Client.WithOwner(Snapshot?.Value.ScopeRef ?? (ResourceScopeRef.TryParse(ScopeRef, out var owner) ? owner : savedSource?.ScopeRef));
@@ -68,7 +69,7 @@ else
     public static IReadOnlyDictionary<string, ResourceSectionPresentation> DefinitionPresentations(bool readOnly) => new Dictionary<string, ResourceSectionPresentation>
     {
         ["definition/identity"] = new() { ReadOnly = readOnly, HasRequiredFields = true, Fields = [nameof(KnowledgeSourceEditorModel.Name), nameof(KnowledgeSourceEditorModel.DisplayName), nameof(KnowledgeSourceEditorModel.Namespace), nameof(KnowledgeSourceEditorModel.Description), nameof(KnowledgeSourceEditorModel.Tags)] },
-        ["definition/configuration"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.Enabled), nameof(KnowledgeSourceEditorModel.ProjectionFlowKey), nameof(KnowledgeSourceEditorModel.RetrievalFlowKey), nameof(KnowledgeSourceEditorModel.AutomaticParameters), nameof(KnowledgeSourceEditorModel.Orchestration), nameof(KnowledgeSourceEditorModel.CompositionPoints), nameof(KnowledgeSourceEditorModel.Bindings)] },
+        ["definition/configuration"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.Enabled), nameof(KnowledgeSourceEditorModel.ProjectionFlowKey), nameof(KnowledgeSourceEditorModel.KnowledgeVersion), nameof(KnowledgeSourceEditorModel.RetrievalFlowKey), nameof(KnowledgeSourceEditorModel.AutomaticParameters), nameof(KnowledgeSourceEditorModel.Orchestration), nameof(KnowledgeSourceEditorModel.CompositionPoints), nameof(KnowledgeSourceEditorModel.Bindings)] },
         ["definition/storage"] = new() { ReadOnly = readOnly, Fields = [nameof(KnowledgeSourceEditorModel.OutputMode), nameof(KnowledgeSourceEditorModel.OutputStorageKey), nameof(KnowledgeSourceEditorModel.StructuredOutput), nameof(KnowledgeSourceEditorModel.OutputPrefix), nameof(KnowledgeSourceEditorModel.LifecycleEnabled), nameof(KnowledgeSourceEditorModel.ProjectionTtl), nameof(KnowledgeSourceEditorModel.KeepHistory), nameof(KnowledgeSourceEditorModel.HistoryRetention), nameof(KnowledgeSourceEditorModel.AllowExpiredFallback)] }
     };
     private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/storage", T("Tab.Storage"), "database")];
@@ -111,7 +112,7 @@ else
         if (HasDraft) { newerSnapshot = snapshot; return; }
         loadedKey = null; await OnParametersSetAsync();
     }
-    public async Task ApplyDefinitionAsync(KnowledgeSourceProperties properties, string originalEtag)
+    public async Task ApplyDefinitionAsync(ProjectionDefinition properties, string originalEtag)
     {
         if (!CanEdit || HasDraft || savedSource is null) return;
         Snapshot = new(savedSource with { Definition = properties }, originalEtag);
@@ -177,7 +178,7 @@ else
     private bool busy, interactive, rebindDependencies, rebindRequested, confirmRebind, loading = true;
     private bool IsNew => string.IsNullOrWhiteSpace(Name);
     private ResourceNamespace ExistingNamespace => ResourceNamespace.Parse(Namespace);
-    private string DetailsUrl => ResourceOwnershipContext.Resource(Services, "/knowledge-sources", Name!, ExistingNamespace, ownerScope);
+    private string DetailsUrl => ResourceOwnershipContext.Resource(Services, "/data-projections", Name!, ExistingNamespace, ownerScope);
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
 
     protected override Task OnAfterRenderAsync(bool firstRender)
@@ -220,6 +221,8 @@ else
                 ownerScope = snapshot.Value.ScopeRef;
                 etag = snapshot.ETag;
                 model.Name = snapshot.Value.Name; model.Namespace = snapshot.Value.Namespace.Value; model.Tags = string.Join(Environment.NewLine, snapshot.Value.Metadata.Tags.Select(pair => $"{pair.Key}={pair.Value}"));
+                chooseRelease = false;
+                model.KnowledgeVersion = snapshot.Value.Definition.KnowledgeVersion;
                 model.DisplayName = snapshot.Value.Definition.DisplayName;
                 model.Description = snapshot.Value.Definition.Description ?? string.Empty;
                 model.Enabled = snapshot.Value.Definition.Enabled;
@@ -289,9 +292,10 @@ else
         message = null;
         try
         {
-            var properties = new KnowledgeSourceProperties
+            var properties = new ProjectionDefinition
             {
                 DisplayName = model.DisplayName.Trim(),
+                KnowledgeVersion = model.KnowledgeVersion,
                 Description = string.IsNullOrWhiteSpace(model.Description) ? null : model.Description.Trim(),
                 Enabled = model.Enabled,
                 DataSources = bindings.Select(ToBinding).ToArray(),
@@ -302,7 +306,7 @@ else
                 Output = OutputSelection(), StructuredOutput = model.StructuredOutput
             };
             var saved = IsNew
-                ? await ScopedClient.CreateAsync(new CreateKnowledgeSourceRequest(model.Name.Trim(), properties, model.Namespace.Trim()), cancellation.Token)
+                ? await ScopedClient.CreateAsync(new CreateProjectionRequest(model.Name.Trim(), properties, ownerScope, ResourceNamespace.Parse(model.Namespace)), cancellation.Token)
                 : await ScopedClient.UpdateAsync(ExistingNamespace, Name!, new PutKnowledgeSourceRequest(properties, rebindDependencies), etag!, cancellation.Token);
             if (disposed || revision != loadRevision) return;
             savedSource = saved.Value; etag = observedEtag = saved.ETag; baseline = DraftSignature; touched = invalidInput = false; newerSnapshot = null;
@@ -315,7 +319,7 @@ else
             }
             else
             {
-                destination = ResourceOwnershipContext.Resource(Services, "/knowledge-sources", saved.Value.Name, saved.Value.Namespace, saved.Value.ScopeRef!.Value);
+                destination = ResourceOwnershipContext.Resource(Services, "/data-projections", saved.Value.Name, saved.Value.Namespace, saved.Value.ScopeRef!.Value);
             }
         }
         catch (Exception) when (disposed || revision != loadRevision) { }
@@ -375,7 +379,7 @@ else
         globalPreviewFailed = false;
         try
         {
-            var definition = new KnowledgeSourceProperties
+            var definition = new ProjectionDefinition
             {
                 DisplayName = model.DisplayName, ProjectionFlow = OriginalFlow(model.ProjectionFlowKey, savedSource?.Definition.ProjectionFlow),
                 DataSources = bindings.Select(ToBinding).ToArray(), Orchestration = model.Orchestration,
@@ -398,6 +402,7 @@ else
         return new() { Name = value.Name.Trim(), DataSource = dataSource,
             AcquisitionTarget = value.Original is { } originalBinding && value.DataSourceKey == value.OriginalKey && value.AcquisitionTargetName == originalBinding.AcquisitionTarget?.Name ? originalBinding.AcquisitionTarget : string.IsNullOrWhiteSpace(value.AcquisitionTargetName) ? null
                 : new(value.AcquisitionTargetName, TargetOptions(value).Single(target => target.Target.Name == value.AcquisitionTargetName).Target.ScopeRef, dataSource.Namespace),
+            AcquisitionParameters = value.DataSourceKey == value.OriginalKey ? value.Original?.AcquisitionParameters : null,
             Transformations = value.Transformations,
             Description = value.Description, TransformationFlow = OriginalFlow(value.TransformationFlowKey, value.Original?.TransformationFlow), Configuration = value.Configuration.Clone(), Required = value.Required,
             MaximumAge = KnowledgeSourceEditorModel.ParseMaximumAge(value.MaximumAgeText), RefreshIfNecessary = value.RefreshIfNecessary,
@@ -472,7 +477,7 @@ else
             <ChildContent>@if (!IsNew && Embedded && SectionState is null) { @IdentityContent @ConfigurationContent @StorageContent } @if (IsNew) { <CreationWizard @ref="wizard" Steps="CreationSteps" CanFinish="ConfigurationValid" Disabled="@(!interactive)" Busy="busy" OnFinish="FinishCreationAsync" OnStepReady="StepReady" FinishLabel="@T("Save")" FinishTestId="knowledge-source-save" /> }</ChildContent>
         </ResourceDefinitionForm>
     </div>;
-    private RenderFragment IdentityContent => @<ResourceIdentityEditor ResourceKind="@KnowledgeResourceKinds.KnowledgeSource" IsNew="IsNew" NamespaceEditable="IsNew" ReadOnly="@(!CanEdit)"
+    private RenderFragment IdentityContent => @<ResourceIdentityEditor ResourceKind="@KnowledgeResourceKinds.Projection" IsNew="IsNew" NamespaceEditable="IsNew" ReadOnly="@(!CanEdit)"
         @bind-DisplayName="model.DisplayName" @bind-TechnicalName="model.Name" @bind-Namespace="model.Namespace" @bind-Description="model.Description" @bind-Labels="model.Tags" LabelsReadOnly="true"
         ScopeRef="ownerScope" DisplayNameTestId="knowledge-source-display-name" TechnicalNameTestId="knowledge-source-name" NamespaceTestId="knowledge-source-namespace">
         <ScopeContent><ResourceScopeBadge ScopeRef="ownerScope" /></ScopeContent>
@@ -481,6 +486,19 @@ else
         @if (IsNew || Embedded && SectionState is null) { <label class="resource-enabled-toggle" data-testid="knowledge-source-editor-enabled-option"><FormCheckbox role="switch" @bind-Value="model.Enabled" /><span>@T("Enabled")</span></label> }
             @if (IsNew) { <div class="form-span-2">@StorageContent</div> }
             <FormField Label="@T("ProjectionFlow")" Required="true"><ClearableSelect TValue="string" @bind-Value="model.ProjectionFlowKey" required data-testid="knowledge-source-projection-flow"><option value="">@T("SelectProjectionFlow")</option>@foreach (var flow in projectionFlows) { <option value="@FlowKey(flow)">@FlowLabel(flow)</option> }</ClearableSelect></FormField>
+            @if (savedSource is { ScopeRef: not null } projection)
+            {
+                @if (chooseRelease || model.KnowledgeVersion is not null)
+                {
+                    <KnowledgeProjectionRelease @key="model" Projection="projection" Value="model.KnowledgeVersion"
+                        ValueChanged="async value => { model.KnowledgeVersion = value; await MarkDirty(); }" Disabled="@(!CanEdit || busy)" />
+                }
+                else if (CanEdit)
+                {
+                    <FormActions><button type="button" class="button-secondary" disabled="@busy" data-testid="projection-choose-release"
+                        @onclick="() => chooseRelease = true">@T("ProjectionRelease.Choose")</button></FormActions>
+                }
+            }
             <FormField Label="@T("NativeLegacyRetrieval")" Help="@T("NativeLegacyRetrievalHelp")"><ClearableSelect TValue="string" @bind-Value="model.RetrievalFlowKey" data-testid="knowledge-source-retrieval-flow"><option value="">@T("NativeNoRetrieval")</option>@foreach (var flow in retrievalFlows) { <option value="@FlowKey(flow)">@FlowLabel(flow)</option> }</ClearableSelect></FormField>
             <div class="form-span-2" data-testid="knowledge-automatic-parameters"><span>@T("NativeAutomaticParameters")</span><JsonSchemaInputEditor Schema="AutomaticParametersSchema" Value="model.AutomaticParameters" ValueChanged="value => model.AutomaticParameters = value" ValidationChanged="state => automaticParametersValid = state.IsValid" Disabled="busy" /><small>@T("NativeAutomaticParametersHelp")</small></div>
             <div class="form-span-2"><FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="PrepareGlobalPreviewAsync">@T("Preview.PrepareAggregate")</button></FormActions>

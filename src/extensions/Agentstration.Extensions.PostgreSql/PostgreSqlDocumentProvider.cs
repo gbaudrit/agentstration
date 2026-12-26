@@ -13,14 +13,14 @@ using NpgsqlTypes;
 namespace Agentstration.Extensions.PostgreSql;
 
 /// <summary>Fixed extension-owned layout; every statement is partitioned independently of the query.</summary>
-public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer, IAscDataSpaceWriter, IAscRelatedPublications
+public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer, IAscStoreWriter, IAscRelatedPublications
 {
     private readonly string connectionString;
     private readonly JsonElement schema;
     private readonly TimeProvider clock;
     private readonly ODataDocumentProfile profile;
     private readonly CsdlDocumentModel? model;
-    private readonly AscDataSpaceTarget? adopted;
+    private readonly AscStoreTarget? adopted;
     private readonly string? publishedModelDigest;
     private readonly JsonElement? historicalDefaults;
     private readonly AscStructuredIngestionLimits limits;
@@ -449,7 +449,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
         var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             context.Store,
-            DataSpace = context.Selection.Target?.DataSpaceId,
+            StoreUid = context.Selection.Target?.StoreUid,
             context.Selection.Collection
         }, AscContract.JsonOptions));
         await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key); DELETE FROM asc_jsonb.receipts WHERE (authority,request_id) IN (SELECT authority,request_id FROM asc_jsonb.receipts WHERE expires_at < now() ORDER BY expires_at LIMIT @batch_size)", connection, transaction) { CommandTimeout = options.CommandTimeoutSeconds };
@@ -462,7 +462,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     {
         var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = options.CommandTimeoutSeconds };
         command.Parameters.AddWithValue("store", context.Store.StoreId); command.Parameters.AddWithValue("binding", context.Store.BindingId);
-        command.Parameters.AddWithValue("space", context.Selection.Target?.DataSpaceId ?? "");
+        command.Parameters.AddWithValue("space", context.Selection.Target?.StoreUid ?? "");
         command.Parameters.AddWithValue("collection", context.Selection.Collection); command.Parameters.AddWithValue("publication", context.Selection.Publication ?? "");
         if (context.Policy.DocumentIds is not null)
             command.Parameters.AddWithValue("allowed_documents", context.Policy.DocumentIds.ToArray());

@@ -95,11 +95,11 @@ public sealed class AscDocumentClient
         return result;
     }
 
-    public async Task<AscDataSpaceWriteReceipt> WriteAsync(AscDataSpaceWrite request, CancellationToken ct = default)
+    public async Task<AscStoreWriteReceipt> WriteAsync(AscStoreWrite request, CancellationToken ct = default)
     {
         AscValidation.Require(Description.Structured?.WriteModes?.Contains(request.Mode, StringComparer.Ordinal) == true,
             "unsupported_capability", "The selected target does not offer this write operation.");
-        var receipt = await CallAsync<AscDataSpaceWriteReceipt>("write", request, ct);
+        var receipt = await CallAsync<AscStoreWriteReceipt>("write", request, ct);
         AscValidation.Require(receipt.Target == Description.Selection.Target && receipt.Mode == request.Mode
             && receipt.Publication.SchemaDigest == Description.SchemaDigest && AscStructuredEvidence.IsDigest(receipt.Publication.Digest)
             && receipt.AffectedRecords is { } && receipt.AffectedRecords.Count <= limits.MaximumRecordsPerWrite, "invalid_result", "The provider changed write evidence.");

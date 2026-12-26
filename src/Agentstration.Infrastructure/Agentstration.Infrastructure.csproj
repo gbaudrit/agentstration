@@ -7,7 +7,7 @@
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Abstractions/Agentstration.Asc.Abstractions.csproj" />
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
     <ProjectReference Include="../Agentstration.Storage/Agentstration.Storage.csproj" />
-    <ProjectReference Include="../Agentstration.DataSpaces/Agentstration.DataSpaces.csproj" />
+    <ProjectReference Include="../Agentstration.Stores/Agentstration.Stores.csproj" />
     <ProjectReference Include="../Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
     <ProjectReference Include="../Agentstration.ConnectedServices.Contracts/Agentstration.ConnectedServices.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.DataSources/Agentstration.DataSources.csproj" />
@@ -53,6 +53,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Management.Api.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Api.Flows.Tests" />
     <InternalsVisibleTo Include="Agentstration.Infrastructure.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Startup.Tests" />

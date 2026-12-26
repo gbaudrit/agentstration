@@ -295,11 +295,12 @@ public sealed class ToolSetBootstrapResourceHandler(ToolSetService service) : IB
     }
 }
 
-public sealed class AgentBootstrapResourceHandler(
+internal sealed class AgentBootstrapResourceHandler(
     AgentManagementService service,
     ModelProfileManagementService modelProfiles,
     RuntimeProfileManagementService runtimeProfiles,
-    ToolSetService serviceToolSets) : IBootstrapResourceHandler
+    ToolSetService serviceToolSets,
+    AgentBootstrapInformationBindings information) : IBootstrapResourceHandler
 {
     public string Kind => AgentResourceKinds.Agent;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -315,8 +316,15 @@ public sealed class AgentBootstrapResourceHandler(
         {
             ScopeRef = DataSourceProfileBootstrapResourceHandler.TargetScope(operation)
         };
-        if (await service.GetAgentExactAsync(value.ScopeRef.Value, value.Namespace, value.Name, cancellationToken) is not null)
+        var existing = await service.GetAgentExactAsync(value.ScopeRef.Value, value.Namespace, value.Name, cancellationToken);
+        var resolved = await information.ResolveAsync(resource, value, existing?.Value, planning, cancellationToken);
+        if (existing is not null)
+        {
+            if (AgentBootstrapInformationBindings.HasRequirements(resource)
+                && (resolved is null || !SameInformation(existing.Value, resolved)))
+                throw new InvalidOperationException("bootstrap_agent_information_conflict");
             return new(BootstrapResourceDisposition.Skip);
+        }
         ValidateBasic(value);
         var model = value.Definition.ModelProfile.Resolve(value.Namespace, ModelResourceKinds.ModelProfile);
         var runtime = value.Definition.RuntimeProfile.Resolve(value.Namespace, RuntimeProfileResourceKinds.RuntimeProfile);
@@ -335,8 +343,13 @@ public sealed class AgentBootstrapResourceHandler(
             throw new InvalidOperationException($"Referenced model profile '{model}' does not exist and was not planned earlier.");
         if (!runtimeExists && !WorkspaceBootstrapResource.IsAvailable(planning, runtime.Kind, runtime.Name, runtime.Namespace))
             throw new InvalidOperationException($"Referenced runtime profile '{runtime}' does not exist and was not planned earlier.");
-        if (modelExists && runtimeExists && toolSetsExist)
-            await service.ValidateForCreateAsync(value, cancellationToken);
+        if (resolved is not null)
+        {
+            if (modelExists && runtimeExists && toolSetsExist)
+                await service.ValidateForCreateAsync(resolved, cancellationToken);
+            else if (AgentBootstrapInformationBindings.HasRequirements(resource))
+                await information.ValidateResolvedAsync(resolved, cancellationToken);
+        }
         return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace);
     }
 
@@ -350,8 +363,12 @@ public sealed class AgentBootstrapResourceHandler(
             ScopeRef = DataSourceProfileBootstrapResourceHandler.TargetScope(operation)
         };
         var existing = await service.GetAgentExactAsync(value.ScopeRef.Value, value.Namespace, value.Name, cancellationToken);
+        value = await information.ResolveAsync(resource, value, existing?.Value, null, cancellationToken)
+            ?? throw new InvalidOperationException("bootstrap_agent_information_dependency_missing");
         if (existing is not null)
         {
+            if (AgentBootstrapInformationBindings.HasRequirements(resource) && !SameInformation(existing.Value, value))
+                return BootstrapResourceApplyResult.Conflict;
             // Resume an interrupted initial preparation, including Agents created by
             // older Bootstrap versions. Never activate later user-authored generations
             // or substitute a changed catalog definition for the saved definition.
@@ -375,6 +392,12 @@ public sealed class AgentBootstrapResourceHandler(
         operation.ObserveOperation?.Invoke("generation_apply", "succeeded");
         return BootstrapResourceApplyResult.Created;
     }
+
+    private static bool SameInformation(AgentResource existing, AgentResource desired) =>
+        JsonElement.DeepEquals(JsonSerializer.SerializeToElement(existing.Definition.Knowledge),
+            JsonSerializer.SerializeToElement(desired.Definition.Knowledge))
+        && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(existing.Definition.PrivateStores),
+            JsonSerializer.SerializeToElement(desired.Definition.PrivateStores));
 
     private static void ValidateBasic(AgentResource resource)
     {
@@ -459,125 +482,6 @@ public sealed class FlowBootstrapResourceHandler(
             definition.DisplayName), value.Metadata.Namespace, cancellationToken);
         if (definition.Publish)
             _ = await service.PublishVersionExactAsync(scopeRef, flowId, definition.Version, definition.Activate, cancellationToken);
-        return BootstrapResourceApplyResult.Created;
-    }
-}
-
-public sealed class KnowledgeSourceBootstrapResourceHandler(
-    KnowledgeSourceManagementService service,
-    DataSourceManagementService dataSources,
-    IKnowledgeFlowResolver flows) : IBootstrapResourceHandler
-{
-    public string Kind => KnowledgeResourceKinds.KnowledgeSource;
-    public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
-    public bool SupportsProfileScope(BootstrapProfileScope profileScope) => true;
-
-    public async Task<BootstrapResourcePlanResult> PlanAsync(
-        BootstrapResourceDocument resource,
-        BootstrapResourceOperationContext operation,
-        BootstrapPlanningContext planning,
-        CancellationToken cancellationToken)
-    {
-        var value = WorkspaceBootstrapResource.Parse<KnowledgeSourceResource>(resource);
-        var scopeRef = value.ScopeRef ?? DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
-        value = value with { ScopeRef = scopeRef };
-        var id = new KnowledgeSourceId(value.Name, value.Namespace);
-        if (await service.GetExactAsync(scopeRef, id, cancellationToken) is not null)
-            return new(BootstrapResourceDisposition.Skip);
-        KnowledgeSourceManagementService.ValidateStructure(value);
-        foreach (var binding in value.Definition.DataSources)
-        {
-            var reference = binding.DataSource;
-            var ns = reference.Namespace ?? value.Namespace;
-            if (!WorkspaceBootstrapResource.IsAvailable(planning, DataSourceResourceKinds.DataSource,
-                    reference.Name, ns)
-                && await dataSources.GetAsync(ns, reference.Name, reference.ScopeRef, cancellationToken) is null)
-                throw new InvalidOperationException($"Referenced DataSource '{ns}/{reference.Name}' does not exist and was not planned earlier.");
-            await ValidateBindingAsync(value, binding.TransformationFlow, planning, flows, cancellationToken);
-        }
-        await ValidateBindingAsync(value, value.Definition.ProjectionFlow, planning, flows, cancellationToken);
-        await ValidateBindingAsync(value, value.Definition.RetrievalFlow, planning, flows, cancellationToken);
-        return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace, resource);
-    }
-
-    public async Task<BootstrapResourceApplyResult> ApplyAsync(
-        BootstrapResourceDocument resource,
-        BootstrapResourceOperationContext operation,
-        CancellationToken cancellationToken)
-    {
-        var value = WorkspaceBootstrapResource.Parse<KnowledgeSourceResource>(resource);
-        var scopeRef = value.ScopeRef ?? DataSourceProfileBootstrapResourceHandler.TargetScope(operation);
-        value = value with { ScopeRef = scopeRef };
-        if (await service.GetExactAsync(scopeRef, new(value.Name, value.Namespace), cancellationToken) is not null)
-            return BootstrapResourceApplyResult.Skipped;
-        _ = await service.CreateAsync(value, cancellationToken);
-        return BootstrapResourceApplyResult.Created;
-    }
-
-    private static async Task ValidateBindingAsync(
-        KnowledgeSourceResource source,
-        KnowledgeFlowTarget? target,
-        BootstrapPlanningContext planning,
-        IKnowledgeFlowResolver flows,
-        CancellationToken cancellationToken)
-    {
-        if (target is null) return;
-        var ns = target.Namespace ?? source.Namespace;
-        var plannedKind = target.UseActiveVersion
-            ? WorkspaceBootstrapResource.ActiveFlowPlanningKind
-            : WorkspaceBootstrapResource.PublishedFlowPlanningKind(target.Version!);
-        if (WorkspaceBootstrapResource.IsAvailable(planning, plannedKind, target.Name, ns)) return;
-        _ = await flows.ResolveAsync(source.ScopeRef!.Value, source.Namespace, target, cancellationToken);
-    }
-}
-
-internal sealed record DeclarativeKnowledgeSourceToolExposureDefinition
-{
-    public string Version { get; init; } = "1.0.0";
-    public bool RequiresApproval { get; init; }
-    public ResourceScopeRef? SourceScopeRef { get; init; }
-}
-
-public sealed class KnowledgeSourceToolExposureBootstrapResourceHandler(
-    KnowledgeSourceManagementService sources,
-    KnowledgeSourceToolExposureService exposures) : IBootstrapResourceHandler
-{
-    public string Kind => KnowledgeResourceKinds.KnowledgeSourceToolExposure;
-    public BootstrapProfileScope Scope => BootstrapProfileScope.Workspace;
-
-    public async Task<BootstrapResourcePlanResult> PlanAsync(
-        BootstrapResourceDocument resource,
-        BootstrapResourceOperationContext operation,
-        BootstrapPlanningContext planning,
-        CancellationToken cancellationToken)
-    {
-        var value = WorkspaceBootstrapResource.Parse<DeclarativeResourceEnvelope<DeclarativeKnowledgeSourceToolExposureDefinition>>(resource);
-        var id = new KnowledgeSourceId(value.Metadata.Name, value.Metadata.Namespace,
-            value.Definition.SourceScopeRef);
-        if (await exposures.GetAsync(id, cancellationToken) is not null)
-            return new(BootstrapResourceDisposition.Skip);
-
-        var source = await sources.GetAsync(id, cancellationToken);
-        if (source is null && !WorkspaceBootstrapResource.IsAvailable(
-                planning, KnowledgeResourceKinds.KnowledgeSource, id.Value, id.Namespace))
-            throw new InvalidOperationException($"Referenced KnowledgeSource '{id}' does not exist and was not planned earlier.");
-
-        ArgumentException.ThrowIfNullOrWhiteSpace(value.Definition.Version);
-        planning.Register(ToolResourceKinds.ToolSet, id.Value, WorkspaceBootstrapResource.PlanningParent(id.Namespace));
-        return WorkspaceBootstrapResource.Created(planning, Kind, id.Value, id.Namespace, resource);
-    }
-
-    public async Task<BootstrapResourceApplyResult> ApplyAsync(
-        BootstrapResourceDocument resource,
-        BootstrapResourceOperationContext operation,
-        CancellationToken cancellationToken)
-    {
-        var value = WorkspaceBootstrapResource.Parse<DeclarativeResourceEnvelope<DeclarativeKnowledgeSourceToolExposureDefinition>>(resource);
-        var id = new KnowledgeSourceId(value.Metadata.Name, value.Metadata.Namespace,
-            value.Definition.SourceScopeRef);
-        if (await exposures.GetAsync(id, cancellationToken) is not null)
-            return BootstrapResourceApplyResult.Skipped;
-        _ = await exposures.PublishAsync(id, value.Definition.Version, value.Definition.RequiresApproval, cancellationToken);
         return BootstrapResourceApplyResult.Created;
     }
 }

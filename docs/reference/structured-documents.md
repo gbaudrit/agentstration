@@ -2,22 +2,26 @@
 
 ## Structured acquisition on the integration branch
 
-For a structured Data Source, choose a DataSpace with an adopted model, preview
+For a structured Data Source, choose a Store with an adopted model, preview
 the correspondence from the logical source schema and confirm the mapping. RSS
 can use the pinned XML adaptation at this step. Saving the Data Source retains
-the DataSpace, model revision, entity set and mapping. Acquisitions publish
+the Store, model revision, entity set and mapping. Acquisitions publish
 through ASC. Query and Tools use the retained publication. Content acquisition
 accepts a content-capable Storage or an explicitly enabled direct acquisition.
 
-The cutover in [#1457](https://github.com/gbaudrit/agentstration/issues/1457)
-has the following consumer inventory.
+[The original inventory](https://github.com/gbaudrit/agentstration/issues/1457#issuecomment-8024128563)
+and [the consumer review in #1970](https://github.com/gbaudrit/agentstration/issues/1970)
+track the move to Store ownership. See [updating existing configurations](storages.md#updating-existing-configurations)
+before deploying over an earlier development installation.
 
 | Consumer | Status |
 |---|---|
-| Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use DataSpace receipts. The Data Source contract rejects collection fields. |
-| Storage Console, direct document endpoints and collection Tool relays | Removed. Governed DataSpace writes and direct ingestion Tools are tracked in [#1468](https://github.com/gbaudrit/agentstration/issues/1468) and [#1469](https://github.com/gbaudrit/agentstration/issues/1469). |
-| PostgreSQL preview and Nantes fixtures | The Nantes Data Sources materialize into separate entity sets in two DataSpaces, sharing one PostgreSQL JSONB Storage binding. |
-| Structured Knowledge output and Snapshot queries | Preserve exact DataSpace publications or use a declared DataSpace ingestion design. Storage collection declarations no longer configure Knowledge. |
+| Data Source configuration, execution, retained reads and Query selection | Structured acquisitions use Store receipts. The Data Source contract rejects collection fields. |
+| Storage Console and API | Storage editing retains connection, configuration, limits and grants. Storage collection controls and routes are removed. Declare collections on the scoped Store. |
+| Direct document gateway and PostgreSQL | Core verifies the Store UID, collection UID, exact Storage binding and approved operations. The provider receives the selected Store declaration or model through ASC. |
+| Tools and retained readers | Query relays pin the published Query and use the selected acquisition. Immutable Store reads preserve the Store, model revision, EntitySet and publication. Document and batch Artifact identities include the owning Store UID. |
+| Nantes Bootstrap profile | Both Data Sources use direct content storage. The separate JSONB Storage supplies infrastructure for an explicitly configured Store. |
+| Structured Knowledge output and Snapshot queries | Preserve exact Store publications or use a declared Store ingestion design. Storage collection declarations no longer configure Knowledge. |
 
 ## Structured ingestion and document limits
 
@@ -38,13 +42,13 @@ For a process environment override, use keys such as `Agentstration__StructuredI
 | `MaximumDocumentBytes` / `MaximumResultBytes` | 64 KiB / 192 KiB | An ASC document and a serialized document-operation result, including a query page. |
 | `DefaultPageSize` / `MaximumPageSize` | 50 / 100 | Default Storage document policy and maximum admitted page size. |
 | `MaximumSelectedDocumentIds` | 100 | Exact document subset per protected binding. |
-| `MaximumRecordsPerWrite` / `MaximumRecordsPerMutableHead` | 100 / 100 | DataSpace write batch and resulting mutable entity-set head. |
+| `MaximumRecordsPerWrite` / `MaximumRecordsPerMutableHead` | 100 / 100 | Store write batch and resulting mutable entity-set head. |
 | `MaximumRecordsPerLegacyCollection` / `MaximumPublicationsPerEntitySet` | 10,000 / 256 | Mutable legacy collection records and retained PostgreSQL publications per partition. |
 | `MaximumMutationReceiptsPerAuthority` / `MutationReceiptCleanupBatchSize` | 1024 / 256 | Persisted PostgreSQL mutation receipts and incremental cleanup batch. |
 | `MaximumCursorCharacters` / `DocumentCursorLifetime` | 4096 / 5 minutes | ASC document cursor size and validity. |
 | `DocumentRequestValidity` | 5 minutes | Maximum future deadline for an ASC document mutation and its idempotent retry. |
 | `DocumentOperationTimeout` | 30 seconds | ASC document operation, binding HTTP call and MCP transport and handshake deadline. |
-| `DocumentDiscoveryTimeout` | 15 seconds | HTTP deadline for discovery of the Storage extension contribution. |
+| `DocumentDiscoveryTimeout` | 15 seconds | Fallback HTTP deadline for discovery of the Storage extension contribution when `Agentstration:Aep:Discovery:Timeout` is unset. |
 | `MaximumDocumentBindingReplyBytes` | 4096 | Maximum protected binding response size. |
 | `DocumentBindingLifetime` / `MaximumDocumentBindings` | 30 seconds / 1024 | Protected lease validity and concurrent document bindings in the extension. |
 
@@ -53,7 +57,7 @@ uses the smaller of the Web and provider receipt limits, and rejects an oversize
 receipt before calling the provider to prepare the publication.
 
 The `Agentstration:ArtifactStorageReferences` section controls the encoded size
-of Artifact references in Web or AppHost. `MaximumDataSpaceReferenceCharacters`
+of Artifact references in Web or AppHost. `MaximumStoreReferenceCharacters`
 defaults to 2,500,000 and `MaximumReferenceCharacters` defaults to 131,072. The
 same settings apply to registration and reads. Before
 sealing any new Knowledge publication, Web checks each reference and reserves
@@ -86,15 +90,9 @@ and execution deadlines use independent budgets. Stored Data Source Queries use
 `DocumentQueryDefaultPageSize` and `DocumentQueryMaximumInventory` before applying the Storage policy. Current
 runtime limits can be advertised to new Tool publications. Tools with immutable
 older schemas retain their published argument bounds.
-DataSpace materialization can read a sealed publication in bounded pages when the
+Store materialization can read a sealed publication in bounded pages when the
 provider grants both document reads and OData queries. It verifies the whole
 membership and per-record digests before reconstructing the original order.
-
-## Previous collection design
-
-The sections below describe the previous collection contract and the remaining
-Knowledge implementation. The original delivery had a separate ASC content
-profile and an autonomous PostgreSQL JSONB provider.
 
 ## Contract and responsibilities
 
@@ -104,9 +102,10 @@ profile and an autonomous PostgreSQL JSONB provider.
 | ASC OData | Optional `odata/4.01@1.0` grammar/model binding through Microsoft.OData.Core; no generic public parser AST |
 | AEP | Authenticated contribution discovery, typed capabilities and the existing protected `/aep/storage/bindings` exchange |
 | Connected Service | Typed host, port, database, username and secured password exports; existing Parameter and Secret resolution |
-| Storage | Exact implementation/service/export pins, common operation envelope and logical collection declarations |
+| Storage | Exact implementation, service and export references and the common operation envelope |
+| Store | Logical collection declarations, policies, adopted models and EntitySets |
 | Infrastructure document gateway | Current scope, Use and permission checks; intersection and operation-specific narrowing; late AEP binding; audit and tracing |
-| ToolDefinitions / relays | Explicit immutable Tool publication; fixed Storage revision, collection, policy and profile |
+| ToolDefinitions / relays | Explicit immutable Tool publication with the approved operation, target and policy |
 | Knowledge | Acquisition/projection composition, immutable publication, canonical Artifact materializations, exact Snapshot selection and retention leases |
 
 No agent argument chooses a physical SQL schema, table, connection string or
@@ -122,7 +121,7 @@ sequenceDiagram
     participant Extension as AEP / ASC provider
     participant Database as Optional PostgreSQL
     Caller->>Tool: Public operation arguments
-    Tool->>Product: Fixed exact Storage, collection, profile
+    Tool->>Product: Fixed exact Store, Storage, collection and profile
     Product->>Product: Reauthorize current scope, Use, operation and limits
     Product->>Service: Resolve explicit exports and short-lived Secret capability
     Product->>Extension: Protected binding on existing AEP channel
@@ -134,13 +133,12 @@ sequenceDiagram
 
 ## Logical collections
 
-Collections are bounded Storage configuration, rather than another resource or a
-Data Source mode. A Data Source still owns governed acquisition. Each collection
-declares `uid`, `name`, `displayName`, `enabled`, `schema` and `policy`.
-The server assigns its UID. Removing and recreating the same name creates a new
-identity and never reattaches old documents. Collection changes participate in the
-Storage binding digest and require explicit reconciliation. Existing dependencies
-continue to protect exact historical references.
+Document collections belong to a Store. Each declaration carries a name,
+display name, enabled state, schema and policy. The server assigns the
+collection UID. Recreating the same name receives a new UID. A collection
+reference pins the scoped Store UID and collection UID alongside the exact
+Storage revision. A different Store needs its own authorized collection,
+even when both Stores use the same Storage connection.
 
 The policy separates `get`, `put`, `delete`, `query`, `publish`, allowed profile
 IDs and page/document/result limits. It can only narrow the Storage envelope.
@@ -194,7 +192,7 @@ This ASC profile does not change the separate Schema-family contracts attached
 to acquired Artifacts. Shared Schema discovery/adoption across OpenAPI, Artifacts
 and collections is tracked separately in [#1172](https://github.com/gbaudrit/agentstration/issues/1172).
 Invalid collection definitions return
-`storage_collection_schema_invalid` with bounded `validationIssues` paths/codes.
+`store_collection_schema_invalid` with bounded `validationIssues` paths/codes.
 
 Missing values compare as null. `eq null` matches missing and explicit null;
 `ge`/`le` are true for two nulls, and other ordered null comparisons are false.
@@ -265,42 +263,21 @@ required or exposed by this delivery.
 
 ## API, Tools and Console
 
-Under `/api/storages/{name}/collections/{uid}`, with explicit `scopeRef` and
-optional `namespace`, use `GET capabilities`, `GET documents/{id}`,
-`POST documents`, `POST delete`, `POST query` and `POST tools/publish`.
-Tool publication chooses explicit operations, a version and, for query, an exact
-discovered profile. Metadata discovery intersects the authenticated contribution
-and current policies without resolving Secrets or probing the physical database. Published Tools are assigned explicitly to agents or Flows;
-they are not automatically granted. Draft and published document relays appear
-as Storage dependencies and prevent destructive deactivation or rebinding. Query/write/delete rights are independently
-restricted. Relay-fixed arguments cannot be replaced by caller JSON or the LLM.
-Document Tools and the structured Knowledge query Tool explicitly declare an
-object output contract. Published Flows pin that contract through the existing
-Tool contract resolver; query-language and document-model pins remain independent.
-Republish structured relays from earlier integration builds before using them
-directly from a Flow, then republish consuming Flows to pin the new contract.
+Create a Store using `POST /api/stores`. Include collection declarations
+on the Store, or use `PUT /api/stores/{name}/collections` with its exact
+scope, namespace and ETag. Review the adopted schema on the Store. Its Storage
+retains the connection, envelope and capability limits.
 
-The Storage editor declares collections and their rights/schema. Storage details
-inspect effective capabilities, verify operations and explicitly publish a Tool.
-All UI labels are available in en-US and fr-FR. An expired or uncertain mutation
-retains its original identity for an explicit retry; changing the draft creates
-a new request. Documents entered in the verification screen are persisted.
-
-Document-only Storages require an explicit collection in both source editors.
-The forms explain missing read/query/publication rights or an empty collection
-catalog and link to the Storage definition before allowing submission.
+Structured Data Source acquisition uses an exact Store, adopted model,
+EntitySet and mapping. Store writes and ingestion Tools use the same exact
+coordinates. Governed Tools and Flows pin the declared operation and schema.
+Content acquisition continues to access a content-capable Storage directly.
 
 ## Structured acquisitions and document granularity
 
-A Data Source dataset can explicitly pin `documentCollectionUid` alongside its
-exact Storage revision. An acquired JSON object is canonicalized, stored in its
-own immutable publication and registered as an Artifact with the existing
-acquisition contract/provenance. Publication identity includes the source and
-acquisition UIDs. Exact reads and retention retirement reuse that publication;
-later acquisitions cannot replace historical results. This path requires an
-enabled collection permitting read/query/publication, with current grants and
-the existing dataset read/write intent. Content-backed acquisitions retain their
-existing behavior. Non-object results need explicit normalization and are refused.
+A structured Data Source publishes data through the selected Store and
+adopted EntitySet. The acquisition receipt records the exact publication and
+provenance. Subsequent acquisitions preserve the identities of retained results.
 
 For an OpenAPI acquisition returning `{ "total_count": 88, "results": [...] }`,
 the complete response is one document. Its collection schema can describe nested
@@ -312,7 +289,7 @@ string comparison semantics even when their date-time format is validated.
 Publishing one queryable record per array element uses `json.explode` with
 `path: /results` and the exact item schema. Configure it in Data Source or
 Knowledge binding transformations before materialization. One logical Artifact
-retains the collection identity, while Storage materializes independent records;
+retains the collection identity. The Store materializes independent records.
 `artifact.explode` separately creates multiple Artifacts. Schema selection alone
 does not extract data. The collection query model must describe the stored record,
 for example the sub-schema `/properties/results/items`, rather than the acquisition
@@ -322,17 +299,17 @@ textual `content`); consumers must use the actual operation's output shape.
 
 ## Structured Knowledge
 
-A projection can retain the sealed DataSpace references of its input Artifacts.
-The Snapshot records the contribution, DataSpace, model revision, entity set,
+A projection can retain the sealed Store references of its input Artifacts.
+The Snapshot records the contribution, Store, model revision, entity set,
 publication digest, mapping digest, member identities and record contract.
 Different contributions can reference different entity sets. A query selects
 one exact publication. If a contribution contains several publications, select
 the desired `publicationId` along with its `snapshotId`.
 
 Configure `definition.structuredOutput` to publish new structured projection
-output. Choose a DataSpace, an adopted model revision, an entity-set identity and
+output. Choose a Store, an adopted model revision, an entity-set identity and
 a published materialization or an explicit source schema and mapping. The
-Console reuses the DataSpace destination and mapping editor. Projection admission
+Console reuses the Store destination and mapping editor. Projection admission
 pins that design. The projection prepares each output with a deterministic
 publication identity, seals every prepared output and registers the Artifacts
 before an immutable Snapshot becomes active. A failed stage leaves the previous
@@ -340,7 +317,7 @@ active Snapshot in place. Structured JSON outputs are admitted in arrival order
 up to the configured publication limit. The Snapshot records a warning when data
 is omitted. A file output remains available for projected file content.
 
-Use `POST /api/knowledgesources/{name}/content/query-documents` to query a
+Use `POST /api/projections/{name}/content/query-documents` to query a
 contribution. The service validates OData syntax and model binding before
 starting automatic preparation. A historical Snapshot uses its own adopted model
 and reauthorizes access. The API accepts an optional exact profile constraint.
@@ -379,8 +356,9 @@ require neither an LLM nor internet access at execution time.
 
 ```bash
 dotnet test --solution tests/Agentstration.Extensions.PostgreSql.slnx -c Release
-dotnet test --project tests/Agentstration.Api.Resources.Tests -c Release \
-  --filter 'FullyQualifiedName~TwoAgentRelaysUseLateBoundExports|FullyQualifiedName~AcquiredJsonProjectsToImmutableStructuredKnowledge'
+dotnet test --project tests/Agentstration.Api.DataSources.Tests -c Release \
+  --filter 'FullyQualifiedName~StorageCollectionsNoLongerExposeMutableRoutes|FullyQualifiedName~CollectionAdoptsExactParentSubschema|FullyQualifiedName~CollectionManagementAcceptsLocalSchemaDefinitions|FullyQualifiedName~StructuredStoreRetainsItsModelAndPublicationsAcrossCoreRestart' \
+  --minimum-expected-tests 4
 ```
 
 The PostgreSQL CI workflow supplies a disposable loopback database and runs the
@@ -391,21 +369,24 @@ blocked until maintainer UX approval and merge, as required by `AGENTS.md`.
 
 See ADRs [0220](../decisions/0220-asp-document-capabilities-and-open-query-profiles.md),
 [0221](../decisions/0221-bounded-standard-odata-query-profile.md),
-[0222](../decisions/0222-logical-document-collections-remain-storage-configuration.md),
 [0223](../decisions/0223-postgresql-jsonb-is-an-autonomous-asp-provider.md),
 [0224](../decisions/0224-structured-snapshots-pin-immutable-document-publications.md)
 and [0225](../decisions/0225-structured-storage-does-not-define-memory-policy.md).
+The Storage-owned design described in the proposal
+[ADR-0222](../decisions/0222-logical-document-collections-remain-storage-configuration.md)
+is historical. For current Store Profile selection, see
+[ADR-0311](../decisions/0311-store-profiles-select-storage-and-store-type.md).
 
 ### Knowledge Tool proposals and contribution selection
 
-`GET /api/knowledgesources/{name}/tool-proposal` calculates proposed access Tools
+`GET /api/projections/{name}/tool-proposal` calculates proposed access Tools
 from the saved source and metadata. Detailed describe exposes the record schema and exact per-publication profile, options, capabilities and limits independently of Tool argument and response schemas. It returns a `digest`, source identity and
 generation, readiness/issues, and per-Tool route, description, contracts,
 contribution/profile selection and comparison state. It does not publish or read
 content. Existing namespace/scope/context conventions apply.
 
 Send that digest as `proposalDigest` with the version and approval setting to
-`POST /api/knowledgesources/{name}/tool-exposure`. A changed reviewed proposal
+`POST /api/projections/{name}/tool-exposure`. A changed reviewed proposal
 returns `409` with `knowledge_tool_proposal_stale`; refresh and review before
 retrying. Legacy explicit publication calls without a digest still calculate
 current eligibility, but do not assert a previous review.
@@ -458,7 +439,7 @@ The overview returns
 `toolSummaries` and input descriptions while omitting full `tools` contracts,
 contribution schemas and document-ID lists. Detailed selection refuses unknown
 or unassigned inputs with `knowledge_describe_input_not_exposed`. The native REST operation
-is `POST /api/knowledgesources/{name}/content/describe`. Discovery returns recorded
+is `POST /api/projections/{name}/content/describe`. Discovery returns recorded
 metadata and exact published access references, including their callable names.
 Agent calls are filtered by the trusted assigned Tool inventory, not an inventory
 supplied in business arguments. An unavailable or retired Snapshot is reported
@@ -507,16 +488,16 @@ mutation/publication and fail for providers without explicit subset support.
 PostgreSQL applies the parameterized restriction before aggregates and paging.
 No IDs or physical selectors become caller-editable relay arguments.
 
-## DataSpace model adoption and PostgreSQL development storage
+## Store model adoption and PostgreSQL development storage
 
-A DataSpace is a scoped resource with its own UID and provider-authorized
+A Store is a scoped resource with its own UID and provider-authorized
 model revisions. Create it with an exact Storage reference, then adopt a
-reviewed CSDL JSON 4.01 Schema through the DataSpace Console or the
-`/api/data-spaces/{name}/adopt` operation. Adoption checks the observed
+reviewed CSDL JSON 4.01 Schema through the Store Console or the
+`/api/stores/{name}/adopt` operation. Adoption checks the observed
 resource ETag and provider support before saving the model and derived
 entity-set UIDs.
 
-The PostgreSQL reference layout includes an independent DataSpace identity
+The PostgreSQL reference layout includes an independent Store identity
 in the physical publication and record partitions. An existing disposable
 development database with the previous document layout requires an explicit
 reseed into a new empty database and a matching Storage configuration.
@@ -532,8 +513,8 @@ eligibility. Agentstration displays the message in the language supplied by the
 extension.
 
 For PostgreSQL, a missing or incompatible JSONB layout reports
-`data_space_provider_backend_schema_unavailable` when a schema object is absent,
-or `data_space_provider_backend_schema_column_missing` (SQLSTATE `42703`) when a
+`store_provider_backend_schema_unavailable` when a schema object is absent,
+or `store_provider_backend_schema_column_missing` (SQLSTATE `42703`) when a
 layout is missing a required column, such as `asc_jsonb.publications.space_id`.
 Provisioning creates missing objects and leaves existing table layouts as they
 are. Use an empty, explicitly provisioned database for a development reseed.

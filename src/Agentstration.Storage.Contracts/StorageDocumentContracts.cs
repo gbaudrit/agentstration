@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Storage.Contracts;
@@ -24,7 +25,7 @@ public sealed record StorageDocumentPolicy(bool Get = true, bool Put = false, bo
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? WriteModes { get; init; }
 }
-public sealed record StorageDocumentCollection
+public sealed record StoreDocumentCollection
 {
     public Guid Uid { get; init; }
     public required string Name { get; init; }
@@ -37,9 +38,13 @@ public sealed record StorageDocumentCollection
     public SchemaBindingSnapshot? SchemaSnapshot { get; init; }
     public StorageDocumentPolicy Policy { get; init; } = new(Query: false, QueryProfiles: []);
 }
+public sealed record StoreDocumentCollectionReference(ScopedResourceAddress Store, Guid StoreUid, Guid CollectionUid);
+
 public sealed record StorageDocumentTarget(StorageRevisionReference Storage, StorageResolutionContext Consumer,
-    Guid CollectionUid, StorageDocumentPolicy Policy, string? Publication = null)
+    StoreDocumentCollectionReference Collection, StorageDocumentPolicy Policy, string? Publication = null)
 {
+    [JsonIgnore]
+    public Guid CollectionUid => Collection.CollectionUid;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? DocumentIds { get; init; }
 }

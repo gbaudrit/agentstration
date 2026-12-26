@@ -27,7 +27,7 @@ public sealed class KnowledgeSourceResourcePreviewTests
         using var context = await ContextAsync(handler);
         var cut = Render(context, Target("knowledge-source-a"));
         Assert.AreEqual(1, handler.Reads);
-        Assert.AreEqual($"/api/knowledgesources/knowledge-source-a?scopeRef={Uri.EscapeDataString(Scope.Value)}", handler.LastPath);
+        Assert.AreEqual($"/api/projections/knowledge-source-a?scopeRef={Uri.EscapeDataString(Scope.Value)}", handler.LastPath);
         Assert.HasCount(1, cut.FindComponents<KnowledgeSourceResourceSummary>());
         Assert.HasCount(1, cut.FindComponents<ResourceIdentitySummary>());
         Assert.AreEqual(identity, cut.Find("[data-testid=knowledge-source-identity-summary] h2").TextContent);
@@ -164,17 +164,17 @@ public sealed class KnowledgeSourceResourcePreviewTests
         Assert.IsEmpty(cut.FindComponents<KnowledgeSourceResourceSummary>());
     }
 
-    private static ScopedResourceAddress Target(string name) => ScopedResourceAddress.Create(Scope, ResourceNamespace.Default, KnowledgeResourceKinds.KnowledgeSource, name);
-    private static KnowledgeSourceResource Resource(string name) => new()
+    private static ScopedResourceAddress Target(string name) => ScopedResourceAddress.Create(Scope, ResourceNamespace.Default, KnowledgeResourceKinds.Projection, name);
+    private static ProjectionResource Resource(string name) => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
-        Kind = KnowledgeResourceKinds.KnowledgeSource,
+        Kind = KnowledgeResourceKinds.Projection,
         Metadata = new() { Name = name },
         ScopeRef = Scope,
         Uid = Guid.NewGuid(),
         Definition = new() { DisplayName = "Saved " + name, ProjectionFlow = new() { Name = "saved-projection", ScopeRef = Scope } }
     };
-    private static HttpResponseMessage Response(KnowledgeSourceResource resource)
+    private static HttpResponseMessage Response(ProjectionResource resource)
     {
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(resource) };
         response.Headers.ETag = new("\"preview\"");
@@ -209,7 +209,7 @@ public sealed class KnowledgeSourceResourcePreviewTests
             LastPath = request.RequestUri!.PathAndQuery;
             LastToken = cancellationToken;
             Assert.AreEqual(HttpMethod.Get, request.Method);
-            Assert.Contains("/api/knowledgesources/", LastPath);
+            Assert.Contains("/api/projections/", LastPath);
             return respond(request, cancellationToken);
         }
     }

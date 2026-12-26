@@ -4,6 +4,7 @@ using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -40,16 +41,13 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
             }
         }, default);
         var versionA = await schemas.PublishAsync(owner, schema.Value.Namespace, schema.Value.Name, "A", default);
-        var storages = product.Services.GetRequiredService<StorageManagementService>();
-        var current = (await storages.GetExactAsync(owner, fixture.Storage.Namespace, fixture.Storage.Name, default))!;
-        var definition = current.Value.Definition with
+        var stores = product.Services.GetRequiredService<StoreService>();
+        var current = await stores.GetAsync(owner, fixture.DocumentStore.Namespace, fixture.DocumentStore.Name, default);
+        var declarations = current.Value.Definition.Collections.Select(c => c.Uid != fixture.Collection ? c : c with
         {
-            Collections = current.Value.Definition.Collections.Select(c => c.Uid != fixture.Collection ? c : c with
-            {
-                SchemaBinding = new() { Reference = new() { Name = schema.Value.Name, Version = "A", ScopeRef = owner, SchemaPath = "/properties/results/items" } }
-            }).ToArray()
-        };
-        var adopted = await storages.ReconcileAsync(owner, current.Value.Namespace, current.Value.Name, definition, current.ETag, default);
+            SchemaBinding = new() { Reference = new() { Name = schema.Value.Name, Version = "A", ScopeRef = owner, SchemaPath = "/properties/results/items" } }
+        }).ToArray();
+        var adopted = await stores.ReplaceCollectionsAsync(owner, current.Value.Namespace, current.Value.Name, declarations, current.ETag, default);
         var collection = adopted.Value.Definition.Collections.Single(c => c.Uid == fixture.Collection);
         Assert.AreEqual(versionA.Value.DefinitionHash, collection.SchemaSnapshot!.ParentDefinitionHash);
         Assert.AreEqual("A", collection.SchemaSnapshot.Source!.Version);
@@ -58,9 +56,7 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
         _ = await schemas.PutAsync(owner, schema.Value.Namespace, schema.Value.Name, schema.Value.Definition with
         { Content = StructuredStorageFixture.Json("""{"type":"object","properties":{"results":{"type":"array","items":{"type":"object","required":["new_field"]}}}}""") }, schema.ETag, default);
         _ = await schemas.PublishAsync(owner, schema.Value.Namespace, schema.Value.Name, "B", default);
-        var reference = new StorageRevisionReference(new(owner, adopted.Value.Namespace, adopted.Value.Kind, adopted.Value.Name),
-            adopted.Value.Uid, adopted.Value.Generation, StorageDigests.Binding(adopted.Value.Definition));
-        var target = new StorageDocumentTarget(reference, new(owner, adopted.Value.Address), collection.Uid, collection.Policy);
+        var target = fixture.Target(owner) with { Policy = collection.Policy };
         var gateway = product.Services.GetRequiredService<IStorageDocumentGateway>();
         var description = await gateway.DescribeAsync(target, default);
         Assert.AreEqual("status", description.Schema.GetProperty("required")[0].GetString());
@@ -69,5 +65,14 @@ public sealed class SchemaCollectionBindingTests : ResourceManagementApiTestBase
         var failure = await Assert.ThrowsAsync<StorageException>(() => gateway.PutAsync(target,
             new("schema-invalid", DateTimeOffset.UtcNow.AddMinutes(1), "invalid", StructuredStorageFixture.Json("""{"value":42}""")), default));
         Assert.AreEqual("storage_documents_schema_validation", failure.Code);
+        var sibling = (await stores.CreateAsync(new("siblings", "Siblings", owner,
+            ProfileVersion: fixture.DocumentStore.Definition.ProfileVersion), default)).Value;
+        var wrongStore = target with { Collection = new(new(owner, sibling.Namespace, sibling.Kind, sibling.Name), sibling.Uid, collection.Uid) };
+        var calls = fixture.Bindings.Configurations;
+        var denied = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            gateway.PutAsync(wrongStore, new("wrong-store", DateTimeOffset.UtcNow.AddMinutes(1), "valid",
+                StructuredStorageFixture.Json("""{"status":"ok","value":42}""")), default));
+        Assert.AreEqual("store_collection_unavailable", denied.Code);
+        Assert.AreEqual(calls, fixture.Bindings.Configurations);
     }
 }

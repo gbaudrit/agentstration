@@ -1,12 +1,13 @@
-@using Agentstration.DataSpaces
+@using Agentstration.Stores
 @using Agentstration.JsonSchemaToEdm
 @using Agentstration.Web.Components.Materializations
 @implements IDisposable
-@inject IDataSpacesClient Spaces
+@inject IStoresClient Spaces
 @inject ISchemasClient Schemas
 @inject IStructuredModelsClient Models
 @inject IDataMaterializationsClient Materializations
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemasStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> StorageLocalizer
 
 <FormSection Title="@T("StructuredModel.Destination")">
     @if (!editing)
@@ -35,6 +36,7 @@
     }
     else
     {
+        @if (storageCatalog.HasUnavailableStorage) { <p role="status">@StorageLocalizer["Store.UnavailableStorage"]</p> }
         <fieldset class="materialization-editor" disabled="@(busy || ReadOnly)" data-testid="structured-destination-editor">
             <MaterializationMapping Source="@(SelectedDefinition?.Version.Source ?? preview?.Source)"
                 SourceContent="sourceContent" Target="@(SelectedDefinition?.Version.Target ?? preview?.Target)"
@@ -115,7 +117,7 @@
                         </FormField>
                         @if (mode == "existing")
                         {
-                            <FormField Label="@T("StructuredModel.DataSpace")" Required="true">
+                            <FormField Label="@T("StructuredModel.Store")" Required="true">
                                 <ClearableSelect TValue="Guid?" @bind-Value="spaceId" @bind-Value:after="SelectSpace">
                                     <option value="">@T("StructuredModel.Select")</option>
                                     @foreach (var item in destinations)
@@ -148,9 +150,9 @@
                             <FormField Label="@T("StructuredModel.PhysicalStorage")" Required="true">
                                 <ClearableSelect TValue="Guid?" @bind-Value="storageId" @bind-Value:after="Invalidate" data-testid="structured-destination-storage">
                                     <option value="">@T("StructuredModel.Select")</option>
-                                    @foreach (var item in Storages)
+                                    @foreach (var item in storageCatalog.Choices)
                                     {
-                                        <option value="@item.Uid">@item.Definition.DisplayName · @item.Namespace/@item.Name · @ScopeLabel(item.ScopeRef)</option>
+                                        <option value="@item.Id">@item.StorageName · @item.Type.DisplayName · @item.Storage.Storage.Namespace/@item.Storage.Storage.Name · @ScopeLabel(item.Storage.Storage.ScopeRef)</option>
                                     }
                                 </ClearableSelect>
                             </FormField>
@@ -235,7 +237,7 @@
                         <MaterializationConfirmationSummary DefinitionName="@(SelectedDefinition?.Resource.Name ?? definitionName)"
                             DefinitionVersion="@(SelectedDefinition?.Version.Version ?? definitionVersion)"
                             TargetName="@DestinationLabel" ModelVersion="@(mode == "existing" ? SelectedRevision?.Version : modelVersion)"
-                            StorageName="@SelectedStorage?.Definition.DisplayName" SharedSchemaName="@schemaName" />
+                            StorageName="@SelectedStorage?.StorageName" SharedSchemaName="@schemaName" />
                     }
                     <FormActions Class="materialization-actions" Busy="busy">
                         <button type="button" class="text-button" @onclick="CancelAsync" data-testid="structured-destination-cancel">@T("StructuredModel.Cancel")</button>
@@ -297,7 +299,7 @@
 
     private static readonly JsonSerializerOptions PresentationJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<DataSpaceResource> destinations = [];
+    private IReadOnlyList<StoreResource> destinations = [];
     private IReadOnlyList<SchemaVersionResource> adapters = [];
     private bool editing, busy;
     private Guid? spaceId, revisionId, setId, adapterId, storageId;
@@ -325,10 +327,11 @@
     private StructuredModelPreview? evolution;
     private string evolutionName = "";
     private string? failure, progress;
-    private DataSpaceResource? SelectedSpace => destinations.SingleOrDefault(item => item.Uid == spaceId);
-    private DataSpaceModelRevision? SelectedRevision => SelectedSpace?.ModelRevisions.SingleOrDefault(item => item.Uid == revisionId);
-    private DataSpaceEntitySet? SelectedSet => SelectedRevision?.EntitySets.SingleOrDefault(item => item.Uid == setId);
-    private StorageResource? SelectedStorage => Storages.SingleOrDefault(item => item.Uid == storageId);
+    private StoreResource? SelectedSpace => destinations.SingleOrDefault(item => item.Uid == spaceId);
+    private StoreModelRevision? SelectedRevision => SelectedSpace?.ModelRevisions.SingleOrDefault(item => item.Uid == revisionId);
+    private StoreEntitySet? SelectedSet => SelectedRevision?.EntitySets.SingleOrDefault(item => item.Uid == setId);
+    private StoreCreationCatalog storageCatalog = new([], false);
+    private StoreCreationChoice? SelectedStorage => storageCatalog.Choices.SingleOrDefault(item => item.Id == storageId);
     private bool CanPreview => !ReadOnly && !busy && OwnerScope is not null && SelectedDefinition is null && source is not null &&
         (mode == "existing" ? SelectedSet is not null : mode == "reuse" ? sharedModel is not null
             : !string.IsNullOrWhiteSpace(entitySet) && !string.IsNullOrWhiteSpace(entityType));
@@ -349,7 +352,17 @@
         Invalidate();
         try
         {
-            var inventory = new List<DataSpaceResource>();
+            storageCatalog = new([], false);
+            if (OwnerScope is { } scope && Storages.Count > 0)
+            {
+                var catalog = await Spaces.StoreCreationChoicesAsync(Storages, scope, cancellation.Token);
+                storageCatalog = catalog with
+                {
+                    Choices = catalog.Choices.Where(choice => choice.Type.Operations.Any(operation =>
+                        operation.Profile == "asc.documents/1" && operation.Operation == "check_model")).ToArray()
+                };
+            }
+            var inventory = new List<StoreResource>();
             for (var skip = 0; ; skip += 100)
             {
                 var page = await Spaces.ListAsync(skip, 100, cancellation.Token);
@@ -514,19 +527,18 @@
         failure = null;
         try
         {
-            DataSpaceReference? existing = null;
+            StoreReference? existing = null;
             Guid? set = null;
-            CreateDataSpaceRequest? create = null;
+            CreateStoreRequest? create = null;
             if (mode == "existing" && SelectedSpace is { } space && SelectedRevision is { } revision)
             {
                 existing = new(new(space.ScopeRef!.Value, space.Namespace, space.Kind, space.Name), space.Uid, revision.Uid);
                 set = SelectedSet!.Uid;
             }
-            else if (SelectedStorage is { ScopeRef: { } storageScope } storage)
+            else if (SelectedStorage is { } choice)
             {
-                var physical = new StorageRevisionReference(new(storageScope, storage.Namespace, storage.Kind, storage.Name),
-                    storage.Uid, storage.Generation, StorageDigests.Binding(storage.Definition));
-                create = new(newName.Trim(), new(newDisplayName.Trim(), physical), scope, OwnerNamespace);
+                var displayName = newDisplayName.Trim();
+                create = new(newName.Trim(), displayName, scope, OwnerNamespace, NewProfile: choice.Profile(displayName));
             }
             var adapter = adapters.FirstOrDefault(item => item.Uid == adapterId);
             var adaptation = adapter is null ? null : Reference(adapter);

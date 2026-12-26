@@ -53,7 +53,16 @@ public abstract record AwpExecutionMaterial(
     string MaterialId,
     string SchemaVersion,
     string Digest,
-    string RunId);
+    string RunId)
+{
+    public AwpExecutionOrigin? Origin { get; init; }
+}
+
+[JsonConverter(typeof(AwpCamelCaseEnumConverter<AwpInitiatorKind>))]
+public enum AwpInitiatorKind { User, Trigger, Service, System }
+public sealed record AwpInitiatorIdentity(AwpInitiatorKind Kind, Guid Uid);
+public sealed record AwpInitiatorRun(AwpInitiatorKind Kind, Guid Uid);
+public sealed record AwpExecutionOrigin(AwpInitiatorIdentity InitiatorIdentity, AwpInitiatorRun InitiatorRun);
 
 public sealed record AwpDirectAgentExecutionMaterial(
     string MaterialId,

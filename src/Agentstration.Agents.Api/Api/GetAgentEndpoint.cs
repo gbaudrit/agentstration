@@ -1,4 +1,5 @@
 using Agentstration.Agents;
+using Agentstration.Agents.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Web.Security;
@@ -11,7 +12,25 @@ internal sealed class GetAgentEndpoint : IManagementEndpoint
     {
         group.MapGet("/agents/{name}", HandleAsync).RequireAuthorization(AgentstrationPolicies.CanReadAgents);
         group.MapGet("/namespaces/{namespace}/agents/{name}", HandleNamespacedAsync).RequireAuthorization(AgentstrationPolicies.CanReadAgents);
+        group.MapPost("/agents/knowledge-preview", PreviewKnowledgeAsync).Produces<AgentKnowledgePreview>()
+            .WithSummary("Preview combined callable Tools and mandatory context for an Agent draft")
+            .RequireAuthorization(AgentstrationPolicies.CanReadAgents);
     }
+
+    private static Task<IResult> PreviewKnowledgeAsync(AgentResourceRequest draft, string scopeRef, AgentManagementService service,
+        CancellationToken ct) => AgentsApiHttp.ExecuteAsync(async () =>
+    {
+        var scope = ResourceScopeRef.Parse(scopeRef);
+        var agent = new AgentResource
+        {
+            ApiVersion = draft.ApiVersion,
+            Kind = draft.Kind,
+            Metadata = draft.Metadata,
+            ScopeRef = scope,
+            Definition = draft.Definition
+        };
+        return Results.Ok(await service.PreviewKnowledgeAsync(agent, scope, ct));
+    });
 
     private static Task<IResult> HandleNamespacedAsync(string @namespace, string name, string? scopeRef, HttpRequest request, HttpResponse response, AgentManagementService service, CancellationToken cancellationToken) =>
         HandleCoreAsync(ResourceNamespace.Parse(@namespace), name, scopeRef, request, response, service, cancellationToken);

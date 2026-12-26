@@ -1,0 +1,7 @@
+apiVersion: agentstration.io/v1
+kind: StoreToolActivation
+metadata: { name: hindsight-retain }
+definition:
+  profile: { name: hindsight-memory, scopeRef: /instance }
+  version: 1.0.0
+  operation: { operation: retain }

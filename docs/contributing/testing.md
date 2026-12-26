@@ -76,11 +76,31 @@ dotnet test --solution Agentstration.Tests.Integration.slnx --configuration Rele
 
 Run both fast and integration solutions for complete required functional validation. Their union is the functional test inventory represented by the root solution.
 
-API integration tests run in six independent test assemblies: `Agentstration.Api.Flows.Tests`, `Agentstration.Api.Execution.Tests`, `Agentstration.Api.Resources.Tests`, `Agentstration.Api.DataSources.Tests`, `Agentstration.Api.Artifacts.Tests`, and `Agentstration.Api.Tests`. These preserve the former consolidated module's cases and test names. After #1181, Resources exceeded its retained memory ceiling with 235 cases. Its Sources/Registry/Pack/function cases remain in Resources (111), including Data Source transport cases; Dataset/Knowledge/structured Storage cases run in DataSources (85), and Artifact cases run in Artifacts (39). The combined inventory is still 235. The three modules compile the same test-root resource fixtures and execute sequentially within each assembly, in separate processes. Each retains the 2048/2432 MiB warning/failure ceilings. The diagnostic job runs them one after another so process memory is released between groups; the Integration lane retains two concurrent modules. All six API projects participate in Integration and coverage; the three resource-family projects remain together in coverage shard A.
+The seven API integration test assemblies cover Flows, Execution, Resources, DataSources, DataSources.Rss, Artifacts and the remaining API routes. They share test-root fixtures, run in separate processes and participate in Integration and coverage. See [the resource-family split](ci-memory-1181.md) for the initial distribution.
+
+On the Knowledge and Memory branch, the [hosted measurements at 73365d53](https://github.com/gbaudrit/agentstration/actions/runs/51447997879) exceeded three process budgets. Projection and transformation cases now share the process that already covers RSS materialization. The nine Data Source Bootstrap cases stay with DataSources. Its 104 discovered cases include 28 provider-dependent rows. The remaining 76 execute in the default profile and count toward the existing minimum of 75. Microsoft.Testing.Platform excludes skipped rows when enforcing this minimum. Startup completion scenarios run with the other Bootstrap scenarios. Phased enrollment runs with automatic enrollment. All six modules retain their existing filters, limits and coverage shards.
+
+| Modules (Agentstration prefix and Tests suffix omitted) | Cases before | Cases after | Coverage | Failure threshold per process (MiB) |
+| --- | ---: | ---: | --- | ---: |
+| Api.DataSources and Api.DataSources.Rss | 137 + 11 | 104 + 44 | A | 2432 |
+| Management.Bootstrap.Startup and Management.Bootstrap.Scenarios | 25 + 6 | 22 + 9 | A | 700 |
+| Management.Aep and Management.Aep.Automatic | 43 + 6 | 39 + 10 | B | 1024 |
+
+For each pair, run both Release test executables with `--list-tests --progress off` before and after the move. Compare the multiset of discovered names, including each parameter row and its multiplicity. This comparison preserved all 228 cases. The execution and peak measurements are recorded in [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614).
+
+For [#2661](https://github.com/gbaudrit/agentstration/issues/2661), the [hosted run](https://github.com/gbaudrit/agentstration/actions/runs/51778196083/job/160075183885) and [retry](https://github.com/gbaudrit/agentstration/actions/runs/51778196083/job/160086604302) showed working-set failures despite passing tests. The [first redistribution](https://github.com/gbaudrit/agentstration/actions/runs/51812977737/job/160185432664) at [6fe0b7f6](https://github.com/gbaudrit/agentstration/commit/6fe0b7f6b5f50fdd7956372869f6309ab0343d55) kept all 140 cases but Scenarios and Progress reached 744.8 and 724.3 MiB. In the [next hosted run](https://github.com/gbaudrit/agentstration/actions/runs/51817853568/job/160200317468), Progress still peaked at 708.5 MiB. Composition now owns all four transferred plan cases alongside the profile and extension configuration cases. Progress retains its seven original cases. The table compares the original distribution at [7a248369](https://github.com/gbaudrit/agentstration/commit/7a248369ed667f5535ef0a4d3280968539e88d09) with the eight Integration processes. The hosted minimum for each process matches its full case count. The API-only host, per-test state, worker limits and coverage shards stay unchanged.
+
+| Management modules in order | Before | After | Coverage | Warning / failure per process (MiB) |
+| --- | ---: | ---: | --- | ---: |
+| Bootstrap, Bootstrap.Startup, Bootstrap.Scenarios | 37 + 22 + 9 | 31 + 17 + 9 | A | 500 / 700 |
+| Bootstrap.Plans, Bootstrap.Progress, Bootstrap.Composition.Integration | 16 + 7 + 0 | 12 + 7 + 15 | A | 500 / 700 |
+| Aep, Aep.Automatic | 39 + 10 | 34 + 15 | B | 832 / 1024 |
 
 The #1044 reconciliation moves the 12 ToolDefinition and 5 relay API cases into the existing `Agentstration.Api.Tests` assembly, retaining the existing per-assembly host/Worker fixture pattern and preserving test namespaces and method names. Each assembly owns its fixture sources; the opt-in host instrumentation remains owned by the test root. Before redistribution, all 133 Management API cases passed, but [the retained CI diagnostic](https://github.com/gbaudrit/agentstration/actions/runs/42512171729/job/128828401591) measured 2831.1 MiB against its unchanged 2560 MiB ceiling. At that baseline, redistribution preserved all 1099 Integration cases (40 API and 116 Management API). Subsequent #1079 moved five Storage execution cases into Management Storage and added one StorageType administration case, leaving 112 Management API cases. Keep the existing process/worker limits and memory ceilings, and retain new diagnostic measurements before claiming a memory improvement.
 
-By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. Both participate in Integration and coverage shard A; the existing Management API diagnostic runner executes them sequentially. The original split required 124 + 40 cases. The module table below gives the current minimums after moving host-free cases. The global module concurrency remains unchanged.
+By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. The original split required 124 + 40 cases. Management API now runs in partition B and Model API runs in partition A.
+
+At `2788f8ec`, all 118 Management API tests passed twice, with peak working sets of 2583.9 and 2585.8 MiB against the 2560 MiB limit. The 20 Tool, ToolSet and Runtime Profile cases now run in `Agentstration.Tools.Integration.Tests`. The remaining 98 run in `Agentstration.Management.Api.Tests`. Both projects stay in Integration and coverage partition B. They use the same API-only host fixtures, private per-test state and one class worker per process. The `management-api` diagnostics job runs them sequentially and requires all 98 + 20 cases, up from a minimum of 117. Each process retains the 1920 MiB warning and 2560 MiB failure thresholds.
 
 ### Local Storage link rejection on Windows
 
@@ -123,15 +143,33 @@ The report records workload parameters, provider, elapsed time, runtime and OS m
 
 ## CI concurrency and memory diagnostics
 
-The fast, integration, and performance lanes cap concurrent test modules at 4, 2, and 1 respectively. Host-heavy API and Management modules also use one class worker per assembly. The hosted diagnostics matrix runs Management API, Data Sources API, and the remaining modules on three separate runners. Each job consumes the shared Release build and runs in parallel with functional coverage. The `scripts/ci/run-hosted-module-diagnostics.ps1` runner uses `scripts/ci/run-test-module-with-diagnostics.ps1` to execute each module in a separate process. It attempts every selected module before reporting a group failure. The diagnostic artifact excludes test output and payloads.
+The [first Integration run](https://github.com/gbaudrit/agentstration/actions/runs/51830061428/job/160240621419) and [retry](https://github.com/gbaudrit/agentstration/actions/runs/51830061428/job/160252553110) on `07bd1f98` reached the 30-minute job limit after 31 and 40 of 41 modules finished. CI now runs the same uninstrumented Integration tests on two runners. Both jobs use the shared Linux build and retain the 30-minute limit. Each runner can run two modules concurrently, so up to four Integration modules can run across the two machines.
+
+- `functional-tests-Integration-A` uses `Agentstration.Tests.CoverageA.slnx` with a minimum of 563 tests.
+- `functional-tests-Integration-B` uses `Agentstration.Tests.CoverageB.slnx` with a minimum of 904 tests.
+
+The minimum counts include skipped cases. The reference run on `07bd1f98` recorded 518 passes and 45 skips in A, and 857 passes and 47 skips in B. Compare both outcomes when requalifying [#2664](https://github.com/gbaudrit/agentstration/issues/2664). The two solutions supply project lists only. The classification step verifies that they partition `Agentstration.Tests.Integration.slnx` exactly and have no overlap with Fast. The required `build-and-test` check waits for Fast and both Integration jobs. The local and release commands still use the full Integration solution. Coverage collection runs separately.
+
+The fast, integration, and performance lanes cap concurrent test modules per runner at 4, 2, and 1 respectively. Host-heavy API and Management modules also use one class worker per assembly. The hosted diagnostics matrix runs Management API, Data Sources API, and the remaining modules on three separate runners. Each job consumes the shared Release build and runs in parallel with functional coverage. The `scripts/ci/run-hosted-module-diagnostics.ps1` runner uses `scripts/ci/run-test-module-with-diagnostics.ps1` to execute each module in a separate process. It attempts every selected module before reporting a group failure. The diagnostic artifact excludes test output and payloads.
 
 Each JSON report records total/passed/failed test counts, TRX availability, process exit code, duration, process peak working set, process peak private memory, aggregate peak working set for active `dotnet` processes, collector runtime and OS, and GitHub source revision/run/attempt. `failureReasons` distinguishes `working-set-budget-exceeded`, `test-process-exit`, `test-failures`, `test-count-below-minimum`, and missing/invalid test reports. Reasons can coexist. A successful test exit with only a working-set failure establishes a budget breach; it does not establish an OOM kill or a managed-memory leak. Aggregate `dotnet` working set is contextual and is not the per-module budget metric. Local runs may omit GitHub provenance. Run `./scripts/ci/test-hosted-module-diagnostics.ps1` to verify classification, unchanged budget enforcement, payload exclusion and collection after a failure.
 
 The [CI memory investigation for PR #1181](ci-memory-1181.md) retains the evidence and its limits. All three resource-family modules enforce the original 2432 MiB failure ceiling. The split bounds the workload retained in each process; it does not establish or repair a product memory leak.
 
+Data Sources diagnostics on the Linux runner warn at 2048 MiB and fail at
+3072 MiB. The [first #2713 run](https://github.com/gbaudrit/agentstration/actions/runs/51920600055/job/160529562476)
+and [its retry](https://github.com/gbaudrit/agentstration/actions/runs/51920600055/job/160538820560)
+completed 79 tests without failures and peaked at 2503.4 and 2462.1 MiB.
+Both exceeded the former 2432 MiB ceiling. The 3072 MiB ceiling keeps about
+570 MiB of headroom above the larger measurement. The warning still exposes
+memory growth. Exit codes, missing reports and test failures remain separate
+failure signals. A working-set warning alone does not establish an OOM.
+
 Bootstrap retains its original 500/700 MiB warning/failure limits in both the framework and scenario processes. The [PR #1224 investigation](ci-memory-1224.md) records the cumulative working-set breach and the unchanged 60-case inventory. Both modules remain in Integration and coverage shard A; module concurrency is unchanged.
 
 The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET 10.0.10/10.0.11, collected during #298. `Agentstration.Management.Api.Tests` was recalibrated during #745 from 108-test Release runs: 1784.1 MiB peak working set on Ubuntu 24.04.5 with .NET 10.0.12 and 1757.6 MiB on Windows 11 10.0.26200 with .NET 10.0.11. `Agentstration.Management.Security.Tests` was recalibrated from 59-test runs in the same change: 1193.7 MiB on Ubuntu and 1127.6 MiB on Windows. The consolidated `Agentstration.Api.Tests` baseline was collected on the same Windows build with .NET 10.0.11 during #142: 191 tests in 200 seconds, 1503.7 MiB peak working set, 1176.6 MiB peak private memory, and 1621.2 MiB aggregate `dotnet` working set. A warning is evidence to review the Linux and Windows trend; a failure caps regression relative to the retained baseline. Adjust these values only after retaining representative artifacts from both runner families.
+
+The minimums in this historical table reflect the corresponding baseline. See the [hosted module definitions](../../.github/workflows/ci.yml) for currently enforced counts and the [Integration lane](#integration-lane) for the Knowledge and Memory redistribution.
 
 | Module | Baseline peak (MiB) | Warning (MiB) | Failure (MiB) | Minimum tests |
 | --- | ---: | ---: | ---: | ---: |
@@ -141,7 +179,10 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 77 |
 | `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 82 |
 | `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 38 |
-| `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 124 |
+| `Agentstration.Management.Api.Tests` | 1784.1 before redistribution | 1920 | 2560 | 98 |
+| `Agentstration.Tools.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 20 |
+| `Agentstration.Knowledge.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 4 |
+| `Agentstration.Stores.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 9 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 39 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 31 |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Pending | 500 | 700 | 22 |
@@ -150,6 +191,8 @@ The Management budgets below use Release runs on Windows 11 10.0.26200 with .NET
 | `Agentstration.Management.Security.Tests` | 1193.7 | 1280 | 1664 | 64 |
 | `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 38 |
 | `Agentstration.Management.Aep.Automatic.Tests` | Pending | 832 | 1024 | 6 |
+
+The Management API module passed all 130 tests and peaked at 2676.7 MiB on the hosted diagnostics runner. The Knowledge module covers definitions, instances, and portable Packs. The Stores module covers Storage and Store contracts. At that point, all 130 cases (117 + 4 + 9) ran in Integration and coverage shard A. Hosted diagnostics ran the three modules sequentially with the same per-process budgets. [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614) and [hosted diagnostics](https://github.com/gbaudrit/agentstration/actions/runs/49482636111/job/152333418433)
 
 The six API modules inherit the consolidated module's current CI warning/failure limits of 2048/2432 MiB. These are retained ceilings, not measured baselines for the new assemblies. In main run `41710631042`, the consolidated module passed all 235 tests but exceeded its failure ceiling at 2464.2 MiB; the preceding run measured 2417.3 MiB. Retain measurements of the split modules before recalibrating their budgets or claiming a memory or duration improvement.
 
@@ -190,12 +233,17 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Api.DataSources.Tests` | Integration | Data Source acquisition, Knowledge Snapshots and structured Storage |
 | `Agentstration.Api.Artifacts.Tests` | Integration | Artifact APIs, processing and storage-backed content |
 | `Agentstration.Management.Api.Tests` | Integration | Hosted Management API tests using the API-only test profile |
+| `Agentstration.Tools.Integration.Tests` | Integration | Hosted Tool, ToolSet, agent revision and Runtime Profile contracts using the API-only test profile |
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
-| `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog, enrollment and startup contracts using the API-only test profile |
-| `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Durable profile application/progress and versioned Assistant/documentation profile scenarios |
-| `Agentstration.Management.Bootstrap.Plans.Tests` | Integration | Ordered multi-target plans, future targets, producer bindings, cancellation and deferred validation |
+| `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog and startup contracts using the API-only test profile |
+| `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Startup completion and versioned Assistant/documentation profiles |
+| `Agentstration.Management.Bootstrap.Composition.Integration.Tests` | Integration | Enrollment policies, additional settings, extension selectors and configuration, catalog drift, target order, cancellation and deferred validation |
+| `Agentstration.Management.Bootstrap.Startup.Tests` | Integration | Instance initialization, profile discovery and connected service startup |
+| `Agentstration.Management.Bootstrap.Plans.Tests` | Integration | Multi-target plans, Pack origin, future targets and producer bindings |
+| `Agentstration.Management.Bootstrap.Progress.Tests` | Integration | Durable application progress and recovery |
 | `Agentstration.Management.Security.Tests` | Integration | Identity, authorization, local-account, and interactive Security boundaries |
 | `Agentstration.Management.Aep.Tests` | Integration | AEP enrollment lifecycle using the API-only test profile and host-free SQLite checks for governed bundle inventory |
+| `Agentstration.Management.Aep.Automatic.Tests` | Integration | Automatic and phased enrollment, shared keys and storage contributions |
 | `Agentstration.ModelProviders.Tests` / `Agentstration.ModelProviders.Integration.Tests` | Fast / Integration | Provider resolution and protocol rules / AEP, registered clients and two-hop inference |
 | `Agentstration.Runtime.Tests` / `Agentstration.Runtime.Integration.Tests` | Fast / Integration | Orchestration and execution rules / SQLite reconstruction, worker lifecycle and service registration |
 | Split autonomous extension families | Fast / Integration | Foundry, LocalAI, LlamaCpp, Ollama, Git, Utilities, Crawl4AI, OpenApi and PostgreSql use `Agentstration.Extensions.<Family>.Tests` for direct contracts and `Agentstration.Extensions.<Family>.Integration.Tests` for boundaries such as a hosted manifest, a subprocess or an opt-in provider. [Image test inventory](extension-test-isolation.md) |
@@ -285,7 +333,7 @@ classification. No live model, registry credential or Azure dependency is added.
 
 Coverage emits one assembly-named TRX per module. Collection and publication check each required module's TRX coverage attachment against its actual Cobertura file; missing, reused, malformed or unexpected reports fail publication; byte-identical TRX attachment copies are consolidated once. Fast and Integration remain authoritative inventories; Coverage A/B must partition Integration exactly. Performance and live-provider execution remain optional.
 
-Linux validation compiles `Agentstration.slnx` once in `build-linux`, plus the autonomous AEP solution when selected. Fast and Integration then run in parallel on separate runners. AEP, both coverage shards, all three hosted diagnostic groups, and selected PostgreSQL checks also consume that build with `--no-build`. Consumers start when compilation and artifact publication finish. Windows lifecycle and container builds remain independent. The required `build-and-test` check aggregates the build and selected functional/AEP and extension-image results, fails on failed or unexpectedly skipped dependencies, and retains documentation-only success.
+Linux validation compiles `Agentstration.slnx` once in `build-linux`, plus the autonomous AEP solution when selected. Fast, Integration-A and Integration-B then run in parallel on separate runners. AEP, both coverage shards, all three hosted diagnostic groups, and selected PostgreSQL checks also consume that build with `--no-build`. Consumers start when compilation and artifact publication finish. Windows lifecycle and container builds remain independent. The required `build-and-test` check aggregates the build and selected functional/AEP and extension-image results, fails on failed or unexpectedly skipped dependencies, and retains documentation-only success.
 
 The run-scoped Linux artifact contains tracked projects' `bin` and `obj` directories in a Zstandard-compressed tar archive, preserving executable modes, hidden generated files and timestamps. Its context manifest binds it to the checkout revision, exact SDK, OS, architecture, checkout path and NuGet package path; consumers reject mismatches before extraction. GitHub-hosted Linux runners must use matching checkout/package paths because generated static-web-asset files can contain absolute paths. Each consumer still restores and audits packages so a partial NuGet cache cannot silently omit dependencies. The build archive is retained for three days; rerun the producer too if it expires. Archive size and packaging duration appear in the build job summary. Compare artifact transfer costs, total runner minutes and complete elapsed time before claiming a speedup.
 

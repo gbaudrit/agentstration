@@ -33,6 +33,11 @@ public sealed record RuntimeExecutionToolMaterial(
     public Guid? ProviderUid { get; init; }
     public long? ProviderGeneration { get; init; }
     public RuntimeToolExecutionPolicy? Execution { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool UsesDataSourceQueryCursor { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string? CanonicalToolId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool RequiresBoundApproval => RequiresApproval && CanonicalToolId is not null;
 }
 
 public sealed record RuntimeExecutionAgentMaterial(
@@ -60,6 +65,14 @@ public sealed record RuntimeExecutionAgentMaterial(
     public DataContractDefinition? OutputContract { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
+    [System.Text.Json.Serialization.JsonIgnore] public bool HasInformationBindings { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<RuntimeContextPreparationMaterial> ContextPreparations { get; init; } = [];
+}
+
+public sealed record RuntimeContextPreparationMaterial(string Name, string Digest, RuntimeExecutionToolMaterial Tool,
+    JsonElement Arguments, string OutputPointer, int MaximumBytes)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string? ProducerDigest { get; init; }
 }
 
 public abstract record RuntimeExecutionMaterial(
@@ -72,6 +85,7 @@ public abstract record RuntimeExecutionMaterial(
     Guid PrincipalId,
     string RunId)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ResourceScopeRef ScopeRef { get; init; } = WorkspaceId.Value == Guid.Empty
         ? ResourceScopeRef.Instance
         : ResourceScopeRef.Workspace(WorkspaceId.Value);
@@ -120,6 +134,8 @@ public sealed record RuntimeRootFlowExecutionMaterial(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? CompletedGraphSteps { get; init; }
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> ContextParticipants { get; init; }
+        = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
     public string? FlowScopeRef { get; init; }
     public RuntimeDeferredToolResume? DeferredResume { get; init; }
     public DateTimeOffset? DeferredWorkflowDeadline { get; init; }
@@ -160,6 +176,11 @@ public interface IRuntimeExecutionMaterialResolver
         Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
 
     Task<RuntimeExecutionMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken);
+
+    /// <summary>Revalidate the assigned Run's protected origin and current authority for a checkpoint or Artifact.</summary>
+    Task ValidateAccessAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken) =>
+        ResolveAsync(assignment, cancellationToken);
+
     Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,

@@ -30,7 +30,7 @@ export class GovernedKnowledgePage {
   public get pinnedAssignment(): Locator { return this.page.getByTestId(TestIds.governedKnowledge.activeAssignments); }
 
   public async publishExposure(consoleUrl: string, knowledge: string, scope: string, text: ExpectedText['governedKnowledge']): Promise<void> {
-    const url = new URL(`/knowledge-sources/${knowledge}`, consoleUrl);
+    const url = new URL(`/data-projections/${knowledge}`, consoleUrl);
     url.search = new URLSearchParams({ namespace: 'default', context: scope, scopeRef: scope }).toString();
     url.hash = 'tools';
     await this.page.goto(url.toString());
@@ -43,7 +43,7 @@ export class GovernedKnowledgePage {
     await expect(versionField).toBeEditable();
     await publication.getByTestId(TestIds.governedKnowledge.confirmPublication).click();
     await expect(exposurePanel.getByTestId(TestIds.governedKnowledge.toolLink)).toHaveCount(6);
-    const response = await this.page.request.get(`${consoleUrl}/api/knowledgesources/${knowledge}/tool-exposure?scopeRef=${encodeURIComponent(scope)}`);
+    const response = await this.page.request.get(`${consoleUrl}/api/projections/${knowledge}/tool-exposure?scopeRef=${encodeURIComponent(scope)}`);
     await status(response, 200);
     const exposure = await response.json() as Exposure;
     expect(exposure.toolSetVersion).toBe('1.0.0');
@@ -97,7 +97,7 @@ export class GovernedKnowledgePage {
   }
 
   public async assignSubset(consoleUrl: string, knowledge: string, scope: string, text: ExpectedText['governedKnowledge']): Promise<AgentPinEvidence> {
-    const response = await this.page.request.get(`${consoleUrl}/api/knowledgesources/${knowledge}/tool-exposure?scopeRef=${encodeURIComponent(scope)}`);
+    const response = await this.page.request.get(`${consoleUrl}/api/projections/${knowledge}/tool-exposure?scopeRef=${encodeURIComponent(scope)}`);
     await status(response, 200);
     const exposure = await response.json() as Exposure;
     // The materialized search member is chosen by its invariant capability route.
@@ -228,9 +228,9 @@ export class GovernedKnowledgePage {
 
   public async exerciseExposureFailures(consoleUrl: string, knowledge: string, scope: string,
     text: ExpectedText['governedKnowledge'], locale: SupportedTestLocale): Promise<void> {
-    const source = await (await this.get(consoleUrl, `/api/knowledgesources/${knowledge}`, scope)).json() as { definition: Record<string, unknown> };
-    const createSource = async (name: string, enabled: boolean) => this.post(consoleUrl, '/api/knowledgesources', scope, {
-      name, namespace: 'default', scopeRef: scope, properties: { ...source.definition, displayName: name, enabled },
+    const source = await (await this.get(consoleUrl, `/api/projections/${knowledge}`, scope)).json() as { definition: Record<string, unknown> };
+    const createSource = async (name: string, enabled: boolean) => this.post(consoleUrl, '/api/projections', scope, {
+      name, namespace: 'default', scopeRef: scope, definition: { ...source.definition, displayName: name, enabled },
     }, 201);
     const unavailable = `${knowledge}-not-ready`;
     await createSource(unavailable, false);
@@ -238,7 +238,7 @@ export class GovernedKnowledgePage {
     const exposure = this.page.getByTestId(TestIds.governedKnowledge.exposure);
     await expect(exposure.getByRole('button', { name: text.publishExposure, exact: true })).toBeDisabled();
     await expect(exposure.locator('.inline-warning').filter({ hasText: text.notReadyHelp })).toBeVisible();
-    const rejected = await this.post(consoleUrl, `/api/knowledgesources/${unavailable}/tool-exposure`, scope, { version: '1.0.0' }, 422);
+    const rejected = await this.post(consoleUrl, `/api/projections/${unavailable}/tool-exposure`, scope, { version: '1.0.0' }, 422);
     expect((await rejected.json() as { type: string }).type).toContain('knowledge_source_not_ready');
 
     const conflict = `${knowledge}-conflict`;
@@ -252,7 +252,7 @@ export class GovernedKnowledgePage {
     await this.openTools(consoleUrl, conflict, scope);
     await expect(exposure.getByRole('button', { name: text.publishExposure, exact: true })).toBeDisabled();
     await expect(exposure.locator('.inline-warning').filter({ hasText: 'knowledge_source_tool_set_conflict' })).toBeVisible();
-    const conflicting = await this.post(consoleUrl, `/api/knowledgesources/${conflict}/tool-exposure`, scope, { version: '1.0.0' }, 422);
+    const conflicting = await this.post(consoleUrl, `/api/projections/${conflict}/tool-exposure`, scope, { version: '1.0.0' }, 422);
     expect((await conflicting.json() as { type: string }).type).toContain('knowledge_source_tool_set_conflict');
     expect(await (await this.get(consoleUrl, `/api/toolsets/${conflict}.access`, scope)).json()).toEqual(foreign);
 
@@ -279,7 +279,7 @@ export class GovernedKnowledgePage {
       await expect(denied).toContainText(text.resourceForbidden);
       await expect(reader.getByTestId(TestIds.governedKnowledge.exposure)).toHaveCount(0);
       await expect(reader.locator('.resource-details-navigation')).toHaveCount(0);
-      await status(await reader.request.post(this.url(consoleUrl, `/api/knowledgesources/${restricted}/tool-exposure`, scope), {
+      await status(await reader.request.post(this.url(consoleUrl, `/api/projections/${restricted}/tool-exposure`, scope), {
         data: { version: '1.0.0' },
       }), 403);
       await reader.goto(this.toolSetUrl(consoleUrl, `${knowledge}.access`, scope));
@@ -290,7 +290,7 @@ export class GovernedKnowledgePage {
       await expect(reader.locator('#blazor-error-ui')).not.toBeVisible();
     } finally { await readerContext.close(); }
     expect(await (await this.get(consoleUrl, `/api/toolsets/${knowledge}.access`, scope)).json()).toEqual(current);
-    const noExposure = await this.page.request.get(this.url(consoleUrl, `/api/knowledgesources/${restricted}/tool-exposure`, scope));
+    const noExposure = await this.page.request.get(this.url(consoleUrl, `/api/projections/${restricted}/tool-exposure`, scope));
     await status(noExposure, 422);
     expect((await noExposure.json() as { type: string }).type).toContain('knowledge_source_tool_exposure_not_found');
     await this.openToolSet(consoleUrl, `${knowledge}.access`, scope);
@@ -302,7 +302,7 @@ export class GovernedKnowledgePage {
     return url.toString();
   }
   private toolsUrl(consoleUrl: string, knowledge: string, scope: string): string {
-    const url = new URL(`/knowledge-sources/${knowledge}`, consoleUrl);
+    const url = new URL(`/data-projections/${knowledge}`, consoleUrl);
     url.search = new URLSearchParams({ namespace: 'default', context: scope, scopeRef: scope }).toString();
     url.hash = 'tools';
     return url.toString();

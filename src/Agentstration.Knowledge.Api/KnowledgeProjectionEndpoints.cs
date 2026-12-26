@@ -1,3 +1,4 @@
+using Agentstration.Api.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
@@ -11,20 +12,18 @@ internal static class KnowledgeProjectionEndpoints
 {
     private const string ProblemBase = "https://agentstration.dev/problems/";
 
-    public static void Map(RouteGroupBuilder sources, RouteGroupBuilder projections)
+    public static void Map(RouteGroupBuilder definitions, IEndpointRouteBuilder endpoints)
     {
-        sources.MapPost("/{name}/projections", StartAsync)
-            .WithSummary("Project exact Data Source acquisitions into an immutable Knowledge Snapshot")
+        definitions.MapPost("/{name}/runs", StartAsync)
             .Produces<KnowledgeProjectionResource>(StatusCodes.Status202Accepted)
+            .WithSummary("Start a Projection run against exact inputs")
             .RequireAuthorization(AgentstrationPolicies.CanExecuteRuns);
-        sources.MapGet("/{name}/projections", ListAsync)
-            .WithSummary("List Knowledge projection history")
+        definitions.MapGet("/{name}/runs", ListAsync)
             .Produces<IEnumerable<KnowledgeProjectionResource>>()
+            .WithSummary("List Projection runs")
             .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
-        projections.MapGet("/{id}", GetAsync)
-            .WithSummary("Get a Knowledge projection")
-            .Produces<KnowledgeProjectionResource>()
-            .RequireAuthorization(AgentstrationPolicies.CanReadRuns);
+        endpoints.MapGet("/api/projection-runs/{id}", GetAsync).Produces<KnowledgeProjectionResource>()
+            .WithSummary("Read the state and provenance of a Projection run").RequireAuthorization(AgentstrationPolicies.CanReadRuns);
     }
 
     private static Task<IResult> StartAsync(
@@ -39,7 +38,7 @@ internal static class KnowledgeProjectionEndpoints
             var stored = await service.AdmitAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), body, cancellationToken);
             response.Headers.Location = Location(stored.Value);
             response.Headers.ETag = stored.ETag;
-            return Results.Json(stored.Value, statusCode: StatusCodes.Status202Accepted);
+            return Results.Json(stored.Value with { TransformationInputAccess = null }, statusCode: StatusCodes.Status202Accepted);
         });
 
     private static Task<IResult> ListAsync(
@@ -48,7 +47,8 @@ internal static class KnowledgeProjectionEndpoints
         string? scopeRef,
         KnowledgeProjectionService service,
         CancellationToken cancellationToken) => ExecuteAsync(async () => Results.Ok(
-            await service.ListAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), cancellationToken)));
+            (await service.ListAsync(new(name, ResourceNamespace.Parse(@namespace), ParseScope(scopeRef)), cancellationToken))
+                .Select(run => run with { TransformationInputAccess = null })));
 
     private static Task<IResult> GetAsync(
         string id,
@@ -59,27 +59,33 @@ internal static class KnowledgeProjectionEndpoints
         {
             var stored = await service.GetAsync(id, ResourceNamespace.Parse(@namespace), cancellationToken);
             response.Headers.ETag = stored.ETag;
-            return Results.Ok(stored.Value);
+            return Results.Ok(stored.Value with { TransformationInputAccess = null });
         });
 
     private static string Location(KnowledgeProjectionResource value) =>
-        $"/api/knowledgeprojections/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString(value.Namespace.Value)}";
+        $"/api/projection-runs/{Uri.EscapeDataString(value.Name)}?namespace={Uri.EscapeDataString(value.Namespace.Value)}";
 
-    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
+    internal static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
     {
         try { return await action(); }
         catch (KnowledgeProjectionException exception)
         {
             var status = exception.Code switch
             {
-                "knowledge_projection_not_found" or "knowledge_projection_source_not_found" => 404,
-                "knowledge_projection_activation_conflict" or "knowledge_projection_idempotency_conflict" => 409,
+                "knowledge_projection_not_found" or "knowledge_projection_source_not_found" or "projection_definition_not_found"
+                    or "knowledge_definition_not_found" or "knowledge_binding_unavailable" or "knowledge_instance_not_found" => 404,
+                "knowledge_projection_activation_conflict" or "knowledge_projection_idempotency_conflict"
+                    or "knowledge_instance_conflict" or "knowledge_instance_adoption_required" => 409,
                 "knowledge_projection_capacity" => 429,
                 "knowledge_projection_publication_pending" => 503,
+                "projection_access_denied" or "knowledge_version_unavailable" or "knowledge_target_denied" => 403,
                 _ => 422
             };
             return Problem(exception.Code, "Invalid Knowledge projection", status, exception.Message);
         }
+        catch (KnowledgeSourceValidationException exception) { return Problem(exception.Code, "Invalid Projection definition", 422, exception.Message); }
+        catch (Agentstration.Stores.StoreException exception)
+        { return Problem(exception.Code, "Invalid Store binding", exception.Status, exception.Message); }
         catch (ResourceScopeAccessDeniedException exception)
         { return Problem("resource-scope-access-denied", "Resource scope access denied", 403, exception.Message); }
         catch (ResourceConcurrencyException exception)

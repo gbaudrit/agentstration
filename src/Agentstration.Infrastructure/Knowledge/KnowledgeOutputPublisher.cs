@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.Artifacts.Contracts;
 using Agentstration.Asc.Abstractions;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
@@ -12,20 +11,21 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Knowledge;
 
 public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publications, IResourceStore resources,
     IArtifactDurableStore durable, IAuthorizationService authorization, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IStoredArtifactRegistrar artifacts, TimeProvider? clock = null, StorageContentOptions? options = null,
-    IStructuredIngestion? ingestion = null, IDataSpacePublicationQuery? queries = null, AscStructuredIngestionLimits? ingestionLimits = null,
+    IStructuredIngestion? ingestion = null, IStorePublicationQuery? queries = null, AscStructuredIngestionLimits? ingestionLimits = null,
     ArtifactStorageReferenceLimits? referenceLimits = null, KnowledgeAccessOptions? knowledgeOptions = null) : IKnowledgeOutputPublisher
 {
     private static KnowledgeProjectionException DocumentLimit(int received, int maximum) => new(
         "knowledge_output_document_limit", FormattableString.Invariant(
             $"Knowledge publication: received {received} documents; the effective publication limit is {maximum}."));
 
-    public async Task<KnowledgePublishedOutput> PublishAsync(KnowledgeSourceResource source,
+    public async Task<KnowledgePublishedOutput> PublishAsync(ProjectionResource source,
         KnowledgeProjectionResource projection, KnowledgeProjectionManifest manifest,
         IProgress<(int Processed, int Total)>? progress, CancellationToken cancellationToken)
     {
@@ -106,7 +106,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                         throw DocumentLimit(accepted, structuredLimit);
                     prepared.Add((item, receipt));
                 }
-                catch (DataSpaceException exception) { throw PublicationError(exception); }
+                catch (StoreException exception) { throw PublicationError(exception); }
                 continue;
             }
 
@@ -145,7 +145,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 : await publications.PrepareAsync(target!, projection.Name + ":" + item.ArtifactId, bytes, cancellationToken);
             result.Add(new()
             {
-                Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, item.ArtifactId),
+                Contribution = KnowledgeContributions.ForPublication(source.Uid, projection, item),
                 ArtifactId = item.ArtifactId,
                 Content = reference,
                 DataContract = contract,
@@ -164,7 +164,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             try
             {
                 var schema = await queries!.DescribeRecordSchemaAsync(plan.Destination, plan.EntitySetUid, cancellationToken);
-                var record = DataContracts.Declared(schema, $"dataspace:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
+                var record = DataContracts.Declared(schema, $"store:{plan.Destination.Uid:N}/{plan.Destination.ModelRevisionUid:N}/{plan.EntitySetUid:N}", "application/json")!
                     with
                 { Validated = true };
                 foreach (var (_, receipt) in prepared)
@@ -174,12 +174,14 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 var total = prepared.Sum(item => item.Receipt.Count);
                 foreach (var (item, receipt) in prepared)
                 {
+                    // Only the completed Projection can advance the producer head, after every
+                    // publication has been retained, registered and attached to its Snapshot.
                     await ingestion!.SealAsync(plan, receipt, cancellationToken);
                     var reference = await ingestion.RetainAsync(plan, receipt, cancellationToken);
                     result.Add(new()
                     {
                         ArtifactId = item.ArtifactId,
-                        Contribution = KnowledgeContributions.ForArtifact(source.Uid, projection.Inputs, item.ArtifactId),
+                        Contribution = KnowledgeContributions.ForPublication(source.Uid, projection, item),
                         Content = reference,
                         DataContract = JsonRecordProjection.Collection(record, allowEmpty: true, maximumRecords: receipt.Count),
                         RecordContract = record,
@@ -194,7 +196,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 }
                 progress?.Report((total, total));
             }
-            catch (DataSpaceException exception) { throw PublicationError(exception); }
+            catch (StoreException exception) { throw PublicationError(exception); }
             catch (ArtifactValidationException exception) { throw new KnowledgeProjectionException(exception.Code, exception.Message, exception); }
         }
         // Validate and prepare the complete set before sealing any newly written output.
@@ -204,7 +206,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             foreach (var item in result)
             {
                 var reference = item.Content!;
-                if (reference.DataSpace is null && sealedPublications.Add(reference.Key))
+                if (reference.Store is null && sealedPublications.Add(reference.Key))
                     await publications.SealAsync(reference, cancellationToken);
             }
         }
@@ -228,6 +230,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                         Provenance: item.Provenance), cancellationToken);
                 catalogued.Add(item with
                 {
+                    PreparedArtifactId = projection.KnowledgeVersion is null ? null : item.ArtifactId,
                     ArtifactId = artifact.ArtifactId.ToString(),
                     ProducerFlowRunId = artifact.ProducerFlowRunId,
                     ProducerFlowStepId = artifact.ProducerFlowStepId,
@@ -258,7 +261,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
             progress.Report((completed + value.Processed, completed + value.Total));
     }
 
-    private static KnowledgeProjectionException PublicationError(DataSpaceException error) => error.Status is 503 or 504
-        ? new("knowledge_projection_publication_pending", "The DataSpace publication will resume with its original identity.", error)
+    private static KnowledgeProjectionException PublicationError(StoreException error) => error.Status is 503 or 504
+        ? new("knowledge_projection_publication_pending", "The Store publication will resume with its original identity.", error)
         : new(error.Code, error.Message, error);
 }

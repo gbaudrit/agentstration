@@ -326,8 +326,10 @@ public sealed class DataSourceAcquisitionFlowGateway(FlowRunService runs, IReque
                 null,
                 null,
                 null,
-                Scope(request.WorkspaceId, request.TenantId, request.PrincipalId) with { LogicalScopeRef = request.LogicalScopeRef })
+                Scope(request.WorkspaceId, request.TenantId, request.PrincipalId) with
+                { LogicalScopeRef = request.LogicalScopeRef, Delegation = request.VerifiedOrigin?.Delegation })
             {
+                VerifiedOrigin = request.VerifiedOrigin,
                 DefinitionScopeRef = request.Flow.ScopeRef,
                 CausalParentStepName = request.Parent?.StepName,
                 DefinitionUseScopeRef = request.Flow.DefinitionUseScopeRef,

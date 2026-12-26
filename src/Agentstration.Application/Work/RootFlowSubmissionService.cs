@@ -42,6 +42,7 @@ public sealed record RootFlowRunRequest(
     string? TriggerMessageId,
     FlowRunScope Scope)
 {
+    public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public ToolInvocationOwner? ToolInvocationOwner { get; init; }
     public DateTimeOffset? ToolExecutionDeadline { get; init; }
     public bool? PersistToolArguments { get; init; }
@@ -84,6 +85,8 @@ public sealed record SubmitRootFlowCommand(
     string? TriggerMessageId = null,
     WorkItemId? WorkItemId = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public WorkItemId? WorkAnchor { get; init; }
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
     public ToolInvocationOwner? ToolInvocationOwner { get; init; }
     public DateTimeOffset? ToolExecutionDeadline { get; init; }
@@ -180,6 +183,15 @@ public sealed class RootFlowSubmissionService(
         }
 
         var resolved = await targets.ResolveAsync(scope, command.Target, command.Input, command.SecretInputs, cancellationToken);
+        var verified = command.VerifiedOrigin ?? (ExecutionOriginEvidence.User(scope.PrincipalId, runId, LogicalContextKind.FlowRun)
+            with
+        { Delegation = scope.Delegation });
+        if (!verified.IsValid || command.Origin == FlowInvocationOrigin.Trigger && verified.Identity.Kind != InitiatorKind.Trigger)
+            throw new WorkValidationException("work_origin_invalid", "The execution requires a verified origin.");
+        verified = verified.WithCurrentContext(LogicalContextKind.FlowRun, runId)
+            .WithContext(LogicalContextKind.Interaction, command.InteractionId);
+        if (command.WorkAnchor is not null || !verified.Contexts.Any(context => context.Kind == LogicalContextKind.Work))
+            verified = verified.WithContext(LogicalContextKind.Work, (command.WorkAnchor ?? workItemId).ToString());
         var correlation = string.IsNullOrWhiteSpace(command.CorrelationId)
             ? $"flow:{workItemId.Value:N}"
             : command.CorrelationId;
@@ -225,7 +237,8 @@ public sealed class RootFlowSubmissionService(
         {
             ExecutionScopeRef = scope.ScopeRef,
             RootToolInvocationOwner = command.ToolInvocationOwner,
-            RootToolExecutionDeadline = command.ToolExecutionDeadline
+            RootToolExecutionDeadline = command.ToolExecutionDeadline,
+            VerifiedOrigin = verified
         };
 
         StoredWorkItem stored;
@@ -278,6 +291,7 @@ public sealed class RootFlowSubmissionService(
             scope)
         {
             ToolInvocationOwner = request.RootToolInvocationOwner,
+            VerifiedOrigin = request.VerifiedOrigin,
             ToolExecutionDeadline = request.RootToolExecutionDeadline,
             PersistToolArguments = ReadToolArgumentRetention(request.Metadata),
             PersistToolResponses = ReadToolResponseRetention(request.Metadata),
@@ -320,6 +334,7 @@ public sealed class RootFlowSubmissionService(
             scope)
         {
             SecretInputs = command.SecretInputs,
+            VerifiedOrigin = item.VerifiedOrigin,
             ToolInvocationOwner = command.ToolInvocationOwner,
             ToolExecutionDeadline = command.ToolExecutionDeadline,
             PersistToolArguments = ReadToolArgumentRetention(item.Metadata),

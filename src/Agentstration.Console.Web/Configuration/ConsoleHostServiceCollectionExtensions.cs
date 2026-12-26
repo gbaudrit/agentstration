@@ -49,6 +49,7 @@ public static class ConsoleHostServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Scoped<IConsoleContextSwitchResolver, ConsoleContextSwitchResolver>());
         services.Replace(ServiceDescriptor.Scoped<IResourceSearchProvider, ConsoleResourceSearchProvider>());
         services.AddAgentstrationFlowDesigner();
+        services.AddScoped<PackInformationTargets>();
         services.AddScoped<PlatformDashboardService>();
         services.Replace(ServiceDescriptor.Scoped<IPlatformStatusProvider>(provider => provider.GetRequiredService<PlatformDashboardService>()));
         services.AddScoped<IFlowDesignerBackend, FlowDesignerBackend>();
@@ -91,6 +92,8 @@ public static class ConsoleHostServiceCollectionExtensions
         AddClient<ToolsApiClient, IToolsClient>(services, configured.ManagementApi);
         AddClient<ToolSetsApiClient, IToolSetsClient>(services, configured.ManagementApi);
         AddClient<KnowledgeSourcesApiClient, IKnowledgeSourcesClient>(services, configured.ManagementApi);
+        AddClient<KnowledgeDefinitionsApiClient, KnowledgeDefinitionsApiClient>(services, configured.ManagementApi);
+        AddClient<DataSourcesApiClient, IDataSourcesClient>(services, configured.ManagementApi);
         AddClient<ArtifactsApiClient, IArtifactsClient>(services, configured.ManagementApi);
         AddClient<ToolCategoriesApiClient, IToolCategoriesClient>(services, configured.ManagementApi);
         AddClient<ToolDefinitionsApiClient, IToolDefinitionsClient>(services, configured.ManagementApi);
@@ -105,7 +108,7 @@ public static class ConsoleHostServiceCollectionExtensions
         AddClient<StoragesApiClient, IStorageTypesClient>(services, configured.ManagementApi);
         AddClient<SchemasApiClient, ISchemasClient>(services, configured.ManagementApi, resilient: false);
         AddClient<StructuredModelsApiClient, IStructuredModelsClient>(services, configured.ManagementApi, resilient: false);
-        AddClient<DataSpacesApiClient, IDataSpacesClient>(services, configured.ManagementApi, resilient: false);
+        AddClient<StoresApiClient, IStoresClient>(services, configured.ManagementApi, resilient: false);
         AddClient<ResourceScopeInventoryApiClient, IResourceScopeInventoryClient>(services, configured.ManagementApi);
         AddClient<ResourceAccessPolicyApiClient, IResourceAccessPolicyClient>(services, configured.ManagementApi);
         AddClient<ManagementApiClient, IAgentRunnerManagementClient>(services, configured.ManagementApi);

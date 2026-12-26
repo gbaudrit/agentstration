@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "hindsight",
+  "extensionId": "agentstration.extensions.hindsight",
+  "project": "src/extensions/Agentstration.Extensions.Hindsight/Agentstration.Extensions.Hindsight.csproj",
+  "entrypoint": "Agentstration.Extensions.Hindsight.dll",
+  "dockerfile": "Dockerfile.extension",
+  "versionFile": "src/extensions/Agentstration.Extensions.Hindsight/version.txt",
+  "testProject": "tests/Agentstration.Extensions.Hindsight.Tests/Agentstration.Extensions.Hindsight.Tests.csproj",
+  "testFilter": "FullyQualifiedName~Agentstration.Extensions.Hindsight.Tests",
+  "imageName": "extension-hindsight",
+  "platform": "linux/amd64",
+  "aepVersion": "agentstration.io/v1",
+  "contributionKind": "storeTypes",
+  "contributionId": "hindsight-bank-recall",
+  "contributions": {
+    "tools": ["recall"],
+    "connectedServiceTypes": ["hindsight"],
+    "storageTypes": ["hindsight"],
+    "storeTypes": ["hindsight-bank-recall"]
+  },
+  "smokeEnvironment": {
+    "Hindsight__AllowedClients__0": "agentstration-development",
+    "Hindsight__AllowedHosts__0": "localhost",
+    "Hindsight__ReflectEnabled": "false"
+  }
+}

@@ -380,6 +380,14 @@
   <data name="AgentActivity.FlowRunStarted" xml:space="preserve"><value>Exécution d’agent démarrée</value></data>
   <data name="AgentActivity.FlowRunCompleted" xml:space="preserve"><value>Exécution d’agent terminée</value></data>
   <data name="AgentActivity.FlowRunFailed" xml:space="preserve"><value>Échec de l’exécution d’agent</value></data>
+  <data name="AgentActivity.FailureDetail" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="Error.DataSourceExecutionContext" xml:space="preserve"><value>L’agent n’a pas pu préparer sa source de données, car l’exécution ne dispose d’aucun espace de travail opérationnel.</value></data>
+  <data name="Error.RuntimeAuthorizationDenied" xml:space="preserve"><value>L’accès requis pour cette exécution d’agent a été refusé.</value></data>
+  <data name="Error.AgentKnowledgeInvalid" xml:space="preserve"><value>Vérifiez la liaison de connaissances sélectionnée par cet agent.</value></data>
+  <data name="Error.AgentPrivateStoreInvalid" xml:space="preserve"><value>Vérifiez le stockage privé sélectionné par cet agent.</value></data>
+  <data name="Error.AgentToolNameCollision" xml:space="preserve"><value>Les noms d’outils de l’agent entrent en conflit ou dépassent la longueur autorisée.</value></data>
+  <data name="Error.KnowledgeToolChanged" xml:space="preserve"><value>Vérifiez l’outil de connaissances sélectionné. Son contrat publié a changé ou n’est plus disponible.</value></data>
+  <data name="Error.AgentExecutionFailed" xml:space="preserve"><value>Une erreur inattendue a interrompu l’exécution de l’agent.</value></data>
   <data name="AgentActivity.FlowRunCancelled" xml:space="preserve"><value>Exécution d’agent annulée</value></data>
   <data name="AgentActivity.FlowRunTimedOut" xml:space="preserve"><value>Délai de l’exécution d’agent dépassé</value></data>
   <data name="ToolInput.Unknown" xml:space="preserve"><value>Le paramètre {0} n’est pas déclaré dans le schéma publié.</value></data>

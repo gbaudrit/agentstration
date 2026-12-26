@@ -1,11 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.ConnectedServices.Contracts;
-using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.DataSources.Contracts;
 
@@ -424,13 +424,16 @@ public sealed record DataSourceAcquisitionProgress(string StepName, string State
 public sealed record DataSourceExpandedArtifact(string Identity, string? Name,
     Agentstration.Schemas.ResolvedDataContract? DataContract, IReadOnlyDictionary<string, string>? Provenance);
 
-public sealed record DataSourceAcquisitionResource : Resource
+public sealed record DataSourceAcquisitionResource : Resource, IExecutionOriginRecord
 {
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
     public Agentstration.Flows.FlowRunParent? ParentFlow { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DataSourceAcquisitionProgress? Progress { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? PublicationSealedAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProducerPublicationPending { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StructuredIngestionReceipt? StructuredReceipt { get; init; }
     public Agentstration.Schemas.ResolvedDataContract? RecordContract { get; init; }

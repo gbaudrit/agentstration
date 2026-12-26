@@ -96,6 +96,43 @@ public sealed class PackProjectFoundationTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Preview", "Build 1.2.3 is ready for the selected scope.", "Installed publisher/pack-name in the selected scope.")]
+    [DataRow("fr-FR", "Prévisualiser", "Le build 1.2.3 est prêt pour le périmètre sélectionné.", "publisher/pack-name installé dans le périmètre sélectionné.")]
+    public async Task FirstBuildInstallationUsesTheScopedStorageChosenInThePreview(string culture, string preview, string ready, string installed)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new Handler { Bindings = [PackCatalogHandler.StorageBinding] };
+        using var context = Context(api);
+        var page = Render(context, api);
+        page.WaitForElement("[data-testid=pack-project-identity-summary]");
+        await Select(page, "builds");
+        page.FindAll("button").Single(button => button.TextContent.Trim() == preview).Click();
+        var select = page.WaitForElement(".studio-bindings select");
+        Assert.AreEqual(ready, page.Find("[data-testid=pack-project-status]").TextContent);
+        Assert.IsTrue(page.Find("[data-testid=pack-project-install]").HasAttribute("disabled"));
+
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.BackupSelection });
+        var descriptionId = select.GetAttribute("aria-describedby");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(descriptionId));
+        Assert.AreEqual("Shared documentation — /instance · catalog/docs-backup", page.Find($"#{descriptionId}").TextContent);
+
+        await page.Find(".studio-bindings .field-clear").ClickAsync(new());
+        Assert.IsTrue(string.IsNullOrEmpty(select.GetAttribute("aria-describedby")));
+        Assert.IsEmpty(page.FindAll($"#{descriptionId}"));
+        Assert.IsTrue(page.Find("[data-testid=pack-project-install]").HasAttribute("disabled"));
+
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.Selection });
+        Assert.AreEqual(descriptionId, select.GetAttribute("aria-describedby"));
+        Assert.AreEqual("Shared documentation — /instance · catalog/docs", page.Find($"#{descriptionId}").TextContent);
+        Assert.IsFalse(page.Find("[data-testid=pack-project-install]").HasAttribute("disabled"));
+        await page.Find("[data-testid=pack-project-install]").ClickAsync(new());
+        Assert.IsNotNull(api.Install);
+        Assert.AreEqual(installed, page.Find("[data-testid=pack-project-status]").TextContent);
+        Assert.IsFalse(api.Install.ReplaceExisting);
+        Assert.AreEqual(new ResourceReference("docs", ResourceScopeRef.Instance, new("catalog")), api.Install.Bindings!.Single().Target);
+    }
+
+    [TestMethod]
     public async Task InstallationSwitchDraftIsRetainedAndExplicitlyDiscardableWithoutChangingMetadata()
     {
         using var api = new Handler { AlreadyInstalled = true }; using var context = Context(api); var page = Render(context, api); page.WaitForElement("[data-testid=pack-project-identity-summary]");
@@ -111,6 +148,7 @@ public sealed class PackProjectFoundationTests
     private static BunitContext Context(Handler api)
     {
         var context = new BunitContext().WithCollectionPresentation(); context.JSInterop.Mode = JSRuntimeMode.Loose; context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        PackCatalogHandler.Register(context);
         context.Services.AddSingleton(new ConsoleContextState(new Provider())); context.Services.AddSingleton<IPacksClient>(new PacksApiClient(new HttpClient(api) { BaseAddress = new("http://localhost/") }));
         var navigation = context.Services.GetRequiredService<NavigationManager>(); navigation.NavigateTo("http://localhost/pack-projects/" + api.Resource.Uid);
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js"); module.Setup<string>("currentLocation", _ => true).SetResult(navigation.Uri);
@@ -129,6 +167,8 @@ public sealed class PackProjectFoundationTests
         public string Etag { get; set; } = "\"first\""; public bool WriteFailure { get; set; }
         public bool BuildFailure { get; set; }
         public bool AlreadyInstalled { get; set; }
+        public PackBindingPreview[] Bindings { get; init; } = [];
+        public PackBuildInstallRequest? Install { get; private set; }
         public HttpStatusCode? ReadFailure { get; set; }
         public int MetadataWrites { get; private set; }
         public int SourceWrites { get; private set; }
@@ -138,7 +178,31 @@ public sealed class PackProjectFoundationTests
         {
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/builds", StringComparison.Ordinal)) return BuildFailure ? Error(HttpStatusCode.ServiceUnavailable) : Ok(new[] { new PackProjectBuildResource { ApiVersion = ResourceApiVersions.CoreV1, Kind = PackAuthoringKinds.PackProjectBuild, ScopeRef = ResourceScopeRef.Instance, Uid = buildId, Metadata = new() { Name = "immutable-build" }, Definition = new() { ProjectId = Resource.Uid, ProjectRevision = 1, Publisher = "publisher", PackName = "pack-name", Version = "1.2.3", Artifact = new("PRIVATE-STORAGE-KEY", "sha256:build", 123, "public.pack.zip"), CreatedAt = DateTimeOffset.Parse("2030-01-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture) } } });
-            if (path.EndsWith("/preview", StringComparison.Ordinal)) return Ok(new PackInstallationPreview(new() { Publisher = "publisher", Name = "pack-name", Version = "1.2.3" }, [], AlreadyInstalled));
+            if (path.EndsWith("/preview", StringComparison.Ordinal))
+                return Ok(new PackInstallationPreview(new() { Publisher = "publisher", Name = "pack-name", Version = "1.2.3" }, [], AlreadyInstalled)
+                { TargetScope = ResourceScopeKind.Instance, Bindings = Bindings });
+            if (path.EndsWith("/install", StringComparison.Ordinal))
+            {
+                Install = await request.Content!.ReadFromJsonAsync<PackBuildInstallRequest>(token);
+                AlreadyInstalled = true;
+                var installed = Ok(new InstalledPackResource
+                {
+                    ApiVersion = ResourceApiVersions.CoreV1,
+                    Kind = PackKinds.InstalledPack,
+                    ScopeRef = ResourceScopeRef.Instance,
+                    Definition = new()
+                    {
+                        Publisher = "publisher",
+                        PackName = "pack-name",
+                        Version = "1.2.3",
+                        Source = "pack.zip",
+                        InstalledAt = DateTimeOffset.UnixEpoch,
+                        State = InstalledPackState.Installed
+                    }
+                });
+                installed.Headers.TryAddWithoutValidation("ETag", Etag);
+                return installed;
+            }
             if (request.Method == HttpMethod.Get && path.EndsWith("/resources", StringComparison.Ordinal)) return Ok(Documents);
             if (request.Method == HttpMethod.Put)
             {

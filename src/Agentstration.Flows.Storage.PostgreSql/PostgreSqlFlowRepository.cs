@@ -62,7 +62,7 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     private const string RunEventKind = "runEvent";
     private const string InputRequestKind = "inputRequest";
     private const string ToolResponseKind = "toolResponse";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {

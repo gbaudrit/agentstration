@@ -16,7 +16,7 @@ public sealed partial class StructuredPostgreSqlTests
         if (string.IsNullOrEmpty(connection))
             Assert.Inconclusive("Set AGENTSTRATION_TEST_ASC_POSTGRES for the local PostgreSQL lane.");
         var first = Binding();
-        var second = first with { Target = first.Target with { DataSpaceId = Guid.NewGuid().ToString("N") } };
+        var second = first with { Target = first.Target with { StoreUid = Guid.NewGuid().ToString("N") } };
         var firstProvider = new PostgreSqlDocumentProvider(connection, first);
         var secondProvider = new PostgreSqlDocumentProvider(connection, second);
         await firstProvider.InitializeAsync(default);
@@ -92,12 +92,12 @@ public sealed partial class StructuredPostgreSqlTests
         var provider = new PostgreSqlDocumentProvider(connection, binding);
         await provider.InitializeAsync(default);
         var context = Context(binding);
-        context = context with { Policy = context.Policy with { WriteModes = AscDataSpaceWriteModes.All } };
+        context = context with { Policy = context.Policy with { WriteModes = AscStoreWriteModes.All } };
         var key = Guid.NewGuid();
         var other = Guid.NewGuid();
         var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
         JsonElement Record(Guid id, string title) => JsonSerializer.SerializeToElement(new { Id = id, title });
-        var append = new AscDataSpaceWrite("append", deadline, "append", null, [Record(key, "first")]);
+        var append = new AscStoreWrite("append", deadline, "append", null, [Record(key, "first")]);
         var first = await provider.WriteAsync(context, append, default);
         var replay = await provider.WriteAsync(context, append with { NotAfter = deadline.AddSeconds(5) }, default);
         Assert.AreEqual(first.Publication, replay.Publication);
@@ -156,7 +156,7 @@ public sealed partial class StructuredPostgreSqlTests
                 key = new { targetName = "id", sourceName = "id", kind = 0 },
                 properties = properties.Select(name => new { sourceName = name, targetName = name, children = Array.Empty<string>() })
             }));
-        var target = new AscDataSpaceTarget(Guid.NewGuid().ToString("N"), "children", "adoption", model.Digest);
+        var target = new AscStoreTarget(Guid.NewGuid().ToString("N"), "children", "adoption", model.Digest);
         var parent = new AscRelatedSetBinding("parents", "Parents", Mapping("Parents", "/parents", "id", "label", "hidden"), "parent");
         var binding = new AscModelBinding(target, "Children", model, source,
             Mapping("Children", "/children", "id", "parentId"), CsdlDocumentModel.Ingestion)

@@ -30,6 +30,21 @@ public sealed class DeferredToolBatchTests
     }
 
     [TestMethod]
+    public void OnlyContextPreparationStopsOnTheFirstFailedContribution()
+    {
+        var failed = new RuntimeDeferredToolWork(Guid.NewGuid(), "checkpoint", "read", Guid.NewGuid(), 1, "first",
+            Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", DateTimeOffset.UnixEpoch)
+        { OutcomeCode = "deferred_tool_failed", ProtectedResult = "protected-error" };
+        var next = failed with { Id = Guid.NewGuid(), CallId = "second", OutcomeCode = null, ProtectedResult = null };
+        var batch = new RuntimeDeferredToolBatch(Guid.NewGuid(), "checkpoint", [failed, next]);
+
+        Assert.AreEqual(next, batch.Next);
+        Assert.IsNull((batch with { PreparationKey = "context" }).Next);
+        var succeeded = batch.Replace(failed with { OutcomeCode = null, ProtectedResult = "protected-result" });
+        Assert.AreEqual(next, (succeeded with { PreparationKey = "context" }).Next);
+    }
+
+    [TestMethod]
     public void ApprovalWaitUsesASeparateDeadlineFromTheToolAttempt()
     {
         var now = DateTimeOffset.UnixEpoch;

@@ -103,7 +103,7 @@ public static class AwpRuntimeWorkerEndpoints
             throw new RuntimeWorkerDispatchException(AwpErrorCodes.InvalidRequest, "The Worker capability registration is incomplete.");
         if (request.SupportedProtocolVersions.Count is < 1 or > 16
             || !request.SupportedProtocolVersions.Contains(AwpProtocol.Version, StringComparer.Ordinal))
-            throw new RuntimeWorkerDispatchException(AwpErrorCodes.ProtocolVersionUnsupported, "The Worker does not support AWP v1.");
+            throw new RuntimeWorkerDispatchException(AwpErrorCodes.ProtocolVersionUnsupported, $"The Worker does not support AWP {AwpProtocol.Version}.");
         ValidateIdentity(identity, request.Worker.WorkerId, request.Worker.SessionId);
         var capabilities = request.Worker.Capabilities.Select(value => new RuntimeWorkerCapabilityRegistration(
             value.RuntimeKind,
@@ -609,6 +609,7 @@ public static class AwpRuntimeWorkerEndpoints
             var code = exception.Code switch
             {
                 RuntimeAssignmentErrorCodes.RunDeadlineExpired => RuntimeAssignmentErrorCodes.RunDeadlineExpired,
+                RuntimeAssignmentErrorCodes.ExecutionSuspended => AwpProtocol.ExecutionSuspendedCode,
                 RuntimeAssignmentErrorCodes.LeaseExpired => AwpErrorCodes.AssignmentLeaseExpired,
                 RuntimeAssignmentErrorCodes.FencingRejected => AwpErrorCodes.AssignmentFenced,
                 RuntimeAssignmentErrorCodes.TerminalConflict => AwpErrorCodes.TerminalConflict,
@@ -617,6 +618,7 @@ public static class AwpRuntimeWorkerEndpoints
                 RuntimeAssignmentErrorCodes.ReplayConflict => AwpErrorCodes.ReplayConflict,
                 RuntimeAssignmentErrorCodes.LimitExceeded => AwpErrorCodes.LimitExceeded,
                 RuntimeAssignmentErrorCodes.LeaseTooShort => AwpErrorCodes.AssignmentLeaseTooShort,
+                RuntimeAssignmentErrorCodes.CancellationRequested => AwpErrorCodes.AssignmentCancelled,
                 _ => AwpErrorCodes.AssignmentNotOwned
             };
             return Problem(StatusCodes.Status409Conflict, code, exception.Message);
@@ -624,6 +626,10 @@ public static class AwpRuntimeWorkerEndpoints
         catch (RuntimeExecutionMaterialException exception)
         {
             return Problem(StatusCodes.Status409Conflict, exception.Code, exception.Message);
+        }
+        catch (RuntimeRunValidationException exception) when (exception.Code == "runtime_run_authorization_denied")
+        {
+            return Problem(StatusCodes.Status403Forbidden, exception.Code, exception.Message);
         }
         catch (DataContractException exception)
         {
@@ -659,6 +665,7 @@ public static class AwpRuntimeWorkerEndpoints
                 RuntimeAssignmentErrorCodes.ReplayConflict => AwpErrorCodes.ReplayConflict,
                 RuntimeAssignmentErrorCodes.LimitExceeded => AwpErrorCodes.LimitExceeded,
                 RuntimeAssignmentErrorCodes.LeaseTooShort => AwpErrorCodes.AssignmentLeaseTooShort,
+                RuntimeAssignmentErrorCodes.CancellationRequested => AwpErrorCodes.AssignmentCancelled,
                 _ => AwpErrorCodes.AssignmentNotOwned
             };
             return Problem(StatusCodes.Status409Conflict, code, exception.Message);
@@ -666,6 +673,10 @@ public static class AwpRuntimeWorkerEndpoints
         catch (RuntimeExecutionMaterialException exception)
         {
             return Problem(StatusCodes.Status409Conflict, exception.Code, exception.Message);
+        }
+        catch (RuntimeRunValidationException exception) when (exception.Code == "runtime_run_authorization_denied")
+        {
+            return Problem(StatusCodes.Status403Forbidden, exception.Code, exception.Message);
         }
     }
 
@@ -791,6 +802,7 @@ public static class AwpRuntimeWorkerEndpoints
             ToContract(direct.Agent))
         {
             RunDeadline = direct.RunDeadline,
+            Origin = ToContract(direct.VerifiedOrigin),
             DeferredToolIds = direct.DeferredToolIds,
             DeferredResume = direct.DeferredResume is { } resume
                 ? new(resume.CheckpointId, resume.Results.Select(result => new AwpDeferredToolResult(result.CallId, result.Result)).ToArray())
@@ -820,6 +832,7 @@ public static class AwpRuntimeWorkerEndpoints
             checked((int)Math.Ceiling(flow.OrchestrationTimeout.TotalMilliseconds)))
         {
             CompletedGraphSteps = flow.CompletedGraphSteps,
+            Origin = ToContract(flow.VerifiedOrigin),
             FlowScopeRef = flow.FlowScopeRef,
             DeferredWorkflowDeadline = flow.DeferredWorkflowDeadline,
             RunDeadline = flow.RunDeadline,
@@ -831,6 +844,9 @@ public static class AwpRuntimeWorkerEndpoints
         },
         _ => throw new ArgumentOutOfRangeException(nameof(material))
     };
+
+    private static AwpExecutionOrigin? ToContract(ExecutionOriginEvidence? origin) => origin is null ? null
+        : new(new((AwpInitiatorKind)origin.Identity.Kind, origin.Identity.Uid), new((AwpInitiatorKind)origin.Occurrence.Kind, origin.Occurrence.Uid));
 
     private static AwpExecutionAgentMaterial ToContract(RuntimeExecutionAgentMaterial agent) => new(
         agent.MaterialId,
@@ -864,7 +880,7 @@ public static class AwpRuntimeWorkerEndpoints
         }).ToArray())
     {
         AgentNamespace = agent.AgentNamespace.ToString(),
-        DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true).Select(tool => tool.Id).ToArray(),
+        DeferredToolIds = agent.Tools.Where(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval).Select(tool => tool.Id).ToArray(),
         InputSchema = agent.InputSchema,
         OutputSchema = agent.OutputSchema,
         OutputContract = agent.OutputContract is null ? null : JsonSerializer.SerializeToElement(agent.OutputContract, ContractJson),

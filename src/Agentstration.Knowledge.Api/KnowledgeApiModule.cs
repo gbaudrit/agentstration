@@ -8,10 +8,15 @@ public static class KnowledgeApiModule
 
     public static IEndpointRouteBuilder MapKnowledgeApi(this IEndpointRouteBuilder endpoints)
     {
-        var sources = endpoints.MapGroup("/api/knowledgesources");
-        var projections = endpoints.MapGroup("/api/knowledgeprojections");
-        KnowledgeSourceEndpoints.Map(sources);
-        KnowledgeProjectionEndpoints.Map(sources, projections);
+        var sources = endpoints.MapGroup("/api/projections").WithTags("Projections");
+        ProjectionDefinitionEndpoints.Map(sources);
+        KnowledgeProjectionEndpoints.Map(sources, endpoints);
+        KnowledgeDefinitionEndpoints.Map(endpoints.MapGroup("/api/knowledge").WithTags("Knowledge"));
+        var localBindings = endpoints.MapGroup("/api/knowledge-bindings").WithTags("Knowledge");
+        KnowledgeBindingEndpoints.Map(localBindings);
+        KnowledgeBindingEndpoints.MapInstances(localBindings);
+        KnowledgeBindingEndpoints.MapTools(localBindings);
+        KnowledgeBindingEndpoints.MapContextProviders(localBindings);
         KnowledgeSnapshotEndpoints.Map(sources, endpoints.MapGroup("/api/knowledgesnapshots"));
         KnowledgeRetrievalEndpoints.Map(sources);
         KnowledgeAccessEndpoints.Map(sources);

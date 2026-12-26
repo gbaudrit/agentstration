@@ -62,9 +62,19 @@ internal sealed class AwpClient : IDisposable
         CancellationToken cancellationToken) => PostAsync<AwpOpenStepExecutionRequest, AwpOpenStepExecutionResponse>(
             AwpProtocol.OpenStepExecutionPath, request, commandId, cancellationToken);
 
-    public Task<AwpOpenTurnResponse> OpenTurnAsync(AwpOpenTurnRequest request, Guid commandId,
-        CancellationToken cancellationToken) => PostAsync<AwpOpenTurnRequest, AwpOpenTurnResponse>(
-            AwpProtocol.OpenTurnPath, request, commandId, cancellationToken);
+    public async Task<AwpOpenTurnResponse> OpenTurnAsync(AwpOpenTurnRequest request, Guid commandId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await PostAsync<AwpOpenTurnRequest, AwpOpenTurnResponse>(
+                AwpProtocol.OpenTurnPath, request, commandId, cancellationToken);
+        }
+        catch (AwpClientException exception) when (exception.Code == AwpProtocol.ExecutionSuspendedCode)
+        {
+            throw new AwpContextSuspendedException();
+        }
+    }
 
     public Task<AwpAppendEventsResponse> AppendEventsAsync(AwpAppendEventsRequest request,
         CancellationToken cancellationToken) => PostAsync<AwpAppendEventsRequest, AwpAppendEventsResponse>(
@@ -381,3 +391,5 @@ internal sealed class AwpModelStreamException(string code, string message, Excep
 {
     public string Code { get; } = code;
 }
+
+internal sealed class AwpContextSuspendedException : OperationCanceledException;

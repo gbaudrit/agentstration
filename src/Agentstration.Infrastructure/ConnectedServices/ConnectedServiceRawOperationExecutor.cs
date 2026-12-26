@@ -18,7 +18,8 @@ internal sealed class ConnectedServiceRawOperationExecutor(
     IResourceStore store, ConnectedServiceOperationService operations,
     ConnectedServiceManagementService services, ConnectedServiceOperationTypeManagementService operationTypes,
     ConnectedServiceBoundValues boundValues, ISecretResolver secrets, ICurrentRequestContext current,
-    IHttpClientFactory clients, BuiltinHttpOperationExecutor httpOperations, IRequestContextScopeFactory requestScopes, IExtensionConfigurationSynchronizer? configurationSynchronizer = null)
+    IHttpClientFactory clients, BuiltinHttpOperationExecutor httpOperations, IRequestContextScopeFactory requestScopes,
+    IExtensionConfigurationSynchronizer? configurationSynchronizer = null, AepDescriptorDiscovery? descriptorDiscovery = null)
     : ISourceOperationSampleExecutor
 {
     public async Task<JsonElement> ExecuteAsync(Agentstration.DataSources.Contracts.DataSourceOperationAcquisitionBinding binding,
@@ -72,7 +73,7 @@ internal sealed class ConnectedServiceRawOperationExecutor(
         using var http = clients.CreateClient("agentstration-aep");
         http.BaseAddress = registration.Definition.Endpoint;
         var client = new AepClient(http, AepExtensionCredentials.Create(registration, secrets),
-            expectedExtensionId: registration.Definition.ExpectedExtensionId);
+            expectedExtensionId: registration.Definition.ExpectedExtensionId, descriptorDiscovery: descriptorDiscovery);
         var manifest = await client.DiscoverAsync(cancellationToken);
         if (!manifest.Capabilities.TryGetValue(AepConnectedServiceAcquisitionProtocol.Capability, out var capability)
             || capability.Version != AepConnectedServiceAcquisitionProtocol.Version

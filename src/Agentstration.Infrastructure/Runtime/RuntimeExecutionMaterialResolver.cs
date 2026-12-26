@@ -1,8 +1,11 @@
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.DataSources;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -17,13 +20,14 @@ public sealed partial class RuntimeExecutionMaterialResolver(
     IRuntimeRunExecutionScope runtimeScopes,
     IFlowRunExecutionScope flowScopes,
     IRuntimeAgentResolver agents,
+    IRuntimeAgentAccessValidator agentAccess,
     AgentManagementService agentManagement,
     IToolCatalog tools,
     IOptions<FlowRunExecutionOptions> flowOptions,
     Agentstration.DataSources.DataSourceDatasetAcquisitionService? datasetAcquisitions = null,
     IEnumerable<IRuntimeAgentPresentationEnricher>? presentationEnrichers = null,
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
-    IResourceStore? resources = null) : IRuntimeExecutionMaterialResolver
+    IResourceStore? resources = null, IRuntimeKnowledgeAdmission? knowledge = null) : IRuntimeExecutionMaterialResolver
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -47,6 +51,42 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             _ => throw new RuntimeExecutionMaterialException("execution_target_unsupported", "The assignment target is unsupported.")
         };
 
+    internal async Task<IReadOnlyDictionary<string, ResolvedRuntimeAgent>> ReadObservedAgentsAsync(
+        RuntimeWorkerAssignment assignment, string runId, IReadOnlySet<string> participants, CancellationToken cancellationToken)
+    {
+        var observed = new Dictionary<string, ResolvedRuntimeAgent>(StringComparer.Ordinal);
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            if (runId != assignment.TargetRunId || !participants.Contains("agent")) return observed;
+            var (stored, operating) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+            using var scope = runtimeScopes.Enter(operating);
+            observed.Add("agent", await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operating.AccessScopeRef, cancellationToken));
+            return observed;
+        }
+
+        var (run, flowScope) = await AuthorizeFlowRunAsync(assignment, runId, cancellationToken);
+        using var activeScope = flowScopes.Enter(flowScope);
+        foreach (var reference in ExecutionAgentReferences(run.DefinitionSnapshot).Where(reference => participants.Contains(reference.ParticipantId)))
+        {
+            var binding = run.RuntimeBindings.SingleOrDefault(value => value.ParticipantId == reference.ParticipantId);
+            try
+            {
+                var resolved = binding is null
+                    ? await ResolveAgentAsync(reference.Target, cancellationToken, ensureRevision: false)
+                    : await ResolveRuntimeAgentAsync(AgentReference(binding), cancellationToken);
+                await ValidateAgentUseAsync(resolved, flowScope.AccessScopeRef, cancellationToken);
+                observed.Add(reference.ParticipantId, resolved);
+            }
+            catch (RuntimeExecutionMaterialException error) when (IsObservedAgentUnavailable(error)) { }
+        }
+        return observed;
+    }
+
+    internal static bool IsObservedAgentUnavailable(RuntimeExecutionMaterialException error) => error.Code is
+        "agent_not_found" or "agent_version_not_found" or "agent_reference_stale" or "agent_revision_scope_mismatch"
+        or "runtime_agent_identity_unavailable" or "agent_model_profile_unavailable" or "agent_dependency_stale"
+        or "agent_access_denied";
+
     public async Task<RuntimeFlowStepMaterial> ResolveStepAsync(
         RuntimeWorkerAssignment assignment,
         string flowRunId,
@@ -55,24 +95,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         string stepDefinitionId,
         CancellationToken cancellationToken)
     {
-        if (assignment.TargetKind != RuntimeAssignmentTargetKind.FlowRun)
-            throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this assignment.");
-        var stored = await flowRuns.GetRunExactAsync(assignment.ExecutionScopeRef, flowRunId, cancellationToken)
-            ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
-        var run = stored.Value;
-        if (assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.V1
-            && run.DefinitionSnapshot.Graph?.Steps.Any(step => step is ForeachFlowStepDefinition
-                || step is ForeachArtifactsFlowStepDefinition { MaximumConcurrency: > 1 }) == true)
-            throw new RuntimeExecutionMaterialException("execution_material_version_unsupported",
-                "This process requires execution material 1.1. Start a new run with an updated Runtime Worker.");
-        if (run.TransientPayloads && !run.TransientPayloadsAvailable)
-            throw new RuntimeExecutionMaterialException("direct_content_unavailable", "The ephemeral execution payload is no longer available.");
-        if (run.TransientPayloads && run.DefinitionSnapshot.Graph?.Steps.Any(step => step.ArtifactOutput is not null) == true)
-            throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
-        if (!BelongsToAssignment(assignment, run))
-            throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this root assignment.");
-        await flowScopes.ValidateAsync(run.Scope, cancellationToken);
-        using var scope = flowScopes.Enter(run.Scope);
+        var (run, operating) = await AuthorizeFlowRunAsync(assignment, flowRunId, cancellationToken);
+        using var scope = flowScopes.Enter(operating);
         await ValidateDatasetAsync(run, cancellationToken);
         if (!string.Equals(run.FlowVersion, flowVersion, StringComparison.Ordinal)
             || !string.Equals(DefinitionHash(run), flowDefinitionHash, StringComparison.Ordinal))
@@ -94,15 +118,73 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             step.DisplayName, step.Type, position);
     }
 
+    public async Task ValidateAccessAsync(RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
+        {
+            var (stored, operatingScope) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+            using var execution = runtimeScopes.Enter(operatingScope);
+            var agent = await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operatingScope.AccessScopeRef, cancellationToken);
+            if (knowledge is not null)
+                await knowledge.ValidateRetainedAsync(assignment, stored.Value.Id, operatingScope.AccessScopeRef, "agent", agent, cancellationToken);
+            return;
+        }
+
+        var pending = new Queue<(string RunId, string? ParentId)>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        pending.Enqueue((assignment.TargetRunId, null));
+        while (pending.TryDequeue(out var coordinate))
+        {
+            var (run, operating) = await AuthorizeFlowRunAsync(assignment, coordinate.RunId, cancellationToken);
+            if (coordinate.ParentId is { } parent && run.ParentFlowRunId != parent)
+                throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this parent.");
+            if (!visited.Add(run.Id)) continue;
+            using var scope = flowScopes.Enter(operating);
+            await ValidateDatasetAsync(run, cancellationToken);
+            foreach (var binding in run.RuntimeBindings)
+            {
+                var agent = await ResolveAdmittedAgentAsync(AgentReference(binding), operating.AccessScopeRef, cancellationToken);
+                if (knowledge is not null)
+                    await knowledge.ValidateRetainedAsync(assignment, run.Id, operating.AccessScopeRef, binding.ParticipantId, agent, cancellationToken);
+            }
+            foreach (var reference in ExecutionAgentReferences(run.DefinitionSnapshot)
+                         .Where(reference => run.RuntimeBindings.All(binding => binding.ParticipantId != reference.ParticipantId)))
+            {
+                var resolved = await ResolveAgentAsync(reference.Target, cancellationToken, ensureRevision: false);
+                await ValidateAgentUseAsync(resolved, operating.AccessScopeRef, cancellationToken);
+                if (knowledge is not null)
+                    await knowledge.ValidateRetainedAsync(assignment, run.Id, operating.AccessScopeRef, reference.ParticipantId, resolved, cancellationToken);
+            }
+            foreach (var child in run.Steps.SelectMany(step => step.ChildFlowRunIds).Distinct(StringComparer.Ordinal))
+                pending.Enqueue((child, run.Id));
+        }
+    }
+
+    private async Task<(StoredRuntimeRun Stored, RuntimeRunScope Scope)> AuthorizeRuntimeRunAsync(
+        RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        var stored = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
+            ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
+        var origin = stored.Value.Properties.VerifiedOrigin;
+        if (origin is not { IsValid: true } || AwpRunIdentityProof.Runtime(stored.Value) != assignment.ExecutionMaterialDigest)
+            throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from the assignment.");
+        if (!stored.Value.Properties.Agent.HasExactIdentity)
+            throw new RuntimeExecutionMaterialException("runtime_agent_identity_unavailable", "The assigned Runtime Run has no exact Agent revision.");
+        var operating = stored.Value.Scope with { Delegation = origin?.Delegation };
+        await runtimeScopes.ValidateAsync(operating, cancellationToken);
+        return (stored, operating);
+    }
+
     private async Task<RuntimeExecutionMaterial> ResolveRuntimeRunAsync(
         RuntimeWorkerAssignment assignment,
         CancellationToken cancellationToken)
     {
-        var stored = await runtimeRuns.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken)
-            ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Runtime Run was not found.");
-        await runtimeScopes.ValidateAsync(stored.Value.Scope, cancellationToken);
-        using var scope = runtimeScopes.Enter(stored.Value.Scope);
-        var agent = await ResolveAgentAsync("agent", stored.Value.Properties.Agent, cancellationToken);
+        var (stored, operating) = await AuthorizeRuntimeRunAsync(assignment, cancellationToken);
+        var origin = stored.Value.Properties.VerifiedOrigin;
+        using var scope = runtimeScopes.Enter(operating);
+        var resolved = await ResolveAdmittedAgentAsync(stored.Value.Properties.Agent, operating.AccessScopeRef, cancellationToken);
+        var agent = await CreateAgentMaterialAsync("agent", resolved, cancellationToken);
+        agent = await ResolveKnowledgeAsync(assignment, stored.Value.Id, operating.AccessScopeRef, agent, origin, cancellationToken);
         var directOutput = FlowDataContracts.AgentOutput(null, agent.ParticipantId, assignment.TargetRunId,
             $"agent:{agent.AgentNamespace}/{agent.AgentName}@{agent.Generation}/output", agent.OutputSchema, agent.OutputContract, null, agent.InputSchema);
         agent = agent with { Instructions = FlowDataContracts.AgentInstructions(agent.Instructions, agent.InputSchema, directOutput, null) };
@@ -119,6 +201,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             agent)
         {
             ScopeRef = stored.Value.ExecutionScopeRef,
+            VerifiedOrigin = origin,
             RunDeadline = assignment.RunDeadline ?? stored.Value.Status.CreatedAt.AddSeconds(stored.Value.Properties.Execution.TimeoutSeconds),
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
@@ -130,10 +213,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         return material;
     }
 
-    public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
-        RuntimeWorkerAssignment assignment,
-        string flowRunId,
-        CancellationToken cancellationToken)
+    private async Task<(FlowRun Run, FlowRunScope Scope)> AuthorizeFlowRunAsync(
+        RuntimeWorkerAssignment assignment, string flowRunId, CancellationToken cancellationToken)
     {
         if (assignment.TargetKind != RuntimeAssignmentTargetKind.FlowRun)
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "Only a Flow assignment can resolve Flow material.");
@@ -151,8 +232,31 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             throw new RuntimeExecutionMaterialException("direct_intermediate_storage_refused", "Direct content cannot be captured into an intermediate Artifact.");
         if (!BelongsToAssignment(assignment, run))
             throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The Flow Run does not belong to this root assignment.");
-        await flowScopes.ValidateAsync(run.Scope, cancellationToken);
-        using var scope = flowScopes.Enter(run.Scope);
+        var root = run.Id == assignment.TargetRunId ? run : (await flowRuns.GetRunExactAsync(
+            assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken))?.Value;
+        if (run.VerifiedOrigin is not { IsValid: true } origin || root?.VerifiedOrigin is not { IsValid: true } admitted
+            || admitted.Identity != origin.Identity || admitted.Occurrence != origin.Occurrence
+            || AwpRunIdentityProof.Flow(root) != assignment.ExecutionMaterialDigest)
+            throw new RuntimeExecutionMaterialException("execution_origin_mismatch", "The protected execution origin differs from its root assignment.");
+        var operating = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
+        try
+        {
+            await flowScopes.ValidateAsync(operating, cancellationToken);
+        }
+        catch (FlowValidationException exception) when (exception.Code == "flow_run_authorization_denied")
+        {
+            throw new RuntimeRunValidationException("runtime_run_authorization_denied", exception.Message);
+        }
+        return (run, operating);
+    }
+
+    public async Task<RuntimeRootFlowExecutionMaterial> ResolveFlowRunAsync(
+        RuntimeWorkerAssignment assignment,
+        string flowRunId,
+        CancellationToken cancellationToken)
+    {
+        var (run, operating) = await AuthorizeFlowRunAsync(assignment, flowRunId, cancellationToken);
+        using var scope = flowScopes.Enter(operating);
         await ValidateDatasetAsync(run, cancellationToken);
         if (!string.Equals(run.FlowVersion, run.DefinitionSnapshot.Version, StringComparison.Ordinal)
             || run.DefinitionHash is not null
@@ -177,18 +281,13 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         {
             var binding = run.RuntimeBindings.SingleOrDefault(value =>
                 string.Equals(value.ParticipantId, reference.ParticipantId, StringComparison.Ordinal));
-            var material = binding is null
-                ? await ResolveAgentAsync(reference.ParticipantId, reference.Target, cancellationToken)
-                : await ResolveAgentAsync(reference.ParticipantId,
-                    new RuntimeAgentReference(binding.AgentResourceId, binding.AgentGeneration)
-                    {
-                        Namespace = binding.AgentNamespace,
-                        ScopeRef = binding.AgentScopeRef,
-                        ResourceUid = binding.AgentUid,
-                        RevisionUid = binding.RevisionUid,
-                        DefinitionHash = binding.DefinitionHash
-                    },
-                    cancellationToken);
+            var resolved = binding is null
+                ? await ResolveAgentAsync(reference.Target, cancellationToken)
+                : await ResolveAgentAsync(AgentReference(binding), cancellationToken);
+            await ValidateAgentUseAsync(resolved, operating.AccessScopeRef, cancellationToken);
+            if (resolved.Definition.KnowledgeRequirements.Any(requirement => requirement.ContextProviders is { Count: > 0 }))
+                RequireResumableContext(assignment, run);
+            var material = await CreateAgentMaterialAsync(reference.ParticipantId, resolved, cancellationToken);
             if (binding is not null && (!string.Equals(material.RevisionId, binding.RevisionId, StringComparison.Ordinal)
                 || binding.AgentUid != Guid.Empty && material.AgentId != binding.AgentUid
                 || binding.RevisionUid != Guid.Empty && material.RevisionUid != binding.RevisionUid
@@ -201,22 +300,31 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                     throw new RuntimeExecutionMaterialException("artifact_processing_tool_collision", "An Agent Tool conflicts with an execution-bound content Tool.");
                 material = material with { Tools = [.. material.Tools, .. scopedTools] };
             }
+            resolvedAgents.Add(material);
+        }
+
+        // Check every participant's ability to resume before provisioning the first information binding.
+        for (var index = 0; index < resolvedAgents.Count; index++)
+        {
+            var material = resolvedAgents[index];
+            material = await ResolveKnowledgeAsync(assignment, run.Id, operating.AccessScopeRef, material, run.VerifiedOrigin, cancellationToken);
             ResolvedDataContract? responseContract = null;
             try
             {
-                responseContract = FlowDataContracts.AgentOutput(run.DefinitionSnapshot.Graph, reference.ParticipantId, run.Id,
+                responseContract = FlowDataContracts.AgentOutput(run.DefinitionSnapshot.Graph, material.ParticipantId, run.Id,
                 $"agent:{material.AgentNamespace}/{material.AgentName}@{material.Generation}/output", material.OutputSchema, material.OutputContract, run.ContractContext, material.InputSchema);
             }
             catch (DataContractException exception) when (exception.Code == "data_contract_unresolved")
             { /* Resolve/fail at the selected Agent step, not while loading inactive branches. */ }
             material = material with { Instructions = FlowDataContracts.AgentInstructions(material.Instructions, material.InputSchema, responseContract, run.ContractContext) };
-            resolvedAgents.Add(material);
+            resolvedAgents[index] = material;
         }
 
-        if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.RequiresApproval))
-            || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true))))
+        if (deferredWorkflow && (resolvedAgents.Any(agent => agent.Tools.Any(tool =>
+                tool.RequiresApproval && !tool.RequiresBoundApproval && tool.Execution?.Deferred != true))
+            || !resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true || tool.RequiresBoundApproval))))
             throw new RuntimeExecutionMaterialException("deferred_workflow_tools_unsupported",
-                "A deferred sequential workflow requires a deferred Tool and does not accept external approval or input.");
+                "A deferred sequential workflow requires a deferred Tool or bound Tool approval and does not accept independent immediate Tool approvals.");
         if (deferredWorkflow) await ValidateWorkflowToolPublicationsAsync(resolvedAgents, cancellationToken);
         else if (resolvedAgents.Any(agent => agent.Tools.Any(tool => tool.Execution?.Deferred == true)))
             throw new RuntimeExecutionMaterialException("deferred_flow_execution_unsupported",
@@ -256,9 +364,10 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             flowOptions.Value.OrchestrationTimeout)
         {
             ScopeRef = run.ExecutionScopeRef,
+            VerifiedOrigin = run.VerifiedOrigin,
             LogicalScopeRef = run.Scope.LogicalScopeRef,
-            CompletedGraphSteps = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
-                ? JsonSerializer.SerializeToElement(run.Steps.Where(step => step.Status == FlowStepRunStatus.Succeeded), JsonOptions) : null,
+            CompletedGraphSteps = CompletedGraphSteps(assignment, run),
+            ContextParticipants = ContextParticipants(run, resolvedAgents),
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
             DeferredWorkflowDeadline = deferredWorkflow
@@ -287,7 +396,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
                 RoutingFlowDefinition routing => routing.Destinations
                     .Append(routing.Fallback)
                     .Where(value => value is not null)
-                    .Select((value, index) => ($"Agent:{index}", value!)),
+                    .Select((value, index) => (FlowRoutingRules.ParticipantId(index), value!)),
                 OrchestrationFlowDefinition orchestration => orchestration.Participants
                     .Concat(orchestration.Pattern is MagenticOrchestrationPattern magentic ? [magentic.Manager] : [])
                     .Select(value => (value.Id, value)),
@@ -352,21 +461,19 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         ?? $"sha256:{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(run.DefinitionSnapshot, JsonOptions))))}";
 
-    private async Task<RuntimeExecutionAgentMaterial> ResolveAgentAsync(
-        string participantId,
+    private async Task<ResolvedRuntimeAgent> ResolveAgentAsync(
         RuntimeAgentReference reference,
         CancellationToken cancellationToken)
     {
         _ = await agentManagement.EnsureExecutionRevisionAsync(
             reference.Namespace, reference.ResourceId, reference.ScopeRef, reference.Version, cancellationToken);
-        var resolved = await ResolveRuntimeAgentAsync(reference, cancellationToken);
-        return await CreateAgentMaterialAsync(participantId, resolved, cancellationToken);
+        return await ResolveRuntimeAgentAsync(reference, cancellationToken);
     }
 
-    private async Task<RuntimeExecutionAgentMaterial> ResolveAgentAsync(
-        string participantId,
+    private async Task<ResolvedRuntimeAgent> ResolveAgentAsync(
         FlowTargetReference reference,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool ensureRevision = true)
     {
         var @namespace = reference.Namespace ?? ResourceNamespace.Default;
         var agent = await agentManagement.GetAgentAsync(@namespace, reference.Id, reference.ScopeRef, cancellationToken)
@@ -377,15 +484,18 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             && (!long.TryParse(reference.Version, out generation) || generation < 1))
             throw new RuntimeExecutionMaterialException("agent_version_invalid",
                 $"Agent version '{reference.Version}' is not a positive generation number.");
-        var revision = await agentManagement.EnsureExecutionRevisionAsync(
-            @namespace, agent.Value.Metadata.Name, agent.Value.ScopeRef, generation, cancellationToken);
-        if (reference.ResourceUid is { } resourceUid && agent.Value.Uid != resourceUid
-            || reference.RevisionUid is { } revisionUid && revision.Value.Uid != revisionUid
-            || reference.DefinitionHash is { } definitionHash
-                && !string.Equals(revision.Value.DefinitionHash, definitionHash, StringComparison.Ordinal))
-            throw new RuntimeExecutionMaterialException("agent_reference_stale",
-                $"Agent reference '{@namespace}/{reference.Id}' no longer matches its published identity.");
-        var resolved = await ResolveRuntimeAgentAsync(new RuntimeAgentReference(reference.Id, generation)
+        if (ensureRevision)
+        {
+            var revision = await agentManagement.EnsureExecutionRevisionAsync(
+                @namespace, agent.Value.Metadata.Name, agent.Value.ScopeRef, generation, cancellationToken);
+            if (reference.ResourceUid is { } resourceUid && agent.Value.Uid != resourceUid
+                || reference.RevisionUid is { } revisionUid && revision.Value.Uid != revisionUid
+                || reference.DefinitionHash is { } definitionHash
+                    && !string.Equals(revision.Value.DefinitionHash, definitionHash, StringComparison.Ordinal))
+                throw new RuntimeExecutionMaterialException("agent_reference_stale",
+                    $"Agent reference '{@namespace}/{reference.Id}' no longer matches its published identity.");
+        }
+        return await ResolveRuntimeAgentAsync(new RuntimeAgentReference(reference.Id, generation)
         {
             Namespace = @namespace,
             ScopeRef = agent.Value.ScopeRef,
@@ -393,7 +503,31 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             RevisionUid = reference.RevisionUid,
             DefinitionHash = reference.DefinitionHash
         }, cancellationToken);
-        return await CreateAgentMaterialAsync(participantId, resolved, cancellationToken);
+    }
+
+    private static RuntimeAgentReference AgentReference(RuntimeExecutionBinding binding) =>
+        new(binding.AgentResourceId, binding.AgentGeneration)
+        {
+            Namespace = binding.AgentNamespace,
+            ScopeRef = binding.AgentScopeRef,
+            ResourceUid = binding.AgentUid,
+            RevisionUid = binding.RevisionUid,
+            DefinitionHash = binding.DefinitionHash
+        };
+
+    private async Task<ResolvedRuntimeAgent> ResolveAdmittedAgentAsync(RuntimeAgentReference reference,
+        ResourceScopeRef consumer, CancellationToken cancellationToken)
+    {
+        var resolved = await ResolveRuntimeAgentAsync(reference, cancellationToken);
+        await ValidateAgentUseAsync(resolved, consumer, cancellationToken);
+        return resolved;
+    }
+
+    private async Task ValidateAgentUseAsync(ResolvedRuntimeAgent resolved, ResourceScopeRef consumer, CancellationToken cancellationToken)
+    {
+        try { await agentAccess.ValidateUseAsync(resolved, consumer, cancellationToken); }
+        catch (RuntimeAgentResolutionException exception)
+        { throw new RuntimeExecutionMaterialException(exception.Code, exception.Message); }
     }
 
     private async Task<ResolvedRuntimeAgent> ResolveRuntimeAgentAsync(
@@ -407,6 +541,30 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         catch (RuntimeAgentResolutionException exception)
         {
             throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+    }
+
+    private async Task<RuntimeExecutionAgentMaterial> ResolveKnowledgeAsync(RuntimeWorkerAssignment assignment, string runId,
+        ResourceScopeRef consumer, RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? origin, CancellationToken cancellationToken)
+    {
+        if (knowledge is null) return agent;
+        try
+        {
+            return await knowledge.ResolveAsync(assignment, runId, consumer, agent, origin, cancellationToken);
+        }
+        catch (DataSourceAcquisitionException exception) when (exception.Code == "data_source_context_required")
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code,
+                "The agent cannot prepare its data source because this execution has no operational workspace.");
+        }
+        catch (AgentDefinitionValidationException exception)
+        {
+            throw new RuntimeExecutionMaterialException(exception.Code, exception.Message);
+        }
+        catch (Exception exception) when (exception is AuthorizationDeniedException or ResourceScopeAccessDeniedException)
+        {
+            throw new RuntimeRunValidationException("runtime_run_authorization_denied",
+                "The principal is no longer authorized to access the information required by this execution.");
         }
     }
 
@@ -463,6 +621,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             AgentScopeRef = resolved.AgentScopeRef,
             ModelProfileScopeRef = resolved.ModelProfileScopeRef,
             RevisionUid = resolved.RevisionUid,
+            HasInformationBindings = resolved.Definition.KnowledgeRequirements.Count > 0 || resolved.Definition.HasPrivateStores,
             InputSchema = resolved.Definition.InputSchema,
             OutputSchema = resolved.Definition.OutputSchema,
             OutputContract = resolved.Definition.OutputContract,

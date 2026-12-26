@@ -48,6 +48,7 @@ public partial class Packs
     private IReadOnlyList<RuntimeProfileSummaryResponse> runtimeProfiles = [];
     private IReadOnlyList<ExtensionRegistrationResource> extensionRegistrations = [];
     private IReadOnlyList<ParameterResource> parameters = [];
+    private PackTargetOptions informationOptions = new();
     private IReadOnlyList<SecretResponse> secrets = [];
     private readonly Dictionary<string, string> bindingSelections = new(StringComparer.Ordinal);
     private byte[]? archive;
@@ -73,11 +74,11 @@ public partial class Packs
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
 
     private int AttentionCount => packs?.Count(pack => pack.Definition.State is InstalledPackState.Failed or InstalledPackState.Degraded) ?? 0;
-    private bool CanInstall => preview is not null
+    private bool CanInstall => !previewing && preview is not null
         && (preview.CanInstall || preview.AlreadyInstalled && replaceExisting)
-        && preview.Bindings.All(binding => !binding.Required || !string.IsNullOrWhiteSpace(SelectedBinding(binding.Name)));
+        && preview.Bindings.All(binding => informationOptions.Satisfies(binding, SelectedBinding(binding.Name)));
     private string PreviewStatus => preview is null ? T("Conflict")
-        : preview.Bindings.Any(binding => binding.Required && string.IsNullOrWhiteSpace(SelectedBinding(binding.Name))) ? T("ConfigurationRequired")
+        : preview.Bindings.Any(binding => !informationOptions.Satisfies(binding, SelectedBinding(binding.Name))) ? T("ConfigurationRequired")
         : preview.AlreadyInstalled && !replaceExisting ? T("AlreadyInstalled")
         : CanInstall ? T("Ready")
         : T("Conflict");
@@ -185,7 +186,7 @@ public partial class Packs
     {
         projectCollectionPreview?.Close(); packCollectionPreview?.Close(); packs = null; projects = null; selected = null; sourceDisplayName = sourceUrl = null; error = null;
         installOpen = forkOpen = confirmUninstall = false;
-        modelProfiles = []; modelProviders = []; runtimeProfiles = []; extensionRegistrations = []; parameters = []; secrets = [];
+        modelProfiles = []; modelProviders = []; runtimeProfiles = []; extensionRegistrations = []; parameters = []; secrets = []; informationOptions = new();
         archive = null; preview = null; bindingSelections.Clear();
     }
     private void ContextChanged()
@@ -229,7 +230,9 @@ public partial class Packs
 
     private async Task ReadArchiveAsync(InputFileChangeEventArgs args)
     {
+        var context = CurrentContextKey;
         previewing = true;
+        informationOptions = new();
         preview = null;
         installScope = null;
         archive = null;
@@ -241,8 +244,14 @@ public partial class Packs
             await using var input = args.File.OpenReadStream(MaximumArchiveBytes, cancellation.Token);
             await using var output = new MemoryStream();
             await input.CopyToAsync(output, cancellation.Token);
-            archive = output.ToArray();
-            preview = await Client.PreviewAsync(archive, archiveName, cancellation.Token);
+            var bytes = output.ToArray();
+            var incoming = await Client.PreviewAsync(bytes, archiveName, cancellation.Token);
+            if (disposed || CurrentContextKey != context) return;
+            var options = await InformationTargets.LoadAsync(incoming, Context.Current, cancellation.Token);
+            if (disposed || CurrentContextKey != context) return;
+            archive = bytes;
+            preview = incoming;
+            informationOptions = options;
             bindingSelections.Clear();
             foreach (var binding in preview.Bindings)
             {
@@ -421,15 +430,7 @@ public partial class Packs
         ResourceScopeRef? scopeRef = scoped.Length == 2 && !string.IsNullOrWhiteSpace(scoped[0]) ? ResourceScopeRef.Parse(scoped[0]) : null;
         return new(parts[1], scopeRef, ResourceNamespace.Parse(parts[0]));
     }
-    private string BindingKindLabel(PackBindingTargetKind kind) => kind switch
-    {
-        PackBindingTargetKind.Secret => T("Binding.Secret"),
-        PackBindingTargetKind.Parameter => T("Binding.Parameter"),
-        PackBindingTargetKind.ModelProvider => T("Binding.ModelProvider"),
-        PackBindingTargetKind.RuntimeProfile => T("Binding.RuntimeProfile"),
-        PackBindingTargetKind.ExtensionRegistration => T("Binding.ExtensionRegistration"),
-        _ => T("Binding.ModelProfile")
-    };
+    private string BindingKindLabel(PackBindingTargetKind kind) => T($"Binding.{kind}");
     private string PurposeLabel(PackPurpose purpose) => T($"Purpose.{purpose}").ToUpperInvariant();
     private string AudienceLabel(PackAudience audience) => T($"Audience.{audience}");
     private string StateLabel(InstalledPackState state) => T($"InstalledState.{state}");

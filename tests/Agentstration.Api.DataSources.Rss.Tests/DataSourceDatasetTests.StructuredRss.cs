@@ -4,7 +4,6 @@ using System.Text.Json;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
-using Agentstration.DataSpaces;
 using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Bootstrap;
@@ -12,6 +11,7 @@ using Agentstration.Resources;
 using Agentstration.Schemas;
 using Agentstration.Schemas.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,7 +43,7 @@ public sealed partial class DataSourceDatasetTests
             {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{
                 "title":{"type":"string"},"publishedAt":{"type":"string","format":"date-time"}}}}}}
             """));
-        var design = await storage.AdoptAsync(services, Owner, "invalid-item-data-space", logical, ["title"], "/items");
+        var design = await storage.AdoptAsync(services, Owner, "invalid-item-store", logical, ["title"], "/items");
         var desired = Source("invalid-structured-source", fixture, JsonSerializer.SerializeToElement(new { dataset = "source" }));
         var source = await services.GetRequiredService<DataSourceManagementService>().CreateAsync(desired with
         {
@@ -56,7 +56,7 @@ public sealed partial class DataSourceDatasetTests
         var started = await response.Content.ReadFromJsonAsync<DataSourceAcquisitionResource>();
         Assert.IsNotNull(started);
         var rejected = await WaitAsync(client, started.Name, DataSourceAcquisitionState.Failed);
-        Assert.AreEqual("data_space_provider_schema_validation", rejected.ErrorCode);
+        Assert.AreEqual("store_provider_schema_validation", rejected.ErrorCode);
         Assert.IsNull(rejected.StructuredReceipt);
         Assert.IsNull(rejected.Publication);
         Assert.IsNull(rejected.Manifest);
@@ -80,7 +80,7 @@ public sealed partial class DataSourceDatasetTests
     [DataRow(2, 80_000, false)]
     [DataRow(101, 0, false)]
     [DataRow(2, 80_000, true)]
-    public async Task RssRunsIntoDataSpaceWithoutTransformationCalls(int count, int descriptionBytes, bool providerRejectsLogicalInput)
+    public async Task RssRunsIntoStoreWithoutTransformationCalls(int count, int descriptionBytes, bool providerRejectsLogicalInput)
     {
         const int maximumInputBytes = 200_000;
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES")))
@@ -143,9 +143,9 @@ public sealed partial class DataSourceDatasetTests
                 ScopeRef = shared.ScopeRef
             }
         };
-        var spaces = services.GetRequiredService<DataSpaceService>();
-        var space = await spaces.CreateAsync(new("rss-entries", new("RSS entries", storage.Reference), Owner), default);
-        var adoption = new AdoptDataSpaceModelRequest("1.0.0", preview.Format, sharedBinding, shared.DefinitionHash);
+        var spaces = services.GetRequiredService<StoreService>();
+        var space = await spaces.CreateAsync(new("rss-entries", "RSS entries", Owner, NewProfile: storage.Profile("RSS entries")), default);
+        var adoption = new AdoptStoreModelRequest("1.0.0", preview.Format, sharedBinding, shared.DefinitionHash);
         var published = await spaces.AdoptAsync(Owner, space.Value.Namespace, space.Value.Name, adoption, space.ETag, default);
         var revision = published.Value.ModelRevisions.Single();
         Assert.AreEqual(shared.SchemaUid, revision.Model.SchemaUid);
@@ -188,7 +188,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(DataSourceAcquisitionState.Succeeded, acquired.State, acquired.ErrorCode);
         Assert.IsNotNull(acquired.StructuredReceipt);
         Assert.AreEqual(count, acquired.StructuredReceipt.Count);
-        Assert.AreEqual(published.Value.Uid, acquired.Publication?.DataSpace?.DataSpaceUid);
+        Assert.AreEqual(published.Value.Uid, acquired.Publication?.Store?.StoreUid);
         Assert.HasCount(1, acquired.Manifest!.Artifacts);
         Assert.IsEmpty(acquired.Dataset!.Definition.Transformations);
         var path = $"/api/datasourceacquisitions/{acquired.Name}";

@@ -8,7 +8,7 @@ definition:
     materialization:
       name: rss-items-mapping
       version: 1.0.0
-    dataSpace:
+    store:
       name: rss-2-0-articles
     modelVersion: 1.0.0
     technicalAdaptation:

@@ -5,7 +5,8 @@ contract revision `1.0` over MCP `2026-07-28`. AEP Storage Type versions explici
 declare these identities alongside their operation profile and provider pins.
 See the [identity replacement inventory](../docs/reference/asc-identity-migration.md).
 
-ASC is a standalone bounded content/object profile over MCP. Its contracts, MCP
+ASC defines independent profiles for bounded content, documents and Store
+lifecycle over MCP. Its contracts, MCP
 server and typed client have no dependency on the Agentstration product, AEP,
 EF Core or a provider SDK. The optional `Agentstration.Asc.Aep` package adds AEP
 configuration integration without adding product-resource dependencies. See [the specification](docs/protocol.md).
@@ -43,7 +44,32 @@ The extension resolves the exact logical identity to its physical backend and
 applies the target policy and current grant. Use transport request-body limits.
 Physical configuration is opaque provider-defined JSON with the provider's own
 schema/version; ASC does not impose a bucket/path/table model or configure backends
-through content-call arguments. AEP/product integration owns that separate lifecycle.
+through content-call arguments.
+
+## Protected Store lifecycle
+
+A StoreType can independently offer `asc.store/1`. Its mandatory
+`store.ensure` makes an exact scoped Store usable. `store.inspect` observes
+without mutation. `store.delete` reports a confirmed logical or active-data
+removal only after earlier effects can no longer recreate the allocation.
+Inspect and delete are optional. A lifecycle profile grants no content or
+document operations.
+
+Use `AscStoreLifecycleServer` only on a Core-authorized route. Its authorization
+callback resolves the installation, owning scope, Store UID, one operation,
+configuration digest, options and expiry from trusted transport state. The MCP
+schema accepts a request ID for correlation. Repeating an identifier provides
+no durability guarantee. The provider must converge on the same compatible,
+isolated allocation across concurrency, restart and response loss. It must
+refuse conflicting ownership or configuration without changing the existing
+target. A process-local receipt cache cannot prove this contract.
+
+`AscStoreLifecycleClient` verifies the exact schemas, operation, scoped Store
+and configuration digest. It does not retry an uncertain effect automatically.
+Keep an optional opaque locator inside the protected result and bound to the
+admitted Store. Keep the route out of ordinary Tool discovery and relays.
+
+## Content bindings and client
 
 For dynamically configured AEP hosts, the optional `Agentstration.Asc.Aep` package
 provides `AscAepBindings` and `MapAscAepBindings()`. Publish immutable

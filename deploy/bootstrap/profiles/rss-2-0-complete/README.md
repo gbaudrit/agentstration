@@ -1,38 +1,84 @@
 # Nantes — RSS, OpenAPI and Knowledge
 
-Select **Nantes - RSS, OpenAPI and Knowledge** in **System → Bootstrap profiles**
-and apply `rss-2-0-complete` to the Instance. The profile installs both
-structured Data Sources, their published default Queries and Tools, and the
-Knowledge Source in one application.
+Apply **Nantes - RSS, OpenAPI and Knowledge** (`rss-2-0-complete@1.1.0`) at Instance
+scope in **System → Bootstrap profiles**. The profile installs both Data Sources,
+their Stores and Queries, the **Nantes - Alertes et actualités** Knowledge
+definition and its local binding, and the **Nantes - Assistant de veille avec mémoire** Agent.
 
-| Resource | Published configuration |
-| --- | --- |
-| `rss-2-0-actualites` | Google News RSS. Its XML adapter and materialization write one record per item to `RssItems`. |
-| `nantes-metropole-alertes` | Nantes Métropole OpenAPI. Its materialization writes one record per entry in `results` to `NantesAlerts`. |
-| `nantes-metropole-knowledge` | The Knowledge Source retains the two sealed acquisitions as separate contributions in each Snapshot. |
+## Start the development services
 
-Both DataSpaces share one PostgreSQL JSONB Storage. Bootstrap
-publishes the `get` Query against each adopted model and exposes it as a
-Tool in the source's managed ToolSet. Feed retrieval and Knowledge projection
-run when requested.
+Start your container runtime for managed Hindsight. Hindsight uses its embedded
+PostgreSQL by default. Have a separate PostgreSQL database and role available for
+the Nantes data. The defaults are `localhost:5432`, database
+`agentstration_documents`, user `agentstration`.
+Start local Ollama and download `qwen3:1.7b` once with `ollama pull qwen3:1.7b`.
+To use another installed model that supports Tool calls, set the Console's
+`Agentstration:Bootstrap:Parameters:NantesOllamaModel` before the first application.
 
-## Inputs
+From the repository root, select the `https-Nantes` Aspire profile:
 
-Use a provisioned PostgreSQL database and role, an enrolled PostgreSQL
-extension with its PostgreSQL and JSONB contributions available, an enrolled
-OpenAPI extension and a connected AWP Worker. Allow `data.nantesmetropole.fr`
-in the OpenAPI extension's destination configuration. If you override the
-origin, allow the configured host instead.
+```powershell
+dotnet run --project src/Agentstration.AppHost --launch-profile https-Nantes
+```
 
-The database needs the extension's `asc_jsonb` layout. For an empty development
-database, enable `PostgreSqlDocuments:ProvisionSchema` on the extension with a
-role that may create the layout. Supply
-`Agentstration:Bootstrap:Secrets:PostgreSqlDocumentsPassword` through the
-Bootstrap secret input or private configuration.
+This opt-in Development profile enables Hindsight, OpenAPI and PostgreSQL
+document support. It authorizes the Nantes OpenAPI host and enrolls the local
+extensions at Instance scope over SharedKeyFile. It also starts a Worker and
+publishes `hindsight-recall@1.0.0` and `hindsight-memory@1.0.0`. Wait for PostgreSQL,
+OpenAPI and Ollama enrollment before applying the Nantes profile. If the
+installation already completed initial Bootstrap, apply `hindsight-development`
+and then `hindsight-memory-development` in the Instance context before reapplying
+`rss-2-0-complete`. Use the managed Hindsight server from the updated AppHost so the
+bank creation validator is active.
 
-Optional keys under `Agentstration:Bootstrap:Parameters` have the following defaults.
+For this Development profile, the PostgreSQL role needs permission to create
+the `asc_jsonb` layout. It allows plain PostgreSQL connections on loopback.
+For an existing installation, use its approved extension registrations,
+Worker and Hindsight profile. Configure transport and destination settings
+for your environment.
 
-| Key | Default |
+## Apply and use the profile
+
+1. Select the profile and preview. For the PostgreSQL password input, select an
+   existing Instance Secret or use **Create a secret** to save the password in an
+   initialized local Vault. Refresh the preview after selecting the Secret, then
+   apply the profile. The model profile and the Agent's links are created in the
+   same application. If the Console already has
+   `Agentstration:Bootstrap:Secrets:PostgreSqlDocumentsPassword` configured, the
+   profile uses that value and the preview shows the input as configured.
+2. In **Connaissances**, open **Nantes - Alertes et actualités** and its
+   `1.0.0` publication. The local binding selects the published `get` Query
+   Tool for each unit. The Agent receives `nantes_alertes_query` and
+   `nantes_actualites_query` through that binding. **Review Tool offer** loads
+   the published selection and call names.
+3. In the Instance context, open **Agents → Nantes - Assistant de veille avec mémoire**.
+   In **Tools**, check the two query Tools and the two private memory Tools
+   under **Knowledge and private memory tools**. Then open **Run**.
+   Ask for recent official alerts or news. The Agent's Tool acquires the bound
+   Data Source when it has no usable, fresh publication. In **Causality**, expand
+   the Tool attempt and follow the acquisition Flow link to inspect its outcome.
+   The model receives a short pagination identifier in `nextCursor` and passes
+   it in `request.cursor` to read another page from the same publication.
+   The standard Tool argument shapes are `{}` for the first page and
+   `{"request":{"cursor":"<nextCursor>"}}` for the next page.
+   The producer bindings allow on-demand refresh with a one-hour freshness window.
+   Alerts are published in `NantesAlerts`. RSS records in `RssItems` contain
+   `title`, `description`, `link` and `publishedAt`.
+4. The first run resolves a durable private Hindsight Store for the current
+   initiator. Subsequent runs by that initiator reuse the Store. Ask the Agent to
+   remember a preference with `nantes_memoire_retain`, then ask for it in another
+   run using `nantes_memoire_recall`. A queued write becomes available after
+   Hindsight processes it.
+
+On reapplication, the profile reuses the PostgreSQL Stores, Data Sources, Knowledge
+and binding. It creates `nantes-veille-memoire` if missing. The earlier
+`nantes-veille` and its read-only bank remain available under their existing
+identity. A write-enabled Store profile is a separate immutable publication.
+
+The Console configuration under `Agentstration:Bootstrap:Parameters` overrides
+these defaults before the first application.
+
+| Input | Default |
 | --- | --- |
 | `PostgreSqlDocumentsHost` | `localhost` |
 | `PostgreSqlDocumentsPort` | `5432` |
@@ -41,31 +87,4 @@ Optional keys under `Agentstration:Bootstrap:Parameters` have the following defa
 | `RssNewsQuery` | `Nantes when:1d` |
 | `NantesOpenApiUrl` | `https://data.nantesmetropole.fr` |
 | `NantesAlertsLimit` | `20` |
-
-## Run the example
-
-1. Preview and apply the profile. Bootstrap discovers the Google News RSS and
-   Nantes Métropole OpenAPI operations through the Worker. It creates and
-   publishes both `get` Queries and their Tools using the adopted Data Space
-   models, before any acquisition is needed.
-2. Start an acquisition from **Actualités RSS 2.0** and from
-   **Nantes - Alertes Métropole**. After each acquisition succeeds, open its
-   **Queries** section and preview `get` on that acquisition. Open the Query's
-   Tool and execute it with the default input to read the latest retained
-   publication.
-3. Open **Nantes - Alertes et actualités** under **Knowledge Sources**.
-   **Definition → Storage** shows that the projection retains existing publications.
-   Start a projection under **Projections**, then inspect both contributions and
-   their provenance under **Snapshots**. A missing or stale input can trigger a refresh.
-4. Under **Consultation**, select `actualites` and run
-   `{"$select":"title,publishedAt","$orderby":"publishedAt desc"}`.
-   Select `alertes` to query `titre` and order by `debut desc`. Publish the Knowledge
-   access Tools from **Tools** to use these same contributions from an Agent.
-
-A Snapshot activates only after the projection has resolved its output. Each
-contribution retains its exact entity set, adopted revision and publication.
-Knowledge references both publications without writing or combining their rows.
-Open the global Flow from **Projections** to follow refresh and publication.
-Reused acquisitions appear under provenance. Applying this revised profile to a
-fresh database installs the DataSpace configuration. Bootstrap skip behavior on
-already-installed resources does not change their definitions.
+| `NantesOllamaModel` | `qwen3:1.7b` |

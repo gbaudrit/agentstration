@@ -47,9 +47,33 @@
         TechnicalName="@inspectionModel.Name" TechnicalNameExpression="@(() => inspectionModel.Name)" Namespace="@inspectionModel.Namespace" NamespaceExpression="@(() => inspectionModel.Namespace)"
         ScopeRef="inspectionModel.ScopeRef" Description="@inspectionModel.Description" DescriptionExpression="@(() => inspectionModel.Description)" Labels="@inspectionModel.Tags" LabelsExpression="@(() => inspectionModel.Tags)"
         ReadOnly="true" TestId="managed-agent-identity-editor"><AdditionalPanels><FormSection Title="@T("InstallationConfiguration")"><p>@T("NamespacedProvenance")</p>@if (ownerPack is not null) { <dl class="resource-details"><dt>@T("ManagedBy")</dt><dd><a href="@PackUrl">@PackIdentity</a></dd></dl> }</FormSection></AdditionalPanels></ResourceIdentityEditor>;
+    private RenderFragment KnowledgeSummary => @<FormSection Title="@Editor["Knowledge.Title"]" TestId="managed-agent-knowledge">
+        @if (agent is { Definition.Knowledge.Count: > 0 })
+        {
+            <ul>
+                @foreach (var requirement in agent.Definition.Knowledge)
+                {
+                    <li>
+                        <strong>@requirement.Key</strong>
+                        @if (requirement.Binding is { } binding)
+                        {
+                            <code>@binding.Address.Namespace/@binding.Address.Name</code>
+                        }
+                        @if (requirement.Operations is { Count: > 0 } operations)
+                        {
+                            <ul>@foreach (var operation in operations) { <li><code>@operation.Name</code></li> }</ul>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+        else { <p>@Editor["Knowledge.Empty"]</p> }
+    </FormSection>;
+
     private RenderFragment DefinitionSection(string path) => path switch
     {
         "definition/identity" => Identity,
+        "definition/knowledge" => KnowledgeSummary,
         "definition/configuration" => @<FormSection Title="@Shared["Configuration"]" Class="resource-configuration-summary">@Configuration</FormSection>,
         "definition/source" => DefinitionPanel,
         "definition/model" => ModelPanel,
@@ -147,13 +171,15 @@
     private string? loadedKey;
     private long loadVersion;
     private bool CanPrepareRuntime => Services.GetService(typeof(ConsoleContextState)) is not ConsoleContextState context || context.Current is null || context.HasPermission(Agentstration.Identity.Contracts.AuthorizationPermissions.ResourcesWrite);
-    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/source", T("OriginalDefinition"), "file"), new("definition/model", T("Tab.Model"), "brain"), new("definition/runtime", T("Tab.Runtime"), "server")];
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new("definition/source", T("OriginalDefinition"), "file"), new("definition/model", T("Tab.Model"), "brain"), new("definition/runtime", T("Tab.Runtime"), "server"),
+        new("definition/knowledge", Editor["Knowledge.Title"], "brain")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>(StringComparer.Ordinal)
     {
         ["definition/identity"] = new() { ReadOnly = true, Fields = [nameof(inspectionModel.Name), nameof(inspectionModel.Namespace), nameof(inspectionModel.DisplayName), nameof(inspectionModel.Description), nameof(inspectionModel.ScopeRef), nameof(inspectionModel.Tags)] },
         ["definition/configuration"] = new() { ReadOnly = true, Fields = [nameof(inspectionModel.Configuration)] },
         ["definition/source"] = new() { ReadOnly = true, Fields = [nameof(inspectionModel.Source)] },
         ["definition/model"] = new() { ReadOnly = true, Fields = [nameof(inspectionModel.ModelProfile)], ReadOnlyActions = ModelActions },
+        ["definition/knowledge"] = new() { ReadOnly = true },
         ["definition/runtime"] = new() { ReadOnly = true, Fields = [nameof(inspectionModel.RuntimeProfile)], ReadOnlyActions = RuntimeActions },
         ["yaml"] = new() { ReadOnly = true }
     };

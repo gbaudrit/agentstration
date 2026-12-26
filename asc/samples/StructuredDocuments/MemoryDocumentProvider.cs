@@ -22,7 +22,7 @@ public sealed partial class MemoryDocumentProvider(JsonElement schema, TimeProvi
     private static string TargetKey(AscDocumentContext context) => AscStructuredEvidence.Digest(JsonSerializer.SerializeToElement(new
     {
         context.Store,
-        DataSpace = context.Selection.Target?.DataSpaceId,
+        StoreUid = context.Selection.Target?.StoreUid,
         EntitySet = context.Selection.Collection
     }, AscContract.JsonOptions));
     private static string Partition(AscDocumentContext context) => TargetKey(context) + ":" + context.Selection.Publication + ":";

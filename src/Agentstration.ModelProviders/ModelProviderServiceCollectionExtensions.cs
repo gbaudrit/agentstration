@@ -20,6 +20,10 @@ public static class ModelProviderServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton(inferenceOptions));
         var transportOptions = configuration.GetSection(AepTransportSecurityOptions.SectionName).Get<AepTransportSecurityOptions>() ?? new();
         transportOptions.Validate();
+        var discoveryOptions = configuration.GetSection(AepDiscoveryOptions.SectionName).Get<AepDiscoveryOptions>() ?? new();
+        discoveryOptions.Validate();
+        services.AddSingleton(provider => new AepDescriptorDiscovery(
+            () => provider.GetRequiredService<IHttpClientFactory>().CreateClient("agentstration-aep"), discoveryOptions));
         // Configuration explicitly selects these options over transport and AI fallbacks.
         services.Replace(ServiceDescriptor.Singleton(transportOptions));
         services.Replace(ServiceDescriptor.Singleton(configuration.GetSection(GenAiObservabilityOptions.SectionName).Get<GenAiObservabilityOptions>() ?? new()));

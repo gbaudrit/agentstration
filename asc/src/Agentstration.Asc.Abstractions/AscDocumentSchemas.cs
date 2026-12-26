@@ -17,7 +17,7 @@ public static class AscDocumentSchemas
         "check_model" => For<AscDocumentInvocation<AscDescribeRequest>>(),
         "ingest" or "ingest_related" => For<AscDocumentInvocation<AscStructuredIngest>>(),
         "follow_related" => For<AscDocumentInvocation<AscRelatedRead>>(),
-        "write" => For<AscDocumentInvocation<AscDataSpaceWrite>>(),
+        "write" => For<AscDocumentInvocation<AscStoreWrite>>(),
         "prepare" => For<AscDocumentInvocation<AscDocumentPrepare>>(),
         "seal" or "inspect" or "retire" => For<AscDocumentInvocation<AscDocumentPublicationRequest>>(),
         _ => throw new AscException("unsupported_operation", "Unknown document operation.")
@@ -32,7 +32,7 @@ public static class AscDocumentSchemas
         "ingest" => For<AscDocumentReply<AscIngestionReceipt>>(),
         "ingest_related" => For<AscDocumentReply<AscRelatedIngestReceipt>>(),
         "follow_related" => For<AscDocumentReply<AscRelatedRecord>>(),
-        "write" => For<AscDocumentReply<AscDataSpaceWriteReceipt>>(),
+        "write" => For<AscDocumentReply<AscStoreWriteReceipt>>(),
         "prepare" or "seal" or "inspect" or "retire" => For<AscDocumentReply<AscDocumentPublication>>(),
         _ => throw new AscException("unsupported_operation", "Unknown document operation.")
     };

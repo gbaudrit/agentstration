@@ -45,8 +45,24 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IDataSourceDocumentToolResolver, DataSourceDocumentToolResolver>();
         services.AddSingleton<DataSourceDiscoveryService>();
         services.AddSingleton<DataSourceAcquisitionTargetService>();
-        services.AddSingleton<KnowledgeSourceManagementService>();
+        services.AddSingleton<ProjectionCompositionService>();
         services.AddSingleton<KnowledgeProjectionService>();
+        services.AddSingleton<Agentstration.Flows.Application.IFlowRunPayloadAccess, ProjectionFlowPayloadAccess>();
+        services.AddSingleton<ProjectionManagementService>();
+        services.AddSingleton<KnowledgeDefinitionService>();
+        services.AddSingleton<KnowledgeBindingService>();
+        services.AddSingleton<KnowledgeInstanceService>();
+        services.AddSingleton<KnowledgeUnitOperationTools>();
+        services.AddSingleton<IKnowledgeUnitOperationTools>(provider => provider.GetRequiredService<KnowledgeUnitOperationTools>());
+        services.AddSingleton<KnowledgeToolOfferService>();
+        services.AddSingleton<KnowledgeContextProviderService>();
+        services.AddSingleton<AgentKnowledgeBindings>();
+        services.AddSingleton<AgentPrivateStoreBindings>();
+        services.AddSingleton<IRuntimeKnowledgeAdmission, RuntimeKnowledgeAdmission>();
+        services.AddSingleton<Agentstration.Runtime.Abstractions.IRuntimeKnowledgeToolAcquisition, KnowledgeToolAcquisition>();
+        services.AddSingleton(provider => new Lazy<Agentstration.Runtime.Abstractions.IRuntimeKnowledgeToolAcquisition>(
+            provider.GetRequiredService<Agentstration.Runtime.Abstractions.IRuntimeKnowledgeToolAcquisition>));
+        services.AddSingleton<Agentstration.Agents.IAgentKnowledgeBindingValidator>(provider => provider.GetRequiredService<AgentKnowledgeBindings>());
         if (enableHostedServices) services.AddHostedService<KnowledgeProjectionWorker>();
         services.AddSingleton<IKnowledgeOutputPublisher, KnowledgeOutputPublisher>();
         services.AddSingleton<Agentstration.Storage.Contracts.IStorageUsageProvider, KnowledgeStorageUsageProvider>();
@@ -76,6 +92,8 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<IKnowledgeArtifactReferenceValidator, KnowledgeArtifactReferenceValidator>();
         services.AddSingleton<IKnowledgeSnapshotArtifactResolver, KnowledgeSnapshotArtifactResolver>();
         services.AddSingleton<KnowledgeSnapshotService>();
+        services.AddSingleton<KnowledgeSnapshotQueryService>();
+        services.AddSingleton<IDataSourceSnapshotGateway, PublishedSnapshotGateway>();
         if (enableHostedServices) services.AddHostedService<DataSourceAcquisitionRecoveryWorker>();
         services.AddSingleton<KnowledgeSourceToolExposureService>();
         return services;

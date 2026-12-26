@@ -380,6 +380,14 @@
   <data name="AgentActivity.FlowRunStarted" xml:space="preserve"><value>Agent run started</value></data>
   <data name="AgentActivity.FlowRunCompleted" xml:space="preserve"><value>Agent run completed</value></data>
   <data name="AgentActivity.FlowRunFailed" xml:space="preserve"><value>Agent run failed</value></data>
+  <data name="AgentActivity.FailureDetail" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="Error.DataSourceExecutionContext" xml:space="preserve"><value>The agent could not prepare its data source because the execution has no operational workspace.</value></data>
+  <data name="Error.RuntimeAuthorizationDenied" xml:space="preserve"><value>Access required for this agent run was denied.</value></data>
+  <data name="Error.AgentKnowledgeInvalid" xml:space="preserve"><value>Review the Knowledge binding selected by this agent.</value></data>
+  <data name="Error.AgentPrivateStoreInvalid" xml:space="preserve"><value>Review the private store selected by this agent.</value></data>
+  <data name="Error.AgentToolNameCollision" xml:space="preserve"><value>The agent’s tool names conflict or exceed the supported length.</value></data>
+  <data name="Error.KnowledgeToolChanged" xml:space="preserve"><value>Review the selected Knowledge tool. Its published contract has changed or is no longer available.</value></data>
+  <data name="Error.AgentExecutionFailed" xml:space="preserve"><value>An unexpected error stopped the agent run.</value></data>
   <data name="AgentActivity.FlowRunCancelled" xml:space="preserve"><value>Agent run cancelled</value></data>
   <data name="AgentActivity.FlowRunTimedOut" xml:space="preserve"><value>Agent run timed out</value></data>
   <data name="ToolInput.Unknown" xml:space="preserve"><value>The parameter {0} is not declared in the published schema.</value></data>

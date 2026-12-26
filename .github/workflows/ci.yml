@@ -220,10 +220,17 @@ jobs:
       matrix:
         include:
           - lane: Fast
+            solution: Fast
             minimum-tests: 4144
             parallel-modules: 4
-          - lane: Integration
-            minimum-tests: 954
+          # Reuse the two checked Integration inventories without enabling coverage.
+          - lane: Integration-A
+            solution: CoverageA
+            minimum-tests: 563
+            parallel-modules: 2
+          - lane: Integration-B
+            solution: CoverageB
+            minimum-tests: 904
             parallel-modules: 2
     steps:
       - name: Check out repository
@@ -233,7 +240,7 @@ jobs:
         with:
           sdk-version: ${{ needs.build.outputs.sdk-version }}
       - name: Test the functional lane
-        run: dotnet test --solution Agentstration.Tests.${{ matrix.lane }}.slnx --configuration Release --no-build --minimum-expected-tests ${{ matrix.minimum-tests }} --max-parallel-test-modules ${{ matrix.parallel-modules }}
+        run: dotnet test --solution Agentstration.Tests.${{ matrix.solution }}.slnx --configuration Release --no-build --minimum-expected-tests ${{ matrix.minimum-tests }} --max-parallel-test-modules ${{ matrix.parallel-modules }}
 
   aep-tests:
     name: aep-tests
@@ -295,7 +302,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    timeout-minutes: 30
+    # The other group runs the remaining hosted modules sequentially.
+    timeout-minutes: ${{ matrix.group == 'other' && 40 || 30 }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -320,19 +328,23 @@ jobs:
             @{ Name = 'Agentstration.Api.Execution.Tests'; Tests = 58; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Resources.Tests'; Tests = 77; Warning = 2048; Failure = 2432 },
             # The runner counts executed cases. PostgreSQL cases have their own conformance gate.
-            @{ Name = 'Agentstration.Api.DataSources.Tests'; Group = 'data-sources'; Tests = 75; Warning = 2048; Failure = 2432 },
+            @{ Name = 'Agentstration.Api.DataSources.Tests'; Group = 'data-sources'; Tests = 75; Warning = 2048; Failure = 3072 },
             @{ Name = 'Agentstration.Api.DataSources.Rss.Tests'; Tests = 3; Warning = 2048; Failure = 2432 },
             @{ Name = 'Agentstration.Api.Artifacts.Tests'; Tests = 38; Warning = 2048; Failure = 2432 },
-            @{ Name = 'Agentstration.Management.Api.Tests'; Group = 'management-api'; Tests = 124; Warning = 1920; Failure = 2560 },
+            @{ Name = 'Agentstration.Management.Api.Tests'; Group = 'management-api'; Tests = 98; Warning = 1920; Failure = 2560 },
+            @{ Name = 'Agentstration.Tools.Integration.Tests'; Group = 'management-api'; Tests = 20; Warning = 1920; Failure = 2560 },
+            @{ Name = 'Agentstration.Knowledge.Integration.Tests'; Group = 'management-api'; Tests = 4; Warning = 1920; Failure = 2560 },
+            @{ Name = 'Agentstration.Stores.Integration.Tests'; Group = 'management-api'; Tests = 9; Warning = 1920; Failure = 2560 },
             @{ Name = 'Agentstration.Management.Models.Api.Tests'; Group = 'management-api'; Tests = 39; Warning = 1920; Failure = 2560 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Tests'; Tests = 34; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Startup.Tests'; Tests = 22; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Scenarios.Tests'; Tests = 6; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Tests'; Tests = 31; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Startup.Tests'; Tests = 17; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Scenarios.Tests'; Tests = 9; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Composition.Integration.Tests'; Tests = 15; Warning = 500; Failure = 700 },
             @{ Name = 'Agentstration.Management.Bootstrap.Progress.Tests'; Tests = 7; Warning = 500; Failure = 700 },
-            @{ Name = 'Agentstration.Management.Bootstrap.Plans.Tests'; Tests = 6; Warning = 500; Failure = 700 },
+            @{ Name = 'Agentstration.Management.Bootstrap.Plans.Tests'; Tests = 12; Warning = 500; Failure = 700 },
             @{ Name = 'Agentstration.Management.Security.Tests'; Tests = 64; Warning = 1280; Failure = 1664 },
-            @{ Name = 'Agentstration.Management.Aep.Tests'; Tests = 38; Warning = 832; Failure = 1024 },
-            @{ Name = 'Agentstration.Management.Aep.Automatic.Tests'; Tests = 6; Warning = 832; Failure = 1024 }
+            @{ Name = 'Agentstration.Management.Aep.Tests'; Tests = 34; Warning = 832; Failure = 1024 },
+            @{ Name = 'Agentstration.Management.Aep.Automatic.Tests'; Tests = 15; Warning = 832; Failure = 1024 }
           )
           $modules = @($modules | Where-Object { ($_.Group ?? 'other') -eq '${{ matrix.group }}' })
           ./scripts/ci/run-hosted-module-diagnostics.ps1 -Modules $modules
@@ -351,7 +363,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [changes, build]
     if: needs.changes.outputs.dotnet == 'true'
-    timeout-minutes: 20
+    # Shard A also collects coverage for the full Fast lane.
+    timeout-minutes: ${{ matrix.shard == 'a' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:

@@ -1,0 +1,17 @@
+apiVersion: agentstration.io/v1
+kind: Storage
+metadata:
+  name: investigation-storage
+definition:
+  displayName: Investigation storage
+  configuration: {}
+  type:
+    resourceRef:
+      name: local
+      scopeRef: /instance
+      version: 1.0.0
+  envelope:
+    list: true
+    stat: true
+    read: true
+    write: true

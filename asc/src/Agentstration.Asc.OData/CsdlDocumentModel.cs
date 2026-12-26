@@ -180,7 +180,7 @@ public sealed class CsdlDocumentModel
         var root = Select(input.LogicalData, definition.SourcePointer);
         var count = root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : 1;
         if (count > limits.MaximumRecordsPerPublication)
-            throw limits.PublicationCountExceeded(count, "DataSpace mapping");
+            throw limits.PublicationCountExceeded(count, "Store mapping");
         var items = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToArray() : [root];
         var result = new List<AscDocumentInput>(items.Length);
         foreach (var item in items)
@@ -192,7 +192,7 @@ public sealed class CsdlDocumentModel
                 var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     context.Store,
-                    context.Selection.Target!.DataSpaceId,
+                    context.Selection.Target!.StoreUid,
                     context.Selection.Target.EntitySetId,
                     input.PublicationId,
                     Ordinal = result.Count
