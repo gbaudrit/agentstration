@@ -72,64 +72,152 @@ Structural anchors: **Flow engine**, **Runtime execution**, **Tool execution pip
 
 ## Execute Agent
 
-Direct Console/API execution and Flow Agent steps create Runtime Runs without transferring functional Work ownership to Runtime.
+A direct request creates a Runtime Run. An Agent step in a Flow runs as a
+participant of the root Flow assignment. Work retains the functional lifecycle.
+Both paths use the [independent Worker](../c4/containers.md) for transient
+Agent Framework execution. Core owns the assignment and all governed effects.
 
-The Core establishes the verified initiator identity and occurrence at admission. Authorized children inherit the pair. Retry, suspension and reassignment preserve it. AWP 1.1 transmits the pair alongside the material, while effective permissions and delegated credentials remain on the Core. See [ADR-0314](../../decisions/0314-core-preserves-instance-identity-and-delegation.md).
+```mermaid
+sequenceDiagram
+    participant Caller as API or Flow engine
+    participant Resources as Resource services
+    participant Core as Runtime execution
+    participant Data as Runtime data
+    participant Worker as Runtime Worker
+    rect rgb(233, 239, 248)
+        Note over Caller,Data: Before execution, for a profile-backed Store
+        Caller->>Resources: Configure Storage using a StorageType schema
+        Caller->>Resources: Pin that Storage and compatible StoreType operations in a profile
+        Caller->>Resources: Save the Agent revision with bindings and selected operations
+    end
+    Note over Caller,Worker: Run admission
+    alt Direct Agent request
+        Caller->>Core: Enqueue the direct Run in its execution Workspace
+        Core->>Data: Record the Run assignment and pinned Agent
+    else Flow participant
+        Caller->>Core: Enqueue the root Flow Run
+        Core->>Data: Record the Flow assignment and participant revisions
+    end
+    Worker->>Core: Claim the assignment and request material
+    Core->>Resources: Verify pinned revisions and current rights
+    Core->>Core: Check origin and resolve participant aliases
+    Core->>Data: Protect the participant admission and exact targets
+    Core-->>Worker: AWP material with callable schemas and verified origin
+    Worker->>Worker: Materialize the Agent for the current participant
+    Worker->>Core: Open the invocation and request governed operations
+    Core->>Data: Record progress under the current assignment lease
+```
+
+AWP 1.1 carries the verified initiator identity and occurrence. Authorized
+children inherit this pair. Core retains delegated credentials, private
+targets and provider locators. A direct administrative Run uses the
+operational Workspace and keeps the Agent's definition scope. Resolving a
+pinned revision checks current Use of directly selected inherited Tools
+against the Agent owner. A Tool selected only through a published ToolSet
+uses that selection's contract.
+
+See [ADR-0168](../../decisions/0168-runtime-execution-is-placed-on-independent-awp-workers.md),
+[ADR-0178](../../decisions/0178-agent-definitions-use-hierarchical-resource-ownership.md),
+[ADR-0185](../../decisions/0185-administrative-execution-uses-governed-operational-workspaces.md)
+and [ADR-0320](../../decisions/0320-initiators-isolate-knowledge-and-store-instances.md).
 
 ### Prepare Knowledge and private Store access
 
+During admission, Core resolves the participant's selected Knowledge release,
+units and private Store bindings. It validates requirements before allocation.
+A borrowed Store requires an authorized exact reference. A ready managed
+Store retains its identity. Core uses lifecycle authority to ensure an initial
+allocation or recover an uncertain provisioning result. A missing previously
+ready target blocks use. Core protects the selected
+targets in the admission receipt. One source Tool can supply several aliases
+with different targets.
+
+Required Context Providers come from selected shared units. Private Stores
+supply callable Tools. The following path shows a required contribution
+before the first model call, including a wait for a protected refresh.
+
 ```mermaid
 sequenceDiagram
-    participant Worker as Runtime Worker
-    participant Core as Runtime admission and Tool execution
+    participant W as Runtime Worker
+    participant Core as Runtime execution
+    participant Data as Runtime data
     participant Info as Stores and Knowledge
-    participant Extension as AEP Storage extension
     participant Model as Governed model client
-    Worker->>Core: Request material for the assigned participant
-    Core->>Info: Resolve exact Knowledge binding and private Store requirements
-    Info->>Extension: Ensure missing Store with protected lifecycle authority
-    Extension-->>Info: Return readiness and optional protected locator
-    Info-->>Core: Return shared unit and private Store identities
-    Core->>Core: Seal qualified operation aliases and their exact targets
-    Worker->>Core: Open the logical invocation
-    opt Required context contribution
-        Core->>Core: Persist preparation and suspend before inference
-        opt Approval required
-            Core->>Core: Wait for an authorized decision
+    W->>Core: Open the participant invocation
+    Core->>Data: Persist preparation checkpoint and ordered work
+    Core-->>W: Suspend before inference and release capacity
+    loop Each required provider in order
+        opt Protected effect requires approval
+            Core->>Data: Await a decision for this operation
         end
-        Core->>Info: Apply the Store producer freshness policy
-        Core->>Extension: Invoke a governed read with its exact Store grant
-        Extension-->>Core: Return bounded content
-        Core->>Core: Protect the contribution for reuse by the same invocation
-        Worker->>Core: Resume the invocation
+        Core->>Info: Recheck authority and evaluate freshness
+        Info->>Info: Refresh only if the producer policy requires it
+        Info-->>Core: Return the bounded contribution
+        Core->>Data: Protect completed work for this invocation
     end
-    Core->>Core: Revalidate current execution rights
-    Core->>Model: Submit the prepared context and model input
-    Model-->>Worker: Return governed model output
+    W->>Core: Reclaim the same assignment on a compatible Worker
+    Core->>Data: Verify receipt, participant and applicable checkpoint
+    Core->>Core: Recheck rights and assemble contributions on turn reopen
+    Core->>Model: Include prepared context in the governed request
+    Model-->>Core: Return the model response
+    Core-->>W: Return the normalized response
 ```
 
-The same source Tool can supply differently qualified aliases. The participant receives a callable schema for each admitted alias, and the Core injects its protected inputs from the admitted selection. The Store and extension receive an exact Store identity independently of how the Agent and Knowledge are related. See [ADR-0312](../../decisions/0312-agents-bind-tool-exposures-at-admission.md) and [ADR-0313](../../decisions/0313-store-producers-govern-context-freshness.md).
+A missing contribution, denial or expired authorization prevents inference.
+Core reuses completed contributions during the invocation's Tool loop. A new
+invocation reevaluates freshness. For a direct Data Source, its acquisition
+policy controls refresh. In a supported Flow graph the checkpoint restores
+the completed path. Graphless orchestration cannot host this preparation.
+
+See [ADR-0312](../../decisions/0312-agents-bind-tool-exposures-at-admission.md),
+[ADR-0313](../../decisions/0313-store-producers-govern-context-freshness.md),
+[ADR-0314](../../decisions/0314-core-preserves-instance-identity-and-delegation.md)
+and [ADR-0317](../../decisions/0317-asc-store-governs-automatic-store-instance-provisioning.md).
+
+### Resume an approved Store call
+
+This path begins after the model selects an alias. Two participants can use
+the same authorized Knowledge instance while each keeps a distinct private
+Store. The admitted exposure selects a shared unit's Store or an Agent's
+private Store. Core supplies the protected target to the [Tool pipeline](#execute-tool).
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Flow or API caller
-    participant Runtime as Runtime execution
-    participant Resources as Resource-family services
-    participant RuntimeData as Runtime data
-    participant Adapter as Agent Framework adapter
-    participant Model as Resolved chat client
-    Caller->>Runtime: Create Run for exact Agent identity
-    Runtime->>Resources: Verify pinned Agent revision, profiles, and Tools
-    Runtime->>RuntimeData: Persist in the governed execution Workspace and enqueue Run
-    Runtime->>Adapter: Materialize reconstructible agent
-    Adapter->>Model: Invoke with effective capabilities and options
-    Model-->>Adapter: Response, usage, and Tool activity
-    Adapter-->>Runtime: Provider-neutral execution events
-    Runtime->>RuntimeData: Persist ordered events and terminal result
-    Runtime-->>Caller: Durable status and result
+    participant W as First Worker
+    participant Core as Runtime execution
+    participant Data as Runtime data
+    participant Tools as Tool execution pipeline
+    participant Store as Core reader or AEP Storage
+    participant Next as Replacement Worker
+    W->>Core: Suspend the participant with ordered calls and checkpoint
+    Core->>Data: Store the batch under the original assignment
+    Core-->>W: Release capacity
+    Core->>Data: Record approval for the exact call
+    Core->>Core: Verify participant, Tool, decision and current rights
+    Core->>Tools: Dispatch with the admitted alias and Store
+    Tools->>Store: Apply the exact business operation under a use lease
+    Store-->>Tools: Return the bounded result
+    Tools-->>Core: Complete the attempt
+    Core->>Data: Protect results until the batch settles
+    Next->>Core: Reclaim the assignment and request material
+    Core->>Data: Load original pins, checkpoint and results
+    alt Current authority still permits delivery
+        Core-->>Next: Release compatible checkpoint and ordered results
+        Next->>Next: Restore the suspended participant
+    else Decision no longer permits delivery
+        Core-->>Next: Refuse delivery and preserve completed effects
+    end
 ```
 
-The invocation context never re-resolves a dependency by name. Direct administrative runs use the protected operational Workspace while preserving the exact owner scope and immutable identity of the Agent definition. Structural anchors: **Runtime execution**, **Resource-family services**, and **Runtime data**. Decisions: [ADR-0008](../../decisions/0008-reconstructible-maf-runtime.md), [ADR-0012](../../decisions/0012-runtime-run-resource.md), [ADR-0017](../../decisions/0017-canonical-runtime-model-options-and-capabilities.md), [ADR-0178](../../decisions/0178-agent-definitions-use-hierarchical-resource-ownership.md), and [ADR-0185](../../decisions/0185-administrative-execution-uses-governed-operational-workspaces.md).
+Rebinding a unit or editing the Agent cannot redirect a pending call. Refusal
+before dispatch prevents the effect. A completed child retains its owner
+and outcome even when delivery is refused. Retrying an uncertain write
+requires replay evidence. Reusing the private Store in a later Run is a
+separate operation with a new admission.
+
+See [ADR-0303](../../decisions/0303-suspended-tool-batches-resume-in-call-order.md),
+[ADR-0322](../../decisions/0322-disabled-knowledge-withholds-admitted-results.md)
+and the [sequential approval scope](../implementation/current-state.md#sequential-tool-approvals).
 
 ## Execute Tool
 
@@ -141,7 +229,7 @@ sequenceDiagram
     participant Tools as Tool execution pipeline
     participant Resources as Resource-family services
     participant Hooks as Ordered policy hooks
-    participant Provider as Internal or MCP provider
+    participant Provider as Internal, AEP Storage or MCP provider
     Caller->>Tools: Invoke Tool with trusted execution context
     Tools->>Resources: Resolve Tool, provider, assignment, and policy
     Tools->>Hooks: Evaluate ordered before-invocation hooks
@@ -196,7 +284,7 @@ A projection failure leaves the previous active Snapshot unchanged. The built-in
 
 ## Invoke AEP or MCP
 
-AEP owns extension identity and contribution discovery, plus model contribution invocation. MCP remains authoritative for external Tool schema discovery and Tool calls; a direct MCP provider bypasses AEP.
+AEP owns extension identity, contribution discovery, model invocation and the protected Storage operations shown in [Store call resumption](#resume-an-approved-store-call). MCP remains authoritative for external Tool schema discovery and Tool calls; a direct MCP provider bypasses AEP.
 
 ```mermaid
 sequenceDiagram
@@ -251,3 +339,48 @@ Preparation retains real governed Flow Runs. Reading and status inspection do no
 create retrieval Runs. Protected cursors and durable expiring read leases preserve
 an exact historical selection across later publication. See
 [ADR-0210](../../decisions/0210-knowledge-exposes-native-snapshot-access-tools.md).
+
+## Query a versioned Snapshot
+
+A published Query uses the Knowledge release selected at admission.
+The release constrains the Projection, source contribution and field rights.
+Discovery and reading require separate published operations. This path
+only uses retained publications. The [native access path](#native-projection-snapshot-access)
+above has its own preparation policy.
+
+```mermaid
+sequenceDiagram
+    participant W as Runtime Worker
+    participant Core as Governed Tool pipeline
+    participant Query as Data Source Query service
+    participant Pub as Published Snapshot gateway
+    participant State as Runtime data
+    participant Reader as Governed document reader
+    W->>Core: Invoke the selected operation
+    Core->>Query: Supply exact release, operation and allowed selectors
+    alt ListSnapshots
+        Query->>Pub: Authorize retained metadata for the publication window
+        Pub-->>Query: Stable page of references without records
+    else Read a contribution
+        Query->>Pub: Resolve the permitted contribution
+        alt Current
+            Pub->>State: Reuse or conditionally pin Snapshot name and UID
+            State-->>Pub: Winning reference for the invocation, release and Projection
+        else Exact or fixed
+            Pub->>Pub: Resolve permitted ID or published selection
+        end
+        Pub-->>Query: Authorized publication and read model
+        Query->>Reader: Query the exact contribution
+        Reader-->>Query: Bounded rows
+        Query->>Pub: Recheck the selection and current authority
+    end
+    Query-->>Core: Page and continuation evidence
+    Core-->>W: Return the permitted result
+```
+
+A replacement Worker retains the winning Current reference. Discovery,
+exact reads and fixed reads leave it unchanged. Each page rechecks
+authorization. Unavailable evidence stops the read without falling forward
+to another publication. See [ADR-0323](../../decisions/0323-knowledge-versions-govern-snapshot-queries-and-tools.md),
+[ADR-0324](../../decisions/0324-snapshot-discovery-and-current-reads.md) and
+the [Snapshot Query guide](../../guides/knowledge-snapshot-queries.md).
