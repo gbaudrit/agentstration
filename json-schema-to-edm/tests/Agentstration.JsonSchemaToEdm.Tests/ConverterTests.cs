@@ -77,6 +77,10 @@ public sealed class ConverterTests
         var again = JsonSchemaConverter.Convert(schema, selection, Options);
         Assert.IsTrue(result.Succeeded, DiagnosticText(result));
         Assert.AreEqual(result.Csdl!.Value.GetRawText(), again.Csdl!.Value.GetRawText());
+        Assert.AreEqual(JsonSerializer.Serialize(result.Mapping), JsonSerializer.Serialize(again.Mapping));
+        Assert.AreEqual("/channel/items", result.Mapping!.SourcePointer);
+        CollectionAssert.AreEqual(new[] { "title", "tags", "people" }, result.Mapping.Properties.Select(p => p.SourceName).ToArray());
+        Assert.AreEqual("name", result.Mapping.Properties[2].Children.Single().SourceName);
         Assert.AreEqual("4.01", result.Csdl.Value.GetProperty("$Version").GetString());
         var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(result.Csdl.Value.GetRawText()));
         Assert.IsTrue(CsdlReader.TryParse(ref reader, out var roundTrip, out var errors), string.Join(", ", errors ?? []));
@@ -108,12 +112,45 @@ public sealed class ConverterTests
         var result = JsonSchemaConverter.Convert(schema, select, Options with { BusinessKeySourceName = "code" });
         Assert.IsTrue(result.Succeeded, DiagnosticText(result));
         Assert.AreEqual(new KeySupply("key", KeySupplyKind.SourceProperty, "code"), result.Mapping!.Key);
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(result.Csdl!.Value.GetRawText()));
+        Assert.IsTrue(CsdlReader.TryParse(ref reader, out var model, out var errors), string.Join(", ", errors ?? []));
+        var entity = model.EntityContainer.FindEntitySet(result.Mapping.TargetEntitySet).EntityType;
+        var key = entity.Key().Single();
+        Assert.AreEqual(result.Mapping.Key.TargetName, key.Name);
+        Assert.IsFalse(key.Type.IsNullable);
+        Assert.AreEqual(EdmPrimitiveTypeKind.Int64, key.Type.PrimitiveKind());
+        Assert.IsTrue(entity.FindProperty("notes").Type.IsNullable);
+        // CsdlReader exposes the raw JSON literal, including quotes for strings.
+        var score = ((IEdmStructuralProperty)entity.FindProperty("score")).DefaultValueString;
+        Assert.AreEqual("12.125", JsonSerializer.Deserialize<string>(score!));
+        Assert.AreEqual("2026-03-01T10:20:30.123+01:00", JsonSerializer.Deserialize<string>(
+            ((IEdmStructuralProperty)entity.FindProperty("published")).DefaultValueString!));
         var record = result.Csdl!.Value.GetProperty("Structured").GetProperty("Record");
         Assert.IsTrue(record.GetProperty("score").TryGetProperty("$DefaultValue", out _));
         Assert.HasCount(3, result.Diagnostics.Where(d => d.Code is "numeric_domain" or "temporal_domain"));
         Assert.AreEqual("Edm.Int64", record.GetProperty("key").GetProperty("$Type").GetString());
     }
 
+    [TestMethod]
+    public void RefusesAmbiguousNamesAndUnsupportedDestinationsBeforePublishingAMapping()
+    {
+        var schema = Parse("""{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"}}}""");
+        void Refused(StructuralSelection selection, ConversionOptions options, string code, string path)
+        {
+            var result = JsonSchemaConverter.Convert(schema, selection, options);
+            Assert.IsNull(result.Mapping);
+            Assert.IsNull(result.Csdl);
+            Assert.IsTrue(result.Diagnostics.Any(d => d.Code == code && d.SchemaPointer == path), DiagnosticText(result));
+        }
+
+        Refused(new("", [new("a"), new("b", TargetName: "a")]), Options, "invalid_property_name", "/properties/b");
+        Refused(new("", [new("a", TargetName: "1-invalid")]), Options, "invalid_property_name", "/properties/a");
+        Refused(new("", [new("a", TargetName: "Id")]), Options, "key_name_collision", "");
+        Refused(new("", [new("a")]), Options with { DestinationDialect = "4.0" }, "unsupported_destination_dialect", "");
+    }
+
+    [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":"array","items":{"type":"integer"}}}}""", "invalid_business_key", "/properties/a")]
+    [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":"string","format":"date-time","default":"2026-03-01T10:20:30"}}}""", "unsupported_default", "/properties/a/default")]
     [DataRow("""{"type":"object","properties":{"a":{"type":"string"}}}""", "invalid_business_key", "/properties/a")]
     [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":["string","null"]}}}""", "invalid_business_key", "/properties/a")]
     [DataRow("""{"type":"object","required":["a"],"properties":{"a":{"type":"number","default":1.00000000000000000000000000001}}}""", "unsupported_default", "/properties/a/default")]

@@ -2,6 +2,7 @@
   <PropertyGroup><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../aep/src/Agentstration.Aep.Abstractions/Agentstration.Aep.Abstractions.csproj" />
+    <ProjectReference Include="../../src/Agentstration.Asc.Aep/Agentstration.Asc.Aep.csproj" />
     <ProjectReference Include="../../samples/LocalStorage/LocalStorage.csproj" />
     <ProjectReference Include="../../samples/StructuredDocuments/StructuredDocuments.csproj" />
   </ItemGroup>

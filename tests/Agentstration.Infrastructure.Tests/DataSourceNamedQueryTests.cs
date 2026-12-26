@@ -261,6 +261,35 @@ public sealed class DataSourceNamedQueryTests
 
     [TestMethod]
     [TestCategory("Component")]
+    public async Task NamedCursorRejectsAnotherScopeAndRechecksLiveExecutionPermission()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var alpha = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        fixture.ReturnPage(alpha, "alpha", next: "provider-next");
+        var draft = await fixture.CreateQueryAsync();
+        await fixture.PublishAsync(draft, "A");
+        var reference = fixture.Reference(draft.Value);
+        var first = await fixture.Queries.ExecuteAsync(reference, new(), null, null, default);
+        Assert.IsNotNull(first.NextCursor);
+        var continuation = new DataSourceQueryExecutionRequest { Cursor = first.NextCursor };
+        var other = reference with { Query = reference.Query with { ScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) } };
+        var error = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
+            fixture.Queries.ExecuteAsync(other, continuation, null, null, default));
+        Assert.AreEqual("data_source_query_cursor_invalid", error.Code);
+        var changed = continuation with { Filters = [new("dataset", "eq", Json("\"changed\""))] };
+        error = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
+            fixture.Queries.ExecuteAsync(reference, changed, null, null, default));
+        Assert.AreEqual("data_source_query_cursor_invalid", error.Code);
+        fixture.RevokeExecution();
+        await Assert.ThrowsAsync<AuthorizationDeniedException>(() =>
+            fixture.Queries.ExecuteAsync(reference, continuation, null, null, default));
+        fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(),
+            It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Once());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task PublishedSnapshotQueryFiltersTheBusinessDayIndependentlyOfAcquisitionAndPublication()
     {
         var fixture = new Fixture(recordSchema: Json("""
@@ -312,8 +341,38 @@ public sealed class DataSourceNamedQueryTests
         }
     }
 
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task UnpinnedQueryRejectsAnIncompatibleLatestContractBeforeReadingAnyRows()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var alpha = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        var draft = await fixture.CreateQueryAsync();
+        var first = await fixture.PublishAsync(draft, "A");
+        var reference = fixture.Reference(draft.Value);
+        var projected = await fixture.Queries.UpdateAsync(draft.Value.ScopeRef!.Value, draft.Value.Namespace, draft.Value.Name,
+            draft.Value.Definition with { Query = Json("""{"$select":"dataset"}""") }, draft.ETag, default);
+        var newer = await fixture.PublishAsync(projected, "B");
+        Assert.AreNotEqual(first.ContractDigest, newer.ContractDigest);
+        var mismatch = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
+            fixture.Queries.ExecuteAsync(reference, new(), first.ContractDigest, null, default));
+        Assert.AreEqual("data_source_query_contract_mismatch", mismatch.Code);
+        fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(),
+            It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Never());
+
+        fixture.ReturnPage(alpha, "alpha");
+        var pinned = await fixture.Queries.ExecuteAsync(reference with { Version = "A" }, new(), first.ContractDigest, null, default);
+        Assert.AreEqual(first.Uid, pinned.QueryVersionUid);
+        Assert.AreEqual(alpha.Uid, pinned.Result.AcquisitionUid);
+        // Only the managed relay explicitly opts into compatible-version resolution.
+        var managed = await fixture.Queries.ExecuteAsync(reference, new(), first.ContractDigest, null, true, default);
+        Assert.AreEqual(first.Uid, managed.QueryVersionUid);
+    }
+
     private sealed class Fixture
     {
+        private readonly Mock<IAuthorizationService> authorization = new(MockBehavior.Loose);
         private readonly CurrentRequestContext context = new();
         private readonly RequestContext caller = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         private readonly StorageQueryProfilePin profile = new("odata/4.01", "1.0", "odata-options+json", "retained-model");
@@ -350,7 +409,6 @@ public sealed class DataSourceNamedQueryTests
             var scope = new Mock<IResourceScopeResolver>(MockBehavior.Loose);
             scope.Setup(port => port.ResolveAsync(owner, default))
                 .ReturnsAsync(new ResolvedResourceScope(new(1, owner, ResourceScopeKind.Workspace, caller.WorkspaceId.ToString(), null), []));
-            var authorization = new Mock<IAuthorizationService>(MockBehavior.Loose);
             foreach (var permission in new[] { AuthorizationPermissions.ResourcesWrite, AuthorizationPermissions.ResourcesRead,
                 AuthorizationPermissions.RunsRead, AuthorizationPermissions.RunsExecute })
                 authorization.Setup(port => port.EnsurePermissionAsync(caller, permission, default)).Returns(Task.CompletedTask);
@@ -398,6 +456,9 @@ public sealed class DataSourceNamedQueryTests
                 "artifact-" + snapshot, publication.PublicationDigest, revision, null, null));
         }
         public Mock<IStorePublicationQuery> Store { get; } = new(MockBehavior.Loose);
+        public void RevokeExecution() =>
+            authorization.Setup(port => port.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, default))
+                .ThrowsAsync(new AuthorizationDeniedException(AuthorizationPermissions.RunsExecute));
         public IDisposable Enter() => context.Push(caller);
 
         public DataSourceAcquisitionResource Retain(string dataset, DateTimeOffset completed)
