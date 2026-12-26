@@ -38,9 +38,15 @@ schema. It does not infer a relationship. The
 can use one declared, required outbound reference per EntitySet, with a
 scalar foreign key to another set's simple key. It publishes the related
 sets atomically and restricts navigation to authorized paths. Check the
-provider's capabilities before adopting the model. The
-[converter checks](https://github.com/gbaudrit/agentstration/issues/1455)
-still identify differences between generated and accepted CSDL defaults.
+provider's capabilities before adopting the model.
+
+The [converter](https://github.com/gbaudrit/agentstration/issues/1455)
+emits native numeric and Boolean defaults. ASC also accepts quoted numeric
+and Boolean literals written by earlier converter versions. It decodes text,
+UUID, date and date-time defaults once, preserving embedded quotes and explicit
+time offsets. The executable profile rejects invalid defaults during the model
+check. Defaults affect missing properties only. A permitted explicit null,
+false, zero or empty string keeps its stored value.
 
 ## Consumer inventory
 

@@ -36,6 +36,47 @@ public sealed class StructuredModelAuthoringTests
         """);
 
     [TestMethod]
+    public async Task GeneratedDefaultsReachTheReadModelAsTypedValuesAndExplicitNullRemainsNull()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var source = Json("""
+            {"type":"object","properties":{
+               "rank":{"type":"integer","default":7},
+               "score":{"type":"number","default":12.125},
+               "active":{"type":"boolean","default":true},
+               "label":{"type":"string","default":"valid"},
+               "when":{"type":"string","format":"date-time","default":"2026-03-01T10:20:30.123+01:00"},
+               "note":{"type":["string","null"],"default":null},
+               "author":{"type":"object","properties":{"name":{"type":"string","default":"\"quoted\""}}}
+            }}
+            """);
+        var design = new StructuredModelPreviewRequest(new() { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = source } },
+            new("", [new("rank"), new("score"), new("active"), new("label"), new("when"), new("note"), new("author", [new("name")])]),
+            "Entry", "Entries");
+        var preview = await fixture.Models.PreviewAsync(design, default);
+        Assert.IsNotNull(preview.Model, JsonSerializer.Serialize(preview.Diagnostics));
+        var definition = new AscModelDefinition(preview.Format, preview.Dialect, "1.0.0",
+            AscStructuredEvidence.Digest(preview.Model.Value), preview.Model.Value);
+        var model = new CsdlDocumentModel(new(new("store", "entries", "revision", definition.Digest),
+            "Entries", definition, null, null, null));
+        var defaults = model.HistoricalDefaults();
+        Assert.AreEqual(7L, defaults.GetProperty("rank").GetProperty("value").GetInt64());
+        Assert.AreEqual(12.125m, defaults.GetProperty("score").GetProperty("value").GetDecimal());
+        Assert.IsTrue(defaults.GetProperty("active").GetProperty("value").GetBoolean());
+        Assert.AreEqual("valid", defaults.GetProperty("label").GetProperty("value").GetString());
+        Assert.AreEqual("2026-03-01T10:20:30.123+01:00", defaults.GetProperty("when").GetProperty("value").GetString());
+        Assert.IsTrue(defaults.GetProperty("note").GetProperty("missing").GetBoolean());
+        Assert.IsFalse(defaults.GetProperty("note").TryGetProperty("value", out _));
+        Assert.AreEqual("\"quoted\"", defaults.GetProperty("author").GetProperty("fields").GetProperty("name").GetProperty("value").GetString());
+
+        var stored = model.ValidateTargetRecord(Json("""{"Id":"00112233-4455-6677-8899-aabbccddeeff","rank":null,"active":false}"""));
+        Assert.AreEqual(JsonValueKind.Null, stored.Value.GetProperty("rank").ValueKind);
+        Assert.IsFalse(stored.Value.GetProperty("active").GetBoolean());
+        Assert.IsFalse(stored.Value.TryGetProperty("score", out _));
+    }
+
+    [TestMethod]
     public async Task PublishedAndInlineInputsProduceTheSameModelWithDistinctImmutableProvenance()
     {
         var fixture = new Fixture();
