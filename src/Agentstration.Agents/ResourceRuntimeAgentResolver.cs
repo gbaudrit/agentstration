@@ -50,7 +50,7 @@ public sealed class ResourceRuntimeAgentResolver(
             || reference.DefinitionHash is { } definitionHash
                 && !string.Equals(revision.Value.DefinitionHash, definitionHash, StringComparison.Ordinal))
             throw new RuntimeAgentResolutionException("agent_reference_stale", "The Agent revision no longer matches the exact pinned identity.");
-        await ValidatePinnedDependenciesAsync(revision.Value.Definition, cancellationToken);
+        await ValidatePinnedDependenciesAsync(revision.Value.Definition, agent.Value.ScopeRef, cancellationToken);
         var modelProfileNamespace = revision.Value.Definition.ModelProfileNamespace
             ?? (agent.Value.Generation == reference.Version
                 ? agent.Value.Definition.ModelProfile.Resolve(agent.Value.Namespace, ModelResourceKinds.ModelProfile).Namespace
@@ -77,7 +77,8 @@ public sealed class ResourceRuntimeAgentResolver(
         };
     }
 
-    private async Task ValidatePinnedDependenciesAsync(ResolvedAgentDefinition definition, CancellationToken cancellationToken)
+    private async Task ValidatePinnedDependenciesAsync(ResolvedAgentDefinition definition,
+        ResourceScopeRef? agentScope, CancellationToken cancellationToken)
     {
         if (definition.ModelProfilePin is { } model)
         {
@@ -97,6 +98,9 @@ public sealed class ResourceRuntimeAgentResolver(
             await ValidatePinAsync<RuntimeProfileResource>(runtime, cancellationToken);
         foreach (var tool in definition.ToolPins)
             await ValidatePinAsync<ToolResource>(tool, cancellationToken);
+        // Direct references use grants to the Agent owner. Published ToolSet members
+        // are selected through the set, so account for each exact membership once.
+        var inherited = definition.ToolPins.Where(pin => pin.ScopeRef != agentScope).ToList();
         foreach (var assignment in definition.ToolSetAssignments)
         {
             var current = (await store.ListAllAsync<ToolSetVersionResource>(ToolResourceKinds.ToolSetVersion, cancellationToken))
@@ -107,6 +111,23 @@ public sealed class ResourceRuntimeAgentResolver(
                 || !string.Equals(current.Value.DefinitionHash, assignment.DefinitionHash, StringComparison.Ordinal))
                 throw new RuntimeAgentResolutionException("agent_dependency_stale",
                     $"Pinned ToolSet '{assignment.ToolSetNamespace}/{assignment.ToolSetName}:{assignment.Version}' is stale.");
+
+            if (inherited.Count == 0) continue;
+            foreach (var member in current.Value.Members)
+            {
+                if (assignment.Members.Contains(ToolResourceIdentity.CatalogId(member.ToolNamespace, member.ToolName),
+                    StringComparer.Ordinal))
+                    inherited.Remove(new(member.ToolUid, member.ToolScopeRef, member.ToolNamespace,
+                        ToolResourceKinds.Tool, member.ToolName, member.ToolGeneration));
+            }
+        }
+        foreach (var tool in inherited)
+        {
+            if (agentScope is not { } owner || !(await accessPolicies.EvaluateAsync(
+                new(tool.Uid, tool.ScopeRef, tool.Namespace, ToolResourceKinds.Tool, tool.Generation),
+                owner, ResourceAccessAction.Use, cancellationToken)).Allowed)
+                throw new RuntimeAgentResolutionException("agent_access_denied",
+                    "A pinned Tool is unavailable to the Agent.");
         }
     }
 
