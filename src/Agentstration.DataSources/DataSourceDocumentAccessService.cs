@@ -163,8 +163,13 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         }
     }
 
-    public async Task EnsureSourceUseAsync(DataSourceDocumentSelection selection, CancellationToken ct) =>
-        _ = await AuthorizeAsync(selection, ct);
+    public async Task EnsureSourceUseAsync(DataSourceDocumentSelection selection, CancellationToken ct)
+    {
+        if (selection.StorePublication is not null)
+            _ = await ResolveAsync(selection, ct);
+        else
+            _ = await AuthorizeAsync(selection, ct);
+    }
 
     private async Task<RequestContext> RequireReadAsync(CancellationToken ct)
     {
@@ -262,9 +267,10 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                     selection.Source.Namespace!.Value, DataSourceResourceKinds.DataSourceAcquisition, id), ct))?.Value;
             else
             {
-                var records = await store.ListExactAsync<DataSourceAcquisitionResource>(ResourceScopeRef.Workspace(workspace.WorkspaceId),
-                    DataSourceResourceKinds.DataSourceAcquisition, 0, 10001, ct);
-                if (records.Count > documentOptions.DocumentQueryMaximumInventory) throw Error("data_source_document_inventory_limit");
+                var records = await DataSourceQueryService.ReadInventoryAsync(documentOptions.DocumentQueryMaximumInventory,
+                    (skip, take, token) => store.ListExactAsync<DataSourceAcquisitionResource>(ResourceScopeRef.Workspace(workspace.WorkspaceId),
+                        DataSourceResourceKinds.DataSourceAcquisition, skip, take, token), ct,
+                    static () => Error("data_source_document_inventory_limit"));
                 acquisition = records.Select(r => r.Value).Where(a => Matches(a, selection, workspace)
                     && a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Content is not null
                     && (!selection.PreferCompatibleModel || selection.ReadModelRevisionUid is not null

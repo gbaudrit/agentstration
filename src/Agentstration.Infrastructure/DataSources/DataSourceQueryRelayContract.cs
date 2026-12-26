@@ -33,7 +33,8 @@ internal sealed class DataSourceQueryRelayContract(IServiceProvider services) : 
         }
         var schema = JsonNode.Parse(input.GetRawText())!.AsObject();
         var request = JsonNode.Parse(shape.RequestSchema.GetRawText())!.AsObject();
-        if (relay.Bindings.Any(value => value.Path is "/acquisition" && value is LiteralToolArgumentBinding))
+        // Older published Query shapes can still contain an acquisition selector omitted by this relay.
+        if (relay.Bindings.Any(value => value.Path == "/request/acquisitionId" || value is LiteralToolArgumentBinding { Path: "/acquisition" }))
             request["properties"]?.AsObject().Remove("acquisitionId");
         schema["properties"]!["request"] = request;
         return (JsonSerializer.SerializeToElement(schema, Json), shape.ResultSchema);
