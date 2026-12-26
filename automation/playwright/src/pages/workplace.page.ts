@@ -175,6 +175,8 @@ export class WorkplacePage {
       await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     }
 
+    // Both locales use the same task. A previous copy must not satisfy this retry.
+    await this.page.evaluate(() => navigator.clipboard.writeText(''));
     await copy.click();
     await expect(feedback).toHaveText(text.copied);
     await expect.poll(() => this.page.evaluate(() => navigator.clipboard.readText())).toBe(taskId);
