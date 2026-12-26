@@ -10,6 +10,7 @@ using Agentstration.Schemas.Contracts;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Microsoft.AspNetCore.DataProtection;
 using Moq;
@@ -62,6 +63,149 @@ public sealed class DataSourceNamedQueryTests
         Assert.AreEqual("dataset eq 'alpha'", exact.Definition.Query.GetProperty("$filter").GetString());
         var error = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() => fixture.PublishAsync(edited, first.Version));
         Assert.AreEqual("data_source_query_version_immutable", error.Code);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QueryRelaysCheckTheLatestContractAcrossPagesAndPreserveExactPins(bool changeContract)
+    {
+        var fixture = Fixture.WithPagedInventory();
+        using var caller = fixture.Enter();
+        var acquisition = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        fixture.ReturnPage(acquisition, "alpha");
+        var draft = await fixture.CreateQueryAsync();
+        var owner = draft.Value.ScopeRef!.Value;
+        var reference = fixture.Reference(draft.Value);
+        var first = await fixture.PublishAsync(draft, "9.0.0");
+        var exact = reference with { Version = first.Version };
+        var dynamicId = await AddRelayAsync("dynamic", reference);
+        var exactId = await AddRelayAsync("exact", exact);
+        // A ends up on the first page, while B follows 999 publications of another Query.
+        await AddOtherVersionsAsync(fixture, first, 999);
+        var edited = changeContract
+            ? await fixture.Queries.UpdateAsync(owner, draft.Value.Namespace, draft.Value.Name,
+                draft.Value.Definition with { Query = Json("""{"$select":"dataset"}""") }, draft.ETag, default)
+            : await fixture.EditQueryAsync(draft);
+        var latest = await fixture.PublishAsync(edited, "1.0.0");
+        Assert.IsGreaterThan(first.PublishedAt, latest.PublishedAt);
+        Assert.AreEqual(changeContract, first.ContractDigest != latest.ContractDigest);
+
+        const string kind = DataSourceResourceKinds.DataSourceQueryVersion;
+        var page = await fixture.Resources.ListExactAsync<DataSourceQueryVersionResource>(owner, kind, 0, 1001, default);
+        Assert.HasCount(1000, page);
+        Assert.IsTrue(page.Any(row => row.Value.Uid == first.Uid));
+        var tail = await fixture.Resources.ListExactAsync<DataSourceQueryVersionResource>(owner, kind, page.Count, 1000, default);
+        Assert.AreEqual(latest.Uid, tail.Single().Value.Uid);
+
+        var identities = new Mock<IResourceIdentityCatalog>(MockBehavior.Loose);
+        identities.Setup(port => port.GetIdentityByUidAsync(edited.Value.Uid, It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceIdentitySnapshot(
+            edited.Value.Uid, owner, edited.Value.Namespace, edited.Value.Kind, edited.Value.Name, edited.Value.Generation, null, edited.ETag));
+        var contributor = new DataSourceSystemGraphContributor(fixture.Resources, identities.Object, fixture.Queries);
+        var graph = await contributor.ReadAsync(owner, default).ToArrayAsync();
+        var links = graph.SelectMany(item => item.Relations).Where(edge => edge.SourceField == "definition.bindings/query").ToArray();
+        var selected = links.Single(edge => edge.Source == dynamicId);
+        Assert.AreEqual("latest-published-at", selected.Resolution);
+        Assert.AreEqual(changeContract ? "contract-mismatch" : "compatible-dynamic-no-republication", selected.Assessment);
+        Assert.AreEqual(latest.Version, selected.SelectedPublication);
+        Assert.AreEqual(SystemGraphIds.Publication(reference.QueryUid, latest.Version), selected.Target);
+        Assert.AreEqual(latest.Uid, graph.SelectMany(item => item.Nodes).Single(node => node.Id == selected.Target).Evidence!.PublicationUid);
+        var pinned = links.Single(edge => edge.Source == exactId);
+        Assert.AreEqual("exact-publication", pinned.Resolution);
+        Assert.AreEqual("fixed-publication", pinned.Assessment);
+        Assert.AreEqual(first.Version, pinned.SelectedPublication);
+        Assert.AreEqual(SystemGraphIds.Publication(reference.QueryUid, first.Version), pinned.Target);
+
+        if (changeContract)
+        {
+            var error = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
+                fixture.Queries.ExecuteAsync(reference, new(), first.ContractDigest, null, default));
+            Assert.AreEqual("data_source_query_contract_mismatch", error.Code);
+        }
+        else
+        {
+            var beta = fixture.Retain("beta", DateTimeOffset.UnixEpoch.AddSeconds(1));
+            fixture.ReturnPage(beta, "beta");
+            var current = await fixture.Queries.ExecuteAsync(reference, new(), first.ContractDigest, null, default);
+            Assert.AreEqual(latest.Uid, current.QueryVersionUid);
+            Assert.AreEqual(beta.Uid, current.Result.AcquisitionUid);
+        }
+        var pinnedLatest = await fixture.Queries.ResolveAsync(reference with { Version = latest.Version }, default);
+        Assert.AreEqual(latest.Uid, pinnedLatest.Uid);
+        var result = await fixture.Queries.ExecuteAsync(exact, new(), first.ContractDigest, new(acquisition.Name, acquisition.Uid), default);
+        Assert.AreEqual(first.Uid, result.QueryVersionUid);
+        Assert.AreEqual(acquisition.Uid, result.Result.AcquisitionUid);
+        fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(),
+            It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Exactly(changeContract ? 1 : 2));
+
+        async Task<string> AddRelayAsync(string name, DataSourceQueryReference binding)
+        {
+            var relay = await fixture.Resources.CreateImmutableAsync(new ToolDefinitionVersionResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ToolResourceKinds.ToolDefinitionVersion,
+                ScopeRef = owner,
+                Metadata = new()
+                {
+                    Name = name + ".v1.0.0",
+                    Annotations = new Dictionary<string, string> { ["agentstration.io/query-uid"] = binding.QueryUid.ToString("D") }
+                },
+                DefinitionUid = Guid.NewGuid(),
+                DefinitionName = name,
+                PublishedAt = first.PublishedAt,
+                Definition = new RelayToolDefinitionProperties
+                {
+                    DisplayName = name,
+                    Version = "1.0.0",
+                    Target = new() { Name = "query-reader", ScopeRef = owner, Generation = 1, Uid = Guid.NewGuid() },
+                    Bindings =
+                    [
+                        new LiteralToolArgumentBinding { Path = "/query", Value = JsonSerializer.SerializeToElement(binding, JsonSerializerOptions.Web) },
+                        new LiteralToolArgumentBinding { Path = "/contract", Value = JsonSerializer.SerializeToElement(first.ContractDigest) }
+                    ]
+                }
+            }, default);
+            return SystemGraphIds.Publication(relay.Value.DefinitionUid, relay.Value.Definition.Version);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task QueryVersionInventoryChecksTheLimitBeforeFilteringByQuery()
+    {
+        var fixture = Fixture.WithPagedInventory();
+        using var caller = fixture.Enter();
+        fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        var draft = await fixture.CreateQueryAsync();
+        var reference = fixture.Reference(draft.Value);
+        var first = await fixture.PublishAsync(draft, "1.0.0");
+        await AddOtherVersionsAsync(fixture, first, 9999);
+        Assert.AreEqual(first.Uid, (await fixture.Queries.ResolveAsync(reference, default)).Uid);
+
+        await AddOtherVersionsAsync(fixture, first, 1, start: 10000);
+        var error = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(() =>
+            fixture.Queries.ResolveAsync(reference, default));
+        Assert.AreEqual("data_source_query_inventory_limit", error.Code);
+        var pinned = await fixture.Queries.ResolveAsync(reference with { Version = first.Version }, default);
+        Assert.AreEqual(first.Uid, pinned.Uid);
+    }
+
+    private static async Task AddOtherVersionsAsync(Fixture fixture, DataSourceQueryVersionResource first, int count, int start = 1)
+    {
+        var other = Guid.NewGuid();
+        for (var index = start; index < start + count; index++)
+        {
+            var label = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            await fixture.Resources.CreateImmutableAsync(first with
+            {
+                Uid = Guid.NewGuid(),
+                QueryUid = other,
+                QueryName = "other",
+                Version = label,
+                Metadata = new() { Name = "other-" + label, Namespace = new("aaa") }
+            }, default);
+        }
     }
 
     [TestMethod]
@@ -166,10 +310,13 @@ public sealed class DataSourceNamedQueryTests
         private readonly Guid entitySet = Guid.NewGuid();
         private readonly ResourceScopeRef owner;
 
-        public Fixture(DataSourceAcquisitionPolicy? policy = null)
+        public Fixture(DataSourceAcquisitionPolicy? policy = null) : this(policy, false) { }
+        public static Fixture WithPagedInventory() => new(null, true);
+
+        private Fixture(DataSourceAcquisitionPolicy? policy, bool capInventory)
         {
             owner = ResourceScopeRef.Workspace(caller.WorkspaceId);
-            store = new(context);
+            store = new(context, maximumPageSize: capInventory ? 1000 : int.MaxValue);
             source = new()
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -210,6 +357,7 @@ public sealed class DataSourceNamedQueryTests
             Queries = new(store, scopes, null!, documents, context, context, authorization.Object, protector, clock, audit.Object, queryProfile);
         }
 
+        public IResourceStore Resources => store;
         public DataSourceQueryService Queries { get; }
         public Mock<IStorePublicationQuery> Store { get; } = new(MockBehavior.Loose);
         public IDisposable Enter() => context.Push(caller);

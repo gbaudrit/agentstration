@@ -33,6 +33,25 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
         return values.Where(v => v.Value.Definition.Selection.SourceUid == sourceUid).ToArray();
     }
 
+    internal static async Task<IReadOnlyList<StoredResource<T>>> ReadInventoryAsync<T>(
+        int limit, Func<int, int, CancellationToken, Task<IReadOnlyList<StoredResource<T>>>> readPage,
+        CancellationToken ct, Func<DataSourceValidationException>? limitError = null)
+        where T : Resource
+    {
+        // Both stores cap a page at 1000. Probe one extra row before filtering the inventory by owner.
+        const int pageSize = 1000;
+        var values = new List<StoredResource<T>>();
+        while (true)
+        {
+            var remaining = limit - values.Count;
+            var take = remaining >= pageSize ? pageSize : remaining + 1;
+            var page = await readPage(values.Count, take, ct);
+            if (page.Count > remaining) throw limitError?.Invoke() ?? Error("data_source_query_inventory_limit");
+            values.AddRange(page);
+            if (page.Count < take) return values;
+        }
+    }
+
     public async Task<StoredResource<DataSourceQueryResource>> GetAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct)
     {
         await ReadPermissionAsync(ct);
@@ -97,9 +116,9 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
     private async Task<IReadOnlyList<DataSourceQueryVersionResource>> VersionsAsync(DataSourceQueryResource owner, CancellationToken ct)
     {
         using var authorizedVersions = scopes.PushSystem();
-        var values = await resources.ListExactAsync<DataSourceQueryVersionResource>(owner.ScopeRef!.Value,
-            DataSourceResourceKinds.DataSourceQueryVersion, 0, 10001, ct);
-        if (values.Count > 10000) throw Error("data_source_query_inventory_limit");
+        var values = await ReadInventoryAsync(10000, (skip, take, token) =>
+            resources.ListExactAsync<DataSourceQueryVersionResource>(owner.ScopeRef!.Value,
+                DataSourceResourceKinds.DataSourceQueryVersion, skip, take, token), ct);
         return values.Select(v => v.Value).Where(v => v.QueryUid == owner.Uid && v.Namespace == owner.Namespace && v.QueryName == owner.Name)
             .OrderByDescending(v => v.PublishedAt).ThenByDescending(v => v.QueryGeneration).ThenByDescending(v => v.Name, StringComparer.Ordinal).ToArray();
     }
