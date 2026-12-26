@@ -30,6 +30,7 @@ public sealed record DataSourceFlowRunRequest(
     Guid WorkspaceId,
     Guid PrincipalId)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     public IReadOnlyDictionary<string, ResourceScopeRef> CompositionDefinitionUseScopes { get; init; } = new Dictionary<string, ResourceScopeRef>();
     public bool TransientPayloads { get; init; }
     public FlowRunParent? Parent { get; init; }
@@ -117,7 +118,7 @@ public sealed class DataSourceAcquisitionService(
     IDataSourceAcquisitionFlowGateway flowRuns,
     IDataSourceArtifactReferenceValidator artifacts,
     TimeProvider timeProvider,
-    DataSourceDatasetAcquisitionService? datasets = null)
+    DataSourceDatasetAcquisitionService? datasets = null, DataSourceFlowOutcomeService? outcomes = null)
 {
     private readonly DataSourceExecutionContext execution = new(requestContext, requestScopes);
     private readonly ConcurrentDictionary<(Guid WorkspaceId, Guid SourceUid), SemaphoreSlim> startGates = new();
@@ -146,7 +147,20 @@ public sealed class DataSourceAcquisitionService(
         ResourceScopeRef? sourceScope, JsonElement parameters, string? correlationId, string? idempotencyKey,
         string? targetName, FlowRunParent? parent, CancellationToken cancellationToken) =>
         StartCoreAsync(sourceNamespace, sourceName, sourceScope, parameters, correlationId, idempotencyKey,
-            targetName, null, parent, cancellationToken);
+            targetName, null, parent, null, cancellationToken);
+
+    internal Task<StoredResource<DataSourceAcquisitionResource>> StartContextAcquisitionAsync(
+        DataSourceResource source, Guid preparationId, CancellationToken ct)
+    {
+        var key = $"context-{preparationId:N}";
+        return StartCoreAsync(source.Namespace, source.Name, source.ScopeRef, JsonSerializer.SerializeToElement(new { }),
+            key, key, null, null, null, source, ct);
+    }
+
+    public Task<StoredResource<DataSourceAcquisitionResource>> StartKnowledgeToolAcquisitionAsync(
+        DataSourceResource source, string idempotencyKey, string correlationId, CancellationToken ct, string? reviewedDigest = null) =>
+        StartCoreAsync(source.Namespace, source.Name, source.ScopeRef, JsonSerializer.SerializeToElement(new { }),
+            correlationId, idempotencyKey, null, null, null, source, ct, reviewedDigest);
 
     public async Task<StoredResource<DataSourceAcquisitionResource>> StartFromSuccessfulAcquisitionAsync(
         ResourceNamespace templateNamespace,
@@ -164,7 +178,7 @@ public sealed class DataSourceAcquisitionService(
             throw Error("data_source_acquisition_idempotency_key_required", "Replaying an acquisition requires an idempotency key.");
 
         return await StartCoreAsync(template.DataSourceNamespace, template.DataSourceName, template.DataSourceScopeRef,
-            template.Parameters, correlationId, idempotencyKey, template.Target?.Name, template, null, cancellationToken);
+            template.Parameters, correlationId, idempotencyKey, template.Target?.Name, template, null, null, cancellationToken);
     }
 
     private async Task<StoredResource<DataSourceAcquisitionResource>> StartCoreAsync(
@@ -176,7 +190,7 @@ public sealed class DataSourceAcquisitionService(
         string? idempotencyKey,
         string? targetName,
         DataSourceAcquisitionResource? template,
-        FlowRunParent? parent, CancellationToken cancellationToken)
+        FlowRunParent? parent, DataSourceResource? expectedSource, CancellationToken cancellationToken, string? reviewedDigest = null)
     {
         var context = RequireContext();
         var logicalScope = execution.ConsumerScope;
@@ -187,6 +201,8 @@ public sealed class DataSourceAcquisitionService(
         var sourceOwnerScope = source.Value.ScopeRef
             ?? throw Error("data_source_scope_required", "The Data Source has no ownership scope.");
         execution.EnsureVisible(sourceOwnerScope);
+        if (expectedSource is not null && (source.Value.Uid != expectedSource.Uid || source.Value.Generation != expectedSource.Generation))
+            throw Error("data_source_acquisition_source_changed", "The selected source revision changed before acquisition.");
         if (template is not null && source.Value.Uid != template.DataSourceUid)
             throw Error("data_source_acquisition_template_source_changed", "The original Data Source was replaced.");
         var gate = startGates.GetOrAdd((context.WorkspaceId, source.Value.Uid), _ => new SemaphoreSlim(1, 1));
@@ -202,7 +218,7 @@ public sealed class DataSourceAcquisitionService(
                     throw Error("data_source_acquisition_template_source_changed", "The fixed dataset composition has changed.");
                 var datasetResult = await (datasets ?? throw Error("data_source_dataset_unavailable", "Dataset acquisition is unavailable."))
                     .StartAsync(source.Value, template is null ? parameters : JsonSerializer.SerializeToElement(new { }),
-                        correlationId, idempotencyKey, parent, cancellationToken);
+                        correlationId, idempotencyKey, parent, cancellationToken, reviewedDigest);
                 await AuditAsync(SecurityAuditActions.DataSourceAcquisitionStarted, datasetResult.Value.Name, context, cancellationToken);
                 return datasetResult;
             }
@@ -211,6 +227,8 @@ public sealed class DataSourceAcquisitionService(
                     $"Data Source '{source.Value.Address}' does not pin an exact Data Source Profile identity.");
             var profile = await profiles.ResolveActiveAsync(sourceOwnerScope, source.Value.Namespace,
                 source.Value.Definition.Profile!, profileUid, cancellationToken);
+            if (reviewedDigest is not null && reviewedDigest != DataSourceManagementService.AcquisitionProfileDigest(source.Value, profile))
+                throw Error("data_source_acquisition_source_changed", "The reviewed acquisition profile changed before dispatch.");
             var configurationIssues = DataSourceProfileService.ValidateConfiguration(
                 profile.Definition.ConfigurationSchema, source.Value.Definition.Configuration);
             if (configurationIssues.Count != 0)
@@ -291,7 +309,9 @@ public sealed class DataSourceAcquisitionService(
                     && string.Equals(item.Value.IdempotencyKey, idempotencyKey, StringComparison.Ordinal));
                 if (match is not null)
                 {
-                    if (!string.Equals(match.Value.RequestHash, requestHash, StringComparison.Ordinal) || match.Value.ParentFlow != parent)
+                    if (!string.Equals(match.Value.RequestHash, requestHash, StringComparison.Ordinal) || match.Value.ParentFlow != parent
+                        || match.Value.CreatedBy != context.PrincipalId || !ExecutionOriginEvidence.SameInvocation(
+                            match.Value.VerifiedOrigin, DataSourceExecutionContext.AdmissionOrigin(context, match.Value.FlowRunId)))
                         throw Error("data_source_acquisition_idempotency_conflict",
                             "The idempotency key is already bound to another acquisition request.");
                     return await SynchronizeAsync(match, context, cancellationToken);
@@ -326,6 +346,7 @@ public sealed class DataSourceAcquisitionService(
                 DataSourceGeneration = source.Value.Generation,
                 Target = target,
                 Composition = composition,
+                VerifiedOrigin = DataSourceExecutionContext.AdmissionOrigin(context, runId),
                 FlowRunId = runId,
                 State = DataSourceAcquisitionState.Pending,
                 CorrelationId = effectiveCorrelationId,
@@ -350,7 +371,7 @@ public sealed class DataSourceAcquisitionService(
                         _ = await flowRuns.StartAsync(new(runId, composition.Flow, input,
                             context.PrincipalId.ToString("D"), effectiveCorrelationId, idempotencyKey,
                             context.TenantId, context.WorkspaceId, context.PrincipalId)
-                        { LogicalScopeRef = logicalScope, Parent = parent }, token);
+                        { LogicalScopeRef = logicalScope, Parent = parent, VerifiedOrigin = resource.VerifiedOrigin }, token);
                         return stored;
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
@@ -448,6 +469,19 @@ public sealed class DataSourceAcquisitionService(
         var original = await GetCoreAsync(@namespace, acquisitionId, context, cancellationToken);
         if (!IsTerminal(original.Value.State))
             throw Error("data_source_acquisition_retry_not_terminal", "Only a terminal acquisition can be retried.");
+        var accepted = original.Value;
+        if (accepted.CreatedBy != context.PrincipalId || accepted.TenantId != context.TenantId
+            || accepted.WorkspaceId != context.WorkspaceId || accepted.LogicalScopeRef != execution.ConsumerScope
+            || accepted.VerifiedOrigin is not { IsValid: true } origin
+            || context.VerifiedOrigin is { } inherited && !ExecutionOriginEvidence.SameInvocation(origin, inherited)
+            || context.Restriction is { } restriction && (origin.Delegation is not { } delegation
+                || restriction.PersonalAccessTokenId != delegation.TokenUid || restriction.WorkspaceId != delegation.WorkspaceUid
+                || !restriction.Permissions.SetEquals(delegation.PermissionCeiling)))
+            throw Error("data_source_acquisition_retry_denied", "The original execution context cannot be resumed.");
+
+        // Authorize the request above, then revalidate the original delegation independently.
+        using var retryScope = DataSourceExecutionContext.Resume(requestScopes, accepted, out var caller);
+        await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, cancellationToken);
         if (original.Value.Dataset?.DurablePublication == true && datasets is not null
             && await flowRuns.GetAsync(context.WorkspaceId, original.Value.FlowRunId, context.TenantId, original.Value.CreatedBy, cancellationToken) is { } interrupted
             && (interrupted.ProcessingOutput is not null || interrupted.ErrorCode is "worker_lost" or "worker_execution_failed"))
@@ -484,7 +518,7 @@ public sealed class DataSourceAcquisitionService(
         {
             var source = await sources.ResolveForUseAsync(original.Value.DataSourceNamespace, original.Value.DataSourceName,
                 original.Value.DataSourceScopeRef, execution.ConsumerScope, cancellationToken);
-            if (source.Value.Generation != original.Value.DataSourceGeneration)
+            if (source.Value.Uid != original.Value.DataSourceUid || source.Value.Generation != original.Value.DataSourceGeneration)
                 throw Error("data_source_acquisition_template_source_changed", "The original dataset configuration has changed. Start a new acquisition explicitly.");
         }
         var retried = await StartAsync(original.Value.DataSourceNamespace, original.Value.DataSourceName,
@@ -521,27 +555,23 @@ public sealed class DataSourceAcquisitionService(
         var pending = (await store.ListAllAsync<DataSourceAcquisitionResource>(
             DataSourceResourceKinds.DataSourceAcquisition, cancellationToken))
             .Where(item => item.Value.State == DataSourceAcquisitionState.Pending
-                || item.Value.Dataset is not null && !IsTerminal(item.Value.State))
+                || item.Value.Dataset is not null && (!IsTerminal(item.Value.State) || item.Value.ProducerPublicationPending))
             .ToArray();
         foreach (var stored in pending)
         {
             var value = stored.Value;
             if (value.ScopeRef is not { Kind: ResourceScopeKind.Workspace, TargetId: { } workspaceId }) continue;
+            if (value.WorkspaceId != workspaceId || value.VerifiedOrigin is not { IsValid: true }) continue;
+            using var nativeScope = DataSourceExecutionContext.Resume(requestScopes, value, out var caller);
             if (value.Dataset is not null)
             {
-                var caller = new RequestContext(value.CreatedBy, value.TenantId, workspaceId);
-                using var nativeScope = value.LogicalScopeRef?.Kind switch
-                {
-                    ResourceScopeKind.Instance => requestScopes.PushInstance(caller),
-                    ResourceScopeKind.Tenant => requestScopes.PushTenantAdministration(caller),
-                    _ => requestScopes.Push(caller)
-                };
-                if (datasets is not null)
+                var synchronized = stored;
+                if (!value.ProducerPublicationPending && datasets is not null)
                 {
                     try
                     {
                         await datasets.EnsureStartedAsync(value, cancellationToken);
-                        _ = await datasets.SynchronizeAsync(stored, cancellationToken);
+                        synchronized = await datasets.SynchronizeAsync(stored, cancellationToken);
                     }
                     catch (Exception exception) when (exception is not OperationCanceledException)
                     {
@@ -557,6 +587,10 @@ public sealed class DataSourceAcquisitionService(
                         catch (ResourceConcurrencyException) { /* Another observer already advanced the acquisition. */ }
                     }
                 }
+                // A successful acquisition may still need its Store update. A failed
+                // promotion must never mark the accepted Flow as failed or re-run it.
+                if (synchronized.Value.ProducerPublicationPending && outcomes is not null)
+                    await outcomes.CompletePublicationAsync(synchronized, cancellationToken);
                 continue;
             }
             if (await flowRuns.GetAsync(workspaceId, value.FlowRunId, value.TenantId, value.CreatedBy,
@@ -564,10 +598,11 @@ public sealed class DataSourceAcquisitionService(
             var input = FlowInput(value, workspaceId);
             try
             {
+                await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, cancellationToken);
                 _ = await flowRuns.StartAsync(new(value.FlowRunId, value.Composition!.Flow, input,
                     value.CreatedBy.ToString("D"), value.CorrelationId, value.IdempotencyKey,
                     value.TenantId, workspaceId, value.CreatedBy)
-                { LogicalScopeRef = value.LogicalScopeRef, Parent = value.ParentFlow }, cancellationToken);
+                { LogicalScopeRef = value.LogicalScopeRef, Parent = value.ParentFlow, VerifiedOrigin = value.VerifiedOrigin }, cancellationToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

@@ -64,7 +64,7 @@ public sealed partial class RuntimeWorkerExecutionService
         var agent = material switch
         {
             RuntimeDirectAgentExecutionMaterial materialRun => materialRun.Agent,
-            RuntimeRootFlowExecutionMaterial flow when workflow => flow.Agents.SingleOrDefault(value => value.ParticipantId == turn?.ParticipantId),
+            RuntimeRootFlowExecutionMaterial flow when workflow => RequireFlowParticipant(flow, assigned, turn?.StepExecutionId, turn?.ParticipantId),
             _ => null
         };
         if (turn is null || agent is null || turn.ParticipantId != agent.ParticipantId || turn.RunId != material.RunId
@@ -91,6 +91,8 @@ public sealed partial class RuntimeWorkerExecutionService
         {
             var tool = agent.Tools.SingleOrDefault(value => value.Id == call.ToolId);
             if (tool is not { Uid: { } uid, Generation: { } generation, Execution: { } policy }
+                || (policy.Deferred || tool.RequiresBoundApproval) && material is RuntimeDirectAgentExecutionMaterial directAgent
+                    && !directAgent.DeferredToolIds.Contains(call.ToolId, StringComparer.Ordinal)
                 || turn.Id != call.TurnId || turn.AttemptId != call.TurnAttemptId
                 || string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 256)
                 throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "A Tool or Turn is not authorized for this suspension.");
@@ -103,6 +105,7 @@ public sealed partial class RuntimeWorkerExecutionService
                     checkpointId + "/" + id.ToString("N") + "/arguments", call.Arguments),
                 now, AvailableAt: now + (deferredOptions?.InitialDispatchDelay ?? TimeSpan.Zero))
             {
+                Deferred = policy.Deferred,
                 AttemptTimeout = policy.AttemptTimeout,
                 ParticipantId = workflow ? agent.ParticipantId : null,
                 StepExecutionId = turn.StepExecutionId,

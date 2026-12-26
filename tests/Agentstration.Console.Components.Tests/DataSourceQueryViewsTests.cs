@@ -124,7 +124,7 @@ public sealed class DataSourceQueryViewsTests
     }
 
     [TestMethod]
-    public async Task QueryPreviewOffersTheSuccessfulDataSpacePublicationAndPassesItsExactAcquisition()
+    public async Task QueryPreviewOffersTheSuccessfulStorePublicationAndPassesItsExactAcquisition()
     {
         using var context = new BunitContext();
         SetupCollectionInterop(context);
@@ -144,7 +144,7 @@ public sealed class DataSourceQueryViewsTests
             accepted with { Metadata = new() { Name = "retiring" }, ContentRetiringAt = accepted.CreatedAt },
             accepted with { Metadata = new() { Name = "wrong-source" }, DataSourceUid = Guid.NewGuid() },
             accepted with { Metadata = new() { Name = "wrong-scope" }, LogicalScopeRef = ResourceScopeRef.Workspace(Guid.NewGuid()) },
-            accepted with { Metadata = new() { Name = "without-dataspace" }, Publication = accepted.Publication! with { DataSpace = null } }
+            accepted with { Metadata = new() { Name = "without-store" }, Publication = accepted.Publication! with { Store = null } }
         ];
         var page = context.Render<DataSourceQueryAuthoring>(parameters => parameters
             .Add(component => component.SourceName, handler.Source.Name)
@@ -292,6 +292,35 @@ public sealed class DataSourceQueryViewsTests
             .Add(component => component.QueryName, handler.Query.Name)
             .Add(component => component.QueryScope, ResourceScopeRef.Instance.Value));
 
+    [TestMethod]
+    [DataRow("en-US", "Current or exact Snapshot", "List authorized Snapshots")]
+    [DataRow("fr-FR", "Snapshot courant ou exact", "Lister les Snapshots autorisés")]
+    public async Task PublishedSnapshotSelectorsKeepDiscoveryAndFixedGrantsSeparate(string culture, string label, string history)
+    {
+        using var currentCulture = new TestCultureScope(culture);
+        using var handler = new QueryHandler(snapshot: true);
+        using var context = await AuthoringContextAsync(handler);
+        var page = RenderQuery(context, handler);
+        DataSourceScreenTestSupport.Select(page, "preview");
+        Assert.IsTrue(page.Find("[data-testid=query-preview-run]").HasAttribute("disabled"));
+        await page.Find("[data-testid=query-preview-version]").ChangeAsync(handler.PublishedVersion);
+        Assert.IsEmpty(page.FindAll("[data-testid=query-acquisition]"));
+        Assert.Contains(label, page.Find("[data-testid=snapshot-policy-summary]").TextContent);
+        Assert.Contains(history, page.Find("[data-testid=snapshot-tool-mode]").TextContent);
+        await page.Find("[data-testid=snapshot-tool-mode]").ChangeAsync("fixed");
+        Assert.IsNotNull(page.Find("[data-testid=snapshot-tool-fixed]"));
+        await page.Find("[data-testid=snapshot-tool-mode]").ChangeAsync("discovery");
+        Assert.IsEmpty(page.FindAll("[data-testid=snapshot-tool-fixed]"));
+        await page.FindAll("button").Single(button => button.TextContent.Trim() == history).ClickAsync();
+        await page.FindAll("button").Single(button => button.TextContent.Contains("snapshot-fixture", StringComparison.Ordinal)).ClickAsync();
+        await page.Find("[data-testid=query-preview-run]").ClickAsync();
+        Assert.AreEqual("snapshot-fixture", handler.Execution?.SnapshotId);
+        Assert.AreEqual("direct", handler.Execution?.Contribution);
+        Assert.AreEqual("artifact-fixture", handler.Execution?.ArtifactId);
+        Assert.IsNull(handler.Execution?.AcquisitionId);
+        Assert.Contains("1.0.0", page.Find("[data-testid=snapshot-evidence]").TextContent);
+    }
+
     private static void AssertScopeBesideIcon(IRenderedComponent<DataSourceQueries> page)
     {
         Assert.HasCount(0, page.FindAll("[data-testid=dataset-query-row] .collection-identity-indicators"));
@@ -362,13 +391,13 @@ public sealed class DataSourceQueryViewsTests
                 CompletedAt = DateTimeOffset.UnixEpoch,
                 Publication = new(target, "publication", "version", 1, "digest")
                 {
-                    DataSpace = new(new(scope, ns, "DataSpace", "fixture"), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                    Store = new(new(scope, ns, "Store", "fixture"), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
                         "publication", "digest", "model", "mapping", null, [])
                 }
             };
         }
 
-        public QueryHandler(bool managed = false)
+        public QueryHandler(bool managed = false, bool snapshot = false)
         {
             Query = new()
             {
@@ -381,6 +410,8 @@ public sealed class DataSourceQueryViewsTests
                 Definition = new()
                 {
                     DisplayName = "Only alpha",
+                    Snapshot = snapshot ? new("news", "articles", 1, ["direct"], true, true)
+                    { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily", Discovery = true } : null,
                     Fields = [new("title", Filter: true, Sort: true), new("subtitle", Sort: true), new("Id", Filter: true)],
                     Query = JsonSerializer.SerializeToElement(new { }),
                     Selection = new()
@@ -436,14 +467,25 @@ public sealed class DataSourceQueryViewsTests
                 body = new DataSourceQueryPreview(Shape(preview.Definition.Query), result, effective);
             }
             else if (path.EndsWith("/exposure", StringComparison.Ordinal)) body = Exposure;
+            else if (path.EndsWith("/snapshots", StringComparison.Ordinal))
+                body = new
+                {
+                    items = new[] { new { snapshotId = "snapshot-fixture", producingVersion = "1.0.0",
+                    publishedAt = DateTimeOffset.UnixEpoch, members = new[] { new { contribution = "direct", artifactId = "artifact-fixture" } } } }
+                };
             else if (path.EndsWith("/execute", StringComparison.Ordinal))
             {
                 ExecutionQuery = request.RequestUri.Query;
                 Execution = (await request.Content!.ReadFromJsonAsync<DataSourceQueryExecutionRequest>(ct))!;
-                var acquisition = Acquisitions.Single(item => item.Name == Execution.AcquisitionId);
+                var acquisition = Query.Definition.Snapshot is null
+                    ? Acquisitions.Single(item => item.Name == Execution.AcquisitionId) : StructuredAcquisition();
                 body = new DataSourceQueryExecutionResult(new() { Query = new(Query.Name, Query.ScopeRef, Query.Namespace), QueryUid = Query.Uid },
                     Guid.NewGuid(), "definition", "contract", new(acquisition.Name, acquisition.Uid, "publication", Query.Definition.Selection.Contract,
-                        new([new("record", "revision", JsonSerializer.SerializeToElement(new { title = "Fixture result" }))], [])), null);
+                        new([new("record", "revision", JsonSerializer.SerializeToElement(new { title = "Fixture result" }))], [])), null)
+                {
+                    Snapshot = Query.Definition.Snapshot is null ? null : new("news", "1.1.0", "digest", "daily",
+                        "snapshot-fixture", "1.0.0", "direct", "artifact-fixture", "publication", Guid.NewGuid(), null, null)
+                };
             }
             else if (path.EndsWith("/tools/set", StringComparison.Ordinal))
                 body = new ResourceReference("fixture-query-tools", ResourceScopeRef.Instance, ResourceNamespace.Default);

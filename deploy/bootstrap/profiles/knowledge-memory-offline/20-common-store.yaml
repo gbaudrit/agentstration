@@ -1,0 +1,9 @@
+apiVersion: agentstration.io/v1
+kind: Store
+metadata:
+  name: common-documentation
+definition:
+  displayName: Common documentation
+  storeProfile:
+    name: investigation-content
+    version: 1.0.0

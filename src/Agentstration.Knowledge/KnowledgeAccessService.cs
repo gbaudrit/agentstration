@@ -2,13 +2,13 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Knowledge;
 
@@ -35,13 +35,13 @@ public interface IKnowledgeSnapshotContentReader
 }
 
 public sealed partial class KnowledgeAccessService(
-    KnowledgeSourceManagementService sources, KnowledgeSnapshotService snapshots, KnowledgeProjectionService projections,
+    ProjectionCompositionService sources, KnowledgeSnapshotService snapshots, KnowledgeProjectionService projections,
     IResourceStore resources, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IAuthorizationService authorization, IKnowledgeSnapshotContentReader content,
     IKnowledgeAccessTokenProtector protector, TimeProvider clock, IKnowledgeAccessLifetime? lifetime = null, ISecurityAuditWriter? audit = null,
-    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null, KnowledgeAccessOptions? options = null)
+    KnowledgeToolMetadataService? metadata = null, IStorePublicationQuery? structured = null, KnowledgeAccessOptions? options = null)
 {
-    private readonly IDataSpacePublicationQuery? structuredDocuments = structured;
+    private readonly IStorePublicationQuery? structuredDocuments = structured;
     private readonly KnowledgeAccessOptions limits = options ?? new();
     public const string SessionKind = "KnowledgeReadSession";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -86,7 +86,7 @@ public sealed partial class KnowledgeAccessService(
         using var scope = scopes.Push(Context());
         return await operation();
     }
-    private async Task<KnowledgeSourceResource> SourceAsync(KnowledgeSourceId id, bool execute, CancellationToken ct)
+    private async Task<ProjectionResource> SourceAsync(ProjectionId id, bool execute, CancellationToken ct)
     {
         await authorization.EnsurePermissionAsync(Context(), execute ? AuthorizationPermissions.RunsExecute : AuthorizationPermissions.RunsRead, ct);
         try
@@ -100,14 +100,14 @@ public sealed partial class KnowledgeAccessService(
         catch (KnowledgeSourceNotFoundException) { throw Error("knowledge_access_source_not_found"); }
         catch (KnowledgeSourceValidationException exception) { throw Error(exception.Code); }
     }
-    private static KnowledgeSourceId Id(KnowledgeSourceResource source) => new(source.Name, source.Namespace, source.ScopeRef);
+    private static ProjectionId Id(ProjectionResource source) => new(source.Name, source.Namespace, source.ScopeRef);
     private string Seal(AccessToken value)
     {
         var protectedValue = protector.Protect(JsonSerializer.Serialize(value, Json));
         if (protectedValue.Length > limits.MaximumCursorCharacters) throw Error("knowledge_access_cursor_limit");
         return protectedValue;
     }
-    private AccessToken Open(string value, string kind, KnowledgeSourceResource source)
+    private AccessToken Open(string value, string kind, ProjectionResource source)
     {
         if (value.Length < 1 || value.Length > limits.MaximumCursorCharacters) throw Error("knowledge_access_cursor_invalid");
         AccessToken token;
@@ -121,7 +121,7 @@ public sealed partial class KnowledgeAccessService(
         if (token.Expires <= clock.GetUtcNow()) throw Error("knowledge_access_cursor_expired");
         return token;
     }
-    private AccessToken Token(string kind, KnowledgeSourceResource source) => new()
+    private AccessToken Token(string kind, ProjectionResource source) => new()
     {
         Kind = kind,
         Principal = Context().PrincipalId,
@@ -132,7 +132,7 @@ public sealed partial class KnowledgeAccessService(
         SourceGeneration = source.Generation,
         Expires = clock.GetUtcNow() + limits.SessionLifetime
     };
-    private async Task<KnowledgeSnapshotResource> ExactAsync(KnowledgeSourceResource source, string name, CancellationToken ct)
+    private async Task<KnowledgeSnapshotResource> ExactAsync(ProjectionResource source, string name, CancellationToken ct)
     {
         try { return await snapshots.ResolveForRetrievalAsync(Id(source), name, ct); }
         catch (KnowledgeSnapshotException exception) { throw Error(exception.Code); }
@@ -140,7 +140,7 @@ public sealed partial class KnowledgeAccessService(
     private static KnowledgeAccessException Error(string code) => new(code, "The Knowledge content operation is unavailable or invalid.");
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private bool NeedsPreparation(KnowledgeSourceResource source, KnowledgeSnapshotResource? snapshot) => snapshot is null
+    private bool NeedsPreparation(ProjectionResource source, KnowledgeSnapshotResource? snapshot) => snapshot is null
         || snapshot.KnowledgeSourceGeneration != source.Generation
         || (source.Definition.Lifecycle is { } policy
             ? policy.TimeToLive is { } ttl && clock.GetUtcNow() >= snapshot.PublishedAt + ttl
@@ -153,11 +153,11 @@ public sealed partial class KnowledgeAccessService(
         }));
 
     private Task<(KnowledgeSnapshotResource? Snapshot, KnowledgeAccessResult? Pending)> SelectAsync(
-        KnowledgeSourceResource source, string? snapshotId, string? preparationId, CancellationToken ct) =>
+        ProjectionResource source, string? snapshotId, string? preparationId, CancellationToken ct) =>
         SelectAsync(source, snapshotId, preparationId, limits.ClientPreparationWait, ct);
 
     private async Task<(KnowledgeSnapshotResource? Snapshot, KnowledgeAccessResult? Pending)> SelectAsync(
-        KnowledgeSourceResource source, string? snapshotId, string? preparationId, TimeSpan preparationWait, CancellationToken ct)
+        ProjectionResource source, string? snapshotId, string? preparationId, TimeSpan preparationWait, CancellationToken ct)
     {
         if (snapshotId is not null && preparationId is not null) throw Error("knowledge_access_selection_invalid");
         if (snapshotId is not null) return (await ExactAsync(source, snapshotId, ct), null);
@@ -167,6 +167,7 @@ public sealed partial class KnowledgeAccessService(
             var active = await snapshots.GetActiveAsync(Id(source), ct);
             if (active?.LifecycleState is not (KnowledgeSnapshotLifecycleState.Unavailable or KnowledgeSnapshotLifecycleState.Retired) && !NeedsPreparation(source, active?.Snapshot))
                 return (active!.Snapshot, null);
+            if (!source.CanProduceSnapshot) throw Error("knowledge_access_snapshot_unavailable");
             var previous = (await projections.ListAsync(Id(source), ct))
                 .Where(value => value.KnowledgeSourceGeneration == source.Generation && value.CreatedBy == Context().PrincipalId)
                 .OrderByDescending(value => value.CreatedAt).FirstOrDefault();
@@ -176,6 +177,7 @@ public sealed partial class KnowledgeAccessService(
             pending = Token("preparation", source) with { RequestKey = key };
         }
         if (pending.SourceGeneration != source.Generation || pending.RequestKey is null) throw Error("knowledge_access_configuration_changed");
+        if (!source.CanProduceSnapshot) throw Error("knowledge_access_snapshot_unavailable");
         var caller = Context();
         var consumer = Consumer();
         var taskKey = $"{caller.WorkspaceId:N}:{source.Uid:N}:{caller.PrincipalId:N}:{pending.RequestKey}";
@@ -218,7 +220,7 @@ public sealed partial class KnowledgeAccessService(
         }
     }
 
-    private async Task<KnowledgeSnapshotResource?> ExpiredFallbackAsync(KnowledgeSourceResource source, CancellationToken ct)
+    private async Task<KnowledgeSnapshotResource?> ExpiredFallbackAsync(ProjectionResource source, CancellationToken ct)
     {
         if (source.Definition.Lifecycle?.AllowExpiredOnRefreshFailure != true) return null;
         var active = await snapshots.GetActiveAsync(Id(source), ct);
@@ -226,7 +228,7 @@ public sealed partial class KnowledgeAccessService(
             ? await ExactAsync(source, active.Snapshot.Name, ct) : null;
     }
 
-    private async Task<StoredResource<KnowledgeProjectionResource>> PrepareAsync(KnowledgeSourceResource source, string key,
+    private async Task<StoredResource<KnowledgeProjectionResource>> PrepareAsync(ProjectionResource source, string key,
         RequestContext caller, ResourceScopeRef consumer, string taskKey)
     {
         var admitted = await preparationAdmission.WaitAsync(0);
@@ -250,13 +252,13 @@ public sealed partial class KnowledgeAccessService(
         finally { preparations.TryRemove(taskKey, out _); if (admitted) preparationAdmission.Release(); }
     }
 
-    private async Task EnsureNewReadAllowedAsync(KnowledgeSourceResource source, KnowledgeSnapshotResource snapshot, CancellationToken ct)
+    private async Task EnsureNewReadAllowedAsync(ProjectionResource source, KnowledgeSnapshotResource snapshot, CancellationToken ct)
     {
         try { await snapshots.EnsureNewReadAllowedAsync(source, snapshot, ct); }
         catch (KnowledgeSnapshotException exception) { throw Error(exception.Code); }
     }
 
-    private async Task<AccessToken> SessionAsync(KnowledgeSourceResource source, KnowledgeSnapshotResource snapshot,
+    private async Task<AccessToken> SessionAsync(ProjectionResource source, KnowledgeSnapshotResource snapshot,
         string kind, CancellationToken ct)
     {
         var scope = ResourceScopeRef.Workspace(Context().WorkspaceId);
@@ -327,7 +329,7 @@ public sealed partial class KnowledgeAccessService(
         throw Error("knowledge_access_session_capacity");
     }
 
-    private async Task<KnowledgeSnapshotResource> ContinueAsync(KnowledgeSourceResource source, AccessToken token, CancellationToken ct)
+    private async Task<KnowledgeSnapshotResource> ContinueAsync(ProjectionResource source, AccessToken token, CancellationToken ct)
     {
         var scope = ResourceScopeRef.Workspace(Context().WorkspaceId);
         var session = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeReadSessionResource>(

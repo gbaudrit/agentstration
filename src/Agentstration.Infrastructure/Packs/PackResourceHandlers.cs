@@ -52,7 +52,7 @@ public sealed class ModelProviderPackResourceHandler(ModelProviderManagementServ
 {
     public string Kind => ModelResourceKinds.ModelProvider;
     public int InstallOrder => 10;
-    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) =>
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken) =>
         await service.ValidateForCreateAsync(Parse(resource), cancellationToken);
     public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => await service.GetAsync(@namespace, name, cancellationToken) is not null;
     public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
@@ -77,7 +77,7 @@ public sealed class ParameterPackResourceHandler(
 {
     public string Kind => ParameterResourceKinds.Parameter;
     public int InstallOrder => 5;
-    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) =>
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken) =>
         await service.ValidateForCreateAsync(Parse(resource), cancellationToken);
     public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
         await service.GetExactAsync(TargetScope(), name, cancellationToken) is not null;
@@ -121,7 +121,7 @@ public sealed class RuntimeProfilePackResourceHandler(RuntimeProfileManagementSe
 {
     public string Kind => RuntimeProfileResourceKinds.RuntimeProfile;
     public int InstallOrder => 20;
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) { _ = Parse(resource); return Task.CompletedTask; }
+    public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken) { _ = Parse(resource); return Task.CompletedTask; }
     public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => await service.GetAsync(@namespace, name, cancellationToken) is not null;
     public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
     {
@@ -143,7 +143,7 @@ public sealed class ModelProfilePackResourceHandler(ModelProfileManagementServic
 {
     public string Kind => ModelResourceKinds.ModelProfile;
     public int InstallOrder => 30;
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) { _ = Parse(resource); return Task.CompletedTask; }
+    public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken) { _ = Parse(resource); return Task.CompletedTask; }
     public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => await service.GetAsync(@namespace, name, cancellationToken) is not null;
     public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
     {
@@ -165,7 +165,7 @@ public sealed class ToolSetPackResourceHandler(ToolSetService service) : IPackRe
 {
     public string Kind => ToolResourceKinds.ToolSet;
     public int InstallOrder => 35;
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken)
+    public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken)
     {
         var value = Parse(resource);
         ToolSetService.Validate(value with { ScopeRef = value.ScopeRef ?? ResourceScopeRef.Workspace(Guid.Empty) });
@@ -200,20 +200,23 @@ public sealed class ToolSetPackResourceHandler(ToolSetService service) : IPackRe
     };
 }
 
-public sealed class AgentPackResourceHandler(AgentManagementService service) : IPackResourceHandler
+internal sealed class AgentPackResourceHandler(AgentManagementService service, AgentPackInformationBindings information) : IPackResourceHandler
 {
     public string Kind => AgentResourceKinds.Agent;
     public int InstallOrder => 40;
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) { _ = Parse(resource); return Task.CompletedTask; }
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken) =>
+        _ = await information.ResolveAsync(resource, Parse(resource), null, preview: true, cancellationToken);
     public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => await service.GetAgentAsync(@namespace, name, cancellationToken) is not null;
     public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
     {
-        var value = Parse(resource); var stored = await service.PutAgentAsync(value with { Metadata = PackProvenance.Add(value.Metadata, pack, @namespace, packVersion) }, null, true, cancellationToken);
+        var value = await information.ResolveAsync(resource, Parse(resource), null, preview: false, cancellationToken);
+        var stored = await service.PutAgentAsync(value with { Metadata = PackProvenance.Add(value.Metadata, pack, @namespace, packVersion) }, null, true, cancellationToken);
         return Managed(resource, @namespace, stored.ETag);
     }
     public async Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken)
     {
-        var value = Parse(resource);
+        var installed = (await service.GetAgentAsync(current.Namespace, current.Name, cancellationToken))?.Value;
+        var value = await information.ResolveAsync(resource, Parse(resource), installed, preview: false, cancellationToken);
         var stored = await service.PutAgentAsync(value with { Metadata = PackProvenance.Add(value.Metadata, pack, current.Namespace, packVersion) }, current.VersionToken, false, cancellationToken);
         return Managed(resource, current.Namespace, stored.ETag);
     }
@@ -223,15 +226,14 @@ public sealed class AgentPackResourceHandler(AgentManagementService service) : I
     private static ManagedPackResource Managed(PackResourceDocument resource, ResourceNamespace @namespace, string token) => new() { Namespace = @namespace, Kind = resource.Kind, Name = resource.Name, Path = resource.Path, VersionToken = token };
 }
 
-public sealed class FlowPackResourceHandler(FlowService service, IFlowDefinitionValidator graphValidator, TimeProvider timeProvider, ICurrentRequestContext requestContext) : IPackResourceHandler
+public sealed class FlowPackResourceHandler(FlowService service, IFlowDefinitionValidator graphValidator, TimeProvider timeProvider, IResourceScopeOperations scopes) : IPackResourceHandler
 {
     public string Kind => FlowResourceKinds.Flow;
     public int InstallOrder => 50;
-    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken)
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken)
     {
         var value = Parse(resource); var now = timeProvider.GetUtcNow();
-        var workspaceId = CurrentWorkspaceId();
-        FlowValidator.Validate(new(ResourceScopeRef.Workspace(workspaceId.Value), new(resource.Name), resource.Name, value.Definition.Description, value.Definition.Version, value.Definition.Enabled, null, value.Definition.Spec, value.Definition.Metadata, now, now, value.Definition.DisplayName, value.Definition.Graph));
+        FlowValidator.Validate(new(Scope, new(resource.Name, plan.Namespace), resource.Name, value.Definition.Description, value.Definition.Version, value.Definition.Enabled, null, value.Definition.Spec, value.Definition.Metadata, now, now, value.Definition.DisplayName, value.Definition.Graph));
         if (value.Definition.Graph is not null)
         {
             var validation = await graphValidator.ValidateAsync(value.Definition.Graph, new(ResolveResources: false), cancellationToken);
@@ -239,31 +241,31 @@ public sealed class FlowPackResourceHandler(FlowService service, IFlowDefinition
             if (error is not null) throw new FlowValidationException(error.Code, error.Message);
         }
     }
-    public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => await service.GetAsync(CurrentWorkspaceId(), new(name, @namespace), cancellationToken) is not null;
+    public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => await service.GetExactAsync(Scope, new(name, @namespace), cancellationToken) is not null;
     public async Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
     {
         var value = Parse(resource); var definition = value.Definition;
-        var workspaceId = CurrentWorkspaceId();
-        var stored = await service.CreateAsync(workspaceId, new(resource.Name, definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName), @namespace, cancellationToken);
+        var scope = Scope;
+        var stored = await service.CreateExactAsync(scope, new(resource.Name, definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName), @namespace, cancellationToken);
         var flowId = new FlowId(resource.Name, @namespace);
-        if (definition.Publish) { _ = await service.PublishVersionAsync(workspaceId, flowId, definition.Version, definition.Activate, cancellationToken); stored = (await service.GetAsync(workspaceId, flowId, cancellationToken))!; }
+        if (definition.Publish) { _ = await service.PublishVersionExactAsync(scope, flowId, definition.Version, definition.Activate, cancellationToken); stored = (await service.GetExactAsync(scope, flowId, cancellationToken))!; }
         return new() { Namespace = @namespace, Kind = resource.Kind, Name = resource.Name, Path = resource.Path, VersionToken = stored.ETag };
     }
     public async Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken)
     {
-        var value = Parse(resource); var definition = value.Definition; var workspaceId = CurrentWorkspaceId(); var flowId = new FlowId(current.Name, current.Namespace);
-        var stored = await service.UpdateAsync(workspaceId, flowId, new(definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName), current.VersionToken, cancellationToken);
-        if (definition.Publish && await service.GetVersionAsync(workspaceId, flowId, definition.Version, cancellationToken) is null)
+        var value = Parse(resource); var definition = value.Definition; var scope = Scope; var flowId = new FlowId(current.Name, current.Namespace);
+        var stored = await service.UpdateExactAsync(scope, flowId, new(definition.Description, definition.Version, definition.Enabled, definition.Spec, PackProvenance.Add(definition.Metadata, pack, packVersion), definition.Graph, definition.DisplayName), current.VersionToken, cancellationToken);
+        if (definition.Publish && await service.GetVersionExactAsync(scope, flowId, definition.Version, cancellationToken) is null)
         {
-            _ = await service.PublishVersionAsync(workspaceId, flowId, definition.Version, definition.Activate, cancellationToken);
-            stored = (await service.GetAsync(workspaceId, flowId, cancellationToken))!;
+            _ = await service.PublishVersionExactAsync(scope, flowId, definition.Version, definition.Activate, cancellationToken);
+            stored = (await service.GetExactAsync(scope, flowId, cancellationToken))!;
         }
         return new() { Namespace = current.Namespace, Kind = resource.Kind, Name = resource.Name, Path = resource.Path, VersionToken = stored.ETag };
     }
-    public async Task<string?> GetVersionTokenAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => (await service.GetAsync(CurrentWorkspaceId(), new(name, @namespace), cancellationToken))?.ETag;
-    public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) => service.DeleteAsync(CurrentWorkspaceId(), new(resource.Name, resource.Namespace), resource.VersionToken, cancellationToken);
-    private WorkspaceId CurrentWorkspaceId() => new(requestContext.Current.WorkspaceId);
-    private static DeclarativeResourceEnvelope<DeclarativeFlowDefinition> Parse(PackResourceDocument resource) => ResourceManifestSerializer.FromJson<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(resource.Manifest.GetRawText());
+    public async Task<string?> GetVersionTokenAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => (await service.GetExactAsync(Scope, new(name, @namespace), cancellationToken))?.ETag;
+    public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) => service.DeleteExactAsync(Scope, new(resource.Name, resource.Namespace), resource.VersionToken, false, cancellationToken);
+    private ResourceScopeRef Scope => scopes.DefaultScopeRef(Kind);
+    internal static DeclarativeResourceEnvelope<DeclarativeFlowDefinition> Parse(PackResourceDocument resource) => ResourceManifestSerializer.FromJson<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(resource.Manifest.GetRawText());
 }
 
 public sealed class DataSourceProfilePackResourceHandler(
@@ -273,7 +275,7 @@ public sealed class DataSourceProfilePackResourceHandler(
     public string Kind => DataSourceResourceKinds.DataSourceProfile;
     public int InstallOrder => 52;
 
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources,
+    public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan,
         CancellationToken cancellationToken)
     {
         var value = Parse(resource) with { ScopeRef = TargetScope() };
@@ -341,7 +343,7 @@ public sealed class DataSourcePackResourceHandler(
     public string Kind => DataSourceResourceKinds.DataSource;
     public int InstallOrder => 54;
 
-    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources,
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan,
         CancellationToken cancellationToken)
     {
         var value = Parse(resource) with { ScopeRef = TargetScope() };
@@ -349,7 +351,7 @@ public sealed class DataSourcePackResourceHandler(
         if (value.Definition.Dataset is not null) return;
         var reference = value.Definition.Profile;
         var ns = reference!.Namespace ?? value.Namespace;
-        var planned = allResources.Any(candidate => candidate.Kind == DataSourceResourceKinds.DataSourceProfile
+        var planned = plan.Resources.Any(candidate => candidate.Kind == DataSourceResourceKinds.DataSourceProfile
             && string.Equals(candidate.Name, reference.Name, StringComparison.Ordinal));
         if (!planned && await profiles.GetAsync(ns, reference.Name, reference.ScopeRef, cancellationToken) is null)
             throw new InvalidOperationException($"Referenced DataSourceProfile '{ns}/{reference.Name}' is not part of this Pack.");
@@ -386,114 +388,8 @@ public sealed class DataSourcePackResourceHandler(
         service.DeleteAsync(resource.Namespace, resource.Name, TargetScope(), resource.VersionToken, cancellationToken);
 
     private ResourceScopeRef TargetScope() => scopeOperations.DefaultScopeRef(DataSourceResourceKinds.DataSource);
-    private static DataSourceResource Parse(PackResourceDocument resource) =>
+    internal static DataSourceResource Parse(PackResourceDocument resource) =>
         ResourceManifestSerializer.FromJson<DataSourceResource>(resource.Manifest.GetRawText());
-    private static ManagedPackResource Managed(PackResourceDocument resource, ResourceNamespace @namespace, string token) => new()
-    {
-        Namespace = @namespace,
-        Kind = resource.Kind,
-        Name = resource.Name,
-        Path = resource.Path,
-        VersionToken = token
-    };
-}
-
-public sealed class KnowledgeSourcePackResourceHandler(
-    KnowledgeSourceManagementService service,
-    DataSourceManagementService dataSources,
-    IKnowledgeFlowResolver flows,
-    IResourceScopeOperations scopeOperations) : IPackResourceHandler
-{
-    public string Kind => KnowledgeResourceKinds.KnowledgeSource;
-    public int InstallOrder => 55;
-
-    public async Task ValidateAsync(
-        PackResourceDocument resource,
-        IReadOnlyList<PackResourceDocument> allResources,
-        CancellationToken cancellationToken)
-    {
-        var value = Parse(resource) with { ScopeRef = TargetScope() };
-        KnowledgeSourceManagementService.ValidateStructure(value);
-        foreach (var binding in value.Definition.DataSources)
-        {
-            var reference = binding.DataSource;
-            var ns = reference.Namespace ?? value.Namespace;
-            var planned = allResources.Any(candidate => candidate.Kind == DataSourceResourceKinds.DataSource
-                && string.Equals(candidate.Name, reference.Name, StringComparison.Ordinal));
-            if (!planned && await dataSources.GetAsync(ns, reference.Name, reference.ScopeRef, cancellationToken) is null)
-                throw new InvalidOperationException($"Referenced DataSource '{ns}/{reference.Name}' is not part of this Pack.");
-            await ValidateBindingAsync(value, binding.TransformationFlow, allResources, cancellationToken);
-        }
-        await ValidateBindingAsync(value, value.Definition.ProjectionFlow, allResources, cancellationToken);
-        await ValidateBindingAsync(value, value.Definition.RetrievalFlow, allResources, cancellationToken);
-    }
-
-    public async Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) =>
-        await service.GetExactAsync(TargetScope(), new(name, @namespace), cancellationToken) is not null;
-
-    public async Task<ManagedPackResource> InstallAsync(
-        PackResourceDocument resource,
-        PackIdentity pack,
-        ResourceNamespace @namespace,
-        string packVersion,
-        CancellationToken cancellationToken)
-    {
-        var value = Parse(resource);
-        var stored = await service.CreateAsync(value with
-        {
-            ScopeRef = TargetScope(),
-            Metadata = PackProvenance.Add(value.Metadata, pack, @namespace, packVersion)
-        }, cancellationToken);
-        return Managed(resource, @namespace, stored.ETag);
-    }
-
-    public async Task<ManagedPackResource> UpdateAsync(
-        PackResourceDocument resource,
-        ManagedPackResource current,
-        PackIdentity pack,
-        string packVersion,
-        CancellationToken cancellationToken)
-    {
-        var stored = await service.PutExactAsync(TargetScope(), new(current.Name, current.Namespace),
-            Parse(resource).Definition, current.VersionToken, cancellationToken);
-        return Managed(resource, current.Namespace, stored.ETag);
-    }
-
-    public async Task<string?> GetVersionTokenAsync(
-        ResourceNamespace @namespace,
-        string name,
-        CancellationToken cancellationToken) =>
-        (await service.GetExactAsync(TargetScope(), new(name, @namespace), cancellationToken))?.ETag;
-
-    public Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) =>
-        service.DeleteExactAsync(TargetScope(), new(resource.Name, resource.Namespace), resource.VersionToken, cancellationToken);
-
-    private async Task ValidateBindingAsync(
-        KnowledgeSourceResource source,
-        KnowledgeFlowTarget? target,
-        IReadOnlyList<PackResourceDocument> allResources,
-        CancellationToken cancellationToken)
-    {
-        if (target is null) return;
-        var planned = allResources.FirstOrDefault(candidate =>
-            candidate.Kind == FlowResourceKinds.Flow
-            && string.Equals(candidate.Name, target.Name, StringComparison.Ordinal));
-        if (planned is not null)
-        {
-            var flow = ResourceManifestSerializer.FromJson<DeclarativeResourceEnvelope<DeclarativeFlowDefinition>>(
-                planned.Manifest.GetRawText());
-            var compatible = flow.Definition.Publish
-                && (target.UseActiveVersion
-                    ? flow.Definition.Activate
-                    : string.Equals(flow.Definition.Version, target.Version, StringComparison.Ordinal));
-            if (compatible) return;
-        }
-        _ = await flows.ResolveAsync(TargetScope(), source.Namespace, target, cancellationToken);
-    }
-
-    private ResourceScopeRef TargetScope() => scopeOperations.DefaultScopeRef(KnowledgeResourceKinds.KnowledgeSource);
-    private static KnowledgeSourceResource Parse(PackResourceDocument resource) =>
-        ResourceManifestSerializer.FromJson<KnowledgeSourceResource>(resource.Manifest.GetRawText());
     private static ManagedPackResource Managed(PackResourceDocument resource, ResourceNamespace @namespace, string token) => new()
     {
         Namespace = @namespace,
@@ -508,7 +404,7 @@ public sealed class EntryPackResourceHandler(EntryAdministrationService service,
 {
     public string Kind => EntryResourceKinds.Entry;
     public int InstallOrder => 60;
-    public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken)
+    public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken)
     {
         var value = Parse(resource); WorkplaceValidation.Validate(ToDraft(CurrentWorkspaceId(), resource.Name, ResourceNamespace.Default, value.Definition, timeProvider.GetUtcNow())); return Task.CompletedTask;
     }

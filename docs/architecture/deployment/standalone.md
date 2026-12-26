@@ -1,20 +1,29 @@
 # Standalone mode
 
-Standalone is the executable default, not a reduced cloud-dependent profile. It runs with the .NET SDK, local files/SQLite, bounded local queues, deterministic AI, and at least one independent Runtime Worker process.
+The [standalone deployment](../c4/containers.md) runs the authoritative server and at least one independent Runtime Worker with the .NET SDK, local files, SQLite and deterministic AI. Start the server from the repository root.
 
 ```powershell
 $env:AI__Provider = "Deterministic"
 dotnet run --project src/Agentstration.Web
+```
+
+In a second terminal at the repository root, start the Worker.
+
+```powershell
 ./scripts/runtime/start-maf-worker.ps1 -AuthorityUrl http://localhost:5100
 ```
 
-On startup the authoritative server initializes module-owned stores and reconciles durable Runtime assignments. The Worker pairs on first manual launch, persists its own protected workload credential, and subsequently claims Runs through AWP; it never shares the server stores. Initial Bootstrap is optional. The standard Development launch profiles enable the ordered `development` Bootstrap profile for a fresh local instance and create the documented disposable `admin / admin` fixture; no credential or topology is implicit outside Development.
+The server initializes module-owned stores and reconciles durable Runtime assignments. On first manual launch the Worker pairs with the server and saves its own protected workload credential. It claims assignments over AWP 1.1. The server checks execution material compatibility separately from the protocol version.
+
+When required context or a Tool call suspends an assignment, the server retains the checkpoint and the admitted Knowledge and Store targets. A compatible Worker can reclaim that assignment after the wait. The server checks current access before releasing protected results. Workers need no shared database, Store mount or provider credentials. See [ADR-0168](../../decisions/0168-runtime-execution-is-placed-on-independent-awp-workers.md) and [ADR-0314](../../decisions/0314-core-preserves-instance-identity-and-delegation.md).
+
+Initial Bootstrap is optional. The standard Development launch profiles enable the ordered Bootstrap profile for a fresh local instance. Only the Development profile creates a disposable administrator account.
 
 Initial Bootstrap exposes topology, Worker communications, built-in resources,
 extension contributions, profile resources and finalization as ordered stages.
 Authenticated Workers can connect after structure creation, before full readiness.
-Only server-admitted Bootstrap assignments are claimable until finalization;
-ordinary work, recovery and scheduling remain suspended. Discovery-bearing
+Only server-admitted Bootstrap assignments are claimable until finalization.
+Ordinary work, recovery and scheduling remain suspended. Discovery-bearing
 profiles use their normal durable Flow/AWP path and wait for a compatible Worker
 at the instruction that needs it. Purely declarative profiles need no Worker.
 See [ADR-0253](../../decisions/0253-initial-bootstrap-admits-its-own-worker-assignments.md).
@@ -26,13 +35,15 @@ initializes its stores, reconciles platform resources, and activates enrollment
 before declaring readiness.
 [ADR-0310](../../decisions/0310-startup-bootstrap-remembers-completed-compositions.md)
 
-The direct host embeds the Console and uses a separately started Runtime Worker.
-Aspire starts its Workers after the authority process starts, without waiting for
-Bootstrap readiness; Compose uses its explicit Worker resource with the same
-startup ordering. There is no in-process execution fallback. Independently hosted
-Console and Workplace shells consume the authoritative APIs and own no business
-state. Deterministic AI remains the offline validation and fallback path; provider
-integrations are optional.
+The direct host embeds the Console. Aspire and Compose start separate Workers
+after the authority process starts, without waiting for Bootstrap readiness.
+There is no in-process execution fallback. Independently hosted Console and
+Workplace shells consume the authoritative APIs and own no business state.
+
+The local Store adapter works offline. Optional AEP extensions can provide
+PostgreSQL document operations or Hindsight banks. These extensions connect
+to their respective backends independently of the server’s choice of SQLite
+or PostgreSQL for [module persistence](../data/persistence.md).
 
 The [local database preview](../../contributing/preview-environments.md) consumes
 independently versioned server and Worker OCI deliveries by digest. Its two-container

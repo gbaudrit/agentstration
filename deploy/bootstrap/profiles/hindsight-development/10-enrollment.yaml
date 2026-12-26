@@ -1,0 +1,6 @@
+apiVersion: agentstration.io/v1
+kind: ExtensionEnrollmentPolicy
+metadata: { name: bootstrap-hindsight }
+definition:
+  extensionId: agentstration.extensions.hindsight
+  autoEnrollmentLevel: /instance

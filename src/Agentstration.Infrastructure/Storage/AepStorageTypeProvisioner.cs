@@ -1,4 +1,5 @@
 using Agentstration.Aep.Abstractions;
+using Agentstration.Asc.Abstractions;
 using Agentstration.ConnectedServices.Contracts;
 using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
@@ -15,7 +16,9 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
         CancellationToken cancellationToken)
     {
         if (authenticatedManifest?.Contributions.StorageTypes is not { Count: > 0 } contributions) return;
-        if (AepStorageDescriptorValidator.Validate(authenticatedManifest).Count != 0)
+        if (AepStorageDescriptorValidator.Validate(authenticatedManifest).Count != 0
+            || AepStoreTypeDescriptorValidator.Validate(authenticatedManifest).Count != 0
+            || !UsesExactAscSchemas(authenticatedManifest))
             throw new StorageException("storage_contribution_invalid", "The authenticated Storage contribution is invalid.");
         var scope = registration.ScopeRef ?? throw new StorageException("storage_scope_required", "An exact provider scope is required.");
         var provider = new ScopedResourceAddress(scope, registration.Namespace, registration.Kind, registration.Name);
@@ -26,6 +29,7 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
         {
             var ns = ResourceNamespace.Parse(authenticatedManifest.Extension.Id);
             var existing = await types.GetExactAsync(scope, ns, contribution.Id, cancellationToken);
+            var published = existing?.Value.Definition.Versions.ToDictionary(item => item.Version, StringComparer.Ordinal);
             _ = await types.SynchronizeManagedAsync(new StorageTypeResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
@@ -40,14 +44,21 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
                     UsePolicy = existing?.Value.Definition.UsePolicy ?? new(),
                     PreferredVersion = contribution.PreferredVersion,
                     Versions = contribution.Versions.Select(version => Map(version, provider,
-                        registration.Uid, registration.Generation, contribution.Id)).ToArray()
+                        registration.Uid, registration.Generation, contribution.Id,
+                        published?.GetValueOrDefault(version.Version)?.Contribution)).ToArray()
                 }
             }, cancellationToken);
         }
     }
 
+    private static bool UsesExactAscSchemas(AepManifest manifest) =>
+        (manifest.Contributions.StoreTypes ?? []).SelectMany(type => type.Versions)
+            .SelectMany(version => version.Profiles)
+            .All(profile => profile.Operations.All(operation =>
+                AscSchemas.MatchesOperation(profile.Profile, operation.Operation, operation.Input.Schema, operation.Output.Schema)));
+
     internal static StorageTypeVersionDescriptor Map(AepStorageTypeVersion version, ScopedResourceAddress provider,
-        Guid providerUid, long generation, string contributionId) => new()
+        Guid providerUid, long generation, string contributionId, StorageContributionEvidence? published = null) => new()
         {
             Version = version.Version,
             SchemaDigest = version.SchemaDigest,
@@ -75,10 +86,10 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
                 DurableRetention = version.Capabilities.DurableRetention
             },
             Limits = new(version.Limits.MaximumPageSize, version.Limits.MaximumReadBytes, version.Limits.MaximumWriteBytes),
-            Asc = new(version.Asc.Profile, version.Asc.McpServer, version.Asc.ToolPrefix, version.Asc.ProviderId,
-            version.Asc.ProviderVersion, version.Asc.BindingPath)
-            { Contract = version.Asc.Contract, Revision = version.Asc.Revision, McpProtocolVersion = version.Asc.McpProtocolVersion },
-            Contribution = new(provider, providerUid, generation, contributionId, version.Version, AepStorageProtocol.Digest(version)),
+            Asc = version.Asc is { } mapping ? new(mapping.Profile, mapping.McpServer, mapping.ToolPrefix, mapping.ProviderId,
+                mapping.ProviderVersion, mapping.BindingPath)
+            { Contract = mapping.Contract, Revision = mapping.Revision, McpProtocolVersion = mapping.McpProtocolVersion } : null,
+            Contribution = Evidence(new(provider, providerUid, generation, contributionId, version.Version, AepStorageProtocol.Digest(version)), published),
             Deprecated = version.Deprecated,
             Documents = version.Documents is { } documents ? new(documents.Get, documents.Put, documents.Delete, documents.Query,
                 documents.ImmutablePublications, documents.QueryProfiles.Select(p => new StorageQueryProfile(p.Id, p.Version, p.Encoding)).ToArray())
@@ -91,4 +102,11 @@ public sealed class AepStorageTypeProvisioner(StorageTypeManagementService types
                     capability.SupportedConstructs.ToArray())).ToArray()
             } : null
         };
+
+    // Re-enrollment advances the registration, not the authority of an immutable publication.
+    // Keep an identical contribution pinned. A new version must opt in to the new generation.
+    private static StorageContributionEvidence Evidence(StorageContributionEvidence current, StorageContributionEvidence? published) =>
+        published is not null && published.ProviderGeneration < current.ProviderGeneration
+            && (published with { ProviderGeneration = current.ProviderGeneration }) == current
+                ? published : current;
 }

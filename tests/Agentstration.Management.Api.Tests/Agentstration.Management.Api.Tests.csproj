@@ -45,6 +45,7 @@
   <ItemGroup>
     <Compile Include="../ManagementApiTestFixtures/ModelManagementApiTestBase.cs" Link="Fixtures/ModelManagementApiTestBase.cs" />
     <Compile Include="../ManagementApiTestFixtures/AwpTestWorker.cs" Link="Fixtures/AwpTestWorker.cs" />
+    <Compile Include="../ManagementApiTestFixtures/AwpTestHostConfiguration.cs" Link="Fixtures/AwpTestHostConfiguration.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />

@@ -38,10 +38,10 @@ public sealed class KnowledgeMetadataApiTests : ResourceManagementApiTestBase
         var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
         using var request = instance ? scopes.PushInstance(context) : scopes.Push(context);
         var store = factory.Services.GetRequiredService<IResourceStore>();
-        var source = (await store.PutExactAsync(owner, new KnowledgeSourceResource
+        var source = (await store.PutExactAsync(owner, new ProjectionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "metadata-only" },
             ScopeRef = owner,
             Generation = 1,
@@ -98,8 +98,8 @@ public sealed class KnowledgeMetadataApiTests : ResourceManagementApiTestBase
         }
         using var client = factory.CreateClient();
         SelectConsoleContext(client, owner);
-        var route = "/api/knowledgesources/" + source.Name;
-        foreach (var suffix in new[] { "", "/projections", "/snapshots", "/snapshots/active" })
+        var route = "/api/projections/" + source.Name;
+        foreach (var suffix in new[] { "", "/runs", "/snapshots", "/snapshots/active" })
         {
             using var response = await client.GetAsync(route + suffix + "?scopeRef=" + Uri.EscapeDataString(owner.Value));
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());

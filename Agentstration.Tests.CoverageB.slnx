@@ -16,6 +16,7 @@
     <Project Path="tests/Agentstration.Api.Flows.Tests/Agentstration.Api.Flows.Tests.csproj" />
     <Project Path="tests/Agentstration.Api.Execution.Tests/Agentstration.Api.Execution.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Api.Tests/Agentstration.Management.Api.Tests.csproj" />
+    <Project Path="tests/Agentstration.Tools.Integration.Tests/Agentstration.Tools.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Aep.Tests/Agentstration.Management.Aep.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Aep.Automatic.Tests/Agentstration.Management.Aep.Automatic.Tests.csproj" />
     <Project Path="tests/Agentstration.ResourcePlanning.Integration.Tests/Agentstration.ResourcePlanning.Integration.Tests.csproj" />

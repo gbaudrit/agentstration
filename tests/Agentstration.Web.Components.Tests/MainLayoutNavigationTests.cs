@@ -20,12 +20,12 @@ public sealed partial class MainLayoutNavigationTests
 
         AssertNavigation(rendered,
             (string.Empty, [("Overview", "/")]),
-            ("Design", [("Agents", "/agents"), ("Flows", "/flows"), ("Schemas", "/schemas"), ("Transformation functions", "/transformation-functions"), ("Entries", "/entries"), ("Resource plans", "/resource-plans"), ("Model profiles", "/modelprofiles"), ("Data Source Profiles", "/data-source-profiles")]),
+            ("Design", [("Agents", "/agents"), ("Knowledge", "/knowledge"), ("Flows", "/flows"), ("Schemas", "/schemas"), ("Transformation functions", "/transformation-functions"), ("Entries", "/entries"), ("Resource plans", "/resource-plans"), ("Model profiles", "/modelprofiles"), ("Data Source Profiles", "/data-source-profiles")]),
             ("Automate", [("Triggers", "/triggers")]),
             ("Operate", [("Conversations", "/conversations"), ("Tasks", "/tasks")]),
             ("Observe", [("Agent instances", "/agent-instances"), ("Agent runs", "/agent-runs"), ("Flow runs", "/flow-runs"), ("Run events", "/run-events")]),
             ("Workplace", [("Configuration", "/workspaces")]),
-            ("Resources", [("Packs", "/packs"), ("Data Sources", "/data-sources"), ("Data Spaces", "/data-spaces"), ("Knowledge Sources", "/knowledge-sources"), ("Artifacts", "/artifacts"), ("Sources", "/settings/sources"), ("Source registries", "/settings/source-registries")]),
+            ("Resources", [("Packs", "/packs"), ("Data Sources", "/data-sources"), ("Stores", "/stores"), ("Data Projections", "/data-projections"), ("Artifacts", "/artifacts"), ("Sources", "/settings/sources"), ("Source registries", "/settings/source-registries")]),
             ("Integrations", [("MCP & Tools", "/tools"), ("Extensions", "/extensions"), ("Connected Services", "/connected-services"), ("Storages", "/storages"), ("Storage types", "/storage-types"), ("Model providers", "/modelproviders"), ("Source providers", "/sourceproviders")]),
             ("Configuration", [("Runtime profiles", "/runtimeprofiles"), ("Secrets", "/secrets"), ("Resource scopes", "/settings/resource-scopes")]),
             ("System", [("Workers", "/settings/runtime-workers"), ("Organization", "/settings/organization"), ("Bootstrap", "/settings/bootstrap"), ("Cleanup", "/cleanup"), ("Settings", "/settings")]));
@@ -57,7 +57,8 @@ public sealed partial class MainLayoutNavigationTests
         Assert.AreEqual("Types de stockage", groups[7].QuerySelector("a[href='/storage-types']")?.TextContent.Trim());
         Assert.AreEqual("Profils de source de données", groups[1].QuerySelector("a[href='/data-source-profiles']")?.TextContent.Trim());
         Assert.AreEqual("Sources de données", groups[6].QuerySelector("a[href='/data-sources']")?.TextContent.Trim());
-        Assert.AreEqual("Espaces de données", groups[6].QuerySelector("a[href='/data-spaces']")?.TextContent.Trim());
+        Assert.AreEqual("Espaces de stockage", groups[6].QuerySelector("a[href='/stores']")?.TextContent.Trim());
+        Assert.AreEqual("Connaissances", groups[1].QuerySelector("a[href='/knowledge']")?.TextContent.Trim());
         Assert.AreEqual("Schémas", groups[1].QuerySelector("a[href='/schemas']")?.TextContent.Trim());
         Assert.AreEqual("Fonctions de transformation", groups[1].QuerySelector("a[href='/transformation-functions']")?.TextContent.Trim());
         Assert.AreEqual("Profil", rendered.Find(".topbar-actions a[href='/settings/profile']").GetAttribute("aria-label"));
@@ -79,7 +80,7 @@ public sealed partial class MainLayoutNavigationTests
             rendered.Find(".side-nav a[href='/data-source-profiles'] use").GetAttribute("href"));
         Assert.AreEqual(
             "_content/Agentstration.Web.Components/tabler/tabler-sprite.svg#tabler-brain",
-            rendered.Find(".side-nav a[href='/knowledge-sources'] use").GetAttribute("href"));
+            rendered.Find(".side-nav a[href='/data-projections'] use").GetAttribute("href"));
         Assert.AreEqual(
             "_content/Agentstration.Web.Components/tabler/tabler-sprite.svg#tabler-plug-connected",
             rendered.Find(".side-nav a[href='/sourceproviders'] use").GetAttribute("href"));
@@ -97,7 +98,7 @@ public sealed partial class MainLayoutNavigationTests
             rendered.Find(".side-nav a[href='/data-source-profiles'] svg").InnerHtml);
         Assert.AreNotEqual(
             rendered.Find(".side-nav a[href='/settings/sources'] svg").InnerHtml,
-            rendered.Find(".side-nav a[href='/knowledge-sources'] svg").InnerHtml);
+            rendered.Find(".side-nav a[href='/data-projections'] svg").InnerHtml);
         Assert.AreNotEqual(
             rendered.Find(".side-nav a[href='/data-sources'] svg").InnerHtml,
             rendered.Find(".side-nav a[href='/sourceproviders'] svg").InnerHtml);
@@ -119,9 +120,10 @@ public sealed partial class MainLayoutNavigationTests
 
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/resource-plans']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/knowledge-source-profiles']").Count);
+        Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/knowledge']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/data-source-profiles']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/data-sources']").Count);
-        Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/data-spaces']").Count);
+        Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/stores']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/schemas']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/conversations']").Count);
         Assert.AreEqual(0, rendered.FindAll(".side-nav a[href='/connected-services']").Count);

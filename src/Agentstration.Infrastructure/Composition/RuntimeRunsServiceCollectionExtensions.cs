@@ -16,6 +16,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         var runtimeWorkerDispatchOptions = context.Options.RuntimeWorkerDispatch;
         services.AddSingleton<IRuntimeRunQueue, AwpRuntimeRunQueue>();
         services.AddSingleton<IRuntimeRunExecutionScope, WorkspaceRuntimeRunExecutionScope>();
+        services.AddSingleton<ExecutionDelegationPolicy>();
         services.AddSingleton<RuntimeRunStateManager>();
         services.AddSingleton<RuntimeRunService>();
         services.TryAddSingleton(runtimeWorkerLeaseOptions ?? new RuntimeWorkerLeaseOptions());
@@ -31,7 +32,8 @@ internal static class RuntimeRunsServiceCollectionExtensions
         });
         services.AddSingleton<IRuntimeDeferredPayloadProtector, RuntimeDeferredPayloadProtector>();
         services.AddSingleton<RuntimeDeferredToolExecutor>();
-        services.AddSingleton<IRuntimeExecutionMaterialResolver, RuntimeExecutionMaterialResolver>();
+        services.AddSingleton<RuntimeExecutionMaterialResolver>();
+        services.AddSingleton<IRuntimeExecutionMaterialResolver>(provider => provider.GetRequiredService<RuntimeExecutionMaterialResolver>());
         services.AddSingleton<RuntimeWorkerExecutionService>();
         services.AddSingleton<IDeferredToolReplayVerifier, KnowledgeSnapshotReplayVerifier>();
         services.AddSingleton<IRuntimeWorkerOperationGateway, RuntimeWorkerOperationGateway>();

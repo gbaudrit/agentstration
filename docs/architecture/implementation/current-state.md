@@ -43,13 +43,18 @@ src/
   Agentstration.Parameters*/      scoped nonsecret Parameter resources, contracts and API
   Agentstration.ConnectedServices*/ scoped remote-service resources, contracts and API
   Agentstration.Schemas*/         format-neutral Schema drafts, immutable versions, contracts and API
+  Agentstration.Storage*/         Storage types, configured backends and contracts
+  Agentstration.Stores*/          Store profiles, allocation, production and retirement
+  Agentstration.DataSources*/     Acquisitions, published Queries and evidence
+  Agentstration.Knowledge*/       Releases, unit bindings, Projections and Snapshots
   Agentstration.Sources/          Source and source-registry use cases
   Agentstration.ResourceManagement.Storage.Sqlite/
   Agentstration.ResourcePlanning*/ Resource Plan contracts, lifecycle, API and relational storage
   ../aep/                            autonomous AEP SDK, CLI, Inspector, samples and tests
-  ../awp/src/Agentstration.Awp.Abstractions/ provider-neutral AWP v1 wire contracts
+  ../awp/src/Agentstration.Awp.Abstractions/ AWP 1.1 wire contracts on the v1 routes
   extensions/                      autonomous AEP extension executables
     Agentstration.Extensions.Foundry/ optional Microsoft Foundry model provider
+    Agentstration.Extensions.Hindsight/  optional AEP memory bank provider
     Agentstration.Extensions.Ollama/   AEP-to-Ollama service
     Agentstration.Extensions.LlamaCpp/ AEP-to-llama.cpp service
     Agentstration.Extensions.LocalAI/  AEP-to-LocalAI service
@@ -65,6 +70,7 @@ src/
   Agentstration.Runtime.Core/       Runtime Run lifecycle, observation, cancellation
   Agentstration.Runtime.Contracts/  Public Runtime Run HTTP contracts
   Agentstration.Runtime.MicrosoftAgentFramework/
+  Agentstration.Runtime.Worker.MicrosoftAgentFramework/  independent AWP Worker
   Agentstration.Runtime.Local/
   Agentstration.Runtime.Profiles/  Runtime-profile administration
   Agentstration.Runtime.Storage.Sqlite/
@@ -149,9 +155,9 @@ The optional Foundry AEP extension is process-stateless with respect to projects
 | Pack distribution | local ZIP importer, retained source artifacts, Pack Projects, workspace-resource Composer with dependency closure, deterministic builds, direct current-Workspace installation, logical Model Profile/Model Provider/Runtime Profile/Secret bindings retained by Pack identity, coordinated six-kind lifecycle, differential updates, provenance, compensation, and modification-safe uninstall | broader contained-resource authoring, fully scoped cross-Workspace install, dependency resolution, three-way merge, signatures, Gallery, and publisher verification |
 | Control storage | SQLite by default or optional PostgreSQL in seven module-owned schemas, with optimistic concurrency and versioned migrations | richer relational projections and supported export/import |
 | Resource Planning | durable Workspace-scoped Resource Plans, deterministic materialization with explicit per-Agent Model and Runtime Profile bindings, reviewable ChangeSets, validation, governed application through canonical services, planning Tools, specialist Flows, and Console review UX | an official installable Pack |
-| Runtime plane | durable Run resources and events, SSE observation, cancellation/retry, durable Worker assignments with renewable leases and fencing, authenticated AWP registration and governed operations, independent MAF Worker processes, bounded pull-based claim/heartbeat transport, governed AWP model streaming over typed SSE events, Aspire/Compose/manual hosting, registry, reconciliation, and provider-neutral AWP v1 wire contracts | additional Runtime implementations, Kubernetes integration, and automatic checkpoint-based recovery after Worker loss |
+| Runtime plane | durable Run resources and events, SSE observation, cancellation/retry, durable Worker assignments with renewable leases and fencing, authenticated AWP registration and governed operations, independent MAF Worker processes, bounded pull-based claim/heartbeat transport, governed AWP model streaming over typed SSE events, Aspire/Compose/manual hosting, registry, reconciliation, and AWP 1.1 wire contracts on the v1 routes | additional Runtime implementations, Kubernetes integration, and automatic checkpoint-based recovery after Worker loss |
 | Model providers | SQLite-backed extension registrations and provider bindings with ETag CRUD and usage protection, explicit configuration/Aspire refresh, durable asynchronous AEP health/model discovery with bounded retries and cached status reads, exact-model staged Bootstrap dependencies, persisted logical profiles, and provider-neutral `IChatClient` resolution | additional AEP extensions |
-| Storages | Governed immutable types, independent StorageType and Storage Console administration, explicit version publication, discoverable references, scoped generic Discover/Use grant administration/evaluation, manual Connected Service export mappings, JSON Schema validation, ETag lifecycle/reconciliation, Bootstrap, protected neutral resolution | ASC/AEP/Artifact adapters (#1040), dataset/Snapshot consumers (#1041/#1042), new user-permission work (#1077), UsePolicy administration (#1078), gated administration scenario (#1065) |
+| Storages | Governed immutable types, independent StorageType and Storage Console administration, explicit version publication, discoverable references, scoped generic Discover/Use grant administration/evaluation, manual Connected Service export mappings, JSON Schema validation, ETag lifecycle/reconciliation, Bootstrap, protected neutral resolution, ASC/AEP/Artifact adapters and dataset/Snapshot consumers | new user-permission work (#1077), UsePolicy administration (#1078), gated administration scenario (#1065) |
 | Connected Services | Governed service and operation types (Core-, user-, Bootstrap- or extension-owned), exact type/Flow pins, Instance-/Tenant-/Workspace-owned remote-service definitions, durable Flow-backed operation discovery, schema-validated read-only operation materialization, typed Literal and late-bound Parameter/Secret inputs, scoped CRUD and reconciliation | invocation dispatch and explicit consumer export bindings, including Storage/OpenDAL adapters |
 | Work plane | `WorkItem` lifecycle, interactions, idempotent runtime events, results, canonical REST API | durable dispatch, retry/recovery, requester authorization, artifact storage |
 | Work storage | independent SQLite snapshots, indexed query fields, optimistic version concurrency | migrations and richer projections |
@@ -165,7 +171,7 @@ The optional Foundry AEP extension is process-stateless with respect to projects
 | Tools | hierarchical ToolProvider, Tool, ToolSet, and immutable ToolSet-version resources with exact Extension-registration scope; AEP contribution resolution, MCP schema catalog, governed execution, Instance/Tenant/Workspace ToolDefinitions with independently versioned Flow, relay and acquisition publications, typed literal/Parameter/Secret bindings, explicit consumer adoption, deterministic routing and pinned Agent assignment | richer permissions, credentials, connection policies, and additional built-in hook handlers |
 | Artifacts | Workspace-scoped staged content, provenance, bounded leases and retention, ToolSet-backed temporary storage, brokered MCP access, immutable Flow Run artifacts, and composable Storage Flows with a local filesystem default | additional provider-supplied staging ToolSets and packaged storage recipes |
 | Data Sources | Instance-, tenant-, and Workspace-scoped origins, reusable versioned acquisition profiles, schema-validated configuration, Workspace execution through `datasource.acquisition/v1`, and exact Flow, Tool, provider and policy provenance | source-usage policy and additional provider compositions |
-| Knowledge | Instance-, Tenant-, and Workspace-owned reusable Knowledge Source definitions over exact Data Source and Flow pins; Workspace-isolated projection, acquisition, Artifact, Snapshot, retrieval, index, and session state; optional `artifact.transform/v1` bindings and governed internal MCP exposure | specialized projection and retrieval catalogs |
+| Knowledge, Stores, and Projections | Versioned Knowledge definitions and local unit bindings; shared Knowledge instances and private Agent Stores; immutable Storage and StoreType selections in Store profiles; independent Projections over exact Data Source and Flow pins; run-bound Tool exposure and Context Providers | [Epic delivery review](https://github.com/gbaudrit/agentstration/issues/1709) |
 | Notifications | Work and Workplace notification records, the server-keyed `work.notification.create` internal MCP Tool, and reusable delivery Flows | packaged external-provider delivery recipes |
 | MCP | generic governed provider/client infrastructure, bounded internal Tools, and dynamic `tools/list`/`tools/call` exposure of enabled immutable ToolDefinition publications through the ordinary governed pipeline; no generic Flow launcher or legacy platform tools | resources, prompts, and richer task progress |
 | Observability | OTel traces/metrics/log correlation tags | dashboards and SLOs |
@@ -192,7 +198,7 @@ Other important contracts are owned by their Management, Flow, Runtime, Work, To
 
 The executable model is split across canonical Management resources, Work Items and Workplace interactions, Flow definitions and runs, Runtime Runs, identity records, Packs, Triggers, Tools and module-owned notifications and artifacts.
 
-Every reusable definition carries its exact Instance, Tenant, or Workspace owner scope according to the family policy. Flow definitions, Agent revisions, Model Profiles, ToolSets, Data Source profiles, and Knowledge Sources retain that scope in immutable references and dependency evidence. Operational state remains Workspace-owned: a business Workspace for ordinary execution or the protected Instance/Tenant operational Workspace resolved from the authenticated administrative context. Queries include the physical Workspace and exact entity identity; definition scope, logical authorization scope, and principal ownership remain independent coordinates. HTTP scope comes from trusted request context rather than caller-controlled payload or query values, and background workers re-authorize the durable context before execution. See ADR-0050, ADR-0053, ADR-0172, and ADR-0185.
+Every reusable definition carries its exact Instance, Tenant, or Workspace owner scope according to the family policy. Flow definitions, Agent revisions, Model Profiles, ToolSets, Data Source profiles, Knowledge versions, Store profile versions, and Projections retain that scope in immutable references and dependency evidence. Operational state remains Workspace-owned: a business Workspace for ordinary execution or the protected Instance/Tenant operational Workspace resolved from the authenticated administrative context. Queries include the physical Workspace and exact entity identity; definition scope, logical authorization scope, and principal ownership remain independent coordinates. HTTP scope comes from trusted request context rather than caller-controlled payload or query values, and background workers re-authorize the durable context before execution. See ADR-0050, ADR-0053, ADR-0172, and ADR-0185.
 
 ## Main flows
 
@@ -249,13 +255,13 @@ WorkItem execution -> revalidates durable scope -> durable root Flow assignment
 
 The Flow module is physically independent and owns editable typed graph drafts, immutable published snapshots, constrained expressions, and the provider-neutral Flow Run model. The graph vocabulary includes a generic `Flow` call, a direct governed `Tool` call, and `ToolRoute`, which resolves one member of an exact immutable ToolSet version by capability and route. Resource catalogs populate their targets without adding provider-specific node types. Flow Application validates their logical references, mappings, named output contracts, and published schemas while remaining independent of Runtime and MCP implementations. A Flow call can map fields explicitly or enable the Designer's passthrough checkbox to pass the output carried by the transition actually taken into the step (`${transition.output}`) unchanged. It discovers the called version's named outputs and routes on the output name preserved by the child Run. This remains correct when the initial Input step feeds the call and when several branches converge on the same Flow call. The independent Microsoft Agent Framework Runtime Worker traverses `Input`, `Agent`, `Flow`, `Repeat`, `Tool`, `ToolRoute`, `Router`, `Condition`, `Transform`, and named `Output` steps from pinned AWP v1 material; an Output's `success` or `error` outcome determines terminal Run status. Server-side narrow AWP adapters retain model credentials, resolve Management resources, execute governed Tools, create durable child Runs, capture Artifacts and project events. A Tool step records stable logical and per-attempt invocation identities, preserves Workspace and Principal scope, and projects Tool lifecycle and governance events into its owning Flow Run. ToolRoute additionally records the ToolSet version, pinned Tool revision, and provider selected for the step; execution and authorization still occur at Tool level. An Output without an outcome retains the historical successful behavior, while error termination uses a named Output with `outcome: error`; the unreleased `failure` discriminator has no persistence compatibility surface. See ADR-0148 and ADR-0175.
 
-Knowledge Sources may publish a `KnowledgeSourceToolExposure` that binds their exact resolved retrieval Flow to one dedicated ToolSet and three source-specific Flow-backed Tools: `source.search`, `source.query`, and `source.read`. The source identity and operation are fixed ToolDefinition arguments and cannot be supplied or replaced by the caller. The remaining Flow input schema is the public Tool contract. Category, tags, and annotations aid discovery only.
+A Projection with a compatible retrieval Flow can publish a dedicated governed Tool offer for its retained output. The definition pins the Projection and operation. Knowledge unit offers and private Agent Store requirements use a different execution path described below.
 
 Any Flow or Agent may create a `StagedArtifact` through the public artifact broker. Its metadata stays in the Artifacts family while an exact staging binding routes `create`, `write`, `read`, `stat`, and `delete` capabilities through a published ToolSet and the governed Tool pipeline. Consumer leases bound inspection and content reads across Flow and Agent transitions; low-level backend Tools remain hidden from MCP and reject direct Agent invocation. A producer persists content by calling a Storage Flow with the `artifact.storage.write/v1` contract, which returns a normalized receipt and completes an immutable `FlowRunArtifact`. The inverse `artifact.storage.read/v1` contract materializes durable content into a new staged artifact. The code-owned platform provisioner reconciles the suffixed built-in filesystem ToolSets and published read/write Storage Flows once at instance scope; every Workspace receives only its default staging binding, which explicitly references the instance ToolSet, while staged and durable Artifact state remains Workspace-isolated. See ADR-0151, ADR-0156, and ADR-0179.
 
 Executable Agent, Tool, Tool-route, child-Flow, repeat and Flow-output steps may also opt into `artifactOutput`. After a successful result, the Flow executor captures the complete result or a mapped projection through the same broker, resolves optional `${step.name}` and `${step.displayName}` metadata, and exposes the current raw result through `${step.output...}` expressions. It defaults an omitted file name from the technical step name and declared media type, applies the declared encoding, byte limit and optional staging binding, retains the original result for graph execution, records the Artifact reference on the step run, and reuses a deterministic run/step/attempt capture during recovery. An optional `storageFlow` then persists that staged content through the standard durable child-Flow lifecycle without re-executing the producing step; the completed step reference identifies the resulting durable Artifact and storage Flow Run. The `clean` policy accepts `auto`, `true`, or `false`; its default `auto` removes the local copy when the Flow reaches any terminal status, whether or not durable storage is configured, while `false` preserves it through normal retention. Producer metadata pins the exact Agent revision, Tool generation/provider or child Flow version when applicable. MCP-aligned output normalization is tracked separately by #737. See ADR-0165.
 
-A successful Knowledge projection publishes one atomic `KnowledgeSnapshot` containing only the durable, publishable Artifacts emitted by the projection Flow. Publication validates the exact Knowledge Source generation, projection Flow version and run, Data Source acquisition provenance, artifact lineage, Workspace, and integrity before the immutable write. Publication attempts and the active Snapshot pointer are separate mutable state, so failures, retries, recovery, activation, and supersession never rewrite a published Snapshot. Snapshot queries expose active, superseded, or unavailable state while retaining deterministic history. See ADR-0153 and ADR-0167.
+A Projection with retained output publishes an atomic `KnowledgeSnapshot` from its durable, publishable results. A direct Projection returns its result on the Run. Publication validates the exact Projection generation, Flow version and Run, Data Source acquisition provenance, Artifact lineage, Workspace, and integrity before the immutable write. Publication attempts and the active Snapshot pointer are separate mutable state, so failures, retries, recovery, activation, and supersession never rewrite a published Snapshot. Snapshot queries expose active, superseded, or unavailable state while retaining deterministic history. See ADR-0153 and ADR-0167.
 
 New Data Source `dataset` compositions select an exact Storage, a narrowing logical rule and one saved Operation/parameter binding. Explicitly enabled read-only Operations run through a type-owned, exact durable Flow and the existing AWP worker. Bounded output is written through the neutral Storage gateway under the dataset UID and operational Workspace; content reads reauthorize exact identities and renew references. See [Data Source composition](data-source-composition.md) and ADR-0204. Independently versioned Tool relays are provided by #1044; native Knowledge Snapshot adoption is implemented by #1042 as described under Retained Knowledge output below.
 
@@ -265,11 +271,11 @@ The Console discovery tab links the pinned discovery Flow and each scoped Flow R
 
 AEP extensions may expose declarative Data Source Profile bundles. Agentstration resolves the extension Tool contributions to governed Tool resources and applies the bundle's ToolSets, Flows, and Data Source Profile through host-owned Bootstrap handlers. Extensions never receive direct access to the resource store. The Crawl4AI extension publishes one reusable `crawl4ai-web` bundle, so distinct Data Sources can reuse the same acquisition composition with different origin configuration.
 
-Knowledge Sources project the Artifacts of one to thirty-two visible Data Sources. Each named binding selects an exact or latest successful acquisition and may apply an optional `artifact.transform/v1` Flow; omission is an identity transformation. One `knowledge.projection/v1` Flow receives every prepared input and emits the durable publishable Artifact set for a new immutable Snapshot. The built-in projection performs identity aggregation and intentionally preserves heterogeneous formats. Projection history pins the exact Data Source scopes and generations, acquisition composition, input Artifacts, optional transformation runs, projection run, retrieval Flow, output receipts, storage lineage, and integrity evidence. Input Artifacts remain provenance unless the projection emits them. See ADR-0167.
+Projections compose the Artifacts of one to thirty-two visible Data Sources. Each named binding selects an exact or latest successful acquisition and may apply an optional `artifact.transform/v1` Flow; omission is an identity transformation. A `knowledge.projection/v1` Flow receives every prepared input. The Projection definition selects direct results or retention in a compatible destination. The built-in projection performs identity aggregation and intentionally preserves heterogeneous formats. Projection history pins the exact Data Source scopes and generations, acquisition composition, input Artifacts, optional transformation runs, projection run, retrieval Flow, output receipts, storage lineage, and integrity evidence. Input Artifacts remain provenance unless the projection emits them. See ADR-0167.
 
-Structured Knowledge Snapshots retain exact, authorized DataSpace publications
+Structured Knowledge Snapshots retain exact, authorized Store publications
 per contribution, including their adopted revision, entity set, mapping and
-members. A projection that writes new structured content pins a DataSpace
+members. A projection that writes new structured content pins a Store
 ingestion design at admission. Native Query and Describe use the appropriate
 retained model. Correctable OData diagnostics cross the existing Tool and AWP
 boundary without losing the error code. See [ADR-0300](../../decisions/0300-knowledge-retains-dataspace-publications.md).
@@ -278,17 +284,94 @@ Published Flow contracts use the Flow-owned `flow.contract` metadata key across 
 
 The optional Crawl4AI `web.crawl` Tool owns site traversal and produces one bounded normalized corpus reference in addition to diagnostic page references. Data Source acquisition therefore does not require the target site to publish an Agentstration-specific aggregate file: the reusable `crawl4ai-web` Data Source Profile transfers the opaque corpus through StagedArtifact and Storage Flow boundaries. See ADR-0161 and ADR-0167.
 
-Knowledge retrieval resolves the current source revision, one exact published retrieval Flow version, and the active or explicitly selected immutable Snapshot before starting a durable FlowRun. The shared `knowledge.retrieval/v1` envelope injects trusted source, operation, Snapshot, caller, and correlation data; declared `knowledge.search/v1`, `knowledge.query/v1`, and `knowledge.read/v1` capabilities determine the available source-specific Tools. REST and those governed Tools reuse the same retrieval service, which bounds results and rejects every item, citation, read range, or artifact outside the selected Snapshot. Every Workspace receives published `knowledge-projection-builtin` and `knowledge-retrieval-builtin` Flows. The projection default aggregates governed Artifact references without changing their formats, while the retrieval default provides bounded deterministic text search, query, and read over filesystem-backed Snapshot Artifacts without a model or network dependency. A source remains free to bind other compatible Flows composed from Tools, Agents, indexes, or APIs. See ADR-0154, ADR-0156, and ADR-0167.
+Projection retrieval resolves the current Projection revision, one exact published retrieval Flow version, and the active or explicitly selected immutable Snapshot before starting a durable FlowRun. The shared `knowledge.retrieval/v1` envelope injects trusted source, operation, Snapshot, caller, and correlation data; declared `knowledge.search/v1`, `knowledge.query/v1`, and `knowledge.read/v1` capabilities determine the available source-specific Tools. REST and those governed Tools reuse the same retrieval service, which bounds results and rejects every item, citation, read range, or artifact outside the selected Snapshot. Every Workspace receives published `knowledge-projection-builtin` and `knowledge-retrieval-builtin` Flows. The projection default aggregates governed Artifact references without changing their formats, while the retrieval default provides bounded deterministic text search, query, and read over filesystem-backed Snapshot Artifacts without a model or network dependency. A source remains free to bind other compatible Flows composed from Tools, Agents, indexes, or APIs. See ADR-0154, ADR-0156, and ADR-0167.
 
 Those source-specific Tools are dynamically described and invoked through the existing reserved internal MCP provider; Knowledge adds no parallel MCP handler or authorization system. Published Agent revisions pin the concrete members they receive, and the runtime resolves only those Tool identities before mapping them to model-callable functions. Runtime and Flow calls carry trusted Agent revision, owning Run, Flow step, logical call, physical invocation, Principal, Workspace, and correlation context into the retrieval Flow. MCP receipts retain the exact source revision, Snapshot, artifact set, retrieval Flow version, and FlowRun while transport errors suppress untrusted infrastructure details. Direct HTTP MCP remains Principal-scoped and never treats caller metadata as Agent authority. See ADR-0155.
 
-The optional `agentstration-documentation` Bootstrap profile creates a Crawl4AI-backed Data Source and a separate Knowledge Source projection. It does not create an Agent, Entry, or source-specific Tool exposure. AEP enrollment installs the contributed `crawl4ai-web` Data Source Profile bundle at the registration's exact Instance, Tenant, or Workspace scope, protects its resources through extension-installation governance, and retains a durable bundle inventory for offline inspection.
+The optional `agentstration-documentation` Bootstrap profile creates a Crawl4AI-backed Data Source and a separate Projection. It does not create an Agent, Entry, or source-specific Tool exposure. AEP enrollment installs the contributed `crawl4ai-web` Data Source Profile bundle at the registration's exact Instance, Tenant, or Workspace scope, protects its resources through extension-installation governance, and retains a durable bundle inventory for offline inspection.
 
 A Flow call creates a deterministic durable child Flow Run for the parent step attempt. The child captures the resolved immutable version, parent/root causality, nesting depth, and the parent's Tenant, Workspace, Principal, interaction, and Work Task identities. AWP returns the child's pinned material to the Worker that owns the root assignment; that Worker executes the child and reports its events without offering it as an independent placement unit. Named child outputs select the parent transition. Cancellation walks the active descendant tree, and configured depth and descendant limits bound composition. Worker loss fails the active root assignment explicitly; automatic child replay or checkpoint recovery is not provided. Both local SQLite and optional PostgreSQL persist the durable child documents inside the existing Flow payload, so this integration adds no relational schema migration.
 
 A `repeat` step reuses that child boundary for bounded iteration. Every iteration has a deterministic child identity and the parent projects the current iteration plus the ordered child identities. Its explicit `until` condition and maximum iteration count provide the loop boundary, while graph transitions remain acyclic. The last successful child output becomes the step output; earlier results remain in causal child Runs instead of accumulating unbounded parent state. See ADR-0158.
 
 Root Flow callers share `RootFlowSubmissionService`, an Application-owned boundary distinct from child execution. It obtains Tenant, Workspace, and Principal scope from the authenticated execution context, reauthorizes submission, resolves active references to an immutable version, validates input before creating Work, and persists structured origin, caller, causation, correlation, and idempotency metadata. A caller-supplied idempotency key deterministically identifies the functional WorkItem; the root FlowRun derives from that Work identity. Submission and AWP assignment creation reuse the same idempotent root-run gateway, so concurrent queue delivery resolves the same pair. Trigger occurrences retain their existing WorkItem identifier. Execution revalidates the durable scope before observing the Run. The existing JSON Work metadata and Flow payload carry these fields, so no relational migration is required.
+
+### Knowledge bindings and Store allocation
+
+A Knowledge version publishes its functional units and their operation
+requirements. A local Knowledge binding selects exact Data Sources or existing
+Stores, or requests a Store from a published profile. A Store profile version
+pins a configured Storage and a compatible StoreType. The StorageType governs
+backend configuration and connection requirements. The StoreType governs the
+logical space, the supported operations and the lifecycle contract. Explicit
+model adoption records stable EntitySet identities independently of the profile
+and content publication.
+[ADR-0311](../../decisions/0311-store-profiles-select-storage-and-store-type.md)
+
+In the Console, `/stores/bind` and `/stores/provision` open the same wizard.
+Select an existing shared Store or a published profile version. Preview checks
+the selection without allocating space. Confirmation submits the reviewed
+request again for authorization. Borrowing uses the exact Store address and UID,
+preserves ownership and never calls `store.ensure`.
+
+Before publication, `GET /api/knowledge-bindings/{name}/tool-offers/preview`
+returns the unit key, the reviewable operation name and its `qualifiedName`.
+For example, the `incidents` and `procedures` units can each offer `recall`.
+Their proposed names are `incidents_recall` and `procedures_recall`.
+The Console recomputes these names when an administrator edits a suffix.
+Review and Bootstrap reject duplicate qualified names ignoring case, including
+collisions caused by normalizing punctuation in the unit keys. The approved
+publication retains the unit identity and suffix. Agent admission adds the
+requirement prefix and rechecks the full catalogue and its 64-character limit.
+
+On admission, the Core resolves shared Knowledge instances and private Agent
+Stores using the installation identity, ownership scope and selected isolation
+policy. Shared unit bindings can refer to an explicitly authorized common Store.
+A private requirement retains the Agent and binding identities across revisions.
+The Core records the exact targets and sends the Worker the verified initiator
+identity and occurrence over AWP. A replacement Worker reuses the admitted
+targets subject to current authority. A Tool alias is an execution view of a
+canonical Tool and a pinned target.
+[ADR-0312](../../decisions/0312-agents-bind-tool-exposures-at-admission.md) ·
+[ADR-0314](../../decisions/0314-core-preserves-instance-identity-and-delegation.md) ·
+[ADR-0320](../../decisions/0320-initiators-isolate-knowledge-and-store-instances.md)
+
+Context Providers prepare required contributions before inference. A protected
+refresh can suspend preparation for approval. Resumption checks the same
+targets and current rights before reusing completed contributions. Callable
+Tools that require approval use the durable Tool batch for an Agent Run or a
+sequential Flow configured for deferred Tools. Each decision applies to a
+single call and its exact exposure. Rebinding a unit leaves that call's
+Store selection fixed. Core checks current authority before dispatch and
+before delivering the retained result to a replacement Worker.
+[#1583](https://github.com/gbaudrit/agentstration/issues/1583) ·
+[#1589](https://github.com/gbaudrit/agentstration/issues/1589)
+
+#### Sequential Tool approvals
+
+The [Store call sequence](../runtime/dynamic-views.md#resume-an-approved-store-call)
+covers a direct Agent Run and the supported sequential Flow route. AWP 1.1 is
+the transport protocol. Direct material 1.4 and sequential material 1.5 are
+different execution contracts carried over it.
+
+For a root sequential orchestration with `flow.deferredTools` enabled, a bound
+Tool requiring approval can qualify the Flow by itself. Independent Tools
+requiring approval also qualify when their exact publication uses Deferred
+execution. An independent Immediate Tool requiring approval still fails
+admission, even when another participant Tool is eligible. See
+[ADR-0325](../../decisions/0325-sequential-flows-use-durable-tool-approvals.md)
+for this update to [ADR-0306](../../decisions/0306-sequential-workflows-resume-a-whole-assignment.md).
+
+Required [context preparation](../runtime/dynamic-views.md#prepare-knowledge-and-private-store-access)
+before inference remains unavailable on graphless orchestration. Use the
+requirements in [ADR-0313](../../decisions/0313-store-producers-govern-context-freshness.md)
+for that separate phase.
+
+A separate timing discrepancy predates this integration. The orchestration
+budget starts at persisted Run creation. ADR-0306 describes the first assigned
+attempt. [ADR-0307](../../decisions/0307-durable-tool-dispatch-preserves-run-authority.md)
+proposes the creation-based budget. The [approval](https://github.com/gbaudrit/agentstration/issues/1564) and
+[workflow](https://github.com/gbaudrit/agentstration/issues/1565) owners track that distinction.
 
 ### Flow Run vertical
 
@@ -615,7 +698,7 @@ See [ADR-0207](../../decisions/0207-knowledge-publishes-retained-storage-content
 The [implementation validation report](knowledge-snapshots-validation-2026-11-09.md)
 records the executed chain, required suite results and remaining UX gates.
 
-Knowledge Source consultation, Snapshot history/details and native status now
+Projection consultation, Snapshot history/details and native status
 read persisted metadata without probing Artifact content or opening provider
 sessions. Lifecycle selection is separate from content availability, reported as
 unknown/not checked or metadata-known retirement. Reads validate the selected

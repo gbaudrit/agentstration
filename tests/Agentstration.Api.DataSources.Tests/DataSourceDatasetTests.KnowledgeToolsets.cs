@@ -78,11 +78,11 @@ public sealed partial class DataSourceDatasetTests
             StructuredStorageFixture.InlineSchema(StructuredStorageFixture.Json("""
                 {"type":"array","items":{"type":"object","properties":{"status":{"type":"string"},"value":{"type":"integer"}},"required":["status","value"]}}
                 """)), ["status", "value"]);
-        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var source = await sources.CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "mixed-knowledge" },
             Definition = new()
@@ -100,7 +100,7 @@ public sealed partial class DataSourceDatasetTests
             Metadata = new() { Name = "unassigned-knowledge" },
             Definition = source.Value.Definition with { DisplayName = "Unassigned confidential source" }
         }, default);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var exposures = factory.Services.GetRequiredService<KnowledgeSourceToolExposureService>();
         var access = factory.Services.GetRequiredService<KnowledgeAccessService>();
         var acquisitions = factory.Services.GetRequiredService<DataSourceAcquisitionService>();
@@ -125,7 +125,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(contractsProposal.ContractDigest, editorialProposal.Tools.First(t => t.Route == contractsProposal.Route).ContractDigest);
         var changed = await sources.PutAsync(id, editorial.Value.Definition with
         { DataSources = editorial.Value.Definition.DataSources.Select(binding => binding with { MaximumAge = TimeSpan.FromHours(2) }).ToArray() }, editorial.ETag, default);
-        using var stale = await client.PostAsJsonAsync($"/api/knowledgesources/{id.Value}/tool-exposure?scopeRef=/instance",
+        using var stale = await client.PostAsJsonAsync($"/api/projections/{id.Value}/tool-exposure?scopeRef=/instance",
             new PublishKnowledgeSourceToolExposureRequest { ProposalDigest = firstProposal.Digest });
         Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode, await stale.Content.ReadAsStringAsync());
         var proposal = await exposures.ProposeAsync(id, default);
@@ -328,7 +328,7 @@ public sealed partial class DataSourceDatasetTests
     };
 
     private static async Task<RuntimeRun> RunKnowledgeAgentAsync(WebApplicationFactory<Program> factory, AgentResource agent,
-        string input, ResourceScopeRef executionScope)
+        string input, ResourceScopeRef executionScope, RuntimeRunState expectedState = RuntimeRunState.Succeeded)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var ct = timeout.Token;
@@ -344,7 +344,7 @@ public sealed partial class DataSourceDatasetTests
             await Task.Delay(35, ct);
             run = (await runtimeRuns.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
         }
-        Assert.AreEqual(RuntimeRunState.Succeeded, run.Status.State, JsonSerializer.Serialize(run.Status));
+        Assert.AreEqual(expectedState, run.Status.State, JsonSerializer.Serialize(run.Status));
         return run;
     }
 

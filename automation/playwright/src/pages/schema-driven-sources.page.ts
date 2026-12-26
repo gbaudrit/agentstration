@@ -2,6 +2,8 @@ import { expect, type APIResponse, type Locator, type Page } from '@playwright/t
 import { SourceLifecycleFixtures, acquisitionFlowSource, transformationFlowSource, projectionFlowSource, configurationSchema } from '../fixtures/source-lifecycle.js';
 import { TestIds } from '../contracts/test-ids.js';
 
+const acquisitionParameters = { query: 'schema-driven', limit: 4 };
+
 interface DataSourceWire {
   definition: { configuration: Record<string, unknown> };
 }
@@ -71,7 +73,7 @@ export class SchemaDrivenSourcesPage {
 
     await this.runAcquisition(consoleUrl, scopeRef, dataSourceName);
     await this.createKnowledgeSource(consoleUrl, scopeRef, dataSourceName, knowledgeSourceName, transformationFlow, projectionFlow);
-    const knowledge = await this.read<KnowledgeSourceWire>(`${consoleUrl}/api/knowledgesources/${knowledgeSourceName}?namespace=default`);
+    const knowledge = await this.read<KnowledgeSourceWire>(`${consoleUrl}/api/projections/${knowledgeSourceName}?namespace=default`);
     expect(knowledge.definition.dataSources[0]?.configuration).toEqual({ prefix: 'docs', mode: 'compact' });
     await this.verifyKnowledgeEdit(consoleUrl, knowledgeSourceName);
     await this.runProjection(consoleUrl, knowledgeSourceName);
@@ -195,12 +197,12 @@ export class SchemaDrivenSourcesPage {
       acquisition = values[0];
       return acquisition?.manifest?.artifacts?.length ?? 0;
     }, { timeout: 90_000 }).toBe(1);
-    expect(acquisition?.parameters).toEqual({ query: 'schema-driven', limit: 4 });
+    expect(acquisition?.parameters).toEqual(acquisitionParameters);
   }
 
   private async createKnowledgeSource(consoleUrl: string, scopeRef: string, dataSourceName: string, knowledgeSourceName: string,
     transformationFlow: string, projectionFlow: string): Promise<void> {
-    await this.open(`${consoleUrl}/knowledge-sources/new`, TestIds.schemaDrivenSources.knowledgeSourceEditor);
+    await this.open(`${consoleUrl}/data-projections/new`, TestIds.schemaDrivenSources.knowledgeSourceEditor);
     const configurationStep = this.page.locator('[data-wizard-step=configuration]');
     await configurationStep.click();
     await expect(configurationStep).toHaveAttribute('aria-current', 'step');
@@ -223,12 +225,13 @@ export class SchemaDrivenSourcesPage {
     await configurationEditor.getByTestId(TestIds.common.schemaFormMode).click();
     await expect(field(configuration, '$.prefix').locator('input')).toHaveValue('docs');
     await expect(field(configuration, '$.mode').locator('select')).toHaveValue('"compact"');
-    await expectApi(await this.page.request.post(`${consoleUrl}/api/knowledgesources`, {
+    await expectApi(await this.page.request.post(`${consoleUrl}/api/projections`, {
       data: {
-        name: knowledgeSourceName, namespace: 'default', properties: {
+        name: knowledgeSourceName, namespace: 'default', definition: {
           displayName: knowledgeSourceName, enabled: true,
           dataSources: [{
             name: 'origin', dataSource: { name: dataSourceName, namespace: 'default', scopeRef },
+            acquisitionParameters,
             transformationFlow: { name: transformationFlow, namespace: 'default', version: '1.0.0', useActiveVersion: false },
             configuration: { prefix: 'docs', mode: 'compact' }, required: true,
           }],
@@ -240,7 +243,7 @@ export class SchemaDrivenSourcesPage {
   }
 
   private async verifyKnowledgeEdit(consoleUrl: string, knowledgeSourceName: string): Promise<void> {
-    await this.open(`${consoleUrl}/knowledge-sources/${knowledgeSourceName}/edit?namespace=default#definition/configuration`,
+    await this.open(`${consoleUrl}/data-projections/${knowledgeSourceName}/edit?namespace=default#definition/configuration`,
       TestIds.schemaDrivenSources.knowledgeSourceEditor);
     const configuration = this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceTransformationConfiguration);
     await expect(field(configuration, '$.prefix').locator('input')).toHaveValue('docs');
@@ -248,7 +251,7 @@ export class SchemaDrivenSourcesPage {
   }
 
   private async runProjection(consoleUrl: string, knowledgeSourceName: string): Promise<void> {
-    await this.open(`${consoleUrl}/knowledge-sources/${knowledgeSourceName}?namespace=default#projections`,
+    await this.open(`${consoleUrl}/data-projections/${knowledgeSourceName}?namespace=default#projections`,
       TestIds.schemaDrivenSources.knowledgeSourceProjectionParameters);
     const parameters = this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceProjectionParameters);
     const start = this.page.getByTestId(TestIds.schemaDrivenSources.knowledgeSourceStartProjection);
@@ -270,7 +273,7 @@ export class SchemaDrivenSourcesPage {
 
     let projection: ProjectionWire | undefined;
     await expect.poll(async () => {
-      const values = await this.read<ProjectionWire[]>(`${consoleUrl}/api/knowledgesources/${knowledgeSourceName}/projections?namespace=default`);
+      const values = await this.read<ProjectionWire[]>(`${consoleUrl}/api/projections/${knowledgeSourceName}/runs?namespace=default`);
       projection = values[0];
       return projection?.snapshotName ?? null;
     }, { timeout: 90_000 }).not.toBeNull();

@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Agentstration.Aep.Abstractions;
 using Agentstration.Aep.Client;
 using Agentstration.Extensions.Contracts;
 using Agentstration.ResourceManagement;
@@ -69,6 +71,64 @@ public sealed class McpToolCatalogTests
         var exception = await Assert.ThrowsAsync<AepProtocolException>(async () => await adapter.DiscoverAsync(provider, default));
 
         Assert.AreEqual("authentication_failed", exception.Code);
+    }
+
+    [TestMethod]
+    [DataRow(0, 1, 1)]
+    [DataRow(1, 1, 2)]
+    [DataRow(1, 2, 2)]
+    [DataRow(2, 2, 3)]
+    public async Task AepDescriptorDiscoveryRespectsTheConfiguredRetryCount(int retries, int timeouts, int expectedRequests)
+    {
+        var registration = Registration();
+        var extension = new ResolvedAepExtension(registration, null);
+        using var handler = new DescriptorTransport(registration.Definition.ExpectedExtensionId!, timeouts);
+        var policy = new AepDescriptorDiscovery(() => throw new AssertFailedException("Use the Tool transport for discovery."),
+            new() { RetryCount = retries });
+        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance, descriptorDiscovery: policy);
+        using var discovery = transport.BeginDiscoveryOperation(default);
+
+        if (timeouts < expectedRequests)
+        {
+            var manifest = await transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, default);
+            Assert.AreEqual(registration.Definition.ExpectedExtensionId, manifest.Extension.Id);
+        }
+        else
+        {
+            var error = await Assert.ThrowsExactlyAsync<AepProtocolException>(() =>
+                transport.DiscoverAsync(extension, registration.Definition.ExpectedExtensionId, default));
+            Assert.AreEqual("aep_discovery_timeout", error.Code);
+        }
+        Assert.AreEqual(expectedRequests, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task AepDescriptorDiscoveryAppliesTheTimeoutToEveryAttempt()
+    {
+        var registration = Registration();
+        using var handler = new DescriptorTransport(registration.Definition.ExpectedExtensionId!, 0, waitForTimeout: true);
+        var policy = new AepDescriptorDiscovery(() => new HttpClient(handler, disposeHandler: false), new() { Timeout = TimeSpan.FromMilliseconds(25) });
+        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance, descriptorDiscovery: policy);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        var error = await Assert.ThrowsExactlyAsync<AepProtocolException>(() => transport.DiscoverAsync(new(registration, null),
+            registration.Definition.ExpectedExtensionId, deadline.Token, TimeSpan.FromSeconds(90)));
+        Assert.AreEqual("aep_discovery_timeout", error.Code);
+        Assert.AreEqual(2, handler.Requests);
+    }
+
+    [TestMethod]
+    public async Task AepDescriptorDiscoveryDoesNotRetryCallerCancellation()
+    {
+        var registration = Registration();
+        using var cancellation = new CancellationTokenSource();
+        using var handler = new DescriptorTransport(registration.Definition.ExpectedExtensionId!, 1, cancellation.Cancel);
+        var policy = new AepDescriptorDiscovery(() => new HttpClient(handler, disposeHandler: false), new());
+        var transport = new AepMcpTransport(handler, NullLoggerFactory.Instance, descriptorDiscovery: policy);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => transport.DiscoverAsync(new(registration, null),
+            registration.Definition.ExpectedExtensionId, cancellation.Token));
+        Assert.AreEqual(1, handler.Requests);
     }
 
     [TestMethod]
@@ -293,5 +353,28 @@ public sealed class McpToolCatalogTests
                     Encoding.UTF8,
                     "application/json")
             });
+    }
+
+    private sealed class DescriptorTransport(string extensionId, int timeouts, Action? cancel = null, bool waitForTimeout = false)
+        : HttpMessageHandler, IHttpMessageHandlerFactory
+    {
+        public int Requests { get; private set; }
+        public HttpMessageHandler CreateHandler(string name) => this;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual(HttpMethod.Get, request.Method);
+            Assert.AreEqual(AepProtocol.DiscoveryPath, request.RequestUri!.AbsolutePath);
+            Requests++;
+            if (waitForTimeout) return new TaskCompletionSource<HttpResponseMessage>().Task.WaitAsync(cancellationToken);
+            if (Requests <= timeouts)
+            {
+                cancel?.Invoke();
+                return Task.FromException<HttpResponseMessage>(new TaskCanceledException("HTTP request timed out.", new TimeoutException()));
+            }
+            var manifest = new AepManifest(AepProtocol.Version, new(extensionId, "Utilities", "1.0.0"),
+                new Dictionary<string, AepCapabilityDescriptor>(), new([]));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(manifest, options: AepProtocol.JsonOptions) });
+        }
     }
 }

@@ -48,7 +48,7 @@ and accepts one second through thirty minutes.
 Ten ordered declarations publish the original Alertes Schema, configure JSONB
 Storage against the selected connection, configure local content Storage, configure Nantes OpenAPI and Google News HTTP services, discover and
 activate the two explicitly selected operations, create their Data Sources, then
-create the aggregating Knowledge Source. No model or transformation Flow is added.
+create the aggregating Data Projection. No model or transformation Flow is added.
 
 The supplied published Schema retains its `$defs`, `$ref` and nullable `anyOf`.
 The explicit acquisition Schema represents nullable geolocation with the equivalent
@@ -56,9 +56,11 @@ The explicit acquisition Schema represents nullable geolocation with the equival
 Content is unchanged: Nantes retains `{total_count, results}`; RSS retains the
 builtin `{mediaType, content}` envelope and original XML.
 
-Nantes responses, RSS and Knowledge output use local Storage with a 10 MiB
-bound. The JSONB Storage is available as infrastructure for a DataSpace.
-Structured ingestion requires a DataSpace with an adopted model and a mapping
+Nantes responses and RSS use local Storage with a 10 MiB bound. The Projection
+publishes a retained Snapshot to `nantes-alertes-content` for the retrieval Flow.
+The JSONB Storage is available
+as infrastructure for a Store.
+Structured ingestion requires a Store with an adopted model and a mapping
 confirmed in the Data Source. The HTTP/Data Source
 limits delivered in #1218 are reused. No truncation, splitting or RSS parsing is
 performed. If a real response exceeds an existing limit, the normal acquisition

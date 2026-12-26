@@ -26,6 +26,17 @@ internal static class InternalToolsServiceCollectionExtensions
         AddInternalTool<AssistantDocumentationMcpTool>(services);
         AddInternalTool<AssistantDiagnosticsMcpTool>(services);
         AddInternalTool<DateTimeMcpTool>(services);
+        services.AddHttpClient(HttpGetMcpTool.ClientName, client =>
+        {
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Agentstration/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() =>
+        {
+            var handler = SafeHttpContentFetcher.CreatePrimaryHandler();
+            handler.UseProxy = false;
+            return handler;
+        });
+        AddInternalTool<HttpGetMcpTool>(services);
         AddInternalTool<Agentstration.Infrastructure.Functions.TransformationInvokeTool>(services);
         AddInternalTool<ConnectedServiceDiscoveryMcpTool>(services);
         services.AddSingleton<ConnectedServiceDiscoveryExecutor>();
@@ -88,9 +99,18 @@ internal static class InternalToolsServiceCollectionExtensions
         services.AddSingleton<IInternalMcpToolHandler>(provider => provider.GetRequiredService<DataSourceQueryMcpTool>());
         services.AddSingleton<IInternalMcpToolDefinitionProvider, GovernedDataSourceQueryToolDefinitionProvider>();
         services.AddSingleton<IInternalMcpToolHandler, GovernedDataSourceQueryMcpTool>();
-        services.AddSingleton<Agentstration.DataSpaces.IDataSpaceIngestionToolPublisher, DataSpaceIngestionToolPublisher>();
-        services.AddSingleton<IInternalMcpToolDefinitionProvider, DataSpaceIngestionToolDefinition>();
-        services.AddSingleton<IInternalMcpToolHandler, DataSpaceIngestionTool>();
+        services.AddSingleton<IInternalMcpToolDefinitionProvider, SnapshotQueryToolDefinitionProvider>();
+        services.AddSingleton<IInternalMcpToolHandler, SnapshotQueryMcpTool>();
+        services.AddSingleton<Agentstration.Stores.IStoreIngestionToolPublisher, StoreIngestionToolPublisher>();
+        services.AddSingleton<IInternalMcpToolDefinitionProvider, StoreIngestionToolDefinition>();
+        services.AddSingleton<IInternalMcpToolHandler, StoreIngestionTool>();
+        foreach (var definition in new[] { StoreReadTool.ListDefinition, StoreReadTool.ReadTextDefinition, StoreReadTool.QueryDefinition })
+        {
+            var tool = new StoreReadTool(definition);
+            services.AddSingleton<IInternalMcpToolDefinitionProvider>(tool);
+            services.AddSingleton<IInternalMcpToolHandler>(tool);
+        }
+        AddInternalTool<KnowledgeAcquireTool>(services);
         AddInternalTool<KnowledgeDocumentQueryMcpTool>(services);
         AddInternalTool<KnowledgeContentReadMcpTool>(services);
         AddInternalTool<KnowledgeContentRegexMcpTool>(services);

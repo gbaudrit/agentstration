@@ -66,7 +66,7 @@ internal static class RuntimeWorkerAssignmentModel
 public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
     IDbContextFactory<RuntimeRunDbContext> contextFactory, IRuntimeAssignmentPayloadPersistence? payloads = null, TimeProvider? timeProvider = null) : IRuntimeWorkerAssignmentStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -86,6 +86,11 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         var etag = NewETag();
         context.WorkerAssignments.Add(ToDocument(assignment, etag, null));
         try { await context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+        { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "IX_RuntimeWorkerAssignments_ScopeRef_TargetKind_TargetRunId" })
+        {
+            throw new RuntimeAssignmentTargetConflictException();
+        }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return new StoredRuntimeWorkerAssignment(assignment, etag);
     }

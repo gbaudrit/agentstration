@@ -33,7 +33,7 @@ public sealed partial class KnowledgeAccessService
         throw Error("knowledge_access_document_outside_snapshot");
     }
 
-    public async Task<KnowledgeAccessResult> ReadAsync(KnowledgeSourceId id, KnowledgeReadRequest request, CancellationToken ct)
+    public async Task<KnowledgeAccessResult> ReadAsync(ProjectionId id, KnowledgeReadRequest request, CancellationToken ct)
     {
         if (request.Range is { } range && (range.Start < 0 || range.End < range.Start || range.End > limits.MaximumDocumentBytes))
             throw Error("knowledge_access_range_invalid");
@@ -103,7 +103,7 @@ public sealed partial class KnowledgeAccessService
         };
     }
 
-    public async Task<KnowledgeAccessResult> SearchRegexAsync(KnowledgeSourceId id, KnowledgeRegexRequest request, CancellationToken ct)
+    public async Task<KnowledgeAccessResult> SearchRegexAsync(ProjectionId id, KnowledgeRegexRequest request, CancellationToken ct)
     {
         if (request.Limit < 1 || request.Limit > limits.MaximumRegexMatches
             || request.ContextCharacters < 0 || request.ContextCharacters > limits.MaximumRegexContextCharacters)

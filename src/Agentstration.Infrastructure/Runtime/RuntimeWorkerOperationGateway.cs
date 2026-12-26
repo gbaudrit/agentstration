@@ -4,10 +4,13 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
+using Agentstration.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
+using Agentstration.Stores;
 using Agentstration.Tools;
 using Agentstration.Work;
 using Agentstration.Work.Storage.Abstractions;
@@ -34,8 +37,12 @@ public sealed class RuntimeWorkerOperationGateway(
     IFlowRunEventSink? flowEvents = null,
     ToolResponseCaptures? captures = null,
     ToolExecutionCaptureOptions? captureOptions = null,
-    IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null) : IRuntimeWorkerOperationGateway
+    IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null,
+    StoreProducerRegistry? storeProducers = null,
+    StoreProducerRefreshService? producerRefresh = null,
+    IFlowRunExecutionScope? flowScopes = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
+    private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
     private static readonly JsonSerializerOptions CaptureJson = new(JsonSerializerDefaults.Web)
     {
@@ -62,7 +69,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var (run, step) = await GetFlowStepAsync(executionScopeRef, flowRunId, stepDefinitionId, cancellationToken);
         if (run.WorkspaceId != workspaceId || step is not ForeachArtifactsFlowStepDefinition processing)
             throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "Artifact processing requires its owning Flow step.");
-        using var requestScope = EnterScope(run.Scope);
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
         return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
             .ExecuteOwnerAsync(run, processing, index, action, arguments, cancellationToken);
     }
@@ -72,10 +80,10 @@ public sealed class RuntimeWorkerOperationGateway(
         CancellationToken cancellationToken)
     {
         var profileScopeRef = request.Agent.ModelProfileScopeRef ?? request.ExecutionScopeRef;
-        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId);
+        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId, request.Delegation);
         var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
-        var messages = ToMessages(request.Messages);
+        var messages = ToMessages(request);
         var options = ToOptions(request);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var call = StartModelCall(request, metadata?.ContributionId);
@@ -114,12 +122,12 @@ public sealed class RuntimeWorkerOperationGateway(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var profileScopeRef = request.Agent.ModelProfileScopeRef ?? request.ExecutionScopeRef;
-        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId);
+        using var requestScope = EnterScope(profileScopeRef, request.TenantId, request.PrincipalId, request.Delegation);
         var client = await chatClients.ResolveAsync(profileScopeRef, request.Agent.ModelProfileNamespace,
             request.Agent.ModelProfileName, cancellationToken);
         var metadata = client.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
         var call = StartModelCall(request, metadata?.ContributionId);
-        var messages = ToMessages(request.Messages);
+        var messages = ToMessages(request);
         var options = ToOptions(request);
         var toolCallIds = new HashSet<Guid>();
         try
@@ -169,7 +177,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var completedAt = timeProvider.GetUtcNow();
         if (request.Options.PersistModelPrompt && request.AllowToolInputCapture)
         {
-            var captured = await CaptureModelPromptAsync(request, runId, call.Id, messages, options, completedAt, cancellationToken);
+            var captured = await CaptureModelPromptAsync(request, runId, call.Id,
+                messages[request.PreparedContext.Count..], options, completedAt, cancellationToken);
             call = call with { HasPrompt = captured };
         }
         if (call.Succeeded)
@@ -274,7 +283,7 @@ public sealed class RuntimeWorkerOperationGateway(
 
     public void ValidateDeferredToolArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments, bool redactPath = false)
     {
-        try { ToolInputSchemaValidator.Validate(tool.InputSchema, arguments); }
+        try { ToolInputSchemaValidator.Validate(tool.InputSchema, NormalizeQueryArguments(tool, arguments)); }
         catch (ToolInputValidationException exception)
         {
             throw new RuntimeGovernedOperationException(exception.Code, "Deferred Tool arguments do not satisfy the published input contract.")
@@ -282,6 +291,31 @@ public sealed class RuntimeWorkerOperationGateway(
                 ContractFailure = RuntimeToolInputFailure.Create(exception.Code, tool.Name, redactPath ? null : exception.Path)
             };
         }
+    }
+
+    private static JsonElement NormalizeQueryArguments(RuntimeExecutionToolMaterial tool, JsonElement arguments)
+    {
+        if (!tool.UsesDataSourceQueryCursor || arguments.ValueKind != JsonValueKind.Object)
+            return arguments;
+
+        var argumentCount = arguments.EnumerateObject().Count();
+        if (arguments.TryGetProperty("request", out var request))
+        {
+            // Remove one redundant envelope only when it has no siblings.
+            if (argumentCount == 1 && request.ValueKind == JsonValueKind.Object
+                && request.TryGetProperty("request", out var nested) && nested.ValueKind == JsonValueKind.Object
+                && request.EnumerateObject().Count() == 1)
+                return JsonSerializer.SerializeToElement(new { request = nested });
+
+            return arguments;
+        }
+
+        // Only wrap known pagination fields. Leave duplicates and other fields to schema validation.
+        var paginationFields = (arguments.TryGetProperty("pageSize", out _) ? 1 : 0)
+            + (arguments.TryGetProperty("cursor", out _) ? 1 : 0);
+        return paginationFields > 0 && argumentCount == paginationFields
+            ? JsonSerializer.SerializeToElement(new { request = arguments })
+            : arguments;
     }
 
     public async ValueTask<bool> CanReplayDeferredToolAsync(RuntimeExecutionMaterial material,
@@ -292,10 +326,11 @@ public sealed class RuntimeWorkerOperationGateway(
         using var requestScope = material.ScopeRef.Kind == ResourceScopeKind.Workspace
             && material.ScopeRef.TargetId == material.WorkspaceId.Value
             ? EnterScope(new FlowRunScope(material.TenantId, material.WorkspaceId, material.PrincipalId)
-            { LogicalScopeRef = material.LogicalScopeRef })
+            { LogicalScopeRef = material.LogicalScopeRef, Delegation = material.VerifiedOrigin?.Delegation })
             : EnterScope(material.ScopeRef, material.TenantId, material.PrincipalId);
+        var normalized = NormalizeQueryArguments(tool, arguments);
         foreach (var verifier in replayVerifiers)
-            if (await verifier.CanReplayAsync(tool, arguments, cancellationToken)) return true;
+            if (await verifier.CanReplayAsync(tool, normalized, cancellationToken)) return true;
         return false;
     }
 
@@ -304,7 +339,7 @@ public sealed class RuntimeWorkerOperationGateway(
         using var requestScope = request.ExecutionScopeRef.Kind == ResourceScopeKind.Workspace
             && request.ExecutionScopeRef.TargetId == request.WorkspaceId.Value
             ? EnterScope(new FlowRunScope(request.TenantId, request.WorkspaceId, request.PrincipalId)
-            { LogicalScopeRef = request.LogicalScopeRef })
+            { LogicalScopeRef = request.LogicalScopeRef, Delegation = request.Delegation }, request.VerifiedOrigin)
             : EnterScope(request.ExecutionScopeRef, request.TenantId, request.PrincipalId);
         try
         {
@@ -312,7 +347,8 @@ public sealed class RuntimeWorkerOperationGateway(
             {
                 var run = (await flowRunRepository.GetRunExactAsync(request.ExecutionScopeRef, request.RunId, cancellationToken))?.Value
                     ?? throw new RuntimeGovernedOperationException("artifact_processing_scope_invalid", "The processing Flow is unavailable.");
-                using var artifactScope = EnterScope(run.Scope);
+                var operating = await ValidateFlowScopeAsync(run, request.WorkspaceId, cancellationToken);
+                using var artifactScope = flowScopes?.Enter(operating) ?? EnterScope(operating);
                 return await (artifactProcessing ?? throw new RuntimeGovernedOperationException("artifact_processing_unavailable", "Artifact processing is unavailable."))
                     .ExecuteToolAsync(run, request.Tool.ExternalId!, request.Arguments ?? JsonSerializer.SerializeToElement(new { }), cancellationToken);
             }
@@ -320,12 +356,21 @@ public sealed class RuntimeWorkerOperationGateway(
             // AWP retains the request identity when retrying the same message.
             if (request.InvocationRequestId is { } requestId)
                 invocationId = $"{invocationId}:{requestId:D}";
-            return await toolExecution.ExecuteAsync(new ToolExecutionContext
+            var execution = new ToolExecutionContext
             {
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
                 InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
-                ToolId = request.Tool.Id,
+                ToolId = request.Tool.CanonicalToolId ?? request.Tool.Id,
+                BoundExposure = request.Tool.BoundExposure,
+                KnowledgeDataSource = request.ContextPreparation is null ? request.Tool.KnowledgeDataSource : null,
+                ContextPreparationId = request.ContextPreparation is null ? null : request.DeferredInvocationId ?? request.ToolCallId,
+                QueryDispatch = new($"{request.Agent.ParticipantId}:{request.Agent.RevisionUid:N}:{request.StepExecutionId:N}",
+                    request.ExecutionScopeRef, request.Tool.KnowledgeDataSource?.SnapshotRelease, request.TransientPayloads),
+                BoundParticipantId = request.Agent.ParticipantId,
+                BoundInvocationId = request.Tool.BoundExposure?.InvocationId,
+                BoundConsumerScope = request.LogicalScopeRef ?? request.ExecutionScopeRef,
+                VerifiedOrigin = request.VerifiedOrigin,
                 ToolNamespace = request.Tool.Namespace,
                 ToolName = request.Tool.Name,
                 ToolProviderId = request.Tool.ProviderId,
@@ -357,10 +402,38 @@ public sealed class RuntimeWorkerOperationGateway(
                 InvocationOwner = request.InvocationOwner,
                 UsesAuthorityAttemptBudget = request.InvocationOwner is not null,
                 RunDeadline = request.RunDeadline,
-                PersistArguments = request.TransientPayloads ? false : request.PersistArguments,
-                PersistResponse = request.PersistResponse,
+                PersistArguments = request.TransientPayloads || request.ContextPreparation is not null ? false : request.PersistArguments,
+                PersistResponse = request.ContextPreparation is not null ? false : request.PersistResponse,
                 Arguments = request.Arguments?.Clone()
-            }, cancellationToken);
+            };
+            if (request.ContextPreparation is not { } preparation)
+            {
+                if (!request.Tool.UsesDataSourceQueryCursor)
+                    return await toolExecution.ExecuteAsync(execution, cancellationToken);
+
+                var normalized = request.Arguments is { } input
+                    ? request with { Arguments = NormalizeQueryArguments(request.Tool, input) } : request;
+                var arguments = await queryContinuations.ResolveAsync(normalized, cancellationToken);
+                var queryResult = await toolExecution.ExecuteAsync(execution with { Arguments = arguments }, cancellationToken);
+                return await queryContinuations.ShortenAsync(request, queryResult, cancellationToken);
+            }
+
+            await toolExecution.ValidateAsync(execution, cancellationToken);
+            var exposure = execution.BoundExposure;
+            var target = exposure?.Resources.GetValueOrDefault("target");
+            if (target?.Address.Kind == StoreResourceKinds.Store)
+                await EnsureFreshContextAsync(target.Address, exposure!.Scope, preparation.ProducerDigest, cancellationToken);
+
+            var result = await toolExecution.ExecuteAsync(execution, cancellationToken) ?? throw ContextUnavailable();
+            if (target?.Address.Kind == StoreResourceKinds.Store)
+                await RequireContextProducersAsync(target.Address, exposure!.Scope, preparation.ProducerDigest, cancellationToken);
+            return JsonSerializer.SerializeToElement(KnowledgeContextProviderService.Project(
+                preparation.OutputPointer, preparation.MaximumBytes, result));
+        }
+        catch (Exception exception) when (request.ContextPreparation is not null
+            && exception is KnowledgeProjectionException or StoreException)
+        {
+            throw ContextUnavailable();
         }
         catch (ToolInputValidationException exception)
         {
@@ -381,6 +454,38 @@ public sealed class RuntimeWorkerOperationGateway(
             { IsPublicDiagnostic = exception.IsPublicDiagnostic && !request.TransientPayloads && !request.HasSecretInputs };
         }
     }
+
+    public void Dispose() => queryContinuations.Dispose();
+
+    private async Task<StoreProducerInventory> RequireContextProducersAsync(ScopedResourceAddress address,
+        ResourceScopeRef consumer, string? expected, CancellationToken ct)
+    {
+        var registry = storeProducers ?? throw ContextUnavailable();
+        var inventory = await registry.ObserveAsync(address, ct);
+        await ContextProducerAuthorization.RequireAsync(registry, inventory.Producers.Select(item => item.Binding).ToArray(),
+            expected, consumer, ct);
+        return inventory;
+    }
+
+    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, ResourceScopeRef consumer, string? expected, CancellationToken ct)
+    {
+        var registry = storeProducers ?? throw ContextUnavailable();
+        var refresh = producerRefresh ?? throw ContextUnavailable();
+        var inventory = await RequireContextProducersAsync(address, consumer, expected, ct);
+        foreach (var source in inventory.Producers)
+        {
+            var effective = source.State != StoreProducerFreshness.Fresh && source.Binding.Configuration.Freshness.RefreshOnDemand
+                ? await refresh.RefreshAsync(address, source.Binding.Uid, ct)
+                : source;
+            await registry.RequireProducerAsync(effective.Binding.Configuration.Producer, consumer, ct);
+            if (effective.Binding.Failure is "acquisition-unavailable" or "store_producer_unavailable"
+                || effective.State != StoreProducerFreshness.Fresh && !effective.CanServeStale)
+                throw ContextUnavailable();
+        }
+    }
+
+    private static RuntimeGovernedOperationException ContextUnavailable() =>
+        new("required_context_unavailable", "A required context contribution is unavailable.");
 
     public async Task<RuntimeGovernedArtifact> StoreArtifactAsync(
         Agentstration.Resources.WorkspaceId workspaceId,
@@ -412,7 +517,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var stored = await flowRunRepository.GetRunExactAsync(executionScopeRef, flowRunId, cancellationToken)
             ?? throw new RuntimeExecutionMaterialException("execution_run_not_found", "The assigned Flow Run was not found.");
         var run = stored.Value;
-        using var requestScope = EnterScope(run.Scope);
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
         var step = run.DefinitionSnapshot.Graph?.Steps.SingleOrDefault(value =>
             string.Equals(value.Name, stepDefinitionId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid",
@@ -476,7 +582,7 @@ public sealed class RuntimeWorkerOperationGateway(
         try
         {
             result = await flowToolExecutor.ExecuteAsync(new(
-                run.Scope,
+                scope,
                 run.Id,
                 run.FlowId,
                 run.DefinitionScopeRef ?? run.ExecutionScopeRef,
@@ -486,7 +592,13 @@ public sealed class RuntimeWorkerOperationGateway(
                 tool,
                 arguments,
                 resolvedRoute)
-            { SecretInputs = run.SecretInputs, TransientPayloads = run.TransientPayloads, PersistToolResponses = run.PersistToolResponses, PersistToolArguments = run.PersistToolArguments }, cancellationToken);
+            {
+                SecretInputs = run.SecretInputs,
+                TransientPayloads = run.TransientPayloads,
+                VerifiedOrigin = run.VerifiedOrigin,
+                PersistToolResponses = run.PersistToolResponses,
+                PersistToolArguments = run.PersistToolArguments
+            }, cancellationToken);
             if (step is ToolFlowStepDefinition { FunctionBinding: not null, FunctionOutputSchema: { } expectedOutput } && result.Output is { } functionOutput)
                 Agentstration.Schemas.DataContracts.Validate(Agentstration.Schemas.DataContracts.Declared(expectedOutput, "function-output"), functionOutput, "function-output", run.Id, step.Name);
         }
@@ -532,7 +644,8 @@ public sealed class RuntimeWorkerOperationGateway(
         var declaration = step.ArtifactOutput
             ?? throw new RuntimeExecutionMaterialException("flow_step_artifact_not_declared",
                 "The assigned Flow step does not declare an Artifact output.");
-        using var requestScope = EnterScope(run.Scope);
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
         var trustedProvenance = new Dictionary<string, string>(provenance, StringComparer.Ordinal)
         {
             ["flowName"] = run.FlowId.Value,
@@ -544,7 +657,7 @@ public sealed class RuntimeWorkerOperationGateway(
         var attempt = Math.Max(1, run.Steps.Single(value => value.StepName == stepDefinitionId).Attempt);
         trustedProvenance["stepAttempt"] = attempt.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var artifact = await flowArtifactCapture.CaptureAsync(new(
-            run.Scope,
+            scope,
             run.Id,
             run.RootFlowRunId ?? run.Id,
             run.ParentFlowRunId,
@@ -570,8 +683,9 @@ public sealed class RuntimeWorkerOperationGateway(
         if (step.ArtifactOutput is null)
             throw new RuntimeExecutionMaterialException("flow_step_artifact_not_declared",
                 "The assigned Flow step does not declare an Artifact output.");
-        using var requestScope = EnterScope(run.Scope);
-        await flowArtifactCapture.CleanupAsync(run.Scope, run.Id, step.Name,
+        var scope = await ValidateFlowScopeAsync(run, workspaceId, cancellationToken);
+        using var requestScope = flowScopes?.Enter(scope) ?? EnterScope(scope);
+        await flowArtifactCapture.CleanupAsync(scope, run.Id, step.Name,
             new(artifact.ArtifactId, artifact.FileName, artifact.MediaType, artifact.Kind,
                 artifact.StorageFlowRunId, artifact.LocalArtifactId), cancellationToken);
     }
@@ -621,7 +735,8 @@ public sealed class RuntimeWorkerOperationGateway(
         try
         {
             var (owner, definition) = await GetFlowStepAsync(executionScopeRef, parentRunId, stepDefinitionId, cancellationToken);
-            using var context = EnterScope(owner.Scope);
+            var scope = await ValidateFlowScopeAsync(owner, workspaceId, cancellationToken);
+            using var context = flowScopes?.Enter(scope) ?? EnterScope(scope);
             InvocationDataContracts? contracts = null;
             if (purpose is "artifactProcessing" or "process" && iteration is { } index)
             {
@@ -664,9 +779,11 @@ public sealed class RuntimeWorkerOperationGateway(
         _ => ChatRole.User
     };
 
-    private static ChatMessage[] ToMessages(IEnumerable<RuntimeGovernedModelMessage> messages) => messages
-        .Select(value => new ChatMessage(ToRole(value.Role), value.Contents.Select(ToContent).ToList()))
-        .ToArray();
+    private static ChatMessage[] ToMessages(RuntimeGovernedModelRequest request) =>
+    [
+        .. request.PreparedContext.Select(value => new ChatMessage(ChatRole.User, value)),
+        .. request.Messages.Select(value => new ChatMessage(ToRole(value.Role), value.Contents.Select(ToContent).ToList()))
+    ];
 
     private ChatOptions ToOptions(RuntimeGovernedModelRequest request)
     {
@@ -716,6 +833,18 @@ public sealed class RuntimeWorkerOperationGateway(
     private static int? ToInt32(long? value) => value is null || value < 0 ? null : (int)Math.Min(value.Value, int.MaxValue);
     private static string AssignmentRunId(RuntimeAssignmentId assignmentId) => $"awp-assignment:{assignmentId.Value:N}";
 
+    private async ValueTask<FlowRunScope> ValidateFlowScopeAsync(FlowRun run, Agentstration.Resources.WorkspaceId workspaceId, CancellationToken cancellationToken)
+    {
+        if (run.WorkspaceId != workspaceId)
+            throw new RuntimeExecutionMaterialException("execution_scope_denied", "The Flow Run belongs to a different Workspace.");
+        var scope = run.Scope with { Delegation = run.VerifiedOrigin?.Delegation };
+        if (flowScopes is not null)
+            await flowScopes.ValidateAsync(scope, cancellationToken);
+        else if (scope.Delegation is not null)
+            throw new RuntimeExecutionMaterialException("execution_scope_denied", "The execution delegation cannot be verified.");
+        return scope;
+    }
+
     private async Task<(FlowRun Run, FlowStepDefinition Step)> GetFlowStepAsync(
         ResourceScopeRef executionScopeRef,
         string flowRunId,
@@ -730,18 +859,21 @@ public sealed class RuntimeWorkerOperationGateway(
                 "The StepDefinition is not present in the assigned Flow snapshot.");
         return (stored.Value, step);
     }
-    private IDisposable EnterScope(ResourceScopeRef scopeRef, Guid tenantId, Guid principalId) =>
+    private IDisposable EnterScope(ResourceScopeRef scopeRef, Guid tenantId, Guid principalId, ExecutionDelegationEvidence? delegation = null) =>
         scopeRef.Kind switch
         {
             ResourceScopeKind.Instance => requestScopes.PushSystem(),
             ResourceScopeKind.Tenant => requestScopes.PushTenant(principalId, scopeRef.TargetId!.Value),
-            ResourceScopeKind.Workspace => requestScopes.Push(new RequestContext(principalId, tenantId, scopeRef.TargetId!.Value)),
+            ResourceScopeKind.Workspace => requestScopes.Push(new RequestContext(principalId, tenantId, scopeRef.TargetId!.Value,
+                ExecutionDelegationPolicy.Restriction(delegation))),
             _ => throw new RuntimeExecutionMaterialException("execution_scope_invalid", "The execution scope is invalid.")
         };
 
-    private IDisposable EnterScope(FlowRunScope scope)
+    private IDisposable EnterScope(FlowRunScope scope, ExecutionOriginEvidence? origin = null)
     {
-        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value);
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation))
+        { VerifiedOrigin = origin };
         return scope.AccessScopeRef.Kind switch
         {
             ResourceScopeKind.Instance => requestScopes.PushInstance(operational),

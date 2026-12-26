@@ -40,8 +40,8 @@ public sealed class StorageMaterializedArtifactReader(IStorageContentGateway con
             if (publication.Target != value.Target || publication.Key != value.Key || publication.Version != value.Version
                 || publication.Length != value.Length || publication.Sha256 != value.Sha256)
                 throw Error("artifact_storage_reference_invalid");
-            // A DataSpace read already verifies the full publication. Avoid collecting it again for every chunk.
-            if (publication.DataSpace is not null && value.Length <= Math.Min((options ?? new()).MaximumReadBytes, value.Target.Policy.MaximumReadBytes))
+            // A Store read already verifies the full publication. Avoid collecting it again for every chunk.
+            if (publication.Store is not null && value.Length <= Math.Min((options ?? new()).MaximumReadBytes, value.Target.Policy.MaximumReadBytes))
             {
                 var verified = await publications.ReadAsync(publication, 0, Math.Max(1, (int)value.Length), cancellationToken);
                 if (verified.Length != value.Length || !string.Equals(Convert.ToHexStringLower(SHA256.HashData(verified.Span)), value.Sha256, StringComparison.OrdinalIgnoreCase))

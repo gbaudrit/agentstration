@@ -72,7 +72,11 @@ public enum PackBindingTargetKind
     [JsonStringEnumMemberName("runtimeProfile")] RuntimeProfile,
     [JsonStringEnumMemberName("extensionRegistration")] ExtensionRegistration,
     [JsonStringEnumMemberName("parameter")] Parameter,
-    [JsonStringEnumMemberName("secret")] Secret
+    [JsonStringEnumMemberName("secret")] Secret,
+    [JsonStringEnumMemberName("storage")] Storage,
+    [JsonStringEnumMemberName("dataSource")] DataSource,
+    [JsonStringEnumMemberName("knowledgeBinding")] KnowledgeBinding,
+    [JsonStringEnumMemberName("storeProfile")] StoreProfile
 }
 
 public sealed record PackBindingRequirement
@@ -260,14 +264,28 @@ public interface IPackArchiveReader
     Task<PackArchive> ReadAsync(Stream archive, string source, CancellationToken cancellationToken);
 }
 
+// Validation sees the same namespace and substituted dependencies as installation.
+// A preview can still contain required selections awaiting an operator's choice.
+public sealed record PackResourcePlan(
+    ResourceNamespace Namespace,
+    IReadOnlyList<PackResourceDocument> Resources,
+    IReadOnlyList<PackBindingPreview> Bindings,
+    bool Managed);
+
 public interface IPackResourceHandler
 {
     string Kind { get; }
     int InstallOrder { get; }
-    Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken);
+    Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken);
     Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
     Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken);
     Task<ManagedPackResource> UpdateAsync(PackResourceDocument resource, ManagedPackResource current, PackIdentity pack, string packVersion, CancellationToken cancellationToken);
+    // Publish immutable versions only after the saved definition and its revision
+    // have entered the installation inventory for compensation and recovery.
+    Task PublishAsync(PackResourceDocument resource, ManagedPackResource saved, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
     Task<string?> GetVersionTokenAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken);
+    Task ValidateRemovalAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
     Task DeleteAsync(ManagedPackResource resource, PackRemovalOptions options, CancellationToken cancellationToken);
 }

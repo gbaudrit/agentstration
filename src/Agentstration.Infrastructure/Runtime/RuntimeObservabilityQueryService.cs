@@ -11,7 +11,7 @@ public sealed class RuntimeObservabilityQueryService(
     AwpWorkerIdentityService identities,
     RuntimeWorkerDispatchService dispatch,
     IRuntimeWorkerAssignmentStore assignments,
-    IRuntimeExecutionMaterialResolver materials,
+    RuntimeExecutionMaterialResolver materials,
     RuntimeWorkerLeaseOptions leaseOptions,
     TimeProvider timeProvider) : IRuntimeObservabilityQueryService
 {
@@ -86,32 +86,33 @@ public sealed class RuntimeObservabilityQueryService(
             var attempt = assignment.CurrentAttempt;
             if (attempt is not { State: RuntimeAssignmentAttemptState.Active } || attempt.LeaseExpiresAt <= now)
                 continue;
-            var material = await materials.ResolveAsync(assignment, cancellationToken);
-            var agents = material switch
+            foreach (var runTurns in assignment.Turns.Where(value => !string.IsNullOrWhiteSpace(value.ParticipantId))
+                .GroupBy(value => value.RunId, StringComparer.Ordinal))
             {
-                RuntimeDirectAgentExecutionMaterial direct => new[] { direct.Agent },
-                RuntimeRootFlowExecutionMaterial flow => flow.Agents,
-                _ => []
-            };
-            foreach (var turns in assignment.Turns
-                .Where(value => !string.IsNullOrWhiteSpace(value.ParticipantId))
-                .GroupBy(value => new { value.ParticipantId, value.StepExecutionId }))
-            {
-                var agent = agents.SingleOrDefault(value => string.Equals(value.ParticipantId, turns.Key.ParticipantId, StringComparison.Ordinal));
-                if (agent is null) continue;
-                var turnIds = turns.Select(value => value.Id).ToHashSet();
-                var activity = assignment.ExecutionEvents
-                    .Where(value => value.TurnId is { } turnId && turnIds.Contains(turnId))
-                    .Select(value => value.OccurredAt)
-                    .Append(turns.Max(value => value.OpenedAt))
-                    .Max();
-                var started = turns.Min(value => value.OpenedAt);
-                var instanceId = $"{assignment.Id.Value:N}:{attempt.Id.Value:N}:{turns.Key.ParticipantId}:{turns.Key.StepExecutionId?.ToString("N") ?? "direct"}";
-                result.Add(new(instanceId, agent.AgentNamespace, agent.AgentName, agent.Generation,
-                    agent.RevisionId, agent.RuntimeProfileName, assignment.TargetKind.ToString(), assignment.TargetRunId,
-                    turns.Key.ParticipantId, turns.Key.StepExecutionId, turns.Count(), assignment.Id.Value,
-                    attempt.Id.Value, attempt.WorkerId.Value, attempt.WorkerSessionId.Value, started, activity,
-                    attempt.LeaseExpiresAt, assignment.ExecutionScopeRef));
+                var participants = runTurns.Select(turn => turn.ParticipantId!).ToHashSet(StringComparer.Ordinal);
+                IReadOnlyDictionary<string, ResolvedRuntimeAgent> agents;
+                try { agents = await materials.ReadObservedAgentsAsync(assignment, runTurns.Key, participants, cancellationToken); }
+                catch (RuntimeExecutionMaterialException error) when (RuntimeExecutionMaterialResolver.IsObservedAgentUnavailable(error))
+                { continue; }
+                catch (RuntimeRunValidationException error) when (error.Code == "runtime_run_authorization_denied")
+                { continue; }
+                foreach (var turns in runTurns.GroupBy(value => new { ParticipantId = value.ParticipantId!, value.StepExecutionId }))
+                {
+                    if (!agents.TryGetValue(turns.Key.ParticipantId, out var agent)) continue;
+                    var turnIds = turns.Select(value => value.Id).ToHashSet();
+                    var activity = assignment.ExecutionEvents
+                        .Where(value => value.TurnId is { } turnId && turnIds.Contains(turnId))
+                        .Select(value => value.OccurredAt)
+                        .Append(turns.Max(value => value.OpenedAt))
+                        .Max();
+                    var started = turns.Min(value => value.OpenedAt);
+                    var instanceId = $"{assignment.Id.Value:N}:{attempt.Id.Value:N}:{turns.Key.ParticipantId}:{turns.Key.StepExecutionId?.ToString("N") ?? "direct"}";
+                    result.Add(new(instanceId, agent.AgentNamespace, agent.AgentName, agent.Generation,
+                        agent.RevisionId, agent.RuntimeProfileName, assignment.TargetKind.ToString(), runTurns.Key,
+                        turns.Key.ParticipantId, turns.Key.StepExecutionId, turns.Count(), assignment.Id.Value,
+                        attempt.Id.Value, attempt.WorkerId.Value, attempt.WorkerSessionId.Value, started, activity,
+                        attempt.LeaseExpiresAt, assignment.ExecutionScopeRef));
+                }
             }
         }
         return result.OrderByDescending(value => value.StartedAt).ToArray();

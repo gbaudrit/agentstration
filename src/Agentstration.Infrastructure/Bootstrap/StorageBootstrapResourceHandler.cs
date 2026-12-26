@@ -1,12 +1,10 @@
 using Agentstration.ResourceManagement.Contracts;
-using Agentstration.Schemas.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
 
 namespace Agentstration.Infrastructure.Bootstrap;
 
-public sealed class StorageBootstrapResourceHandler(
-    StorageManagementService service, ISchemaBindingResolver bindings) : IBootstrapResourceHandler
+public sealed class StorageBootstrapResourceHandler(StorageManagementService service) : IBootstrapResourceHandler
 {
     public string Kind => StorageResourceKinds.Storage;
     public BootstrapProfileScope Scope => BootstrapProfileScope.Instance;
@@ -26,7 +24,7 @@ public sealed class StorageBootstrapResourceHandler(
             EnsureSameDependencies(existing.Value, value);
             return new(BootstrapResourceDisposition.Skip);
         }
-        await service.ValidateForCreateAsync(value, cancellationToken, new BootstrapPlannedSchemaBindings(bindings, planning, operation));
+        await service.ValidateForCreateAsync(value, cancellationToken);
         return WorkspaceBootstrapResource.Created(planning, Kind, value.Name, value.Namespace, resource);
     }
 
@@ -52,5 +50,7 @@ public sealed class StorageBootstrapResourceHandler(
         if (existing.Definition.Type != desired.Definition.Type || existing.Definition.ConnectedService != desired.Definition.ConnectedService
             || existing.Definition.ConnectedServiceType != desired.Definition.ConnectedServiceType)
             throw new InvalidOperationException("bootstrap_dependency_revision_changed");
+        if (existing.ObservedState?.Diagnostics.FirstOrDefault(item => item.Code == "storage_provider_unavailable") is { } unavailable)
+            throw new StorageException(unavailable.Code, unavailable.Message, 409);
     }
 }

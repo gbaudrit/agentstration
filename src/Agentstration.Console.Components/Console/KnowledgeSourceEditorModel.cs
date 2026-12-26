@@ -15,8 +15,9 @@ public sealed class KnowledgeSourceEditorModel
     public string Tags { get; set; } = string.Empty;
     public List<KnowledgeSourceBindingModel> Bindings { get; } = [];
     public bool Enabled { get; set; }
+    public KnowledgeVersionReference? KnowledgeVersion { get; set; }
     public string OutputMode { get; set; } = "retain";
-    public Agentstration.DataSpaces.StructuredIngestionDesign? StructuredOutput { get; set; }
+    public Agentstration.Stores.StructuredIngestionDesign? StructuredOutput { get; set; }
     public string OutputStorageKey { get; set; } = string.Empty;
     public string OutputPrefix { get; set; } = string.Empty;
     public string ProjectionFlowKey { get; set; } = string.Empty;

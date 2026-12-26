@@ -11,8 +11,12 @@ namespace Agentstration.Tools.Mcp;
 public sealed partial class AepMcpTransport(
     IHttpMessageHandlerFactory httpMessageHandlerFactory,
     ILoggerFactory loggerFactory,
-    ICurrentRequestContext? requestContext = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null)
+    ICurrentRequestContext? requestContext = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null,
+    AepDescriptorDiscovery? descriptorDiscovery = null)
 {
+    private readonly AepDescriptorDiscovery? toolDiscovery = descriptorDiscovery?.WithClientFactory(() =>
+        new HttpClient(httpMessageHandlerFactory.CreateHandler(McpToolServiceCollectionExtensions.AepClientName), disposeHandler: false));
+
     public HttpClient CreateConfigurationClient(ResolvedAepExtension extension, TimeSpan? timeout = null) => CreateHttpClient(
         McpToolServiceCollectionExtensions.AepClientName, extension.Registration.Definition.Endpoint,
         extension.AccessTokenProvider, timeout ?? TimeSpan.FromSeconds(30));
@@ -24,15 +28,19 @@ public sealed partial class AepMcpTransport(
         CancellationToken cancellationToken)
     {
         if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(extension.Registration, cancellationToken);
-        using var http = CreateHttpClient(
-            McpToolServiceCollectionExtensions.AepClientName,
-            extension.Registration.Definition.Endpoint,
-            extension.AccessTokenProvider,
-            timeout);
-        var descriptor = await new AepClient(
-            http,
-            extension.AccessTokenProvider,
-            expectedExtensionId: expectedExtensionId).DiscoverAsync(cancellationToken);
+        var endpoint = extension.Registration.Definition.Endpoint;
+        AepManifest descriptor;
+        if (toolDiscovery is not null)
+        {
+            descriptor = await toolDiscovery.DiscoverAsync(endpoint, extension.AccessTokenProvider, null,
+                expectedExtensionId, cancellationToken, timeout);
+        }
+        else
+        {
+            using var http = CreateHttpClient(McpToolServiceCollectionExtensions.AepClientName, endpoint, extension.AccessTokenProvider, timeout);
+            descriptor = await new AepClient(http, extension.AccessTokenProvider, expectedExtensionId: expectedExtensionId)
+                .DiscoverAsync(cancellationToken);
+        }
         var errors = AepDescriptorValidator.Validate(descriptor);
         if (errors.Count > 0)
             throw new AepProtocolException("aep_descriptor_invalid", string.Join(" ", errors));

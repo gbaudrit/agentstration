@@ -22,7 +22,8 @@ internal sealed class ConnectedServiceDiscoveryExecutor(
     ISecretResolver secrets,
     ICurrentRequestContext current,
     IHttpClientFactory clients,
-    BuiltinHttpOperationExecutor httpOperations, IExtensionConfigurationSynchronizer? configurationSynchronizer = null)
+    BuiltinHttpOperationExecutor httpOperations, IExtensionConfigurationSynchronizer? configurationSynchronizer = null,
+    AepDescriptorDiscovery? descriptorDiscovery = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -78,7 +79,8 @@ internal sealed class ConnectedServiceDiscoveryExecutor(
         if (configurationSynchronizer is not null) await configurationSynchronizer.EnsureAsync(registration, cancellationToken);
         using var http = clients.CreateClient("agentstration-aep");
         http.BaseAddress = registration.Definition.Endpoint;
-        var client = new AepClient(http, credentials, expectedExtensionId: registration.Definition.ExpectedExtensionId);
+        var client = new AepClient(http, credentials, expectedExtensionId: registration.Definition.ExpectedExtensionId,
+            descriptorDiscovery: descriptorDiscovery);
         var manifest = await client.DiscoverAsync(cancellationToken);
         if (!manifest.Capabilities.TryGetValue(AepConnectedServiceDiscoveryProtocol.Capability, out var capability)
             || capability.Version != AepConnectedServiceDiscoveryProtocol.Version

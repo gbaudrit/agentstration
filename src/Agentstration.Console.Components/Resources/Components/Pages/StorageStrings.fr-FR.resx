@@ -178,8 +178,8 @@
   <data name="Type.GenericUse" xml:space="preserve"><value>Use générique dans ce contexte</value></data>
   <data name="Type.UseGranted" xml:space="preserve"><value>Use générique accordé</value></data>
   <data name="Type.UseNotGranted" xml:space="preserve"><value>Use générique non accordé</value></data>
-  <data name="Documents.Collections" xml:space="preserve"><value>Collections structurées</value></data>
-  <data name="Documents.CollectionsHelp" xml:space="preserve"><value>Les collections logiques héritent de l’enveloppe du Storage. Leur identité attribuée par le serveur change après recréation. Toute modification impose une réconciliation explicite.</value></data>
+  <data name="Documents.Collections" xml:space="preserve"><value>Collections du Store</value></data>
+  <data name="Documents.CollectionsHelp" xml:space="preserve"><value>Gérez les collections de documents sur le Store. Leurs politiques doivent respecter les limites du stockage.</value></data>
   <data name="Documents.NewUid" xml:space="preserve"><value>Attribué à l’enregistrement</value></data>
   <data name="Documents.Get" xml:space="preserve"><value>Lire un document</value></data>
   <data name="Documents.Put" xml:space="preserve"><value>Créer ou remplacer un document</value></data>
@@ -209,13 +209,13 @@
   <data name="Documents.ToolVersion" xml:space="preserve"><value>Version du Tool</value></data>
   <data name="Documents.ToolApproval" xml:space="preserve"><value>Exiger une approbation pour ce Tool</value></data>
   <data name="Documents.PublishTool" xml:space="preserve"><value>Publier l’opération sélectionnée comme Tool</value></data>
-  <data name="Documents.PublishToolHelp" xml:space="preserve"><value>Le relay fixe la révision du Storage, la collection, les droits et le profil de requête. Affectez explicitement le Tool publié à un agent ou Flow. Une republication exige une nouvelle version.</value></data>
+  <data name="Documents.PublishToolHelp" xml:space="preserve"><value>Vérifiez le Store cible, l’opération et les autorisations avant de publier un Tool. Affectez explicitement le Tool publié à un Agent ou à un Flow.</value></data>
   <data name="DisplayNameLabel" xml:space="preserve"><value>Nom d’affichage</value></data>
   <data name="Documents.Error.Query" xml:space="preserve"><value>La requête est invalide ou dépasse le profil sélectionné. Vérifiez les champs déclarés et les opérateurs pris en charge.</value></data>
   <data name="Documents.Error.Profile" xml:space="preserve"><value>Le profil ou modèle de requête exact est indisponible. Inspectez les capacités et vérifiez la version sélectionnée.</value></data>
   <data name="Documents.Error.Schema" xml:space="preserve"><value>Le document ne respecte pas le schéma de la collection. Corrigez les champs requis et les types JSON.</value></data>
   <data name="Documents.Error.Expired" xml:space="preserve"><value>Le curseur ou la requête a expiré ou changé. Relancez la lecture ; vérifiez une écriture incertaine avant de créer une autre mutation.</value></data>
-  <data name="Documents.Error.Exact" xml:space="preserve"><value>Le Storage, la collection ou la publication exacte est indisponible. Vérifiez son identité et ses accès ; une lecture historique ne peut pas changer de version.</value></data>
+  <data name="Documents.Error.Exact" xml:space="preserve"><value>Le Store, la collection ou la publication demandés sont indisponibles. Vérifiez leur identité et les droits d’accès.</value></data>
   <data name="Documents.Error.Limit" xml:space="preserve"><value>Une limite de requête, de résultat ou de stockage est atteinte. Restreignez la sélection ou réduisez la page.</value></data>
   <data name="Documents.Error.Conflict" xml:space="preserve"><value>La révision du document ou l’identité de la requête est en conflit. Lisez le document actuel et vérifiez la mutation souhaitée.</value></data>
   <data name="Documents.Capabilities" xml:space="preserve"><value>Capacités documentaires</value></data>
@@ -233,14 +233,13 @@
 <data name="Documents.UseSharedSchema" xml:space="preserve"><value>Sélectionner un Schema publié</value></data>
 <data name="Documents.UseInlineSchema" xml:space="preserve"><value>Utiliser un schéma inline</value></data>
   <data name="Documents.IdentityRequired" xml:space="preserve"><value>Saisissez un nom d’affichage (200 caractères maximum) et un nom technique (1 à 128 lettres minuscules, chiffres, points ou tirets, commençant par une lettre ou un chiffre).</value></data>
-  <data name="Error.Metadata" xml:space="preserve"><value>Renseignez le nom d’affichage du stockage et de chaque collection (200 caractères maximum). Les descriptions ne doivent pas dépasser 2000 caractères.</value></data>
+  <data name="Error.Metadata" xml:space="preserve"><value>Renseignez le nom d’affichage du stockage (200 caractères maximum). Les descriptions ne doivent pas dépasser 2000 caractères.</value></data>
   <data name="Error.BackendTimeout" xml:space="preserve"><value>La connexion au stockage a expiré. Vérifiez que le serveur est accessible depuis l’extension.</value></data>
   <data name="Error.BackendUnavailable" xml:space="preserve"><value>Le stockage est indisponible. Vérifiez le service de stockage et les paramètres de connexion de l’extension.</value></data>
   <data name="Documents.ExecutePermissionRequired" xml:space="preserve"><value>L’exécution d’une opération documentaire nécessite le droit runs/execute dans le contexte sélectionné. Sélectionnez un contexte autorisé ou demandez ce droit.</value></data>
   <data name="Documents.RunQuery" xml:space="preserve"><value>Exécuter la requête</value></data>
   <data name="Documents.QueryInputInvalid" xml:space="preserve"><value>Saisissez un objet JSON de 8 Kio maximum et une taille de page respectant la limite affichée.</value></data>
 <data name="Error.IdentityMismatch"><value>Le stockage retourné ne correspond pas à l’identité demandée.</value></data>
-<data name="SavedCollectionsAndUsePolicy"><value>Collections de documents et politique d’utilisation descendante</value></data>
 <data name="Validation.Configuration"><value>Sélectionnez un type, configurez les liaisons obligatoires et corrigez les erreurs de configuration avant d’enregistrer.</value></data>
 <data name="Validation.DisplayNameRequired"><value>Saisissez un nom d’affichage.</value></data>
 <data name="Validation.TechnicalNameInvalid"><value>Utilisez 1 à 128 lettres minuscules, chiffres, points ou tirets, en commençant par une lettre ou un chiffre.</value></data>
@@ -258,51 +257,122 @@
   <data name="Availability.Unknown" xml:space="preserve"><value>Non observée</value></data>
   <data name="Type.Browse" xml:space="preserve"><value>Types de stockage</value></data>
   <data name="ValueType.Array" xml:space="preserve"><value>Liste JSON</value></data>
-  <data name="DataSpaces" xml:space="preserve"><value>Espaces de données</value></data>
-  <data name="DataSpace" xml:space="preserve"><value>Espace de données</value></data>
-  <data name="DataSpace.Empty" xml:space="preserve"><value>Aucun espace de données</value></data>
-  <data name="DataSpace.Create" xml:space="preserve"><value>Créer un espace de données</value></data>
-  <data name="DataSpace.ModelVersion" xml:space="preserve"><value>Version du modèle</value></data>
-  <data name="DataSpace.Schema" xml:space="preserve"><value>Schéma CSDL</value></data>
-  <data name="DataSpace.Select" xml:space="preserve"><value>Sélectionner…</value></data>
-  <data name="DataSpace.Adopt" xml:space="preserve"><value>Adopter le modèle</value></data>
-  <data name="DataSpace.Name" xml:space="preserve"><value>Nom technique</value></data>
-  <data name="DataSpace.DisplayName" xml:space="preserve"><value>Nom affiché</value></data>
-  <data name="DataSpace.Namespace" xml:space="preserve"><value>Espace de noms</value></data>
-  <data name="DataSpace.Error" xml:space="preserve"><value>L’opération a échoué. Vérifiez le périmètre, le Storage et le modèle sélectionnés, puis réessayez.</value></data>
-  <data name="DataSpace.Model" xml:space="preserve"><value>Modèle</value></data>
-  <data name="DataSpace.CurrentModel" xml:space="preserve"><value>Modèle actuel</value></data>
-  <data name="DataSpace.AdoptedModels" xml:space="preserve"><value>Modèles adoptés</value></data>
-  <data name="DataSpace.CurrentVersion" xml:space="preserve"><value>{0} · Version actuelle</value></data>
-  <data name="DataSpace.NoAdoptedModel" xml:space="preserve"><value>Aucun modèle n’a été adopté pour cet espace de données.</value></data>
-  <data name="DataSpace.OpenModel" xml:space="preserve"><value>Ouvrir la section Modèle</value></data>
-  <data name="DataSpace.ViewSchema" xml:space="preserve"><value>Consulter le schéma</value></data>
-  <data name="DataSpace.InlineSchema" xml:space="preserve"><value>Schéma intégré</value></data>
-  <data name="DataSpace.EntitySets" xml:space="preserve"><value>Ensembles d’entités</value></data>
-  <data name="DataSpace.ModelFormat" xml:space="preserve"><value>Format et dialecte</value></data>
-  <data name="DataSpace.Property" xml:space="preserve"><value>Propriété</value></data>
-  <data name="DataSpace.PropertyType" xml:space="preserve"><value>Type</value></data>
-  <data name="DataSpace.PropertyConstraints" xml:space="preserve"><value>Contraintes</value></data>
-  <data name="DataSpace.PropertyKey" xml:space="preserve"><value>Clé</value></data>
-  <data name="DataSpace.PropertyNullable" xml:space="preserve"><value>Nullable</value></data>
-  <data name="DataSpace.PropertyNonNullable" xml:space="preserve"><value>Non nullable</value></data>
-  <data name="DataSpace.PropertyDefault" xml:space="preserve"><value>Valeur par défaut</value></data>
-  <data name="DataSpace.RawSchema" xml:space="preserve"><value>Définition CSDL JSON</value></data>
-  <data name="DataSpace.SchemaStructureUnavailable" xml:space="preserve"><value>La structure n’a pas pu être affichée. La définition enregistrée est disponible ci-dessous.</value></data>
-  <data name="DataSpace.AdoptNew" xml:space="preserve"><value>Adopter un nouveau modèle</value></data>
-  <data name="DataSpace.StartAdoption" xml:space="preserve"><value>Choisir un schéma</value></data>
-  <data name="DataSpace.AdoptionHelp" xml:space="preserve"><value>Sélectionnez une version publiée d’un schéma CSDL, vérifiez sa définition et donnez une version au modèle dans cet espace de données.</value></data>
-  <data name="DataSpace.PublishedSchemaVersion" xml:space="preserve"><value>Version publiée du schéma</value></data>
-  <data name="DataSpace.CandidateSchema" xml:space="preserve"><value>Aperçu du schéma à adopter</value></data>
-  <data name="DataSpace.LoadingSchemas" xml:space="preserve"><value>Chargement des schémas CSDL…</value></data>
-  <data name="DataSpace.LoadingVersions" xml:space="preserve"><value>Chargement des versions…</value></data>
-  <data name="DataSpace.NoSchemas" xml:space="preserve"><value>Aucun schéma CSDL n’est disponible. Publiez un schéma CSDL dans le catalogue Schémas pour l’adopter ici.</value></data>
-  <data name="DataSpace.NoPublishedVersions" xml:space="preserve"><value>Ce schéma ne possède aucune version publiée.</value></data>
-  <data name="DataSpace.CatalogUnavailable" xml:space="preserve"><value>Le catalogue des schémas CSDL n’a pas pu être chargé.</value></data>
-  <data name="DataSpace.VersionsUnavailable" xml:space="preserve"><value>Les versions publiées n’ont pas pu être chargées. Sélectionnez de nouveau le schéma.</value></data>
-  <data name="DataSpace.RetrySchemas" xml:space="preserve"><value>Recharger les schémas</value></data>
-  <data name="DataSpace.ModelVersionExists" xml:space="preserve"><value>Choisissez une version de modèle encore inutilisée.</value></data>
-  <data name="DataSpace.Adopted" xml:space="preserve"><value>Version {0} du modèle adoptée.</value></data>
-  <data name="DataSpace.AdoptionConflict" xml:space="preserve"><value>Cet espace de données a changé. Actualisez-le avant d’adopter un modèle.</value></data>
-  <data name="DataSpace.AdoptionFailed" xml:space="preserve"><value>Le schéma a été refusé. Vérifiez sa version publiée et sa compatibilité avec le modèle actuel.</value></data>
+  <data name="Stores" xml:space="preserve"><value>Espaces de stockage</value></data>
+  <data name="Store" xml:space="preserve"><value>Espace de stockage</value></data>
+  <data name="Store.Empty" xml:space="preserve"><value>Aucun espace de stockage</value></data>
+  <data name="Store.Create" xml:space="preserve"><value>Créer un espace de stockage</value></data>
+  <data name="Store.ModelVersion" xml:space="preserve"><value>Version du modèle</value></data>
+  <data name="Store.Schema" xml:space="preserve"><value>Schéma CSDL</value></data>
+  <data name="Store.Select" xml:space="preserve"><value>Sélectionner…</value></data>
+  <data name="Store.Adopt" xml:space="preserve"><value>Adopter le modèle</value></data>
+  <data name="Store.Name" xml:space="preserve"><value>Nom technique</value></data>
+  <data name="Store.DisplayName" xml:space="preserve"><value>Nom affiché</value></data>
+  <data name="Store.Namespace" xml:space="preserve"><value>Espace de noms</value></data>
+  <data name="Store.Error" xml:space="preserve"><value>L’opération a échoué. Vérifiez le périmètre, le Storage et le modèle sélectionnés, puis réessayez.</value></data>
+  <data name="Store.Model" xml:space="preserve"><value>Modèle</value></data>
+  <data name="Store.CurrentModel" xml:space="preserve"><value>Modèle actuel</value></data>
+  <data name="Store.AdoptedModels" xml:space="preserve"><value>Modèles adoptés</value></data>
+  <data name="Store.CurrentVersion" xml:space="preserve"><value>{0} · Version actuelle</value></data>
+  <data name="Store.NoAdoptedModel" xml:space="preserve"><value>Aucun modèle n’a été adopté pour cet espace de stockage.</value></data>
+  <data name="Store.OpenModel" xml:space="preserve"><value>Ouvrir la section Modèle</value></data>
+  <data name="Store.ViewSchema" xml:space="preserve"><value>Consulter le schéma</value></data>
+  <data name="Store.InlineSchema" xml:space="preserve"><value>Schéma intégré</value></data>
+  <data name="Store.EntitySets" xml:space="preserve"><value>Ensembles d’entités</value></data>
+  <data name="Store.ModelFormat" xml:space="preserve"><value>Format et dialecte</value></data>
+  <data name="Store.Property" xml:space="preserve"><value>Propriété</value></data>
+  <data name="Store.PropertyType" xml:space="preserve"><value>Type</value></data>
+  <data name="Store.PropertyConstraints" xml:space="preserve"><value>Contraintes</value></data>
+  <data name="Store.PropertyKey" xml:space="preserve"><value>Clé</value></data>
+  <data name="Store.PropertyNullable" xml:space="preserve"><value>Nullable</value></data>
+  <data name="Store.PropertyNonNullable" xml:space="preserve"><value>Non nullable</value></data>
+  <data name="Store.PropertyDefault" xml:space="preserve"><value>Valeur par défaut</value></data>
+  <data name="Store.RawSchema" xml:space="preserve"><value>Définition CSDL JSON</value></data>
+  <data name="Store.SchemaStructureUnavailable" xml:space="preserve"><value>La structure n’a pas pu être affichée. La définition enregistrée est disponible ci-dessous.</value></data>
+  <data name="Store.AdoptNew" xml:space="preserve"><value>Adopter un nouveau modèle</value></data>
+  <data name="Store.StartAdoption" xml:space="preserve"><value>Choisir un schéma</value></data>
+  <data name="Store.AdoptionHelp" xml:space="preserve"><value>Sélectionnez une version publiée d’un schéma CSDL, vérifiez sa définition et donnez une version au modèle dans cet espace de stockage.</value></data>
+  <data name="Store.PublishedSchemaVersion" xml:space="preserve"><value>Version publiée du schéma</value></data>
+  <data name="Store.CandidateSchema" xml:space="preserve"><value>Aperçu du schéma à adopter</value></data>
+  <data name="Store.LoadingSchemas" xml:space="preserve"><value>Chargement des schémas CSDL…</value></data>
+  <data name="Store.LoadingVersions" xml:space="preserve"><value>Chargement des versions…</value></data>
+  <data name="Store.NoSchemas" xml:space="preserve"><value>Aucun schéma CSDL n’est disponible. Publiez un schéma CSDL dans le catalogue Schémas pour l’adopter ici.</value></data>
+  <data name="Store.NoPublishedVersions" xml:space="preserve"><value>Ce schéma ne possède aucune version publiée.</value></data>
+  <data name="Store.CatalogUnavailable" xml:space="preserve"><value>Le catalogue des schémas CSDL n’a pas pu être chargé.</value></data>
+  <data name="Store.VersionsUnavailable" xml:space="preserve"><value>Les versions publiées n’ont pas pu être chargées. Sélectionnez de nouveau le schéma.</value></data>
+  <data name="Store.RetrySchemas" xml:space="preserve"><value>Recharger les schémas</value></data>
+  <data name="Store.ModelVersionExists" xml:space="preserve"><value>Choisissez une version de modèle encore inutilisée.</value></data>
+  <data name="Store.Adopted" xml:space="preserve"><value>Version {0} du modèle adoptée.</value></data>
+  <data name="Store.AdoptionConflict" xml:space="preserve"><value>Cet espace de stockage a changé. Actualisez-le avant d’adopter un modèle.</value></data>
+  <data name="Store.AdoptionFailed" xml:space="preserve"><value>Le schéma a été refusé. Vérifiez sa version publiée et sa compatibilité avec le modèle actuel.</value></data>
+  <data name="Store.Binding.Title" xml:space="preserve"><value>Lier un Store</value></data>
+  <data name="Store.Binding.Target" xml:space="preserve"><value>Sélection du Store</value></data>
+  <data name="Store.Binding.Required" xml:space="preserve"><value>Renseignez les champs obligatoires avant de vérifier le Store.</value></data>
+  <data name="Store.Binding.Source" xml:space="preserve"><value>Comment souhaitez-vous utiliser un Store ?</value></data>
+  <data name="Store.Binding.Provision" xml:space="preserve"><value>Provisionner depuis un profil</value></data>
+  <data name="Store.Binding.Borrow" xml:space="preserve"><value>Emprunter un Store existant</value></data>
+  <data name="Store.Binding.Existing" xml:space="preserve"><value>Store existant</value></data>
+  <data name="Store.Binding.NoneAvailable" xml:space="preserve"><value>Aucun Store partagé n’est prêt à être emprunté.</value></data>
+  <data name="Store.Binding.Use" xml:space="preserve"><value>Utiliser ce Store</value></data>
+  <data name="Store.Binding.BorrowPreview" xml:space="preserve"><value>Cette liaison utilisera le Store existant. Son propriétaire reste le même et aucun espace ne sera alloué.</value></data>
+  <data name="Store.Binding.Unavailable" xml:space="preserve"><value>Ce Store est indisponible ou vous n’avez pas le droit de l’utiliser.</value></data>
+  <data name="Store.Binding.Loading" xml:space="preserve"><value>Chargement des profils de Store…</value></data>
+  <data name="Store.Binding.Published" xml:space="preserve"><value>Profil de Store publié</value></data>
+  <data name="Store.Binding.Version" xml:space="preserve"><value>Version du profil</value></data>
+  <data name="Store.Binding.ProvisionPreview" xml:space="preserve"><value>Un Store sera provisionné à partir de la version sélectionnée.</value></data>
+  <data name="Store.Binding.Apply" xml:space="preserve"><value>Provisionner le Store</value></data>
+  <data name="Store.Binding.Pending" xml:space="preserve"><value>Le Store est réservé. Relancez le provisionnement pour vérifier son état.</value></data>
+  <data name="Store.Binding.Forbidden" xml:space="preserve"><value>Vous ne disposez pas des droits requis pour provisionner ce Store.</value></data>
+  <data name="Store.Binding.Conflict" xml:space="preserve"><value>Le Store sélectionné est incompatible avec la configuration actuelle. Vérifiez votre sélection et réessayez.</value></data>
+  <data name="Store.Retirement.Title" xml:space="preserve"><value>Cycle de vie du Store</value></data>
+  <data name="Store.Retirement.Status" xml:space="preserve"><value>État</value></data>
+  <data name="Store.Retirement.Ownership" xml:space="preserve"><value>Propriété</value></data>
+  <data name="Store.Retirement.References" xml:space="preserve"><value>Références actives</value></data>
+  <data name="Store.Retirement.Removal" xml:space="preserve"><value>Garantie de suppression</value></data>
+  <data name="Store.Retirement.RetainUntil" xml:space="preserve"><value>Conserver jusqu’au</value></data>
+  <data name="Store.Retirement.Inspect" xml:space="preserve"><value>Vérifier si le retrait est possible</value></data>
+  <data name="Store.Retirement.Retire" xml:space="preserve"><value>Retirer le Store</value></data>
+  <data name="Store.Retirement.Cancel" xml:space="preserve"><value>Annuler</value></data>
+  <data name="Store.Retirement.Confirm" xml:space="preserve"><value>Le retrait révoque les accès et supprime l’espace géré selon les garanties du fournisseur.</value></data>
+  <data name="Store.Retirement.ConfirmAction" xml:space="preserve"><value>Confirmer le retrait</value></data>
+  <data name="Store.Retirement.Error" xml:space="preserve"><value>L’action sur le cycle de vie du Store a échoué.</value></data>
+  <data name="Store.Retirement.Owner.Manual" xml:space="preserve"><value>Géré depuis ce périmètre</value></data>
+  <data name="Store.Retirement.Owner.Shared" xml:space="preserve"><value>Liaison partagée</value></data>
+  <data name="Store.Retirement.Owner.Private" xml:space="preserve"><value>Liaison privée</value></data>
+  <data name="Store.Retirement.Guarantee.None" xml:space="preserve"><value>Suppression indisponible chez le fournisseur</value></data>
+  <data name="Store.Retirement.Guarantee.Logical" xml:space="preserve"><value>Suppression logique</value></data>
+  <data name="Store.Retirement.Guarantee.ActiveData" xml:space="preserve"><value>Suppression des données actives</value></data>
+  <data name="Store.Retirement.Block.confirmed" xml:space="preserve"><value>La suppression est confirmée.</value></data>
+  <data name="Store.Retirement.Block.unsupported" xml:space="preserve"><value>Ce Store ne dispose pas d’une capacité de suppression compatible.</value></data>
+  <data name="Store.Retirement.Block.referenced" xml:space="preserve"><value>Une référence autorisée utilise encore ce Store.</value></data>
+  <data name="Store.Retirement.Block.retained" xml:space="preserve"><value>La politique de rétention ou l’historique conservé protège encore ce Store.</value></data>
+  <data name="Store.Retirement.Block.pending" xml:space="preserve"><value>Le retrait est en cours.</value></data>
+  <data name="Store.Retirement.State.Accepted" xml:space="preserve"><value>Réservé</value></data>
+  <data name="Store.Retirement.State.Validating" xml:space="preserve"><value>Validation</value></data>
+  <data name="Store.Retirement.State.Creating" xml:space="preserve"><value>Provisionnement</value></data>
+  <data name="Store.Retirement.State.Updating" xml:space="preserve"><value>Mise à jour</value></data>
+  <data name="Store.Retirement.State.Succeeded" xml:space="preserve"><value>Prêt</value></data>
+  <data name="Store.Retirement.State.Failed" xml:space="preserve"><value>Indisponible</value></data>
+  <data name="Store.Retirement.State.Deleting" xml:space="preserve"><value>Retrait en cours</value></data>
+  <data name="Store.Retirement.State.Canceled" xml:space="preserve"><value>Retiré</value></data>
+  <data name="Store.Producer.Title" xml:space="preserve"><value>Producteurs du Store</value></data>
+  <data name="Store.Producer.Fallback" xml:space="preserve"><value>Une publication antérieure reste utilisable pendant la durée de repli configurée.</value></data>
+  <data name="Store.Producer.Refresh" xml:space="preserve"><value>Actualiser le producteur</value></data>
+  <data name="Store.Producer.Edit" xml:space="preserve"><value>Modifier la politique du producteur</value></data>
+  <data name="Store.Producer.Observe" xml:space="preserve"><value>Vérifier la fraîcheur des producteurs</value></data>
+  <data name="Store.Producer.Add" xml:space="preserve"><value>Ajouter une liaison de producteur</value></data>
+  <data name="Store.Producer.Selection" xml:space="preserve"><value>Producteur</value></data>
+  <data name="Store.Producer.MaxAge" xml:space="preserve"><value>Âge maximal en minutes</value></data>
+  <data name="Store.Producer.FallbackAge" xml:space="preserve"><value>Âge de repli en minutes</value></data>
+  <data name="Store.Producer.OnDemand" xml:space="preserve"><value>Autoriser l’actualisation à la demande</value></data>
+  <data name="Store.Producer.Save" xml:space="preserve"><value>Enregistrer la liaison du producteur</value></data>
+  <data name="Store.Producer.WholeStore" xml:space="preserve"><value>Store entier</value></data>
+  <data name="Store.Producer.Conflict" xml:space="preserve"><value>Le périmètre d’écriture est déjà réservé ou la liaison a changé.</value></data>
+  <data name="Store.Producer.Error" xml:space="preserve"><value>L’action sur le producteur du Store a échoué.</value></data>
+  <data name="Store.Producer.Timeout" xml:space="preserve"><value>Le délai de réponse est dépassé. Vérifiez la fraîcheur du producteur avant de réessayer.</value></data>
+  <data name="Store.UnavailableStorage" xml:space="preserve"><value>Certaines ressources de stockage sont indisponibles et ont été retirées de la liste.</value></data>
+  <data name="Store.Producer.State.Unknown" xml:space="preserve"><value>Aucune publication</value></data>
+  <data name="Store.Producer.State.Fresh" xml:space="preserve"><value>À jour</value></data>
+  <data name="Store.Producer.State.Stale" xml:space="preserve"><value>Obsolète</value></data>
+  <data name="Store.Producer.State.Refreshing" xml:space="preserve"><value>Actualisation en cours</value></data>
+  <data name="Store.Producer.State.Failed" xml:space="preserve"><value>Échec de l’actualisation</value></data>
 </root>

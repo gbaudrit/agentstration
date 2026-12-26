@@ -66,7 +66,7 @@ public static class BootstrapStartupNavigation
         .Any(prefix => path.Equals(prefix, StringComparison.OrdinalIgnoreCase) || path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase));
     public static bool IsInspectionPath(string path) => new[]
         { "/agents", "/flows", "/flow-runs", "/schemas", "/modelproviders", "/modelprofiles", "/runtimeprofiles", "/extensions", "/tools",
-          "/data-sources", "/data-source-profiles", "/knowledge-sources", "/parameters", "/secrets", "/storages", "/storage-types",
+          "/data-sources", "/data-source-profiles", "/data-projections", "/parameters", "/secrets", "/storages", "/storage-types",
           "/connected-services", "/workspaces", "/tenants", "/packs", "/settings", "/entries", "/resource-plans", "/transformation-functions" }
         .Any(prefix => path.Equals(prefix, StringComparison.OrdinalIgnoreCase) || path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase));
 }

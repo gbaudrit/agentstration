@@ -25,8 +25,11 @@ public sealed record EnsureRootFlowRunCommand(
     string? TriggerMessageId,
     FlowRunScope Scope)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool AuthorityCoordinated { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ResourceAddress? ProtectedPayloadOwner { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? CausalParentStepName { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -75,9 +78,17 @@ public sealed partial class FlowRunService
                 cancellationToken, command.AcceptedCompositionSchemas, ownedPointUseScopes: command.CompositionDefinitionUseScopes);
         resolved = composed.Definition;
         ValidateInput(resolved.Graph?.ResolveInputSchema(), command.Input, command.SecretInputs);
+        var verified = command.VerifiedOrigin ?? (ExecutionOriginEvidence.User(command.Scope.PrincipalId, command.RunId, LogicalContextKind.FlowRun)
+            with
+        { Delegation = command.Scope.Delegation });
+        if (!verified.IsValid || command.Origin == FlowInvocationOrigin.Trigger && verified.Identity.Kind != InitiatorKind.Trigger)
+            throw new FlowValidationException("flow_origin_invalid", "The execution requires a verified origin.");
         var now = timeProvider.GetUtcNow();
         var run = new FlowRun
         {
+            VerifiedOrigin = verified.WithCurrentContext(LogicalContextKind.FlowRun, command.RunId),
+            ProtectedPayloadOwner = command.ProtectedPayloadOwner,
+            ProtectedPayloadFlowRunId = command.ProtectedPayloadOwner is null ? null : command.RunId,
             CompositionDefinitionUseScopes = command.CompositionDefinitionUseScopes.Count == 0 ? null
                 : command.CompositionDefinitionUseScopes.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal),
             Composition = composed.Receipt,
@@ -107,7 +118,7 @@ public sealed partial class FlowRunService
             InteractionId = command.InteractionId,
             WorkTaskId = command.WorkTaskId,
             TriggerMessageId = command.TriggerMessageId,
-            Scope = command.Scope,
+            Scope = command.Scope with { Delegation = null },
             Input = command.Input.Clone(),
             SecretInputs = command.SecretInputs.ToArray(),
             CreatedAt = now,
@@ -156,8 +167,11 @@ public sealed partial class FlowRunService
             throw new FlowValidationException("flow_root_composition_conflict", "The accepted definition authority cannot change.");
         if (run.TransientPayloads && !run.TransientPayloadsAvailable)
             throw new FlowValidationException("direct_content_unavailable", "The ephemeral execution payload is no longer available.");
-        if (run.AuthorityCoordinated != command.AuthorityCoordinated || run.CausalParentStepName != command.CausalParentStepName
-            || run.TransientPayloads != command.TransientPayloads || run.Scope != command.Scope
+        if (run.ProtectedPayloadOwner != command.ProtectedPayloadOwner
+            || run.AuthorityCoordinated != command.AuthorityCoordinated || run.CausalParentStepName != command.CausalParentStepName
+            || run.TransientPayloads != command.TransientPayloads || run.Scope != (command.Scope with { Delegation = null })
+            || command.VerifiedOrigin is { } origin && (run.VerifiedOrigin?.Identity != origin.Identity
+                || run.VerifiedOrigin?.Occurrence != origin.Occurrence)
             || run.PersistToolArguments != command.PersistToolArguments
             || run.PersistToolResponses != command.PersistToolResponses
             || run.PersistModelPrompt != command.PersistModelPrompt

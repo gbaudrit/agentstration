@@ -1,3 +1,5 @@
+extern alias awpworker;
+
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -6,6 +8,7 @@ using Agentstration.Agents.Contracts;
 using Agentstration.Api.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.ModelProviders;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
@@ -19,10 +22,12 @@ using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -317,6 +322,8 @@ public sealed class RuntimeRunTests
         {
             builder.UseEnvironment("Testing");
             builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.ConfigureTestServices(services => services.Replace(
+                ServiceDescriptor.Singleton<IRuntimeKnowledgeAdmission, ReadOnlyObservationAdmission>()));
         });
         using var client = factory.CreateClient();
         const string agentPath = "/api/agents/sql-expert";
@@ -336,6 +343,9 @@ public sealed class RuntimeRunTests
         var created = await createdResponse.Content.ReadFromJsonAsync<RuntimeRun>();
         Assert.IsNotNull(created);
         Assert.AreEqual("agentstration.io/v1", created.ApiVersion);
+        Assert.IsTrue(created.Properties.Agent.HasExactIdentity);
+        Assert.AreEqual(agent.Uid, created.Properties.Agent.ResourceUid);
+        Assert.AreEqual(agent.ScopeRef, created.Properties.Agent.ScopeRef);
         using var payload = JsonDocument.Parse(await createdResponse.Content.ReadAsStringAsync());
         Assert.AreEqual("agentstration.io/v1", payload.RootElement.GetProperty("apiVersion").GetString());
         var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
@@ -353,6 +363,7 @@ public sealed class RuntimeRunTests
             .GetByTargetAsync(new(current.WorkspaceId), RuntimeAssignmentTargetKind.RuntimeRun, created.Id, default);
 
         Assert.AreEqual("agentstration.io/v1", dispatched!.ApiVersion);
+        Assert.AreEqual(created.Properties.Agent, dispatched.Properties.Agent);
         Assert.AreEqual(RuntimeRunState.Pending, dispatched.Status.State);
         Assert.IsNotNull(assignment);
         Assert.AreEqual(RuntimeAssignmentState.Pending, assignment.Value.State);
@@ -376,6 +387,63 @@ public sealed class RuntimeRunTests
         Assert.AreEqual(claim.Ownership.WorkerId.Value, activeInstances[0].WorkerId);
         Assert.IsFalse(eventHistory.Any(item => item.Kind is RuntimeRunEventKind.ResponseDelta or RuntimeRunEventKind.RunCompleted));
         Assert.AreEqual(workBefore!.Value.Count, workAfter!.Value.Count);
+    }
+
+    [TestMethod]
+    public async Task AwpCheckpointAndArtifactAccessRevalidatesTheOriginalTokenAfterOpeningTheTurn()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            AwpTestWorker.Configure(builder);
+        });
+        using var client = factory.CreateClient();
+        var agent = await client.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert");
+        Assert.IsNotNull(agent);
+        var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var tokens = factory.Services.GetRequiredService<PersonalAccessTokenService>();
+        var requests = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var expiresAt = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddHours(1);
+        CreatedPersonalAccessToken created;
+        using (requests.Push(current))
+        {
+            created = await tokens.CreateAsync(new("Run", current.WorkspaceId,
+                [AuthorizationPermissions.ResourcesRead, AuthorizationPermissions.RunsExecute, AuthorizationPermissions.RunsRead,
+                    AuthorizationPermissions.ArtifactsReadContent, AuthorizationPermissions.ArtifactsWrite], expiresAt), default);
+        }
+        var scope = new RuntimeRunScope(current.TenantId, new(current.WorkspaceId), current.PrincipalId)
+        {
+            Delegation = new(created.Metadata.Id, current.WorkspaceId, [.. created.Metadata.Permissions])
+        };
+        var run = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(scope,
+            new(agent.Name, agent.Generation), Input("test"), new(), RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default);
+        await using var worker = await AwpTestWorker.StartAsync(factory, processAssignments: false);
+        var claim = await worker.ClaimAsync();
+        Assert.IsNotNull(claim.Assignment);
+        var session = worker.OpenSession(claim.Assignment, claim.ServerTime);
+        await session.Client.OpenTurnAsync(new(session.Context, run.Value.Id, ParticipantId: "agent"), Guid.NewGuid(), default);
+        var compatibility = claim.Assignment.ExecutionMaterial.Digest;
+        var payload = JsonSerializer.SerializeToElement(new { state = "test" });
+        await session.Client.StoreCheckpointAsync(new(session.Context, "saved", "maf-json-v1", compatibility, payload), default);
+        var artifact = await session.Client.StoreArtifactAsync(new(session.Context, "test.txt", "text/plain", "fixture"u8.ToArray()), default);
+        await session.Client.GetCheckpointAsync(new(session.Context, "saved"), default);
+        await session.Client.GetArtifactAsync(new(session.Context, artifact.ArtifactId), default);
+
+        using (requests.Push(current))
+            Assert.IsTrue(await tokens.RevokeCurrentAsync(created.Metadata.Id, default));
+
+        await DeniedAsync(() => session.Client.GetCheckpointAsync(new(session.Context, "saved"), default));
+        await DeniedAsync(() => session.Client.StoreCheckpointAsync(new(session.Context, "new", "maf-json-v1", compatibility, payload), default));
+        await DeniedAsync(() => session.Client.GetArtifactAsync(new(session.Context, artifact.ArtifactId), default));
+        await DeniedAsync(() => session.Client.StoreArtifactAsync(new(session.Context, "new.txt", "text/plain", "new"u8.ToArray()), default));
+
+        static async Task DeniedAsync(Func<Task> operation)
+        {
+            var denied = await Assert.ThrowsExactlyAsync<AwpWorker.AwpClientException>(operation);
+            Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+            Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
+        }
     }
 
     [TestMethod]
@@ -463,6 +531,20 @@ public sealed class RuntimeRunTests
         Assert.AreEqual(HttpStatusCode.NotFound, foreignCapture.StatusCode);
         Assert.AreEqual(new AgentExecutionUsage(12, 4, 16), call.Usage);
         Assert.IsTrue(call.Succeeded);
+    }
+
+    private sealed class ReadOnlyObservationAdmission : IRuntimeKnowledgeAdmission
+    {
+        public Task ValidateRetainedAsync(RuntimeWorkerAssignment assignment, string runId, ResourceScopeRef consumer,
+            string participantId, ResolvedRuntimeAgent agent, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Agent instance observation must not read execution receipts.");
+
+        public Task<RuntimeExecutionAgentMaterial> ResolveAsync(RuntimeWorkerAssignment assignment, string runId,
+            ResourceScopeRef consumer, RuntimeExecutionAgentMaterial agent, ExecutionOriginEvidence? evidence, CancellationToken cancellationToken) =>
+            throw new AssertFailedException("Agent instance observation must not admit information bindings.");
+
+        public Task<IReadOnlyList<RuntimeToolReference>> DeferredBoundToolsAsync(ResolvedRuntimeAgent agent, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RuntimeToolReference>>([]);
     }
 
     private sealed class UsageReportingModel : IChatClientResolver, IChatClient

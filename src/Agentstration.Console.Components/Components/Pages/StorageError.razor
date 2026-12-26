@@ -3,7 +3,7 @@
 {
     <div class="form-alert form-alert-danger storage-error" role="alert" data-testid="storage-error">
         <strong>@Localizer[StorageErrorKey.For(Error)]</strong>
-        @if (Error is AgentstrationApiException { ProblemTitle: "storage_collection_schema_invalid" } schemaError)
+        @if (Error is AgentstrationApiException { ProblemTitle: "store_collection_schema_invalid" } schemaError)
         {
             <span>@Localizer["Error.SchemaHelp"]</span>
             @if (schemaError.ValidationIssues.Count > 0)

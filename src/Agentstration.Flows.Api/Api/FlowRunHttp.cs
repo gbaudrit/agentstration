@@ -30,7 +30,8 @@ internal static class FlowRunHttp
         if (current.WorkspaceId != Guid.Empty)
             return FlowRunScope.Workspace(current.TenantId, new WorkspaceId(current.WorkspaceId), current.PrincipalId) with
             {
-                LogicalScopeRef = logicalCurrent == physicalCurrent ? null : logicalCurrent
+                LogicalScopeRef = logicalCurrent == physicalCurrent ? null : logicalCurrent,
+                Delegation = current.Restriction?.ToExecutionEvidence()
             };
 
         return requested.Kind switch

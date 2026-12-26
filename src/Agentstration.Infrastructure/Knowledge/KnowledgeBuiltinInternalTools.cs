@@ -84,7 +84,7 @@ public abstract class KnowledgeRetrievalBuiltinMcpTool(
     IArtifactDurableStore durable,
     IAuthorizationService authorization,
     IStoragePublicationGateway publications,
-    KnowledgeSourceManagementService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes) : IInternalMcpToolHandler
+    ProjectionCompositionService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes) : IInternalMcpToolHandler
 {
     private const int MaximumScannedBytesPerArtifact = 1024 * 1024;
     private const int MaximumTotalScannedBytes = 8 * 1024 * 1024;
@@ -319,7 +319,7 @@ public abstract class KnowledgeRetrievalBuiltinMcpTool(
 }
 
 public sealed class KnowledgeRetrievalSearchMcpTool(IResourceStore resources, IArtifactDurableStore durable, IAuthorizationService authorization,
-    IStoragePublicationGateway publications, KnowledgeSourceManagementService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes)
+    IStoragePublicationGateway publications, ProjectionCompositionService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes)
     : KnowledgeRetrievalBuiltinMcpTool(resources, durable, authorization, publications, sources, current, scopes)
 {
     protected override string Operation => "search";
@@ -329,7 +329,7 @@ public sealed class KnowledgeRetrievalSearchMcpTool(IResourceStore resources, IA
 }
 
 public sealed class KnowledgeRetrievalQueryMcpTool(IResourceStore resources, IArtifactDurableStore durable, IAuthorizationService authorization,
-    IStoragePublicationGateway publications, KnowledgeSourceManagementService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes)
+    IStoragePublicationGateway publications, ProjectionCompositionService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes)
     : KnowledgeRetrievalBuiltinMcpTool(resources, durable, authorization, publications, sources, current, scopes)
 {
     protected override string Operation => "query";
@@ -339,7 +339,7 @@ public sealed class KnowledgeRetrievalQueryMcpTool(IResourceStore resources, IAr
 }
 
 public sealed class KnowledgeRetrievalReadMcpTool(IResourceStore resources, IArtifactDurableStore durable, IAuthorizationService authorization,
-    IStoragePublicationGateway publications, KnowledgeSourceManagementService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes)
+    IStoragePublicationGateway publications, ProjectionCompositionService sources, ICurrentRequestContext current, IRequestContextScopeFactory scopes)
     : KnowledgeRetrievalBuiltinMcpTool(resources, durable, authorization, publications, sources, current, scopes)
 {
     protected override string Operation => "read";

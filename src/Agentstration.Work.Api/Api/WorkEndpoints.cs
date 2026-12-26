@@ -68,7 +68,10 @@ public static class WorkEndpoints
             var inputs = request.Inputs?.Select(value => new WorkInput(value.Text, value.Structured, value.Metadata)).ToArray();
             var attachments = request.Attachments?.Select(ToWorkAttachment).ToArray();
             WorkCorrelationId? correlation = string.IsNullOrWhiteSpace(request.CorrelationId) ? null : new WorkCorrelationId(request.CorrelationId.Trim());
-            var scope = CurrentScope(requestContext, request.ExecutionScopeRef);
+            var scope = CurrentScope(requestContext, request.ExecutionScopeRef) with
+            {
+                Delegation = requestContext.Current.Restriction?.ToExecutionEvidence()
+            };
             await executionScopes.ValidateAsync(scope, token);
             using var activeScope = executionScopes.Enter(scope);
             var stored = await service.SubmitAsync(new SubmitWorkItemCommand(

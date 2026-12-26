@@ -135,18 +135,18 @@
     private RenderFragment ErrorReference => @<text>
         @if (ErrorId is not null) { <dt>@Shared["ErrorId"]</dt><dd><code>@ErrorId</code></dd> }
     </text>;
-    public static bool IsContractCode(string? code) => code is "transformation_input_invalid" or "data_space_provider_schema_validation" || code?.StartsWith("data_contract_", StringComparison.Ordinal) == true
+    public static bool IsContractCode(string? code) => code is "transformation_input_invalid" or "store_provider_schema_validation" || code?.StartsWith("data_contract_", StringComparison.Ordinal) == true
         || code is "flow_input_invalid" or "flow_input_required" or "flow_input_type_invalid" or "flow_composition_value_invalid"
             or "tool_argument_type_invalid" or "tool_argument_required" or "tool_argument_unknown"
             or "artifact_processing_json_invalid" or "artifact_processing_input_json_invalid";
-    private bool IsIngestionSchemaFailure => Code == "data_space_provider_schema_validation";
+    private bool IsIngestionSchemaFailure => Code == "store_provider_schema_validation";
     private bool IsJson => Code is "data_contract_json_invalid" or "artifact_processing_json_invalid" or "artifact_processing_input_json_invalid";
     private bool IsContract => Failure is not null || IsContractCode(Code);
     private string TitleKey => Failure?.Limit is not null ? "ContractTitle.Limit" : Failure?.Xml is not null || Code == "transformation_input_invalid" ? "ContractTitle.Xml" : !IsContract ? Code switch { "artifact_storage_failed" => "FailureTitle.Storage", "tool_contract_required" or "tool_contract_stale" => "FailureTitle.ToolContract", _ => "FailureTitle.Execution" } : Code == "data_contract_mapping_unavailable" ? "ContractTitle.Mapping" : IsJson || Code is "data_contract_encoding_invalid" or "data_contract_media_mismatch" ? "ContractTitle.Format" : "ContractTitle.Schema";
     private string SummaryKey => Failure?.Xml is { } xml ? "ContractSummary.Xml." + xml.Kind
         : Code == "transformation_input_invalid" ? "ContractSummary.Xml.legacy" : Failure?.Rule == "json_schema_instance_length" ? "ContractSummary.LengthLegacy" : Code == "artifact_processing_input_json_invalid" ? "Error.ArtifactInputJsonInvalid" : Code == "artifact_processing_json_invalid" ? "Error.ArtifactOutputJsonInvalid" : IsJson ? "ContractSummary.Json" : Code switch
     {
-        "data_space_provider_schema_validation" => "ContractSummary.IngestionSchema",
+        "store_provider_schema_validation" => "ContractSummary.IngestionSchema",
         "data_contract_mapping_unavailable" => "ContractSummary.Mapping",
         "data_contract_encoding_invalid" => "ContractSummary.Encoding",
         "data_contract_media_mismatch" => "ContractSummary.Media",

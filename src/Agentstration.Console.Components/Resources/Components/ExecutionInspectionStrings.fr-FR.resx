@@ -87,4 +87,5 @@
   <data name="ModelPrompt" xml:space="preserve"><value>Prompt transmis au modèle</value></data>
   <data name="NoModelPrompt" xml:space="preserve"><value>Aucun prompt n’a été conservé pour cet appel au modèle.</value></data>
   <data name="ShowPrompt" xml:space="preserve"><value>Voir le prompt</value></data>
+  <data name="AcquisitionFlow" xml:space="preserve"><value>Flow d’acquisition · {0}</value></data>
 </root>

@@ -1,0 +1,82 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+
+<FormSection Title="@L("Policy")" Description="@L("Help")">
+    <ResourceActivationToggle Enabled="@(Value is not null)" EnabledChanged="ToggleAsync" Disabled="Disabled"
+        Label="@L("Use")" TestId="query-use-snapshots" />
+    @if (Value is { } policy)
+    {
+        <fieldset disabled="@Disabled" class="form-grid" data-testid="query-snapshot-policy">
+            <FormField Label="@L("Knowledge")" Required>
+                <ClearableText @bind-Value="knowledge" @bind-Value:after="ChangeAsync" maxlength="200" />
+            </FormField>
+            <FormField Label="@L("KnowledgeUid")" Required>
+                <ClearableText @bind-Value="knowledgeUid" @bind-Value:after="ChangeAsync" maxlength="36" />
+            </FormField>
+            <FormField Label="@L("Projection")" Required>
+                <ClearableText @bind-Value="projection" @bind-Value:after="ChangeAsync" maxlength="200" />
+            </FormField>
+            <FormField Label="@L("ProjectionUid")" Required>
+                <ClearableText @bind-Value="projectionUid" @bind-Value:after="ChangeAsync" maxlength="36" />
+            </FormField>
+            <FormField Label="@L("Unit")" Required>
+                <ClearableText @bind-Value="unit" @bind-Value:after="ChangeAsync" maxlength="200" />
+            </FormField>
+            <FormField Label="@L("Major")" Required>
+                <ClearableText @bind-Value="major" @bind-Value:after="ChangeAsync" inputmode="numeric" maxlength="9" />
+            </FormField>
+            <FormField Label="@L("Members")" Required>
+                <ClearableText @bind-Value="members" @bind-Value:after="ChangeAsync" />
+            </FormField>
+            <label><FormCheckbox @bind-Value="current" @bind-Value:after="ChangeAsync" /> @L("Current")</label>
+            <label><FormCheckbox @bind-Value="exact" @bind-Value:after="ChangeAsync" /> @L("Exact")</label>
+            <label><FormCheckbox @bind-Value="discovery" disabled="@(!exact)" @bind-Value:after="ChangeAsync" /> @L("Discovery")</label>
+        </fieldset>
+        @if (policy.KnowledgeUid == Guid.Empty || policy.ProjectionUid == Guid.Empty || policy.Major < 1
+            || !current && !exact || policy.Members.Count == 0 || !Present(knowledge, unit, projection))
+        {
+            <p role="status">@L("Invalid")</p>
+        }
+    }
+</FormSection>
+
+@code {
+    [Parameter] public DataSourceSnapshotPolicy? Value { get; set; }
+    [Parameter] public EventCallback<DataSourceSnapshotPolicy?> ValueChanged { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private string knowledge = "", projection = "", knowledgeUid = "", projectionUid = "", unit = "", members = "", major = "1";
+    private bool current = true, exact, discovery;
+    private DataSourceSnapshotPolicy? previous;
+    private string L(string key) => Localizer["Queries.Snapshot." + key];
+    private static bool Present(params string[] values) => values.All(s => !string.IsNullOrWhiteSpace(s));
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Value, previous)) return;
+        previous = Value;
+        if (Value is not { } policy) return;
+        knowledge = policy.Knowledge;
+        knowledgeUid = policy.KnowledgeUid.ToString();
+        projection = policy.Projection;
+        projectionUid = policy.ProjectionUid.ToString();
+        unit = policy.Unit;
+        members = string.Join(", ", policy.Members);
+        major = policy.Major.ToString();
+        (current, exact, discovery) = (policy.Current, policy.Exact, policy.Discovery);
+    }
+
+    private Task ToggleAsync(bool enabled) => enabled ? ChangeAsync() : ValueChanged.InvokeAsync(null);
+    private Task ChangeAsync()
+    {
+        if (!exact) discovery = false;
+        int.TryParse(major, out var number);
+        Guid.TryParse(knowledgeUid, out var owner);
+        Guid.TryParse(projectionUid, out var source);
+        previous = new(knowledge.Trim(), unit.Trim(), number,
+            members.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), current, exact)
+        { Projection = projection.Trim(), KnowledgeUid = owner, ProjectionUid = source, Discovery = discovery };
+        return ValueChanged.InvokeAsync(previous);
+    }
+}

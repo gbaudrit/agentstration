@@ -62,7 +62,7 @@ public sealed class KnowledgeProjectionInputResolver(
                 DataSourceUid = source.Value.Uid,
                 DataSourceGeneration = source.Value.Generation,
                 DatasetDependencyHash = DatasetHash(source.Value),
-                DataSpace = source.Value.Definition.Dataset.Structured?.Destination,
+                Store = source.Value.Definition.Dataset.Structured?.Destination,
                 EntitySetUid = source.Value.Definition.Dataset.Structured?.EntitySetUid
             };
         var readiness = await dataSources.GetReadinessAsync(source.Value.Namespace, source.Value.Name,
@@ -108,7 +108,7 @@ public sealed class KnowledgeProjectionInputResolver(
             var values = await acquisitions.ListAsync(source.Value.Namespace, source.Value.Name,
                 source.Value.ScopeRef, cancellationToken);
             var target = await ResolveTargetAsync(executionScope, ownerNamespace, source.Value, binding, cancellationToken);
-            var latest = Compatible(values, source.Value, dependency, target?.Uid).FirstOrDefault();
+            var latest = Compatible(values, source.Value, dependency, target, executionScope, binding.AcquisitionParameters).FirstOrDefault();
             if (binding.RefreshIfNecessary || source.Value.Definition.Dataset?.Lifecycle is not null)
                 return new(binding.Name, source.Value.ScopeRef, source.Value.Uid, true, null, null);
             if (latest is null)
@@ -136,14 +136,33 @@ public sealed class KnowledgeProjectionInputResolver(
         catch (StorageException exception) { throw Error(exception.Code, exception.Message); }
     }
 
+    public async Task AuthorizeDeliveryAsync(ResourceScopeRef scope, KnowledgeProjectionInputEvidence evidence, CancellationToken ct)
+    {
+        try
+        {
+            var source = await dataSources.ResolveForUseAsync(evidence.DataSourceNamespace, evidence.DataSourceName, evidence.DataSourceScopeRef,
+                scope, ct);
+            var input = (await acquisitions.GetAsync(evidence.DataSourceNamespace, evidence.AcquisitionId, ct)).Value;
+            if (!source.Value.Definition.Enabled || source.Value.Uid != evidence.DataSourceUid || input.Uid != evidence.AcquisitionUid
+                || input.DataSourceUid != evidence.DataSourceUid || (input.LogicalScopeRef ?? input.ScopeRef) != scope)
+                throw Error("projection_access_denied", "The exact Projection input is unavailable to this caller.");
+        }
+        catch (Exception exception) when (exception is DataSourceValidationException or DataSourceAcquisitionException
+            or ResourceScopeAccessDeniedException or AuthorizationDeniedException)
+        {
+            throw Error("projection_access_denied", "The exact Projection input is unavailable to this caller.");
+        }
+    }
+
     private async Task RevalidateCoreAsync(ResourceScopeRef executionScope, ResourceNamespace ownerNamespace,
         KnowledgeDataSourceBinding binding, ResolvedKnowledgeDataSourceBinding dependency,
         KnowledgeProjectionInputEvidence evidence, CancellationToken cancellationToken)
     {
         var source = await ResolveSourceAsync(executionScope, ownerNamespace, binding, dependency, cancellationToken);
         var acquisition = (await acquisitions.GetAsync(source.Value.Namespace, evidence.AcquisitionId, cancellationToken)).Value;
-        if (acquisition.Uid != evidence.AcquisitionUid || acquisition.DataSourceUid != source.Value.Uid
-            || acquisition.State != DataSourceAcquisitionState.Succeeded)
+        var target = await ResolveTargetAsync(executionScope, ownerNamespace, source.Value, binding, cancellationToken);
+        if (acquisition.Uid != evidence.AcquisitionUid
+            || !Compatible([acquisition], source.Value, dependency, target, executionScope, binding.AcquisitionParameters).Any())
             throw Error("knowledge_projection_input_changed", "The accepted acquisition evidence no longer matches.");
         if (acquisition.DirectResult is { } direct) _ = await datasets.ReadDirectAsync(acquisition, direct.RequestId, cancellationToken);
         else if (acquisition.Dataset is not null) _ = await datasets.ReadAsync(acquisition, 0, 1, cancellationToken);
@@ -189,7 +208,8 @@ public sealed class KnowledgeProjectionInputResolver(
         var available = await acquisitions.ListAsync(source.Value.Namespace, source.Value.Name,
             source.Value.ScopeRef, cancellationToken);
         var target = await ResolveTargetAsync(executionScope, ownerNamespace, source.Value, binding, cancellationToken);
-        var compatible = Compatible(available, source.Value, dependency, target?.Uid).ToArray();
+        var acquisitionParameters = binding.AcquisitionParameters;
+        var compatible = Compatible(available, source.Value, dependency, target, executionScope, acquisitionParameters).ToArray();
         var acquisition = string.IsNullOrWhiteSpace(acquisitionId)
             ? compatible.FirstOrDefault(value => value.DirectResult is null || value.DirectResult.RequestId == requestId)
             : compatible.SingleOrDefault(value => string.Equals(value.Name, acquisitionId, StringComparison.Ordinal));
@@ -209,15 +229,17 @@ public sealed class KnowledgeProjectionInputResolver(
             try
             {
                 StoredResource<DataSourceAcquisitionResource> started;
+                var refreshParameters = KnowledgeDefinitionSemantics.AcquisitionParameters(acquisitionParameters);
                 try
                 {
                     started = await acquisitions.StartAsync(source.Value.Namespace, source.Value.Name, source.Value.ScopeRef,
-                        JsonSerializer.SerializeToElement(new { }), correlationId, requestId, binding.AcquisitionTarget?.Name, parent, cancellationToken);
+                        refreshParameters, correlationId, requestId, binding.AcquisitionTarget?.Name, parent, cancellationToken);
                 }
                 catch (DataSourceAcquisitionException exception) when (!directOnly && exception.Code == "data_source_acquisition_already_running")
                 {
                     var running = (await acquisitions.ListAsync(source.Value.Namespace, source.Value.Name, source.Value.ScopeRef, cancellationToken))
-                        .FirstOrDefault(value => value.DataSourceUid == source.Value.Uid && value.DataSourceGeneration == source.Value.Generation
+                        .FirstOrDefault(value => MatchesAcquisition(value, source.Value, dependency, target, executionScope, refreshParameters)
+                            && value.DirectResult is null && value.CreatedBy == current.Current.PrincipalId
                             && value.State is DataSourceAcquisitionState.Pending or DataSourceAcquisitionState.Running)
                         ?? throw Error("knowledge_refresh_unavailable", "The concurrent refresh is unavailable.");
                     started = await acquisitions.GetAsync(running.Namespace, running.Name, cancellationToken);
@@ -253,6 +275,12 @@ public sealed class KnowledgeProjectionInputResolver(
         }
         if (acquisition is null)
             throw Error("knowledge_projection_acquisition_missing", $"Binding '{binding.Name}' has no matching acquisition.");
+        _ = await ResolveSourceAsync(executionScope, ownerNamespace, binding, dependency, cancellationToken);
+        var authorized = (await acquisitions.GetAsync(acquisition.Namespace, acquisition.Name, cancellationToken)).Value;
+        if (authorized.Uid != acquisition.Uid
+            || !Compatible([authorized], source.Value, dependency, target, executionScope, acquisitionParameters).Any())
+            throw Error("knowledge_projection_input_changed", "The selected acquisition no longer matches this authorized binding.");
+        acquisition = authorized;
         if (acquisition.State != DataSourceAcquisitionState.Succeeded || (acquisition.Manifest is null && acquisition.Content is null && acquisition.DirectResult is null)
             || acquisition.CompletedAt is null)
             throw Error("knowledge_projection_acquisition_not_ready", "The selected acquisition has no successful result.");
@@ -322,15 +350,26 @@ public sealed class KnowledgeProjectionInputResolver(
                 ? new { dataset.Storage, dataset.Rule, dataset.Acquisition } : source.Definition.Dataset)));
 
     private static IEnumerable<DataSourceAcquisitionResource> Compatible(IEnumerable<DataSourceAcquisitionResource> values,
-        DataSourceResource source, ResolvedKnowledgeDataSourceBinding dependency, Guid? targetUid) => values.Where(value => value.DataSourceUid == source.Uid
-            && value.DataSourceGeneration == source.Generation && value.Target?.Uid == targetUid
-            && value.State == DataSourceAcquisitionState.Succeeded && value.CompletedAt is not null && value.ContentRetiredAt is null
-            && (value.Dataset is not null && source.Definition.Dataset is not null
-                ? JsonElement.DeepEquals(JsonSerializer.SerializeToElement(value.Dataset.Definition), JsonSerializer.SerializeToElement(source.Definition.Dataset))
-                : value.Manifest?.Artifacts.Count > 0 && value.Composition?.Profile is { } profile
-                    && profile.Uid == dependency.ProfileUid && profile.Version == dependency.ProfileVersion
-                    && profile.DefinitionHash == dependency.ProfileDefinitionHash && profile.DependencyHash == dependency.ProfileDependencyHash))
+        DataSourceResource source, ResolvedKnowledgeDataSourceBinding dependency, DataSourceAcquisitionTargetResource? target,
+        ResourceScopeRef scope, JsonElement? parameters) => values.Where(value => value.State == DataSourceAcquisitionState.Succeeded
+            && value.CompletedAt is not null && value.ContentRetiredAt is null && !value.ContentRetirementPending
+            && MatchesAcquisition(value, source, dependency, target, scope, parameters))
         .OrderByDescending(value => value.CompletedAt).ThenBy(value => value.Name, StringComparer.Ordinal);
+
+    private static bool MatchesAcquisition(DataSourceAcquisitionResource value, DataSourceResource source,
+        ResolvedKnowledgeDataSourceBinding dependency, DataSourceAcquisitionTargetResource? target, ResourceScopeRef scope, JsonElement? parameters) =>
+        value.DataSourceUid == source.Uid && value.DataSourceScopeRef == source.ScopeRef
+            && value.DataSourceGeneration == source.Generation && value.Target?.Uid == target?.Uid
+            && value.Target?.Generation == target?.Generation && (value.LogicalScopeRef ?? value.ScopeRef) == scope
+            && (value.Dataset is not null && source.Definition.Dataset is { } dataset
+                ? (parameters is null || !parameters.Value.EnumerateObject().Any())
+                    && JsonElement.DeepEquals(value.Parameters, dataset.Acquisition.Parameters)
+                    && JsonElement.DeepEquals(JsonSerializer.SerializeToElement(value.Dataset.Definition), JsonSerializer.SerializeToElement(dataset))
+                : JsonElement.DeepEquals(value.Parameters, KnowledgeDefinitionSemantics.AcquisitionParameters(parameters))
+                    && JsonElement.DeepEquals(value.SourceConfiguration, source.Definition.Configuration)
+                    && value.Composition?.Profile is { } profile
+                    && profile.Uid == dependency.ProfileUid && profile.Version == dependency.ProfileVersion
+                    && profile.DefinitionHash == dependency.ProfileDefinitionHash && profile.DependencyHash == dependency.ProfileDependencyHash);
 
     private async Task<KnowledgeProjectionArtifact[]> NativeContentAsync(DataSourceAcquisitionResource acquisition, string requestId, CancellationToken cancellationToken)
     {
@@ -340,7 +379,21 @@ public sealed class KnowledgeProjectionInputResolver(
             return ConsumedArtifacts(acquisition, value);
         }
         await datasets.AcquireProjectionLeaseAsync(acquisition, requestId, cancellationToken);
-        if (acquisition.Publication?.DataSpace is not null)
+        try { return await ReadRetainedContentAsync(acquisition, cancellationToken); }
+        catch
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2), timeProvider);
+            try { await datasets.ReleaseProjectionLeaseAsync(acquisition, requestId, timeout.Token); }
+            catch (Exception exception) when (exception is ResourceConcurrencyException or DataSourceAcquisitionException
+                or AuthorizationDeniedException or OperationCanceledException)
+            { /* The lease expiry protects content if the immediate release cannot complete. */ }
+            throw;
+        }
+    }
+
+    private async Task<KnowledgeProjectionArtifact[]> ReadRetainedContentAsync(DataSourceAcquisitionResource acquisition, CancellationToken cancellationToken)
+    {
+        if (acquisition.Publication?.Store is not null)
             return acquisition.Manifest?.Artifacts.Where(artifact => artifact is
             { Kind: DataSourceArtifactKind.Durable, Disposition: DataSourceArtifactDisposition.Publishable })
                 .Select(artifact => new KnowledgeProjectionArtifact
@@ -478,24 +531,26 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
             $"knowledge-projection:{projection.Name}", false, null, null, null, null, Scope(projection))
         {
             DefinitionScopeRef = ResourceScopeRef.Instance,
+            VerifiedOrigin = projection.VerifiedOrigin,
+            ProtectedPayloadOwner = projection.Address,
             AuthorityCoordinated = true
         }, token);
     }
 
     public Task ReportOrchestrationAsync(KnowledgeProjectionResource projection, KnowledgeProjectionStage? stage,
         FlowStepRunStatus status, FlowRunError? error, FlowOperationProgress? progress, JsonElement? output, CancellationToken token) =>
-        runs.ReportAuthorityStepAsync(projection.OrchestrationFlowRunId!, Scope(projection),
+        runs.ReportAuthorityStepAsync(projection.OrchestrationFlowRunId!, Scope(projection) with { Delegation = null },
             stage?.ToString().ToLowerInvariant(), status, error, progress, output, token);
 
     private static FlowRunScope Scope(KnowledgeProjectionResource projection) =>
         new(projection.TenantId, new WorkspaceId(projection.WorkspaceId), projection.CreatedBy)
-        { LogicalScopeRef = projection.LogicalScopeRef };
+        { LogicalScopeRef = projection.LogicalScopeRef, Delegation = projection.VerifiedOrigin?.Delegation };
 
     public async Task<KnowledgeProjectionFlowRunResult> ExecuteAsync(
         KnowledgeProjectionFlowRunRequest request,
         CancellationToken cancellationToken)
     {
-        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId) { LogicalScopeRef = request.LogicalScopeRef };
+        var scope = new FlowRunScope(request.TenantId, new WorkspaceId(request.WorkspaceId), request.PrincipalId) { LogicalScopeRef = request.LogicalScopeRef, Delegation = request.VerifiedOrigin?.Delegation };
         try
         {
             var stored = await runs.EnsureRootAsync(new EnsureRootFlowRunCommand(
@@ -518,6 +573,8 @@ public sealed class KnowledgeProjectionFlowGateway(FlowRunService runs) : IKnowl
                 null,
                 scope)
             {
+                VerifiedOrigin = request.VerifiedOrigin,
+                ProtectedPayloadOwner = request.PayloadOwner,
                 DefinitionScopeRef = request.Flow.ScopeRef,
                 CausalParentStepName = request.Parent?.StepName,
                 Compositions = request.Compositions,

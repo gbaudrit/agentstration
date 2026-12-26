@@ -1,4 +1,4 @@
-@page "/knowledge-sources"
+@page "/data-projections"
 @implements IDisposable
 @inject IServiceProvider Services
 @inject IKnowledgeSourcesClient Client
@@ -7,12 +7,12 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <PageTitle>@T("Title") · Agentstration</PageTitle>
-<ResourceCollectionTemplate TItem="KnowledgeSourceResource" Title="@T("Title")" Description="@T("Description")" TestId="resource-knowledge-sources"
+<ResourceCollectionTemplate TItem="ProjectionResource" Title="@T("Title")" Description="@T("Description")" TestId="resource-knowledge-sources"
                             IdentityColumn="IdentityColumn" Columns="Columns" AdditionalFilters="ExtraFilters" Items="PageItems" ContextKey="@contextKey" RowTestId="knowledge-source-row"
                             Query="query" QueryChanged="ChangeQueryAsync" Pagination="Pagination" LoadState="loadState" Disabled="@(!interactive)"
                             SearchEnabled SearchLabel="@Shared["Search"]" SearchPlaceholder="@Shared["Search"]"
                             EmptyTitle="@T("EmptyTitle")" EmptyMessage="@T("EmptyMessage")" PrimaryActions="CreateAction" EmptyActions="CreateAction" OnRefresh="LoadAsync" OnRetry="RetryAsync">
-    <Actions><a class="button-secondary" href="@Navigate("/artifacts")">@T("OpenArtifacts")</a><a class="button-secondary" href="@Navigate("/tools/sets")">@T("OpenToolSets")</a></Actions>
+    <Actions><a class="button-secondary" href="@Navigate("/knowledge")">@T("Definitions.Title")</a><a class="button-secondary" href="@Navigate("/artifacts")">@T("OpenArtifacts")</a><a class="button-secondary" href="@Navigate("/tools/sets")">@T("OpenToolSets")</a></Actions>
     <ItemActions Context="item"><CollectionActions ResourceName="@item.Name">
         <a href="@(DetailsUrl(item) + "#overview")"><UiIcon Name="arrow-up-right" />@Shared["OpenItem"]</a>
         @if (CanPreviewEdit(item)) { <a href="@(DetailsUrl(item) + "#definition/configuration")"><UiIcon Name="pencil" />@Shared["EditDefinition"]</a> }
@@ -20,26 +20,26 @@
     </CollectionActions></ItemActions>
 </ResourceCollectionTemplate>
 
-<ResourceCollectionPreview @ref="preview" ResourceKind="@KnowledgeResourceKinds.KnowledgeSource" ContextKey="@contextKey" Enabled="@(contextKey is not null && Context.Error is null && loadState.Status != ResourceLoadStatus.Forbidden && Context.HasPermission(AuthorizationPermissions.ResourcesRead))">
+<ResourceCollectionPreview @ref="preview" ResourceKind="@KnowledgeResourceKinds.Projection" ContextKey="@contextKey" Enabled="@(contextKey is not null && Context.Error is null && loadState.Status != ResourceLoadStatus.Forbidden && Context.HasPermission(AuthorizationPermissions.ResourcesRead))">
     <ChildContent Context="address"><KnowledgeSourceResourcePreview Address="address" OverviewHref="@PreviewUrl(address, "overview")" DefinitionHref="@PreviewUrl(address, "definition/configuration")" /></ChildContent>
 </ResourceCollectionPreview>
 
 @code {
     private ResourceCollectionPreview? preview;
-    private bool CanPreviewEdit(KnowledgeSourceResource item) => !item.Governance.IsManaged && Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && item.ScopeRef?.Value == Context.Current?.SelectedScopeRef && ResourceOwnershipContext.CanManage(item.ScopeRef, Services);
-    private void OpenPreview(KnowledgeSourceResource item) { if (item.ScopeRef is { } owner) preview?.Open(ScopedResourceAddress.Create(owner, item.Namespace, KnowledgeResourceKinds.KnowledgeSource, item.Name)); }
-    private string PreviewUrl(ScopedResourceAddress address, string section) => ResourceOwnershipContext.Resource(Services, "/knowledge-sources", address.Name, address.Namespace, address.ScopeRef).Split('#')[0] + "#" + section;
+    private bool CanPreviewEdit(ProjectionResource item) => !item.Governance.IsManaged && Context.HasPermission(AuthorizationPermissions.ResourcesWrite) && item.ScopeRef?.Value == Context.Current?.SelectedScopeRef && ResourceOwnershipContext.CanManage(item.ScopeRef, Services);
+    private void OpenPreview(ProjectionResource item) { if (item.ScopeRef is { } owner) preview?.Open(ScopedResourceAddress.Create(owner, item.Namespace, KnowledgeResourceKinds.Projection, item.Name)); }
+    private string PreviewUrl(ScopedResourceAddress address, string section) => ResourceOwnershipContext.Resource(Services, "/data-projections", address.Name, address.Namespace, address.ScopeRef).Split('#')[0] + "#" + section;
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private string Navigate(string path) => ResourceOwnershipContext.PreserveNavigation(path, Services);
     private RenderFragment? CreateAction => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
-        ? @<PermissionGate Permission="@AuthorizationPermissions.ResourcesWrite"><a class="button-primary" href="@Navigate("/knowledge-sources/new")">@T("CreateSource")</a></PermissionGate> : null;
-    private CollectionColumn<KnowledgeSourceResource> IdentityColumn => new("identity", T("KnowledgeSource"), source => @<CollectionIdentity DisplayName="@source.Definition.DisplayName" Namespace="@source.Namespace.Value" Name="@source.Name" Href="@(DetailsUrl(source) + "#overview")" IconName="database" data-testid="knowledge-source-name-link">
+        ? @<PermissionGate Permission="@AuthorizationPermissions.ResourcesWrite"><a class="button-primary" href="@Navigate("/data-projections/new")">@T("CreateSource")</a></PermissionGate> : null;
+    private CollectionColumn<ProjectionResource> IdentityColumn => new("identity", T("Projection"), source => @<CollectionIdentity DisplayName="@source.Definition.DisplayName" Namespace="@source.Namespace.Value" Name="@source.Name" Href="@(DetailsUrl(source) + "#overview")" IconName="database" data-testid="knowledge-source-name-link">
         <IconBadges><ResourceScopeBadge ScopeRef="source.ScopeRef" ShowName IconOnly /><StatusBadge Text="@T(source.Definition.Enabled ? "Enabled" : "Disabled")" Status="@(source.Definition.Enabled ? UiStatus.Success : UiStatus.Warning)" IconOnly /><ManagedResourceBadge IsManaged="@source.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(source.ScopeRef, Services))" IconOnly /></IconBadges>
     </CollectionIdentity>)
     {
         Filters = [new("enabled", T("State"), CollectionFilterKind.Choice) { Options = [new("true", T("Enabled")), new("false", T("Disabled"))] }]
     };
-    private IReadOnlyList<CollectionColumn<KnowledgeSourceResource>> Columns =>
+    private IReadOnlyList<CollectionColumn<ProjectionResource>> Columns =>
     [
         new("inputs", T("DataSources"), source => @<text>@if (source.Definition.DataSources.Count > 0) { <span class="knowledge-source-inputs">@foreach (var binding in source.Definition.DataSources) { <a class="text-button" href="@DataSourceUrl(source, binding.DataSource)" data-testid="knowledge-source-data-source-link">@binding.DataSource.Name</a> }</span> } else { <span>—</span> }</text>)
         {
@@ -65,8 +65,8 @@
             Options = (items ?? []).Select(source => source.ScopeRef?.Value).OfType<string>().Distinct(StringComparer.Ordinal).Order().Select(value => new CollectionFilterOption(value, value)).ToArray()
         }
     ];
-    private string Flow(KnowledgeSourceResource source, KnowledgeFlowTarget value) => $"{value.Namespace ?? source.Namespace}/{value.Name}:{value.Version ?? T("ActiveVersionLabel")}";
-    private string DetailsUrl(KnowledgeSourceResource value) => ResourceOwnershipContext.Resource(Services, "/knowledge-sources", value.Name, value.Namespace, value.ScopeRef);
-    private string DataSourceUrl(KnowledgeSourceResource source, ResourceReference value) => ResourceOwnershipContext.Resource(Services, "/data-sources", value.Name, value.Namespace ?? source.Namespace, value.ScopeRef ?? source.ScopeRef);
-    private string FlowUrl(KnowledgeSourceResource source, KnowledgeFlowTarget value) => Navigate(ConsoleResourceUrls.Flow(new FlowId(value.Name, value.Namespace ?? source.Namespace), value.ScopeRef ?? source.ScopeRef));
+    private string Flow(ProjectionResource source, KnowledgeFlowTarget value) => $"{value.Namespace ?? source.Namespace}/{value.Name}:{value.Version ?? T("ActiveVersionLabel")}";
+    private string DetailsUrl(ProjectionResource value) => ResourceOwnershipContext.Resource(Services, "/data-projections", value.Name, value.Namespace, value.ScopeRef);
+    private string DataSourceUrl(ProjectionResource source, ResourceReference value) => ResourceOwnershipContext.Resource(Services, "/data-sources", value.Name, value.Namespace ?? source.Namespace, value.ScopeRef ?? source.ScopeRef);
+    private string FlowUrl(ProjectionResource source, KnowledgeFlowTarget value) => Navigate(ConsoleResourceUrls.Flow(new FlowId(value.Name, value.Namespace ?? source.Namespace), value.ScopeRef ?? source.ScopeRef));
 }

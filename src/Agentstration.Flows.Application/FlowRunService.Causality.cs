@@ -57,8 +57,9 @@ public sealed partial class FlowRunService
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!visited.Add(current.Run.Id)) continue;
-            var events = await ListEventsAsync(scope, current.Run.Id, 0, cancellationToken);
-            result.Add(ProjectCausalityNode(current.Run, current.ParentStepName, events) with { NestingDepth = current.Depth });
+            var events = await PresentEventsAsync(scope, current.Run.Id, 0, cancellationToken);
+            var visible = await PresentAsync(current.Run, scope, cancellationToken);
+            result.Add(ProjectCausalityNode(visible, current.ParentStepName, events) with { NestingDepth = current.Depth });
 
             foreach (var step in current.Run.Steps)
             {
@@ -132,6 +133,7 @@ public sealed partial class FlowRunService
         var toolEvents = events
             .Where(value => value.Type is FlowRunEventType.ToolCallStarted
                 or FlowRunEventType.ToolCallGovernanceEvaluated
+                or FlowRunEventType.ToolCallAcquisitionStarted
                 or FlowRunEventType.ToolCallCompleted
                 or FlowRunEventType.ToolCallFailed)
             .Select(value => new ToolEvent(value, Property(value.Payload, "ToolCallId"), Property(value.Payload, "InvocationId")))
@@ -177,6 +179,7 @@ public sealed partial class FlowRunService
         var first = ordered[0];
         var last = ordered[^1];
         var completed = ordered.FirstOrDefault(value => value.Event.Type is FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed);
+        var acquisition = ordered.LastOrDefault(value => value.Event.Type == FlowRunEventType.ToolCallAcquisitionStarted);
         var attempt = ParseAttempt(group.Key) ?? ordinal;
         return new FlowRunToolAttempt(
             group.Key,
@@ -192,7 +195,9 @@ public sealed partial class FlowRunService
         {
             EstimatedResultTokens = PropertyValue(completed?.Event.Payload, "EstimatedResultTokens") is { ValueKind: JsonValueKind.Number } usage
                 && usage.TryGetInt32(out var count) ? count : null,
-            HasResponse = PropertyValue(completed?.Event.Payload, "HasResponse") is { ValueKind: JsonValueKind.True }
+            HasResponse = PropertyValue(completed?.Event.Payload, "HasResponse") is { ValueKind: JsonValueKind.True },
+            AcquisitionId = Property(acquisition?.Event.Payload, "AcquisitionId"),
+            AcquisitionFlowRunId = Property(acquisition?.Event.Payload, "AcquisitionFlowRunId")
         };
     }
 
@@ -200,6 +205,7 @@ public sealed partial class FlowRunService
     {
         FlowRunEventType.ToolCallStarted => "running",
         FlowRunEventType.ToolCallGovernanceEvaluated => "governed",
+        FlowRunEventType.ToolCallAcquisitionStarted => "running",
         FlowRunEventType.ToolCallCompleted => "succeeded",
         FlowRunEventType.ToolCallFailed => "failed",
         _ => "unknown"

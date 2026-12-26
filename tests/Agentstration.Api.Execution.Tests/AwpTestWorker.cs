@@ -79,12 +79,15 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2"])])), default);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4"])])), default);
         return new AwpTestWorker(credential, client, processAssignments);
     }
 
     public Task<AwpClaimResponse> ClaimAsync(int maximumWaitSeconds = 5, CancellationToken cancellationToken = default) =>
         client.ClaimAsync(new(client.WorkerId, client.SessionId, 1, maximumWaitSeconds), cancellationToken);
+
+    public AwpWorker.AwpAssignmentSession OpenSession(AwpRunAssignment assignment, DateTimeOffset serverTime) =>
+        new(client, assignment, serverTime, TimeProvider.System, TimeSpan.FromSeconds(options.LeaseSafetyMarginSeconds));
 
     public Task RunAsync(
         AwpRunAssignment assignment,

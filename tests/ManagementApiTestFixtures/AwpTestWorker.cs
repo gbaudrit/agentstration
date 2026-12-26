@@ -4,12 +4,8 @@ using System.Text;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
-using Agentstration.Secrets.Abstractions;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
@@ -33,17 +29,6 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             TimeProvider.System,
             NullLogger<AwpWorker.AwpRuntimeWorkerService>.Instance);
         processing = Task.Run(ProcessAsync, CancellationToken.None);
-    }
-
-    public static void Configure(IWebHostBuilder builder)
-    {
-        builder.UseSetting("Agentstration:AwpWorkerTrust:Enabled", "true");
-        builder.UseSetting("Agentstration:AwpWorkerTrust:InstanceId", "api-test");
-        builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IMasterKeyProvider>();
-            services.AddSingleton<IMasterKeyProvider, TestMasterKeyProvider>();
-        });
     }
 
     public static async Task<AwpTestWorker> StartAsync(WebApplicationFactory<Program> factory)
@@ -72,7 +57,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2"])])), default);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.5"])])), default);
         return new AwpTestWorker(credential, client);
     }
 
@@ -111,21 +96,5 @@ internal sealed class AwpTestWorker : IAsyncDisposable
         client.Dispose();
         credential.Dispose();
         shutdown.Dispose();
-    }
-
-    private sealed class TestMasterKeyProvider : IMasterKeyProvider, IMasterKeyInitializer
-    {
-        private static readonly byte[] Key = Enumerable.Range(1, 32).Select(value => (byte)value).ToArray();
-
-        public ValueTask<byte[]> GetKeyAsync(CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(Key.ToArray());
-
-        public Task<SecretVaultInitializationResult> InitializeAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(new SecretVaultInitializationResult(
-                true,
-                Path.Combine(Path.GetTempPath(), "agentstration-api-tests", "master.key")));
-        }
     }
 }

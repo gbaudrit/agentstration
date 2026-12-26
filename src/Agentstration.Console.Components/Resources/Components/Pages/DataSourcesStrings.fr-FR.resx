@@ -188,7 +188,7 @@
   <data name="SequenceOpenVersion" xml:space="preserve"><value>Ouvrir cette version du Flow</value></data>
   <data name="BeforePublicationTitle" xml:space="preserve"><value>Transformations avant publication</value></data>
   <data name="BeforePublicationHelp" xml:space="preserve"><value>Ces transformations traitent les résultats réunis de toutes les sources d’entrée, avant la création et la publication du Snapshot.</value></data>
-  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirmez le mapping du DataSpace avant d’enregistrer la Data Source.</value></data>
+  <data name="DatasetStructuredMappingRequired" xml:space="preserve"><value>Confirmez le mapping du espace de stockage avant d’enregistrer la Data Source.</value></data>
   <data name="SequenceFunction" xml:space="preserve"><value>Fonction et version</value></data>
   <data name="SequenceAddFunction" xml:space="preserve"><value>Ajouter une fonction</value></data>
   <data name="AcquisitionOutputSchema" xml:space="preserve"><value>Schéma adopté pour la réponse de l’opération</value></data>
@@ -252,7 +252,7 @@
   <data name="WizardEdit" xml:space="preserve"><value>Modifier</value></data>
   <data name="WizardIdentityRequired" xml:space="preserve"><value>Renseignez le nom d’affichage, le nom technique, un espace de noms valide et le périmètre propriétaire.</value></data>
   <data name="WizardAcquisitionRequired" xml:space="preserve"><value>Sélectionnez un service connecté et une opération d’acquisition exacte.</value></data>
-  <data name="WizardStorageRequired" xml:space="preserve"><value>Configurez un DataSpace ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.</value></data>
+  <data name="WizardStorageRequired" xml:space="preserve"><value>Configurez un espace de stockage ou sélectionnez un Storage de contenu. Vous pouvez aussi autoriser explicitement l’acquisition directe.</value></data>
   <data name="WizardLifecycleInvalid" xml:space="preserve"><value>Vérifiez les durées de fraîcheur et d’historique et leurs exigences de Storage.</value></data>
   <data name="WizardInlineContract" xml:space="preserve"><value>Contrat intégré</value></data>
   <data name="WizardNoContract" xml:space="preserve"><value>Non configuré</value></data>
@@ -507,4 +507,35 @@
   <data name="Queries.LinkedTool" xml:space="preserve"><value>Tool associé</value></data>
   <data name="Queries.OpenToolSet" xml:space="preserve"><value>Ouvrir le ToolSet de la source</value></data>
   <data name="Queries.PreviewCriteriaChanged" xml:space="preserve"><value>Les résultats précédents restent affichés. Relancez la Query pour appliquer les critères actuels.</value></data>
+  <data name="Queries.Snapshot.Policy" xml:space="preserve"><value>Snapshots de Knowledge</value></data>
+  <data name="Queries.Snapshot.Help" xml:space="preserve"><value>Définissez la source, les droits sur les champs et les contributions directes autorisées. Publiez une version de Knowledge avant l’exécution.</value></data>
+  <data name="Queries.Snapshot.Use" xml:space="preserve"><value>Lire les Snapshots conservés</value></data>
+  <data name="Queries.Snapshot.Knowledge" xml:space="preserve"><value>Nom de la Knowledge</value></data>
+  <data name="Queries.Snapshot.KnowledgeUid" xml:space="preserve"><value>UID de la Knowledge</value></data>
+  <data name="Queries.Snapshot.Projection" xml:space="preserve"><value>Nom de la Projection</value></data>
+  <data name="Queries.Snapshot.ProjectionUid" xml:space="preserve"><value>UID de la Projection</value></data>
+  <data name="Queries.Snapshot.Unit" xml:space="preserve"><value>Nom de l’unité</value></data>
+  <data name="Queries.Snapshot.Major" xml:space="preserve"><value>Version majeure de la Knowledge</value></data>
+  <data name="Queries.Snapshot.Members" xml:space="preserve"><value>Contributions autorisées, séparées par des virgules</value></data>
+  <data name="Queries.Snapshot.Current" xml:space="preserve"><value>Snapshot courant</value></data>
+  <data name="Queries.Snapshot.Exact" xml:space="preserve"><value>Snapshot exact</value></data>
+  <data name="Queries.Snapshot.Both" xml:space="preserve"><value>Snapshot courant ou exact</value></data>
+  <data name="Queries.Snapshot.Fixed" xml:space="preserve"><value>Snapshot fixe</value></data>
+  <data name="Queries.Snapshot.Discovery" xml:space="preserve"><value>Lister les Snapshots autorisés</value></data>
+  <data name="Queries.Snapshot.Invalid" xml:space="preserve"><value>Vérifiez les noms, les UID, la version majeure, les contributions et les modes de sélection.</value></data>
+  <data name="Queries.Snapshot.Tool" xml:space="preserve"><value>Publier un Tool de Snapshot</value></data>
+  <data name="Queries.Snapshot.Approval" xml:space="preserve"><value>Choisissez un Tool déclaré dans la version sélectionnée. La liste des Snapshots et la lecture du contenu exigent des autorisations distinctes.</value></data>
+  <data name="Queries.Snapshot.ToolName" xml:space="preserve"><value>Nom du Tool déclaré</value></data>
+  <data name="Queries.Snapshot.Release" xml:space="preserve"><value>Version de Knowledge approuvée</value></data>
+  <data name="Queries.Snapshot.Member" xml:space="preserve"><value>Contribution</value></data>
+  <data name="Queries.Snapshot.Mode" xml:space="preserve"><value>Sélection autorisée</value></data>
+  <data name="Queries.Snapshot.SnapshotId" xml:space="preserve"><value>Identifiant du Snapshot</value></data>
+  <data name="Queries.Snapshot.Artifact" xml:space="preserve"><value>Identifiant de l’Artifact (facultatif)</value></data>
+  <data name="Queries.Snapshot.Follow" xml:space="preserve"><value>Suivre les versions compatibles de cette majeure</value></data>
+  <data name="Queries.Snapshot.Rejected" xml:space="preserve"><value>Échec de la publication. Vérifiez la version, le Tool et la sélection autorisée.</value></data>
+  <data name="Queries.Snapshot.PublishedOnly" xml:space="preserve"><value>Sélectionnez une version publiée de la Query pour lire un Snapshot.</value></data>
+  <data name="Queries.Snapshot.Unambiguous" xml:space="preserve"><value>Résoudre uniquement si la contribution est unique</value></data>
+  <data name="Queries.Snapshot.Omit" xml:space="preserve"><value>Laissez vide pour le Snapshot courant.</value></data>
+  <data name="Queries.Snapshot.None" xml:space="preserve"><value>Aucun Snapshot autorisé trouvé.</value></data>
+  <data name="Queries.Snapshot.Rights" xml:space="preserve"><value>Autoriser ces options pour la version courante et les mises à jour compatibles.</value></data>
 </root>

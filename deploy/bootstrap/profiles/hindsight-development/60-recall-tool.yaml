@@ -1,0 +1,7 @@
+apiVersion: agentstration.io/v1
+kind: StoreToolActivation
+metadata: { name: hindsight-recall }
+definition:
+  profile: { name: hindsight-recall, scopeRef: /instance }
+  version: 1.0.0
+  operation: { operation: recall }

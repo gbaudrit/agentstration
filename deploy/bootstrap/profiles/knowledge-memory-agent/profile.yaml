@@ -1,0 +1,7 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata: { name: knowledge-memory-agent }
+definition:
+  displayName: Investigation agent information bindings
+  description: Binds an Agent to an approved operation and a private Store profile from the offline Knowledge example.
+  targetScope: instance

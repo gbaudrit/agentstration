@@ -15,6 +15,8 @@ public sealed class DataSourceQueryToolResolver(InternalMcpToolProjectionService
 {
     public Task<ToolRelayTarget> ResolveAsync(ResourceScopeRef consumer, CancellationToken ct) =>
         ResolveAsync(consumer, DataSourceQueryToolDefinitionProvider.Name, ct);
+    public Task<ToolRelayTarget> ResolveSnapshotAsync(ResourceScopeRef consumer, CancellationToken ct) =>
+        ResolveAsync(consumer, SnapshotQueryToolDefinitionProvider.Name, ct);
     public Task<ToolRelayTarget> ResolveGovernedAsync(ResourceScopeRef consumer, CancellationToken ct) =>
         ResolveAsync(consumer, GovernedDataSourceQueryToolDefinitionProvider.Name, ct);
 
@@ -92,7 +94,12 @@ public sealed class DataSourceQueryMcpTool(DataSourceQueryService queries, ICurr
             var acquisition = input.TryGetProperty("acquisition", out var fixedAcquisition) ? fixedAcquisition.Deserialize<DataSourceQueryAcquisitionPin>(Json) : null;
             var contract = input.TryGetProperty("contract", out var expected) ? expected.GetString() : null;
             var followCompatible = input.TryGetProperty("followCompatible", out var follow) && follow.GetBoolean();
-            return JsonSerializer.SerializeToElement(await queries.ExecuteAsync(query, request, contract, acquisition, followCompatible, ct), Json);
+            return JsonSerializer.SerializeToElement(await queries.ExecuteAsync(query, request, contract, acquisition, followCompatible, invocation.ContextPreparationId, ct, throughTool: true), Json);
+        }
+        catch (DataSourceValidationException e) when (e.Code == "data_source_document_acquisition_unavailable")
+        {
+            throw new ToolDefinitionInvocationException(e.Code,
+                "No retained acquisition is available for this Query. Verify that a successful Data Source acquisition is retained in the Query's scope.");
         }
         catch (DataSourceValidationException e) { throw new ToolDefinitionInvocationException(e.Code, "The published Data Source Query failed."); }
         catch (DataSourceAcquisitionException e) { throw new ToolDefinitionInvocationException(e.Code, "The acquisition is unavailable."); }

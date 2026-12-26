@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Identity.Contracts;
 
 public sealed record PersonalAccessToken(
@@ -33,4 +35,18 @@ public interface IPersonalAccessTokenStore
 public sealed record AuthorizationRestriction(
     Guid PersonalAccessTokenId,
     Guid WorkspaceId,
-    IReadOnlySet<string> Permissions);
+    IReadOnlySet<string> Permissions)
+{
+    public static AuthorizationRestriction? FromEvidence(ExecutionDelegationEvidence? evidence) =>
+        evidence is null ? null : new(evidence.TokenUid, evidence.WorkspaceUid, evidence.PermissionCeiling.ToHashSet(StringComparer.Ordinal));
+
+    public static bool IsCurrent(ExecutionDelegationEvidence evidence, PersonalAccessToken? current, Guid principal,
+        Guid workspaceId, DateTimeOffset now) =>
+        principal != Guid.Empty && evidence.TokenUid != Guid.Empty && evidence.WorkspaceUid == workspaceId
+        && evidence.PermissionCeiling.Count > 0 && current is { RevokedAt: null } && current.Id == evidence.TokenUid
+        && current.PrincipalId == principal && current.WorkspaceId == workspaceId && current.ExpiresAt > now
+        && evidence.PermissionCeiling.All(current.Permissions.Contains);
+
+    public ExecutionDelegationEvidence ToExecutionEvidence() =>
+        new(PersonalAccessTokenId, WorkspaceId, Permissions.Order(StringComparer.Ordinal).ToArray());
+}

@@ -118,6 +118,7 @@ internal static class StandaloneHostServiceCollectionExtensions
         services.AddHostedService<RuntimeDeferredToolWorker>();
         services.AddHostedService<FlowRunRecoveryWorker>();
         services.AddHostedService<SourceRefreshWorker>();
+        services.AddHostedService<StoreRetirementWorker>();
         return services;
     }
 

@@ -30,7 +30,7 @@ public sealed record DataSourceDocumentSelection
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ReadModelRevisionUid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public DataSpaceMaterializationReference? DataSpacePublication { get; init; }
+    public StoreMaterializationReference? StorePublication { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Direct { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool PreferCompatibleModel { get; init; }
 }
@@ -59,7 +59,7 @@ public sealed record DataSourceDocumentQueryResult(string AcquisitionId, Guid Ac
 {
     public string? ArtifactId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? DataSpaceUid { get; init; }
+    public Guid? StoreUid { get; init; }
     public IReadOnlyList<DataSourceDocumentRecord> Records { get; init; } = [];
 }
 public sealed record DataSourceDocumentRecord(string DocumentId, int MemberOrdinal);

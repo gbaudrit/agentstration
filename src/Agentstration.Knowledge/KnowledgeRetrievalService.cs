@@ -30,6 +30,8 @@ public sealed record KnowledgeRetrievalExecutionContext(
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
     public JsonElement? SymbolicRequest { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public Func<JsonElement, JsonElement>? ProtectState { get; init; }
 }
 
@@ -60,7 +62,7 @@ public interface IKnowledgeRetrievalFlowGateway
 }
 
 public sealed class KnowledgeRetrievalService(
-    KnowledgeSourceManagementService sources,
+    ProjectionCompositionService sources,
     KnowledgeSnapshotService snapshots,
     IKnowledgeRetrievalFlowGateway flowRuns,
     ICurrentRequestContext requestContext,
@@ -80,7 +82,7 @@ public sealed class KnowledgeRetrievalService(
     public const int MaximumCitations = 200;
 
     public Task<KnowledgeRetrievalResult> SearchAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         SearchKnowledgeRequest request,
         CancellationToken cancellationToken,
         KnowledgeRetrievalInvocationOrigin origin = KnowledgeRetrievalInvocationOrigin.Api,
@@ -110,7 +112,7 @@ public sealed class KnowledgeRetrievalService(
     }
 
     public Task<KnowledgeRetrievalResult> QueryAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         QueryKnowledgeRequest request,
         CancellationToken cancellationToken,
         KnowledgeRetrievalInvocationOrigin origin = KnowledgeRetrievalInvocationOrigin.Api,
@@ -136,7 +138,7 @@ public sealed class KnowledgeRetrievalService(
     }
 
     public Task<KnowledgeRetrievalResult> ReadAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         ReadKnowledgeRequest request,
         CancellationToken cancellationToken,
         KnowledgeRetrievalInvocationOrigin origin = KnowledgeRetrievalInvocationOrigin.Api,
@@ -159,7 +161,7 @@ public sealed class KnowledgeRetrievalService(
     }
 
     public Task<KnowledgeRetrievalResult> ExecuteAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         KnowledgeSourceOperation operation,
         JsonElement request,
         string? snapshotName,
@@ -173,7 +175,7 @@ public sealed class KnowledgeRetrievalService(
             maximumItems, requiredArtifactId, origin, callerId, executionContext, cancellationToken);
 
     private async Task<KnowledgeRetrievalResult> ExecuteCoreAsync(
-        KnowledgeSourceId sourceId,
+        ProjectionId sourceId,
         KnowledgeSourceOperation operation,
         JsonElement request,
         string? snapshotName,
@@ -189,7 +191,7 @@ public sealed class KnowledgeRetrievalService(
         await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, cancellationToken);
         try
         {
-            StoredResource<KnowledgeSourceResource> source;
+            StoredResource<ProjectionResource> source;
             try
             {
                 source = await sources.ResolveForUseAsync(sourceId,
@@ -253,7 +255,7 @@ public sealed class KnowledgeRetrievalService(
                 throw Error("knowledge_retrieval_correlation_invalid", "Correlation identifiers cannot exceed 200 characters.");
             var input = JsonSerializer.SerializeToElement(new KnowledgeRetrievalInput
             {
-                KnowledgeSourceId = ToolResourceIdentity.CatalogId(source.Value.Namespace, source.Value.Name),
+                ProjectionId = ToolResourceIdentity.CatalogId(source.Value.Namespace, source.Value.Name),
                 KnowledgeSourceUid = source.Value.Uid,
                 KnowledgeSourceGeneration = source.Value.Generation,
                 Operation = operation.ToString().ToLowerInvariant(),
@@ -320,7 +322,7 @@ public sealed class KnowledgeRetrievalService(
             var result = new KnowledgeRetrievalResult
             {
                 Operation = operation,
-                KnowledgeSourceId = ToolResourceIdentity.CatalogId(source.Value.Namespace, source.Value.Name),
+                ProjectionId = ToolResourceIdentity.CatalogId(source.Value.Namespace, source.Value.Name),
                 KnowledgeSourceUid = source.Value.Uid,
                 KnowledgeSourceGeneration = source.Value.Generation,
                 SnapshotName = snapshot.Name,

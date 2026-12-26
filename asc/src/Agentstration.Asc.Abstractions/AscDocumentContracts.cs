@@ -20,7 +20,7 @@ public sealed record AscQueryProfileDescriptor(AscQueryProfileReference Referenc
 public sealed record AscDocumentSelection(string Collection, string? Publication = null)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public AscDataSpaceTarget? Target { get; init; }
+    public AscStoreTarget? Target { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PublicationDigest { get; init; }

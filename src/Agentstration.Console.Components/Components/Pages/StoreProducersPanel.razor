@@ -1,0 +1,154 @@
+@using Agentstration.Stores
+@implements IDisposable
+@inject IStoresClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+
+<FormSection Title="@T("Store.Producer.Title")">
+    @if (inventory is { } known)
+    {
+        <p role="status">@T($"Store.Producer.State.{known.State}")</p>
+        @foreach (var entry in known.Producers)
+        {
+            <section @key="entry.Binding.Uid" class="configuration-summary">
+                <strong>@entry.Binding.Configuration.Producer.Address.Name</strong>
+                <p>@T($"Store.Producer.State.{entry.State}")
+                    @if (entry.Binding.Publication is { } publication)
+                    {
+                        <time datetime="@publication.PublishedAt.ToString("O")">@publication.PublishedAt.ToString("g")</time>
+                    }
+                </p>
+                @if (entry.CanServeStale && entry.State != StoreProducerFreshness.Fresh) { <p>@T("Store.Producer.Fallback")</p> }
+                @if (CanRefresh && entry.Binding.Configuration.Freshness.RefreshOnDemand
+                    && entry.State is not (StoreProducerFreshness.Fresh or StoreProducerFreshness.Refreshing))
+                {
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="() => RefreshAsync(entry.Binding.Uid)">
+                        @T("Store.Producer.Refresh")
+                    </button>
+                }
+                @if (CanConfigure)
+                {
+                    <button type="button" class="button-secondary" disabled="@busy" @onclick="() => EditAsync(entry)">
+                        @T("Store.Producer.Edit")
+                    </button>
+                }
+            </section>
+        }
+    }
+    @if (failure is not null) { <p role="alert">@failure</p> }
+    <FormActions>
+        <button type="button" class="button-secondary" disabled="@busy" @onclick="ObserveAsync">@T("Store.Producer.Observe")</button>
+        @if (CanConfigure && !editing)
+        {
+            <button type="button" class="button-secondary" disabled="@busy" @onclick="() => EditAsync(null)">@T("Store.Producer.Add")</button>
+        }
+    </FormActions>
+    @if (editing)
+    {
+        <FormGrid>
+            <FormField Label="@T("Store.Producer.Selection")">
+                <ClearableSelect TValue="Guid?" @bind-Value="selection" Disabled="@busy">
+                    <option value="">@T("Store.Select")</option>
+                    @foreach (var candidate in candidates)
+                    {
+                        <option value="@candidate.Producer.Uid">@candidate.DisplayName · @PartitionLabel(candidate)</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+            <FormField Label="@T("Store.Producer.MaxAge")">
+                <ClearableNumber TValue="int?" @bind-Value="age" min="1" Disabled="@busy" />
+            </FormField>
+            <FormField Label="@T("Store.Producer.FallbackAge")">
+                <ClearableNumber TValue="int?" @bind-Value="fallback" min="1" Disabled="@busy" />
+            </FormField>
+            <label><input type="checkbox" @bind="onDemand" disabled="@busy" /> @T("Store.Producer.OnDemand")</label>
+        </FormGrid>
+        <FormActions>
+            <button type="button" class="button-primary" disabled="@(busy || selection is null || age is null or < 1)" @onclick="SaveAsync">@T("Store.Producer.Save")</button>
+            <button type="button" class="button-secondary" disabled="@busy" @onclick="() => editing = false">@T("Store.Retirement.Cancel")</button>
+        </FormActions>
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public ResourceSnapshot<StoreResource> Store { get; set; } = null!;
+    [Parameter] public bool CanConfigure { get; set; }
+    [Parameter] public bool CanRefresh { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private StoreProducerInventory? inventory;
+    private IReadOnlyList<StoreProducerCandidate> candidates = [];
+    private Guid? selection;
+    private Guid bindingUid;
+    private int? age, fallback;
+    private bool onDemand, editing, busy;
+    private string? failure;
+    private string T(string key) => Localizer[key].Value;
+    private ScopedResourceAddress Address => new(Store.Value.ScopeRef!.Value, Store.Value.Namespace, Store.Value.Kind, Store.Value.Name);
+
+    private string PartitionLabel(StoreProducerCandidate candidate) =>
+        Store.Value.ModelRevisions.LastOrDefault()?.EntitySets.SingleOrDefault(set => set.Uid == candidate.Scope.EntitySetUid)?.Name
+        ?? T("Store.Producer.WholeStore");
+
+    private Task ObserveAsync() => ExecuteAsync(async () => inventory = await Client.GetProducersAsync(Address, cancellation.Token));
+
+    private Task EditAsync(StoreProducerStatus? entry) => ExecuteAsync(async () =>
+    {
+        candidates = await Client.GetProducerCandidatesAsync(Address, cancellation.Token);
+        bindingUid = entry?.Binding.Uid ?? Guid.NewGuid();
+        selection = entry?.Binding.Configuration.Producer.Uid;
+        var existing = entry?.Binding.Configuration.Freshness;
+        age = existing is null ? 60 : (int)existing.MaximumAge.TotalMinutes;
+        fallback = existing?.MaximumFallbackAge is { } bound ? (int)bound.TotalMinutes : null;
+        onDemand = existing?.RefreshOnDemand ?? false;
+        editing = true;
+    });
+
+    private Task SaveAsync() => ExecuteAsync(async () =>
+    {
+        var chosen = candidates.SingleOrDefault(item => item.Producer.Uid == selection);
+        if (chosen is null || age is null or < 1) return;
+        await Client.SaveProducerAsync(Address, bindingUid,
+            new(chosen.Producer, chosen.Scope, new(TimeSpan.FromMinutes(age.Value), onDemand,
+                fallback is { } minutes ? TimeSpan.FromMinutes(minutes) : null), chosen.Materialization), Store.ETag, cancellation.Token);
+        editing = false;
+        inventory = await Client.GetProducersAsync(Address, cancellation.Token);
+        await OnChanged.InvokeAsync();
+    });
+
+    private Task RefreshAsync(Guid id) => ExecuteAsync(async () =>
+    {
+        // A missing response cannot tell us whether the refresh has already published.
+        // Only a new observation can make this command available again.
+        inventory = null;
+        try { await Client.RefreshProducerAsync(Address, id, cancellation.Token); }
+        catch (Exception exception) when (IsTimeout(exception))
+        {
+            failure = T("Store.Producer.Timeout");
+        }
+        inventory = await Client.GetProducersAsync(Address, cancellation.Token);
+        await OnChanged.InvokeAsync();
+    });
+
+    private bool IsTimeout(Exception exception) => !cancellation.IsCancellationRequested && exception is
+        OperationCanceledException or AgentstrationApiException
+        {
+            StatusCode: System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.GatewayTimeout
+        };
+
+    private async Task ExecuteAsync(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        failure = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (IsTimeout(exception)) { failure = T("Store.Producer.Timeout"); }
+        catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Conflict)
+        { failure = T("Store.Producer.Conflict"); }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        { failure = T("Store.Producer.Error"); }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

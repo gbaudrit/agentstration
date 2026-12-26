@@ -158,6 +158,15 @@ public sealed record RequestContext(
     AuthorizationRestriction? Restriction = null)
 {
     public Guid UserId => PrincipalId;
+
+    // Set by Core when a governed operation starts work on behalf of an admitted execution.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Agentstration.Resources.ExecutionOriginEvidence? VerifiedOrigin { get; init; }
+
+    public static RequestContext Resume(Guid principalId, Guid tenantId, Guid workspaceId,
+        Agentstration.Resources.ExecutionOriginEvidence? origin) =>
+        new(principalId, tenantId, workspaceId, AuthorizationRestriction.FromEvidence(origin?.Delegation))
+        { VerifiedOrigin = origin };
 }
 public enum ControlPlaneAccessMode
 {

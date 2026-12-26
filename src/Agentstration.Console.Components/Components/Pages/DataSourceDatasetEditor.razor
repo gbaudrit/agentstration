@@ -195,7 +195,7 @@
         && (!schema.TryGetProperty("required", out var required) || required.GetArrayLength() == 0);
     private string FailureMessage(string code, string? message)
     {
-        if (code is "data_space_provider_schema_validation")
+        if (code is "store_provider_schema_validation")
             return T("DatasetIngestionSchemaMismatch");
         if (code is "structured_ingestion_records_limit")
             return T("DatasetStructuredRecordLimit");
@@ -335,7 +335,7 @@
             error = null;
     }
 
-    private void SetStructuredDestination(Agentstration.DataSpaces.StructuredIngestionDesign? value)
+    private void SetStructuredDestination(Agentstration.Stores.StructuredIngestionDesign? value)
     {
         model.Structured = value;
         if (value is not null)
@@ -700,7 +700,7 @@
                     <FormField Label="@T("DatasetContentAcquisition")" Class="dataset-content-picker"><ClearableSelect TValue="string" Value="@contentAcquisitionKey" ValueExpression="@(() => contentAcquisitionKey)" ValueChanged="value => ChangeContentAcquisitionAsync(new ChangeEventArgs { Value = value })" Disabled="@(busy || !interactive)"><option value="">@T("Select")</option>@foreach (var item in ContentAcquisitions) { <option value="@item.Uid">@item.CreatedAt.ToLocalTime().ToString("g") · @item.Name</option> }</ClearableSelect></FormField>
                 }
                 @if (SelectedContentAcquisition is { ContentRetiredAt: null } selectedDocuments
-                    && (selectedDocuments.Publication?.Document is not null || selectedDocuments.Publication?.DataSpace is not null))
+                    && (selectedDocuments.Publication?.Document is not null || selectedDocuments.Publication?.Store is not null))
                 {
                     <DataSourceAcquisitionDocuments @key="selectedDocuments.Uid" Acquisition="selectedDocuments" />
                 }

@@ -117,9 +117,9 @@ public sealed partial class PackManagementService
                 throw new PackValidationException("pack_resource_api_version_unsupported", $"Resource '{resource.Path}' uses unsupported apiVersion '{resource.ApiVersion}'.");
             if (!handlers.TryGetValue(resource.Kind, out var handler))
                 throw new PackValidationException("pack_resource_kind_unsupported", $"Resource kind '{resource.Kind}' is not supported by this installation.");
-            await handler.ValidateAsync(resource, archive.Resources, cancellationToken);
-            var exists = await handler.ExistsAsync(@namespace, resource.Name, cancellationToken);
             var managed = managedKeys.Contains((resource.Kind, resource.Name));
+            await handler.ValidateAsync(resource, new(@namespace, resolvedResources, bindingPreviews, managed), cancellationToken);
+            var exists = await handler.ExistsAsync(@namespace, resource.Name, cancellationToken);
             resources.Add(new(resource.Path, resource.Kind, resource.Name, exists, managed ? PackResourceChange.Update : exists ? PackResourceChange.Conflict : PackResourceChange.Add));
             selectedHandlers.Add(resource, handler);
         }

@@ -33,8 +33,11 @@ public sealed record AepStorageAscMapping(string Profile, string McpServer, stri
 public sealed record AepStorageTypeVersion(string Version, string SchemaDigest, JsonElement ConfigurationSchema,
     string EnvelopeSchemaDigest, JsonElement EnvelopeSchema, bool RequiresConnectedService,
     IReadOnlyList<AepStorageRequirement> Requirements, AepStorageCapabilities Capabilities,
-    AepStorageLimits Limits, AepStorageAscMapping Asc, bool Deprecated = false)
+    AepStorageLimits Limits, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AepStorageAscMapping? Asc, bool Deprecated = false)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AepStorageOperationBinding>? NativeOperations { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AepStorageDocumentCapabilities? Documents { get; init; }
 }
@@ -59,6 +62,9 @@ public sealed record AepStorageBindingRequest(string ContributionId, string Vers
     JsonElement Store, IReadOnlyList<AepBoundValue> Connection, JsonElement Configuration, JsonElement Envelope,
     JsonElement DatasetRule, string AuthorizationRevision, DateTimeOffset ExpiresAt)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AepStorageOperationSelection? OperationSelection { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? DocumentCollections { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -94,6 +100,7 @@ public static class AepStorageDescriptorValidator
             && (!manifest.Capabilities.TryGetValue(AepCapabilityNames.SecretAccess, out var secretAccess)
                 || secretAccess.Version != AepProtocol.SecretAccessVersion))
             errors.Add("Secured Storage requirements need the supported Secret access capability.");
+        var servers = (manifest.Mcp?.Servers ?? []).Select(server => server.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var type in types.Take(32))
         {
             if (!TypeId(type.Id) || string.IsNullOrWhiteSpace(type.DisplayName) || type.DisplayName.Length > 200
@@ -116,15 +123,20 @@ public static class AepStorageDescriptorValidator
                     || version.Requirements.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count() != version.Requirements.Count
                     || !version.RequiresConnectedService && version.Requirements.Count != 0)
                     errors.Add("Invalid Storage requirements.");
-                if (version.Asc is not { Profile: "asc.content/1" or "asc.documents/1" } mapping || mapping.ToolPrefix is not { Length: > 0 and <= 64 }
+                if (version.Asc is { } mapping && (mapping.Profile is not ("asc.content/1" or "asc.documents/1") || mapping.ToolPrefix is not { Length: > 0 and <= 64 }
                     || mapping.Contract != AepStorageProtocol.Contract || mapping.Revision != AepStorageProtocol.ContractRevision
                     || mapping.McpProtocolVersion != AepStorageProtocol.McpProtocolVersion
                     || !mapping.ToolPrefix.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')
                     || !Member(mapping.ProviderId) || !Member(mapping.ProviderVersion)
                     || !Member(mapping.McpServer)
                     || mapping.BindingPath != AepStorageProtocol.BindingPath
-                    || !(manifest.Mcp?.Servers.Any(s => s.Id == mapping.McpServer) ?? false))
+                    || !servers.Contains(mapping.McpServer)))
                     errors.Add("Storage operations must map to a declared MCP server and the known ASC content or document profile.");
+                if (version.NativeOperations is { } native)
+                    AepStoreTypeDescriptorValidator.ValidateDirectOperations(native, servers, errors);
+                if (version.Asc is null && version.Capabilities is { } capabilities
+                    && (capabilities.List || capabilities.Stat || capabilities.Read || capabilities.Write))
+                    errors.Add("A Storage type without an ASC mapping cannot advertise ASC content operations.");
                 if (version.Documents is { } documents)
                 {
                     if (version.Asc?.Profile != "asc.documents/1"

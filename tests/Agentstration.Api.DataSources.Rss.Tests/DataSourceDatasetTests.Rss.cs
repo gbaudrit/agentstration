@@ -139,10 +139,10 @@ public sealed partial class DataSourceDatasetTests
             Assert.IsNotNull(published.Value.Graph!.Steps.OfType<TransformFlowStepDefinition>().Single(s => s.Name == "convert").Function!.Digest);
             process = new() { Flow = new("rss-content-" + suffix, FlowCallVersionStrategy.Exact, "1.0.0", ScopeRef: Owner) };
         }
-        var knowledge = await services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var knowledge = await services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "rss-knowledge-" + suffix },
             Definition = new()
@@ -154,7 +154,7 @@ public sealed partial class DataSourceDatasetTests
                 Transformations = point == "postAggregate" ? [process!, split] : []
             }
         }, default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         var projection = await services.GetRequiredService<KnowledgeProjectionService>().StartAsync(id, new(), default);
         Assert.AreEqual(KnowledgeProjectionState.Succeeded, projection.Value.State, projection.Value.ErrorMessage);
         var snapshot = (await services.GetRequiredService<KnowledgeSnapshotService>().GetActiveAsync(id, default))!.Snapshot;

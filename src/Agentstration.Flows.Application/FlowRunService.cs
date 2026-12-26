@@ -23,6 +23,7 @@ public sealed record FlowToolExecutionRequest(
     public bool? PersistToolArguments { get; init; }
     public bool? PersistToolResponses { get; init; }
     public IReadOnlyList<SecretInputReference> SecretInputs { get; init; } = [];
+    public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 
 public sealed record FlowToolExecutionResult(
@@ -122,6 +123,7 @@ public sealed record FlowRunQueueItem(string RunId, FlowRunScope Scope);
 public interface IFlowRunExecutionScope
 {
     ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken);
+    ValueTask ValidateReadAsync(FlowRunScope scope, CancellationToken cancellationToken) => ValidateAsync(scope, cancellationToken);
     IDisposable Enter(FlowRunScope scope);
 }
 
@@ -199,7 +201,8 @@ public sealed partial class FlowRunService(
     IFlowStepArtifactCapture? configuredArtifactCapture = null,
     FlowService? flowDefinitions = null,
     FlowRunTokenUsageConsolidator? configuredTokenUsageConsolidator = null,
-    FlowContentOptions? contentOptions = null)
+    FlowContentOptions? contentOptions = null,
+    IFlowRunPayloadAccess? payloadAccess = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly FlowRunExecutionOptions executionOptions = executionOptions is null

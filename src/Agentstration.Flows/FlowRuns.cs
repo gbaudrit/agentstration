@@ -15,6 +15,7 @@ public sealed record FlowRunScope(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] WorkspaceId WorkspaceId,
     Guid PrincipalId)
 {
+    [JsonIgnore] public ExecutionDelegationEvidence? Delegation { get; init; }
     public ResourceScopeRef? LogicalScopeRef { get; init; }
 
     public ResourceScopeRef ScopeRef => WorkspaceId.Value != Guid.Empty
@@ -179,8 +180,15 @@ public sealed record FlowStepRun
 
 public sealed record FlowRunParent(string RunId, string StepName);
 
-public sealed record FlowRun
+public sealed record FlowRun : IExecutionOriginRecord
 {
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ResourceAddress? ProtectedPayloadOwner { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProtectedPayloadFlowRunId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PayloadRedacted { get; init; }
     public ToolInvocationOwner? ToolInvocationOwner { get; init; }
     public DateTimeOffset? ToolExecutionDeadline { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

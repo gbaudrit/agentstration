@@ -128,6 +128,20 @@ public sealed partial class AwpWorkerClientTests
 
     [TestMethod]
     [TestCategory("Component")]
+    public async Task RequiredContextSuspensionStopsTheWorkerBeforeItsTurnStarts()
+    {
+        using var credential = Credential();
+        using var client = new AwpClient(new Uri("https://authority.test"), credential,
+            new(Guid.NewGuid()), TimeProvider.System, 0, new ContextPreparationHandler());
+        var context = new AwpAssignmentCommandContext(client.WorkerId, client.SessionId,
+            new(Guid.NewGuid(), Guid.NewGuid().ToString("D")), new(Guid.NewGuid()),
+            new(Guid.NewGuid()), "ownership-token", 1);
+        await Assert.ThrowsExactlyAsync<AwpContextSuspendedException>(() => client.OpenTurnAsync(
+            new(context, "runtime-run", ParticipantId: "agent"), Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task GovernedOperationFailurePreservesAuthorityCodeAndMessage()
     {
         using var credential = Credential();
@@ -276,6 +290,18 @@ public sealed partial class AwpWorkerClientTests
                     new(now, now.AddSeconds(45), AwpCancellationDirective.None)),
                     options: AwpProtocol.JsonOptions)
             };
+        }
+    }
+
+    private sealed class ContextPreparationHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual(AwpProtocol.OpenTurnPath, request.RequestUri?.AbsolutePath);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = JsonContent.Create(new { code = AwpProtocol.ExecutionSuspendedCode, title = "Required context is pending." })
+            });
         }
     }
 

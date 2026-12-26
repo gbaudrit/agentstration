@@ -370,7 +370,7 @@ public sealed class ToolManagementService(
 
     private static string Json(JsonElement? value) => value?.GetRawText() ?? string.Empty;
 
-    private static string ToolResourceName(string providerName, string externalId)
+    public static string ToolResourceName(string providerName, string externalId)
     {
         var normalized = new string(externalId.Select(value => char.IsLetterOrDigit(value) || value is '.' or '-' or '_' ? value : '-').ToArray());
         if (normalized.Length == 0) normalized = "tool";
