@@ -1,5 +1,6 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <ItemGroup>
+    <PackageReference Include="Moq" />
     <ProjectReference Include="../../src/Agentstration.Agents/Agentstration.Agents.csproj" />
   </ItemGroup>
 </Project>
