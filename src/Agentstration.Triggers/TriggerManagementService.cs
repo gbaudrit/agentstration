@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Security.Contracts;
 
 namespace Agentstration.Triggers;
 
@@ -184,6 +185,7 @@ public sealed class TriggerFiringService(
     ITriggerTargetValidator targets,
     ITriggerExecutionAuthorizer authorizer,
     ITriggerWorkSubmitter workSubmitter,
+    ISecurityAuditWriter audit,
     ITriggerScheduleCalculator schedules,
     TimeProvider timeProvider)
 {
@@ -199,7 +201,32 @@ public sealed class TriggerFiringService(
         StoredResource<TriggerResource> trigger;
         using (operationalContext.EnterWorkspace())
             trigger = await GetRequiredExactAsync(context.WorkspaceId, @namespace, name, cancellationToken);
-        return await FireAsync(trigger.Value, TriggerOccurrenceKind.Manual, timeProvider.GetUtcNow(), Guid.NewGuid(), cancellationToken);
+        // Keep the initiating operator separate from the Trigger's persisted Work identity.
+        var occurrenceId = Guid.NewGuid();
+        TriggerOccurrence occurrence;
+        try
+        {
+            occurrence = await FireAsync(trigger.Value, TriggerOccurrenceKind.Manual, timeProvider.GetUtcNow(), occurrenceId, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            await RecordManualAsync("interrupted", SecurityAuditOutcome.Failed);
+            throw;
+        }
+        catch (TriggerExecutionException)
+        {
+            await RecordManualAsync("rejected", SecurityAuditOutcome.Failed);
+            throw;
+        }
+
+        var submitted = occurrence.Outcome == TriggerOccurrenceOutcome.Submitted;
+        await RecordManualAsync(occurrence.Outcome.ToString().ToLowerInvariant(),
+            submitted ? SecurityAuditOutcome.Succeeded : SecurityAuditOutcome.Failed);
+        return occurrence;
+
+        Task RecordManualAsync(string result, SecurityAuditOutcome outcome) =>
+            audit.WriteAsync(new(SecurityAuditActions.TriggerRunNow, outcome, ActorPrincipalId: context.PrincipalId,
+                TenantId: context.TenantId, WorkspaceId: context.WorkspaceId, ReasonCode: $"{result}:{occurrenceId:N}"), CancellationToken.None);
     }
 
     public Task<IReadOnlyList<TriggerOccurrence>> ListHistoryAsync(Guid workspaceId, Guid triggerUid, int take, CancellationToken cancellationToken) =>
@@ -228,6 +255,8 @@ public sealed class TriggerFiringService(
             var existing = (await occurrences.ListAsync(workspaceId, trigger.Uid, 200, cancellationToken)).Single(value => value.Id == occurrenceId);
             if (existing.Outcome == TriggerOccurrenceOutcome.Pending)
             {
+                await authorizer.AuthorizeAsync(scope, cancellationToken);
+                using var recoveryScope = authorizer.Enter(scope);
                 var recovered = await workSubmitter.GetExistingAsync(workspaceId, occurrenceId, cancellationToken);
                 if (recovered is not null)
                 {
@@ -284,6 +313,8 @@ public sealed class TriggerFiringService(
     {
         var executionScope = trigger.Definition.ExecutionScope
             ?? throw new TriggerExecutionException("trigger_identity_missing", "The Trigger has no execution identity.");
+        // A late confirmation updates its own history, never the schedule of a newer occurrence.
+        if (trigger.Observed.LastScheduledAt > occurrence.ScheduledAt) return;
         var lastOutcome = occurrence.Outcome switch
         {
             TriggerOccurrenceOutcome.Submitted => TriggerLastOutcome.Submitted,

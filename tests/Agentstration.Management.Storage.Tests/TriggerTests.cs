@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Agentstration.Application.Work;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
@@ -6,15 +7,22 @@ using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Flows;
 using Agentstration.Infrastructure.Triggers;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
+using Agentstration.Security.Contracts;
 using Agentstration.Triggers;
+using Agentstration.Work;
+using Agentstration.Work.Storage.Abstractions;
+using Agentstration.Work.Storage.Sqlite;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace Agentstration.Management.Tests;
 
@@ -153,6 +161,168 @@ public sealed class TriggerTests
         Assert.AreEqual(first.TriggerUid, next.TriggerUid);
         Assert.HasCount(3, new[] { first.Id, manual.Id, next.Id }.Distinct().ToArray());
         Assert.AreEqual(3, fixture.Work.Submissions);
+        var audit = (RecordingAuditWriter)fixture.Services.GetRequiredService<ISecurityAuditWriter>();
+        Assert.AreEqual($"submitted:{manual.Id:N}", audit.Events.Single().ReasonCode);
+    }
+
+    [TestMethod]
+    public async Task RunNowAuditsTheOperatorIndependentlyOfTheTriggerExecutionIdentity()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var management = fixture.Services.GetRequiredService<TriggerManagementService>();
+        var firing = fixture.Services.GetRequiredService<TriggerFiringService>();
+        var audit = (RecordingAuditWriter)fixture.Services.GetRequiredService<ISecurityAuditWriter>();
+        using (fixture.Context.Push(fixture.Request))
+        {
+            await management.CreateAsync(Resource("manual", true), CancellationToken.None);
+            await management.CreateAsync(Resource("disabled", false), CancellationToken.None);
+        }
+
+        var caller = fixture.Request with { PrincipalId = Guid.NewGuid() };
+        using var scope = fixture.Context.Push(caller);
+        var submitted = await firing.RunNowAsync(ResourceNamespace.Default, "manual", CancellationToken.None);
+        Assert.AreEqual(TriggerOccurrenceOutcome.Submitted, submitted.Outcome);
+        Assert.AreEqual(fixture.Request, fixture.Work.SubmissionContext);
+        Assert.AreEqual(new SecurityAuditWrite(SecurityAuditActions.TriggerRunNow, ActorPrincipalId: caller.PrincipalId,
+            TenantId: caller.TenantId, WorkspaceId: caller.WorkspaceId, ReasonCode: $"submitted:{submitted.Id:N}"), audit.Events.Single());
+
+        fixture.Authorizer.Deny = true;
+        var failed = await firing.RunNowAsync(ResourceNamespace.Default, "manual", CancellationToken.None);
+        Assert.AreEqual(TriggerOccurrenceOutcome.Failed, failed.Outcome);
+        Assert.AreEqual(new SecurityAuditWrite(SecurityAuditActions.TriggerRunNow, SecurityAuditOutcome.Failed,
+            ActorPrincipalId: caller.PrincipalId, TenantId: caller.TenantId, WorkspaceId: caller.WorkspaceId,
+            ReasonCode: $"failed:{failed.Id:N}"), audit.Events[1]);
+
+        await Assert.ThrowsExactlyAsync<TriggerExecutionException>(() =>
+            firing.RunNowAsync(ResourceNamespace.Default, "disabled", CancellationToken.None));
+        Assert.HasCount(3, audit.Events);
+        Assert.AreEqual(SecurityAuditOutcome.Failed, audit.Events[2].Outcome);
+        Assert.AreEqual(caller.PrincipalId, audit.Events[2].ActorPrincipalId);
+        StringAssert.StartsWith(audit.Events[2].ReasonCode!, "rejected:");
+        Assert.AreEqual(1, fixture.Work.Submissions);
+    }
+
+    [TestMethod]
+    public async Task RunNowRecordsAnInterruptionWithoutConvertingItToASuccess()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        using var scope = fixture.Context.Push(fixture.Request);
+        await fixture.Services.GetRequiredService<TriggerManagementService>().CreateAsync(Resource("manual", true), CancellationToken.None);
+        var work = new Mock<ITriggerWorkSubmitter>();
+        work.Setup(value => value.SubmitAsync(It.IsAny<TriggerResource>(), It.IsAny<TriggerOccurrence>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var firing = ActivatorUtilities.CreateInstance<TriggerFiringService>(fixture.Services, work.Object);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => firing.RunNowAsync(ResourceNamespace.Default, "manual", CancellationToken.None));
+
+        var audit = (RecordingAuditWriter)fixture.Services.GetRequiredService<ISecurityAuditWriter>();
+        var interrupted = audit.Events.Single();
+        Assert.AreEqual(SecurityAuditOutcome.Failed, interrupted.Outcome);
+        Assert.AreEqual(fixture.Request.PrincipalId, interrupted.ActorPrincipalId);
+        StringAssert.StartsWith(interrupted.ReasonCode!, "interrupted:");
+    }
+
+    [TestMethod]
+    public async Task PendingReplayRecoversExistingWorkInTheAuthorizedTriggerWorkspaceAsync()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var request = fixture.Request;
+        var (occurrences, pending) = await PersistPendingOccurrenceAsync(fixture);
+        var later = pending.ScheduledAt.AddDays(1);
+        using (fixture.Context.Push(request))
+            await fixture.Services.GetRequiredService<TriggerFiringService>().FireScheduledAsync(
+                request.WorkspaceId, pending.TriggerNamespace, pending.TriggerName, later, CancellationToken.None);
+        var identities = fixture.Services.GetRequiredService<IIdentityStore>();
+        var principal = new Principal(request.PrincipalId, PrincipalKind.Human, "Owner", null, PrincipalStatus.Active, pending.ScheduledAt);
+        await identities.AddPrincipalAsync(principal, CancellationToken.None);
+        var authorization = new Mock<IAuthorizationService>(MockBehavior.Strict);
+        authorization.Setup(value => value.EnsurePermissionAsync(request, AuthorizationPermissions.RunsExecute, CancellationToken.None))
+            .Returns(Task.CompletedTask);
+        var scopes = new WorkspaceFlowRunExecutionScope(identities, authorization.Object, Mock.Of<IPlatformAuthorizationService>(), fixture.Context);
+        var authorizer = new WorkspaceTriggerExecutionAuthorizer(scopes, fixture.Context);
+
+        await using var connection = new SqliteConnection($"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
+        await connection.OpenAsync();
+        await using var services = new ServiceCollection().AddSqliteWorkPlane(connection.ConnectionString).BuildServiceProvider();
+        var repository = services.GetRequiredService<IWorkItemRepository>();
+        await repository.InitializeAsync(CancellationToken.None);
+        var work = new WorkItemService(repository, Mock.Of<IWorkExecutionGateway>(), TimeProvider.System,
+            NullLogger<WorkItemService>.Instance, [], [scopes]);
+        var submissions = new Mock<IRootFlowSubmissionAuthorizer>(MockBehavior.Strict);
+        var rootFlows = new RootFlowSubmissionService(work, repository, Mock.Of<IRootFlowTargetResolver>(),
+            Mock.Of<IRootFlowRunGateway>(), submissions.Object, [scopes]);
+        var firing = ActivatorUtilities.CreateInstance<TriggerFiringService>(fixture.Services, occurrences, authorizer,
+            new TriggerWorkSubmitter(rootFlows, repository, scopes));
+        Task<TriggerOccurrence> ReplayAsync() => firing.FireScheduledAsync(request.WorkspaceId, pending.TriggerNamespace,
+            pending.TriggerName, pending.ScheduledAt, CancellationToken.None);
+
+        using var system = fixture.Context.PushSystem();
+        var id = new WorkItemId(pending.Id);
+        await repository.CreateAsync(WorkItem.Create(id, WorkspaceId.New(), principal.Id,
+            "trigger", "Other workspace", pending.ScheduledAt), CancellationToken.None);
+        Assert.AreEqual(pending, await ReplayAsync());
+
+        await repository.CreateAsync(WorkItem.Create(id, new WorkspaceId(request.WorkspaceId), principal.Id,
+            "trigger", "Already submitted", pending.ScheduledAt), CancellationToken.None);
+        var recovered = await ReplayAsync();
+
+        Assert.AreEqual(TriggerOccurrenceOutcome.Submitted, recovered.Outcome);
+        Assert.AreEqual(id.ToString(), recovered.WorkItemId);
+        Assert.AreEqual(pending.Id, recovered.Id);
+        using (fixture.Context.Push(request))
+        {
+            var current = await fixture.Services.GetRequiredService<TriggerManagementService>().GetAsync(
+                pending.TriggerNamespace, pending.TriggerName, CancellationToken.None);
+            Assert.AreEqual(later, current!.Value.Observed.LastScheduledAt);
+        }
+        Assert.AreEqual(recovered, (await firing.ListHistoryAsync(request.WorkspaceId, pending.TriggerUid, 10, CancellationToken.None)).Single());
+        Assert.IsNull(scopes.Current);
+        Assert.AreEqual(ControlPlaneAccessMode.System, fixture.Context.AccessMode);
+
+        await identities.UpdatePrincipalAsync(principal with { Status = PrincipalStatus.Disabled }, CancellationToken.None);
+        Assert.AreEqual(recovered, await ReplayAsync());
+        authorization.Verify(value => value.EnsurePermissionAsync(request, AuthorizationPermissions.RunsExecute, CancellationToken.None), Times.Exactly(2));
+        submissions.Verify(value => value.AuthorizeAsync(It.IsAny<FlowRunScope>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [TestMethod]
+    public async Task PendingReplayRejectsRevokedIdentityBeforeWorkLookupAsync()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var (occurrences, pending) = await PersistPendingOccurrenceAsync(fixture);
+        fixture.Authorizer.Deny = true;
+        var work = new Mock<ITriggerWorkSubmitter>(MockBehavior.Strict);
+        var firing = ActivatorUtilities.CreateInstance<TriggerFiringService>(fixture.Services, occurrences, work.Object);
+
+        using var system = fixture.Context.PushSystem();
+        var denied = await Assert.ThrowsExactlyAsync<TriggerExecutionException>(() => firing.FireScheduledAsync(
+            pending.WorkspaceId, pending.TriggerNamespace, pending.TriggerName, pending.ScheduledAt, CancellationToken.None));
+
+        Assert.AreEqual("trigger_authorization_denied", denied.Code);
+        Assert.AreEqual(pending, (await firing.ListHistoryAsync(pending.WorkspaceId, pending.TriggerUid, 10, CancellationToken.None)).Single());
+        work.Verify(value => value.GetExistingAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static async Task<(ITriggerOccurrenceStore Store, TriggerOccurrence Pending)> PersistPendingOccurrenceAsync(Fixture fixture)
+    {
+        using var scope = fixture.Context.Push(fixture.Request);
+        var management = fixture.Services.GetRequiredService<TriggerManagementService>();
+        var trigger = (await management.CreateAsync(Resource("interrupted", true), CancellationToken.None)).Value;
+        var scheduledAt = new DateTimeOffset(2026, 8, 21, 6, 0, 0, TimeSpan.Zero);
+        var occurrence = new TriggerOccurrence
+        {
+            Id = TriggerFiringService.DeterministicOccurrenceId(trigger, scheduledAt),
+            TenantId = fixture.Request.TenantId,
+            WorkspaceId = fixture.Request.WorkspaceId,
+            TriggerUid = trigger.Uid,
+            Kind = TriggerOccurrenceKind.Scheduled,
+            TriggerName = trigger.Name,
+            TriggerNamespace = trigger.Namespace,
+            TriggerGeneration = trigger.Generation,
+            ScheduledAt = scheduledAt
+        };
+        var store = ActivatorUtilities.CreateInstance<SqliteTriggerOccurrenceStore>(fixture.Services);
+        Assert.IsTrue(await store.TryCreateAsync(occurrence, CancellationToken.None));
+        return (store, occurrence);
     }
 
     [TestMethod]
@@ -325,6 +495,7 @@ public sealed class TriggerTests
                 .AddSingleton<ITriggerWorkSubmitter>(work)
                 .AddSingleton<ITriggerExecutionAuthorizer>(authorizer)
                 .AddSingleton<TriggerManagementService>()
+                .AddSingleton<ISecurityAuditWriter, RecordingAuditWriter>()
                 .AddSingleton<TriggerFiringService>()
                 .BuildServiceProvider();
             await services.GetRequiredService<IResourceStore>().InitializeAsync(CancellationToken.None);
@@ -428,6 +599,17 @@ public sealed class TriggerTests
         public Task<bool> HasActiveWorkAsync(Guid workspaceId, Guid triggerUid, CancellationToken cancellationToken) => Task.FromResult(false);
         public Task<TriggerSubmission?> GetExistingAsync(Guid workspaceId, Guid occurrenceId, CancellationToken cancellationToken) => Task.FromResult<TriggerSubmission?>(null);
         public Task<TriggerSubmission> SubmitAsync(TriggerResource trigger, TriggerOccurrence occurrence, CancellationToken cancellationToken) { Submissions++; SubmissionContext = context.IsInitialized ? context.Current : null; return Task.FromResult(new TriggerSubmission(occurrence.Id.ToString())); }
+    }
+
+    private sealed class RecordingAuditWriter : ISecurityAuditWriter
+    {
+        public List<SecurityAuditWrite> Events { get; } = [];
+
+        public Task WriteAsync(SecurityAuditWrite entry, CancellationToken cancellationToken)
+        {
+            Events.Add(entry);
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class RecordingAuthorizer(CurrentRequestContext context) : ITriggerExecutionAuthorizer

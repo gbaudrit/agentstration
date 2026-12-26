@@ -1,4 +1,4 @@
-# ADR-0326 — Attribute inclusive execution usage through durable links
+# ADR-0327 — Attribute inclusive execution usage through durable links
 
 ## Status
 
