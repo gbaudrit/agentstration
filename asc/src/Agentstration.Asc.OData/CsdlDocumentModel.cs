@@ -56,7 +56,9 @@ public sealed class CsdlDocumentModel
     {
         var before = previous.EntitySet.EntityType;
         var after = EntitySet.EntityType;
-        AscValidation.Require(before.Key().Single().Name == after.Key().Single().Name,
+        var oldKey = before.Key().Single();
+        var newKey = after.Key().Single();
+        AscValidation.Require(oldKey.Name == newKey.Name && HaveSameDefault(oldKey, newKey),
             "incompatible_model", "An adopted entity key cannot change.");
         EnsureProperties(before, after);
         var beforeNavigation = before.NavigationProperties().SingleOrDefault();
@@ -73,8 +75,10 @@ public sealed class CsdlDocumentModel
             AscValidation.Require(next.FindProperty(oldProperty.Name) is IEdmStructuralProperty,
                 "incompatible_model", "An adopted property cannot be removed.");
             var newProperty = (IEdmStructuralProperty)next.FindProperty(oldProperty.Name);
-            AscValidation.Require(HaveSameDefault(oldProperty, newProperty),
-                "incompatible_model", "An adopted property default cannot change.");
+            // The read revision owns its validated default. Retain the strategy for
+            // missing values so an earlier valid record cannot become unreadable.
+            AscValidation.Require((oldProperty.DefaultValueString is null) == (newProperty.DefaultValueString is null),
+                "incompatible_model", "An existing property must retain its default strategy.");
             EnsureType(oldProperty.Type, newProperty.Type);
         }
         foreach (var newProperty in next.StructuralProperties().Where(property => previous.FindProperty(property.Name) is null))
@@ -133,8 +137,10 @@ public sealed class CsdlDocumentModel
     }
 
     /// <summary>Compares effective defaults across native and legacy JSON representations.</summary>
-    private static bool HaveSameDefault(IEdmStructuralProperty previous, IEdmStructuralProperty next)
+    public static bool HaveSameDefault(IEdmStructuralProperty previous, IEdmStructuralProperty next)
     {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(next);
         if (previous.DefaultValueString == next.DefaultValueString) return true;
         return previous.DefaultValueString is { } before && next.DefaultValueString is { } after
             && JsonElement.DeepEquals(ReadDefault(before, previous.Type), ReadDefault(after, next.Type));
@@ -155,12 +161,32 @@ public sealed class CsdlDocumentModel
             if (value.ValueKind == JsonValueKind.String && type.PrimitiveKind() == EdmPrimitiveTypeKind.DateTimeOffset)
                 value = JsonSerializer.SerializeToElement(value.GetString()!.ToUpperInvariant());
             AscValidation.Require(value.ValueKind != JsonValueKind.Null, "unsupported_model", "Omit a null default on a nullable property.");
-            return Value(value, type, [], 0);
+            var result = Value(value, type, [], 0);
+            AscValidation.Require(FitsDefaultFacets(result, type), "unsupported_model", "A default exceeds a declared type facet.");
+            return result;
         }
         catch (Exception error) when (error is JsonException or AscException { Code: "invalid_input" })
         {
             throw new AscException("unsupported_model", "A default cannot be represented exactly by the target type.");
         }
+    }
+
+    private static bool FitsDefaultFacets(JsonElement value, IEdmTypeReference type)
+    {
+        if (type is IEdmStringTypeReference { MaxLength: { } limit })
+            return value.GetString()!.EnumerateRunes().Count() <= limit;
+        if (type is IEdmTemporalTypeReference { Precision: { } precision } && type.IsDateTimeOffset())
+            return precision >= 7 || value.GetDateTimeOffset().Ticks % (long)Math.Pow(10, 7 - precision) == 0;
+        if (type is not IEdmDecimalTypeReference number) return true;
+
+        // Value has already checked exact decimal conversion. A fixed scale reserves
+        // fractional places, including those omitted by a shorter literal.
+        var text = value.GetDecimal().ToString(CultureInfo.InvariantCulture).AsSpan().TrimStart('-');
+        var point = text.IndexOf('.');
+        var fraction = point < 0 ? 0 : text[(point + 1)..].TrimEnd('0').Length;
+        var whole = (point < 0 ? text : text[..point]).TrimStart('0').Length;
+        return (number.Scale is null || fraction <= number.Scale)
+            && (number.Precision is null || whole <= number.Precision - (number.Scale ?? fraction));
     }
 
     public (string ParentSet, string ForeignKey) RequiredReference(string name)

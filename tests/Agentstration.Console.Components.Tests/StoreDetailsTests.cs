@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Schemas;
@@ -333,11 +334,35 @@ public sealed class StoreDetailsTests
         Assert.IsTrue(screen.Find("[data-testid='store-adopt-submit']").HasAttribute("disabled"));
         Assert.Contains("has not been adopted yet", screen.Markup);
         screen.Find("[data-testid='store-adoption-model-version']").Change("3.0.0");
+        Assert.IsTrue(screen.Find("[data-testid=store-adopt-submit]").HasAttribute("disabled"));
+        screen.Find("[data-testid=store-adoption-preview]").Click();
+        var impact = screen.WaitForElement("[data-testid=store-adoption-impact]").TextContent;
+        StringAssert.Contains(impact, "The provider accepts model version 3.0.0");
+        StringAssert.Contains(impact, "Entries/rank");
+        StringAssert.Contains(impact, "Default changes from 7 to 8.");
+        StringAssert.Contains(impact, "Entries/note");
+        StringAssert.Contains(impact, "published Queries and Tools keep their versions");
+        Assert.AreEqual("\"1\"", api.PreviewETag);
+        var consumers = screen.WaitForElement("form#store-adoption-form .configuration-summary");
+        StringAssert.Contains(consumers.TextContent, "Feed articles");
+        StringAssert.Contains(consumers.TextContent, "Mapping feed-items, version 1.0.0");
+        Assert.DoesNotContain("version 2.0.0", consumers.TextContent);
+        Assert.DoesNotContain("Unbound feed", screen.Find("form#store-adoption-form").TextContent);
+        consumers.QuerySelector("button")!.Click();
+        screen.WaitForAssertion(() => StringAssert.Contains(screen.Find("form#store-adoption-form").TextContent, "top-news · 1.0.0"));
+        Assert.IsNull(api.Adopted);
+        screen.Find("[data-testid=store-adoption-model-version]").Change("3.0.1");
+        Assert.IsEmpty(screen.FindAll("[data-testid=store-adoption-impact]"));
+        Assert.IsTrue(screen.Find("[data-testid=store-adopt-submit]").HasAttribute("disabled"));
+        screen.Find("[data-testid=store-adoption-model-version]").Change("3.0.0");
+        screen.Find("[data-testid=store-adoption-preview]").Click();
+        screen.WaitForElement("[data-testid=store-adoption-impact]");
         Assert.IsNull(api.Adopted);
         screen.Find("form#store-adoption-form").Submit();
         screen.WaitForAssertion(() =>
         {
             Assert.IsNotNull(api.Adopted);
+            Assert.AreEqual(api.Previewed, api.Adopted);
             Assert.AreEqual("2026.1", api.Adopted.Model.Reference?.Version);
             Assert.AreEqual("3.0.0", api.Adopted.Version);
             Assert.AreEqual("fixture-schema-digest", api.Adopted.ExpectedSchemaHash);
@@ -345,6 +370,77 @@ public sealed class StoreDetailsTests
             Assert.IsEmpty(screen.FindAll("form#store-adoption-form, .required-fields-note"));
             Assert.Contains("3.0.0 · Current", screen.Find("[data-testid='store-model-revision']").TextContent);
             Assert.Contains("Model version 3.0.0 adopted.", screen.Markup);
+        });
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "The provider refused this model.", "Default changes from 7 to 8.", "Some dependencies could not be checked.")]
+    [DataRow("fr-FR", "Le fournisseur a refusé ce modèle.", "La valeur par défaut passe de 7 à 8.", "Certaines dépendances n’ont pas pu être vérifiées.")]
+    public void RefusedPreviewBlocksAdoptionAndRetryShowsTheLocalizedImpact(string culture, string refusal, string change, string unavailable)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new StoreApi { RefusePreview = true, DenyProducerInventory = true };
+        using var context = Console(api);
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        navigation.NavigateTo("/stores/existing?context=%2Finstance#model");
+        SetupSections(context, navigation.Uri);
+        var screen = context.Render<StoreDetails>(parameters => parameters.Add(page => page.Name, "existing"));
+        screen.WaitForElement("[data-testid=store-open-adoption]").Click();
+        screen.WaitForElement("[data-testid=store-adoption-schema]").Change(api.Schema.Uid.ToString());
+        screen.WaitForElement("[data-testid=store-adoption-schema-version] option[value='2026.1']");
+        screen.Find("[data-testid=store-adoption-schema-version]").Change("2026.1");
+        screen.Find("[data-testid=store-adoption-model-version]").Change("3.0.0");
+        screen.Find("[data-testid=store-adoption-preview]").Click();
+        screen.WaitForAssertion(() => StringAssert.Contains(screen.Find("[role=alert]").TextContent, refusal));
+        Assert.IsTrue(screen.Find("[data-testid=store-adopt-submit]").HasAttribute("disabled"));
+        screen.Find("form#store-adoption-form").Submit();
+        Assert.IsNull(api.Adopted);
+        api.RefusePreview = false;
+        screen.Find("[data-testid=store-adoption-preview]").Click();
+        StringAssert.Contains(screen.WaitForElement("[data-testid=store-adoption-impact]").TextContent, change);
+        Assert.IsFalse(screen.Find("[data-testid=store-adopt-submit]").HasAttribute("disabled"));
+        screen.WaitForAssertion(() => StringAssert.Contains(screen.Find("form#store-adoption-form").TextContent, unavailable));
+        Assert.DoesNotContain("Feed articles", screen.Markup);
+        Assert.IsNull(api.Adopted);
+    }
+
+    [TestMethod]
+    public void RecreatedProducerAtTheSameAddressDoesNotRevealTheOriginalBinding()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var api = new StoreApi();
+        using var context = Console(api);
+        var original = api.Existing();
+        var binding = original.Producers.Single();
+        var config = binding.Configuration;
+        var store = original with
+        {
+            Producers = [binding with { Configuration = config with { Producer = config.Producer with { Uid = Guid.NewGuid() } } }]
+        };
+        var panel = context.Render<StoreAdoptionSources>(parameters => parameters.Add(page => page.Store, store));
+        panel.WaitForAssertion(() => StringAssert.Contains(panel.Find("[role=status]").TextContent, "Some dependencies could not be checked."));
+        Assert.DoesNotContain("Feed articles", panel.Markup);
+        Assert.DoesNotContain("feed-items", panel.Markup);
+        Assert.IsEmpty(panel.FindAll("button"));
+    }
+
+    [TestMethod]
+    [DataRow(true, "The Query inventory is unavailable.", "top-news · 1.0.0", "Latest headlines")]
+    [DataRow(false, "The Tool inventory is unavailable.", "Latest headlines", "top-news")]
+    public void VisibleInventoryRemainsAvailableWhenAccessToTheOtherIsDenied(
+        bool denyQueries, string denied, string visible, string hidden)
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var api = new StoreApi { DenyQueries = denyQueries, DenyTools = !denyQueries };
+        using var context = Console(api);
+        var panel = context.Render<StoreAdoptionSources>(parameters => parameters.Add(page => page.Store, api.Existing()));
+        panel.WaitForElement("button").Click();
+        panel.WaitForAssertion(() =>
+        {
+            var text = panel.Find(".configuration-summary").TextContent;
+            StringAssert.Contains(text, denied);
+            StringAssert.Contains(text, visible);
+            Assert.DoesNotContain(hidden, text);
         });
     }
 
@@ -382,6 +478,7 @@ public sealed class StoreDetailsTests
         context.Services.AddSingleton<ConsoleContextState>();
         context.Services.AddSingleton(_ => new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") });
         context.Services.AddSingleton<IStoresClient, StoresApiClient>();
+        context.Services.AddSingleton<IDataSourcesClient, DataSourcesApiClient>();
         context.Services.AddSingleton<IStoragesClient, StoragesApiClient>();
         context.Services.AddSingleton<ISchemasClient, SchemasApiClient>();
         return context;
@@ -401,6 +498,12 @@ public sealed class StoreDetailsTests
         public bool RejectCatalog { get; init; }
         public int ReadCount { get; private set; }
         public int CatalogReads { get; private set; }
+        public AdoptStoreModelRequest? Previewed { get; private set; }
+        public string? PreviewETag { get; private set; }
+        public bool RefusePreview { get; set; }
+        public bool DenyProducerInventory { get; init; }
+        public bool DenyQueries { get; init; }
+        public bool DenyTools { get; init; }
         public AdoptStoreModelRequest? Adopted { get; private set; }
         public string? AdoptionETag { get; private set; }
         public StoreModelRevision FirstRevision { get; } = Revision("1.0.0", Csdl(false));
@@ -555,6 +658,46 @@ public sealed class StoreDetailsTests
                     if (TimeoutObservation && ProducerReads == 2)
                         return new(HttpStatusCode.GatewayTimeout) { Content = JsonContent.Create(new { title = "Timeout" }) };
                     return Reply(ProducerState());
+                case "/api/stores/existing/producer-candidates":
+                    if (DenyProducerInventory)
+                        return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = "store_access_denied" }) };
+                    return Reply(new StoreProducerCandidate[] {
+                        new(BoundProducer with { Generation = 2 }, "Feed articles", new(),
+                            PinnedMapping with { Version = "2.0.0", Fingerprint = "other" }),
+                        new(new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+                            DataSourceResourceKinds.DataSource, "other"), otherProducer, 1), "Unbound feed", new(), null) });
+                case "/api/datasourcequeries":
+                case "/api/datasourcequeries/tools":
+                    var selector = QueryHelpers.ParseQuery(request.RequestUri.Query);
+                    Assert.AreEqual(ProducerUid.ToString(), selector["sourceUid"].ToString());
+                    Assert.AreEqual(ResourceScopeRef.Instance.Value, selector["scopeRef"].ToString());
+                    bool tools = request.RequestUri.AbsolutePath.EndsWith("/tools", StringComparison.Ordinal);
+                    if (tools ? DenyTools : DenyQueries)
+                        return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = "forbidden" }) };
+                    return tools
+                        ? Reply(new DataSourceQueryToolPublication[] { new(new("top-news", ResourceScopeRef.Instance, ResourceNamespace.Default),
+                            Guid.NewGuid(), "news-query", "1.0.0", "1.0.0", null) })
+                        : Reply(new DataSourceQueryResource[] { new()
+                        {
+                            ApiVersion = ResourceApiVersions.CoreV1, Kind = DataSourceResourceKinds.DataSourceQuery,
+                            ScopeRef = ResourceScopeRef.Instance, Metadata = new() { Name = "news-query" },
+                            Definition = new()
+                            {
+                                DisplayName = "Latest headlines", Query = Empty, Selection = new()
+                                {
+                                    Source = new("feed", ResourceScopeRef.Instance, ResourceNamespace.Default),
+                                    SourceUid = ProducerUid, AcquisitionScope = ResourceScopeRef.Instance,
+                                    Contract = new(new StorageQueryProfilePin("odata/4.01", "1.0", "odata-options+json", "model"))
+                                }
+                            }
+                        } });
+                case "/api/stores/existing/adopt/preview":
+                    PreviewETag = request.Headers.IfMatch.Single().Tag;
+                    Previewed = await request.Content!.ReadFromJsonAsync<AdoptStoreModelRequest>(cancellationToken);
+                    if (RefusePreview)
+                        return new(HttpStatusCode.UnprocessableEntity) { Content = JsonContent.Create(new { code = "store_provider_model_incompatible" }) };
+                    return Reply(new StoreModelAdoptionPreview("2.0.0", Previewed!.Version, Previewed.ExpectedSchemaHash!,
+                        [new("Entries", "rank", false, "7", "8"), new("Entries", "note", true)], 1, 1, 1));
                 case "/api/stores/existing/adopt":
                     AdoptionETag = request.Headers.IfMatch.Single().Tag;
                     Adopted = await request.Content!.ReadFromJsonAsync<AdoptStoreModelRequest>(cancellationToken);
@@ -578,9 +721,18 @@ public sealed class StoreDetailsTests
             ]);
         }
 
-        private StoreResource Existing() => Resource(new("existing", "Existing Store", ResourceScopeRef.Instance))
-            with
-        { ModelRevisions = [FirstRevision, LatestRevision] };
+        private StoreProducerReference BoundProducer => new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            DataSourceResourceKinds.DataSource, "feed"), ProducerUid, 1);
+
+        private DataMaterializationReference PinnedMapping { get; } = new(new(ResourceScopeRef.Instance, ResourceNamespace.Default,
+            DataMaterializationKinds.DataMaterialization, "feed-items"), Guid.NewGuid(), "1.0.0", "mapping");
+
+        public StoreResource Existing() => Resource(new("existing", "Existing Store", ResourceScopeRef.Instance)) with
+        {
+            ModelRevisions = [FirstRevision, LatestRevision],
+            Producers = [new(Guid.NewGuid(), new(BoundProducer, new(LatestRevision.EntitySets.Single().Uid),
+                new(TimeSpan.FromMinutes(10), false), PinnedMapping))]
+        };
 
         private static StoreModelRevision Revision(string version, JsonElement schema) => new(Guid.NewGuid(), version,
             new("/model", SchemaFormatIds.CsdlJson, "4.01", schema, "fixture-schema-digest",

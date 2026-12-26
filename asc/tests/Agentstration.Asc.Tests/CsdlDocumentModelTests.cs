@@ -54,12 +54,33 @@ public sealed class CsdlDocumentModelTests
     }
 
     [TestMethod]
+    public void RepresentableDefaultsKeepTheirExactValuesWithinDeclaredFacets()
+    {
+        var defaults = Model("""
+            "label":{"$MaxLength":3,"$DefaultValue":"ab🎉"},
+            "amount":{"$Type":"Edm.Decimal","$Precision":4,"$Scale":2,"$DefaultValue":-99.990},
+            "ratio":{"$Type":"Edm.Decimal","$Precision":2,"$Scale":2,"$DefaultValue":0.01},
+            "when":{"$Type":"Edm.DateTimeOffset","$Precision":2,"$DefaultValue":"2026-03-01T10:20:30.120+01:00"}
+            """).HistoricalDefaults();
+        Assert.AreEqual("ab🎉", defaults.GetProperty("label").GetProperty("value").GetString());
+        Assert.AreEqual(-99.99m, defaults.GetProperty("amount").GetProperty("value").GetDecimal());
+        Assert.AreEqual(0.01m, defaults.GetProperty("ratio").GetProperty("value").GetDecimal());
+        Assert.AreEqual("2026-03-01T10:20:30.120+01:00", defaults.GetProperty("when").GetProperty("value").GetString());
+    }
+
+    [TestMethod]
     [DataRow("""{"$Type":"Edm.Int64","$DefaultValue":"invalid"}""")]
     [DataRow("""{"$Type":"Edm.Int32","$DefaultValue":2147483648}""")]
     [DataRow("""{"$Type":"Edm.Decimal","$DefaultValue":"1.00000000000000000000000000001"}""")]
     [DataRow("""{"$Type":"Edm.Boolean","$Nullable":true,"$DefaultValue":"null"}""")]
     [DataRow("""{"$Type":"Edm.String","$DefaultValue":7}""")]
     [DataRow("""{"$Type":"Edm.DateTimeOffset","$DefaultValue":"2026-03-01T10:20:30"}""")]
+    [DataRow("""{"$Type":"Edm.String","$MaxLength":3,"$DefaultValue":"abcd"}""")]
+    [DataRow("""{"$Type":"Edm.Decimal","$Precision":4,"$Scale":2,"$DefaultValue":100}""")]
+    [DataRow("""{"$Type":"Edm.Decimal","$Precision":4,"$Scale":2,"$DefaultValue":1.234}""")]
+    [DataRow("""{"$Type":"Edm.Decimal","$Precision":3,"$DefaultValue":"12.34"}""")]
+    [DataRow("""{"$Type":"Edm.DateTimeOffset","$Precision":2,"$DefaultValue":"2026-03-01T10:20:30.123+01:00"}""")]
+    [DataRow("""{"$Type":"Edm.DateTimeOffset","$Precision":0,"$DefaultValue":"2026-03-01T10:20:30.001Z"}""")]
     public void MalformedDefaultsAreRejectedWhenCheckingTheModel(string property)
     {
         var error = Assert.ThrowsExactly<AscException>(() => Model("\"x\":" + property));

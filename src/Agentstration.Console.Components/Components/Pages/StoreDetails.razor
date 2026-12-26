@@ -84,6 +84,7 @@ else
     private int adoptionRequest;
     private Guid? inspectedRevisionUid;
     private string? adoptionError, adoptedVersion;
+    private StoreModelAdoptionPreview? impact;
     private readonly CreationDraft creation = new();
     private AdoptionDraft adoption = new();
     private EditContext? creationContext, adoptionContext;
@@ -123,8 +124,10 @@ else
     private string ModelUrl => Navigation.Uri.Split('#')[0] + "#model";
     private SchemaVersionResource? Candidate => versions.SingleOrDefault(version => version.Version == adoption.SchemaVersion);
     private bool ModelVersionExists => space?.Value.ModelRevisions.Any(revision => revision.Version == adoption.ModelVersion.Trim()) == true;
-    private bool CanAdopt => CanWrite && adoptionOpen && !busy && !catalogLoading && !versionsLoading && Candidate is not null
+    private bool CanPreview => CanWrite && adoptionOpen && !busy && !catalogLoading && !versionsLoading && Candidate is not null
         && !string.IsNullOrWhiteSpace(adoption.ModelVersion) && !ModelVersionExists;
+    private bool CanAdopt => CanPreview && impact is not null && impact.Version == adoption.ModelVersion.Trim()
+        && impact.DefinitionHash == Candidate?.DefinitionHash;
     private bool HasAdoptionDraft => adoptionOpen && (adoption.SchemaUid is not null || AdoptionContext.IsModified());
 
     private RenderFragment ConfigurationSummary(StoreResource saved) => @<CollectionView TItem="(string Label, string Value)"
@@ -232,7 +235,7 @@ else
         FieldLabels="AdoptionLabels" OnValidSubmit="_ => AdoptAsync()" Busy="busy" ReadOnly="@(!CanWrite)">
         <FormGrid>
             <FormField Label="@T("Store.Schema")" Required="true">
-                <ChildContent><ClearableSelect TValue="Guid?" @bind-Value="adoption.SchemaUid" @bind-Value:after="ReadVersionsAsync" data-testid="store-adoption-schema">
+                <ChildContent><ClearableSelect TValue="Guid?" @bind-Value="adoption.SchemaUid" @bind-Value:after="ReadVersionsAsync" disabled="@busy" data-testid="store-adoption-schema">
                     <option value="">@T("Store.Select")</option>
                     @foreach (var schema in models)
                     {
@@ -242,14 +245,14 @@ else
                 <Validation><ValidationMessage For="@(() => adoption.SchemaUid)" /></Validation>
             </FormField>
             <FormField Label="@T("Store.PublishedSchemaVersion")" Required="true">
-                <ChildContent><ClearableSelect TValue="string" @bind-Value="adoption.SchemaVersion" disabled="@(versionsLoading || versions.Count == 0)" data-testid="store-adoption-schema-version">
+                <ChildContent><ClearableSelect TValue="string" @bind-Value="adoption.SchemaVersion" @bind-Value:after="ClearImpact" disabled="@(busy || versionsLoading || versions.Count == 0)" data-testid="store-adoption-schema-version">
                     <option value="">@T(versionsLoading ? "Store.LoadingVersions" : "Store.Select")</option>
                     @foreach (var version in versions) { <option value="@version.Version">@version.Version</option> }
                 </ClearableSelect></ChildContent>
                 <Validation><ValidationMessage For="@(() => adoption.SchemaVersion)" /></Validation>
             </FormField>
             <FormField Label="@T("Store.ModelVersion")" Required="true">
-                <ChildContent><ClearableText @bind-Value="adoption.ModelVersion" data-testid="store-adoption-model-version" /></ChildContent>
+                <ChildContent><ClearableText @bind-Value="adoption.ModelVersion" @bind-Value:after="ClearImpact" Disabled="@busy" data-testid="store-adoption-model-version" /></ChildContent>
                 <Validation>
                     <ValidationMessage For="@(() => adoption.ModelVersion)" />
                     @if (ModelVersionExists) { <span class="field-error">@T("Store.ModelVersionExists")</span> }
@@ -266,8 +269,48 @@ else
                 <StoreModelSchema Content="candidate.Content" Dialect="@candidate.Dialect" />
             </FormSection>
         }
+        @if (impact is { } reviewed)
+        {
+            <FormSection Title="@T("Store.Impact")">
+                <div class="store-adoption-impact" data-testid="store-adoption-impact" role="status">
+                    <p>@Localizer["Store.ProviderAccepted", reviewed.Version]</p>
+                    @if (reviewed.PreviousVersion is { } previous)
+                    {
+                        <p>@Localizer["Store.ImpactCompared", previous]</p>
+                    }
+                    <ul>
+                        @foreach (var change in reviewed.Changes)
+                        {
+                            <li>
+                                <code>@(change.PropertyPath is { } path ? $"{change.EntitySet}/{path}" : change.EntitySet)</code>
+                                @if (change.Added)
+                                {
+                                    @T(change.PropertyPath is null ? "Store.SetAdded" : "Store.PropertyAdded")
+                                    @if (change.Default is { } value) { <span>@T("Store.PropertyDefault") <code>@value</code></span> }
+                                }
+                                else
+                                {
+                                    @Localizer["Store.DefaultChanged", change.PreviousDefault!, change.Default!]
+                                }
+                            </li>
+                        }
+                    </ul>
+                    @if (reviewed.HasMoreChanges)
+                    {
+                        <p>@Localizer["Store.ImpactTruncated", reviewed.Changes.Count]</p>
+                    }
+                    <p>@Localizer["Store.ImpactProducers", reviewed.ProducerCount, reviewed.MappingCount, reviewed.PublicationCount]</p>
+                    <p>@T("Store.ImpactRetained")</p>
+                </div>
+                <StoreAdoptionSources @key="reviewed" Store="space!.Value" />
+            </FormSection>
+        }
         <FormActions Busy="busy">
             <button type="button" class="button-secondary" @onclick="CloseAdoption" disabled="@busy">@Forms["Cancel"]</button>
+            @if (impact is null)
+            {
+                <button type="button" class="button-secondary" disabled="@(!CanPreview)" @onclick="PreviewAdoptionAsync" data-testid="store-adoption-preview">@T("Store.PreviewAdoption")</button>
+            }
             <button type="submit" class="button-primary" disabled="@(!CanAdopt)" data-testid="store-adopt-submit">@T("Store.Adopt")</button>
         </FormActions>
     </ResourceDefinitionForm>;
@@ -364,6 +407,11 @@ else
                     load = new(ResourceLoadStatus.NotFound);
                     return;
                 }
+                if (impact is not null && (space is null || space.ETag != saved.ETag || space.Value.Uid != saved.Value.Uid))
+                {
+                    ClearImpact();
+                    adoptionError = T("Store.AdoptionConflict");
+                }
                 space = saved;
             }
             load = new(ResourceLoadStatus.Ready) { HasContent = space is not null };
@@ -415,7 +463,7 @@ else
         versions = [];
         adoption = new();
         adoptionContext = null;
-        adoptionError = null;
+        ClearImpact();
     }
 
     private async Task CreateAsync(CreationWizardFinish _)
@@ -442,7 +490,7 @@ else
         var request = ++adoptionRequest;
         versions = [];
         versionsLoading = false;
-        adoptionError = null;
+        ClearImpact();
         adoption.SchemaVersion = "";
         var schema = models.SingleOrDefault(model => model.Uid == adoption.SchemaUid);
         if (schema?.ScopeRef is not { } owner) return;
@@ -461,9 +509,20 @@ else
         finally { if (request == adoptionRequest) versionsLoading = false; }
     }
 
-    private async Task AdoptAsync()
+    private void ClearImpact()
     {
-        if (!CanAdopt || space?.Value.ScopeRef is not { } owner || Candidate is not { } published) return;
+        impact = null;
+        adoptionError = null;
+    }
+
+    private Task PreviewAdoptionAsync() => CanPreview && AdoptionContext.Validate()
+        ? CheckOrAdoptAsync(preview: true) : Task.CompletedTask;
+
+    private Task AdoptAsync() => CanAdopt ? CheckOrAdoptAsync(preview: false) : Task.CompletedTask;
+
+    private async Task CheckOrAdoptAsync(bool preview)
+    {
+        if (space?.Value.ScopeRef is not { } owner || Candidate is not { } published) return;
         var observed = space;
         var request = adoptionRequest;
         busy = true;
@@ -475,8 +534,14 @@ else
                 Name = published.SchemaName, Version = published.Version, Namespace = published.SchemaNamespace, ScopeRef = published.ScopeRef
             } };
             var requested = new AdoptStoreModelRequest(adoption.ModelVersion.Trim(), published.Format, reference, published.DefinitionHash);
-            var saved = await Client.AdoptAsync(new(owner, observed.Value.Namespace, observed.Value.Kind, observed.Value.Name), requested,
-                observed.ETag, cancellation.Token);
+            var address = new ScopedResourceAddress(owner, observed.Value.Namespace, observed.Value.Kind, observed.Value.Name);
+            if (preview)
+            {
+                var reviewed = await Client.PreviewAdoptionAsync(address, requested, observed.ETag, cancellation.Token);
+                if (request == adoptionRequest && space == observed) impact = reviewed;
+                return;
+            }
+            var saved = await Client.AdoptAsync(address, requested, observed.ETag, cancellation.Token);
             if (request != adoptionRequest) return;
             space = saved;
             inspectedRevisionUid = saved.Value.ModelRevisions.LastOrDefault()?.Uid;
@@ -487,8 +552,16 @@ else
         catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or OperationCanceledException)
         {
             if (request == adoptionRequest)
-                adoptionError = T(exception is AgentstrationApiException { IsConcurrencyConflict: true }
-                    ? "Store.AdoptionConflict" : "Store.AdoptionFailed");
+            {
+                impact = null;
+                adoptionError = T(exception switch
+                {
+                    AgentstrationApiException { IsConcurrencyConflict: true } or
+                        AgentstrationApiException { ProblemCode: "store_revision_conflict" or "store_model_preview_stale" } => "Store.AdoptionConflict",
+                    AgentstrationApiException { ProblemCode: "store_provider_model_incompatible" } => "Store.ProviderRefused",
+                    _ => "Store.AdoptionFailed"
+                });
+            }
         }
         finally { busy = false; }
     }

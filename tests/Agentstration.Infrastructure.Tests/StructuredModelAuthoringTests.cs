@@ -179,6 +179,150 @@ public sealed class StructuredModelAuthoringTests
     }
 
     [TestMethod]
+    public async Task AdoptionPreviewChecksDefaultsWithoutWritingAndRechecksTheProviderBeforeRetainingARevision()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var owner = fixture.Owner;
+        var store = await fixture.CreateStoreAsync();
+        var stores = fixture.Stores;
+        var empty = await stores.GetAsync(owner, Default, store.Name, default);
+        const string title = """{"$Type":"Edm.String","$Nullable":true}""";
+        var first = await stores.AdoptAsync(owner, Default, store.Name, new("1.0.0", SchemaFormatIds.CsdlJson,
+            Model(title)), empty.ETag, default);
+        var original = first.Value.ModelRevisions.Single();
+        var set = original.EntitySets.Single();
+        var mapping = new DataMaterializationReference(new(owner, Default, DataMaterializationKinds.DataMaterialization, "feed"),
+            Guid.NewGuid(), "1.0.0", "mapping-hash");
+        var producer = new StoreProducerBinding(Guid.NewGuid(), new(new(new(owner, Default, "DataSource", "feed"), Guid.NewGuid(), 1),
+            new(set.Uid), new(TimeSpan.FromMinutes(10), false), mapping),
+            new(Guid.NewGuid(), "publication", "digest", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch));
+        fixture.Resources.Add(first.Value with { Producers = [producer] });
+
+        var second = Candidate("2.0.0", ""","rank":{"$Type":"Edm.Int64","$Nullable":true,"$DefaultValue":7}""");
+        var writes = fixture.Resources.Writes;
+        var preview = await stores.PreviewAdoptionAsync(owner, Default, store.Name, second, first.ETag, default);
+        Assert.AreEqual("1.0.0", preview.PreviousVersion);
+        Assert.AreEqual(second.ExpectedSchemaHash, preview.DefinitionHash);
+        Assert.AreEqual(new StoreModelChange("Entries", "rank", true, null, "7"), preview.Changes.Single());
+        Assert.AreEqual(1, preview.ProducerCount);
+        Assert.AreEqual(1, preview.MappingCount);
+        Assert.AreEqual(1, preview.PublicationCount);
+        Assert.AreEqual(writes, fixture.Resources.Writes);
+        var b = await stores.AdoptAsync(owner, Default, store.Name, second, first.ETag, default);
+        var third = Candidate("3.0.0", ""","rank":{"$Type":"Edm.Int64","$Nullable":true,"$DefaultValue":8}""");
+        var changed = await stores.PreviewAdoptionAsync(owner, Default, store.Name, third, b.ETag, default);
+        Assert.AreEqual(new StoreModelChange("Entries", "rank", false, "7", "8"), changed.Changes.Single());
+
+        foreach (var refused in new[]
+        {
+            Candidate("3.0.0", ""","rank":{"$Type":"Edm.Int64","$Nullable":true,"$DefaultValue":"bad"}"""),
+            Candidate("3.0.0", ""","rank":{"$Type":"Edm.Int64","$Nullable":true}"""),
+            Candidate("3.0.0", ""","rank":{"$Type":"Edm.Int32","$Nullable":true,"$DefaultValue":8}""")
+        })
+        {
+            var failure = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+                stores.PreviewAdoptionAsync(owner, Default, store.Name, refused, b.ETag, default));
+            Assert.AreEqual("store_model_incompatible", failure.Code);
+        }
+
+        fixture.Provider.SetupSequence(port => port.CheckAsync(It.Is<StoreModelTarget>(target => target.Revision.Version == "3.0.0"),
+            It.IsAny<StorageResolutionContext>(), default))
+            .ThrowsAsync(new StoreException("store_provider_model_incompatible", "Refused."))
+            .Returns(Task.CompletedTask);
+        var rejected = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            stores.AdoptAsync(owner, Default, store.Name, third, b.ETag, default));
+        Assert.AreEqual("store_provider_model_incompatible", rejected.Code);
+        Assert.AreEqual(writes + 1, fixture.Resources.Writes);
+        var c = await stores.AdoptAsync(owner, Default, store.Name, third, b.ETag, default);
+        Assert.AreEqual(writes + 2, fixture.Resources.Writes);
+        Assert.AreEqual(store.Uid, c.Value.Uid);
+        Assert.AreEqual(original, c.Value.ModelRevisions[0]);
+        Assert.AreEqual(b.Value.ModelRevisions[1], c.Value.ModelRevisions[1]);
+        Assert.AreEqual(set, c.Value.ModelRevisions[2].EntitySets.Single());
+        Assert.AreEqual(producer, c.Value.Producers.Single());
+
+        static AdoptStoreModelRequest Candidate(string version, string extra)
+        {
+            var binding = Model(title, extra);
+            var definition = binding.Inline!;
+            return new(version, definition.Format, binding,
+                JsonSchemaSelection.DefinitionHash(definition.Format, definition.Dialect, definition.Content));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("\"$Type\":\"Edm.String\",\"$MaxLength\":3", "\"abc\"", "\"abcd\"", "\"def\"")]
+    [DataRow("\"$Type\":\"Edm.Decimal\",\"$Precision\":4,\"$Scale\":2", "1.25", "123.45", "99.99")]
+    [DataRow("\"$Type\":\"Edm.Decimal\",\"$Precision\":4,\"$Scale\":2", "1.25", "1.234", "1.230")]
+    [DataRow("\"$Type\":\"Edm.DateTimeOffset\",\"$Precision\":2", "\"2026-03-01T10:20:30.12Z\"",
+        "\"2026-03-01T10:20:30.123Z\"", "\"2026-03-01T10:20:30.13Z\"")]
+    public async Task AReplacementDefaultMustFitTheUnchangedPropertyFacets(
+        string facets, string original, string invalid, string valid)
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var store = await fixture.CreateStoreAsync();
+        var stores = fixture.Stores;
+        var empty = await stores.GetAsync(fixture.Owner, Default, store.Name, default);
+        var first = await stores.AdoptAsync(fixture.Owner, Default, store.Name, Candidate("1.0.0", original), empty.ETag, default);
+        var writes = fixture.Resources.Writes;
+        var refused = Candidate("2.0.0", invalid);
+        var previewError = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            stores.PreviewAdoptionAsync(fixture.Owner, Default, store.Name, refused, first.ETag, default));
+        var adoptionError = await Assert.ThrowsExactlyAsync<StoreException>(() =>
+            stores.AdoptAsync(fixture.Owner, Default, store.Name, refused, first.ETag, default));
+        Assert.AreEqual("store_model_incompatible", previewError.Code);
+        Assert.AreEqual(previewError.Code, adoptionError.Code);
+        Assert.AreEqual(writes, fixture.Resources.Writes);
+        var accepted = Candidate("2.0.0", valid);
+        var preview = await stores.PreviewAdoptionAsync(fixture.Owner, Default, store.Name, accepted, first.ETag, default);
+        Assert.AreEqual("title", preview.Changes.Single().PropertyPath);
+        var second = await stores.AdoptAsync(fixture.Owner, Default, store.Name, accepted, first.ETag, default);
+        Assert.AreEqual(writes + 1, fixture.Resources.Writes);
+        Assert.AreEqual(first.Value.ModelRevisions.Single(), second.Value.ModelRevisions[0]);
+
+        AdoptStoreModelRequest Candidate(string version, string literal)
+        {
+            var binding = Model($"{{{facets},\"$DefaultValue\":{literal}}}");
+            var definition = binding.Inline!;
+            return new(version, definition.Format, binding,
+                JsonSchemaSelection.DefinitionHash(definition.Format, definition.Dialect, definition.Content));
+        }
+    }
+
+    [TestMethod]
+    public async Task BoundedAdoptionPreviewStillChecksEveryEntitySet()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var store = await fixture.CreateStoreAsync();
+        var original = await fixture.Stores.GetAsync(fixture.Owner, Default, store.Name, default);
+        var first = await fixture.Stores.AdoptAsync(fixture.Owner, Default, store.Name, Candidate("1.0.0", ""),
+            original.ETag, default);
+        var writes = fixture.Resources.Writes;
+        var extra = string.Concat(Enumerable.Range(1, 36).Select(index => $",\"extra{index}\":{{\"$Nullable\":true}}"));
+        var preview = await fixture.Stores.PreviewAdoptionAsync(fixture.Owner, Default, store.Name, Candidate("2.0.0", extra),
+            first.ETag, default);
+        Assert.IsTrue(preview.HasMoreChanges);
+        Assert.HasCount(StoreModelAdoptionPreview.MaximumChanges, preview.Changes);
+        Assert.AreEqual(writes, fixture.Resources.Writes);
+        fixture.Provider.Verify(port => port.CheckAsync(It.Is<StoreModelTarget>(target => target.Revision.Version == "2.0.0"),
+            It.IsAny<StorageResolutionContext>(), default), Times.Exactly(2));
+
+        static AdoptStoreModelRequest Candidate(string version, string extra)
+        {
+            var definition = Model("""{"$Type":"Edm.String"}""", extra).Inline!;
+            var content = Json(definition.Content.GetRawText().Replace("\"Entries\":",
+                """
+                "Other":{"$Collection":true,"$Type":"Fixture.Entry"},"Entries":
+                """, StringComparison.Ordinal));
+            return new(version, definition.Format, new() { Inline = definition with { Content = content } },
+                JsonSchemaSelection.DefinitionHash(definition.Format, definition.Dialect, content));
+        }
+    }
+
+    [TestMethod]
     public async Task AdoptionRejectsIncompatibleAndStaleChangesBeforePersistingAndKeepsHistoricalSetIdentity()
     {
         var fixture = new Fixture();
