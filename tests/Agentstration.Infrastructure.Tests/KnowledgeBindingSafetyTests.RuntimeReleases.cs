@@ -2,11 +2,13 @@ using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.DataSources;
 using Agentstration.DataSources.Contracts;
+using Agentstration.Flows;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Infrastructure.Runtime;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
+using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Stores;
@@ -19,13 +21,55 @@ namespace Agentstration.Infrastructure.Tests;
 public sealed partial class KnowledgeBindingSafetyTests
 {
     [TestMethod]
-    public async Task RuntimeAdmissionFollowsOrPinsOnOneInstanceAndReauthorizesTheExactReceiptAfterRetry()
+    public async Task ForEachExcludesReviewedSnapshotQueriesFromCatalogAndAdmission()
     {
         var f = new Fixture();
         var caller = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         using var request = f.Context.PushInstance(caller);
-        var releases = Releases(f);
-        var first = await releases.PublishAsync("1.0.0");
+        var release = await Releases(f).PublishAsync("1.0.0");
+        var schema = JsonSerializer.SerializeToElement(new { type = "array", items = new { type = "object" } });
+        var (address, stored, tools, offer) = await PublishSnapshotBindingAsync(f, release, schema);
+        var query = offer.Operations.Single(item => item.Operation.Operation == "query");
+        Assert.IsNotNull(query.Contract.Snapshot);
+        var visible = new Mock<IResourceStore>(MockBehavior.Strict);
+        visible.Setup(store => store.ListVisibleAsync<KnowledgeBindingResource>(Scope, KnowledgeKinds.Binding, 0,
+            It.IsAny<int>(), default)).ReturnsAsync([stored]);
+        tools.Invocations.Clear();
+        var reader = new KnowledgeCollectionSourceReader(f.Bindings, tools.Object, null!, null!, null!, f.Access,
+            visible.Object, null!, f.Context, null!);
+        Assert.IsEmpty(await reader.ListAsync(Scope, default));
+
+        var source = new FlowCollectionSource
+        {
+            Kind = reader.Kind,
+            Resource = new(address.Name, Scope, Namespace),
+            Output = query.UnitKey,
+            Operation = query.Name,
+            OutputRevision = offer.Digest
+        };
+        Assert.IsNull(await reader.ResolveAsync(source, Scope, Namespace, default));
+        var run = new FlowRun
+        {
+            Id = "run",
+            FlowId = new("read"),
+            FlowVersion = "1.0.0",
+            Scope = FlowRunScope.Instance(caller.PrincipalId),
+            VerifiedOrigin = ExecutionOriginEvidence.User(caller.PrincipalId, "run", LogicalContextKind.FlowRun),
+            Input = JsonSerializer.SerializeToElement(new { }),
+            CreatedAt = f.Clock.GetUtcNow(),
+            DefinitionSnapshot = new(Scope, new("read"), "1.0.0", null,
+                new DirectFlowDefinition(new(FlowTargetKind.Agent, "unused")), new Dictionary<string, string>(), f.Clock.GetUtcNow())
+        };
+        var denied = await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
+            reader.AdmitAsync(new(run, "loop", source with { OutputRevision = null, Operation = null }, run.Input), default));
+        Assert.AreEqual("knowledge_collection_offer_unavailable", denied.Code);
+        tools.VerifyNoOtherCalls();
+    }
+
+    private static async Task<(ScopedResourceAddress Address, StoredResource<KnowledgeBindingResource> Binding,
+        Mock<IKnowledgeUnitOperationTools> Tools, KnowledgeToolOfferPublication Offer)> PublishSnapshotBindingAsync(
+        Fixture f, KnowledgeVersionResource first, JsonElement? queryOutput = null)
+    {
         var provider = new ToolProviderResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -37,7 +81,7 @@ public sealed partial class KnowledgeBindingSafetyTests
             Definition = new() { DisplayName = "Provider", ProviderType = ToolProviderType.Mcp, Mcp = new() { Internal = true } }
         };
         f.Resources.Add(provider);
-        var contract = SeedSnapshotRelay(f, first, provider, discovery: false);
+        var contract = SeedSnapshotRelay(f, first, provider, discovery: false) with { OutputSchema = queryOutput };
         var listing = SeedSnapshotRelay(f, first, provider, discovery: true);
         var discovery = new StoreOperationRequirement(KnowledgeToolNames.ListSnapshots);
         var operation = new StoreOperationRequirement("query");
@@ -67,6 +111,19 @@ public sealed partial class KnowledgeBindingSafetyTests
         var proposal = await offers.PreviewAsync(address, default);
         var offer = await offers.PublishAsync(address, new(proposal.Digest,
             [new(unit.UnitUid, operation), new(unit.UnitUid, discovery)]), binding.ETag, default);
+        return (address, await f.Bindings.GetAsync(address, default), tools, offer);
+    }
+
+    [TestMethod]
+    public async Task RuntimeAdmissionFollowsOrPinsOnOneInstanceAndReauthorizesTheExactReceiptAfterRetry()
+    {
+        var f = new Fixture();
+        var caller = new RequestContext(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        using var request = f.Context.PushInstance(caller);
+        var releases = Releases(f);
+        var first = await releases.PublishAsync("1.0.0");
+        var (address, binding, tools, offer) = await PublishSnapshotBindingAsync(f, first);
+        var unit = binding.Value.Definition.Units.Single();
         RuntimeExecutionAgentMaterial Revise(string name, bool pinned, string selected = "query")
         {
             var requirement = new RuntimeKnowledgeRequirement("support", true, new(address, binding.Value.Uid),
@@ -153,7 +210,7 @@ public sealed partial class KnowledgeBindingSafetyTests
             var tool = admitted.Tools.Single();
             Assert.AreEqual("support_articles_" + selected, tool.Name);
             Assert.AreEqual(selected, tool.KnowledgeDataSource?.Operation);
-            Assert.AreEqual(source.Uid, tool.KnowledgeDataSource?.Uid);
+            Assert.AreEqual(unit.DataSource!.Uid, tool.KnowledgeDataSource?.Uid);
             if (tool.KnowledgeDataSource?.SnapshotRelease == "1.0.0")
                 Assert.AreEqual(first.Digest, tool.KnowledgeDataSource.ReviewedDigest);
             return tool.KnowledgeDataSource?.SnapshotRelease;
@@ -171,7 +228,7 @@ public sealed partial class KnowledgeBindingSafetyTests
         Assert.HasCount(4, receipts);
         // Keep the Tool, provider, Query, publication, source and read grant. Revoke only discovery on the binding.
         var reviewed = await f.Bindings.GetAsync(address, default);
-        var readOnly = unit with { Operations = [operation], PublishedDiscoveryTool = null };
+        var readOnly = unit with { Operations = [new("query")], PublishedDiscoveryTool = null };
         await f.Bindings.UpdateAsync(address, reviewed.Value.Definition with { Units = [readOnly] }, reviewed.ETag, default);
         var revoked = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() =>
             Admit(discover, "listing", KnowledgeToolNames.ListSnapshots));
@@ -179,7 +236,7 @@ public sealed partial class KnowledgeBindingSafetyTests
         Assert.AreEqual("1.0.0", await Admit(follow, "before"));
         Assert.HasCount(4, receipts);
         var instance = (await f.Resources.ListExactAsync<KnowledgeInstanceResource>(Scope, KnowledgeKinds.Instance, 0, 2, default)).Single();
-        Assert.AreEqual(exact, instance.Value.Configuration.Version);
+        Assert.AreEqual(KnowledgeDefinitionService.Reference(first), instance.Value.Configuration.Version);
         var current = await f.Definitions.GetAsync(ReleaseAddress, default);
         await f.Definitions.SetMajorStateAsync(ReleaseAddress, 1, KnowledgeMajorState.Retired, current.ETag, default);
         var denied = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => Admit(follow, "before"));

@@ -297,6 +297,8 @@
   <data name="FailureTitle.Execution" xml:space="preserve"><value>Échec de l’exécution du Flow</value></data>
   <data name="FailureShowDetails" xml:space="preserve"><value>Afficher les détails de l’erreur</value></data>
   <data name="FailureHideDetails" xml:space="preserve"><value>Masquer les détails de l’erreur</value></data>
+  <data name="ProcessRunReference" xml:space="preserve"><value>{0} · Clé d’unité {1}</value></data>
+  <data name="ProcessUnitKey" xml:space="preserve"><value>Clé d’unité</value></data>
   <data name="ProcessRun" xml:space="preserve"><value>Process de {0} — Unité {1}</value></data>
   <data name="SourceFlow" xml:space="preserve"><value>Flow source</value></data>
   <data name="ProcessRegion" xml:space="preserve"><value>Région de process</value></data>

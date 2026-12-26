@@ -29,7 +29,12 @@ public sealed record AgentExecutionRequest(
     ToolExecutionScope? ToolExecution = null)
 {
     public AgentDeferredToolSession? DeferredTool { get; init; }
+    public AgentConstraintSession? ConstraintSession { get; init; }
 }
+
+public sealed record AgentConstraintSession(FlowAgentConstraintReview State,
+    Func<string, JsonElement, CancellationToken, Task<FlowAgentConstraintReview>> Review);
+
 public sealed record AgentExecutionResult(
     string Output,
     string? SessionId = null,
@@ -345,8 +350,14 @@ public sealed record RuntimeQueryDispatch(string? Invocation, ResourceScopeRef? 
     public string? Version { get; init; }
 }
 
+public interface IToolDispatchGate
+{
+    ValueTask<ToolInvocationResult> DispatchAsync(Func<CancellationToken, ValueTask<ToolInvocationResult>> dispatch, CancellationToken ct);
+}
+
 public sealed record ToolExecutionContext
 {
+    [JsonIgnore] public IToolDispatchGate? DispatchGate { get; init; }
     [JsonIgnore] public RuntimeQueryDispatch? QueryDispatch { get; init; }
     [JsonIgnore] public RuntimeBoundToolExposure? BoundExposure { get; init; }
     [JsonIgnore] public RuntimeKnowledgeDataSource? KnowledgeDataSource { get; init; }

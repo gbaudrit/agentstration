@@ -283,10 +283,8 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
                     selection.Source.Namespace!.Value, DataSourceResourceKinds.DataSourceAcquisition, id), ct))?.Value;
             else
             {
-                var records = await DataSourceQueryService.ReadInventoryAsync(documentOptions.DocumentQueryMaximumInventory,
-                    (skip, take, token) => store.ListExactAsync<DataSourceAcquisitionResource>(ResourceScopeRef.Workspace(workspace.WorkspaceId),
-                        DataSourceResourceKinds.DataSourceAcquisition, skip, take, token), ct,
-                    static () => Error("data_source_document_inventory_limit"));
+                var records = await ReadAcquisitionInventoryAsync(store, workspace.WorkspaceId, documentOptions.DocumentQueryMaximumInventory,
+                    static () => Error("data_source_document_inventory_limit"), ct);
                 acquisition = records.Select(r => r.Value).Where(a => Matches(a, selection, workspace)
                     && a.State == DataSourceAcquisitionState.Succeeded && a.ContentRetiredAt is null && a.ContentRetiringAt is null && a.Content is not null
                     && (!selection.PreferCompatibleModel || selection.ReadModelRevisionUid is not null
@@ -300,6 +298,13 @@ public sealed partial class DataSourceDocumentAccessService(DataSourceAcquisitio
         _ = StructuredPublication(acquisition);
         return acquisition;
     }
+
+    /// <summary>Reads the bounded inventory within the caller's authorized resource scope.</summary>
+    public static Task<IReadOnlyList<StoredResource<DataSourceAcquisitionResource>>> ReadAcquisitionInventoryAsync(
+        IResourceStore store, Guid workspaceId, int limit, Func<Exception> limitError, CancellationToken ct) =>
+        DataSourceQueryService.ReadInventoryAsync(limit, (skip, take, token) =>
+            store.ListExactAsync<DataSourceAcquisitionResource>(ResourceScopeRef.Workspace(workspaceId),
+                DataSourceResourceKinds.DataSourceAcquisition, skip, take, token), ct, limitError);
 
     private static bool Matches(DataSourceAcquisitionResource a, DataSourceDocumentSelection s, Stream workspace) =>
         a.WorkspaceId == workspace.WorkspaceId && a.TenantId == workspace.TenantId && a.LogicalScopeRef == s.AcquisitionScope && a.DataSourceUid == s.SourceUid

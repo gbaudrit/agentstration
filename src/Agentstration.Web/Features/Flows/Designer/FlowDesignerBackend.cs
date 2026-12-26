@@ -106,6 +106,10 @@ public sealed class FlowDesignerBackend(IFlowApiClient client) : IFlowDesignerBa
         {
             throw new FlowDesignerVersionAlreadyPublishedException(request.Version, exception);
         }
+        catch (AgentstrationApiException exception) when (exception.ProblemTitle == "flow_validation_failed")
+        {
+            throw new FlowDesignerDraftInvalidException(exception);
+        }
     }
 
     public async Task<FlowRun> RunDraftAsync(FlowDesignerTarget target, CreateFlowRunRequest request, CancellationToken cancellationToken)

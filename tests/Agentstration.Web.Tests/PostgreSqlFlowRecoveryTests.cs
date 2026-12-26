@@ -52,6 +52,40 @@ public sealed class PostgreSqlFlowRecoveryTests
         Assert.IsEmpty(await repository.ReadRunEventPageAsync(other, id, first.Sequence, 1, default));
     });
 
+    [TestMethod]
+    public Task FlowVersionHistoryAndDeletionDistinguishCommonNamePrefixes() =>
+        InIsolatedDatabaseAsync(async connectionString =>
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(TimeProvider.System);
+            services.AddPostgreSqlFlowStorage(connectionString);
+            await using var provider = services.BuildServiceProvider();
+            var factory = provider.GetRequiredService<IDbContextFactory<FlowDbContext>>();
+            await using var context = await factory.CreateDbContextAsync();
+            await context.Database.MigrateAsync();
+            var repository = provider.GetRequiredService<IFlowRepository>();
+            await repository.InitializeAsync(default);
+            var owner = ResourceScopeRef.Instance;
+            var flow = new FlowId("inventory");
+            var related = new FlowId("inventory-index");
+            var definition = new DirectFlowDefinition(new(FlowTargetKind.Agent, "assistant"));
+            var metadata = new Dictionary<string, string>();
+            var now = DateTimeOffset.UtcNow;
+            foreach (var id in new[] { flow, related })
+            {
+                await repository.CreateAsync(new(owner, id, id.Value, null, "1.0.0", true, "1.0.0", definition, metadata, now, now), default);
+                await repository.CreateVersionAsync(new(owner, id, "1.0.0", null, definition, metadata, now), default);
+            }
+
+            var history = await repository.ListVersionsExactAsync(owner, flow, default);
+            Assert.HasCount(1, history);
+            Assert.AreEqual(flow, history[0].Value.FlowId);
+            await repository.DeleteExactAsync(owner, flow, (await repository.GetExactAsync(owner, flow, default))!.ETag, default);
+            Assert.IsEmpty(await repository.ListVersionsExactAsync(owner, flow, default));
+            Assert.IsNotNull(await repository.GetExactAsync(owner, related, default));
+            Assert.IsNotNull(await repository.GetVersionExactAsync(owner, related, "1.0.0", default));
+        });
+
     private static async Task InIsolatedDatabaseAsync(Func<string, Task> test)
     {
         var connectionString = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_POSTGRES");

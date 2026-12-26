@@ -1,0 +1,54 @@
+apiVersion: agentstration.io/v1
+kind: DataMaterialization
+metadata: { name: nantes-classified-records-mapping }
+definition:
+  displayName: Matérialisation des contenus classés
+  version: 1.0.0
+  draft:
+    source:
+      reference: { name: nantes-classified-records, version: 1.0.0 }
+    entityType: ClassifiedRecord
+    entitySet: ClassifiedRecords
+    selection:
+      sourcePointer: ''
+      properties:
+        - sourceName: source
+        - sourceName: provenance
+          children:
+            - sourceName: acquisitionId
+            - sourceName: acquisitionUid
+            - sourceName: publicationId
+            - sourceName: documentId
+            - sourceName: revision
+            - sourceName: classifierRunId
+        - sourceName: original
+          children:
+            - sourceName: Id
+            - sourceName: title
+            - sourceName: description
+            - sourceName: link
+            - sourceName: publishedAt
+            - sourceName: id
+            - sourceName: titre
+            - sourceName: detail
+            - sourceName: importance
+            - sourceName: status
+            - sourceName: debut
+            - sourceName: fin
+            - sourceName: lieu_nom_complet
+            - sourceName: lieu_adresse
+            - sourceName: lieu_ville
+            - sourceName: lieu_codepostal
+            - sourceName: lieu_quartier
+            - sourceName: lieu_theme
+            - sourceName: lieu_categorie
+            - sourceName: lieu_type
+            - sourceName: lieu_site_web
+            - sourceName: geolocalisation
+              children:
+                - sourceName: lon
+                - sourceName: lat
+        - sourceName: classification
+          children:
+            - sourceName: categorie
+            - sourceName: attentionImmediate

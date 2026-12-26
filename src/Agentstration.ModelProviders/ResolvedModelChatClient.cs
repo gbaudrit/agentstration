@@ -41,6 +41,8 @@ internal sealed class ResolvedModelChatClient(IChatClient inner, ModelChatClient
         effective.MaxOutputTokens ??= metadata.Generation?.MaxOutputTokens;
         effective.Seed ??= metadata.Generation?.Seed;
         effective.StopSequences ??= metadata.Generation?.StopSequences?.ToList();
+        if (effective.ResponseFormat is null && metadata.Output is { Format: not ModelOutputFormat.Text })
+            metadata.ApplyOutputOptions(effective);
         if (metadata.Reasoning is { Mode: not ReasoningMode.Automatic } reasoning
             && effective.AdditionalProperties?.ContainsKey("reasoning_enabled") != true)
         {

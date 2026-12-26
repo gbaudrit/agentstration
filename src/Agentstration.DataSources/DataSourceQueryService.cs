@@ -35,7 +35,7 @@ public sealed partial class DataSourceQueryService(IResourceStore resources, IRe
 
     internal static async Task<IReadOnlyList<StoredResource<T>>> ReadInventoryAsync<T>(
         int limit, Func<int, int, CancellationToken, Task<IReadOnlyList<StoredResource<T>>>> readPage,
-        CancellationToken ct, Func<DataSourceValidationException>? limitError = null)
+        CancellationToken ct, Func<Exception>? limitError = null)
         where T : Resource
     {
         // Both stores cap a page at 1000. Probe one extra row before filtering the inventory by owner.

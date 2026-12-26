@@ -265,6 +265,12 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             && definitionScopeRef != run.DefinitionSnapshot.ScopeRef)
             throw new RuntimeExecutionMaterialException("execution_material_drift", "The Flow Run snapshot no longer matches its immutable version and hash pins.");
 
+        if (run.DefinitionSnapshot.Graph.HasAgentConstraints()
+            && (!RuntimeExecutionMaterialVersions.SupportsAgentConstraints(assignment.ExecutionMaterialVersion)
+                || run.DefinitionSnapshot.Graph.HasOutputContractConstraint() && assignment.ExecutionMaterialVersion != RuntimeExecutionMaterialVersions.OutputContractConstraints
+                || run.TransientPayloads || run.SecretInputs.Count > 0))
+            throw new RuntimeExecutionMaterialException("agent_constraint_requires_durable_input",
+                "Agent constraints require compatible Worker material and durable invocation state.");
         var deferredWorkflow = assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow;
         if (deferredWorkflow && (run.Id != assignment.TargetRunId || run.DefinitionSnapshot.Graph is not null
             || run.DefinitionSnapshot.Definition is not OrchestrationFlowDefinition { Pattern: SequentialOrchestrationPattern { IncludeFullHistory: false } }

@@ -11,6 +11,40 @@ namespace Agentstration.Application.Tests;
 public sealed partial class FlowTests
 {
     [TestMethod]
+    public async Task FlowVersionHistoryAndDeletionUseExactIdentity()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var repository = fixture.Repository;
+        var scope = ResourceScopeRef.Instance;
+        var otherScope = ResourceScopeRef.Tenant(TestScope.TenantId);
+        var flow = new FlowId("inventory");
+        var related = new FlowId("inventory-index");
+        var namespaced = new FlowId(flow.Value, new ResourceNamespace("team"));
+        var definition = new DirectFlowDefinition(new(FlowTargetKind.Agent, "assistant"));
+        var metadata = new Dictionary<string, string>();
+        foreach (var (owner, id) in new[] { (scope, flow), (scope, related), (scope, namespaced), (otherScope, flow) })
+        {
+            await repository.CreateAsync(new(owner, id, id.Value, null, "1.0.0", true, "1.0.0", definition, metadata, Now, Now), default);
+            await repository.CreateVersionAsync(new(owner, id, "1.0.0", null, definition, metadata, Now), default);
+        }
+        await repository.CreateVersionAsync(new(scope, flow, "2.0.0", null, definition, metadata, Now), default);
+
+        var history = await repository.ListVersionsExactAsync(scope, flow, default);
+        CollectionAssert.AreEqual(new[] { "1.0.0", "2.0.0" }, history.Select(version => version.Value.Version).ToArray());
+        Assert.IsTrue(history.All(version => version.Value.FlowId == flow && version.Value.ScopeRef == scope));
+
+        var stored = await repository.GetExactAsync(scope, flow, default);
+        await repository.DeleteExactAsync(scope, flow, stored!.ETag, default);
+        Assert.IsNull(await repository.GetExactAsync(scope, flow, default));
+        Assert.IsEmpty(await repository.ListVersionsExactAsync(scope, flow, default));
+        foreach (var (owner, id) in new[] { (scope, related), (scope, namespaced), (otherScope, flow) })
+        {
+            Assert.IsNotNull(await repository.GetExactAsync(owner, id, default));
+            Assert.IsNotNull(await repository.GetVersionExactAsync(owner, id, "1.0.0", default));
+        }
+    }
+
+    [TestMethod]
     public async Task SqliteConcurrentFlowRunCreationDoesNotSubmitDuplicateInserts()
     {
         var commands = new FlowCommandInterceptor();
