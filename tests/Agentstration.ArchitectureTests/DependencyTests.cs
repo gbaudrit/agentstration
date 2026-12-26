@@ -1640,6 +1640,8 @@ public sealed class DependencyTests
 
         return Path.GetRelativePath(repositoryRoot, sourcePath).Replace('\\', '/') switch
         {
+            "tests/ApiResourceTestFixtures/AwpTestWorker.cs" =>
+                project is "Agentstration.Api.Flows.Tests",
             "tests/FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" =>
                 project is "Agentstration.Flows.Tests" or "Agentstration.Api.Flows.Tests",
             "tests/PackArchiveFixtures/PackArchiveFixtures.cs" =>

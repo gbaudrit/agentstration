@@ -19323,6 +19323,21 @@
       "reason": "Indexed output-port controls inside one topology node retain graph connection semantics; the existing topology surface owns the functional graph."
     },
     {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/FlowCanvas.razor",
+      "classification": "non-collection-control",
+      "reason": "Compatible port choices and Knowledge resource and unit buttons connect a node on the existing Flow canvas."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/FlowCollectionSourceInspector.razor",
+      "classification": "non-collection-control",
+      "reason": "The unit, offer and array options configure one ForEach source binding in the step inspector."
+    },
+    {
+      "source": "src/Agentstration.Web.FlowDesigner/Components/FlowAgentConstraintEditor.razor",
+      "classification": "non-collection-control",
+      "reason": "Fieldsets and their native controls edit bounded Tool call and output contract rules of one Agent step."
+    },
+    {
       "source": "src/Agentstration.Web.Components/CreationWizard.razor",
       "classification": "non-collection-control",
       "reason": "Configured creation-step navigation and its content panes, not functional resource datasets. Screen-owned fields and collections keep their own adapters and existing inventory entries."

@@ -5,7 +5,7 @@ definition:
   publish: 1.0.0
   content:
     displayName: Nantes - Alertes et actualités
-    description: Alertes officielles et actualités locales, consultables indépendamment.
+    description: Alertes officielles, actualités locales et corpus classé consultables indépendamment.
     units:
       - key: alertes
         description: Alertes et notifications de Nantes Métropole.
@@ -17,6 +17,11 @@ definition:
         required: true
         requirements:
           operations: [{ operation: query }]
+      - key: corpus
+        description: Actualités et alertes classées avec leurs données originales et leur provenance.
+        required: false
+        requirements:
+          operations: [{ operation: query, profile: asc.documents/1, profileVersion: 1.0.0 }]
 ---
 apiVersion: agentstration.io/v1
 kind: KnowledgeBinding
@@ -34,6 +39,11 @@ definition:
       dataSource: { name: rss-2-0-actualites }
       operations: [{ operation: query }]
       useDefaultQueryTool: true
+    - unit: corpus
+      operations: [{ operation: query, profile: asc.documents/1, profileVersion: 1.0.0 }]
+      existingStore: { name: nantes-classified-records }
+      storePolicy: { visibility: shared, lifetime: durable, isolation: none }
   toolOffers:
     - { unit: alertes, operation: { operation: query }, name: query }
     - { unit: actualites, operation: { operation: query }, name: query }
+    - { unit: corpus, operation: { operation: query, profile: asc.documents/1, profileVersion: 1.0.0 }, name: query }

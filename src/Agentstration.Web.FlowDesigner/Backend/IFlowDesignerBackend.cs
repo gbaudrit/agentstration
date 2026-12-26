@@ -30,6 +30,9 @@ public sealed class FlowDesignerVersionAlreadyPublishedException(string version,
     public string Version { get; } = version;
 }
 
+public sealed class FlowDesignerDraftInvalidException(Exception innerException)
+    : Exception("The Flow draft failed validation.", innerException);
+
 public interface IFlowDesignerBackend
 {
     Task<FlowDesignerLoadResult> LoadAsync(FlowDesignerTarget target, CancellationToken cancellationToken);

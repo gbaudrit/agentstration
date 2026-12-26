@@ -28,7 +28,8 @@ public sealed partial class ArtifactExplodeFunction
             return manifest with { ArtifactContent = artifactItem with { Derivation = evidence } };
         }
         if (previous is not null && JsonProjectionContracts.IsRecords(previous.Content)
-            && parameters.TryGetProperty("path", out var artifactPath) && artifactPath.GetString() == "")
+            && parameters.TryGetProperty("path", out var artifactPath) && artifactPath.GetString() == ""
+            && (!parameters.TryGetProperty("mode", out var mode) || mode.GetString() == "arrayItems"))
         {
             var schema = previous.Content.GetProperty("properties").GetProperty("value").GetProperty("items");
             return manifest with { ArtifactContent = Inline(schema, "artifact.explode/record") with { Derivation = previous.Derivation } };

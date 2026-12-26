@@ -61,6 +61,8 @@ public partial class FlowDesigner
     private bool? paletteVisibility;
     private bool? inspectorVisibility;
     private bool showStepSettings;
+    private ElementReference editorShell;
+    private string? stepSettingsTriggerAttribute;
     private FlowStepSettingsTab activeStepSettingsTab = FlowStepSettingsTab.General;
     private long layoutRevision;
     private long flowCallRenderRevision;
@@ -145,7 +147,19 @@ public partial class FlowDesigner
             || item.Namespace.Value.Contains(toolSearch, StringComparison.OrdinalIgnoreCase));
     private string SaveText => T($"SaveState.{Editor.State.SaveState}");
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
-    private string IssueMessage(FlowValidationIssue issue) => issue.Code == "expression_step_unavailable" ? T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty) : issue.Message;
+    private string IssueMessage(FlowValidationIssue issue) => issue.Code switch
+    {
+        "expression_step_unavailable" => T("OutputMappingReferenceUnavailable", issue.StepId ?? string.Empty),
+        "foreach_source_contract_unavailable" => T("Validation.CollectionOffer"),
+        "foreach_source_array_missing" => T("Validation.CollectionArray"),
+        "foreach_source_arguments_invalid" => T("Validation.CollectionArguments"),
+        "foreach_source_invalid" => T("Validation.CollectionBinding"),
+        "transition_target_input_unknown" => T("Validation.TargetInput"),
+        "transition_target_input_region_invalid" => T("Validation.ProcessInput"),
+        "agent_constraint_tool_unavailable" => T("AgentConstraint.ExposuresUnavailable"),
+        "agent_constraint_invalid" => T("AgentConstraint.NumberInvalid"),
+        _ => issue.Message
+    };
     [Parameter] public ResourceScopeRef? ScopeRef { get; set; }
     [Parameter] public ResourceScopeRef? ConsumerScopeRef { get; set; }
     private FlowDesignerTarget Target => new(Namespace, ResourceId, ScopeRef, PublishedVersion);
@@ -156,6 +170,19 @@ public partial class FlowDesigner
         && (ExecutionAllowed ?? !IsReadOnly) && (!ReadOnly || !Editor.State.IsDirty && !Editor.State.HasSourceChanges);
     private string FlowListUrl => PreserveNavigationContext("/flows", Navigation.Uri);
     private string DraftUrl => Navigation.GetUriWithQueryParameter("version", (string?)null);
+
+    private IReadOnlyList<FlowCollectionSourceChoice> collectionChoices = [];
+    private CollectionSourceDrop? collectionDrop;
+
+    private async Task OpenCollectionBindingAsync(CollectionSourceDrop drop)
+    {
+        if (ReadOnly) return;
+        await OpenStepSettingsAsync(drop.Step);
+        if (SelectedStep is not ForeachFlowStepDefinition) return;
+        stepSettingsTriggerAttribute = drop.Resource is null ? "data-collection-step" : null;
+        collectionDrop = drop;
+        SelectStepSettingsTab(FlowStepSettingsTab.Input);
+    }
 
     private int resourceLoadRevision;
     protected override void OnInitialized() => Editor.StateChanged += EditorChanged;
@@ -192,6 +219,8 @@ public partial class FlowDesigner
             Editor.Load(loaded, target);
             targetLoaded = true;
             var owner = OwnerScope;
+            collectionChoices = await Resources.GetCollectionSourcesAsync(token);
+            collectionDrop = null;
             var loadedAgents = await Resources.GetAgentsAsync(owner, token);
             token.ThrowIfCancellationRequested();
             var loadedFlows = await Resources.GetFlowsAsync(owner, token);
@@ -238,7 +267,7 @@ public partial class FlowDesigner
         if (!firstRender || disposed) return;
 
         var imported = await JS.InvokeAsync<IJSObjectReference>(
-            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-designer-workspace.js?v=20261013-1");
+            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-designer-workspace.js?v=20261220-1");
         if (disposed) { if (imported is not null) await imported.DisposeAsync(); return; }
         workspaceModule = imported;
         selfReference = DotNetObjectReference.Create(this);
@@ -261,12 +290,25 @@ public partial class FlowDesigner
     private Task MoveStepAsync(MoveStepCommand command) => DispatchAsync(command);
     private async Task CreateTransitionAsync(FlowTransitionDefinition transition)
     {
+        if (Editor.State.Resource?.Definition is not { } graph) return;
+        var port = FlowProcessGraph.ResolveTargetInput(graph, transition);
+        if (TargetInputProblem(transition.FromStep, transition.ToStep, port) is { } problem)
+        {
+            canvas?.ReportDropProblem(problem);
+            return;
+        }
+        transition = transition with { TargetInput = port };
         await DispatchAsync(new AddTransitionCommand(transition));
         Editor.SelectTransition(transition.Id);
         await OfferConnectedInputContractAsync(transition);
     }
     private async Task ReconnectTransitionAsync(ReconnectTransitionCommand command)
     {
+        if (command.TargetInput is { } port && TargetInputProblem(command.FromStep, command.ToStep, port) is { } problem)
+        {
+            canvas?.ReportDropProblem(problem);
+            return;
+        }
         await DispatchAsync(command);
         if (Editor.State.Resource?.Definition.Transitions.FirstOrDefault(transition => transition.Id == command.Id) is { } transition)
             await OfferConnectedInputContractAsync(transition);
@@ -296,15 +338,34 @@ public partial class FlowDesigner
     private async Task OpenStepSettingsAsync(string name)
     {
         await SelectStepAsync(name);
-        activeStepSettingsTab = FlowStepSettingsTab.General;
-        showStepSettings = SelectedStep is not null;
+        OpenSelectedStepSettings();
+        stepSettingsTriggerAttribute = "data-step-settings";
     }
     private void OpenSelectedStepSettings()
     {
-        activeStepSettingsTab = FlowStepSettingsTab.General;
+        stepSettingsTriggerAttribute = null;
+        SelectStepSettingsTab(FlowStepSettingsTab.General);
         showStepSettings = SelectedStep is not null;
     }
-    private void CloseStepSettings() => showStepSettings = false;
+    private void SelectStepSettingsTab(FlowStepSettingsTab tab)
+    {
+        // Returning to Input creates a new inspector. A drop only applies to the visit it opened.
+        if (tab != FlowStepSettingsTab.Input) collectionDrop = null;
+        activeStepSettingsTab = tab;
+    }
+    private void CloseStepSettings()
+    {
+        collectionDrop = null;
+        showStepSettings = false;
+        // The compact inspector drawer would cover the node regaining focus.
+        if (stepSettingsTriggerAttribute is not null) inspectorVisibility = null;
+    }
+    private async Task RestoreStepSettingsFocusAsync()
+    {
+        // Selecting or editing a step can rebuild its node before ModalFrame restores focus.
+        if (workspaceModule is not null && stepSettingsTriggerAttribute is { } trigger && SelectedStep is { } step)
+            await workspaceModule.InvokeVoidAsync("restoreStepSettingsFocus", editorShell, trigger, step.Name);
+    }
     private async Task LayoutAsync(bool vertical)
     {
         await DispatchAsync(new ApplyAutoLayoutCommand(vertical));
@@ -333,7 +394,7 @@ public partial class FlowDesigner
     {
         if (showStepSettings)
         {
-            showStepSettings = false;
+            CloseStepSettings();
             return InvokeAsync(StateHasChanged);
         }
         if (!focusMode || showRun) return Task.CompletedTask;

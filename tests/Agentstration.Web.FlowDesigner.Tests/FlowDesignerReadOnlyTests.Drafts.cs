@@ -210,6 +210,42 @@ public sealed partial class FlowDesignerReadOnlyTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Error", "Choose an array", "Select a published collection", "correct the draft errors")]
+    [DataRow("fr-FR", "Erreur", "Choisissez un tableau", "Sélectionnez une source", "corrigez les erreurs du brouillon")]
+    public async Task CollectionValidationAndPublicationRefusalUseTheConsoleLanguage(
+        string locale, string severity, string array, string offer, string refusal)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = CreateContext();
+        var backend = new BackendStub(readOnly: false)
+        {
+            Validation = new(false, [
+                new("foreach_source_array_missing", FlowValidationSeverity.Error, "raw array diagnostic"),
+                new("foreach_source_contract_unavailable", FlowValidationSeverity.Error, "raw offer diagnostic")])
+        };
+        context.Services.AddSingleton<IFlowDesignerBackend>(backend);
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub());
+        context.Services.AddSingleton<FlowEditorStore>();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true)
+            .SetResult(new Rectangle(0, 0, 1024, 768));
+
+        var rendered = context.Render<FlowDesignerComponent>(parameters => parameters
+            .Add(component => component.ResourceId, "sample"));
+        await rendered.InvokeAsync(() => InvokeDesignerAsync(rendered.Instance, "ValidateAsync"));
+        var issues = rendered.FindAll(".validation-dock li");
+        Assert.HasCount(2, issues);
+        Assert.AreEqual(severity, issues[0].QuerySelector("strong")!.TextContent);
+        StringAssert.Contains(issues[0].TextContent, array);
+        StringAssert.Contains(issues[1].TextContent, offer);
+        StringAssert.Contains(issues[0].TextContent, "foreach_source_array_missing");
+        await rendered.InvokeAsync(() => InvokeDesignerAsync(rendered.Instance, "PublishAsync"));
+        StringAssert.Contains(rendered.Find(".designer-feedback[role='alert']").TextContent, refusal);
+        Assert.IsEmpty(rendered.FindAll("[data-testid='flow-designer-publication-success']"));
+    }
+
+    [TestMethod]
     public void DuplicatePublishVersionShowsLocalizedFeedbackInsteadOfStorageError()
     {
         using var culture = new CultureScope("fr-FR");

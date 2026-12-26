@@ -84,7 +84,52 @@ these defaults before the first application.
 | `PostgreSqlDocumentsPort` | `5432` |
 | `PostgreSqlDocumentsDatabase` | `agentstration_documents` |
 | `PostgreSqlDocumentsUsername` | `agentstration` |
-| `RssNewsQuery` | `Nantes when:1d` |
+| `RssNewsQuery` | `Nantes when:1h` |
 | `NantesOpenApiUrl` | `https://data.nantesmetropole.fr` |
 | `NantesAlertsLimit` | `20` |
 | `NantesOllamaModel` | `qwen3:1.7b` |
+
+
+## Classifier Flow
+
+The same profile publishes `nantes-classification@1.0.0`. Run each Data Source
+acquisition once before the first classification. The Flow reads both retained
+collections through their governed Query offers and classifies each document
+with an independent invocation of `nantes-item-classifier` generation 1.
+The classifier receives the source name and the native document. It has no
+Tools or memory bindings. The Flow keeps the original document beside its
+classification and records the admitted acquisition, retained publication,
+document ID, revision and classified item run.
+
+The dedicated `nantes-ollama-classifier` Model Profile requests Ollama JSON
+object mode and disables thinking. The Agent validates the returned object
+against its output schema. Both classification steps allow five output
+corrections per item through the `outputContract` constraint. A correction
+uses the validation diagnostic and keeps the original item and invocation.
+Live Ollama inference is optional. The deterministic Tool-count test applies
+a separate fixture profile with one Tool and one permitted correction per
+item. The installed classifier keeps its Tool-free contract.
+
+## Publish and query the classified corpus
+
+Run the `nantes-classified-records` Projection to publish the classified corpus.
+Each new Projection run calls the published version of `nantes-classification`
+with the exact acquisitions admitted for that run. Recovery continues the
+existing Projection run and reuses recorded item results. The destination Store retains each
+original record alongside its classification and provenance. The `query`
+offer on the `corpus` unit of `nantes-metropole-knowledge-local` reads the
+published corpus. The classifier selects the two source units.
+
+After the Projection succeeds, open **Agents → Nantes — Corpus classé → Run**
+and ask, for example, “Quels articles ou alertes classés concernent la mobilité ?”
+This Agent receives `nantes_corpus_query` from the `corpus` unit.
+
+The governed document query requires a Store profile pinned to the expected
+model and one receipt for the selected producer and entity set. Bootstrap pins
+the materialization model when it creates the Store profile. Publishing an artifact per input unit would produce
+multiple receipts. The Projection Flow joins the validated arrays into one
+JSON artifact before materialization, within the `artifact.explode` size limit.
+Publication recovery reuses the original write deadline and prepared receipt.
+After that deadline it can still promote already sealed content by inspecting
+the matching Store publication. A failed replacement leaves the last successful
+receipt available to the Reader.

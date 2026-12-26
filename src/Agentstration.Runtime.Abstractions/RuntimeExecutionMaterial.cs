@@ -10,6 +10,14 @@ public static class RuntimeExecutionMaterialVersions
     public const string CoordinatedProcesses = "1.1";
     public const string DurableGraph = "1.2";
     public const string DeferredSequentialFlow = "1.5";
+    public const string CollectionSources = "1.6";
+
+    public const string AgentConstraints = "1.7";
+    public const string OutputContractConstraints = "1.8";
+
+    public static bool SupportsCollections(string version) => version == CollectionSources || SupportsAgentConstraints(version);
+    public static bool SupportsAgentConstraints(string version) => version is AgentConstraints or OutputContractConstraints;
+    public static bool SupportsGraphRecovery(string version) => version == DurableGraph || SupportsCollections(version);
 }
 
 public sealed record RuntimeToolExecutionPolicy(bool Deferred, TimeSpan AttemptTimeout, TimeSpan TotalTimeout);

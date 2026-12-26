@@ -578,7 +578,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         var assignment = Deserialize(document).Value;
         var eligible = interruptedFlow
             ? assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
-                && assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
+                && RuntimeExecutionMaterialVersions.SupportsGraphRecovery(assignment.ExecutionMaterialVersion)
                 && assignment.State == RuntimeAssignmentState.Failed
                 && assignment.CurrentAttempt?.State is RuntimeAssignmentAttemptState.Interrupted or RuntimeAssignmentAttemptState.Failed
             : assignment.State == RuntimeAssignmentState.Succeeded

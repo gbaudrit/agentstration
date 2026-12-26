@@ -116,10 +116,44 @@ public sealed partial class RuntimeWorkerExecutionService(
     private static RuntimeExecutionMaterialException InvalidParticipant() =>
         new("execution_coordinate_invalid", "The participant is not authorized for this execution step.");
 
-    public Task<RuntimeAssignmentEventAppendResult> AppendEventsAsync(
+    public async Task<RuntimeAssignmentEventAppendResult> AppendEventsAsync(
         RuntimeAssignmentOwnershipProof proof,
         IReadOnlyList<RuntimeAssignmentExecutionEvent> events,
-        CancellationToken cancellationToken) => assignments.AppendEventsAsync(proof, events, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        if (events.Any(value => value.Kind == "StepCompleted"))
+        {
+            var owner = await assignments.AuthorizeAsync(proof, cancellationToken);
+            if (RuntimeExecutionMaterialVersions.SupportsAgentConstraints(owner.Assignment.ExecutionMaterialVersion))
+                foreach (var value in events.Where(value => value.Kind == "StepCompleted" && value.StepExecutionId is not null))
+                {
+                    if (value.Payload is { ValueKind: JsonValueKind.Object } payload && payload.TryGetProperty("status", out var status)
+                        && status.ValueKind == JsonValueKind.String && string.Equals(status.GetString(), "failed", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var step = AuthorizedFlowStep(owner, value.StepExecutionId!.Value, "Agent completion");
+                    if (step.StepType != "agent") continue;
+                    var review = await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, step.FlowRunId,
+                        step.StepDefinitionId, Guid.Empty, null, null, cancellationToken);
+                    if (review is { Accepted: false })
+                        throw new RuntimeGovernedOperationException(review.ErrorCode ?? "agent_constraint_review_required",
+                            "The Agent step cannot complete until its constraints have been accepted.");
+                }
+        }
+        return await assignments.AppendEventsAsync(proof, events, cancellationToken);
+    }
+
+    public async Task<FlowAgentConstraintReview> ReviewAgentConstraintsAsync(RuntimeAssignmentOwnershipProof proof,
+        Guid stepExecutionId, Guid reviewId, string? candidate, JsonElement? session, CancellationToken ct)
+    {
+        var owner = await AuthorizeSideEffectAsync(proof, ct);
+        if (!RuntimeExecutionMaterialVersions.SupportsAgentConstraints(owner.Assignment.ExecutionMaterialVersion))
+            throw new RuntimeExecutionMaterialException("agent_constraint_material_unsupported", "The assignment does not support Agent constraints.");
+        var step = AuthorizedFlowStep(owner, stepExecutionId, "Agent constraint review");
+        using var lease = await CreateLeaseGuardAsync(proof, owner, ct);
+        return await operations.ReviewAgentConstraintsAsync(proof.ExecutionScopeRef, step.FlowRunId, step.StepDefinitionId,
+            reviewId, candidate, session, lease.Token)
+            ?? throw new RuntimeExecutionMaterialException("agent_constraint_step_invalid", "The assigned step does not declare Agent constraints.");
+    }
 
     public async Task<RuntimeAssignmentCheckpoint> StoreCheckpointAsync(
         RuntimeAssignmentOwnershipProof proof,
@@ -410,6 +444,18 @@ public sealed partial class RuntimeWorkerExecutionService(
             token.ThrowIfCancellationRequested();
             return child with { Material = material };
         }, cancellationToken);
+    }
+
+    public async Task<RuntimeFlowCollectionPage> ReadCollectionPageAsync(RuntimeAssignmentOwnershipProof proof,
+        Guid stepExecutionId, int pageIndex, JsonElement arguments, CancellationToken token)
+    {
+        var authorization = await AuthorizeSideEffectAsync(proof, token);
+        var step = AuthorizedFlowStep(authorization, stepExecutionId, "Collection page admission");
+        if (!RuntimeExecutionMaterialVersions.SupportsCollections(authorization.Assignment.ExecutionMaterialVersion))
+            throw new RuntimeExecutionMaterialException("foreach_source_material_unsupported", "The assignment does not support collection sources.");
+        using var lease = await CreateLeaseGuardAsync(proof, authorization, token);
+        return await operations.ReadCollectionPageAsync(proof.ExecutionScopeRef, proof.WorkspaceId,
+            step.FlowRunId, step.StepDefinitionId, pageIndex, arguments, lease.Token);
     }
 
     public async Task CloseProcessAsync(RuntimeAssignmentOwnershipProof proof, Guid stepExecutionId, CancellationToken token)

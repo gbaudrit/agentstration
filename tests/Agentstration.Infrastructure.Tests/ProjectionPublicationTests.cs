@@ -439,14 +439,17 @@ public sealed partial class KnowledgeMetadataTests
         var receipt = new StructuredIngestionReceipt("first", "digest", "model", 1, "source", "input", "logical",
             "mapping", "application/json", null, []);
         ingestion.Setup(api => api.PrepareAsync(plan, It.IsAny<string>(), "application/json", It.IsAny<Stream>(),
-            It.IsAny<DateTimeOffset>(), default)).ReturnsAsync(receipt);
-        ingestion.Setup(api => api.RetainAsync(plan, receipt, default))
+            It.IsAny<DateTimeOffset>(), default)).ReturnsAsync((AcceptedStructuredIngestion _, string id, string _, Stream _, DateTimeOffset _,
+                CancellationToken _) => receipt with { PublicationId = id });
+        ingestion.Setup(api => api.RetainAsync(plan, It.IsAny<StructuredIngestionReceipt>(), default))
             .ThrowsAsync(new StoreException("retention_refused", "Publication unavailable."));
         var queries = new Mock<IStorePublicationQuery>();
         queries.Setup(api => api.DescribeRecordSchemaAsync(plan.Destination, plan.EntitySetUid, default))
             .ReturnsAsync(JsonSerializer.SerializeToElement(new { type = "object" }));
+        var state = new Mock<IRuntimeExecutionStateStore>();
+        state.Setup(store => store.TryCreateAsync(It.IsAny<RuntimeExecutionState>(), default)).ReturnsAsync(true);
         var publisher = new KnowledgeOutputPublisher(fixture.Publications, fixture.Store, null!, fixture.Authorization,
-            fixture.Context, fixture.Context, null!, clock, ingestion: ingestion.Object, queries: queries.Object);
+            fixture.Context, fixture.Context, null!, state.Object, clock, ingestion: ingestion.Object, queries: queries.Object);
         var inline = new KnowledgeProjectionArtifact
         {
             ArtifactId = "part-a",
@@ -461,7 +464,7 @@ public sealed partial class KnowledgeMetadataTests
             publisher.PublishAsync(fixture.Source, projection with { StructuredOutput = plan }, manifest, null, default));
 
         Assert.AreEqual("retention_refused", error.Code);
-        ingestion.Verify(api => api.SealAsync(plan, receipt, default), Times.Once);
+        ingestion.Verify(api => api.SealAsync(plan, It.IsAny<StructuredIngestionReceipt>(), default), Times.Once);
         ingestion.Verify(api => api.RecordPublicationAsync(plan, It.IsAny<StoreProducerPublication>(), default), Times.Never);
     }
 

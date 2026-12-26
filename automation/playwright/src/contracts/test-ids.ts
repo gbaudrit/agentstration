@@ -594,6 +594,7 @@ export const TestIds = {
     paletteOutput: 'flow-palette-output',
     paletteTransform: 'flow-palette-transform',
     selectedTransitionEditor: 'selected-transition-editor',
+    transitionTargetInput: 'transition-target-input',
     transitionFrom: 'transition-from',
     transitionEvent: 'transition-event',
     transitionTo: 'transition-to',

@@ -38,57 +38,86 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
             throw Failure("knowledge_acquisition_not_authorized", "The Knowledge Tool cannot acquire data in this execution scope.");
         if (target.Operation == "query" && UsesRetainedQuerySelection(context.Arguments)) return null;
 
+        var key = "knowledge-tool-" + Convert.ToHexStringLower(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{owner.AssignmentId:D}:{owner.ToolCallId:D}")));
+        await authorization.EnsurePermissionAsync(request.Current, AuthorizationPermissions.RunsRead, ct);
+        var source = await ResolveAsync(target, ct);
+        var result = await PrepareLatestAsync(source, target.Address.ScopeRef, request.Current.TenantId, request.Current.WorkspaceId, key, context, ct);
+        _ = await ResolveAsync(target, ct);
+        return result;
+    }
+
+    internal async Task<DataSourceAcquisitionResource> PrepareLatestAsync(DataSourceResource source, ResourceScopeRef acquisitionScope,
+        Guid tenantId, Guid workspaceId, string key, ToolExecutionContext? tool, CancellationToken ct, string? modelDigest = null)
+    {
         var caller = request.Current;
+        if (caller.VerifiedOrigin is not { IsValid: true })
+            throw Failure("knowledge_acquisition_not_authorized", "Knowledge cannot acquire data in this execution scope.");
         await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsRead, ct);
         try
         {
-            var source = await ResolveAsync(target, ct);
             var producer = await ProducerAsync(source, ct);
             var deadline = clock.GetUtcNow() + options.DirectQueryTimeout;
-            var history = await HistoryAsync(source, target.ReviewedDigest, caller, ct);
-            if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } fresh) return fresh;
+            var reviewedDigest = tool?.KnowledgeDataSource?.ReviewedDigest;
+            var history = await HistoryAsync(source, acquisitionScope, tenantId, workspaceId, reviewedDigest, ct);
+            if (LatestFresh(history, source, producer, modelDigest) is { } fresh) return fresh;
             if (producer is { RefreshOnDemand: false })
                 throw Failure("knowledge_acquisition_disabled", "The Data Source producer does not allow on-demand acquisition.");
-            await authorization.EnsurePermissionAsync(caller, AuthorizationPermissions.RunsExecute, ct);
+            var acquisitionCaller = caller with { TenantId = tenantId, WorkspaceId = workspaceId };
+            using var acquisitionContext = acquisitionScope.Kind switch
+            {
+                ResourceScopeKind.Instance => scopes.PushInstance(acquisitionCaller),
+                ResourceScopeKind.Tenant => scopes.PushTenantAdministration(acquisitionCaller),
+                _ => scopes.Push(acquisitionCaller)
+            };
+            await authorization.EnsurePermissionAsync(acquisitionCaller, AuthorizationPermissions.RunsExecute, ct);
 
-            using var activity = FlowRunService.ActivitySource.StartActivity("knowledge.tool.acquisition", ActivityKind.Internal);
-            activity?.SetTag("agentstration.run.id", context.RunId);
-            activity?.SetTag("agentstration.tool.call_id", context.ToolCallId);
+            using var activity = FlowRunService.ActivitySource.StartActivity(
+                tool is null ? "knowledge.collection.acquisition" : "knowledge.tool.acquisition", ActivityKind.Internal);
+            activity?.SetTag("agentstration.run.id", tool?.RunId);
+            activity?.SetTag("agentstration.tool.call_id", tool?.ToolCallId);
             activity?.SetTag("agentstration.data_source.uid", source.Uid.ToString("D"));
-            var key = "knowledge-tool-" + Convert.ToHexStringLower(SHA256.HashData(
-                Encoding.UTF8.GetBytes($"{owner.AssignmentId:D}:{owner.ToolCallId:D}")));
             DataSourceAcquisitionResource started;
             try
             {
-                started = history.FirstOrDefault(item => CanJoin(item, caller))
-                    ?? (await acquisitions.StartKnowledgeToolAcquisitionAsync(source, key, key, ct, target.ReviewedDigest)).Value;
+                started = history.FirstOrDefault(item => CanJoin(item, acquisitionCaller))
+                    ?? (await acquisitions.StartKnowledgeToolAcquisitionAsync(source, key, key, ct, reviewedDigest)).Value;
             }
             catch (DataSourceAcquisitionException error) when (error.Code == "data_source_acquisition_already_running")
             {
-                history = await HistoryAsync(source, target.ReviewedDigest, caller, ct);
-                if (history.FirstOrDefault(item => IsFresh(item, source, producer)) is { } completed) return completed;
-                started = history.FirstOrDefault(item => CanJoin(item, caller)) ?? throw Failure(
+                history = await HistoryAsync(source, acquisitionScope, tenantId, workspaceId, reviewedDigest, ct);
+                if (LatestFresh(history, source, producer, modelDigest) is { } concurrent) return concurrent;
+                started = history.FirstOrDefault(item => CanJoin(item, acquisitionCaller)) ?? throw Failure(
                     "knowledge_acquisition_unavailable", "A concurrent Data Source acquisition could not be resolved. Retry the Tool to read its publication.");
             }
             activity?.SetTag("agentstration.data_source.acquisition_id", started.Name);
             activity?.SetTag("agentstration.flow.run_id", started.FlowRunId);
-            var result = await AwaitCompletionAsync(context, started, deadline, ct);
-            if (result.State != DataSourceAcquisitionState.Succeeded || result.DataSourceUid != target.Uid
-                || result.DataSourceGeneration != target.Generation || target.Operation != "acquire" && !Retained(result))
+            if (tool is not null)
+                foreach (var sink in events)
+                    await sink.PublishAsync(new ToolExecutionAcquisitionStarted(tool, clock.GetUtcNow(), started.Name, started.FlowRunId), ct);
+            var completed = await AwaitCompletionAsync(started, deadline, ct);
+            if (completed.State != DataSourceAcquisitionState.Succeeded || completed.DataSourceUid != source.Uid
+                || completed.DataSourceGeneration != source.Generation)
                 throw Failure("knowledge_acquisition_failed", "The Data Source acquisition did not produce the required result.");
-            _ = await ResolveAsync(target, ct);
-            return result;
+            if (tool?.KnowledgeDataSource?.Operation == "acquire") return completed;
+            if (!Retained(completed))
+                throw Failure("knowledge_acquisition_failed", "The Data Source acquisition did not produce retained data.");
+            if (!IsFresh(completed, source, producer, modelDigest))
+                throw Failure("knowledge_acquisition_unavailable", "The Data Source acquisition could not supply a fresh publication.");
+            return completed;
         }
         catch (Exception exception) when (exception is DataSourceAcquisitionException or DataSourceValidationException or StoreException)
         {
-            throw Failure("knowledge_acquisition_failed", "The Data Source acquisition required by this Knowledge Tool could not complete.");
+            throw AcquisitionFailed();
         }
     }
 
     private async Task<DataSourceResource> ResolveAsync(RuntimeKnowledgeDataSource target, CancellationToken ct)
     {
         var address = target.Address;
-        var source = (await sources.ResolveForUseAsync(address.Namespace, address.Name, address.ScopeRef, address.ScopeRef, ct)).Value;
+        DataSourceResource source;
+        try { source = (await sources.ResolveForUseAsync(address.Namespace, address.Name, address.ScopeRef, address.ScopeRef, ct)).Value; }
+        catch (DataSourceValidationException) { throw AcquisitionFailed(); }
         if (source.Uid != target.Uid || source.Generation != target.Generation || !source.Definition.Enabled
             || target.Operation != "acquire" && source.Definition.Dataset is not { Retained: true }
             || target.ReviewedDigest is { } digest && await sources.KnowledgeAcquisitionDigestAsync(source, ct) != digest)
@@ -107,34 +136,39 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
         return binding is { AutomaticallyReserved: false } ? binding.Configuration.Freshness : null;
     }
 
-    private async Task<DataSourceAcquisitionResource[]> HistoryAsync(DataSourceResource source, string? reviewedDigest, RequestContext caller, CancellationToken ct)
+    private async Task<DataSourceAcquisitionResource[]> HistoryAsync(DataSourceResource source, ResourceScopeRef acquisitionScope,
+        Guid tenantId, Guid workspaceId, string? reviewedDigest, CancellationToken ct)
     {
         if (source.Definition.Dataset is not { Retained: true }) return [];
-        using var operational = scopes.Push(caller);
-        var records = await resources.ListExactAsync<DataSourceAcquisitionResource>(ResourceScopeRef.Workspace(caller.WorkspaceId),
+        using var operational = scopes.PushSystem();
+        var records = await resources.ListExactAsync<DataSourceAcquisitionResource>(ResourceScopeRef.Workspace(workspaceId),
             DataSourceResourceKinds.DataSourceAcquisition, 0, 10001, ct);
         if (records.Count > Math.Min(options.DocumentQueryMaximumInventory, 10000))
             throw Failure("knowledge_acquisition_inventory_limit", "The Data Source acquisition history exceeds the supported limit.");
-        return records.Select(item => item.Value).Where(item => item.TenantId == caller.TenantId && item.WorkspaceId == caller.WorkspaceId
+        return records.Select(item => item.Value).Where(item => item.TenantId == tenantId && item.WorkspaceId == workspaceId
             && item.DataSourceUid == source.Uid && item.DataSourceGeneration == source.Generation
             && (reviewedDigest is null || item.RequestHash == reviewedDigest)
-            && item.DataSourceScopeRef == source.ScopeRef && item.DataSourceNamespace == source.Namespace && item.LogicalScopeRef == source.ScopeRef)
+            && item.DataSourceScopeRef == source.ScopeRef && item.DataSourceNamespace == source.Namespace && item.LogicalScopeRef == acquisitionScope)
             .OrderByDescending(item => item.CreatedAt).ToArray();
     }
 
-    private bool IsFresh(DataSourceAcquisitionResource item, DataSourceResource source, StoreProducerFreshnessPolicy? producer)
+    private DataSourceAcquisitionResource? LatestFresh(DataSourceAcquisitionResource[] history,
+        DataSourceResource source, StoreProducerFreshnessPolicy? producer, string? modelDigest) =>
+        history.Where(item => IsFresh(item, source, producer, modelDigest)).OrderByDescending(item => item.CompletedAt)
+            .ThenByDescending(item => item.Name, StringComparer.Ordinal).FirstOrDefault();
+
+    private bool IsFresh(DataSourceAcquisitionResource item, DataSourceResource source, StoreProducerFreshnessPolicy? producer, string? modelDigest)
     {
-        if (!Retained(item) || item.CompletedAt is not { } completed) return false;
+        if (!Retained(item) || item.CompletedAt is not { } completed
+            || modelDigest is not null && item.Publication?.Store?.ModelDigest != modelDigest)
+            return false;
         var now = clock.GetUtcNow();
         return source.Definition.Dataset?.Lifecycle?.IsExpired(completed, now) != true
             && (producer is null || now - completed <= producer.MaximumAge);
     }
 
-    private async Task<DataSourceAcquisitionResource> AwaitCompletionAsync(ToolExecutionContext context,
-        DataSourceAcquisitionResource acquisition, DateTimeOffset deadline, CancellationToken ct)
+    private async Task<DataSourceAcquisitionResource> AwaitCompletionAsync(DataSourceAcquisitionResource acquisition, DateTimeOffset deadline, CancellationToken ct)
     {
-        foreach (var sink in events)
-            await sink.PublishAsync(new ToolExecutionAcquisitionStarted(context, clock.GetUtcNow(), acquisition.Name, acquisition.FlowRunId), ct);
         while (IsActive(acquisition.State))
         {
             if (clock.GetUtcNow() >= deadline)
@@ -158,6 +192,9 @@ internal sealed class KnowledgeToolAcquisition(DataSourceManagementService sourc
 
     private static bool Retained(DataSourceAcquisitionResource acquisition) => acquisition.State == DataSourceAcquisitionState.Succeeded
         && acquisition.Content is not null && acquisition.ContentRetiringAt is null && acquisition.ContentRetiredAt is null;
+
+    private static ToolDefinitionInvocationException AcquisitionFailed() =>
+        Failure("knowledge_acquisition_failed", "The required Knowledge Data Source acquisition could not complete.");
 
     private static ToolDefinitionInvocationException Failure(string code, string message) => new(code, message) { IsPublicDiagnostic = true };
 }

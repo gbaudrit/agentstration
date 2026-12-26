@@ -54,6 +54,78 @@ public sealed partial class DeclarativeBootstrapTests
         }
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ProfilePublishesProcessInputsAndReusesTheVersionOnReapplication(bool explicitPorts)
+    {
+        using var directory = new TemporaryDirectory();
+        var profile = Directory.CreateDirectory(Path.Combine(directory.Path, "flow-process"));
+        var activation = explicitPorts ? ", targetInput: input" : "";
+        var result = explicitPorts ? ", targetInput: result" : "";
+        await File.WriteAllTextAsync(Path.Combine(profile.FullName, "10-flow.yaml"), $$"""
+            apiVersion: agentstration.io/v1
+            kind: Flow
+            metadata:
+              name: process-fixture
+            definition:
+              version: 1.0.0
+              spec:
+                flowKind: workflow
+                entryNodeId: input
+                nodes: [{ id: input, kind: input }]
+                edges: []
+              graph:
+                entryStep: input
+                steps:
+                  - { type: input, name: input }
+                  - { type: foreach, name: loop }
+                  - { type: transform, name: item, mapping: "${input}" }
+                  - { type: output, name: completed, outcome: success }
+                transitions:
+                  - { id: start, fromStep: input, event: completed, toStep: loop{{activation}} }
+                  - { id: process, fromStep: loop, event: process, toStep: item }
+                  - { id: return, fromStep: item, event: completed, toStep: loop{{result}} }
+                  - { id: done, fromStep: loop, event: completed, toStep: completed }
+              publish: true
+              activate: true
+            """);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
+        services.AddSqliteFlowStorage($"Data Source={Path.Combine(directory.Path, "flow.db")};Pooling=False");
+        services.AddSingleton<ISchemaBindingResolver, TestSchemaBindingResolver>();
+        services.AddSingleton<FlowService>();
+        await using var provider = services.BuildServiceProvider();
+        var flows = provider.GetRequiredService<FlowService>();
+        await flows.InitializeAsync(default);
+        var validator = new FlowGraphValidator(new NoFlowReferences());
+        var handler = new FlowBootstrapResourceHandler(flows, validator, TimeProvider.System);
+        var bootstrap = ServiceForProfiles(directory.Path, handler, ["flow-process"]);
+
+        var selection = new BootstrapProfileSelection(["flow-process"]);
+        var preview = await bootstrap.PreviewAsync(selection, default);
+        Assert.IsTrue(preview.CanApply, preview.Resources.Single().Message);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, preview.Resources.Single().Disposition);
+        var installed = await bootstrap.ExecuteAsync(selection, default);
+        Assert.IsNull(installed.Error);
+        Assert.AreEqual(BootstrapResourceDisposition.Create, installed.Resources.Single().Disposition);
+        var id = new FlowId("process-fixture");
+        var published = await flows.GetVersionExactAsync(ResourceScopeRef.Instance, id, "1.0.0", default);
+        Assert.IsNotNull(published);
+        var graph = published.Value.Graph!;
+        Assert.AreEqual(explicitPorts ? "result" : null, graph.Transitions.Single(edge => edge.Id == "return").TargetInput);
+        Assert.AreEqual(explicitPorts ? "input" : null, graph.Transitions.Single(edge => edge.Id == "start").TargetInput);
+        Assert.AreEqual(FlowDefinitionHash.Compute(graph), published.Value.DefinitionHash);
+
+        var repeated = await bootstrap.ExecuteAsync(selection, default);
+        Assert.IsNull(repeated.Error);
+        Assert.AreEqual(BootstrapResourceDisposition.Skip, repeated.Resources.Single().Disposition);
+        var reapplied = await flows.GetVersionExactAsync(ResourceScopeRef.Instance, id, "1.0.0", default);
+        Assert.AreEqual(published.ETag, reapplied!.ETag);
+        Assert.AreEqual(published.Value.DefinitionHash, reapplied.Value.DefinitionHash);
+    }
+
     private static BootstrapResourceDocument FlowBootstrapDocument() => new()
     {
         ApiVersion = ResourceApiVersions.CoreV1,
@@ -75,6 +147,12 @@ public sealed partial class DeclarativeBootstrapTests
             FlowGraphDefinition definition,
             FlowValidationContext context,
             CancellationToken cancellationToken) => ValueTask.FromResult(new FlowValidationResult([]));
+    }
+
+    private sealed class NoFlowReferences : IFlowResourceReferenceResolver
+    {
+        public Task<bool> ExistsAsync(string resourceId, ResourceNamespace? @namespace, CancellationToken cancellationToken) =>
+            Task.FromResult(false);
     }
 
     private sealed class TestSchemaBindingResolver : ISchemaBindingResolver

@@ -22,6 +22,17 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
         return await response.Content.ReadFromJsonAsync<FlowContentAnalysis>(ct);
     }
 
+    public async Task<IReadOnlyList<FlowAgentConstraintTool>> GetAgentConstraintToolsAsync(FlowResourceReference agent, ResourceNamespace ns, CancellationToken ct)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/flows/agent-constraint-tools", new FlowAgentConstraintChoicesRequest(agent, ns), ct);
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.NotFound) return [];
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<FlowAgentConstraintTool[]>(ct) ?? [];
+    }
+
+    public async Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) =>
+        await ApiResponse.ReadAsync<FlowCollectionSourceChoice[]>(httpClient, "api/flowCollectionSources", ct);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken)

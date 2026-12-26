@@ -5,6 +5,7 @@ using System.Text.Json;
 using Agentstration.ModelProviders;
 using Agentstration.Models;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Schemas;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -70,9 +71,10 @@ public sealed class AgentFrameworkRuntimeFactory(
             loggerFactory.CreateLogger<AgentFrameworkRuntime>());
     }
 
-    internal static AITool MapTool(IAgentTool tool, IToolExecutionPipeline pipeline, ToolExecutionContext template)
+    internal static AITool MapTool(IAgentTool tool, IToolExecutionPipeline pipeline, ToolExecutionContext template,
+        bool useConstrainedCallId = false)
     {
-        AIFunction function = new AgentstrationToolFunction(tool, pipeline, template);
+        AIFunction function = new AgentstrationToolFunction(tool, pipeline, template, useConstrainedCallId);
         return tool.RequiresApproval ? new ApprovalRequiredAIFunction(function) : function;
     }
 
@@ -150,10 +152,11 @@ public sealed class AgentFrameworkRuntimeFactory(
             var model = chatClient.GetService(typeof(ModelChatClientMetadata)) as ModelChatClientMetadata;
             var tokenUsage = new ModelTokenUsage();
             var deferred = request.DeferredTool;
-            var history = deferred is null ? null : new InMemoryChatHistoryProvider();
+            var history = deferred is null && request.ConstraintSession is null ? null : new InMemoryChatHistoryProvider();
             var mappedTools = tools.Select(tool => deferred is not null && (tool.RequiresApproval || deferred.ToolIds.Contains(tool.Id, StringComparer.Ordinal))
                     ? AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description ?? string.Empty, tool.InputSchema, tool.OutputSchema)
-                    : MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution)))
+                    : MapTool(tool, toolExecution, ToolContext(definition, RevisionId, null, request.ToolExecution),
+                        useConstrainedCallId: request.ConstraintSession is not null))
                 .ToList();
             AIAgent agent = AgentFrameworkRuntimeFactory.Observe(new ChatClientAgent(tokenUsage.Track(chatClient),
                 new ChatClientAgentOptions
@@ -199,9 +202,39 @@ public sealed class AgentFrameworkRuntimeFactory(
                     effective, tokenUsage.Snapshot())
                 { Suspension = suspension };
             }
-            var response = await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken);
-            return new AgentExecutionResult(response.Text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());
+            var text = request.ConstraintSession is { } constraintSession
+                ? await RunConstrainedTurnAsync(agent, constraintSession, request.Input, runOptions, cancellationToken)
+                : (await agent.RunAsync(request.Input, options: runOptions, cancellationToken: cancellationToken)).Text;
+            return new AgentExecutionResult(text, request.SessionId, model?.ContributionId, model?.ModelName, effective, tokenUsage.Snapshot());
         }
+
+        private static async Task<string> RunConstrainedTurnAsync(AIAgent agent, AgentConstraintSession review,
+            string input, ChatClientAgentRunOptions options, CancellationToken ct)
+        {
+            var verdict = review.State;
+            if (verdict.Accepted) return verdict.Candidate!;
+            if (verdict.ErrorCode is not null) throw ConstraintFailure(verdict);
+
+            var session = verdict.Session is { } saved
+                ? await agent.DeserializeSessionAsync(saved, cancellationToken: ct)
+                : await agent.CreateSessionAsync(ct);
+            var prompt = verdict.Correction ?? input;
+            while (true)
+            {
+                var candidate = await agent.RunAsync([new ChatMessage(ChatRole.User, prompt)], session, options, ct);
+                var checkpoint = await agent.SerializeSessionAsync(session, cancellationToken: ct);
+                verdict = await review.Review(candidate.Text, checkpoint, ct);
+                if (verdict.Accepted) return verdict.Candidate!;
+                if (verdict.ErrorCode is not null) throw ConstraintFailure(verdict);
+                prompt = verdict.Correction ?? throw Unsatisfied("agent_constraint_correction_unavailable");
+            }
+        }
+
+        private static Exception ConstraintFailure(FlowAgentConstraintReview verdict) => verdict.ContractFailure is { } failure
+            ? new DataContractException(verdict.ErrorCode!, failure) : Unsatisfied(verdict.ErrorCode!);
+
+        private static RuntimeGovernedOperationException Unsatisfied(string code) =>
+            new(code, "The Agent step did not satisfy its Tool call constraint.") { IsPublicDiagnostic = true };
 
         private async Task<(AgentResponse Response, AgentDeferredToolSuspension? Suspension)> RunDeferredTurnAsync(
             AIAgent agent, InMemoryChatHistoryProvider history, AgentDeferredToolSession deferred,
@@ -374,7 +407,8 @@ public sealed class AgentFrameworkRuntimeFactory(
     private sealed class AgentstrationToolFunction(
         IAgentTool tool,
         IToolExecutionPipeline pipeline,
-        ToolExecutionContext template) : AIFunction
+        ToolExecutionContext template,
+        bool useConstrainedCallId) : AIFunction
     {
         public override string Name => tool.Name;
         public override string Description => tool.Description ?? string.Empty;
@@ -391,6 +425,8 @@ public sealed class AgentFrameworkRuntimeFactory(
                 .OfType<FunctionInvocationContext>()
                 .Select(value => value.CallContent.CallId)
                 .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            if (nativeCallId is null && useConstrainedCallId)
+                nativeCallId = FunctionInvokingChatClient.CurrentContext?.CallContent.CallId;
             var callId = nativeCallId ?? StableCallId(template, tool, serializedArguments);
             try
             {

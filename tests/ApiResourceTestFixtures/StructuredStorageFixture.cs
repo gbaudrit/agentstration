@@ -102,7 +102,7 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
     internal static async Task<StructuredStorageFixture> StartAsync(IServiceProvider services, HttpClient secretClient,
         ResourceScopeRef owner, bool postgres, JsonElement? documentSchema = null,
         Agentstration.Schemas.Contracts.SchemaBinding? schemaBinding = null, bool legacyCollections = true,
-        IReadOnlyDictionary<string, string?>? extensionSettings = null)
+        IReadOnlyDictionary<string, string?>? extensionSettings = null, TimeProvider? clock = null)
     {
         var connectionText = postgres ? RequirePostgreSql() : Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_ASC_POSTGRES");
         var connection = new NpgsqlConnectionStringBuilder(connectionText ?? "Host=127.0.0.1;Port=1;Database=fixture;Username=fixture;SslMode=Disable");
@@ -117,9 +117,10 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         if (extensionSettings is not null)
             builder.Configuration.AddInMemoryCollection(extensionSettings);
         builder.Services.AddPostgreSqlDocuments(builder.Configuration);
+        if (clock is not null) builder.Services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock));
         builder.Services.AddAepStaticBearerAuthentication(o => o.AddToken("fixture", "product", Credential));
         var factory = new BindingFactory(postgres, secretClient,
-            builder.Configuration.GetSection(AscStructuredIngestionLimits.SectionName).Get<AscStructuredIngestionLimits>());
+            builder.Configuration.GetSection(AscStructuredIngestionLimits.SectionName).Get<AscStructuredIngestionLimits>(), clock);
         builder.Services.Replace(ServiceDescriptor.Singleton<IAscDocumentAepBindingFactory>(factory));
         var app = builder.Build(); app.MapPostgreSqlDocuments(); await app.StartAsync();
         try
@@ -240,7 +241,8 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
         catch { await app.StopAsync(); await app.DisposeAsync(); throw; }
     }
 
-    internal sealed class BindingFactory(bool postgres, HttpClient secrets, AscStructuredIngestionLimits? limits = null) : IAscDocumentAepBindingFactory
+    internal sealed class BindingFactory(bool postgres, HttpClient secrets, AscStructuredIngestionLimits? limits = null,
+        TimeProvider? clock = null) : IAscDocumentAepBindingFactory
     {
         private readonly ConcurrentDictionary<string, MemoryDocumentProvider> providers = new(StringComparer.Ordinal);
         public int Configurations { get; private set; }
@@ -257,19 +259,19 @@ internal sealed class StructuredStorageFixture(WebApplication extension, Storage
             if (BeforeBindAsync is { } beforeBind) await beforeBind(request, ct);
             if (Failure is { } failure)
                 throw new AscException(failure.Code, failure.Message) { ProviderFailure = failure.ProviderFailure };
-            var production = new PostgreSqlBindingFactory(new Options(), new Clients(SecretClient), limits: limits);
+            var production = new PostgreSqlBindingFactory(new Options(), new Clients(SecretClient), clock, limits);
             var binding = await production.CreateAsync(request, caller, ct);
             if (postgres) return binding;
             if (binding.ModelBinding is { } model)
             {
                 var csdl = new CsdlDocumentModel(model, limits);
                 var recordSchema = JsonSerializer.SerializeToElement(ODataRecordSchema.ObjectSchema(csdl.Query.RootType));
-                var memory = providers.GetOrAdd(model.Target.EntitySetId + ":" + model.Model.Digest, _ => new(recordSchema, TimeProvider.System, csdl.Query));
+                var memory = providers.GetOrAdd(model.Target.EntitySetId + ":" + model.Model.Digest, _ => new(recordSchema, clock ?? TimeProvider.System, csdl.Query));
                 return binding with { Provider = new MemoryIdentity(memory, (PostgreSqlDocumentProvider)binding.Provider) };
             }
             var declared = request.DocumentCollections!.Value.Deserialize<AscDocumentCollectionDeclaration[]>(AscContract.JsonOptions)!.Single();
             var schema = UseWrongDocumentSchema ? Schema : declared.Schema;
-            var legacy = providers.GetOrAdd(declared.Id + ":" + AscDocumentValidation.Digest(schema), _ => new(schema, TimeProvider.System));
+            var legacy = providers.GetOrAdd(declared.Id + ":" + AscDocumentValidation.Digest(schema), _ => new(schema, clock ?? TimeProvider.System));
             return binding with { Provider = new MemoryIdentity(legacy) };
         }
     }

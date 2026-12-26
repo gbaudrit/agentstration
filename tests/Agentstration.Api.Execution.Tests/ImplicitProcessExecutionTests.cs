@@ -18,9 +18,10 @@ namespace Agentstration.Api.Tests;
 public sealed class ImplicitProcessExecutionTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task RealWorkerSchedulesParallelProcessChainsWithNamedCallsAndPreservesFailureOrigin(bool fail)
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task RealWorkerSchedulesParallelProcessChainsWithNamedCallsAndPreservesFailureOrigin(bool fail, bool explicitPorts)
     {
         var directory = Path.Combine(Path.GetTempPath(), "implicit-process-" + Guid.NewGuid().ToString("N"));
         var tool = new ProcessTool(fail);
@@ -65,9 +66,11 @@ public sealed class ImplicitProcessExecutionTests
                         InputMapping = JsonSerializer.SerializeToElement("${transition.output}") },
                     new OutputFlowStepDefinition { Name = "completed", Outcome = FlowOutputOutcome.Success },
                     new OutputFlowStepDefinition { Name = "failed", Outcome = FlowOutputOutcome.Error }],
-                Transitions = [new("start", "input", "completed", "partition"), new("process", "partition", "process", "body"),
+                Transitions = [new("start", "input", "completed", "partition") { TargetInput = explicitPorts ? "input" : null },
+                    new("process", "partition", "process", "body"),
                     new("correct", "body", "success", "correct"), new("named", "correct", "completed", "named"),
-                    new("return", "named", "completed", "partition"), new("done", "partition", "completed", "completed"),
+                    new("return", "named", "completed", "partition") { TargetInput = explicitPorts ? "result" : null },
+                    new("done", "partition", "completed", "completed"),
                     new("error", "partition", "error", "failed")]
             };
             await PublishAsync("implicit-process", graph);

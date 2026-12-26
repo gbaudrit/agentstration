@@ -21,6 +21,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
     private readonly AwpWorker.RuntimeWorkerOptions options = new() { LeaseSafetyMarginSeconds = 1 };
     private readonly CancellationTokenSource shutdown = new();
     private readonly Task processing;
+    private int disposed;
 
     private AwpTestWorker(
         AwpWorker.AwpClientCredential credential,
@@ -53,7 +54,8 @@ internal sealed class AwpTestWorker : IAsyncDisposable
 
     public static async Task<AwpTestWorker> StartAsync(
         WebApplicationFactory<Program> factory,
-        bool processAssignments = true)
+        bool processAssignments = true,
+        Func<HttpMessageHandler, HttpMessageHandler>? configureTransport = null)
     {
         _ = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>()
             .EnsureInitializedAsync(default);
@@ -74,12 +76,12 @@ internal sealed class AwpTestWorker : IAsyncDisposable
             new(Guid.NewGuid()),
             TimeProvider.System,
             0,
-            factory.Server.CreateHandler());
+            configureTransport?.Invoke(factory.Server.CreateHandler()) ?? factory.Server.CreateHandler());
         await client.ActivateSessionAsync(default);
         _ = await client.RegisterAsync(new(
             [AwpProtocol.Version],
             new(client.WorkerId, client.SessionId, "api-test", 1,
-                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4"])])), default);
+                [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.6", "1.7", "1.8"])])), default);
         return new AwpTestWorker(credential, client, processAssignments);
     }
 
@@ -124,6 +126,7 @@ internal sealed class AwpTestWorker : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         await shutdown.CancelAsync();
         try { await processing; }
         catch (OperationCanceledException) { }

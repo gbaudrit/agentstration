@@ -22,8 +22,9 @@ public sealed partial class DeclarativeBootstrapTests
         CollectionAssert.AreEqual(new[] { "Schema", "Schema", "Schema", "Schema", "Vault", "Secret", "ConnectedService",
             "Storage", "DataMaterialization", "Store", "ConnectedService", "ConnectedServiceOperationDiscovery", "DataSource",
             "ConnectedService", "ConnectedServiceOperationDiscovery", "DataMaterialization", "Store", "DataSource",
-            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding", "Knowledge",
-            "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent" },
+            "DataSourceQueryExposure", "DataSourceQueryExposure", "StoreProducerBinding", "StoreProducerBinding",
+            "Schema", "DataMaterialization", "Store", "Knowledge", "KnowledgeBinding", "ModelProvider", "ModelProfile", "Agent",
+            "ModelProfile", "Agent", "Flow", "Flow", "Projection", "StoreProducerBinding", "Agent" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var storage = Named("Storage", "rss-2-0-postgresql");
@@ -91,6 +92,53 @@ public sealed partial class DeclarativeBootstrapTests
             Assert.AreEqual(offer.GetProperty("name").GetString(),
                 selectedOperations.Single(item => item.GetProperty("unit").GetString() == unit).GetProperty("name").GetString());
         }
+
+        var newsQuery = Named("DataSource", "rss-2-0-actualites").Definition.GetProperty("dataset")
+            .GetProperty("acquisition").GetProperty("parameters").GetProperty("q").GetProperty("valueFrom");
+        Assert.AreEqual("Agentstration:Bootstrap:Parameters:RssNewsQuery", newsQuery.GetProperty("configuration").GetString());
+        Assert.AreEqual("Nantes when:1h", newsQuery.GetProperty("default").GetString());
+
+        var classifier = Named("Agent", "nantes-item-classifier");
+        var classifierModel = Named("ModelProfile", "nantes-ollama-classifier");
+        Assert.AreEqual(classifierModel.Metadata.Name, classifier.Definition.GetProperty("modelProfile").GetProperty("name").GetString());
+        Assert.AreEqual("jsonObject", classifierModel.Definition.GetProperty("output").GetProperty("format").GetString());
+        Assert.AreEqual("disabled", classifierModel.Definition.GetProperty("reasoning").GetProperty("mode").GetString());
+        Assert.IsFalse(classifier.Definition.TryGetProperty("knowledgeRequirements", out _));
+        Assert.IsFalse(classifier.Definition.TryGetProperty("privateStoreRequirements", out _));
+        Assert.IsFalse(classifier.Definition.TryGetProperty("tools", out _));
+        Assert.AreEqual("object", classifier.Definition.GetProperty("outputSchema").GetProperty("type").GetString());
+        var classification = Named("Flow", "nantes-classification");
+        Assert.IsTrue(classification.Definition.GetProperty("publish").GetBoolean());
+        var graph = classification.Definition.GetProperty("graph");
+        var steps = graph.GetProperty("steps").EnumerateArray().ToArray();
+        CollectionAssert.AreEquivalent(new[] { "actualites", "alertes" }, steps.Where(step => step.GetProperty("type").GetString() == "foreach")
+            .Select(step => step.GetProperty("source").GetProperty("output").GetString()).ToArray());
+        var classifiers = steps.Where(step => step.GetProperty("type").GetString() == "agent").ToArray();
+        Assert.HasCount(2, classifiers);
+        foreach (var step in classifiers)
+        {
+            var constraint = step.GetProperty("constraints").EnumerateArray().Single();
+            Assert.AreEqual("outputContract", constraint.GetProperty("type").GetString());
+            Assert.AreEqual(5, constraint.GetProperty("retries").GetInt32());
+        }
+        Assert.IsTrue(classifiers.All(step => step.GetProperty("agent").GetProperty("resourceId").GetString() == classifier.Metadata.Name
+            && step.GetProperty("agent").GetProperty("version").GetInt64() == 1));
+        Assert.IsTrue(Array.IndexOf(resources, knowledgeBinding) < Array.IndexOf(resources, classification));
+        Assert.IsTrue(Array.IndexOf(resources, classifier) < Array.IndexOf(resources, classification));
+
+        var projection = Named("Projection", "nantes-classified-records");
+        var projectionFlow = Named("Flow", "nantes-classification-projection");
+        var corpusStore = Named("Store", "nantes-classified-records");
+        var corpusAgent = Named("Agent", "nantes-corpus-classe");
+        Assert.IsTrue(Array.IndexOf(resources, corpusStore) < Array.IndexOf(resources, knowledgeBinding));
+        Assert.IsTrue(Array.IndexOf(resources, classification) < Array.IndexOf(resources, projectionFlow));
+        Assert.IsTrue(Array.IndexOf(resources, projectionFlow) < Array.IndexOf(resources, projection));
+        Assert.AreEqual(corpusStore.Metadata.Name, inputs.Single(item => item.GetProperty("unit").GetString() == "corpus")
+            .GetProperty("existingStore").GetProperty("name").GetString());
+        Assert.AreEqual("query", offers.Single(item => item.GetProperty("unit").GetString() == "corpus").GetProperty("name").GetString());
+        var corpusRequirement = corpusAgent.Definition.GetProperty("knowledgeRequirements").EnumerateArray().Single();
+        Assert.AreEqual(knowledgeBinding.Metadata.Name, corpusRequirement.GetProperty("binding").GetProperty("name").GetString());
+        Assert.AreEqual("corpus", corpusRequirement.GetProperty("operations").EnumerateArray().Single().GetProperty("unit").GetString());
 
         BootstrapResourceDocument Named(string kind, string name) =>
             resources.Single(resource => resource.Kind == kind && resource.Metadata.Name == name);

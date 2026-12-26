@@ -3,6 +3,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.Security;
 
@@ -25,6 +26,15 @@ public static partial class FlowEndpoints
         group.MapGet("/{id}/runs", ListFlowRunsAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapGet("/{id}/runs/{runId}", GetFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         group.MapPost("/{id}/runs/{runId}/cancel", CancelFlowRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        endpoints.MapGet("/api/flowCollectionSources", (ICurrentRequestContext context, FlowCollectionSourceCatalog catalog, CancellationToken ct) =>
+                ExecuteAsync(async () => Results.Ok(await catalog.ListAsync(CurrentConsumerScope(context), ct))))
+            .RequireAuthorization(AgentstrationPolicies.CanReadResources)
+            .Produces<IReadOnlyList<FlowCollectionSourceChoice>>().WithSummary("List collection source outputs available to a Flow");
+        group.MapPost("/agent-constraint-tools", (FlowAgentConstraintChoicesRequest body, ICurrentRequestContext context,
+                IFlowAgentReferenceResolver agents, CancellationToken ct) => ExecuteAsync(async () => Results.Ok(
+                    await agents.GetConstraintToolsAsync(CurrentConsumerScope(context), body.Namespace, body.Agent, ct))))
+            .RequireAuthorization(AgentstrationPolicies.CanWriteResources)
+            .Produces<IReadOnlyList<FlowAgentConstraintTool>>().WithSummary("Resolve eligible Tool exposures of an Agent step");
         group.MapPost("/content-contracts", AnalyzeContentContractsAsync).RequireAuthorization(AgentstrationPolicies.CanReadResources)
             .Produces<FlowContentAnalysis>().WithSummary("Resolve declared content contracts across authored transformation functions");
         group.MapPost("/drafts", CreateDraftAsync).RequireAuthorization(AgentstrationPolicies.CanWriteResources);
@@ -66,6 +76,8 @@ public static partial class FlowEndpoints
         runs.MapGet("/{runId}/inputs/{inputId}", GetInputAsync).RequireAuthorization(AgentstrationPolicies.CanReadRuns);
         runs.MapPost("/{runId}/inputs/{inputId}/response", RespondToInputAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
         runs.MapPost("/{runId}/cancel", CancelRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows);
+        runs.MapPost("/{runId}/resume", ResumeCollectionRunAsync).RequireAuthorization(AgentstrationPolicies.CanRunFlows)
+            .WithSummary("Resume an interrupted Flow Run with an admitted collection source");
         return endpoints;
     }
 

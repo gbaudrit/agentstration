@@ -30,6 +30,10 @@
             <p class="inspector-resource-id">@T("AgentId") <code>@referencedAgent.Name</code></p>
         }
     </div>
+    @if (!ReadOnly || Step.Constraints is { Count: > 0 })
+    {
+        <FlowAgentConstraintEditor Step="Step" Namespace="Namespace" ReadOnly="ReadOnly" Changed="Changed" />
+    }
 }
 
 

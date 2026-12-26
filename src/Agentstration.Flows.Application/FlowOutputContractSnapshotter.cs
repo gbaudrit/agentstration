@@ -24,7 +24,7 @@ internal sealed class FlowOutputContractSnapshotter(IFlowResourceReferenceResolv
             }
 
             var candidates = new List<JsonElement>();
-            foreach (var transition in graph.Transitions.Where(candidate => candidate.ToStep == output.Name))
+            foreach (var transition in FlowProcessGraph.ActivationInputs(graph, output))
             {
                 var source = graph.Steps.FirstOrDefault(candidate => candidate.Name == transition.FromStep);
                 var schema = await ResolveTransitionSchemaAsync(

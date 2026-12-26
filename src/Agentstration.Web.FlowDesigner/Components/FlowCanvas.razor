@@ -1,3 +1,4 @@
+@using Blazor.Diagrams.Core.Extensions
 @implements IAsyncDisposable
 @inject IStringLocalizer<FlowDesignerStrings> Localizer
 @inject IJSRuntime JSRuntime
@@ -9,7 +10,43 @@
         <button type="button" @onclick="ZoomIn" aria-label="@Localizer["ZoomIn"]">+</button>
         <button type="button" @onclick="Center">@Localizer["Fit"]</button>
     </div>
-    @if (previewProblem is not null) { <div class="flow-connection-feedback" role="status">@previewProblem</div> }
+    @if ((previewProblem ?? dropProblem) is { } problem) { <div class="flow-connection-feedback" role="status">@problem</div> }
+    @if (portChoices is { } choices)
+    {
+        <div @ref="portChoiceGroup" class="flow-port-choices" style="@choices.Position" role="group" tabindex="-1" aria-label="@Localizer["ConnectionChoosePort"]"
+             @onkeydown="DismissPortChoicesOnEscape">
+            @foreach (var choice in choices.Transitions)
+            {
+                <button type="button" class="button-secondary" @onclick="() => ChoosePortAsync(choices, choice)">
+                    @(choices.ChooseOutput ? choice.Event : InputPortName(choice.TargetInput))
+                </button>
+            }
+            <button type="button" class="button-secondary" @onclick="DismissPortChoices">@Localizer["Cancel"]</button>
+        </div>
+    }
+    @if (Document.Nodes.Any(node => node.Type == "foreach") && CollectionResources is { Count: > 0 } resources)
+    {
+        <div class="flow-collection-resources" role="group" aria-label="@Localizer["Foreach.SourceResources"]">
+            @for (var index = 0; index < resources.Count; index++)
+            {
+                var resourceIndex = index;
+                var resource = resources[index];
+                var units = ConnectedUnits(resource).ToArray();
+                @if (units.Length > 0 || !IsReadOnly)
+                {
+                    <div class="flow-collection-resource" data-collection-resource="@resourceIndex">
+                        <button type="button" disabled="@(IsReadOnly || SelectedStepName is null)" @onclick="() => CompleteCollectionBinding(SelectedStepName ?? string.Empty, resourceIndex, null)" data-testid="flow-collection-resource">@resource.Name</button>
+                        @foreach (var unit in units)
+                        {
+                            <button type="button" disabled="@(IsReadOnly || SelectedStepName is null)" data-collection-unit="@unit"
+                                    @onclick="() => CompleteCollectionBinding(SelectedStepName ?? string.Empty, resourceIndex, unit)"
+                                    aria-label="@Localizer["Foreach.ConnectedCollection", resource.Name, unit]" data-testid="flow-collection-unit-port">@unit</button>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    }
     <CascadingValue Value="diagram" IsFixed="true">
         <CascadingValue Value="nodeInteractions" IsFixed="true">
             @if (interactive) { <DiagramCanvas /> }
@@ -24,7 +61,7 @@
         // Keep the browser wheel available for page scrolling. Zoom remains available
         // through the explicit controls, which call SetZoom directly.
         Zoom = { Enabled = false },
-        Links = { RequireTarget = true }
+        Links = { RequireTarget = true, EnableSnapping = false }
     });
     private long renderedRevision = -1;
     private long renderedResolvedOutputsRevision = -1;
@@ -37,6 +74,7 @@
     private bool synchronizingSelection, disposed;
     private long selectionRevision;
     private bool fitAfterRender;
+    private (double Zoom, Point Pan)? lastFit;
     private ElementReference canvasElement;
     private DotNetObjectReference<FlowCanvas>? dotNetReference;
     private IJSObjectReference? canvasModule;
@@ -67,12 +105,18 @@
     protected override void OnInitialized()
     {
         nodeInteractions = new(RequestStepSettingsAsync, (step, port) => InspectPortAsync?.Invoke(step, port) ?? Task.CompletedTask,
-            (step, port) => DescribePort?.Invoke(step, port) ?? port, step => DescribeResource?.Invoke(step));
+            (step, port) => DescribePort?.Invoke(step, port) ?? port, step => DescribeResource?.Invoke(step))
+        { OpenCollection = step => CompleteCollectionBinding(step, null, null) };
         diagram.RegisterComponent<FlowDiagramNode, FlowNodeWidget>();
         diagram.PointerEnter += PreviewEnter;
         diagram.PointerLeave += PreviewLeave;
         diagram.PointerMove += RefreshPreview;
+        // Resolve body drops before the library finalizes or removes the pending link.
+        diagram.UnregisterBehavior<Blazor.Diagrams.Core.Behaviors.DragNewLinkBehavior>();
+        diagram.PointerUp += CompleteDrop;
+        diagram.RegisterBehavior(new Blazor.Diagrams.Core.Behaviors.DragNewLinkBehavior(diagram));
         diagram.PointerUp += PreviewEnd;
+        diagram.PointerDown += ClearDrop;
         diagram.KeyDown += PreviewKeyDown;
         diagram.ContainerChanged += OnContainerChanged;
         diagram.ZoomChanged += OnZoomChanged;
@@ -150,6 +194,11 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         TryFit();
+        if (focusPortChoices)
+        {
+            focusPortChoices = false;
+            await portChoiceGroup.FocusAsync(preventScroll: true);
+        }
         if (!firstRender) return;
 
         // The third-party canvas measures and unobserves DOM elements even on disposal.
@@ -158,7 +207,7 @@
         await InvokeAsync(StateHasChanged);
 
         canvasModule = await JSRuntime.InvokeAsync<IJSObjectReference>(
-            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-canvas.js?v=20261005-1");
+            "import", "./_content/Agentstration.Web.FlowDesigner/js/flow-canvas.js?v=20261220-1");
         dotNetReference = DotNetObjectReference.Create(this);
         wheelRegistration = await canvasModule.InvokeAsync<IJSObjectReference>("attachCtrlWheelZoom", canvasElement, dotNetReference);
     }
@@ -242,6 +291,9 @@
 
     private void OnContainerChanged()
     {
+        // Keep a fitted graph visible when the workspace changes size, but respect user zoom and pan.
+        if (lastFit == (diagram.Zoom, diagram.Pan))
+            fitAfterRender = true;
         foreach (var node in diagram.Nodes)
             node.ReinitializePorts();
         TryFit();
@@ -256,7 +308,16 @@
 
         try
         {
-            diagram.ZoomToFit(80);
+            // The measured diagram excludes the toolbar and the collection strip.
+            // Center the entire document, even when a step or link is selected.
+            if (diagram.Nodes.GetBounds() is not { } bounds) return;
+            const double padding = 32;
+            var zoom = Math.Min(1, Math.Min(container.Width / (bounds.Width + 2 * padding),
+                container.Height / (bounds.Height + 2 * padding)));
+            diagram.SetZoom(zoom);
+            diagram.SetPan(container.Width / 2 - bounds.Center.X * diagram.Zoom,
+                container.Height / 2 - bounds.Center.Y * diagram.Zoom);
+            lastFit = (diagram.Zoom, diagram.Pan);
             fitAfterRender = false;
         }
         catch (ArgumentException)
@@ -311,9 +372,14 @@
     private void OnLinkAttached(Blazor.Diagrams.Core.Models.Base.BaseLinkModel link)
     {
         link.TargetAttached -= OnLinkAttached;
-        if (!TryEndpoints(link, out var from, out var to, out var eventName)) return;
-        var id = $"{from.Source.Name}-{eventName}-{to.Source.Name}";
-        _ = TransitionCreated.InvokeAsync(new FlowTransitionDefinition(id, from.Source.Name, eventName, to.Source.Name));
+        if (LinkTransition(link) is not { } transition) return;
+        if (TargetInputProblem?.Invoke(transition.FromStep, transition.ToStep, transition.TargetInput!) is { } problem)
+        {
+            ReportDropProblem(problem);
+            diagram.Links.Remove(link);
+            return;
+        }
+        _ = TransitionCreated.InvokeAsync(transition);
     }
 
     private void AttachExistingLink(Blazor.Diagrams.Core.Models.Base.BaseLinkModel link)
@@ -340,37 +406,27 @@
         Blazor.Diagrams.Core.Anchors.Anchor oldAnchor,
         Blazor.Diagrams.Core.Anchors.Anchor newAnchor)
     {
-        if (rebuilding || IsReadOnly || !TryEndpoints(link, out var from, out var to, out var eventName)) return;
-        _ = TransitionReconnected.InvokeAsync(new(link.Id, from.Source.Name, to.Source.Name, eventName));
-    }
-
-    private static bool TryEndpoints(
-        Blazor.Diagrams.Core.Models.Base.BaseLinkModel link,
-        out FlowDiagramNode from,
-        out FlowDiagramNode to,
-        out string eventName)
-    {
-        from = default!;
-        to = default!;
-        eventName = string.Empty;
-        if (link.Source.Model is not FlowDiagramPort first || link.Target.Model is not FlowDiagramPort second)
-            return false;
-
-        var output = first.Direction == FlowDiagramPortDirection.Output ? first : second;
-        var input = first.Direction == FlowDiagramPortDirection.Input ? first : second;
-        if (output.Direction != FlowDiagramPortDirection.Output || input.Direction != FlowDiagramPortDirection.Input)
-            return false;
-
-        from = (FlowDiagramNode)output.Parent;
-        to = (FlowDiagramNode)input.Parent;
-        eventName = output.EventName ?? string.Empty;
-        return eventName.Length > 0 && output.CanAttachTo(input);
+        if (rebuilding || IsReadOnly || LinkTransition(link, link.Id) is not { } transition) return;
+        if (TargetInputProblem?.Invoke(transition.FromStep, transition.ToStep, transition.TargetInput!) is { } problem)
+        {
+            ReportDropProblem(problem);
+            _ = RestoreConnectionsAsync();
+            return;
+        }
+        _ = TransitionReconnected.InvokeAsync(new(link.Id, transition.FromStep, transition.ToStep, transition.Event, transition.TargetInput));
     }
 
     private void OnLinkRemoved(Blazor.Diagrams.Core.Models.Base.BaseLinkModel link)
     {
         if (rebuilding || IsReadOnly) return;
         DetachExistingLink(link);
+        if (restoreDroppedLink == link.Id)
+        {
+            restoreDroppedLink = null;
+            _ = RestoreConnectionsAsync();
+            return;
+        }
+        if (!Document.Links.Any(saved => saved.Id == link.Id)) return;
         // Removing a node also removes its links. The step command owns those transitions.
         if (link.Source.Model is PortModel source && source.Parent is FlowDiagramNode from && !diagram.Nodes.Contains(from)) return;
         if (link.Target.Model is PortModel target && target.Parent is FlowDiagramNode to && !diagram.Nodes.Contains(to)) return;
@@ -384,6 +440,8 @@
         diagram.PointerLeave -= PreviewLeave;
         diagram.PointerMove -= RefreshPreview;
         diagram.PointerUp -= PreviewEnd;
+        diagram.PointerUp -= CompleteDrop;
+        diagram.PointerDown -= ClearDrop;
         diagram.KeyDown -= PreviewKeyDown;
         ClearPreview();
         diagram.ContainerChanged -= OnContainerChanged;

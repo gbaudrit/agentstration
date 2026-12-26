@@ -56,6 +56,11 @@ public sealed partial class FlowDesignerReadOnlyTests
     private sealed class ResourceProviderStub : IFlowDesignerResourceProvider
     {
         private readonly IReadOnlyList<string> publishedVersions;
+        public IReadOnlyList<FlowAgentConstraintTool> ConstraintTools { get; init; } = [];
+        public Task<IReadOnlyList<FlowAgentConstraintTool>> GetAgentConstraintToolsAsync(FlowResourceReference agent,
+            ResourceNamespace ns, CancellationToken ct) => Task.FromResult(ConstraintTools);
+        public IReadOnlyList<FlowCollectionSourceChoice> CollectionSources { get; init; } = [];
+        public Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) => Task.FromResult(CollectionSources);
         public IReadOnlyList<FlowDesignerAgent> Agents { get; init; } = [];
         public IReadOnlyList<FlowDesignerFlow> Flows { get; init; } = [new("analysis", "News analysis", new("pack.news"), TestScope, "2.0.0")];
         public IReadOnlyDictionary<string, IReadOnlyList<FlowDesignerFlowVersion>> FlowVersions { get; init; } = new Dictionary<string, IReadOnlyList<FlowDesignerFlowVersion>>(StringComparer.Ordinal);
@@ -145,6 +150,7 @@ public sealed partial class FlowDesignerReadOnlyTests
         public string? ReplacementError { get; set; }
         public FlowGraphDefinition? ReplacementDefinition { get; set; }
         public bool VersionConflict { get; set; }
+        public FlowValidationResponse Validation { get; init; } = new(true, []);
         public string? LastPublishVersion { get; private set; }
         public FlowDesignerTarget? LoadedTarget { get; private set; }
         public Task<FlowDesignerLoadResult> LoadAsync(FlowDesignerTarget target, CancellationToken cancellationToken)
@@ -179,11 +185,13 @@ public sealed partial class FlowDesignerReadOnlyTests
         public Task<FlowValidationResponse> ValidateAsync(FlowDesignerTarget target, CancellationToken cancellationToken)
         {
             ValidationCount++;
-            return Task.FromResult(new FlowValidationResponse(true, []));
+            return Task.FromResult(Validation);
         }
         public Task<FlowVersionResponse> PublishAsync(FlowDesignerTarget target, PublishFlowDraftRequest request, CancellationToken cancellationToken)
         {
             LastPublishVersion = request.Version;
+            if (!Validation.IsValid)
+                throw new FlowDesignerDraftInvalidException(new InvalidOperationException("flow_validation_failed"));
             if (VersionConflict)
                 throw new FlowDesignerVersionAlreadyPublishedException(request.Version, new InvalidOperationException("duplicate"));
             return Task.FromResult(new FlowVersionResponse(target.ResourceId, request.Version, null,
