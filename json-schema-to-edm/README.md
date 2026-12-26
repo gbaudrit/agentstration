@@ -18,6 +18,15 @@ The default key is an `Edm.Guid` whose supply rule is recorded in the mapping. T
 
 JSON Schema 2020-12 and Draft 7 are supported for the declared subset. Integers map to signed 64-bit integers. Fractional numbers map to exact decimals within the .NET decimal range and precision. Date values use ISO calendar dates. Date-time values require an explicit offset and at most seven fractional digits in the initial profile. Source `time` carries an offset and the profile rejects it because `Edm.TimeOfDay` would discard it. Out-of-domain values must be rejected during ingestion. The original source schema remains the validation authority for constraints that CSDL cannot express. Diagnostics identify these constraints and any unsupported default, type, or conversion.
 
+CSDL JSON defaults preserve the scalar type. Microsoft.OData.Edm 8.4 writes
+every structural default as a string. The converter restores JSON numbers for
+`Edm.Int64` and `Edm.Decimal` and JSON booleans for `Edm.Boolean`, including
+properties of complex types. Strings, UUIDs, dates and date-times stay JSON
+strings. The Microsoft JSON reader exposes `DefaultValueString` as a raw JSON
+literal, including string quotes and escapes. Parse that literal as JSON once
+before reading its typed value. For a nullable property with a null default,
+the converter omits `$DefaultValue` and reports `source_null_default`.
+
 ```sh
 dotnet test --solution JsonSchemaToEdm.slnx
 dotnet pack src/Agentstration.JsonSchemaToEdm -c Release

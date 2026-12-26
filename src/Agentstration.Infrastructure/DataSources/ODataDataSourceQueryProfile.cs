@@ -65,7 +65,8 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
             var groups = parsed.IsAggregate ? GroupSchema(parsed) : null;
             return new(effective, JsonSerializer.SerializeToElement(rows, Json),
                 groups is null ? null : JsonSerializer.SerializeToElement(groups, Json),
-                JsonSerializer.SerializeToElement(RequestSchema(available, configured, definition.Selection.Direct, model.Policy.MaximumPageSize), Json),
+                JsonSerializer.SerializeToElement(RequestSchema(available, configured,
+                    !definition.Selection.Direct && definition.Selection.StorePublication is null, model.Policy.MaximumPageSize), Json),
                 JsonSerializer.SerializeToElement(ResultSchema(rows, groups), Json), available)
             {
                 MaterializedSchema = JsonSerializer.SerializeToElement(storedSchema, Json)
@@ -205,12 +206,12 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
     };
 
     private JsonObject RequestSchema(IReadOnlyList<DataSourceQueryableField> available,
-        IReadOnlyList<DataSourceQueryField>? fields, bool direct, int maximumPageSize)
+        IReadOnlyList<DataSourceQueryField>? fields, bool allowAcquisition, int maximumPageSize)
     {
         var schema = EmptyObject();
         var properties = schema["properties"]!.AsObject();
         properties["pageSize"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = maximumPageSize };
-        if (!direct) properties["acquisitionId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 128 };
+        if (allowAcquisition) properties["acquisitionId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 128 };
         properties["cursor"] = new JsonObject { ["type"] = "string", ["maxLength"] = documentOptions.NamedQueryMaximumCursorCharacters };
         AddOptions(properties, available, fields, limits);
         return schema;

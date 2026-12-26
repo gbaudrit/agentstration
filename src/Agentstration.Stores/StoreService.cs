@@ -88,9 +88,28 @@ public sealed partial class StoreService(
         return request.ProfileVersion ?? await ProfileManagement.PublishForStoreAsync(address, request.NewProfile!, ct);
     }
 
-    public async Task<StoredResource<StoreResource>> AdoptAsync(
-        ResourceScopeRef scope, ResourceNamespace ns, string name,
-        AdoptStoreModelRequest request, string? etag, CancellationToken ct)
+    public Task<StoreModelAdoptionPreview> PreviewAdoptionAsync(ResourceScopeRef scope, ResourceNamespace ns, string name,
+        AdoptStoreModelRequest request, string? etag, CancellationToken ct) =>
+        WithCheckedModelAsync(scope, ns, name, request, etag, static (space, revision, changes, _) =>
+            Task.FromResult(new StoreModelAdoptionPreview(space.ModelRevisions.LastOrDefault()?.Version,
+                revision.Version, revision.Model.DefinitionHash, changes.Take(StoreModelAdoptionPreview.MaximumChanges).ToArray(),
+                space.Producers.Count,
+                space.Producers.Count(item => item.Configuration.Materialization is not null),
+                space.Producers.Count(item => item.Publication is not null),
+                changes.Count > StoreModelAdoptionPreview.MaximumChanges)), ct);
+
+    public Task<StoredResource<StoreResource>> AdoptAsync(ResourceScopeRef scope, ResourceNamespace ns, string name,
+        AdoptStoreModelRequest request, string? etag, CancellationToken ct) =>
+        WithCheckedModelAsync(scope, ns, name, request, etag, (space, revision, _, token) =>
+        {
+            var desired = space with { Generation = checked(space.Generation + 1), ModelRevisions = [.. space.ModelRevisions, revision] };
+            return resources.PutExactAsync(scope, desired, etag, ifNoneMatch: false, token);
+        }, ct);
+
+    private async Task<T> WithCheckedModelAsync<T>(ResourceScopeRef scope, ResourceNamespace ns, string name,
+        AdoptStoreModelRequest request, string? etag,
+        Func<StoreResource, StoreModelRevision, IReadOnlyList<StoreModelChange>, CancellationToken, Task<T>> complete,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         var existing = await GetAsync(scope, ns, name, ct);
@@ -120,21 +139,23 @@ public sealed partial class StoreService(
             var sets = handler.EntitySets(model, token);
             if (sets is not { Count: > 0 and <= 32 } || sets.Distinct(StringComparer.Ordinal).Count() != sets.Count)
                 throw new StoreException("store_entity_sets_invalid", "Choose a model with bounded unique entity sets.");
+            var changes = new List<StoreModelChange>();
             if (previous is not null)
             {
                 if (previous.Model.Format != model.Format || previous.Model.Dialect != model.Dialect
                     || !previous.EntitySets.All(set => sets.Contains(set.Name, StringComparer.Ordinal)))
                     throw new StoreException("store_model_incompatible", "Existing entity sets and their model dialect must remain available.", 409);
-                handler.EnsureAdditive(previous, model, token);
+                changes.AddRange(handler.CompareAdditive(previous, model, token));
             }
+            foreach (var set in sets.Where(name => previous is null || !previous.EntitySets.Any(old => old.Name == name)))
+                changes.Add(new(set, null, Added: true));
             var values = sets.Select(set => previous?.EntitySets.SingleOrDefault(old => old.Name == set)
                 ?? new StoreEntitySet(Guid.NewGuid(), set)).ToArray();
             var revision = new StoreModelRevision(Guid.NewGuid(), request.Version, model, values, clock.GetUtcNow());
             foreach (var set in revision.EntitySets)
                 await provider.CheckAsync(new(space, revision, set), new(scope, space.Address), token);
 
-            var desired = space with { Generation = checked(space.Generation + 1), ModelRevisions = [.. space.ModelRevisions, revision] };
-            return await resources.PutExactAsync(scope, desired, etag, ifNoneMatch: false, token);
+            return await complete(space, revision, changes, token);
         }, ct);
     }
 
