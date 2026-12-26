@@ -6,6 +6,44 @@ import {layoutLikeC4Model,GraphvizWasmAdapter,type DotSource} from '@likec4/layo
 import {resourceIcon} from './resource-icons';
 import {resourceIcons} from './resource-icons.generated';
 const node=(id:string,name='same-name')=>({id,identity:{kind:'Agent',name},state:'draft'});
+test('native titles, types and supervision notes retain normal-text contrast after layout', async () => {
+  function luminance(hex: string) {
+    assert.match(hex, /^#[0-9a-f]{6}$/i);
+    const linear = (offset: number) => {
+      const channel = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+      return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+    };
+    return .2126 * linear(1) + .7152 * linear(3) + .0722 * linear(5);
+  }
+  const input: GraphPage = {
+    nodes: [node('root'), node('agent'), {
+      ...node('external'), externalService: { origin: 'https://public.invalid', inputId: 'url' }
+    }],
+    relations: []
+  };
+  const graphviz = new GraphvizWasmAdapter();
+  try {
+    for (const options of [undefined, { mode: 'resource', root: 'root' }]) {
+      const { model } = buildModel(input, {}, { agent: 'Observed' }, options);
+      const layout = await layoutLikeC4Model(model, { graphviz });
+      const nodes = layout.view('topology').$view.nodes;
+      assert.equal(nodes.length, 3);
+      assert.equal(nodes.find(n => n.id === rendererId('agent'))?.description?.txt, 'Agent\nObserved');
+      for (const item of nodes) {
+        const { fill, hiContrast, loContrast } = layout.$styles.colors(item.color).elements;
+        const background = luminance(fill);
+        for (const text of [hiContrast, loContrast]) {
+          const foreground = luminance(text);
+          const contrast = (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+          assert.ok(contrast >= 4.5, `${item.color} node: ${text} on ${fill} has contrast ${contrast}`);
+        }
+      }
+    }
+  } finally {
+    graphviz.dispose();
+  }
+});
+
 test('resource focus uses local product icons and native rectangles without changing identities or arrow direction',async()=>{
  const input:GraphPage={nodes:[node('agent'),{...node('data'),identity:{kind:'DataSource',name:'Data'}}],relations:[{source:'agent',target:'data',kind:'exact-dependency'}]};
  const before=JSON.stringify(input);const result=buildModel(input,{'kind:DataSource':'Source de données'}, {},{mode:'resource',root:'data'});

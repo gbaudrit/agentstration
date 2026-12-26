@@ -17,6 +17,17 @@ const overviewColors: Readonly<Record<string, ThemeColor>> = {
   Storage: 'slate'
 };
 const overviewCardStyle = { size: 'sm', padding: 'sm', iconPosition: 'left', iconSize: 'sm' } as const;
+// LikeC4 uses the same element palette in both schemes. The two text tones
+// cover titles and descriptions (including supervision notes) respectively.
+const resourceBlue = { elements: { fill: '#2563eb', hiContrast: '#ffffff', loContrast: '#eff6ff' } } as const;
+const resourceColors = {
+  primary: resourceBlue,
+  blue: resourceBlue,
+  sky: { elements: { fill: '#007799', hiContrast: '#ffffff', loContrast: '#f0f9ff' } },
+  // The native browser shape mixes the stroke into its frame.
+  gray: { elements: { fill: '#282828', stroke: '#888888' } }
+} as const;
+
 // User names never enter LikeC4 expressions; the identity mapping is collision-free.
 export function rendererId(id:string):string { return 'n'+Array.from(new TextEncoder().encode(id),n=>n.toString(16).padStart(2,'0')).join(''); }
 function graphText(value: string, limit: number): string {
@@ -83,7 +94,10 @@ export function buildModel(page:GraphPage, labels:Record<string,string> = {}, ov
   builder = builder.views(({ view, $include, $autoLayout }, _) => _(
     view('topology').with($include('*'), ...(resourceView ? [$autoLayout('LR', overview ? { rank: 84, node: 72 } : undefined)] : []))
   )) as unknown as Builder.Any;
-  const model=builder.toLikeC4Model();
+  const model = overview ? builder.toLikeC4Model() : builder.toLikeC4Model({
+    id: 'from-builder',
+    styles: { theme: { colors: resourceColors } }
+  });
   const links=new Map<string,string>();
   for(const relation of model.relationships()){const id=relation.metadata.explorerLink;if(typeof id==='string'&&id.startsWith('summary:'))links.set(relation.id,id);}
   return { model, ids, links };
