@@ -18,9 +18,15 @@ dotnet build Asc.slnx -c Release
 dotnet test --solution Asc.slnx -c Release --no-build
 dotnet run --project samples/LocalStorage -c Release --no-build -- --demo
 dotnet pack src/Agentstration.Asc.Abstractions -c Release -o artifacts
+dotnet pack src/Agentstration.Asc.Xml -c Release -o artifacts
 dotnet pack src/Agentstration.Asc.Server -c Release -o artifacts
 dotnet pack src/Agentstration.Asc.Client -c Release -o artifacts
 ```
+
+The server uses the standalone `Agentstration.Asc.Xml` library for bounded XML input,
+local XSD checks and XML-to-JSON projection. Publish this package alongside the
+server package. The same assembly supplies these operations to the product
+schema and function modules without pulling the product into ASC.
 
 The demo starts a loopback-only MCP server, creates an ephemeral Bearer credential,
 uses the real HTTP MCP client, demonstrates complete and progressive text/binary transfers, a byte range, lists/stats, checks a
@@ -139,3 +145,39 @@ the sample entity-set selection. The input fixture
 `title` in two independent records. Connect to the returned publication with
 its exact digest before sealing or reading. The same fixture with an empty
 `items` array seals an empty publication.
+
+### Optional native input
+
+A standalone document host can enable native ingestion on an
+`AscDocumentServer` with `EnableNativeIngestion = true`. Supply `NativeInputs`
+on the authorized `AscDocumentBinding` for the exact adopted target. For
+example, `[AscNativeAdapter.Json, AscNativeAdapter.Xml(mediaType, id, version, xsd, rules)]`
+allows direct logical JSON and one declared XML conversion. Compile the
+adapters from trusted definitions at registration. Retain accepted versions
+during their retry window. A caller cannot supply a schema, mapping or
+converter in the ingestion arguments. A binding with `NativeInputs` requires
+verified bytes. Keep `NativeInputs` unset for existing logical-only clients
+or serve their calls through a separate protected binding.
+
+Call `AscDocumentClient.DescribeInputsAsync` and select an exact returned
+profile. The client can then send original UTF-8 bytes with their length and
+lowercase SHA-256 using `IngestNativeAsync`. An inline request supplies
+`ContentBase64`. Both payload and serialized request limits apply. The adapter
+checks local XSD and bounded declarative rules before passing logical JSON
+to the existing materializer. The host can narrow XML instance budgets with
+`AscXmlLimits`. The conversion pin binds the declaration ID, version, effective
+engine revision, XSD and mapping rules. Logical source, structural selection
+and adopted model have independent fingerprints.
+
+A successful receipt still refers to a prepared immutable publication.
+Select its exact ID and digest to seal it. The optional mappings leave the
+original document schemas unchanged. See the [standalone MCP fixture](tests/Agentstration.Asc.Tests/AscNativeIngestionTests.cs)
+for negotiation, retries and validation failures.
+
+For progressive input, provide a host-owned `AscNativeUploads` instance on
+`AscDocumentServer.Uploads` and dispose it with the host. For retained input,
+set `AscDocumentBinding.RetainedInputs` to the authorized `AscMcpServer`
+that issued the versioned content references. Opt each adapter into its
+supported modes, for example `adapter with { Modes = ["inline", "progressive", "retained"] }`.
+The [native ingestion protocol](docs/protocol.md#optional-native-structured-ingestion)
+describes the header, staged chunks, authorization, deadlines and replay.
