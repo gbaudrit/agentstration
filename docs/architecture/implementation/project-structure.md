@@ -19,11 +19,13 @@ src/
   Agentstration.Sources*/             Source and Source Registry resources and use cases
   Agentstration.Artifacts*/           Staged and durable Artifact lifecycle and API
   Agentstration.DataSources*/         Governed origins, profiles, acquisitions and API
-  Agentstration.Knowledge*/           Projections, immutable Snapshots, retrieval and API
+  Agentstration.Storage*/             Storage configurations, contracts and API
+  Agentstration.Stores*/              Store profiles, lifecycle, bindings and API
+  Agentstration.Knowledge*/           Releases, units, Projections, Snapshots and retrieval
   Agentstration.Parameters*/          Scoped nonsecret Parameter resources
   Agentstration.Schemas*/             Format-neutral Schema drafts and immutable versions
   Agentstration.ResourcePlanning*/    Resource Plan lifecycle and relational storage
-  Agentstration.Runtime.*/            Runtime contracts, core, local and MAF adapters
+  Agentstration.Runtime.*/            Runtime contracts, Core, persistence and Worker adapters
   Agentstration.Tools.SourceRegistry/ Offline Source Version validation and digest .NET tool
   Agentstration.Flows.*/               Flow model, use cases, contracts and SQLite
   Agentstration.Work*/                Work model, contracts, API and SQLite
@@ -38,11 +40,17 @@ docs/
   ...                                 Version-controlled product documentation
 ```
 
-See [Architecture: current implementation](current-state.md#solution-tree) for the complete project-by-project inventory.
+See [Architecture: current implementation](current-state.md#solution-tree) for the wider project inventory. The independent
+`Agentstration.Runtime.Worker.MicrosoftAgentFramework` process executes assignments
+over AWP. The optional `Agentstration.Extensions.Hindsight` process supplies
+Storage and Store types over AEP.
 
 ## Storage resource family
 
 `Agentstration.Storage.Contracts`, `Agentstration.Storage` and
 `Agentstration.Storage.Api` own selectable Storages and governed immutable types.
 See [the Storage vertical](storage-vertical.md) for project dependencies and
-composition. Provider adapters belong to Infrastructure and FR #1040.
+composition. Infrastructure connects the provider adapters to
+`Agentstration.Stores`, which owns Store profiles, allocation, producer rules
+and retirement. [Service registration](service-registration.md) wires these
+services into the server.

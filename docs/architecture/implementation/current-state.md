@@ -43,13 +43,18 @@ src/
   Agentstration.Parameters*/      scoped nonsecret Parameter resources, contracts and API
   Agentstration.ConnectedServices*/ scoped remote-service resources, contracts and API
   Agentstration.Schemas*/         format-neutral Schema drafts, immutable versions, contracts and API
+  Agentstration.Storage*/         Storage types, configured backends and contracts
+  Agentstration.Stores*/          Store profiles, allocation, production and retirement
+  Agentstration.DataSources*/     Acquisitions, published Queries and evidence
+  Agentstration.Knowledge*/       Releases, unit bindings, Projections and Snapshots
   Agentstration.Sources/          Source and source-registry use cases
   Agentstration.ResourceManagement.Storage.Sqlite/
   Agentstration.ResourcePlanning*/ Resource Plan contracts, lifecycle, API and relational storage
   ../aep/                            autonomous AEP SDK, CLI, Inspector, samples and tests
-  ../awp/src/Agentstration.Awp.Abstractions/ provider-neutral AWP v1 wire contracts
+  ../awp/src/Agentstration.Awp.Abstractions/ AWP 1.1 wire contracts on the v1 routes
   extensions/                      autonomous AEP extension executables
     Agentstration.Extensions.Foundry/ optional Microsoft Foundry model provider
+    Agentstration.Extensions.Hindsight/  optional AEP memory bank provider
     Agentstration.Extensions.Ollama/   AEP-to-Ollama service
     Agentstration.Extensions.LlamaCpp/ AEP-to-llama.cpp service
     Agentstration.Extensions.LocalAI/  AEP-to-LocalAI service
@@ -65,6 +70,7 @@ src/
   Agentstration.Runtime.Core/       Runtime Run lifecycle, observation, cancellation
   Agentstration.Runtime.Contracts/  Public Runtime Run HTTP contracts
   Agentstration.Runtime.MicrosoftAgentFramework/
+  Agentstration.Runtime.Worker.MicrosoftAgentFramework/  independent AWP Worker
   Agentstration.Runtime.Local/
   Agentstration.Runtime.Profiles/  Runtime-profile administration
   Agentstration.Runtime.Storage.Sqlite/
@@ -149,9 +155,9 @@ The optional Foundry AEP extension is process-stateless with respect to projects
 | Pack distribution | local ZIP importer, retained source artifacts, Pack Projects, workspace-resource Composer with dependency closure, deterministic builds, direct current-Workspace installation, logical Model Profile/Model Provider/Runtime Profile/Secret bindings retained by Pack identity, coordinated six-kind lifecycle, differential updates, provenance, compensation, and modification-safe uninstall | broader contained-resource authoring, fully scoped cross-Workspace install, dependency resolution, three-way merge, signatures, Gallery, and publisher verification |
 | Control storage | SQLite by default or optional PostgreSQL in seven module-owned schemas, with optimistic concurrency and versioned migrations | richer relational projections and supported export/import |
 | Resource Planning | durable Workspace-scoped Resource Plans, deterministic materialization with explicit per-Agent Model and Runtime Profile bindings, reviewable ChangeSets, validation, governed application through canonical services, planning Tools, specialist Flows, and Console review UX | an official installable Pack |
-| Runtime plane | durable Run resources and events, SSE observation, cancellation/retry, durable Worker assignments with renewable leases and fencing, authenticated AWP registration and governed operations, independent MAF Worker processes, bounded pull-based claim/heartbeat transport, governed AWP model streaming over typed SSE events, Aspire/Compose/manual hosting, registry, reconciliation, and provider-neutral AWP v1 wire contracts | additional Runtime implementations, Kubernetes integration, and automatic checkpoint-based recovery after Worker loss |
+| Runtime plane | durable Run resources and events, SSE observation, cancellation/retry, durable Worker assignments with renewable leases and fencing, authenticated AWP registration and governed operations, independent MAF Worker processes, bounded pull-based claim/heartbeat transport, governed AWP model streaming over typed SSE events, Aspire/Compose/manual hosting, registry, reconciliation, and AWP 1.1 wire contracts on the v1 routes | additional Runtime implementations, Kubernetes integration, and automatic checkpoint-based recovery after Worker loss |
 | Model providers | SQLite-backed extension registrations and provider bindings with ETag CRUD and usage protection, explicit configuration/Aspire refresh, durable asynchronous AEP health/model discovery with bounded retries and cached status reads, exact-model staged Bootstrap dependencies, persisted logical profiles, and provider-neutral `IChatClient` resolution | additional AEP extensions |
-| Storages | Governed immutable types, independent StorageType and Storage Console administration, explicit version publication, discoverable references, scoped generic Discover/Use grant administration/evaluation, manual Connected Service export mappings, JSON Schema validation, ETag lifecycle/reconciliation, Bootstrap, protected neutral resolution | ASC/AEP/Artifact adapters (#1040), dataset/Snapshot consumers (#1041/#1042), new user-permission work (#1077), UsePolicy administration (#1078), gated administration scenario (#1065) |
+| Storages | Governed immutable types, independent StorageType and Storage Console administration, explicit version publication, discoverable references, scoped generic Discover/Use grant administration/evaluation, manual Connected Service export mappings, JSON Schema validation, ETag lifecycle/reconciliation, Bootstrap, protected neutral resolution, ASC/AEP/Artifact adapters and dataset/Snapshot consumers | new user-permission work (#1077), UsePolicy administration (#1078), gated administration scenario (#1065) |
 | Connected Services | Governed service and operation types (Core-, user-, Bootstrap- or extension-owned), exact type/Flow pins, Instance-/Tenant-/Workspace-owned remote-service definitions, durable Flow-backed operation discovery, schema-validated read-only operation materialization, typed Literal and late-bound Parameter/Secret inputs, scoped CRUD and reconciliation | invocation dispatch and explicit consumer export bindings, including Storage/OpenDAL adapters |
 | Work plane | `WorkItem` lifecycle, interactions, idempotent runtime events, results, canonical REST API | durable dispatch, retry/recovery, requester authorization, artifact storage |
 | Work storage | independent SQLite snapshots, indexed query fields, optimistic version concurrency | migrations and richer projections |
@@ -165,7 +171,7 @@ The optional Foundry AEP extension is process-stateless with respect to projects
 | Tools | hierarchical ToolProvider, Tool, ToolSet, and immutable ToolSet-version resources with exact Extension-registration scope; AEP contribution resolution, MCP schema catalog, governed execution, Instance/Tenant/Workspace ToolDefinitions with independently versioned Flow, relay and acquisition publications, typed literal/Parameter/Secret bindings, explicit consumer adoption, deterministic routing and pinned Agent assignment | richer permissions, credentials, connection policies, and additional built-in hook handlers |
 | Artifacts | Workspace-scoped staged content, provenance, bounded leases and retention, ToolSet-backed temporary storage, brokered MCP access, immutable Flow Run artifacts, and composable Storage Flows with a local filesystem default | additional provider-supplied staging ToolSets and packaged storage recipes |
 | Data Sources | Instance-, tenant-, and Workspace-scoped origins, reusable versioned acquisition profiles, schema-validated configuration, Workspace execution through `datasource.acquisition/v1`, and exact Flow, Tool, provider and policy provenance | source-usage policy and additional provider compositions |
-| Knowledge, Stores, and Projections | Versioned Knowledge definitions and local unit bindings; shared Knowledge instances and private Agent Stores; immutable Storage and StoreType selections in Store profiles; independent Projections over exact Data Source and Flow pins; run-bound Tool exposure and Context Providers | remaining [Knowledge and memory qualification](https://github.com/gbaudrit/agentstration/issues/1594) |
+| Knowledge, Stores, and Projections | Versioned Knowledge definitions and local unit bindings; shared Knowledge instances and private Agent Stores; immutable Storage and StoreType selections in Store profiles; independent Projections over exact Data Source and Flow pins; run-bound Tool exposure and Context Providers | [Epic delivery review](https://github.com/gbaudrit/agentstration/issues/1709) |
 | Notifications | Work and Workplace notification records, the server-keyed `work.notification.create` internal MCP Tool, and reusable delivery Flows | packaged external-provider delivery recipes |
 | MCP | generic governed provider/client infrastructure, bounded internal Tools, and dynamic `tools/list`/`tools/call` exposure of enabled immutable ToolDefinition publications through the ordinary governed pipeline; no generic Flow launcher or legacy platform tools | resources, prompts, and richer task progress |
 | Observability | OTel traces/metrics/log correlation tags | dashboards and SLOs |
@@ -340,6 +346,33 @@ Store selection fixed. Core checks current authority before dispatch and
 before delivering the retained result to a replacement Worker.
 [#1583](https://github.com/gbaudrit/agentstration/issues/1583) ·
 [#1589](https://github.com/gbaudrit/agentstration/issues/1589)
+
+#### Sequential Tool approvals
+
+The [Store call sequence](../runtime/dynamic-views.md#resume-an-approved-store-call)
+covers a direct Agent Run and the supported sequential Flow route. AWP 1.1 is
+the transport protocol. Direct material 1.4 and sequential material 1.5 are
+different execution contracts carried over it.
+
+For a root sequential orchestration with `flow.deferredTools` enabled, the
+implementation admits a bound Tool requiring approval even when it is the only
+reason to suspend. It still rejects independent Tool approvals. Required
+[context preparation](../runtime/dynamic-views.md#prepare-knowledge-and-private-store-access)
+before inference remains unavailable on graphless orchestration.
+
+This bound-call exception extends the approval restriction recorded in
+[ADR-0306](../../decisions/0306-sequential-workflows-resume-a-whole-assignment.md)
+and referenced by [ADR-0313](../../decisions/0313-store-producers-govern-context-freshness.md).
+The [binding](https://github.com/gbaudrit/agentstration/issues/1588) and
+[preparation](https://github.com/gbaudrit/agentstration/issues/1589) owners
+should confirm the distinction with the [architecture owner](https://github.com/gbaudrit/agentstration/issues/1570)
+before treating the exception as an accepted decision.
+
+A separate timing discrepancy predates this integration. The orchestration
+budget starts at persisted Run creation. ADR-0306 describes the first assigned
+attempt. [ADR-0307](../../decisions/0307-durable-tool-dispatch-preserves-run-authority.md)
+proposes the creation-based budget. The [approval](https://github.com/gbaudrit/agentstration/issues/1564) and
+[workflow](https://github.com/gbaudrit/agentstration/issues/1565) owners track that distinction.
 
 ### Flow Run vertical
 
