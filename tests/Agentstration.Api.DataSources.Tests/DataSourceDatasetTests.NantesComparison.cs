@@ -185,9 +185,15 @@ public sealed partial class DataSourceDatasetTests
             var declaration = NantesManifest("98-knowledge.yaml", index);
             var definition = JsonNode.Parse(declaration.Definition.GetRawText())!;
             var units = (definition["content"] ?? definition)["units"]!.AsArray();
-            units.Remove(units.Single(unit => (unit!["key"] ?? unit["unit"])!.GetValue<string>() == "alertes"));
+            var news = units.Single(unit => (unit!["key"] ?? unit["unit"])!.GetValue<string>() == "actualites");
+            foreach (var other in units.Where(unit => unit != news).ToArray())
+                units.Remove(other);
             if (definition["toolOffers"] is JsonArray offers)
-                offers.Remove(offers.Single(offer => offer!["unit"]!.GetValue<string>() == "alertes"));
+            {
+                var newsOffer = offers.Single(offer => offer!["unit"]!.GetValue<string>() == "actualites");
+                foreach (var other in offers.Where(offer => offer != newsOffer).ToArray())
+                    offers.Remove(other);
+            }
             await ApplyAsync(declaration with { Definition = JsonSerializer.SerializeToElement(definition) });
         }
 
