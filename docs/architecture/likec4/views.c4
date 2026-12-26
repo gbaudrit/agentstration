@@ -8,19 +8,20 @@ views {
 
   view containers of agentstration {
     title 'Agentstration containers'
-    description 'Canonical C4 L2 view of authoritative hosts, client-facing shells, persistent stores, and external integrations'
+    description 'Canonical C4 L2 view of the server, independent Runtime Worker, client shells, persistent stores and external integrations'
 
     include *
     include endUser -> agentstration.workplace
     include operator -> agentstration.console
     include apiConsumer -> agentstration.server
+    include agentstration.runtimeWorker -> agentstration.server
     include agentstration.server -> aepExtensions
     include agentstration.server -> identityProvider
   }
 
   view serverComponents of agentstration.server {
     title 'Authoritative server components'
-    description 'Canonical C4 L3 view: Console, Workplace, and external consumers enter through the API; bounded workers enter application capabilities internally'
+    description 'Console, Workplace, Runtime Workers and external consumers use the API. Server background services call application services internally.'
 
     include agentstration.server.transport
     include agentstration.server.identity
@@ -31,9 +32,12 @@ views {
     include agentstration.server.flow
     include agentstration.server.runtime
     include agentstration.server.tools
+    include agentstration.server.information
+    include agentstration.server.storageExecution
     include apiConsumer -> agentstration.server.transport
     include agentstration.console -> agentstration.server.transport
     include agentstration.workplace -> agentstration.server.transport
+    include agentstration.runtimeWorker -> agentstration.server.transport
     include agentstration.server.transport -> agentstration.server.identity
     include agentstration.server.transport -> agentstration.server.distribution
     include agentstration.server.transport -> agentstration.server.scheduling
@@ -45,8 +49,14 @@ views {
     include agentstration.server.transport -> agentstration.server.information
     include agentstration.server.distribution -> agentstration.server.information
     include agentstration.server.runtime -> agentstration.server.information
+    include agentstration.server.runtime -> agentstration.server.identity
+    include agentstration.server.runtime -> agentstration.runtimeData
     include agentstration.server.information -> agentstration.server.storageExecution
+    include agentstration.server.information -> agentstration.controlPlaneData
+    include agentstration.server.tools -> agentstration.server.information
     include agentstration.server.tools -> agentstration.server.storageExecution
+    include agentstration.server.storageExecution -> agentstration.server.identity
+    include agentstration.server.storageExecution -> aepExtensions
     include agentstration.server.distribution -> agentstration.server.resources
     include agentstration.server.distribution -> agentstration.server.flow
     include agentstration.server.scheduling -> agentstration.server.resources

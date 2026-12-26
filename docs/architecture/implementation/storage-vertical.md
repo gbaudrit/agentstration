@@ -1,54 +1,90 @@
 # Storage vertical
 
-FR #1045 adds a resource family independent of Data Sources, Knowledge, Connected
-Services and provider transport. [The API reference](../../reference/storages.md)
-defines routes and contracts; [ADR-0199](../../decisions/0199-storages-own-explicit-service-export-bindings.md)
-records ownership and authority decisions without changing accepted ADRs.
+[Storage](../../reference/storages.md) configures a backend. A
+[Store](../data/resource-model.md#information-resources) owns a scoped logical
+space on that backend. Both families persist their resources through the existing
+ResourceManagement document stores.
 
 | Project | Owns | Allowed boundaries |
 |---|---|---|
-| `Agentstration.Storage.Contracts` | StorageType/Storage resources, exact revision evidence, manual bindings, protected resolution and availability/usage ports | Resources, generic ResourceManagement, ConnectedServices.Contracts |
-| `Agentstration.Storage` | Immutable versions, lifecycle, validation, use/access authorization, reconciliation, resolution | Contracts, Identity.Contracts, ResourceManagement.Contracts, bounded Schemas validation |
+| `Agentstration.Storage.Contracts` | StorageType/Storage resources, exact revision evidence, manual bindings, protected resolution and availability/usage ports | Resources, generic ResourceManagement, ConnectedServices.Contracts, Schemas.Contracts |
+| `Agentstration.Storage` | Immutable versions, lifecycle, validation, use/access authorization, reconciliation, resolution | Contracts, Identity.Contracts, ResourceManagement.Contracts, ResourceGraph.Contracts, bounded Schemas validation |
 | `Agentstration.Storage.Api` | HTTP mapping, ETags, pagination, Problem Details | Storage services and family-neutral API contracts |
-| `Agentstration.Infrastructure` | Composition, local metadata availability, builtin type provisioning, Bootstrap handlers | Existing inward-facing ports and document store |
+| `Agentstration.Stores` | Profile publication, Store resolution, model adoption, collections, materializations, producers and retirement | Resources, ResourceManagement, Storage.Contracts, Identity.Contracts, Schemas.Contracts and Functions.Contracts |
+| `Agentstration.Stores.Api` | Store, profile and materialization HTTP operations | Stores, Storage and family-neutral API contracts |
+| `Agentstration.Infrastructure` | Composition, local and extension execution adapters, builtin type provisioning and Bootstrap handlers | Family ports, document store and protocol SDKs |
 
-There is no Storage-specific relational schema. ResourceManagement's existing
-document stores preserve exact scope, UID, governance and optimistic concurrency.
-The family never references EF, ASC, AEP, physical provider SDKs, Console, Data
-Sources or Knowledge. Extension materialization uses `SynchronizeManagedAsync`
-under exact trusted governance; #1040 owns the actual AEP mapping adapter.
-
-The three authority layers remain separate:
+The two families keep provider SDKs, ASC and AEP implementations outside their
+application services. Authority follows the selected resource.
 
 1. Connected Service owns connection options, Parameter/Secret references and typed
    exports. Its metadata inspector validates exports without resolving Secret values.
 2. Storage owns implementation selection, explicit requirement/export mappings,
    bounded configuration and a fixed envelope.
-3. Data Source/Knowledge own logical dataset or output rules and exact selected
-   Storage revisions. They receive no ability to replace connection or envelope.
+3. A Store profile selects an exact Storage revision and compatible StoreType.
+   The StoreType defines provider options and maps ASC and native operations.
+   The immutable profile version pins the selected operations, options, expected
+   model if any, and deletion guarantee. Each Store adopts an exact publication.
+4. Data Sources and Projections own acquisition and output rules. They can select
+   content Storage directly or bind structured ingestion to a Store. A consumer
+   cannot replace the underlying connection or envelope.
+
+## Store lifecycle and business operations
+
+[ADR-0311](../../decisions/0311-store-profiles-select-storage-and-store-type.md)
+updates the terminology, operation placement and backend selection in
+[ADR-0317](../../decisions/0317-asc-store-governs-automatic-store-instance-provisioning.md).
+The lifecycle guarantees still apply. Borrowing checks the exact Store address,
+UID, partition and permission. It preserves ownership and skips provisioning.
+
+For automatic provisioning, Core reserves the Store UID and intent before
+dispatching the `asc.store/1` operation `store.ensure`. Core can retry an
+uncertain initial outcome against the same reservation. For an allocation that
+has already been ready, Core uses `store.inspect` when available. A missing or
+conflicting allocation blocks use. An uncertain inspection can only be retried
+as an inspection.
+
+Only Core can invoke lifecycle operations. A business Tool uses its own
+[admitted exposure](../../decisions/0312-agents-bind-tool-exposures-at-admission.md).
+Core checks current authority, injects the original target under a use lease and
+dispatches to a Core reader or through a protected AEP binding to the extension's
+MCP Tool. Retrying an uncertain business write requires independent
+[replay evidence](../../decisions/0304-deferred-tool-replay-requires-an-explicit-guarantee.md).
+
+| Implementation | Lifecycle and operation limits |
+| --- | --- |
+| Core `local-content` | Versions `1.0.0` and `1.1.0` offer ensure and inspect. Only `1.1.0` can include `store.delete` with the `ActiveData` guarantee. Deletion leaves a retirement marker and excludes backups. |
+| PostgreSQL `postgresql-jsonb-store` | Offers ASC documents on a configured Store. It has no automatic allocation or Store deletion operation. |
+| Hindsight banks | Offer ensure, inspect and native recall. Separate optional StoreTypes add reflect or retain. Managed development guards bank creation. Core rejects policies requiring managed deletion because the provider cannot fence delayed operations. |
+
+Core checks the requested removal guarantee before allocation. Producers,
+retained references, model revisions, active use leases (including suspended
+assignments) and retention deadlines can block retirement. Core disables new
+use and persists the retirement intent before `store.delete`. Only confirmation
+completes retirement. An uncertain result leaves deletion pending.
+
+## Storage resolution
 
 Resolution repeats current authorization and contract checks. For Storage and
-StorageType resources, the generic Use decision is the current usage authority;
-Tenant propagation, exact identities, revocations and scope boundaries are checked
-on each call. Embedded UsePolicy metadata does not impose a second Storage-family
-lock while #1078 is deferred. Connected Service inspection retains its own checks. Protected
-configuration does not serialize with the logical revision. Sharing physical
-placement or an extension never grants shared logical authority.
+StorageType resources, the generic Use decision governs usage. Core checks
+Tenant propagation, exact identities, revocations and scope boundaries on each
+call. Embedded UsePolicy metadata adds no separate gate. Connected Service
+inspection retains its own checks. Protected configuration stays outside the
+logical revision. Sharing physical placement or an extension never grants
+shared logical authority.
 
 Reconciliation observes drift without rebinding. Accepting a new complete
-definition requires an explicit request and ETag; dependencies prevent destructive
+definition requires an explicit request and ETag. Dependencies prevent destructive
 rebinding or deactivation. Missing providers leave stored resources and evidence
 unchanged. Read-time observations do not create writes or change ETags.
 
-The Core `local@1.0.0` type supports management/resolution and bounded content
-without a Connected Service. Before release, the maintainer retained a single
-functional initial version rather than intermediate compatibility contracts.
-#1040 supplies guarded default provisioning, separate UID-bound directories and protected
-ASC/AEP/Artifact adapters. [Execution and deployment](../../reference/storage-execution.md)
+The Core `local@1.0.0` StorageType supports bounded content without a Connected
+Service. See [execution and deployment](../../reference/storage-execution.md)
+and [Console administration](../../reference/storage-console.md) for default
+provisioning, UID-bound directories and historical Artifact handling.
+[ADR-0199](../../decisions/0199-storages-own-explicit-service-export-bindings.md)
 and [ADR-0200](../../decisions/0200-storage-execution-pins-protected-bindings-and-local-workspace-defaults.md)
-describe runtime authority, policy preservation, current capability limits and
-historical Artifact handling. [#1046 supplies the Console](../../reference/storage-console.md);
-#1041/#1042 retain dataset and Snapshot ownership.
+remain **Proposed**.
 
 Fast tests exercise domain and authority invariants with deterministic ports.
 Integration tests cover real HTTP/Problem Details, Bootstrap, Secret non-resolution,
@@ -234,21 +270,23 @@ Console/Workplace UX gates owned by #1033/#1065.
 
 ## Structured document extension
 
-[#1150](https://github.com/gbaudrit/agentstration/issues/1150) adds bounded logical
-collections to Storage configuration and a provider-neutral document gateway.
-Storage-family projects retain their inward-only dependencies. Infrastructure
-composes ASC and AEP; the optional autonomous PostgreSQL extension references only
-the standalone protocol SDKs, optional OData grammar and Npgsql. Content operations
-and local defaults retain their existing contracts. Query relays fix exact
-Storage/collection/profile pins. Knowledge composes immutable document publications
-and canonical Artifact materializations with its existing Snapshot lifecycle.
-Data Sources can also pin a document collection for JSON-object acquisitions:
-each acquisition owns an immutable publication, exact Artifact evidence and
-producer-governed retention. Collection-schema validation follows the selected
-ASC profile through the existing Storage definition validator boundary; it does
-not alter generic Schema resources or the acquisition's declared output contract.
+The scoped Store owns logical collections, their UIDs, schemas and policies
+([#1970](https://github.com/gbaudrit/agentstration/issues/1970)). The earlier
+[ADR-0222 proposal](../../decisions/0222-logical-document-collections-remain-storage-configuration.md)
+describes the former Storage configuration. Store edits validate the collection
+against the provider's document capabilities and schema validator. The document
+gateway checks the exact Store and collection UIDs, Storage revision, adopted
+profile operations and current permissions. Infrastructure composes ASC and AEP
+with the optional autonomous PostgreSQL extension.
 
-[Structured documents](../../reference/structured-documents.md) specifies the
-capabilities, query subset, operator setup, Console/API behavior and deterministic
-verticals. ADR-0220 through ADR-0225 supplement the #1032 decisions. Memory #1156
-and the reusable UX scenario #1158 remain deferred under their recorded conditions.
+Structured Data Source acquisitions and new structured Projection outputs use
+an ingestion design that pins the Store, adopted model revision, EntitySet and
+mapping. Each producer reserves its write scope. A whole-Store reservation
+overlaps every EntitySet. A sealed publication supplies immutable receipt and
+member evidence for retained reads. A Projection can also retain an authorized
+input publication under its original producer's ownership. A direct Projection
+result stays on the Run and creates no Snapshot.
+
+See [Structured documents](../../reference/structured-documents.md),
+[producer freshness](../../decisions/0313-store-producers-govern-context-freshness.md)
+and [Projection ownership](../../decisions/0321-projections-own-publication-and-govern-run-payloads.md).
