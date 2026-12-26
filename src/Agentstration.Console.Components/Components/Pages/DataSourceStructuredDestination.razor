@@ -2,6 +2,7 @@
 @using Agentstration.JsonSchemaToEdm
 @using Agentstration.Web.Components.Materializations
 @implements IDisposable
+@inject IJSRuntime JS
 @inject IStoresClient Spaces
 @inject ISchemasClient Schemas
 @inject IStructuredModelsClient Models
@@ -37,7 +38,8 @@
     else
     {
         @if (storageCatalog.HasUnavailableStorage) { <p role="status">@StorageLocalizer["Store.UnavailableStorage"]</p> }
-        <fieldset class="materialization-editor" disabled="@(busy || ReadOnly)" data-testid="structured-destination-editor">
+        <fieldset @ref="editor" class="materialization-editor" disabled="@(busy || ReadOnly)"
+            data-preview-enabled="@(CanPreview ? "true" : null)" data-testid="structured-destination-editor">
             <MaterializationMapping Source="@(SelectedDefinition?.Version.Source ?? preview?.Source)"
                 SourceContent="sourceContent" Target="@(SelectedDefinition?.Version.Target ?? preview?.Target)"
                 Mapping="@(SelectedDefinition?.Version.Mapping ?? preview?.Mapping)" SelectedPointer="@selection?.SourcePointer"
@@ -301,7 +303,8 @@
     private readonly CancellationTokenSource cancellation = new();
     private IReadOnlyList<StoreResource> destinations = [];
     private IReadOnlyList<SchemaVersionResource> adapters = [];
-    private bool editing, busy;
+    private ElementReference editor;
+    private bool editing, busy, mappingFocusBound;
     private Guid? spaceId, revisionId, setId, adapterId, storageId;
     private SchemaBinding? source;
     private JsonElement? sourceContent;
@@ -344,6 +347,13 @@
     private string T(string key) => Localizer[key].Value;
     private string? ScopeLabel(ResourceScopeRef? scope) => scope is { } owner ? T($"ScopeKind.{owner.Kind}") : null;
     private static string Format<T>(T value) => JsonSerializer.Serialize(value, PresentationJson);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!editing || !custom || mappingFocusBound) return;
+        mappingFocusBound = true;
+        await JS.InvokeVoidAsync("agentstrationDataSources.bindMappingFocus", editor);
+    }
 
     private async Task BeginAsync()
     {
@@ -637,7 +647,7 @@
     private void Invalidate() { preview = null; design = null; evolution = null; evolutionDesign = null; progress = null; failure = null; }
     private async Task CancelAsync()
     {
-        editing = false;
+        editing = mappingFocusBound = false;
         Invalidate();
         await EditingChanged.InvokeAsync(false);
     }

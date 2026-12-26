@@ -338,9 +338,8 @@ public sealed class StoreDetailsTests
         screen.Find("[data-testid=store-adoption-preview]").Click();
         var impact = screen.WaitForElement("[data-testid=store-adoption-impact]").TextContent;
         StringAssert.Contains(impact, "The provider accepts model version 3.0.0");
-        StringAssert.Contains(impact, "Entries/rank");
-        StringAssert.Contains(impact, "Default changes from 7 to 8.");
-        StringAssert.Contains(impact, "Entries/note");
+        StringAssert.Contains(impact, "Entries/rank · Default changes from 7 to 8.");
+        StringAssert.Contains(impact, "Entries/note · New property");
         StringAssert.Contains(impact, "published Queries and Tools keep their versions");
         Assert.AreEqual("\"1\"", api.PreviewETag);
         var consumers = screen.WaitForElement("form#store-adoption-form .configuration-summary");
@@ -397,7 +396,7 @@ public sealed class StoreDetailsTests
         Assert.IsNull(api.Adopted);
         api.RefusePreview = false;
         screen.Find("[data-testid=store-adoption-preview]").Click();
-        StringAssert.Contains(screen.WaitForElement("[data-testid=store-adoption-impact]").TextContent, change);
+        StringAssert.Contains(screen.WaitForElement("[data-testid=store-adoption-impact]").TextContent, $"Entries/rank · {change}");
         Assert.IsFalse(screen.Find("[data-testid=store-adopt-submit]").HasAttribute("disabled"));
         screen.WaitForAssertion(() => StringAssert.Contains(screen.Find("form#store-adoption-form").TextContent, unavailable));
         Assert.DoesNotContain("Feed articles", screen.Markup);

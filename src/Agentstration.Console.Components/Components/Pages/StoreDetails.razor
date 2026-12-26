@@ -281,16 +281,15 @@ else
                     <ul>
                         @foreach (var change in reviewed.Changes)
                         {
+                            var name = change.PropertyPath is { } path ? $"{change.EntitySet}/{path}" : change.EntitySet;
+                            var description = change.Added
+                                ? T(change.PropertyPath is null ? "Store.SetAdded" : "Store.PropertyAdded")
+                                : Localizer["Store.DefaultChanged", change.PreviousDefault!, change.Default!].Value;
                             <li>
-                                <code>@(change.PropertyPath is { } path ? $"{change.EntitySet}/{path}" : change.EntitySet)</code>
-                                @if (change.Added)
+                                <code>@name</code> · @description
+                                @if (change.Added && change.Default is { } value)
                                 {
-                                    @T(change.PropertyPath is null ? "Store.SetAdded" : "Store.PropertyAdded")
-                                    @if (change.Default is { } value) { <span>@T("Store.PropertyDefault") <code>@value</code></span> }
-                                }
-                                else
-                                {
-                                    @Localizer["Store.DefaultChanged", change.PreviousDefault!, change.Default!]
+                                    <span> · @T("Store.PropertyDefault") <code>@value</code></span>
                                 }
                             </li>
                         }
