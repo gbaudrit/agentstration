@@ -3,7 +3,8 @@ export function focusSelection(element) {
     if (!element.closest('dialog')) element.closest('.explorer-stage')?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
 }
 export function observeSelection(element) {
-    const previous = document.activeElement;
+    let previous = document.activeElement;
+    while (previous?.shadowRoot?.activeElement) previous = previous.shadowRoot.activeElement;
     const escape = event => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault(); event.stopPropagation();
@@ -13,6 +14,6 @@ export function observeSelection(element) {
     focusSelection(element);
     return { dispose() {
         element.removeEventListener('keydown', escape);
-        if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+        if (previous?.isConnected && typeof previous.focus === 'function') previous.focus({ preventScroll: true });
     } };
 }
