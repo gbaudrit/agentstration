@@ -445,3 +445,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 323. [ADR-0323 — Knowledge versions govern Snapshot Queries and Tools](0323-knowledge-versions-govern-snapshot-queries-and-tools.md)
 
 324. [ADR-0324 — Snapshot discovery and Current reads](0324-snapshot-discovery-and-current-reads.md)
+
+325. [ADR-0325 — Sequential Flows use durable Tool approvals](0325-sequential-flows-use-durable-tool-approvals.md)
