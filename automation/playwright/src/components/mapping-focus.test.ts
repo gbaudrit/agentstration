@@ -7,7 +7,7 @@ import { repositoryRoot } from '../fixtures/repository.js';
 
 const source = await fs.readFile(path.join(repositoryRoot, 'src/Agentstration.Console.Components/wwwroot/app.js'), 'utf8');
 const window = { agentstrationDataSources: {} as { bindMappingFocus(editor: EventTarget): void } };
-Object.assign(globalThis, { window });
+Object.assign(globalThis, { window, document: new EventTarget() });
 await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 function environment() {
