@@ -100,7 +100,9 @@ For [#2112](https://github.com/gbaudrit/agentstration/issues/2112), the [hosted 
 
 The #1044 reconciliation moves the 12 ToolDefinition and 5 relay API cases into the existing `Agentstration.Api.Tests` assembly, retaining the existing per-assembly host/Worker fixture pattern and preserving test namespaces and method names. Each assembly owns its fixture sources; the opt-in host instrumentation remains owned by the test root. Before redistribution, all 133 Management API cases passed, but [the retained CI diagnostic](https://github.com/gbaudrit/agentstration/actions/runs/42512171729/job/128828401591) measured 2831.1 MiB against its unchanged 2560 MiB ceiling. At that baseline, redistribution preserved all 1099 Integration cases (40 API and 116 Management API). Subsequent #1079 moved five Storage execution cases into Management Storage and added one StorageType administration case, leaving 112 Management API cases. Keep the existing process/worker limits and memory ceilings, and retain new diagnostic measurements before claiming a memory improvement.
 
-By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. Both participate in Integration and coverage shard A; the existing Management API diagnostic runner executes them sequentially. The original split required 124 + 40 cases. The module table below gives the current minimums after moving host-free cases. The global module concurrency remains unchanged.
+By PR #1273, Management API had grown to 164 cases and again exceeded the same ceiling despite all tests passing. Its [CI investigation](ci-memory-1273.md) moves the 40 Model/Profile/Provider cases to `Agentstration.Management.Models.Api.Tests`, leaving 124 in Management API. Both compile the test-root `ManagementApiTestFixtures`, retain private per-test state and one class worker, and run separately with unchanged 1920/2560 MiB limits. The original split required 124 + 40 cases. Management API now runs in partition B and Model API runs in partition A.
+
+At `2788f8ec`, all 118 Management API tests passed twice, with peak working sets of 2583.9 and 2585.8 MiB against the 2560 MiB limit. The 20 Tool, ToolSet and Runtime Profile cases now run in `Agentstration.Tools.Integration.Tests`. The remaining 98 run in `Agentstration.Management.Api.Tests`. Both projects stay in Integration and coverage partition B. They use the same API-only host fixtures, private per-test state and one class worker per process. The `management-api` diagnostics job runs them sequentially and requires all 98 + 20 cases, up from a minimum of 117. Each process retains the 1920 MiB warning and 2560 MiB failure thresholds.
 
 ### Local Storage link rejection on Windows
 
@@ -170,7 +172,8 @@ The minimums in this historical table reflect the corresponding baseline. See th
 | `Agentstration.Api.Resources.Tests` | Pending after resource-family split | 2048 | 2432 | 77 |
 | `Agentstration.Api.DataSources.Tests` | Pending after resource-family split | 2048 | 2432 | 82 |
 | `Agentstration.Api.Artifacts.Tests` | Pending after resource-family split | 2048 | 2432 | 38 |
-| `Agentstration.Management.Api.Tests` | Historical consolidated baseline: 1784.1 | 1920 | 2560 | 117 |
+| `Agentstration.Management.Api.Tests` | 1784.1 before redistribution | 1920 | 2560 | 98 |
+| `Agentstration.Tools.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 20 |
 | `Agentstration.Knowledge.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 4 |
 | `Agentstration.Stores.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 9 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 39 |
@@ -182,7 +185,7 @@ The minimums in this historical table reflect the corresponding baseline. See th
 | `Agentstration.Management.Aep.Tests` | 763.4 | 832 | 1024 | 38 |
 | `Agentstration.Management.Aep.Automatic.Tests` | Pending | 832 | 1024 | 6 |
 
-The Management API module passed all 130 tests and peaked at 2676.7 MiB on the hosted diagnostics runner. The Knowledge module covers definitions, instances, and portable Packs. The Stores module covers Storage and Store contracts. All 130 cases (117 + 4 + 9) run in Integration and coverage shard A. Hosted diagnostics run the three modules sequentially with the same per-process budgets. [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614) and [hosted diagnostics](https://github.com/gbaudrit/agentstration/actions/runs/49482636111/job/152333418433)
+The Management API module passed all 130 tests and peaked at 2676.7 MiB on the hosted diagnostics runner. The Knowledge module covers definitions, instances, and portable Packs. The Stores module covers Storage and Store contracts. At that point, all 130 cases (117 + 4 + 9) ran in Integration and coverage shard A. Hosted diagnostics ran the three modules sequentially with the same per-process budgets. [PR #1614](https://github.com/gbaudrit/agentstration/pull/1614) and [hosted diagnostics](https://github.com/gbaudrit/agentstration/actions/runs/49482636111/job/152333418433)
 
 The six API modules inherit the consolidated module's current CI warning/failure limits of 2048/2432 MiB. These are retained ceilings, not measured baselines for the new assemblies. In main run `41710631042`, the consolidated module passed all 235 tests but exceeded its failure ceiling at 2464.2 MiB; the preceding run measured 2417.3 MiB. Retain measurements of the split modules before recalibrating their budgets or claiming a memory or duration improvement.
 
@@ -223,6 +226,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Api.DataSources.Tests` | Integration | Data Source acquisition, Knowledge Snapshots and structured Storage |
 | `Agentstration.Api.Artifacts.Tests` | Integration | Artifact APIs, processing and storage-backed content |
 | `Agentstration.Management.Api.Tests` | Integration | Hosted Management API tests using the API-only test profile |
+| `Agentstration.Tools.Integration.Tests` | Integration | Hosted Tool, ToolSet, agent revision and Runtime Profile contracts using the API-only test profile |
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog and startup contracts using the API-only test profile |
 | `Agentstration.Management.Bootstrap.Scenarios.Tests` | Integration | Startup completion and versioned Assistant/documentation profiles |
