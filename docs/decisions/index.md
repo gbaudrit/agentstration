@@ -468,6 +468,14 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 331. [ADR-0331 — Knowledge collection reads retain the exact acquisition](0331-knowledge-collection-reads-retain-the-exact-acquisition.md)
 
+332. [ADR-0332 — System Explorer streams provisional authorized observations](0332-system-explorer-streams-provisional-authorized-observations.md)
+
+333. [ADR-0333 — Agent deployments record exact durable assignments](0333-agent-deployments-record-exact-durable-assignments.md)
+
+334. [ADR-0334 — Tool access summaries preserve authorized provenance](0334-tool-access-summaries-preserve-authorized-provenance.md)
+
+335. [ADR-0335 — System Explorer projects declared external service origins](0335-system-explorer-projects-declared-external-service-origins.md)
+
 347. [ADR-0347 — The ASC SDK negotiates native structured input](0347-asc-sdk-negotiates-native-structured-input.md)
 
 348. [ADR-0348 — DataSpaces and Storage collections during the Store transition](0348-dataspaces-and-storage-collections-during-transition.md)
@@ -475,3 +483,13 @@ Use **Proposed** when implementation or repository evidence does not establish a
 349. [ADR-0349 — Adopted read models determine default values](0349-adopted-read-models-own-default-values.md)
 
 350. [ADR-0350 — Structured Tools declare operations and selectors](0350-structured-tools-declare-operations-and-selectors.md)
+
+351. [ADR-0351 — SystemGraph is an authorized rebuildable semantic projection](0351-system-graph-is-an-authorized-rebuildable-semantic-projection.md)
+
+352. [ADR-0352 — SystemGraph impact uses authorized family evidence](0352-system-graph-impact-uses-authorized-family-evidence.md)
+
+353. [ADR-0353 — Authored systems and replaceable Explorer rendering](0353-authored-systems-and-replaceable-explorer-rendering.md)
+
+354. [ADR-0354 — Reconciliation preview reviews selected authorized evidence](0354-reconciliation-preview-reviews-selected-authorized-evidence.md)
+
+355. [ADR-0355 — System operations is a separate authorized volatile overlay](0355-system-operations-is-a-separate-authorized-volatile-overlay.md)

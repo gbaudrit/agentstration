@@ -104,6 +104,8 @@ By PR #1273, Management API had grown to 164 cases and again exceeded the same c
 
 At `2788f8ec`, all 118 Management API tests passed twice, with peak working sets of 2583.9 and 2585.8 MiB against the 2560 MiB limit. The 20 Tool, ToolSet and Runtime Profile cases now run in `Agentstration.Tools.Integration.Tests`. The remaining 98 run in `Agentstration.Management.Api.Tests`. Both projects stay in Integration and coverage partition B. They use the same API-only host fixtures, private per-test state and one class worker per process. The `management-api` diagnostics job runs them sequentially and requires all 98 + 20 cases, up from a minimum of 117. Each process retains the 1920 MiB warning and 2560 MiB failure thresholds.
 
+The System Explorer synchronization onto main after #1511 adds 32 API cases to the 133-case Management process. [The hosted diagnostic](https://github.com/gbaudrit/agentstration/actions/runs/48422584846/job/148730874087) measured 3045.2 MiB against its unchanged 2560 MiB ceiling and reported one failed test; that test result remains separate from the memory observation. The Explorer, System, deployment, reconciliation and operations cases now run in `Agentstration.SystemGraph.Api.Tests`, preserving their source, names, data rows and assertions. Management API retains its complete inventory and its existing minimum of 124 cases (the local post-split run executed 133). Separating stream transport assertions from independent limit/direction validation adds one isolated test: the new process requires all 33, without removing any assertion. The stream retains its 20-second budget; empty-root validation uses an explicit empty namespace instead of traversing unrelated bootstrap metadata. Both keep one class worker and the existing 1920/2560 MiB limits, share only the test-root host/Worker fixtures, and participate in Integration, coverage shard A and sequential hosted diagnostics. This bounds process workloads; it does not claim a product memory fix. Post-split measurements and complete validation are recorded in PR #1205.
+
 ### Local Storage link rejection on Windows
 
 `LocalStorageContentTests.LinksAtStorageDirectoryAndContentFileAreRejected` creates real directory and file symbolic links before checking that Storage rejects them. The Windows test session must have permission to create those links. A privilege failure during setup is an environment limitation, not a successful Storage validation: report it explicitly and run the case in an environment with that capability. Keep the rejection assertions enabled; do not replace this check with a passing stub or silently skip it.
@@ -130,6 +132,8 @@ dotnet tool restore
 ```
 
 The script merges every module result into `artifacts/coverage/report/Cobertura.xml`, writes the line and branch totals to `artifacts/coverage/report/summary.md`, and generates the browsable report at `artifacts/coverage/report/index.html`. The same summary appears in the GitHub Actions run, and the complete raw and consolidated output is retained as the `functional-code-coverage` artifact.
+
+The CI Integration lane and coverage shard A have a 45-minute job budget. Native API modules can each take more than 20 minutes, and the full functional lane has exceeded 30 minutes locally. The Fast lane and coverage shard B retain their existing budgets; test assertions, module inventories and minimum test counts remain unchanged.
 
 ## Performance lane
 
@@ -185,6 +189,7 @@ The minimums in this historical table reflect the corresponding baseline. See th
 | `Agentstration.Tools.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 20 |
 | `Agentstration.Knowledge.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 4 |
 | `Agentstration.Stores.Integration.Tests` | Pending CI baseline after split | 1920 | 2560 | 9 |
+| `Agentstration.SystemGraph.Api.Tests` | Pending CI baseline after Explorer split | 1920 | 2560 | 34 |
 | `Agentstration.Management.Models.Api.Tests` | Pending CI baseline after split | 1920 | 2560 | 39 |
 | `Agentstration.Management.Bootstrap.Tests` | 355.3 | 500 | 700 | 31 |
 | `Agentstration.Management.Bootstrap.Startup.Tests` | Pending | 500 | 700 | 22 |
@@ -235,6 +240,7 @@ The AEP budget was recalibrated during #916 after the hosted enrollment and bund
 | `Agentstration.Api.DataSources.Tests` | Integration | Data Source acquisition, Knowledge Snapshots and structured Storage |
 | `Agentstration.Api.Artifacts.Tests` | Integration | Artifact APIs, processing and storage-backed content |
 | `Agentstration.Management.Api.Tests` | Integration | Hosted Management API tests using the API-only test profile |
+| `Agentstration.SystemGraph.Api.Tests` | Integration | Authorized Explorer, System, deployment, reconciliation and operations API tests using the API-only profile |
 | `Agentstration.Tools.Integration.Tests` | Integration | Hosted Tool, ToolSet, agent revision and Runtime Profile contracts using the API-only test profile |
 | `Agentstration.Management.Models.Api.Tests` | Integration | Hosted Model/Profile/Provider API and exact-read tests using the same API-only test profile |
 | `Agentstration.Management.Bootstrap.Tests` | Integration | Bootstrap framework, catalog and startup contracts using the API-only test profile |

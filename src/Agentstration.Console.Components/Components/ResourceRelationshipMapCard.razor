@@ -1,0 +1,433 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.SystemGraph.Contracts
+@using Agentstration.Web.Components.Pages
+@using Agentstration.Web.Components.ResourceRelations
+@using Agentstration.Web.SystemExplorer
+@using Agentstration.Web.Components.State
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Forms
+@implements IDisposable
+
+<div id="@WorkspaceId" class="relationship-map-host">
+    <SystemExplorerWorkspaceBehavior RootId="@WorkspaceId" RelationshipMap />
+    @if (!maximized) { @Workspace }
+    <ModalFrame IsOpen="maximized" TitleId="@headingId" Class="relationship-map-fullscreen" OnClose="CloseMaximized" OnClosed="RestoreMaximizeFocusAsync">
+        @Workspace
+    </ModalFrame>
+</div>
+
+@code {
+    private RenderFragment Workspace => @<section class="relationship-map @(maximized ? "is-fullscreen" : null)" aria-labelledby="@headingId"
+        aria-busy="@loading.ToString().ToLowerInvariant()" data-testid="resource-relationship-map">
+        <header class="relationship-map-toolbar">
+            <h2 id="@headingId"><TablerIcon Name="hierarchy" />@T("OverviewMap.Title")</h2>
+            <div class="relationship-map-actions">
+                @HeaderContent
+                @if (map is { Links.Count: > 0 } && !diagramFailed)
+                {
+                    <button @ref="linksButton" class="button-secondary map-links-toggle" type="button" aria-controls="@LinksId"
+                        aria-expanded="@linksOpen.ToString().ToLowerInvariant()" @onclick="() => linksOpen = !linksOpen">
+                        <TablerIcon Name="layout-sidebar" />@T("WorkspaceLinks")
+                    </button>
+                }
+                @if (Root.Length > 0 || maximized)
+                {
+                    <button @ref="fullscreenButton" class="icon-button" type="button" aria-label="@T(maximized ? "RelationsRestore" : "RelationsMaximize")"
+                        title="@T(maximized ? "RelationsRestore" : "RelationsMaximize")" @onclick="ToggleMaximized">
+                        <TablerIcon Name="@(maximized ? "arrows-minimize" : "arrows-maximize")" />
+                    </button>
+                    <a class="button-secondary" href="@RelationsHref">@T("OverviewMap.Open") <TablerIcon Name="arrow-up-right" /></a>
+                }
+            </div>
+        </header>
+        @if (map is { Links.Count: > 0 } current)
+        {
+            <div class="relationship-map-body @(linksOpen || diagramFailed ? "has-links" : null) @(selectedLink is not null || selectedNode is not null ? "has-detail" : null) @(diagramFailed ? "has-no-graph" : null)">
+                <aside id="@LinksId" class="relationship-map-list" aria-label="@T("WorkspaceLinks")" hidden="@(!linksOpen && !diagramFailed)">
+                    <header><h3>@T("WorkspaceLinks")</h3><span>@current.Links.Count</span></header>
+                    <ul>
+                        @foreach (var link in current.Links)
+                        {
+                            <li @key="link.Evidence.Id">
+                                <button class="relationship-map-row" type="button" aria-pressed="@((selectedLink?.Evidence.Id == link.Evidence.Id).ToString().ToLowerInvariant())"
+                                    @onclick="() => SelectLinkFromList(link.Evidence.Id)">
+                                    <span class="map-row-icon"><TablerIcon Name="link" /></span>
+                                    <span class="map-row-copy">
+                                        <strong>@labels[link.Evidence.Id]</strong>
+                                        <span>@Name(link.Evidence.Source)</span>
+                                        <span><span class="map-arrow" aria-hidden="true">→</span> @Name(link.Evidence.Target)</span>
+                                    </span>
+                                    <TablerIcon Name="chevron-right" />
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                </aside>
+                <div class="relationship-map-graph">
+                    @if (diagramFailed)
+                    {
+                        <p class="map-canvas-status" role="status">@T("OverviewMap.DiagramUnavailable")</p>
+                    }
+                    else
+                    {
+                        <SystemGraphDiagram @ref="diagram" FillContainer Page="current.Graph" Label="@T("OverviewMap.Title")"
+                            RelationshipLabels="labels" Options="options" Selected="SelectNode" LinkSelected="SelectLink" OverviewActions="LoadOverviewActionsAsync"
+                            LoadingChanged="value => diagramLoading = value" Failed="() => diagramFailed = true" />
+                        @if (linksOpen) { @ResizeHandle("map-links", "OverviewMap.ResizeLinks", LinksId) }
+                        @if (selectedLink is not null || selectedNode is not null) { @ResizeHandle("map-inspector", "WorkspaceResizeInspector", InspectorId) }
+                        @if (diagramLoading) { <span class="map-canvas-status" role="status">@T("RelationsPreparingGraph")</span> }
+                        <div class="map-viewport" role="group" aria-label="@T("RelationsViewport")">
+                            <button class="icon-button" type="button" aria-label="@T("RelationsZoomIn")" title="@T("RelationsZoomIn")" @onclick="() => diagram?.ZoomInAsync() ?? Task.CompletedTask"><TablerIcon Name="plus" /></button>
+                            <button class="icon-button" type="button" aria-label="@T("RelationsZoomOut")" title="@T("RelationsZoomOut")" @onclick="() => diagram?.ZoomOutAsync() ?? Task.CompletedTask"><TablerIcon Name="minus" /></button>
+                            <button class="icon-button" type="button" aria-label="@T("RelationsFit")" title="@T("RelationsFit")" @onclick="() => diagram?.FitAsync() ?? Task.CompletedTask"><TablerIcon Name="focus-2" /></button>
+                            <button class="icon-button" type="button" aria-label="@T("RelationsFocusViewport")" title="@T("RelationsFocusViewport")" @onclick="() => diagram?.FocusRootAsync() ?? Task.CompletedTask"><TablerIcon Name="target" /></button>
+                        </div>
+                    }
+                </div>
+                @if (selectedLink is { } selected && observation is { } photo)
+                {
+                    <aside @ref="linkDetail" id="@InspectorId" class="relationship-map-detail" aria-label="@T("SummaryLinkDetails")" tabindex="-1">
+                        <header><h3>@T("SummaryLinkDetails")</h3><button class="icon-button" type="button" aria-label="@T("RelationsCloseDetails")" @onclick="CloseInspectorAsync"><TablerIcon Name="x" /></button></header>
+                        <div class="map-detail-content">
+                            <div class="map-link-route">
+                                <div><small>@Type(selected.Evidence.Source.Id)</small><strong>@Name(selected.Evidence.Source.Id)</strong></div>
+                                <span><TablerIcon Name="arrow-down" />@labels[selected.Evidence.Id]</span>
+                                <div><small>@Type(selected.Evidence.Target.Id)</small><strong>@Name(selected.Evidence.Target.Id)</strong></div>
+                            </div>
+                            <SystemGraphLinkPaths Link="selected.Evidence" Observation="photo.Nodes" Name="Name" Cards />
+                        </div>
+                    </aside>
+                }
+                else if (selectedNode is { } node)
+                {
+                    <aside id="@InspectorId" class="relationship-map-detail" aria-label="@T("WorkspacePreview")">
+                        <header><h3>@T("WorkspacePreview")</h3><button class="icon-button" type="button" aria-label="@T("RelationsCloseDetails")" @onclick="CloseInspectorAsync"><TablerIcon Name="x" /></button></header>
+                        <div class="map-detail-content">
+                            <h4>@Name(node)</h4>
+                            @if (current.ExternalOrigins.TryGetValue(node.Id, out var origins))
+                            {
+                                <dl class="resource-details">
+                                    <dt>@T("WorkspaceExternalOrigin")</dt>
+                                    <dd>
+                                        @foreach (var origin in origins) { <div><code>@origin</code></div> }
+                                    </dd>
+                                </dl>
+                            }
+                            <CascadingValue Value="quickActionPreview" IsFixed="true">
+                                <ConsoleGraphResourcePreview Node="node" Context="Context" RepresentedNodes="current.RepresentedNodes[node.Id]"
+                                    OverviewHref="@(ConsoleResourceQuickActions.Supports(node.Identity.Kind) ? options?.OverviewCards?.GetValueOrDefault(node.Id)?.DetailsHref : null)">
+                                    <p>@Kind(node.DisplayKind) @node.Evidence?.Publication</p>
+                                </ConsoleGraphResourcePreview>
+                            </CascadingValue>
+                        </div>
+                    </aside>
+                }
+            </div>
+        }
+        else if (loading)
+        {
+            <div class="relationship-map-state"><LoadingState Message="@T("OverviewMap.Loading")" /></div>
+        }
+        else if (failed)
+        {
+            <div class="relationship-map-state">
+                <p role="status">@T("OverviewMap.Unavailable")</p>
+                <button class="button-secondary" type="button" @onclick="LoadAsync">@T("OverviewMap.Retry")</button>
+            </div>
+        }
+        else if (!truncated && Root.Length > 0)
+        {
+            <div class="relationship-map-state"><p role="status">@T("OverviewMap.Empty")</p></div>
+        }
+        @if ((map is { Links.Count: > 0 } && loading) || truncated || map?.Limited == true)
+        {
+            <footer class="relationship-map-status" role="status">@T(loading ? "OverviewMap.LoadingMore" : "OverviewMap.Partial")</footer>
+        }
+    </section>;
+    private RenderFragment ResizeHandle(string pane, string label, string panelId) => @<div
+        class="map-pane-resizer @pane" data-resize-pane="@pane" role="separator" tabindex="0"
+        aria-label="@T(label)" aria-controls="@panelId" aria-orientation="vertical"
+        aria-valuemin="@(pane == "map-links" ? 192 : 256)" aria-valuemax="@(pane == "map-links" ? 480 : 640)"
+        aria-valuenow="@(pane == "map-links" ? 230 : 290)"></div>;
+    private string WorkspaceId => headingId + "-workspace";
+    private string LinksId => headingId + "-links";
+    private string InspectorId => headingId + "-inspector";
+}
+
+@code {
+    [Parameter, EditorRequired] public ISystemGraphStreamClient Client { get; set; } = null!;
+    [Parameter, EditorRequired] public ResourceScopeRef Context { get; set; }
+    [Parameter, EditorRequired] public ResourceNamespace Namespace { get; set; }
+    [Parameter, EditorRequired] public string Root { get; set; } = string.Empty;
+    [Parameter] public string? RootDisplayName { get; set; }
+    [Parameter] public RenderFragment? HeaderContent { get; set; }
+    [Parameter, EditorRequired] public string RelationsHref { get; set; } = string.Empty;
+
+    private readonly string headingId = $"relationship-map-{Guid.NewGuid():N}";
+    private (ResourceScopeRef Context, ResourceNamespace Namespace, string Root)? parameters;
+    private SystemGraphPage? observation;
+    private ResourceRelationshipMap? map;
+    private SystemGraphDiagramOptions? options;
+    private Dictionary<string, string> labels = new(StringComparer.Ordinal);
+    private Dictionary<string, SystemGraphNode> observedNodes = new(StringComparer.Ordinal);
+    private Dictionary<SystemGraphIdentity, string> displayNames = [];
+    private CancellationTokenSource? cancellation;
+    private CancellationTokenSource actionRequests = new();
+    private readonly ResourceQuickActionPreview quickActionPreview = new();
+    private ConsoleContextState? consoleContext;
+    private ResourceRelationshipMapLink? selectedLink;
+    private SystemGraphNode? selectedNode;
+    private ElementReference linkDetail, fullscreenButton, linksButton;
+    private SystemGraphDiagram? diagram;
+    private bool maximized, linksOpen, diagramLoading;
+    private bool loading = true, failed, truncated, reload, diagramFailed, disposed, focusDetail;
+
+    protected override void OnInitialized()
+    {
+        consoleContext = Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState;
+        if (consoleContext is not null) consoleContext.Changed += OnConsoleContextChanged;
+    }
+
+    private void OnConsoleContextChanged() => _ = InvokeAsync(() =>
+    {
+        if (disposed) return;
+        ResetActionRequests();
+        if (options is not null) options = options with { };
+        StateHasChanged();
+    });
+
+    protected override void OnParametersSet()
+    {
+        var next = (Context, Namespace, Root);
+        if (next == parameters) return;
+        if (parameters is not { } previous || previous.Context != Context || previous.Namespace != Namespace)
+        {
+            maximized = false;
+            linksOpen = false;
+        }
+        parameters = next;
+        cancellation?.Cancel();
+        Reset();
+        reload = Root.Length > 0;
+        loading = reload;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (reload)
+        {
+            reload = false;
+            await LoadAsync();
+        }
+        else if (focusDetail)
+        {
+            focusDetail = false;
+            if (selectedLink is not null)
+                try { await linkDetail.FocusAsync(); }
+                catch (JSException) { }
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        cancellation?.Cancel();
+        using var request = new CancellationTokenSource();
+        cancellation = request;
+        var ct = request.Token;
+        Reset();
+        StateHasChanged();
+        var lastUpdate = 0L;
+        var buffer = new SystemGraphStreamBuffer();
+        try
+        {
+            var query = ResourceRelationshipMaps.CreateQuery(Namespace, Root);
+            await foreach (var frame in Client.StreamAsync(Context, query, ct))
+            {
+                if (disposed || ct.IsCancellationRequested) return;
+                if (!buffer.Apply(frame)) throw new InvalidOperationException("The graph observation was invalidated.");
+                if (frame.Kind == "append" && buffer.Page is { Relations.Count: > 0 } partial &&
+                    (map is null || System.Diagnostics.Stopwatch.GetElapsedTime(lastUpdate) >= TimeSpan.FromMilliseconds(350)) &&
+                    UpdateMap(partial, requireLinks: true))
+                {
+                    lastUpdate = System.Diagnostics.Stopwatch.GetTimestamp();
+                    await InvokeAsync(StateHasChanged);
+                    await Task.Yield();
+                }
+            }
+            if (disposed || ct.IsCancellationRequested) return;
+            if (!buffer.Complete || buffer.Page is not { } photo) throw new InvalidOperationException("The graph observation is incomplete.");
+            truncated = buffer.Truncated;
+            UpdateMap(photo, requireLinks: false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!disposed && !ct.IsCancellationRequested) { Reset(); failed = true; }
+        }
+        finally
+        {
+            if (ReferenceEquals(cancellation, request))
+            {
+                cancellation = null;
+                if (!disposed && !ct.IsCancellationRequested)
+                {
+                    loading = false;
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+        }
+    }
+
+    private bool UpdateMap(SystemGraphPage photo, bool requireLinks)
+    {
+        var next = ResourceRelationshipMaps.Create(photo, Root);
+        if (requireLinks && next.Links.Count == 0) return false;
+
+        observation = photo;
+        observedNodes = photo.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+        displayNames = photo.Nodes.Where(node => node.State == "definition" && !string.IsNullOrWhiteSpace(node.DisplayName))
+            .GroupBy(node => node.Identity).ToDictionary(group => group.Key, group => group.First().DisplayName!);
+        var nodes = next.Graph.Nodes.Select(node => node with { DisplayName = GraphName(node) }).ToArray();
+        var nextLabels = next.Links.ToDictionary(link => link.Evidence.Id, Caption, StringComparer.Ordinal);
+        foreach (var kind in nodes.Select(node => node.DisplayKind).Distinct(StringComparer.Ordinal)) nextLabels["kind:" + kind] = Kind(kind);
+        nextLabels["overview:open"] = T("OpenDetails");
+        var cards = nodes.Where(node => node.ExternalService is null).ToDictionary(node => node.Id, node =>
+        {
+            var scope = node.Identity.OwnerScope.Kind;
+            var origins = next.ExternalOrigins.GetValueOrDefault(node.Id);
+            var authorities = origins?.Select(origin => Uri.TryCreate(origin, UriKind.Absolute, out var uri) ? uri.Authority : origin)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            return new SystemGraphOverviewCard(ResourceScopeBadge.Marker(scope), Forms[$"ResourceScope.{scope}"].Value,
+                SystemGraphResourceUrls.Details(node, Context, photo),
+                ConsoleResourceQuickActions.Supports(node.Identity.Kind) &&
+                    ConsoleGraphResourcePreview.ResolveDefinition(node, next.RepresentedNodes[node.Id]) is not null)
+            {
+                Subtitle = authorities is { Length: > 1 } ? $"{authorities[0]} +{authorities.Length - 1}" : authorities?.FirstOrDefault(),
+                SubtitleTooltip = origins is null ? null : string.Join(Environment.NewLine, origins)
+            };
+        }, StringComparer.Ordinal);
+        var graph = map is { } previous && nodes.SequenceEqual(previous.Graph.Nodes) &&
+            next.Graph.Relations.SequenceEqual(previous.Graph.Relations) && nextLabels.Count == labels.Count &&
+            nextLabels.All(pair => labels.GetValueOrDefault(pair.Key) == pair.Value)
+            ? previous.Graph : next.Graph with { Nodes = nodes };
+
+        map = next with { Graph = graph };
+        labels = nextLabels;
+        if (options?.OverviewCards is not { } previousCards || previousCards.Count != cards.Count ||
+            cards.Any(pair => previousCards.GetValueOrDefault(pair.Key) != pair.Value))
+            options = new("overview", Root) { OverviewCards = cards };
+        if (selectedLink is { } link) selectedLink = next.Links.FirstOrDefault(value => value.Evidence.Id == link.Evidence.Id);
+        if (selectedNode is { } node) selectedNode = SelectionNode(node.Id);
+        return true;
+    }
+
+    private async Task<IReadOnlyList<SystemGraphOverviewAction>> LoadOverviewActionsAsync(string id)
+    {
+        if (disposed || consoleContext is null || options?.OverviewCards?.GetValueOrDefault(id) is not { HasQuickActions: true, DetailsHref: { } href }
+            || ActionDefinition(id) is not { } target) return [];
+
+        var token = actionRequests.Token;
+        var identity = target.Identity;
+        var address = ScopedResourceAddress.Create(identity.OwnerScope, identity.Namespace, identity.Kind, identity.Name);
+        var expectation = new ResourcePreviewExpectation(Context, identity.ResourceUid, target.Evidence?.Generation, target.Evidence?.ETag);
+        var actions = await ConsoleResourceQuickActions.ResolveAsync(address, expectation, consoleContext, Services, href, quickActionPreview, token);
+        if (disposed || token.IsCancellationRequested || target != ActionDefinition(id)) return [];
+        return actions.Select(action => new SystemGraphOverviewAction(action.Id, action.Icon, action.Label, action.Href)).ToArray();
+    }
+
+    private SystemGraphNode? ActionDefinition(string id) => SelectionNode(id) is { } node &&
+        map?.RepresentedNodes.TryGetValue(id, out var represented) == true ? ConsoleGraphResourcePreview.ResolveDefinition(node, represented) : null;
+
+    private void ResetActionRequests()
+    {
+        actionRequests.Cancel();
+        actionRequests.Dispose();
+        actionRequests = new();
+        quickActionPreview.Clear();
+    }
+
+    private void ToggleMaximized() => maximized = !maximized;
+    private void CloseMaximized() => maximized = false;
+    private async Task RestoreMaximizeFocusAsync()
+    {
+        if (disposed || maximized) return;
+        try { await fullscreenButton.FocusAsync(preventScroll: true); }
+        catch (JSException) { }
+    }
+
+    private async Task CloseInspectorAsync()
+    {
+        CloseSelection();
+        try { await (diagramFailed ? fullscreenButton : linksButton).FocusAsync(preventScroll: true); }
+        catch (JSException) { }
+    }
+
+    private void Reset()
+    {
+        ResetActionRequests();
+        observation = null;
+        map = null;
+        options = null;
+        diagramLoading = false;
+        loading = true;
+        truncated = failed = diagramFailed = false;
+        CloseSelection();
+    }
+    private void CloseSelection() { selectedLink = null; selectedNode = null; quickActionPreview.Clear(); }
+    private SystemGraphNode? SelectionNode(string id)
+    {
+        var node = map?.Graph.Nodes.FirstOrDefault(node => node.Id == id);
+        return node is not null && map?.RepresentedNodes.TryGetValue(id, out var represented) == true
+            ? represented.FirstOrDefault(value => value.Id == id) ?? node : node;
+    }
+    private void SelectNode(string id)
+    {
+        quickActionPreview.Clear();
+        selectedNode = selectedNode?.Id == id ? null : SelectionNode(id);
+        selectedLink = null;
+    }
+    private void SelectLink(string id)
+    {
+        quickActionPreview.Clear();
+        selectedLink = selectedLink?.Evidence.Id == id ? null : map?.Links.FirstOrDefault(link => link.Evidence.Id == id);
+        selectedNode = null;
+    }
+    private void SelectLinkFromList(string id)
+    {
+        SelectLink(id);
+        focusDetail = selectedLink is not null;
+    }
+    private string GraphName(SystemGraphNode node) => node.Evidence?.Publication is { } version && node.DisplayName?.EndsWith(" · " + version, StringComparison.Ordinal) != true
+        ? $"{Name(node)} · {version}" : Name(node);
+    private string Name(SystemGraphNode node) => node.Id == Root && !string.IsNullOrWhiteSpace(RootDisplayName)
+        ? RootDisplayName : node.DisplayName ?? displayNames.GetValueOrDefault(node.Identity) ?? node.Identity.Name;
+    private string Name(string id) => observedNodes.TryGetValue(id, out var node) ? GraphName(node) : id;
+    private string Type(string id) => observedNodes.TryGetValue(id, out var node) ? Kind(node.DisplayKind) : string.Empty;
+    private string Kind(string kind)
+    {
+        if (kind == "StoreProfileVersion") return T("OverviewMap.PrivateMemory");
+        var value = Localizer["RelationsKind." + (kind == "KnowledgeVersion" ? "Knowledge" : kind)];
+        return value.ResourceNotFound ? kind : value.Value;
+    }
+    private string T(string key) => Localizer[key];
+    private string Caption(ResourceRelationshipMapLink link)
+    {
+        if (link.Caption == "Knowledge")
+        {
+            var count = link.Evidence.Paths.SelectMany(path => path.Steps).Select(step => step.Path).OfType<SystemGraphRelationPath>().Distinct().Count();
+            return count > 0 ? Localizer[count == 1 ? "OverviewMap.OneTool" : "OverviewMap.Tools", count] : T("OverviewMap.UsesKnowledge");
+        }
+        return T("OverviewMap." + link.Caption);
+    }
+    public void Dispose()
+    {
+        disposed = true;
+        if (consoleContext is not null) consoleContext.Changed -= OnConsoleContextChanged;
+        actionRequests.Cancel();
+        actionRequests.Dispose();
+        quickActionPreview.Clear();
+        cancellation?.Cancel();
+        GC.SuppressFinalize(this);
+    }
+}

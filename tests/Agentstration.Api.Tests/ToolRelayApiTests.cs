@@ -18,6 +18,8 @@ using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Secrets;
 using Agentstration.Secrets.Abstractions;
+using Agentstration.Security.Contracts;
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
 using Microsoft.Extensions.DependencyInjection;
@@ -210,16 +212,43 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         var first = await executor.ExecuteAsync(invocation, default);
         Assert.AreEqual("hr", first.Output?.GetProperty("store").GetProperty("id").GetString());
         Assert.AreEqual("synthetic-first", handler.LastSecret);
+        var version = (await definitions.ListVersionsAsync("live-relay", default, default)).Single();
+        var publicationId = SystemGraphIds.Publication(version.DefinitionUid, version.Definition.Version);
+        var contributor = factory.Services.GetServices<ISystemGraphContributor>().OfType<ToolSystemGraphContributor>().Single();
+        Assert.IsNotNull(version.Source);
+        var sourcePins = (await ReadPublicationAsync(publicationId)).Relations
+            .Where(edge => edge.Source == publicationId && edge.Kind == "exact-dependency")
+            .ToArray();
+        CollectionAssert.AreEquivalent(new[]
+        {
+            new SystemGraphRelation(publicationId, SystemGraphIds.Generation(version.Source.Tool.Uid, version.Source.Tool.Generation),
+                "exact-dependency", "source.tool", "recorded-pin"),
+            new SystemGraphRelation(publicationId, SystemGraphIds.Generation(version.Source.Provider.Uid, version.Source.Provider.Generation),
+                "exact-dependency", "source.provider", "recorded-pin")
+        }, sourcePins);
+        var beforeRotation = await ReadBindingsAsync(publicationId);
+        CollectionAssert.AreEquivalent(new[]
+        {
+            new SystemGraphRelation(publicationId, SystemGraphIds.Definition(parameter.Value.Uid), "value-reference", "bindings/store/id", "fixed-identity"),
+            new SystemGraphRelation(publicationId, SystemGraphIds.Definition(secret.Value.Uid), "value-reference", "bindings/accessCode", "fixed-identity")
+        }, beforeRotation);
         await store.PutAsync(parameter.Value with
         {
             Generation = parameter.Value.Generation + 1,
             Definition = parameter.Value.Definition with { Value = Json("\"legal\"") }
         }, parameter.ETag, false, default);
+        var audit = factory.Services.GetRequiredService<ISecurityAuditStore>();
+        var priorEvents = (await audit.ListLatestAsync(100, default)).Select(item => item.Id).ToHashSet();
         using (var value = new SecretValue(Encoding.UTF8.GetBytes("synthetic-second")))
             await secrets.SetValueExactAsync(scope, secret.Value.Name, value, default);
         var second = await executor.ExecuteAsync(invocation with { CallId = "rotated" }, default);
         Assert.AreEqual("legal", second.Output?.GetProperty("store").GetProperty("id").GetString());
         Assert.AreEqual("synthetic-second", handler.LastSecret);
+        CollectionAssert.AreEquivalent(beforeRotation, await ReadBindingsAsync(publicationId));
+        var rotationEvents = (await audit.ListLatestAsync(100, default)).Where(item => !priorEvents.Contains(item.Id)).ToArray();
+        Assert.IsTrue(rotationEvents.Any(item => item.Action == SecurityAuditActions.ResourceAccessEvaluated
+            && item.Outcome == SecurityAuditOutcome.Succeeded));
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(rotationEvents), StringComparison.Ordinal);
         Assert.AreEqual(first.Receipt.Relay?.PublicationUid, second.Receipt.Relay?.PublicationUid);
         Assert.HasCount(1, await definitions.ListVersionsAsync("live-relay", default, default));
         var published = ResourceManifestSerializer.ToJson((await definitions.ListVersionsAsync("live-relay", default, default))[0]);
@@ -273,6 +302,15 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         var repository = factory.Services.GetRequiredService<IFlowRepository>();
         var run = (await repository.GetRunExactAsync(scope, durable.Receipt.FlowRunId, default))!.Value;
         Assert.AreEqual("synthetic-second", handler.LastSecret);
+        var governance = await factory.Services.GetRequiredService<IToolGovernanceAuditReader>().ListAsync(new()
+        {
+            OwnerKind = ToolExecutionOwnerKind.FlowRun,
+            ScopeRef = scope,
+            RunId = run.Id
+        }, default);
+        Assert.IsNotEmpty(governance.Items);
+        Assert.IsTrue(governance.Items.All(item => item.Arguments is null));
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(governance), StringComparison.Ordinal);
         Assert.HasCount(1, run.SecretInputs);
         Assert.IsFalse(JsonSerializer.Serialize(run).Contains("synthetic-", StringComparison.Ordinal));
         Assert.IsTrue(SecretInputs.IsReference(run.Input.GetProperty("accessCode"), run.SecretInputs));
@@ -345,7 +383,59 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         Assert.AreEqual("tool_definition_binding_unavailable", missing.Code);
         Assert.AreEqual(4, handler.Calls);
         await Assert.ThrowsAsync<ToolDefinitionInvocationException>(() => resolver.ResolveAsync(reloaded.Input, reloaded.SecretInputs, default));
+
+        var replacement = await secrets.CreateSecretAsync(new SecretResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SecretResourceKinds.Secret,
+            Metadata = new() { Name = secret.Value.Name },
+            ScopeRef = scope,
+            Definition = secret.Value.Definition
+        }, default);
+        Assert.AreNotEqual(secret.Value.Uid, replacement.Value.Uid);
+        var remaining = await ReadBindingsAsync(publicationId);
+        Assert.HasCount(1, remaining);
+        Assert.AreEqual(SystemGraphIds.Definition(parameter.Value.Uid), remaining[0].Target);
+        Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(new[] { first.Receipt, second.Receipt, durable.Receipt }), StringComparison.Ordinal);
+
+        // Only publishing a new version can bind the replacement. The original keeps its own evidence.
+        using (var value = new SecretValue(Encoding.UTF8.GetBytes("synthetic-rebound")))
+            await secrets.SetValueExactAsync(scope, replacement.Value.Name, value, default);
+        await PublishAsync(properties with { Version = "2.0.0" });
+        var rebound = SystemGraphIds.Publication(version.DefinitionUid, "2.0.0");
+        CollectionAssert.AreEquivalent(new[]
+        {
+            new SystemGraphRelation(rebound, SystemGraphIds.Definition(parameter.Value.Uid), "value-reference", "bindings/store/id", "fixed-identity"),
+            new SystemGraphRelation(rebound, SystemGraphIds.Definition(replacement.Value.Uid), "value-reference", "bindings/accessCode", "fixed-identity")
+        }, await ReadBindingsAsync(rebound));
+
+        await PublishAsync(Relay(source, "3.0.0", "synthetic-fixed-store") with { Publish = true });
+        Assert.IsEmpty(await ReadBindingsAsync(SystemGraphIds.Publication(version.DefinitionUid, "3.0.0")));
+        CollectionAssert.AreEquivalent(remaining, await ReadBindingsAsync(publicationId));
+        Assert.HasCount(3, await definitions.ListVersionsAsync("live-relay", default, default));
+
+        async Task PublishAsync(RelayToolDefinitionProperties next)
+        {
+            var current = await definitions.GetExactAsync("live-relay", ResourceNamespace.Default, scope, default);
+            Assert.IsNotNull(current);
+            await definitions.PutAsync(current.Value with { Definition = next }, current.ETag, false, default);
+        }
+
+        async Task<SystemGraphRelation[]> ReadBindingsAsync(string id) =>
+            (await ReadPublicationAsync(id)).Relations.Where(edge => edge.Kind == "value-reference").ToArray();
+
+        async Task<SystemGraphContribution> ReadPublicationAsync(string id)
+        {
+            await foreach (var item in contributor.ReadAsync(scope, default))
+            {
+                if (item.BindingOwnerNodeId != id) continue;
+                Assert.DoesNotContain("synthetic-", JsonSerializer.Serialize(item), StringComparison.Ordinal);
+                return item;
+            }
+            throw new AssertFailedException($"Expected relay contribution for {id}.");
+        }
     }
+
     [TestMethod]
     public async Task RelayPublicationsRetainIndependentVersionsAndDoNotMutateConsumers()
     {

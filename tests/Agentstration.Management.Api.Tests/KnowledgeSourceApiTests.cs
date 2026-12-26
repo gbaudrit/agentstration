@@ -402,6 +402,32 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
         var publishedSnapshots = await snapshotService.ListAsync(new(knowledgeSource.Value.Name), default);
         Assert.HasCount(2, publishedSnapshots);
 
+        var firstSnapshot = publishedSnapshots.Single(view => view.Snapshot.Name == projection.SnapshotName).Snapshot;
+        Assert.AreEqual(projection.Uid, firstSnapshot.ProjectionUid);
+        Assert.AreEqual(projection.ProjectionFlowRunId, firstSnapshot.ProjectionFlowRunId);
+        Assert.AreEqual(projection.ProjectionFlow.Version, firstSnapshot.ProjectionFlow.Version);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(firstSnapshot.ProjectionFlow.DefinitionHash));
+        Assert.AreEqual(projection.ProjectionFlow.DefinitionHash, firstSnapshot.ProjectionFlow.DefinitionHash);
+
+        var input = firstSnapshot.ProjectionInputs.Single(item => item.BindingName == "primary");
+        Assert.AreEqual(primary.Acquisition.Uid, input.AcquisitionUid);
+        Assert.AreEqual(primary.Source.Uid, input.DataSourceUid);
+        Assert.AreEqual(primary.Acquisition.FlowRunId, input.AcquisitionFlowRunId);
+        var recorded = input.AcquisitionComposition.Deserialize<ResolvedDataSourceAcquisitionComposition>();
+        Assert.IsNotNull(recorded);
+        var acquired = primary.Acquisition.Composition!;
+        Assert.AreEqual(acquired.Profile.Uid, recorded.Profile.Uid);
+        Assert.AreEqual(acquired.Profile.ScopeRef, recorded.Profile.ScopeRef);
+        Assert.AreEqual(acquired.Profile.Namespace, recorded.Profile.Namespace);
+        Assert.AreEqual(acquired.Profile.Name, recorded.Profile.Name);
+        Assert.AreEqual(acquired.Profile.Generation, recorded.Profile.Generation);
+        Assert.AreEqual(acquired.Profile.Version, recorded.Profile.Version);
+        Assert.AreEqual(acquired.Profile.DefinitionHash, recorded.Profile.DefinitionHash);
+        Assert.AreEqual(acquired.Profile.DependencyHash, recorded.Profile.DependencyHash);
+        Assert.AreEqual(acquired.Flow.Version, recorded.Flow.Version);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(recorded.Flow.DefinitionHash));
+        Assert.AreEqual(acquired.Flow.DefinitionHash, recorded.Flow.DefinitionHash);
+
         using var searchResponse = await client.PostAsJsonAsync(
             $"/api/projections/{knowledgeSource.Value.Name}/search",
             new SearchKnowledgeRequest { Query = "shared", Limit = 10 });
