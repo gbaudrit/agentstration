@@ -5,6 +5,7 @@ import secrets
 
 EXTERNAL_LABEL = 'externalDB'
 SERVICE = 'postgres-documents'
+DOCUMENT_STORE_PATH = '/api/stores/preview-postgresql-documents'
 SECRET_FILE = 'postgresql-documents.password'
 EXTERNAL_FILE = 'postgresql-documents.external.json'
 CONNECTION_FILE = 'postgresql-documents.connection.json'
@@ -191,14 +192,14 @@ def evidence(directory, plan):
     return value
 
 
-def qualify_document_writes(api, path, space):
+def qualify_document_writes(api, store):
     import preview
 
-    model = next((revision for revision in space['modelRevisions'] if revision['version'] == '1.0.0'), None)
+    model = next((revision for revision in store['modelRevisions'] if revision['version'] == '1.0.0'), None)
     preview.require(model is not None, 'The Preview document model was not adopted.')
     entity_set = next((item for item in model['entitySets'] if item['name'] == 'PreviewDocuments'), None)
     preview.require(entity_set is not None, 'The adopted Preview document model has no PreviewDocuments entity set.')
-    route = f"{path}/writes?scopeRef=%2Finstance&dataSpaceUid={space['uid']}"
+    route = f"{DOCUMENT_STORE_PATH}/writes?scopeRef=%2Finstance&storeUid={store['uid']}"
     write = {'modelRevisionUid': model['uid'], 'entitySetUid': entity_set['uid'], 'mode': 'create'}
     first = api.call(route, {**write, 'requestId': 'public-disposable-preview-write', 'expectedHead': None,
         'records': [{'id': 'fixture', 'title': 'Public disposable preview document'}]})
@@ -231,9 +232,8 @@ def qualify(request, registry, root):
         api = Api(preview.server_address(directory))
         api.call('/api/auth/local/login', {'userName': 'admin', 'password': bootstrap['Secrets']['AdminPassword']}, expected=204)
         api.opener.addheaders.append(('X-Agentstration-Context', '/instance'))
-        path = '/api/data-spaces/preview-postgresql-documents'
-        space = until(lambda: api.call(path + '?scopeRef=%2Finstance'), 'document DataSpace bootstrap')
-        qualify_document_writes(api, path, space)
+        store = until(lambda: api.call(DOCUMENT_STORE_PATH + '?scopeRef=%2Finstance'), 'document Store bootstrap')
+        qualify_document_writes(api, store)
         return {'initialProfileApplied': True, 'documentWriteThroughProductApi': True, 'securedSecretCallback': True}
     finally:
         lifecycle.execute('destroy', {**local, 'dataMode': 'reset'}, root / 'state')

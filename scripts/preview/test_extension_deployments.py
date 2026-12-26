@@ -113,15 +113,14 @@ class RecipeSelectionTests(unittest.TestCase):
 
 class RecipeQualificationTests(unittest.TestCase):
     def test_preview_documents_use_the_adopted_set_and_preserve_the_first_head(self):
-        path = '/api/data-spaces/preview-postgresql-documents'
-        route = f'{path}/writes?scopeRef=%2Finstance&dataSpaceUid=space'
-        space = {'uid': 'space', 'modelRevisions': [{'uid': 'model', 'version': '1.0.0',
+        route = '/api/stores/preview-postgresql-documents/writes?scopeRef=%2Finstance&storeUid=store'
+        store = {'uid': 'store', 'modelRevisions': [{'uid': 'model', 'version': '1.0.0',
             'entitySets': [{'uid': 'documents', 'name': 'PreviewDocuments'}]}]}
         first = {'count': 1, 'publicationDigest': 'first-head'}
         second = {'count': 2, 'previousHead': 'first-head'}
         api = Mock()
         api.call.side_effect = [first, second]
-        postgresql.qualify_document_writes(api, path, space)
+        postgresql.qualify_document_writes(api, store)
         self.assertEqual([route, route], [entry.args[0] for entry in api.call.call_args_list])
         one, two = [entry.args[1] for entry in api.call.call_args_list]
         self.assertEqual(('model', 'documents', 'create'),
@@ -131,7 +130,7 @@ class RecipeQualificationTests(unittest.TestCase):
         self.assertNotEqual(one['records'][0]['id'], two['records'][0]['id'])
         api.call.side_effect = [first, {**second, 'count': 1}]
         with self.assertRaisesRegex(ValueError, 'did not retain the first document'):
-            postgresql.qualify_document_writes(api, path, space)
+            postgresql.qualify_document_writes(api, store)
 
 
 class RecipePreparationTests(unittest.TestCase):
