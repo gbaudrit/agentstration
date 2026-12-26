@@ -173,7 +173,7 @@
   <data name="OpsTurns" xml:space="preserve"><value>Observed distinct turns</value></data>
   <data name="OpsSession" xml:space="preserve"><value>Worker session</value></data>
   <data name="LoadingProgress" xml:space="preserve"><value>Loading — {0} authorized resources received.</value></data>
-  <data name="WindowCount" xml:space="preserve"><value>{0} displayed / {1} received</value></data>
+  <data name="WindowCount" xml:space="preserve"><value>Displayed: {0} / Received: {1}</value></data>
   <data name="Previous" xml:space="preserve"><value>Previous resources</value></data>
   <data name="SystemsLoadFailed" xml:space="preserve"><value>Logical systems could not be loaded. Resource exploration remains available.</value></data>
   <data name="LimitReached" xml:space="preserve"><value>The observation reached its limit. Narrow the context or namespace to explore the remaining resources.</value></data>
@@ -354,7 +354,7 @@
   <data name="WorkspaceOperations" xml:space="preserve"><value>Operational evidence and review</value></data>
   <data name="WorkspaceExport" xml:space="preserve"><value>Export JSON</value></data>
   <data name="WorkspacePartial" xml:space="preserve"><value>Partial observation</value></data>
-  <data name="WorkspaceReceived" xml:space="preserve"><value>{0} elements received · {1} links</value></data>
+  <data name="WorkspaceReceived" xml:space="preserve"><value>Elements received: {0} · Links: {1}</value></data>
   <data name="WorkspaceManaged" xml:space="preserve"><value>Managed resource</value></data>
   <data name="WorkspaceSelectionHelp" xml:space="preserve"><value>Select a resource or link in the diagram or table to inspect it beside the workspace.</value></data>
   <data name="WorkspaceExternalState" xml:space="preserve"><value>Declared external address</value></data>

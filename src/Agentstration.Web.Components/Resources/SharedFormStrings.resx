@@ -18,6 +18,12 @@
   <data name="Next" xml:space="preserve">
     <value>Next</value>
   </data>
+  <data name="ZeroResults" xml:space="preserve">
+    <value>0 results</value>
+  </data>
+  <data name="OneResult" xml:space="preserve">
+    <value>1 result</value>
+  </data>
   <data name="Results" xml:space="preserve">
     <value>{0} results</value>
   </data>

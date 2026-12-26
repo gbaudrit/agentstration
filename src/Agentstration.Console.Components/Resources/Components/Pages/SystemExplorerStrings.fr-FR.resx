@@ -173,7 +173,7 @@
   <data name="OpsTurns" xml:space="preserve"><value>Tours distincts observés</value></data>
   <data name="OpsSession" xml:space="preserve"><value>Session du worker</value></data>
   <data name="LoadingProgress" xml:space="preserve"><value>Chargement en cours — {0} ressources autorisées reçues.</value></data>
-  <data name="WindowCount" xml:space="preserve"><value>{0} affichées / {1} reçues</value></data>
+  <data name="WindowCount" xml:space="preserve"><value>Affichés : {0} / Reçus : {1}</value></data>
   <data name="Previous" xml:space="preserve"><value>Ressources précédentes</value></data>
   <data name="SystemsLoadFailed" xml:space="preserve"><value>Les systèmes logiques n’ont pas pu être chargés. L’exploration des ressources reste disponible.</value></data>
   <data name="LimitReached" xml:space="preserve"><value>L’observation a atteint sa limite. Affinez le contexte ou l’espace de noms pour explorer les autres ressources.</value></data>
@@ -354,7 +354,7 @@
   <data name="WorkspaceOperations" xml:space="preserve"><value>État opérationnel et analyse</value></data>
   <data name="WorkspaceExport" xml:space="preserve"><value>Exporter en JSON</value></data>
   <data name="WorkspacePartial" xml:space="preserve"><value>Observation partielle</value></data>
-  <data name="WorkspaceReceived" xml:space="preserve"><value>{0} éléments reçus · {1} liaisons</value></data>
+  <data name="WorkspaceReceived" xml:space="preserve"><value>Éléments reçus : {0} · Liaisons : {1}</value></data>
   <data name="WorkspaceManaged" xml:space="preserve"><value>Ressource gérée</value></data>
   <data name="WorkspaceSelectionHelp" xml:space="preserve"><value>Sélectionnez une ressource ou une liaison dans le diagramme ou le tableau pour afficher son détail à côté.</value></data>
   <data name="WorkspaceExternalState" xml:space="preserve"><value>Adresse externe déclarée</value></data>

@@ -18,6 +18,37 @@ namespace Agentstration.Web.Tests;
 public sealed partial class SystemExplorerTests
 {
     [TestMethod]
+    [DataRow("en-US", 0, "Elements received: 0 · Links: 0", "Displayed: 0 / Received: 0")]
+    [DataRow("en-US", 1, "Elements received: 1 · Links: 0", "Displayed: 1 / Received: 1")]
+    [DataRow("en-US", 2, "Elements received: 2 · Links: 1", "Displayed: 1 / Received: 2")]
+    [DataRow("en-US", 3, "Elements received: 3 · Links: 2", "Displayed: 2 / Received: 3")]
+    [DataRow("fr-FR", 0, "Éléments reçus : 0 · Liaisons : 0", "Affichés : 0 / Reçus : 0")]
+    [DataRow("fr-FR", 1, "Éléments reçus : 1 · Liaisons : 0", "Affichés : 1 / Reçus : 1")]
+    [DataRow("fr-FR", 2, "Éléments reçus : 2 · Liaisons : 1", "Affichés : 1 / Reçus : 2")]
+    [DataRow("fr-FR", 3, "Éléments reçus : 3 · Liaisons : 2", "Affichés : 2 / Reçus : 3")]
+    public void LocalizedStatusesDistinguishReceivedElementsAndLinksFromTheVisibleWindow(
+        string culture, int count, string observation, string window)
+    {
+        using var locale = new TestCultureScope(culture);
+        var client = new StreamClient();
+        using var context = StreamContext(client);
+        var first = StreamNode(client.Owner, "first");
+        var hidden = StreamNode(client.Owner, "technical");
+        hidden = hidden with { Identity = hidden.Identity with { Kind = "StorageType" } };
+        var nodes = new[] { first, hidden, StreamNode(client.Owner, "last") }.Take(count).ToArray();
+        var links = nodes.Skip(1).Select(node => new SystemGraphRelation(first.Id, node.Id, "declared-reference")).ToArray();
+        client.Photo = new(nodes, links, "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+
+        var page = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+
+        page.WaitForAssertion(() =>
+        {
+            Assert.Contains(observation, page.Find(".explorer-observation[role=status]").TextContent);
+            Assert.AreEqual(window, page.Find(".explorer-window-count[role=status]").TextContent);
+        });
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Explore dependencies")]
     [DataRow("fr-FR", "Explorer les dépendances")]
     public async Task PairedProvidersAndTheirRecordedPinsUseTheAuthorizedNameWithoutConfusingHomonyms(string culture, string explore)
