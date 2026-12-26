@@ -45,6 +45,12 @@ public sealed class TransformationSchemaTests : ResourceManagementApiTestBase
             Assert.HasCount(1, await schemas.ListVersionsAsync(owner, ResourceNamespace.Default, document.Metadata.Name, default));
         }
         Assert.IsNull(await functions.GetAsync(owner, ResourceNamespace.Default, "rss-2-0-xml-to-json", default));
+        // Ordinary structured ingestion can accept this declaration before any function is exposed.
+        var adapter = await functions.ResolveContentAdaptationAsync(new() { Name = "rss-2-0-mapping", Version = "1.0.0" },
+            owner, ResourceNamespace.Default, owner, default);
+        var xml = JsonSerializer.SerializeToElement(RssTransformationTestData.Feed(2));
+        var original = await functions.AdaptContentAsync(adapter, xml, owner, ResourceNamespace.Default, owner, default);
+        Assert.AreEqual("Synthetic feed", original.GetProperty("title").GetString());
         using var client = factory.CreateClient();
         SelectConsoleContext(client, owner);
         using var response = await client.PostAsJsonAsync("/api/transformation-functions/expose-schema", RssTransformationTestData.Request(owner));
@@ -89,6 +95,20 @@ public sealed class TransformationSchemaTests : ResourceManagementApiTestBase
         await schemas.PutAsync(owner, ResourceNamespace.Default, "rss-2-0-mapping", draft.Value.Definition with { Content = JsonSerializer.SerializeToElement(changed) }, draft.ETag, default);
         await schemas.PublishAsync(owner, ResourceNamespace.Default, "rss-2-0-mapping", "2.0.0", default);
         Assert.AreEqual("Synthetic feed", (await functions.InvokeAsync(accepted, owner, JsonSerializer.SerializeToElement(new { value = RssTransformationTestData.Feed(0) }), default)).GetProperty("title").GetString());
+        var retry = await functions.AdaptContentAsync(adapter, xml, owner, ResourceNamespace.Default, owner, default);
+        Assert.IsTrue(JsonElement.DeepEquals(original, retry));
+        var replacement = await functions.ResolveContentAdaptationAsync(new() { Name = "rss-2-0-mapping", Version = "2.0.0" },
+            owner, ResourceNamespace.Default, owner, default);
+        Assert.AreNotEqual(adapter.Declaration.DefinitionHash, replacement.Declaration.DefinitionHash);
+        var changedOutput = await functions.AdaptContentAsync(replacement, xml, owner, ResourceNamespace.Default, owner, default);
+        Assert.AreEqual("https://example.test/news", changedOutput.GetProperty("title").GetString());
+        var mismatched = adapter with { EngineContractDigest = new string('0', 64) };
+        var rejected = await Assert.ThrowsExactlyAsync<TransformationFunctionException>(() =>
+            functions.AdaptContentAsync(mismatched, xml, owner, ResourceNamespace.Default, owner, default));
+        Assert.AreEqual("transformation_contract_changed", rejected.Code);
+        var invalid = await Assert.ThrowsExactlyAsync<DataContractException>(() =>
+            functions.AdaptContentAsync(adapter, JsonSerializer.SerializeToElement("<rss>"), owner, ResourceNamespace.Default, owner, default));
+        Assert.AreEqual("transformation_input_invalid", invalid.Code);
         var adopt = RssTransformationTestData.Request(owner) with { Schema = new() { Name = "rss-2-0-mapping", Version = "2.0.0" } };
         Assert.AreEqual("transformation_exposure_conflict", (await Assert.ThrowsExactlyAsync<TransformationFunctionException>(() => functions.ExposeAsync(adopt, default))).Code);
         await functions.ExposeAsync(adopt with { Version = "2.0.0" }, default);

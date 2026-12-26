@@ -338,15 +338,22 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     {
         try
         {
-            AscDocumentValidation.Demand(context, "seal"); AscDocumentValidation.Publication(context, request.PublicationId);
-            var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
+            AscDocumentValidation.Demand(context, "seal");
+            AscDocumentValidation.Publication(context, request.PublicationId);
+            AscStructuredEvidence.ValidateSelection(context.Selection);
+            AscValidation.Require(adopted == context.Selection.Target && publishedModelDigest is null,
+                "forbidden", "The seal requires the original publishing target.");
+            AscValidation.Require(context.Selection.PublicationDigest is null || context.Selection.PublicationDigest == request.Digest,
+                "invalid_reference", "The operation must use the exact retained publication fingerprint.");
+
             await using var connection = await OpenAsync(ct);
-            await using var command = Command(connection, null, target,
-                "UPDATE asc_jsonb.publications d SET sealed=true WHERE " + PublicationPartition + " AND digest=@digest RETURNING count,model_digest");
+            await using var command = Command(connection, null, context,
+                "UPDATE asc_jsonb.publications d SET sealed=true WHERE " + PublicationPartition
+                + " AND d.digest=@digest AND d.model_digest=@model RETURNING d.count,d.model_digest");
             command.Parameters.AddWithValue("digest", request.Digest);
+            command.Parameters.AddWithValue("model", profile.Descriptor.Reference.ModelDigest);
             await using var reader = await command.ExecuteReaderAsync(ct);
             AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The exact publication is unavailable.");
-            AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
             return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
         }
         catch (NpgsqlException error) { throw PostgreSqlDocumentFailure.Translate(error); }

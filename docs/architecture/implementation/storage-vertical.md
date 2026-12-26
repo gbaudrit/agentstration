@@ -271,9 +271,13 @@ Console/Workplace UX gates owned by #1033/#1065.
 ## Structured document extension
 
 The scoped Store owns logical collections, their UIDs, schemas and policies
-([#1970](https://github.com/gbaudrit/agentstration/issues/1970)). The earlier
-[ADR-0222 proposal](../../decisions/0222-logical-document-collections-remain-storage-configuration.md)
-describes the former Storage configuration. Store edits validate the collection
+([#1970](https://github.com/gbaudrit/agentstration/issues/1970)).
+[ADR-0348](../../decisions/0348-dataspaces-and-storage-collections-during-transition.md)
+records the transition from
+[Storage configuration](../../decisions/0222-logical-document-collections-remain-storage-configuration.md).
+A published [Store profile](../../decisions/0311-store-profiles-select-storage-and-store-type.md)
+selects a Storage revision and compatible StoreType. Collection declarations
+stay outside the Storage binding digest. Store edits validate the collection
 against the provider's document capabilities and schema validator. The document
 gateway checks the exact Store and collection UIDs, Storage revision, adopted
 profile operations and current permissions. Infrastructure composes ASC and AEP
@@ -286,6 +290,13 @@ overlaps every EntitySet. A sealed publication supplies immutable receipt and
 member evidence for retained reads. A Projection can also retain an authorized
 input publication under its original producer's ownership. A direct Projection
 result stays on the Run and creates no Snapshot.
+
+A published Query with a Snapshot policy can select an authorized Snapshot
+member. A reviewed Tool can expose that selection. Query continuations preserve
+the selected member across pages. Direct reads through the Projection content
+API use their own selection and continuation. The
+[decision summary](../../reference/structured-documents.md#structured-ingestion-decisions)
+tracks current behavior and pending changes.
 
 See [Structured documents](../../reference/structured-documents.md),
 [producer freshness](../../decisions/0313-store-producers-govern-context-freshness.md)

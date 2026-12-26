@@ -23,6 +23,7 @@ public interface IStoresClient
     Task<StoreProducerCandidate[]> GetProducerCandidatesAsync(ScopedResourceAddress address, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> SaveProducerAsync(ScopedResourceAddress address, Guid id, StoreProducerBindingInput input, string etag, CancellationToken ct);
     Task<StoreProducerStatus> RefreshProducerAsync(ScopedResourceAddress address, Guid id, CancellationToken ct);
+    Task<StoreModelAdoptionPreview> PreviewAdoptionAsync(ScopedResourceAddress address, AdoptStoreModelRequest request, string etag, CancellationToken ct);
     Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request, string etag, CancellationToken ct);
 }
 
@@ -88,6 +89,17 @@ public sealed class StoresApiClient(HttpClient httpClient) : IStoresClient
         using var response = await httpClient.PostAsJsonAsync(path, request, ct);
         await ApiResponse.EnsureSuccessAsync(response, ct);
         return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw new InvalidOperationException("The Store binding response was empty.");
+    }
+
+    public async Task<StoreModelAdoptionPreview> PreviewAdoptionAsync(ScopedResourceAddress address, AdoptStoreModelRequest request,
+        string etag, CancellationToken ct)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, Path(address, "/adopt/preview")) { Content = JsonContent.Create(request) };
+        message.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(etag));
+        using var response = await httpClient.SendAsync(message, ct);
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<StoreModelAdoptionPreview>(ct)
+            ?? throw new InvalidOperationException("The Store model adoption preview was empty.");
     }
 
     public Task<ResourceSnapshot<StoreResource>> AdoptAsync(ScopedResourceAddress address, AdoptStoreModelRequest request,
