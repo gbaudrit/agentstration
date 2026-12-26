@@ -28,11 +28,7 @@ public sealed class DataSourceStructuredDestinationTests
         using var context = new BunitContext();
         using var api = new DestinationApi();
         using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
-        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
-        context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
-        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
-        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
+        Configure(context, http);
 
         var saved = api.SeedPinnedMapping();
         var rendered = context.Render<DataSourceStructuredDestination>(parameters => parameters
@@ -68,11 +64,7 @@ public sealed class DataSourceStructuredDestinationTests
         using var context = new BunitContext();
         using var api = new DestinationApi();
         using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
-        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
-        context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
-        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
-        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
+        Configure(context, http);
         context.ComponentFactories.AddStub<ReusableSchemaBindingEditor>();
         StructuredIngestionDesign? saved = null;
         var rendered = context.Render<DataSourceStructuredDestination>(parameters => parameters
@@ -159,6 +151,59 @@ public sealed class DataSourceStructuredDestinationTests
         CollectionAssert.AreEqual(new[] { "/api/data-materializations/confirm" }, api.Writes);
     }
 
+    [TestMethod]
+    public async Task CustomMappingKeepsTheFocusHandlerThroughBothPreviewTransitions()
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        using var api = new DestinationApi();
+        using var http = new HttpClient(api, disposeHandler: false) { BaseAddress = new("http://localhost/") };
+        Configure(context, http);
+        context.ComponentFactories.AddStub<ReusableSchemaBindingEditor>();
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"title":{"type":"string"},"guid":{"type":"string"}}}
+            """);
+        var source = new SchemaBinding { Inline = new() { Format = SchemaFormatIds.JsonSchema, Content = schema } };
+        var mapping = JsonSchemaConverter.Convert(schema, new("", [new("title")]), new(JsonSchemaConverter.Draft202012)).Mapping;
+        var saved = new StructuredIngestionDesign(new(new(ResourceScopeRef.Instance, api.Space.Namespace, api.Space.Kind, api.Space.Name),
+            api.Space.Uid, api.Revision.Uid), api.Revision.EntitySets.Single().Uid, source, JsonSerializer.SerializeToElement(mapping, JsonSerializerOptions.Web));
+        var rendered = context.Render<DataSourceStructuredDestination>(parameters => parameters
+            .Add(component => component.OwnerScope, ResourceScopeRef.Instance)
+            .Add(component => component.Value, saved));
+
+        await rendered.Find("[data-testid='structured-destination-configure']").ClickAsync();
+        const string editor = "[data-testid='structured-destination-editor']";
+        const string field = "[data-field-path='/guid']";
+        Assert.IsFalse(rendered.Find(field).HasAttribute("checked"));
+        Assert.IsTrue(rendered.Find(editor).HasAttribute("data-preview-enabled"));
+        foreach (var selected in new[] { true, false })
+        {
+            var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            api.PendingPreview = pending.Task;
+            var change = rendered.Find(field).ChangeAsync(selected);
+            rendered.WaitForAssertion(() => Assert.IsTrue(rendered.Find(editor).HasAttribute("disabled")));
+            Assert.IsFalse(rendered.Find(editor).HasAttribute("data-preview-enabled"));
+            Assert.AreEqual(selected, rendered.Find(field).HasAttribute("checked"));
+            pending.SetResult();
+            await change;
+            Assert.IsFalse(rendered.Find(editor).HasAttribute("disabled"));
+            Assert.AreEqual(selected, rendered.Find(field).HasAttribute("checked"));
+            Assert.HasCount(selected ? 1 : 0, rendered.FindAll("input[aria-label='Target name for guid']"));
+            Assert.AreEqual(1, context.JSInterop.Invocations.Count(call => call.Identifier == "agentstrationDataSources.bindMappingFocus"));
+        }
+        Assert.IsEmpty(api.Writes);
+    }
+
+    private static void Configure(BunitContext context, HttpClient http)
+    {
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
+        context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
+        context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
+        context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
+        context.JSInterop.SetupVoid("agentstrationDataSources.bindMappingFocus", _ => true).SetVoidResult();
+    }
+
     internal sealed class DestinationApi : HttpMessageHandler
     {
         private static readonly JsonElement Empty = JsonSerializer.SerializeToElement(new { });
@@ -174,6 +219,7 @@ public sealed class DataSourceStructuredDestinationTests
         };
         public List<string> Writes { get; } = [];
         private DataMaterializationResource? pinned;
+        public Task? PendingPreview { get; set; }
         public DataMaterializationPreviewRequest? Design { get; private set; }
         public DataMaterializationPreview? PreviousPreview { get; private set; }
         public ConfirmDataMaterializationRequest? Confirmation { get; private set; }
@@ -250,6 +296,7 @@ public sealed class DataSourceStructuredDestinationTests
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/data-materializations/preview")
             {
+                if (PendingPreview is { } pending) await pending.WaitAsync(cancellationToken);
                 Design = await request.Content!.ReadFromJsonAsync<DataMaterializationPreviewRequest>(cancellationToken);
                 var source = Design!.Draft.Source.Inline!;
                 var options = new ConversionOptions(JsonSchemaConverter.Draft202012);
