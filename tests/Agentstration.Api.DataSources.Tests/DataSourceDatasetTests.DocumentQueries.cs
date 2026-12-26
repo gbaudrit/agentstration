@@ -451,6 +451,9 @@ public sealed partial class DataSourceDatasetTests
 
     private sealed class PagedAcquisitionGateway(IStorePublicationQuery inner) : IStorePublicationQuery
     {
+        private int queries;
+        public int Queries => Volatile.Read(ref queries);
+        public bool PreserveCursors { get; set; }
         public bool PaginateNext { get; set; }
         public bool RefuseRegistration { get; set; }
         public Task<StorageDocumentDescription> DescribeModelAsync(StoreReference reference, Guid entitySetUid,
@@ -474,7 +477,8 @@ public sealed partial class DataSourceDatasetTests
         public async Task<StorageDocumentPage> QueryAsync(StoreMaterializationReference publication,
             StorageResolutionContext consumer, StorageDocumentQuery request, CancellationToken ct, Guid? readModelRevisionUid = null)
         {
-            var page = await inner.QueryAsync(publication, consumer, request with { Cursor = null }, ct, readModelRevisionUid);
+            Interlocked.Increment(ref queries);
+            var page = await inner.QueryAsync(publication, consumer, PreserveCursors ? request : request with { Cursor = null }, ct, readModelRevisionUid);
             if (!PaginateNext) return page;
             PaginateNext = false;
             return page with { Cursor = "fixture-peer-page-2" };

@@ -459,7 +459,7 @@ jobs:
         with:
           sdk-version: ${{ needs.build.outputs.sdk-version }}
       - name: Run PostgreSQL migration, restart and Flow recovery tests
-        run: dotnet tests/Agentstration.Web.Tests/bin/Release/net10.0/Agentstration.Web.Tests.dll --filter "Name=EmptyDatabaseMigratesAndRemainsReadyAfterRestart|Name=FlowRecoveryRepairsLegacyStatusesAndDrainsChangingPages" --minimum-expected-tests 2 --progress off
+        run: dotnet tests/Agentstration.Web.Tests/bin/Release/net10.0/Agentstration.Web.Tests.dll --filter "Name=EmptyDatabaseMigratesAndRemainsReadyAfterRestart|Name=FlowRecoveryRepairsLegacyStatusesAndDrainsChangingPages|Name=FlowEventPagesUseExactScopeAndSequence|Name=FlowVersionHistoryAndDeletionDistinguishCommonNamePrefixes" --minimum-expected-tests 4 --progress off
       - name: Run PostgreSQL storage concurrency benchmark
         env:
           AGENTSTRATION_STORAGE_BENCHMARK_PROVIDER: PostgreSql

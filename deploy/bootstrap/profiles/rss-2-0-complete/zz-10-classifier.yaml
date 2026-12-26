@@ -1,0 +1,44 @@
+apiVersion: agentstration.io/v1
+kind: ModelProfile
+metadata: { name: nantes-ollama-classifier }
+definition:
+  displayName: Nantes — Modèle de classification JSON
+  provider: { name: nantes-ollama, scopeRef: /instance }
+  model:
+    name:
+      valueFrom:
+        configuration: Agentstration:Bootstrap:Parameters:NantesOllamaModel
+        type: string
+        default: "qwen3:1.7b"
+  generation: { temperature: 0 }
+  reasoning: { mode: disabled }
+  output: { format: jsonObject }
+---
+apiVersion: agentstration.io/v1
+kind: Agent
+metadata: { name: nantes-item-classifier }
+definition:
+  displayName: Nantes — Classification d’un item
+  handler: prompt-agent
+  instructions: |
+    Classe uniquement l’item fourni. Le champ source indique le flux d’origine.
+    Le champ item contient la donnée originale. N’ajoute aucun fait à cette donnée.
+    Choisis une catégorie parmi mobilite, securite, vie-locale et autre.
+    Indique si l’item nécessite une attention immédiate.
+    Retourne uniquement l’objet JSON conforme au schéma de sortie.
+  modelProfile: { name: nantes-ollama-classifier, scopeRef: /instance }
+  runtimeProfile: { name: maf-builtin, scopeRef: /instance }
+  inputSchema:
+    type: object
+    properties:
+      source: { type: string, enum: [actualites, alertes] }
+      item: { type: object }
+    required: [source, item]
+    additionalProperties: false
+  outputSchema:
+    type: object
+    properties:
+      categorie: { type: string, enum: [mobilite, securite, vie-locale, autre] }
+      attentionImmediate: { type: boolean }
+    required: [categorie, attentionImmediate]
+    additionalProperties: false

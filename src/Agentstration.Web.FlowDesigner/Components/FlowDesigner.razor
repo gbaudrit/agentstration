@@ -96,7 +96,7 @@ else
         </div>
     }
 
-    <section class="flow-editor-shell @WorkspaceClasses">
+    <section @ref="editorShell" class="flow-editor-shell @WorkspaceClasses">
         @if (Editor.State.Mode is FlowEditorMode.Designer or FlowEditorMode.Split)
         {
             <FlowStepPalette ReadOnly="ReadOnly" ShowAllErrorTransitions="showAllErrorTransitions" ClosePaletteDrawer="ClosePaletteDrawer"
@@ -111,9 +111,9 @@ else
                     <button type="button" aria-label="@T(focusMode ? "ExitFocusMode" : "EnterFocusMode")" aria-pressed="@focusMode" @onclick="ToggleFocusMode"><UiIcon Name="@(focusMode ? "minimize" : "maximize")" /></button>
                 </div>
                 <FlowCanvas @ref="canvas" Document="Editor.State.Diagram" Revision="Editor.State.LocalRevision" ResolvedOutputsRevision="flowCallRenderRevision" FitRevision="layoutRevision"
-                            IsReadOnly="ReadOnly" EntryStep="@Editor.State.Resource.Definition.EntryStep" SelectedStepName="@Editor.State.Selection.StepName"
+                            CollectionOwner="OwnerScope" CollectionNamespace="Namespace" CollectionChoices="collectionChoices" CollectionBindingRequested="OpenCollectionBindingAsync" IsReadOnly="ReadOnly" EntryStep="@Editor.State.Resource.Definition.EntryStep" SelectedStepName="@Editor.State.Selection.StepName"
                             SelectedTransitionId="@Editor.State.Selection.TransitionId" ShowAllErrorTransitions="showAllErrorTransitions" SelectedStepChanged="SelectStepAsync"
-                            StepSettingsRequested="OpenStepSettingsAsync" InspectPortAsync="InspectPortAsync" DescribePort="DescribePort" ConnectionProblem="ConnectionProblem" DescribeResource="DescribeStepResource"
+                            StepSettingsRequested="OpenStepSettingsAsync" InspectPortAsync="InspectPortAsync" DescribePort="DescribePort" ConnectionProblem="ConnectionProblem" TargetInputProblem="TargetInputProblem" DescribeResource="DescribeStepResource"
                             SelectedTransitionChanged="SelectTransitionAsync"
                             StepMoved="MoveStepAsync" StepRemoved="RemoveStepAsync" TransitionCreated="CreateTransitionAsync"
                             TransitionReconnected="ReconnectTransitionAsync"
@@ -152,23 +152,23 @@ else
                         <UiIcon Name="settings" />
                         <span>@T("ConfigureStep")</span>
                     </button>
-                    @if (showStepSettings)
-                    {
-                        <div class="step-settings-backdrop" @onpointerdown="CloseStepSettings">
-                            <section class="step-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="step-settings-title" data-testid="step-settings-dialog" @onpointerdown:stopPropagation="true">
+                    <ModalFrame IsOpen="showStepSettings" TitleId="step-settings-title" Class="step-settings-backdrop"
+                                OnClose="CloseStepSettings" OnClosed="RestoreStepSettingsFocusAsync">
+                        <div class="step-settings-surface" @onpointerdown="CloseStepSettings">
+                            <section class="step-settings-dialog" data-testid="step-settings-dialog" @onpointerdown:stopPropagation="true">
                                 <header class="step-settings-header">
                                     <div>
                                         <span class="eyebrow">@T($"Step.{SelectedStep.Type()}")</span>
                                         <h2 id="step-settings-title">@T("ConfigureStepTitle", SelectedStep.DisplayName ?? SelectedStep.Name)</h2>
                                         <code>@SelectedStep.Name</code>
                                     </div>
-                                    <button type="button" class="step-settings-close" aria-label="@T("CloseStepSettings")" @onclick="CloseStepSettings"><UiIcon Name="x" /></button>
+                                    <button type="button" class="step-settings-close" autofocus aria-label="@T("CloseStepSettings")" @onclick="CloseStepSettings"><UiIcon Name="x" /></button>
                                 </header>
                                 <nav class="step-settings-tabs" role="tablist" aria-label="@T("StepSettingsSections")">
                                     @foreach (var tab in Enum.GetValues<FlowStepSettingsTab>())
                                     {
                                         <button type="button" role="tab" aria-selected="@(activeStepSettingsTab == tab)" class="@(activeStepSettingsTab == tab ? "active" : null)"
-                                                data-testid="@($"step-settings-tab-{tab.ToString().ToLowerInvariant()}")" @onclick="() => activeStepSettingsTab = tab">@T($"StepSettingsTab.{tab}")</button>
+                                                data-testid="@($"step-settings-tab-{tab.ToString().ToLowerInvariant()}")" @onclick="() => SelectStepSettingsTab(tab)">@T($"StepSettingsTab.{tab}")</button>
                                     }
                                 </nav>
                                 <div class="step-settings-body">
@@ -225,7 +225,7 @@ else
                                         }
                                         else if (SelectedStep is ForeachFlowStepDefinition iteration)
                                         {
-                                            <FlowForeachInspector Step="iteration" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" />
+                                            <FlowForeachInspector Step="iteration" Choices="collectionChoices" Drop="collectionDrop?.Step == iteration.Name ? collectionDrop : null" Owner="OwnerScope" Namespace="Namespace" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" />
                                         }
                                         else if (SelectedStep is ForeachArtifactsFlowStepDefinition foreachArtifacts)
                                         {
@@ -268,7 +268,7 @@ else
                                 </footer>
                             </section>
                         </div>
-                    }
+                    </ModalFrame>
                 }
 
                 <hr /><h3>@T("Transitions")</h3>
@@ -282,6 +282,10 @@ else
                         { <ClearableSelect TValue="string" data-testid="transition-event" disabled="@ReadOnly" Value="@Convert.ToString(selectedTransition.Event, System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => UpdateTransitionEventAsync(new ChangeEventArgs { Value = changed })">@foreach (var item in events) { <option value="@item">@item</option> }</ClearableSelect> }
                         else { <ClearableText UpdateOnInput="false" data-testid="transition-event" Disabled="@ReadOnly" Value="@selectedTransition.Event" ValueChanged="changed => UpdateTransitionEventAsync(new ChangeEventArgs { Value = changed })" /> }</FormField>
                         <FormField Label="@T("To")"><ChildContent><ClearableSelect TValue="string" data-testid="transition-to" disabled="@ReadOnly" Value="@Convert.ToString(selectedTransition.ToStep, System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => UpdateTransitionToAsync(new ChangeEventArgs { Value = changed })">@foreach (var node in Editor.State.Diagram.Nodes) { <option value="@node.Name">@node.Name</option> }</ClearableSelect></ChildContent></FormField>
+                        <FormField Label="@T("TransitionTargetInput")">
+                            <ClearableText Value="@FlowProcessGraph.ResolveTargetInput(Editor.State.Resource.Definition, selectedTransition)"
+                                           ReadOnly="true" data-testid="transition-target-input" />
+                        </FormField>
                         <FormField Label="@T("TransitionCondition")"><ChildContent><ClearableText UpdateOnInput="false" data-testid="transition-condition" Disabled="@ReadOnly" Value="@selectedTransition.Condition" ValueChanged="changed => UpdateTransitionConditionAsync(new ChangeEventArgs { Value = changed })" /></ChildContent></FormField>
                         <FormField Label="@T("TransitionPriority")"><ChildContent><ClearableText UpdateOnInput="false" data-testid="transition-priority" Disabled="@ReadOnly" Type="number" Value="@(selectedTransition.Priority?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty)" ValueChanged="changed => UpdateTransitionPriorityAsync(new ChangeEventArgs { Value = changed })" /></ChildContent></FormField>
                         <button class="button-danger" disabled="@ReadOnly" @onclick="() => RemoveTransitionAsync(selectedTransition.Id)">@T("DeleteTransition")</button>
@@ -316,7 +320,7 @@ else
         @if (validationExpanded)
         {
             @if (Editor.State.Issues.Count == 0) { <p class="muted">@(ReadOnly ? T("PublishedDefinitionHelp") : T("ValidationHelp"))</p> }
-            else { <ul>@foreach (var issue in Editor.State.Issues) { <li class="@issue.Severity.ToString().ToLowerInvariant()"><button @onclick="() => SelectIssue(issue)"><strong>@issue.Severity</strong> @IssueMessage(issue) <code>@issue.Code</code></button></li> }</ul> }
+            else { <ul>@foreach (var issue in Editor.State.Issues) { <li class="@issue.Severity.ToString().ToLowerInvariant()"><button @onclick="() => SelectIssue(issue)"><strong>@T($"Validation.Severity.{issue.Severity}")</strong> @IssueMessage(issue) <code>@issue.Code</code></button></li> }</ul> }
         }
     </section>
 

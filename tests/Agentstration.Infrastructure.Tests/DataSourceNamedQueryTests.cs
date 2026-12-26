@@ -4,6 +4,7 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.DataSources;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Schemas.Contracts;
@@ -102,6 +103,26 @@ public sealed class DataSourceNamedQueryTests
 
     [TestMethod]
     [TestCategory("Component")]
+    public async Task KnowledgeCollectionPreparationReadsPastTheStorePageAndEnforcesItsInventoryLimit()
+    {
+        const int limit = 1001;
+        var fixture = new Fixture();
+        var alpha = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        // Page one contains an older match and entries from other Data Sources.
+        for (var i = 1; i < 1000; i++)
+            fixture.Add(alpha with { Metadata = new() { Name = $"unrelated-{i}" }, Uid = Guid.NewGuid(), DataSourceUid = Guid.NewGuid() });
+        var beta = fixture.Retain("beta", DateTimeOffset.UnixEpoch.AddSeconds(1));
+
+        var prepared = await fixture.PrepareCollectionAsync(limit);
+        Assert.AreEqual(beta.Uid, prepared.Uid);
+
+        fixture.Retain("gamma", DateTimeOffset.UnixEpoch.AddSeconds(2));
+        var overflow = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() => fixture.PrepareCollectionAsync(limit));
+        Assert.AreEqual("knowledge_acquisition_inventory_limit", overflow.Code);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task ContinuationPinsTheQueryVersionAndAcquisitionWhileNewRequestsFollowLatest()
     {
         var fixture = new Fixture();
@@ -187,6 +208,58 @@ public sealed class DataSourceNamedQueryTests
         Assert.AreEqual("data_source_document_acquisition_unavailable", failure.Code);
         fixture.Store.Verify(port => port.QueryAsync(It.IsAny<StoreMaterializationReference>(),
             It.IsAny<StorageResolutionContext>(), It.IsAny<StorageDocumentQuery>(), default, null), Times.Once());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task RetainedTraversalKeepsItsAcquisitionAndRejectsSnapshotQueriesAndSelectors()
+    {
+        var fixture = new Fixture();
+        using var caller = fixture.Enter();
+        var input = fixture.Retain("alpha", DateTimeOffset.UnixEpoch);
+        fixture.ReturnPage(input, "alpha");
+        var draft = await fixture.CreateQueryAsync();
+        var original = await fixture.PublishAsync(draft, "1.0.0");
+        var reference = fixture.Reference(draft.Value);
+        Task<RetainedQueryTraversal> Admit(DataSourceQueryExecutionRequest request, string contract) =>
+            fixture.Queries.AdmitTraversalAsync(reference, request, contract, false, new(input.Name, input.Uid), Guid.NewGuid(),
+                (_, _, _, _, _) => throw new InvalidOperationException("The acquisition is already pinned."), default);
+
+        var retained = await Admit(new(), original.ContractDigest);
+        foreach (var request in new DataSourceQueryExecutionRequest[]
+        {
+            new() { SnapshotId = "S1" }, new() { Contribution = "news" },
+            new() { ArtifactId = "article" }, new() { KnowledgeVersion = "1.0.0" }
+        })
+            await AssertInvalidAsync(() => Admit(request, original.ContractDigest));
+
+        var updated = await fixture.Queries.UpdateAsync(original.ScopeRef!.Value, original.Namespace, original.QueryName,
+            original.Definition with
+            {
+                Snapshot = new("news", "articles", 1, ["news"], true, true)
+                { KnowledgeUid = Guid.NewGuid(), ProjectionUid = Guid.NewGuid(), Projection = "daily" },
+                Fields = [new("dataset", Filter: true)],
+                Query = Json("{}")
+            }, draft.ETag, default);
+        var snapshot = await fixture.PublishAsync(updated, "2.0.0");
+        fixture.Store.Invocations.Clear();
+        await AssertInvalidAsync(() => Admit(new(), snapshot.ContractDigest));
+        var incompatible = new RetainedQueryTraversal(reference with { Version = snapshot.Version }, snapshot.Uid,
+            snapshot.DefinitionDigest, snapshot.ContractDigest, retained.Documents);
+        await AssertInvalidAsync(() => fixture.Queries.ReadTraversalAsync(incompatible, new(0), default));
+        fixture.Store.VerifyNoOtherCalls();
+        fixture.Gateway.VerifyNoOtherCalls();
+
+        var (page, _) = await fixture.Queries.ReadTraversalAsync(retained, new(0), default);
+        Assert.AreEqual(original.Uid, page.QueryVersionUid);
+        Assert.AreEqual(input.Uid, page.Result.AcquisitionUid);
+        Assert.AreEqual("alpha", page.Result.Page.Documents.Single().Id);
+
+        static async Task AssertInvalidAsync(Func<Task> action)
+        {
+            var error = await Assert.ThrowsExactlyAsync<DataSourceValidationException>(action);
+            Assert.AreEqual("data_source_traversal_invalid", error.Code);
+        }
     }
 
     [TestMethod]
@@ -498,6 +571,24 @@ public sealed class DataSourceNamedQueryTests
                 .ThrowsAsync(new AuthorizationDeniedException(AuthorizationPermissions.RunsExecute));
         public IDisposable Enter() => context.Push(caller);
         public void Add(Resource value) => store.Add(value);
+
+        public async Task<DataSourceAcquisitionResource> PrepareCollectionAsync(int limit)
+        {
+            var origin = ExecutionOriginEvidence.User(caller.PrincipalId, "collection-test", LogicalContextKind.FlowRun);
+            using var scope = context.Push(caller with { VerifiedOrigin = origin });
+            var options = new DataSourceContentOptions { DocumentQueryMaximumInventory = limit };
+            var preparation = new KnowledgeToolAcquisition(null!, null!, store, context, context, authorization.Object, [],
+                options, Clock, null!);
+            var retainedSource = source with
+            {
+                Definition = source.Definition with
+                {
+                    Dataset = new(new(new(owner, ResourceNamespace.Default, "Storage", "datasets"), Guid.NewGuid(), 1, "binding"), new(), null!)
+                }
+            };
+            return await preparation.PrepareLatestAsync(retainedSource, owner, caller.TenantId, caller.WorkspaceId,
+                "collection-test", null, default);
+        }
 
         public DataSourceAcquisitionResource Retain(string dataset, DateTimeOffset completed)
         {

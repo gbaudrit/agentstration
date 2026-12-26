@@ -149,11 +149,9 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
             ?? throw new FlowNotFoundException(id);
         if (expectedETag is not null && !string.Equals(definition.ETag, expectedETag, StringComparison.Ordinal))
             throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var removable = await context.Documents.Where(value =>
-            value.Key.StartsWith(flowPrefix)
-            && (value.Kind == DefinitionKind || value.Kind == VersionKind)).ToArrayAsync(cancellationToken);
-        context.Documents.RemoveRange(removable);
+        var versions = await VersionDocuments(context, scopeRef, id).ToArrayAsync(cancellationToken);
+        context.Documents.RemoveRange(versions);
+        context.Documents.Remove(definition);
         await SaveUpdateAsync(context, cancellationToken);
     }
 
@@ -177,11 +175,14 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     public async Task<IReadOnlyList<StoredFlowVersion>> ListVersionsExactAsync(ResourceScopeRef scopeRef, FlowId id, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var documents = await context.Documents.AsNoTracking().Where(value => value.Key.StartsWith(flowPrefix) && value.Kind == VersionKind)
+        var documents = await VersionDocuments(context, scopeRef, id).AsNoTracking()
             .OrderBy(value => value.Version).ToArrayAsync(cancellationToken);
         return documents.Select(ToVersion).ToArray();
     }
+
+    private static IQueryable<FlowDocument> VersionDocuments(FlowDbContext context, ResourceScopeRef scopeRef, FlowId id) =>
+        context.Documents.Where(value => value.ScopeRef == scopeRef.Value && value.Namespace == id.Namespace.Value
+            && value.Kind == VersionKind && value.FlowId == id.Value);
 
     public async Task<StoredFlowRun> CreateRunAsync(FlowRun run, CancellationToken cancellationToken)
     {

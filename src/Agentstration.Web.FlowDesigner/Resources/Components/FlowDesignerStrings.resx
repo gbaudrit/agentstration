@@ -269,4 +269,62 @@
   <data name="InputTextInvalid" xml:space="preserve"><value>The text does not satisfy the declared input constraints.</value></data>
   <data name="InputTextCallHelp" xml:space="preserve"><value>An incoming JSON object is serialized as JSON text. Select a text property explicitly when only its content is needed.</value></data>
   <data name="InputValue" xml:space="preserve"><value>Input</value></data>
+  <data name="TransitionTargetInput" xml:space="preserve"><value>Target input</value></data>
+  <data name="ConnectionChoosePort" xml:space="preserve"><value>Choose a connection port</value></data>
+  <data name="ConnectionActivationInput" xml:space="preserve"><value>Activation (input)</value></data>
+  <data name="ConnectionResultInput" xml:space="preserve"><value>Process return (result)</value></data>
+  <data name="ConnectionTargetUnavailable" xml:space="preserve"><value>This port cannot connect these steps. Choose a compatible output and input.</value></data>
+  <data name="ConnectionTargetUseResult" xml:space="preserve"><value>This step is inside the process region. Connect it to the result port.</value></data>
+  <data name="ConnectionTargetResultOutsideRegion" xml:space="preserve"><value>The result port accepts returns from its own process region. Use the activation port for a step outside the region.</value></data>
+  <data name="Foreach.SourceUnit" xml:space="preserve"><value>Collection unit</value></data>
+  <data name="Foreach.SourceMapping" xml:space="preserve"><value>Collection from the Flow input</value></data>
+  <data name="Foreach.SourceOffer" xml:space="preserve"><value>Query offer</value></data>
+  <data name="Foreach.SourceSelectOffer" xml:space="preserve"><value>Choose an offer</value></data>
+  <data name="Foreach.SourceUnavailable" xml:space="preserve"><value>This collection offer is unavailable.</value></data>
+  <data name="Foreach.RemoveSource" xml:space="preserve"><value>Remove collection offer</value></data>
+  <data name="Foreach.SourceArguments" xml:space="preserve"><value>Query arguments</value></data>
+  <data name="Foreach.SourceArgumentSchema" xml:space="preserve"><value>Argument schema</value></data>
+  <data name="Foreach.SourceArray" xml:space="preserve"><value>Array to process</value></data>
+  <data name="Foreach.SourceNoArray" xml:space="preserve"><value>This offer returns no collection. Choose an offer with an array.</value></data>
+  <data name="Foreach.SourceSelectArray" xml:space="preserve"><value>Choose an array</value></data>
+  <data name="Foreach.SourceRootArray" xml:space="preserve"><value>Root array</value></data>
+  <data name="Foreach.SourceReadMode" xml:space="preserve"><value>Read mode</value></data>
+  <data name="Foreach.SourceSingleRead" xml:space="preserve"><value>Single read</value></data>
+  <data name="Foreach.SourcePaged" xml:space="preserve"><value>Paginated read</value></data>
+  <data name="Foreach.SourceMaximumPages" xml:space="preserve"><value>Maximum pages</value></data>
+  <data name="Foreach.ConnectedCollection" xml:space="preserve"><value>Source {0} / {1}</value></data>
+  <data name="Foreach.ConnectSource" xml:space="preserve"><value>Connect a collection source</value></data>
+  <data name="Foreach.SourceResources" xml:space="preserve"><value>Collection source resources</value></data>
+  <data name="Foreach.SourceSearch" xml:space="preserve"><value>Search units</value></data>
+  <data name="AgentConstraint.Heading" xml:space="preserve"><value>Step constraints</value></data>
+  <data name="AgentConstraint.SelectExposure" xml:space="preserve"><value>The saved Tool does not match a single eligible exposure. Select a Tool again.</value></data>
+  <data name="AgentConstraint.ExposuresUnavailable" xml:space="preserve"><value>The Tool exposures for this Agent revision are unavailable.</value></data>
+  <data name="AgentConstraint.OutputContract" xml:space="preserve"><value>Output contract</value></data>
+  <data name="AgentConstraint.AddOutputContract" xml:space="preserve"><value>Add output correction</value></data>
+  <data name="AgentConstraint.ToolCalls" xml:space="preserve"><value>Tool calls</value></data>
+  <data name="AgentConstraint.Tool" xml:space="preserve"><value>Tool</value></data>
+  <data name="AgentConstraint.Operator" xml:space="preserve"><value>Count rule</value></data>
+  <data name="AgentConstraint.Operator.Exactly" xml:space="preserve"><value>Exactly</value></data>
+  <data name="AgentConstraint.Operator.AtLeast" xml:space="preserve"><value>At least</value></data>
+  <data name="AgentConstraint.Operator.AtMost" xml:space="preserve"><value>At most</value></data>
+  <data name="AgentConstraint.CountMode" xml:space="preserve"><value>Count mode</value></data>
+  <data name="AgentConstraint.Mode.Dispatched" xml:space="preserve"><value>Dispatched calls</value></data>
+  <data name="AgentConstraint.Mode.Successful" xml:space="preserve"><value>Successful calls</value></data>
+  <data name="AgentConstraint.Count" xml:space="preserve"><value>Number of calls</value></data>
+  <data name="AgentConstraint.Correction" xml:space="preserve"><value>Correction message</value></data>
+  <data name="AgentConstraint.Retries" xml:space="preserve"><value>Correction attempts</value></data>
+  <data name="AgentConstraint.NumberInvalid" xml:space="preserve"><value>Enter a whole number within the allowed range.</value></data>
+  <data name="AgentConstraint.Remove" xml:space="preserve"><value>Remove constraint</value></data>
+  <data name="AgentConstraint.Add" xml:space="preserve"><value>Add a Tool call constraint</value></data>
+  <data name="Validation.Severity.Error" xml:space="preserve"><value>Error</value></data>
+  <data name="Validation.Severity.Warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="Validation.Severity.Information" xml:space="preserve"><value>Information</value></data>
+  <data name="Validation.CollectionOffer" xml:space="preserve"><value>Select a published collection source and an available operation.</value></data>
+  <data name="Validation.CollectionArray" xml:space="preserve"><value>Choose an array declared by the collection source.</value></data>
+  <data name="Validation.CollectionArguments" xml:space="preserve"><value>Check the collection arguments against the selected operation.</value></data>
+  <data name="Validation.CollectionBinding" xml:space="preserve"><value>Choose a bounded collection source and remove the item mapping and partition.</value></data>
+  <data name="Validation.TargetInput" xml:space="preserve"><value>Select an input available on the target step.</value></data>
+  <data name="Validation.ProcessInput" xml:space="preserve"><value>Use result to return from the process and input to start the step.</value></data>
+  <data name="Validation.PublishRefused" xml:space="preserve"><value>Run validation and correct the draft errors before publishing.</value></data>
+  <data name="Foreach.ConnectSourceNamed" xml:space="preserve"><value>Connect a collection source for {0}</value></data>
 </root>

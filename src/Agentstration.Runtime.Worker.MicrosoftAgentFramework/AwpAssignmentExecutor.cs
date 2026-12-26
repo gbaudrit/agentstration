@@ -152,6 +152,10 @@ internal sealed partial class AwpAssignmentExecutor(
     {
         var version = material.Definition.Deserialize<FlowVersion>(JsonOptions)
             ?? throw new AwpExecutionNotSupportedException("flow_material_invalid", "The assigned Flow definition is invalid.");
+        if (version.Graph.HasCollectionSources()
+            && !RuntimeExecutionMaterialVersions.SupportsCollections(material.SchemaVersion))
+            throw new AwpExecutionNotSupportedException("foreach_source_material_unsupported",
+                "The assigned Flow contains a collection source that requires a compatible Worker.");
         if (material.SchemaVersion == RuntimeExecutionMaterialVersions.DeferredSequentialFlow)
             return await ExecuteDeferredSequentialAsync(session, material, version, cancellationToken);
         if (version.Graph is not null)
@@ -323,6 +327,7 @@ internal sealed partial class AwpAssignmentExecutor(
     {
         // Keep declared, unselected branches nullable; only references outside this graph are invalid.
         var outputs = graph.Steps.ToDictionary(step => step.Name, _ => (JsonElement?)null, StringComparer.Ordinal);
+        var transitions = FlowProcessGraph.ExecutionTransitions(graph);
         var completedSteps = material.CompletedGraphSteps?.Deserialize<FlowStepRun[]>(JsonOptions) ?? [];
         var completed = completedSteps.ToDictionary(step => step.StepName, StringComparer.Ordinal);
         var current = graph.EntryStep;
@@ -343,7 +348,7 @@ internal sealed partial class AwpAssignmentExecutor(
                     transitionOutput = checkpoint.Output?.Clone();
                     transitionFailure = checkpoint.Error
                         ?? (stepDefinition is TransformFlowStepDefinition or ConditionFlowStepDefinition ? transitionFailure : null);
-                    var selected = graph.Transitions.SingleOrDefault(value => value.Id == checkpoint.SelectedTransition && value.FromStep == current)
+                    var selected = transitions.SingleOrDefault(value => value.Id == checkpoint.SelectedTransition && value.FromStep == current)
                         ?? throw new AwpExecutionNotSupportedException("flow_checkpoint_invalid", "The persisted transition does not belong to this graph.");
                     current = selected.ToStep;
                     continue;
@@ -387,7 +392,7 @@ internal sealed partial class AwpAssignmentExecutor(
                             {
                                 var expected = ExpectedAgentOutput(graph, agentStep, material, executedAgent);
                                 executedAgentResult = await ExecuteFlowAgentAsync(session, material, executedAgent, step,
-                                    agentInput, cancellationToken, expected);
+                                    agentInput, cancellationToken, expected, reviewConstraints: agentStep.Constraints is { Count: > 0 });
                                 output = AgentResultValue(executedAgent, executedAgentResult.Output, expected, material.RunId, stepDefinition.Name);
                                 eventName = "success";
                             }
@@ -395,7 +400,14 @@ internal sealed partial class AwpAssignmentExecutor(
                             {
                                 output = JsonSerializer.SerializeToElement(new { error = exception.Message });
                                 eventName = "error";
-                                errorCode = exception switch { DataContractException contract => contract.Code, AwpExecutionNotSupportedException unsupported => unsupported.Code, _ => "agent_step_failed" };
+                                errorCode = exception switch
+                                {
+                                    DataContractException contract => contract.Code,
+                                    AwpExecutionNotSupportedException unsupported => unsupported.Code,
+                                    AwpClientException authority => authority.Code,
+                                    RuntimeGovernedOperationException governed => governed.Code,
+                                    _ => "agent_step_failed"
+                                };
                                 errorDetails = FailureDetails(exception);
                                 errorMessage = exception.Message;
                             }
@@ -440,16 +452,26 @@ internal sealed partial class AwpAssignmentExecutor(
                         case ForeachFlowStepDefinition iteration:
                             try
                             {
-                                var collection = iteration.ItemsMapping is { } itemsMapping
-                                    ? await ResolveJsonAsync(itemsMapping, context, cancellationToken) : transitionOutput ?? material.Input;
-                                if (iteration.Partition is null && (collection.ValueKind != JsonValueKind.Array || collection.GetArrayLength() > iteration.MaximumItems))
-                                    throw new AwpExecutionNotSupportedException("foreach_collection_invalid", "Foreach requires a bounded JSON array.");
-                                var items = iteration.Partition is { } partition
-                                    ? FlowProcessRegions.Partition(collection, partition).ToArray()
-                                    : collection.EnumerateArray().Select(item => item.Clone()).ToArray();
-                                foreach (var item in items)
-                                    DataContracts.Validate(DataContracts.Declared(iteration.ItemSchema, "foreach-item"), item, "foreach-item", material.RunId, iteration.Name);
-                                output = await ProcessValuesAsync(session, step, items, iteration.Partition?.MaximumConcurrency ?? iteration.MaximumConcurrency, childRunIds, childExecutions, cancellationToken);
+                                if (iteration.Source is { } source)
+                                {
+                                    var sourceArguments = source.Arguments is { } argumentMapping
+                                        ? await ResolveJsonAsync(argumentMapping, context, cancellationToken) : JsonSerializer.SerializeToElement(new { });
+                                    output = await ProcessCollectionAsync(session, step, iteration, source, sourceArguments, childRunIds, childExecutions, cancellationToken);
+                                }
+                                else
+                                {
+                                    var collection = iteration.ItemsMapping is { } itemsMapping
+                                        ? await ResolveJsonAsync(itemsMapping, context, cancellationToken) : transitionOutput ?? material.Input;
+                                    if (iteration.Partition is null && (collection.ValueKind != JsonValueKind.Array || collection.GetArrayLength() > iteration.MaximumItems))
+                                        throw new AwpExecutionNotSupportedException("foreach_collection_invalid", "Foreach requires a bounded JSON array.");
+                                    var items = iteration.Partition is { } partition
+                                        ? FlowProcessRegions.Partition(collection, partition).ToArray()
+                                        : collection.EnumerateArray().Select(item => item.Clone()).ToArray();
+                                    foreach (var item in items)
+                                        DataContracts.Validate(DataContracts.Declared(iteration.ItemSchema, "foreach-item"), item, "foreach-item", material.RunId, iteration.Name);
+                                    output = await ProcessValuesAsync(session, step, items, iteration.Partition?.MaximumConcurrency ?? iteration.MaximumConcurrency,
+                                        childRunIds, childExecutions, cancellationToken);
+                                }
                                 if (iteration.ResultSchema is { } resultSchema)
                                     foreach (var result in output.Value.EnumerateArray())
                                         DataContracts.Validate(DataContracts.Declared(resultSchema, "foreach-result"), result, "foreach-result", material.RunId, iteration.Name);
@@ -653,7 +675,7 @@ internal sealed partial class AwpAssignmentExecutor(
                     }
                     stepArtifacts.Add(projected);
                 }
-                var candidates = graph.Transitions
+                var candidates = transitions
                     .Where(value => value.FromStep == current && string.Equals(value.Event, eventName, StringComparison.OrdinalIgnoreCase))
                     .OrderBy(value => value.Priority ?? int.MaxValue)
                     .ToArray();
@@ -824,7 +846,7 @@ internal sealed partial class AwpAssignmentExecutor(
         material.ProcessOrigin?.Deserialize<FlowProcessRunOrigin>(JsonOptions)?.UnitKey;
 
     private static async Task RunProcessUnitsAsync(AwpAssignmentSession session, AwpFlowStepLocation step,
-        int count, int maximumConcurrency, Func<int, Task> execute, CancellationToken token)
+        int count, int maximumConcurrency, Func<int, Task> execute, CancellationToken token, bool closeAdmission = true)
     {
         var parallelism = session.IsInsideProcess ? 1 : Math.Min(maximumConcurrency, session.MaximumProcessConcurrency);
         try
@@ -837,23 +859,24 @@ internal sealed partial class AwpAssignmentExecutor(
         }
         finally
         {
-            if (!token.IsCancellationRequested)
+            if (closeAdmission && !token.IsCancellationRequested)
                 await session.Client.CloseProcessAsync(new(session.Context, step.StepExecutionId), token);
         }
     }
 
     private async Task<JsonElement> ProcessValuesAsync(AwpAssignmentSession session, AwpFlowStepLocation step,
         IReadOnlyList<JsonElement> units, int concurrency, List<string> childRunIds,
-        List<AwpChildExecutionResult> childExecutions, CancellationToken token)
+        List<AwpChildExecutionResult> childExecutions, CancellationToken token, int firstOrdinal = 0, bool closeAdmission = true)
     {
         var children = new AwpChildExecutionResult?[units.Count];
         try
         {
             await RunProcessUnitsAsync(session, step, units.Count, concurrency, async index =>
             {
-                children[index] = await ExecuteChildFlowAsync(session, step, units[index], "process", index, token,
-                    new($"unit-{index}", index, TotalUnits: units.Count));
-            }, token);
+                var ordinal = firstOrdinal + index;
+                children[index] = await ExecuteChildFlowAsync(session, step, units[index], "process", ordinal, token,
+                    new($"unit-{ordinal}", ordinal, TotalUnits: closeAdmission ? units.Count : null));
+            }, token, closeAdmission);
         }
         finally
         {
@@ -865,6 +888,26 @@ internal sealed partial class AwpAssignmentExecutor(
             failed.Result.ErrorMessage ?? "Process execution failed.")
         { Details = failed.Result.ErrorDetails, Origin = failed.Result.ErrorOrigin };
         return JsonSerializer.SerializeToElement(children.Select(child => child!.Result.Output));
+    }
+
+    private async Task<JsonElement> ProcessCollectionAsync(AwpAssignmentSession session, AwpFlowStepLocation step,
+        ForeachFlowStepDefinition iteration, FlowCollectionSource source, JsonElement arguments,
+        List<string> childRunIds, List<AwpChildExecutionResult> childExecutions, CancellationToken token)
+    {
+        var outputs = new List<JsonElement>();
+        for (var index = 0; index < source.MaximumPages; index++)
+        {
+            var page = await session.Client.ReadCollectionPageAsync(new(session.Context, step.StepExecutionId, index, arguments), token);
+            if (page.FirstOrdinal != outputs.Count || page.Items.Count > iteration.MaximumItems - outputs.Count)
+                throw new AwpExecutionNotSupportedException("foreach_source_page_invalid", "The admitted page has unexpected item ordinals.");
+            var results = await ProcessValuesAsync(session, step, page.Items, iteration.MaximumConcurrency,
+                childRunIds, childExecutions, token, page.FirstOrdinal, closeAdmission: false);
+            outputs.AddRange(results.EnumerateArray());
+            if (!page.IsLast) continue;
+            await session.Client.CloseProcessAsync(new(session.Context, step.StepExecutionId), token);
+            return JsonSerializer.SerializeToElement(outputs);
+        }
+        throw new AwpExecutionNotSupportedException("foreach_source_page_limit", "The collection exceeds the declared page limit.");
     }
 
     private async Task<JsonElement> ProcessArtifactsAsync(AwpAssignmentSession session,
@@ -983,8 +1026,22 @@ internal sealed partial class AwpAssignmentExecutor(
     private async Task<AgentExecutionResult> ExecuteFlowAgentAsync(AwpAssignmentSession session,
         AwpRootFlowExecutionMaterial material, AwpExecutionAgentMaterial agent,
         AwpFlowStepLocation step, JsonElement input, CancellationToken cancellationToken, ResolvedDataContract? expected = null,
-        AgentDeferredToolSession? deferred = null, SequentialDeferredWorkflowState? workflowCheckpoint = null)
+        AgentDeferredToolSession? deferred = null, SequentialDeferredWorkflowState? workflowCheckpoint = null,
+        bool reviewConstraints = false)
     {
+        AgentConstraintSession? constraintSession = null;
+        if (reviewConstraints)
+        {
+            async Task<FlowAgentConstraintReview> Review(string? output, JsonElement? checkpoint, CancellationToken token)
+            {
+                var state = await session.Client.ReviewAgentConstraintsAsync(new(session.Context, step.StepExecutionId, output, checkpoint), token);
+                return new(state.Accepted, state.Correction, state.ErrorCode, state.Candidate, state.Session)
+                { ContractFailure = state.ContractFailure?.Deserialize<DataContractFailure>(JsonOptions) };
+            }
+
+            var restored = await Review(null, null, cancellationToken);
+            constraintSession = new(restored, (output, checkpoint, token) => Review(output, checkpoint, token));
+        }
         var turn = (await session.Client.OpenTurnAsync(new(session.Context, material.RunId, step, agent.ParticipantId),
             Guid.NewGuid(), cancellationToken)).Turn;
         var location = new AwpExecutionLocation(material.RunId, step, turn);
@@ -1012,7 +1069,7 @@ internal sealed partial class AwpAssignmentExecutor(
                 FlowStepId = step.StepExecutionId.Value.ToString("D"),
                 AgentGeneration = agent.Generation
             })
-        { DeferredTool = deferred }, cancellationToken);
+        { DeferredTool = deferred, ConstraintSession = constraintSession }, cancellationToken);
         if (result.Suspension is { } suspension && workflowCheckpoint is not null)
         {
             await session.AppendEventAsync(AwpExecutionEventKind.TurnCompleted, location, null, null, cancellationToken);

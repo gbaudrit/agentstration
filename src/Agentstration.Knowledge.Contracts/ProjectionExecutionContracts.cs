@@ -315,6 +315,8 @@ public sealed record KnowledgeProjectionResource : Resource, IExecutionOriginRec
     public KnowledgeOutputStorage? Output { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AcceptedStructuredIngestion? StructuredOutput { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? WriteNotAfter { get; init; }
     public required Guid KnowledgeSourceUid { get; init; }
     public ResourceScopeRef? KnowledgeSourceScopeRef { get; init; }
     public required string KnowledgeSourceName { get; init; }

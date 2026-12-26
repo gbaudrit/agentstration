@@ -215,6 +215,10 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
             Seed = request.Options?.Seed,
             StopSequences = request.Options?.StopSequences?.ToList()
         };
+        if (request.Options?.ResponseFormat is { ValueKind: JsonValueKind.Object } format
+            && format.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+            && type.GetString() == "json_object")
+            options.ResponseFormat = ChatResponseFormat.Json;
         if (request.Tools is { Count: > 0 })
             options.Tools = request.Tools.Select(tool => (AITool)AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description, tool.Parameters)).ToList();
         ApplyReasoning(options, request.Options?.AdditionalOptions);

@@ -460,6 +460,14 @@ Use **Proposed** when implementation or repository evidence does not establish a
 
 327. [ADR-0327 — Attribute inclusive execution usage through durable links](0327-attribute-inclusive-execution-usage-through-durable-links.md)
 
+328. [ADR-0328 — Tool call constraints on Flow Agent steps](0328-flow-agent-tool-call-constraints.md)
+
+329. [ADR-0329 — Flow transitions name the target input](0329-flow-transitions-name-the-target-input.md)
+
+330. [ADR-0330 — ForEach admits collection pages before processing](0330-foreach-admits-collection-pages-before-processing.md)
+
+331. [ADR-0331 — Knowledge collection reads retain the exact acquisition](0331-knowledge-collection-reads-retain-the-exact-acquisition.md)
+
 347. [ADR-0347 — The ASC SDK negotiates native structured input](0347-asc-sdk-negotiates-native-structured-input.md)
 
 348. [ADR-0348 — DataSpaces and Storage collections during the Store transition](0348-dataspaces-and-storage-collections-during-transition.md)

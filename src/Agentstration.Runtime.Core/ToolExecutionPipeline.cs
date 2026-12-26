@@ -136,7 +136,12 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
                     ToolExecutionHookEvaluationKind.Allowed));
             }
             await PublishGovernanceAsync(context, evaluations, cancellationToken);
-            result = await invoker.InvokeDetailedAsync(context, cancellationToken);
+            if (context.DispatchGate is { } gate)
+            {
+                await invoker.ValidateAsync(context, cancellationToken);
+                result = await gate.DispatchAsync(token => invoker.InvokeDetailedAsync(context, token), cancellationToken);
+            }
+            else result = await invoker.InvokeDetailedAsync(context, cancellationToken);
             terminalHooksInvoked = true;
             var succeededAt = timeProvider.GetUtcNow();
             completionTimestamp = succeededAt;
