@@ -47,7 +47,7 @@ public partial class SystemExplorer
         Agentstration.Web.Components.ResourceRelations.SystemExplorerLinkLabels.Title(link, Localizer, NodeDisplayName);
     private void ChangeTechnical(ChangeEventArgs args)
     {
-        technicalDiagram = args.Value is true; selectedLink = null; inspectorOpen = false; diagramFailed = false;
+        technicalDiagram = args.Value is true; selectedLink = null; CloseInspector(); diagramFailed = false;
         RefreshSummary();
     }
     private void ChangeTechnicalResources(bool visible)
@@ -56,14 +56,14 @@ public partial class SystemExplorer
         showTechnicalResources = visible; windowOffset = 0; pendingCenter = null;
         inventoryState = inventoryState with { Resources = inventoryState.Resources with { Page = 1 }, Relations = inventoryState.Relations with { Page = 1 } };
         if (selected is not null && !SystemGraphResourceVisibility.IsVisible(selected, visible, ActiveRoot))
-        { selected = null; inspectorOpen = false; overlayNotes = null; }
+        { selected = null; CloseInspector(); }
         RefreshWindow();
         if (previousLink is not null && !InventoryLinks.Any(link => link.Id == previousLink))
-        { selectedLink = null; inspectorOpen = false; }
+        { selectedLink = null; CloseInspector(); }
     }
     private void SelectLink(string id)
     {
         selectedLink = InventoryLinks.FirstOrDefault(link => link.Id == id);
-        if (selectedLink is not null) { selected = null; overlayNotes = null; inspectorOpen = true; }
+        if (selectedLink is not null) { selected = null; ResetOperations(); inspectorOpen = true; }
     }
 }

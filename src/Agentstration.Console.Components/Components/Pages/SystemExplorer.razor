@@ -167,7 +167,7 @@
             <div class="explorer-workspace-toolbar" role="toolbar" aria-label="@T("WorkspaceControls")">
                 <div class="explorer-pane-controls" role="group" aria-label="@T("WorkspacePanels")">
                     <button type="button" class="explorer-library-toggle" disabled="@(!HasCanvas)" aria-label="@T(libraryOpen ? "WorkspaceHideLibrary" : "WorkspaceShowLibrary")" aria-expanded="@libraryOpen.ToString().ToLowerInvariant()" title="@T(libraryOpen ? "WorkspaceHideLibrary" : "WorkspaceShowLibrary")" @onclick="() => libraryOpen = !libraryOpen"><TablerIcon Name="@(inventoryBelow ? "layout-bottombar" : "layout-sidebar-right")" Class="@(inventoryBelow ? null : "explorer-left-icon")" /></button>
-                    <button type="button" aria-label="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" aria-expanded="@inspectorOpen.ToString().ToLowerInvariant()" title="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" disabled="@(selected is null && selectedLink is null)" @onclick="() => inspectorOpen = !inspectorOpen"><TablerIcon Name="layout-sidebar-right" /></button>
+                    <button type="button" aria-label="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" aria-expanded="@inspectorOpen.ToString().ToLowerInvariant()" title="@T(inspectorOpen ? "WorkspaceHideInspector" : "WorkspaceShowInspector")" disabled="@(selected is null && selectedLink is null)" @onclick="ToggleInspector"><TablerIcon Name="layout-sidebar-right" /></button>
                     <button @ref="maximizeButton" type="button" class="explorer-maximize" aria-label="@T(maximized ? "RelationsRestore" : "RelationsMaximize")" title="@T(maximized ? "RelationsRestore" : "RelationsMaximize")" @onclick="ToggleMaximized"><TablerIcon Name="@(maximized ? "arrows-minimize" : "arrows-maximize")" /></button>
                 </div>
                 <div class="explorer-display-controls" role="group" aria-label="@T("WorkspaceDisplay")">
@@ -210,7 +210,8 @@
                     @if (selected is { ExternalService: null })
                     {
                         @if (selected.Identity.Kind is "Agent" or "AgentRevision") { <nav class="explorer-actions"><a class="button-secondary" href="@PerspectiveUrl("definition", selected.Id)">@T("PerspectiveDefinition")</a><a class="button-secondary" href="@PerspectiveUrl("deployment", selected.Id)">@T("PerspectiveDeployment")</a></nav> }
-                        <details class="explorer-operations"><summary><TablerIcon Name="activity" /><span>@T("WorkspaceOperations")</span></summary><div class="explorer-operations-content"><a class="button-secondary explorer-reconciliation" href="@ReconciliationUrl(selected.Id)"><TablerIcon Name="git-compare" />@T("ReconTitle")</a><SystemOperationsPanel @key="selected.Id" Root="@selected.Id" Context="contextScope" Namespace="selected.Identity.Namespace" Changed="OperationalChanged" /></div></details>
+                        var session = operationsSession;
+                        <details class="explorer-operations"><summary><TablerIcon Name="activity" /><span>@T("WorkspaceOperations")</span></summary><div class="explorer-operations-content"><a class="button-secondary explorer-reconciliation" href="@ReconciliationUrl(selected.Id)"><TablerIcon Name="git-compare" />@T("ReconTitle")</a><SystemOperationsPanel @key="selected.Id" Root="@selected.Id" Context="contextScope" Namespace="selected.Identity.Namespace" Changed="facts => OperationalChanged(session, facts)" /></div></details>
                     }
                 </SystemExplorerInspector>
             }

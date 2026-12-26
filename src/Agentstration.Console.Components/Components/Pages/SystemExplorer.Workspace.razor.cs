@@ -68,9 +68,14 @@ public partial class SystemExplorer
         pendingCenter = null;
         await diagram.FocusNodeAsync(target);
     }
-    private void CloseInspector() => inspectorOpen = false;
-    private void ToggleMaximized() { maximized = !maximized; if (maximized) fullscreenLocation = Navigation.Uri; }
-    private void CloseMaximized() => maximized = false;
+    private void ToggleInspector()
+    {
+        if (inspectorOpen) CloseInspector();
+        else inspectorOpen = true;
+    }
+    private void CloseInspector() { inspectorOpen = false; ResetOperations(); }
+    private void ToggleMaximized() { ResetOperations(); maximized = !maximized; if (maximized) fullscreenLocation = Navigation.Uri; }
+    private void CloseMaximized() { ResetOperations(); maximized = false; }
     private async Task RestoreMaximizeFocusAsync()
     {
         if (maximized || fullscreenLocation != Navigation.Uri) return;

@@ -39,7 +39,7 @@ public partial class SystemExplorer
         localExploration = false; explorationRoot = null; explorationNamespace = null; maximized = false; inspectorOpen = false; pendingCenter = null; libraryOpen = false; inventoryBelow = false; inventoryState = new(); showDiagram = RendererQuery != "list"; technicalDiagram = TechnicalQuery; showTechnicalResources = false; summary = null; visualPage = null; selectedLink = null;
         cancellation?.Cancel();
         ++revision;
-        loading = true; contextReady = false; page = null; diagramPage = null; selected = null; overlayNotes = null;
+        loading = true; contextReady = false; page = null; diagramPage = null; selected = null; ResetOperations();
         system = null; systems = []; error = null; actionError = null;
         ResetPerspectiveState();
         reloadRequested = true;
@@ -63,7 +63,7 @@ public partial class SystemExplorer
     {
         windowOffset = Math.Max(0, windowOffset + delta);
         selected = page?.Nodes.FirstOrDefault(node => node.Id == ActiveRoot);
-        overlayNotes = null; diagramFailed = false;
+        ResetOperations(); diagramFailed = false;
         RefreshWindow();
         return Task.CompletedTask;
     }
@@ -96,7 +96,7 @@ public partial class SystemExplorer
         var pending = cancellation = new();
         var current = ++revision;
         var selectedSystem = system?.Uid;
-        loading = true; inspectorOpen = false; overlayNotes = null; page = preserveWorkspace && page is { } previous ? previous with { Nodes = [], Relations = [], Scopes = [] } : null; diagramPage = null; windowOffset = 0; truncated = false;
+        loading = true; inspectorOpen = false; ResetOperations(); page = preserveWorkspace && page is { } previous ? previous with { Nodes = [], Relations = [], Scopes = [] } : null; diagramPage = null; windowOffset = 0; truncated = false;
         selected = null; system = null; systems = []; error = null; actionError = null; diagramFailed = false;
         Task groups = Task.CompletedTask;
         var buffer = new SystemGraphStreamBuffer();
@@ -144,7 +144,7 @@ public partial class SystemExplorer
         {
             if (current == revision)
             {
-                buffer.Clear(); page = preserveWorkspace && page is { } failedPage ? failedPage with { Nodes = [], Relations = [], Scopes = [] } : null; diagramPage = null; selected = null; overlayNotes = null;
+                buffer.Clear(); page = preserveWorkspace && page is { } failedPage ? failedPage with { Nodes = [], Relations = [], Scopes = [] } : null; diagramPage = null; selected = null; ResetOperations();
                 summary = null; visualPage = null; selectedLink = null; inspectorOpen = false;
                 system = null; systems = []; ResetPerspectiveState(); error = T("LoadFailed");
             }
@@ -171,9 +171,17 @@ public partial class SystemExplorer
         catch (Exception) { if (current == revision && error is null) actionError = T("SystemsLoadFailed"); }
         finally { if (current == revision) { systemsLoading = false; await InvokeAsync(StateHasChanged); } }
     }
-    private Task Select(string id) { if (selected?.Id != id) overlayNotes = null; selected = VisibleInventoryNodes.FirstOrDefault(node => node.Id == id); selectedLink = null; inspectorOpen = selected is not null; return Task.CompletedTask; }
-    private void OperationalChanged(Agentstration.SystemOperations.Contracts.SystemOperationalFacts? facts)
+    private Task Select(string id) { if (selected?.Id != id) ResetOperations(); selected = VisibleInventoryNodes.FirstOrDefault(node => node.Id == id); selectedLink = null; inspectorOpen = selected is not null; return Task.CompletedTask; }
+    // A replacement panel can observe the same node. Ignore callbacks from its previous subscription.
+    private long operationsSession;
+    private void ResetOperations()
     {
+        operationsSession++;
+        overlayNotes = null;
+    }
+    private void OperationalChanged(long session, Agentstration.SystemOperations.Contracts.SystemOperationalFacts? facts)
+    {
+        if (!inspectorOpen || session != operationsSession) return;
         if (facts is null) { overlayNotes = null; return; }
         if (facts.NodeId != selected?.Id) return;
         string State(string state) => Localizer["OpsState_" + state.ToLowerInvariant()].ResourceNotFound ? T("OpsUnknown") : T("OpsState_" + state.ToLowerInvariant());

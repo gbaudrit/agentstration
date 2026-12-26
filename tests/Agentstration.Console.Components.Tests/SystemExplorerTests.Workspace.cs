@@ -1,5 +1,6 @@
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
+using Agentstration.SystemOperations.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
@@ -122,6 +123,47 @@ public sealed partial class SystemExplorerTests
         Assert.AreEqual(second.Id, viewport.Arguments[2]);
         Assert.HasCount(1, client.Roots);
         Assert.HasCount(1, cut.FindAll(".explorer-modal-host dialog"));
+    }
+
+    [TestMethod]
+    [DataRow("[aria-label='Hide information panel']")]
+    [DataRow("[data-selection-close]")]
+    [DataRow(".explorer-technical-toggle")]
+    [DataRow(".explorer-maximize")]
+    public async Task OperationalNotesBelongToTheOpenInspector(string control)
+    {
+        using var locale = new TestCultureScope("en-US");
+        var client = new StreamClient();
+        using var context = StreamContext(client);
+        var node = StreamNode(client.Owner, "agent");
+        client.Photo = new([node], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null);
+        var cut = context.Render<Agentstration.Web.Components.Pages.SystemExplorer>();
+        cut.WaitForElement("[data-testid=explorer-node]");
+        await cut.Find("[data-testid=explorer-node] button").ClickAsync();
+        var previous = cut.FindComponent<SystemOperationsPanel>().Instance.Changed;
+        var facts = new SystemOperationalFacts(node.Id, node.Identity, "definition", "unknown", "unknown", "unknown",
+            null, [], client.Owner, client.Owner, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, "attested-window", false, []);
+        await cut.InvokeAsync(() => previous.InvokeAsync(facts));
+        Assert.IsTrue(cut.FindComponent<SystemGraphDiagram>().Instance.OverlayNotes!.ContainsKey(node.Id));
+
+        await cut.Find(control).ClickAsync();
+        Assert.IsNull(cut.FindComponent<SystemGraphDiagram>().Instance.OverlayNotes);
+        if (control != ".explorer-maximize")
+        {
+            Assert.IsEmpty(cut.FindComponents<SystemOperationsPanel>());
+            await cut.Find("[aria-label='Show information panel']").ClickAsync();
+        }
+
+        // Reopening the same node must not accept either data or a clear from the previous subscription.
+        var current = cut.FindComponent<SystemOperationsPanel>().Instance.Changed;
+        await cut.InvokeAsync(() => previous.InvokeAsync(facts));
+        Assert.IsNull(cut.FindComponent<SystemGraphDiagram>().Instance.OverlayNotes);
+        await cut.InvokeAsync(() => current.InvokeAsync(facts));
+        await cut.InvokeAsync(() => previous.InvokeAsync(null));
+        Assert.IsTrue(cut.FindComponent<SystemGraphDiagram>().Instance.OverlayNotes!.ContainsKey(node.Id));
+        await cut.InvokeAsync(() => current.InvokeAsync(null));
+        Assert.IsNull(cut.FindComponent<SystemGraphDiagram>().Instance.OverlayNotes);
+        Assert.HasCount(1, client.Roots);
     }
 
     [TestMethod]
