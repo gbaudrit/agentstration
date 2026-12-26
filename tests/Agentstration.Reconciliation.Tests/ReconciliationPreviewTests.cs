@@ -27,6 +27,38 @@ public sealed class ReconciliationPreviewTests
     }
 
     [TestMethod]
+    public async Task SharedComparisonAndSeparateInventoryYieldIdenticalEvidenceAndStillRecompare()
+    {
+        var fixture = new Fixture();
+        var ports = fixture.Ports;
+        var shared = await fixture.Service.PreviewAsync(fixture.Request, default);
+        Assert.AreEqual(1, ports.SharedReads);
+        Assert.AreEqual(2, ports.Comparisons);
+        CollectionAssert.AreEquivalent(new[] { "agent-v1", fixture.SetDefinition.Id,
+            ports.Definitions.Values.Single(node => node.Identity.Kind == "Flow").Id }, ports.Roots.ToArray());
+
+        var inventory = new SeparateInventory(ports);
+        var separate = new ReconciliationPreviewService(ports, inventory, ports);
+        var reference = await separate.PreviewAsync(fixture.Request, default);
+        Assert.AreEqual(3, inventory.Reads);
+        Assert.AreEqual(1, ports.SharedReads);
+        Assert.AreEqual(4, ports.Comparisons);
+        Assert.AreEqual(reference.Digest, shared.Digest);
+        Assert.AreEqual(System.Text.Json.JsonSerializer.Serialize(reference), System.Text.Json.JsonSerializer.Serialize(shared));
+    }
+
+    private sealed class SeparateInventory(Ports ports) : ISystemGraphQueryService
+    {
+        public int Reads { get; private set; }
+
+        public Task<SystemGraphPage> QueryAsync(SystemGraphQuery query, CancellationToken cancellationToken)
+        {
+            Reads++;
+            return ports.QueryAsync(query, cancellationToken);
+        }
+    }
+
+    [TestMethod]
     public async Task RelevantReadSetAndExplicitChoicesRejectStaleReviewButUnrelatedChangesDoNot()
     {
         var fixture = new Fixture();
@@ -97,7 +129,7 @@ public sealed class ReconciliationPreviewTests
             TargetVersions: new Dictionary<string, string> { ["set-v1"] = "2.0.0", ["flow-v1"] = "2.0" });
         public Fixture() => Service = new(Ports, Ports, Ports);
     }
-    private sealed class Ports : ISystemGraphImpactService, ISystemGraphQueryService, ISystemGraphAuthorization
+    private sealed class Ports : ISystemGraphImpactService, ISystemGraphQueryService, ISystemGraphAuthorization, ISystemGraphChangeReader
     {
         private readonly ResourceScopeRef owner = ResourceScopeRef.Workspace(Guid.NewGuid());
         private readonly SystemGraphNode root, previous, set, agent, flow;
@@ -113,6 +145,10 @@ public sealed class ReconciliationPreviewTests
         public bool HasCycles { get; set; }
         public bool Truncated { get; set; }
         public int Reads { get; private set; }
+        public int SharedReads { get; private set; }
+        public int Comparisons { get; private set; }
+        public IReadOnlyList<string> Roots { get; private set; } = [];
+
         public Ports()
         {
             var rootUid = Guid.NewGuid(); root = Node("current", rootUid, "ModelProfile", 2); previous = Node("old-generation", rootUid, "ModelProfile", 1);
@@ -124,9 +160,21 @@ public sealed class ReconciliationPreviewTests
             Unrelated = Node("unrelated", Guid.NewGuid(), "Flow", 1);
         }
         private SystemGraphNode Node(string id, Guid uid, string kind, long generation) => new(id, new(uid, owner, ResourceNamespace.Default, kind, kind), "definition", new(generation, "\"etag\""));
+        public async Task<SystemGraphChangeObservation> CompareWithNeighborhoodsAsync(SystemGraphChangeQuery query,
+            Func<SystemGraphChangeResult, IReadOnlyList<string>> selectRoots, CancellationToken cancellationToken)
+        {
+            SharedReads++;
+            var comparison = await CompareAsync(query, cancellationToken);
+            Roots = Available ? selectRoots(comparison) : [];
+            var pages = new Dictionary<string, SystemGraphPage>(StringComparer.Ordinal);
+            foreach (var rootId in Roots)
+                pages.Add(rootId, await QueryAsync(new(query.Namespace, rootId, 200), cancellationToken));
+            return new(comparison, pages);
+        }
+
         public Task<SystemGraphChangeResult> CompareAsync(SystemGraphChangeQuery query, CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested(); Reads++;
+            cancellationToken.ThrowIfCancellationRequested(); Reads++; Comparisons++;
             var edge1 = new SystemGraphRelation(set.Id, previous.Id, "exact-dependency", "members[tool].tool");
             var edge2 = new SystemGraphRelation(agent.Id, set.Id, "exact-dependency", "definition.toolSets");
             var edge3 = new SystemGraphRelation(flow.Id, agent.Id, "exact-dependency", "graph.agent");

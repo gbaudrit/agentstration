@@ -23,3 +23,15 @@ public interface ISystemGraphImpactService
     Task<SystemGraphChangeResult> CompareAsync(SystemGraphChangeQuery query, CancellationToken cancellationToken);
     Task<IReadOnlyList<SystemGraphContributorCoverage>> GetCoverageAsync(CancellationToken cancellationToken);
 }
+
+/// <summary>Bounded, first-page neighborhoods from the same authorized observation as the comparison.</summary>
+public sealed record SystemGraphChangeObservation(
+    SystemGraphChangeResult Comparison,
+    IReadOnlyDictionary<string, SystemGraphPage> Neighborhoods);
+
+/// <summary>Optional in-process read for clients combining impact and inventory from one source.</summary>
+public interface ISystemGraphChangeReader
+{
+    Task<SystemGraphChangeObservation> CompareWithNeighborhoodsAsync(SystemGraphChangeQuery query,
+        Func<SystemGraphChangeResult, IReadOnlyList<string>> selectRoots, CancellationToken cancellationToken);
+}

@@ -10,7 +10,7 @@ public sealed partial class SystemGraphQueryService(
     IEnumerable<ISystemGraphContributor> contributors,
     ISystemGraphAuthorization authorization,
     TimeProvider timeProvider,
-    ISystemGraphReadScope? metadataScope = null) : ISystemGraphQueryService, ISystemGraphImpactService, ISystemGraphStreamService
+    ISystemGraphReadScope? metadataScope = null) : ISystemGraphQueryService, ISystemGraphImpactService, ISystemGraphStreamService, ISystemGraphChangeReader
 {
     private const int MaximumNodes = 10000;
     private const int MaximumRelations = 20000;
@@ -33,6 +33,11 @@ public sealed partial class SystemGraphQueryService(
             throw new SystemGraphException("system_graph_query_invalid");
         cancellationToken.ThrowIfCancellationRequested();
         var (currentContext, second) = await ObserveAsync(query, cancellationToken);
+        return CreatePage(query, currentContext, second);
+    }
+
+    private SystemGraphPage CreatePage(SystemGraphQuery query, SystemGraphReadContext currentContext, Projection second)
+    {
         var snapshot = second.Digest;
         var queryKey = Digest(JsonSerializer.Serialize(new { currentContext.AuthorizationKey, query.Namespace, query.Root, query.Limit }, JsonOptions));
         var offset = query.Cursor is null ? 0 : ReadCursor(query.Cursor, snapshot, queryKey);
@@ -94,7 +99,18 @@ public sealed partial class SystemGraphQueryService(
         return (current, second);
     }
 
-    public async Task<SystemGraphChangeResult> CompareAsync(SystemGraphChangeQuery query, CancellationToken cancellationToken)
+    public async Task<SystemGraphChangeResult> CompareAsync(SystemGraphChangeQuery query, CancellationToken cancellationToken) =>
+        (await CompareCoreAsync(query, null, cancellationToken)).Comparison;
+
+    public Task<SystemGraphChangeObservation> CompareWithNeighborhoodsAsync(SystemGraphChangeQuery query,
+        Func<SystemGraphChangeResult, IReadOnlyList<string>> selectRoots, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selectRoots);
+        return CompareCoreAsync(query, selectRoots, cancellationToken);
+    }
+
+    private async Task<SystemGraphChangeObservation> CompareCoreAsync(SystemGraphChangeQuery query,
+        Func<SystemGraphChangeResult, IReadOnlyList<string>>? selectRoots, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
         if (string.IsNullOrWhiteSpace(query.From) || string.IsNullOrWhiteSpace(query.To) || query.From.Length > 512 || query.To.Length > 512
@@ -102,7 +118,7 @@ public sealed partial class SystemGraphQueryService(
             throw new SystemGraphException("system_graph_query_invalid");
         try
         {
-            var (_, projection) = await ObserveAsync(new(query.Namespace), cancellationToken);
+            var (context, projection) = await ObserveAsync(new(query.Namespace), cancellationToken);
             var from = projection.Nodes.FirstOrDefault(node => node.Id == query.From);
             var to = projection.Nodes.FirstOrDefault(node => node.Id == query.To);
             var observedAt = timeProvider.GetUtcNow();
@@ -118,7 +134,23 @@ public sealed partial class SystemGraphQueryService(
                 : (from.State == "recorded-generation" || to.State == "recorded-generation") && from.Evidence?.Generation is { } previousGeneration && to.Evidence?.Generation is { } currentGeneration && previousGeneration != currentGeneration
                     ? "generation-drift"
                 : from.Id == to.Id ? "same-observation" : "publication-compatibility-unknown";
-            return new(assessment, before, after);
+            var comparison = new SystemGraphChangeResult(assessment, before, after);
+            var pages = new Dictionary<string, SystemGraphPage>(StringComparer.Ordinal);
+            if (available && selectRoots is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var roots = selectRoots(comparison);
+                if (roots.Count > 32 || roots.Any(root => string.IsNullOrWhiteSpace(root) || root.Length > 512))
+                    throw new SystemGraphException("system_graph_query_invalid");
+                var nodes = projection.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
+                foreach (var root in roots.Distinct(StringComparer.Ordinal))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var slice = Project(nodes, projection.Relations, root);
+                    pages.Add(root, CreatePage(new(query.Namespace, root, 200), context, slice));
+                }
+            }
+            return new(comparison, pages);
         }
         catch (OperationCanceledException) { throw; }
         catch (SystemGraphException) { throw; }
@@ -214,8 +246,12 @@ public sealed partial class SystemGraphQueryService(
                     if (relations.Count > MaximumRelations) throw new SystemGraphException("system_graph_limit_exceeded");
                 }
         }
-        var visibleRelations = relations.ToArray();
-        if (query.Root is { } root)
+        return Project(nodes, relations.ToArray(), query.Root);
+    }
+
+    private static Projection Project(Dictionary<string, SystemGraphNode> nodes, SystemGraphRelation[] visibleRelations, string? root)
+    {
+        if (root is not null)
         {
             // Missing and invisible roots deliberately have the same result.
             var ids = new HashSet<string>(StringComparer.Ordinal);

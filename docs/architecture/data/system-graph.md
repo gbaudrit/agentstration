@@ -213,6 +213,13 @@ and non-executable; compatible dynamic Query changes are no-op, incompatible
 contracts block, Agent adoption awaits #1031's approved primitive, and other
 publication requires reviewed conditional family commands.
 
+With a shared in-process graph reader, the initial double-checked comparison
+also supplies up to 32 authorized first pages of 200 nodes for the selected
+authoring roots. The graph derives each page using the same scope, neighbor,
+path and pagination rules as the inventory. Separate inventory adapters
+continue to supply pages individually. Neither mode retains a projection
+between requests or replaces the independent final comparison.
+
 `/system-explorer/reconciliation` presents comparison, explicit consumer selection,
 ordered review and revalidation. Its fingerprint covers relevant identity, pin,
 current authoring ETag, relation and choice evidence; unrelated changes do not by

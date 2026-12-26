@@ -331,6 +331,97 @@ public sealed class SystemGraphQueryTests
     }
 
     [TestMethod]
+    public async Task ChangeNeighborhoodsMatchSeparateQueriesUsingTwoContributorReads()
+    {
+        var fixture = new Fixture();
+        ISystemGraphChangeReader reader = fixture.Service;
+        var definition = fixture.Contributor.Items[1].Nodes.Single();
+        var pin = definition with { Id = SystemGraphIds.Generation(SecondUid, 1), State = "recorded-generation", Evidence = new(1) };
+        fixture.Contributor.Items[1] = new([definition with { Evidence = new(2) }, pin],
+            [new(pin.Id, definition.Id, "generation-of"), new(fixture.First.Id, pin.Id, "exact-dependency", "definition.modelProfile", "recorded-pin")]);
+        var hidden = Node(Guid.NewGuid(), "hidden-consumer");
+        fixture.Access.Hidden.Add(hidden.Identity.ResourceUid);
+        fixture.Contributor.Items.Add(new([hidden], [new(hidden.Id, pin.Id, "exact-dependency")]));
+        // These dependencies fill the first consumer's page without entering the reverse impact paths.
+        for (var index = 0; index < 199; index++)
+        {
+            var dependency = Node(Guid.NewGuid(), "dependency");
+            fixture.Contributor.Items.Add(new([dependency], [new(fixture.First.Id, dependency.Id, "exact-dependency")]));
+        }
+
+        var query = new SystemGraphChangeQuery(pin.Id, definition.Id, ResourceNamespace.Default);
+        var observation = await reader.CompareWithNeighborhoodsAsync(query,
+            change => change.Current.Nodes.Select(node => node.Id).ToArray(), default);
+        Assert.AreEqual(2, fixture.Contributor.Reads);
+        Assert.AreEqual("generation-drift", observation.Comparison.Assessment);
+        Assert.HasCount(3, observation.Neighborhoods);
+        Assert.IsTrue(observation.Neighborhoods[fixture.First.Id].HasMore);
+        Assert.DoesNotContain(hidden.Id, JsonSerializer.Serialize(observation), StringComparison.Ordinal);
+
+        var expected = await fixture.Service.CompareAsync(query, default);
+        Assert.AreEqual(ComparisonData(expected), ComparisonData(observation.Comparison));
+        foreach (var id in new[] { pin.Id, definition.Id, fixture.First.Id })
+        {
+            var page = await fixture.Service.QueryAsync(new(query.Namespace, id, Limit: 200), default);
+            Assert.AreEqual(PageData(page), PageData(observation.Neighborhoods[id]));
+        }
+
+        static string ComparisonData(SystemGraphChangeResult change) => JsonSerializer.Serialize(change with
+        {
+            Previous = change.Previous with { ObservedAt = default },
+            Current = change.Current with { ObservedAt = default }
+        });
+        static string PageData(SystemGraphPage page) => JsonSerializer.Serialize(page with { ObservedAt = default, NextCursor = null });
+    }
+
+    [TestMethod]
+    public async Task ChangeNeighborhoodsAcceptThirtyTwoVisibleRootsAndRejectTheNext()
+    {
+        var fixture = new Fixture();
+        ISystemGraphChangeReader reader = fixture.Service;
+        var query = new SystemGraphChangeQuery(fixture.First.Id, SystemGraphIds.Definition(SecondUid));
+        for (var index = 0; index < 30; index++) AddConsumer();
+        var accepted = await reader.CompareWithNeighborhoodsAsync(query, Roots, default);
+        Assert.HasCount(32, accepted.Neighborhoods);
+        AddConsumer();
+        var error = await Assert.ThrowsExactlyAsync<SystemGraphException>(() => reader.CompareWithNeighborhoodsAsync(query, Roots, default));
+        Assert.AreEqual("system_graph_query_invalid", error.Code);
+
+        static IReadOnlyList<string> Roots(SystemGraphChangeResult change) => change.Current.Nodes.Select(node => node.Id).ToArray();
+        void AddConsumer()
+        {
+            var consumer = Node(Guid.NewGuid(), "consumer");
+            fixture.Contributor.Items.Add(new([consumer], [new(consumer.Id, query.To, "exact-dependency")]));
+        }
+    }
+
+    [TestMethod]
+    public async Task ChangeNeighborhoodsNeverSelectRootsFromARevokedOrUnavailablePair()
+    {
+        var fixture = new Fixture();
+        ISystemGraphChangeReader reader = fixture.Service;
+        var query = new SystemGraphChangeQuery(fixture.First.Id, SystemGraphIds.Definition(SecondUid));
+        var selected = false;
+        fixture.Contributor.OnRead = () =>
+        {
+            if (fixture.Contributor.Reads == 2) fixture.Access.Hidden.Add(SecondUid);
+        };
+        var error = await Assert.ThrowsExactlyAsync<SystemGraphException>(() => reader.CompareWithNeighborhoodsAsync(query, Select, default));
+        Assert.AreEqual("system_graph_changed", error.Code);
+        Assert.IsFalse(selected);
+        var unavailable = await reader.CompareWithNeighborhoodsAsync(query, Select, default);
+        Assert.AreEqual("unavailable", unavailable.Comparison.Assessment);
+        Assert.IsFalse(selected);
+        Assert.IsEmpty(unavailable.Neighborhoods);
+
+        IReadOnlyList<string> Select(SystemGraphChangeResult change)
+        {
+            selected = true;
+            return change.Current.Nodes.Select(node => node.Id).ToArray();
+        }
+    }
+
+    [TestMethod]
     public async Task HiddenConsumerCannotRevealPinsOfAnOtherwiseVisibleDependency()
     {
         var fixture = new Fixture();

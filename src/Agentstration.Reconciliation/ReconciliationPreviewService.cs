@@ -26,7 +26,13 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
         var versions = request.TargetVersions?.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
             ?? new Dictionary<string, string>(StringComparer.Ordinal);
         var context = await authorization.GetContextAsync(ct);
-        var comparison = await impact.CompareAsync(new(request.From, request.To, request.Namespace, 32, 1000), ct);
+        var change = new SystemGraphChangeQuery(request.From, request.To, request.Namespace, 32, 1000);
+        // Only a shared source can supply pages from this exact comparison. Keep separate
+        // adapters authoritative when inventory and impact have different implementations.
+        var observation = ReferenceEquals(impact, inventory) && impact is ISystemGraphChangeReader reader
+            ? await reader.CompareWithNeighborhoodsAsync(change, SelectRoots, ct)
+            : null;
+        var comparison = observation?.Comparison ?? await impact.CompareAsync(change, ct);
         var blockers = new SortedSet<string>(StringComparer.Ordinal) { "partial-coverage", "execution-not-available" };
         var nodes = comparison.Previous.Nodes.Concat(comparison.Current.Nodes).GroupBy(node => node.Id, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
@@ -48,7 +54,11 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
         {
             var node = nodes[consumer];
             var sourceId = SystemGraphIds.Definition(node.Identity.ResourceUid);
-            var page = await inventory.QueryAsync(new(request.Namespace, node.Identity.Kind == "AgentRevision" ? consumer : sourceId, 200), ct);
+            ct.ThrowIfCancellationRequested();
+            var root = AuthoringRoot(node);
+            var page = observation is null
+                ? await inventory.QueryAsync(new(request.Namespace, root, 200), ct)
+                : observation.Neighborhoods[root];
             if (node.Identity.Kind == "AgentRevision")
             {
                 // Use the authorized native publication relationship, never a revision-name join.
@@ -64,7 +74,7 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
         }
         // Neighbor pages have their own slice digests. Recompare the full authorized
         // observation after all authoring reads instead of equating unlike slice hashes.
-        var finalObservation = await impact.CompareAsync(new(request.From, request.To, request.Namespace, 32, 1000), ct);
+        var finalObservation = await impact.CompareAsync(change, ct);
         var finalContext = await authorization.GetContextAsync(ct);
         if (finalObservation.Current.Snapshot != comparison.Current.Snapshot || finalContext.AuthorizationKey != context.AuthorizationKey)
             throw new ReconciliationPreviewException("reconciliation_observation_changed");
@@ -109,7 +119,17 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             Blockers = blockers.ToArray()
         })));
         return new(digest, finalObservation.Current.ObservedAt, comparison.Assessment, readSet, relations, steps, blockers.ToArray(), false, false);
+
+        IReadOnlyList<string> SelectRoots(SystemGraphChangeResult result) =>
+            result.Previous.Nodes.Concat(result.Current.Nodes)
+                .Where(node => consumers.Contains(node.Id, StringComparer.Ordinal))
+                .DistinctBy(node => node.Id, StringComparer.Ordinal)
+                .Select(AuthoringRoot).Distinct(StringComparer.Ordinal).ToArray();
     }
+
+    private static string AuthoringRoot(SystemGraphNode node) =>
+        node.Identity.Kind == "AgentRevision" ? node.Id : SystemGraphIds.Definition(node.Identity.ResourceUid);
+
     public async Task<ReconciliationPreview> RevalidateAsync(ReconciliationRevalidationRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);

@@ -42,6 +42,11 @@ blocked review must not be confused with an executable plan.
 
 Construction uses repeated authorized observations. Neighbor-page digests describe
 slices and cannot be equated to the impact service's whole observation digest.
+When the same in-process service provides comparison and inventory, it derives
+up to 32 first pages of 200 nodes from the initial double-checked projection.
+The caller selects roots using only the authorized comparison. It receives
+materialized pages, never the underlying projection. Separate inventory
+adapters remain authoritative and supply their pages individually.
 After bounded authoring reads, the service repeats the full impact comparison
 and authorization context check; a changed observation requires another review.
 This remains optimistic observation, not a cross-store transaction.
