@@ -20,7 +20,9 @@ public sealed class AscNativeUploads : IAsyncDisposable
     {
         var scope = AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            context.Selection, context.AuthorizationRevision, context.Policy,
+            context.Selection,
+            context.AuthorizationRevision,
+            context.Policy,
             Header = input with { SessionRef = null }
         }, AscContract.JsonOptions));
         return new(context.Store, context.Subject, scope, new(false, false, false, true, "", 1, MaximumChunkBytes, 1));

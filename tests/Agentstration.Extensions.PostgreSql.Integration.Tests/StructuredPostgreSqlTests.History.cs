@@ -42,7 +42,8 @@ public sealed partial class StructuredPostgreSqlTests
         Assert.IsTrue(fresh.Documents.All(row => row.Value.GetProperty("rank").GetInt64() == 8));
         await RefusedAsync("invalid_reference", () => b.Client.QueryAsync(queryB with
         {
-            Query = Json("""{"$orderby":"title"}"""), Cursor = first.Cursor
+            Query = Json("""{"$orderby":"title"}"""),
+            Cursor = first.Cursor
         }));
 
         var next = await b.Client.QueryAsync(queryB with { Cursor = first.Cursor });

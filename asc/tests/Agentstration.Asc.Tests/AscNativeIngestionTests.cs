@@ -37,7 +37,9 @@ public sealed class AscNativeIngestionTests
         {
             AscValidation.Require(access.Enabled, "forbidden", "Access revoked.");
             return ValueTask.FromResult(new AscDocumentContext(store, selection, "subject", access.Revision, access.Policy));
-        }) { ModelBinding = Model, NativeInputs = enable ? adapters : null, RetainedInputs = content }), clock, ingestionLimits: limits) { EnableNativeIngestion = enable, Uploads = uploads };
+        })
+        { ModelBinding = Model, NativeInputs = enable ? adapters : null, RetainedInputs = content }), clock, ingestionLimits: limits)
+        { EnableNativeIngestion = enable, Uploads = uploads };
     }
 
     private static Task<AscDocumentClient> ConnectAsync(McpClient peer, AscDocumentPublication? publication = null) =>
@@ -198,8 +200,13 @@ public sealed class AscNativeIngestionTests
             var last = new AscNativeChunk("last", header, 1, 3, true, Convert.ToBase64String(bytes.AsSpan(3)), opened.SessionRef);
             await RefusedAsync("sequence_conflict", () => client.StageInputAsync(last));
             await RefusedAsync("sequence_conflict", () => client.IngestNativeAsync(header with { SessionRef = opened.SessionRef }));
-            var bad = first with { RequestId = "bad", Final = true, ContentBase64 = Convert.ToBase64String(bytes),
-                Input = header with { Sha256 = Model.Source!.Digest } };
+            var bad = first with
+            {
+                RequestId = "bad",
+                Final = true,
+                ContentBase64 = Convert.ToBase64String(bytes),
+                Input = header with { Sha256 = Model.Source!.Digest }
+            };
             await RefusedAsync("integrity_mismatch", () => client.StageInputAsync(bad));
 
             var completed = await client.StageInputAsync(bad with { RequestId = "good", Input = header });
@@ -216,7 +223,7 @@ public sealed class AscNativeIngestionTests
             var fresh = first with { RequestId = "another", Input = header with { NotAfter = Deadline, PublicationId = "fresh" } };
             await client.StageInputAsync(fresh);
             await RefusedAsync("invalid_reference", () => client.StageInputAsync(last with
-                { SessionRef = interrupted.SessionRef, Input = fresh.Input }));
+            { SessionRef = interrupted.SessionRef, Input = fresh.Input }));
             Assert.AreEqual(prepared, await retained.InspectAsync(proof));
             if (expectedTitle is null)
                 Assert.IsEmpty(receipt.Members);
@@ -249,7 +256,7 @@ public sealed class AscNativeIngestionTests
             })
                 await RefusedAsync("invalid_reference", () => client.IngestNativeAsync(request with { Retained = invalid }));
             await RefusedAsync("forbidden", () => client.IngestNativeAsync(request with
-                { Retained = source with { Store = ContentStore with { StoreId = "foreign" } } }));
+            { Retained = source with { Store = ContentStore with { StoreId = "foreign" } } }));
             await RefusedAsync("integrity_mismatch", () => client.IngestNativeAsync(request with { Sha256 = Model.Source!.Digest }));
             await RefusedAsync("invalid_input", () => client.IngestNativeAsync(request with { ContentBase64 = "YQ==" }));
             grant = grant with { Subject = "foreign" };
@@ -279,7 +286,8 @@ public sealed class AscNativeIngestionTests
         await using var uploads = new AscNativeUploads(clock, maximumChunkBytes: 16,
             limits: new(MaximumSessions: 1, MaximumReplayBytes: 48));
         adapters[0] = AscNativeAdapter.Xml(Media, "feed", "1", Schema, Rules, new(MaximumArrayItems: 1))
-            with { Modes = ["inline", "progressive"] };
+            with
+        { Modes = ["inline", "progressive"] };
         await WithPeerAsync(Server(limits: new() { MaximumInputBytes = 100 }, uploads: uploads), async peer =>
         {
             var client = await ConnectAsync(peer);
@@ -434,7 +442,7 @@ public sealed class AscNativeIngestionTests
             var header = Request(profile, "first", Deadline, Empty) with { ContentBase64 = null };
             var complete = new AscNativeChunk("only", header, 0, 0, true, Convert.ToBase64String(bytes));
             await RefusedAsync("integrity_mismatch", () => client.StageInputAsync(complete with
-                { Input = header with { Sha256 = Model.Source!.Digest } }));
+            { Input = header with { Sha256 = Model.Source!.Digest } }));
             var accepted = await client.StageInputAsync(complete);
             Assert.IsTrue(accepted.Final);
         });

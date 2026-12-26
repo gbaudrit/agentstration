@@ -52,7 +52,8 @@ public sealed partial class DataSourceDatasetTests
         var args = JsonSerializer.SerializeToElement(new { data = new { title = privateTitle }, idempotencyKey = "same" });
         var call = new ToolDefinitionInvocation(context.TenantId, new(context.WorkspaceId), context.PrincipalId, default,
             "recover.v1.0.0", "call-1", "same-run", args, ToolDefinitionCallerKind.Flow, "flow:owned",
-            new(FlowRunId: "owned", FlowStepId: "send", InvocationId: "send-1")) { DefinitionScopeRef = scope };
+            new(FlowRunId: "owned", FlowStepId: "send", InvocationId: "send-1"))
+        { DefinitionScopeRef = scope };
         async Task VerifyPublicationAsync(StructuredIngestionReceipt receipt)
         {
             await using var db = new NpgsqlConnection(connection);

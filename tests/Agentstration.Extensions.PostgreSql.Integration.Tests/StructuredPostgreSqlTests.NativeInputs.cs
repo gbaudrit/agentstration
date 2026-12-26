@@ -40,7 +40,9 @@ public sealed partial class StructuredPostgreSqlTests
                 ValueTask.FromResult(new AscDocumentBinding(context.Store, context.Policy, provider, (_, _) =>
                     ValueTask.FromResult(context with { Selection = selection }))
                 {
-                    ModelBinding = binding, NativeInputs = recovery ? [Adapter("2"), adapter] : [adapter], RetainedInputs = content
+                    ModelBinding = binding,
+                    NativeInputs = recovery ? [Adapter("2"), adapter] : [adapter],
+                    RetainedInputs = content
                 }), clock)
             { EnableNativeIngestion = true, Uploads = uploads };
             await WithPeerAsync(server, async peer =>
