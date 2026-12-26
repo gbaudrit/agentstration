@@ -527,6 +527,8 @@ public sealed class McpToolInvoker(
                     ExposedTools = context.ExposedTools,
                     QueryDispatch = context.QueryDispatch,
                     ContextPreparationId = context.ContextPreparationId,
+                    ExecutionScopeRef = context.ScopeRef,
+                    ExecutionInvocationId = context.InvocationId,
                     VerifiedOrigin = context.VerifiedOrigin
                 }, cancellationToken)), null);
             if (internalTools is null) throw new ToolResolutionException("internal_tool_executor_unavailable", "The Agentstration ToolDefinition executor is unavailable.");
@@ -682,6 +684,7 @@ public sealed class McpToolInvoker(
         VerifiedOrigin = context.VerifiedOrigin,
         QueryDispatch = context.QueryDispatch,
         ContextPreparationId = context.ContextPreparationId,
+        ExecutionScopeRef = context.ScopeRef ?? context.InvocationOwner?.AssignmentScope,
         TransientPayloads = context.TransientPayloads,
         ExposedTools = context.ExposedTools,
         InvocationOwner = context.InvocationOwner

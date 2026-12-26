@@ -53,8 +53,12 @@ public readonly record struct FlowRunKey(ResourceScopeRef ScopeRef, string RunId
         : default;
 }
 [method: JsonConstructor]
-public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long Sequence, FlowRunEventType Type, string? StepId, JsonElement? Payload, DateTimeOffset Timestamp)
+public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long Sequence, FlowRunEventType Type, string? StepId, JsonElement? Payload,
+    DateTimeOffset Timestamp) : IExecutionCausalEvidenceRecord
 {
+    [JsonIgnore] public ExecutionCausalEvidence? CausalEvidence { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? StepExecutionId { get; init; }
     public bool TransientPayloads { get; init; }
     public string? TransientPayloadTicket { get; init; }
     public FlowRunEvent(WorkspaceId workspaceId, string runId, long sequence, FlowRunEventType type, string? stepId,
@@ -66,15 +70,36 @@ public sealed record FlowRunEvent(ResourceScopeRef ScopeRef, string RunId, long 
         ? new WorkspaceId(ScopeRef.TargetId!.Value)
         : default;
 }
-public sealed record FlowStepRunUsage(int? InputTokens = null, int? OutputTokens = null, int? TotalTokens = null);
+public sealed record FlowStepRunUsage(int? InputTokens = null, int? OutputTokens = null, int? TotalTokens = null)
+{
+    public ExecutionTokenCounts ToTokenCounts() => new(InputTokens, OutputTokens, TotalTokens);
+
+    public static FlowStepRunUsage? ReadFromStepPayload(JsonElement? payload)
+    {
+        if (payload is not { ValueKind: JsonValueKind.Object } entry || !entry.TryGetProperty("usage", out var usage)
+            || usage.ValueKind != JsonValueKind.Object) return null;
+        var counts = new FlowStepRunUsage(Read("inputTokens"), Read("outputTokens"), Read("totalTokens"));
+        return counts is { InputTokens: null, OutputTokens: null, TotalTokens: null } ? null : counts;
+
+        int? Read(string field) => usage.TryGetProperty(field, out var property) && property.ValueKind == JsonValueKind.Number
+            && property.TryGetInt32(out var count) && count >= 0 ? count : null;
+    }
+}
 
 public sealed record FlowModelCall(
     Guid Id, string AgentName, Guid? TurnId, DateTimeOffset StartedAt, bool Succeeded,
     bool RequestedTools, bool ReceivedToolResults, FlowStepRunUsage Usage,
     string? Provider = null, string? Model = null)
 {
+    public Guid? TurnAttemptId { get; init; }
+    public Guid? StepExecutionId { get; init; }
+    public string? ParticipantId { get; init; }
+    public Guid? AgentRevisionUid { get; init; }
+    public string? ModelProfile { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
+
+    public IReadOnlyList<Guid> ReceivedToolCallIds { get; init; } = [];
 
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
@@ -169,6 +194,8 @@ public sealed record FlowStepRun
     public IReadOnlyList<string> Tools { get; init; } = [];
     public IReadOnlyList<string> Logs { get; init; } = [];
     public FlowStepRunUsage? Usage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? UsageStepExecutionId { get; init; }
     public FlowRunError? Error { get; init; }
     public string? ChildFlowRunId { get; init; }
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];

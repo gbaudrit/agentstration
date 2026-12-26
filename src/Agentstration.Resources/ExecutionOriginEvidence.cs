@@ -61,6 +61,17 @@ public static class ExecutionOriginPersistence
             property.ShouldSerialize = (_, value) => value is not null;
             type.Properties.Add(property);
         });
+        resolver.Modifiers.Add(type =>
+        {
+            if (type.Kind != JsonTypeInfoKind.Object || !typeof(IExecutionCausalEvidenceRecord).IsAssignableFrom(type.Type)) return;
+            var omitted = type.Properties.SingleOrDefault(property => property.Name == "causalEvidence");
+            if (omitted is not null) type.Properties.Remove(omitted);
+            var property = type.CreateJsonPropertyInfo(typeof(ExecutionCausalEvidence), "causalEvidence");
+            property.Get = value => ((IExecutionCausalEvidenceRecord)value).CausalEvidence;
+            property.Set = (value, evidence) => ((IExecutionCausalEvidenceRecord)value).CausalEvidence = (ExecutionCausalEvidence?)evidence;
+            property.ShouldSerialize = (_, value) => value is not null;
+            type.Properties.Add(property);
+        });
         return new(JsonSerializerDefaults.Web) { TypeInfoResolver = resolver };
     }
 }

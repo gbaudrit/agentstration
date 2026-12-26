@@ -88,3 +88,93 @@ these defaults before the first application.
 | `NantesOpenApiUrl` | `https://data.nantesmetropole.fr` |
 | `NantesAlertsLimit` | `20` |
 | `NantesOllamaModel` | `qwen3:1.7b` |
+
+## Compare raw RSS with Knowledge
+
+### Offline regression
+
+From the repository root after the Release build, run
+
+```powershell
+dotnet test --project tests/Agentstration.Api.DataSources.Tests --configuration Release --no-build --filter "FullyQualifiedName~NantesComparison" --minimum-expected-tests 1
+```
+
+The [Nantes comparison test](../../../../tests/Agentstration.Api.DataSources.Tests/DataSourceDatasetTests.NantesComparison.cs)
+uses a fresh Instance, one initiator, independent runs and no private memory.
+The governed HTTP Tool receives a two-item RSS fixture through a local handler.
+The same XML goes through the profile's transformation rules. The acquisition
+Flow uses that JSON as its sandboxed source, with the profile's materialization,
+`RssItems` and an in-memory structured storage provider. Only the `actualites`
+unit of the 1.0.0 Knowledge publication and local binding is installed.
+
+Every strategy answers the same question, “Which Nantes article was published
+on 2026-11-17 UTC? Give the title, description, UTC date and link.”
+The test selects from the returned XML or documents, rejects the previous day's
+ferry story and checks all four fields against
+`Nantes tram | Line 2 reopens | 2026-11-17T10:30:00Z | https://example.test/tram`.
+
+The model fixture `rss-fixture-v1` under `reasoning-default` supplies fixed usage
+of 11 input, 4 output and 15 total tokens per call. It does no sampling or
+tokenization. These values exercise accounting only. Execution durations and
+Tool size estimates can vary. The test compares Agents, Flows and a mixed
+selection through `POST /api/execution-comparisons/query` and attaches
+`nantes-comparison.json` to the test results. In the mixed response the runs
+appear in this order.
+
+| Run | Model calls observed | Fixture input / output / total | What to inspect |
+| --- | ---: | --- | --- |
+| `rss-http` revision 1 | 2 | 22 / 8 / 30 | One governed `http.get` of the frozen XML |
+| `rss-query` revision 1, empty Store | 2 | 22 / 8 / 30 | An attributed preparation Flow and its child |
+| `rss-query` revision 1, warm Store | 2 | 22 / 8 / 30 | Same publication observed as prior work |
+| `rss-context` revision 1 | 1 | 11 / 4 / 15 | The published Context Provider selects `/result/page/documents` before inference, bounded to 4,096 bytes |
+| `rss-direct@1.0.0` | 2 | 22 / 8 / 30 | Same HTTP Agent revision |
+| `rss-sequence@1.0.0` | 3 | 33 / 12 / 45 | Relay, then Query. The deferred participant resumes under a different step execution, leaving coverage partial |
+| `data-source-orchestration-builtin@2.0.0` | 0 | 0 / 0 / 0 | Deterministic preparation, already included under the cold Query |
+
+The first Query verifies the persisted producer receipt against the two-item
+publication. Later reads reuse it within the one-hour freshness window.
+Preparation here adds no model calls. The Query Tool and its internal relay
+both have result size estimates, which cannot be added to actual model usage.
+The direct HTTP Tool lacks a matching model call identifier. External Tool
+processing is opaque, and the partial sequence has no comparable delta.
+
+### Optional measurements with local Ollama and PostgreSQL
+
+1. Follow the startup and installation steps above on a disposable Development
+   instance. Keep the default news query and apply
+   [nantes-news-http](../nantes-news-http/README.md) at the same scope.
+   Both Agents must use the same model profile. Use `nantes-news-http-chat`
+   for both to align the 32,768-token context and temperature 0.2.
+2. Create a separate prompt Agent using `maf-builtin`. Copy the
+   `nantes` Knowledge requirement from `nantes-veille-memoire`, selecting only
+   `actualites` / `query` on `nantes-metropole-knowledge-local` at 1.0.0.
+   Check the resolved `nantes_actualites_query` offer. Omit private Store
+   requirements, alerts and memory instructions. Ask it to query the news and
+   cite titles, descriptions, UTC publication dates and links. Keep the direct
+   Agent's HTTP instructions. Record both immutable Agent revisions.
+3. Pick one closed UTC interval within the last day and a story present in
+   both sources. Start fresh runs under one identity with exactly the same
+   question, for example “Quel article sur [sujet] a été publié entre [début UTC]
+   et [fin UTC] ? Donne son titre, sa description, sa date UTC et son lien.”
+   First run the direct Agent and the Query Agent against an empty Store.
+   In **Causality**, verify that the latter triggered an acquisition. Repeat
+   with the same fresh publication within the hour. Record the acquisition
+   Flow ID, publication identity, retrieval times and selected links.
+   A live feed can change between requests. Exclude mismatched records or
+   incomplete pages from like-for-like comparisons and report the discrepancy.
+4. To compare Flows, publish a direct Flow targeting the HTTP Agent and a
+   sequential Flow passing the unchanged question through a relay Agent
+   to the Query Agent. Enable deferred Tools for the latter and pin all target
+   revisions. Record graph versions and check the relay's actual question.
+   Its model calls count towards the sequence.
+5. Under the same Console scope, open `/execution-comparison`, add the Agent
+   runs, compare the two Flow runs, then combine them. Choose the direct
+   run as baseline. Inspect call details and cumulative counts, Tool estimates,
+   durations, direct and inclusive totals, preparation and overlaps. Check
+   answers and links in the original runs separately. Keep the number of
+   repetitions, model digest (`ollama list`), server version (`ollama --version`),
+   tokenizer when known, settings, publication and observed values together.
+   Report missing provider counts and unobserved external processing as
+   unknown. Tool estimates and reused acquisition history are separate from
+   provider totals. Avoid adding overlapping rows. A single run establishes
+   neither latency nor token savings.

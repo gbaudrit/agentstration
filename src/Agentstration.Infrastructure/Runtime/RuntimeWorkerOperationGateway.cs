@@ -40,7 +40,8 @@ public sealed class RuntimeWorkerOperationGateway(
     IEnumerable<IDeferredToolReplayVerifier>? replayVerifiers = null,
     StoreProducerRegistry? storeProducers = null,
     StoreProducerRefreshService? producerRefresh = null,
-    IFlowRunExecutionScope? flowScopes = null) : IRuntimeWorkerOperationGateway, IDisposable
+    IFlowRunExecutionScope? flowScopes = null,
+    ExecutionCausalEvidenceRecorder? usageEvidence = null) : IRuntimeWorkerOperationGateway, IDisposable
 {
     private readonly RuntimeDataSourceQueryContinuations queryContinuations = new(executionStates, timeProvider);
     private static readonly JsonSerializerOptions ProcessJson = new(JsonSerializerDefaults.Web);
@@ -162,6 +163,11 @@ public sealed class RuntimeWorkerOperationGateway(
             request.Messages.LastOrDefault()?.Contents.Any(value => value is RuntimeGovernedModelToolResult) == true,
             new(), provider)
         {
+            TurnAttemptId = request.TurnAttemptId,
+            StepExecutionId = request.StepExecutionId,
+            ParticipantId = request.Agent.ParticipantId,
+            AgentRevisionUid = request.Agent.RevisionUid != Guid.Empty ? request.Agent.RevisionUid : null,
+            ModelProfile = request.Agent.ModelProfileName,
             ReceivedToolCallIds = request.Messages.SelectMany(message => message.Contents)
                 .OfType<RuntimeGovernedModelToolResult>().Select(result => RuntimeToolCallIdentity.FromModelCallId(result.CallId))
                 .Distinct().ToArray()
@@ -422,7 +428,7 @@ public sealed class RuntimeWorkerOperationGateway(
             var exposure = execution.BoundExposure;
             var target = exposure?.Resources.GetValueOrDefault("target");
             if (target?.Address.Kind == StoreResourceKinds.Store)
-                await EnsureFreshContextAsync(target.Address, exposure!.Scope, preparation.ProducerDigest, cancellationToken);
+                await EnsureFreshContextAsync(target.Address, exposure!.Scope, preparation.ProducerDigest, execution, cancellationToken);
 
             var result = await toolExecution.ExecuteAsync(execution, cancellationToken) ?? throw ContextUnavailable();
             if (target?.Address.Kind == StoreResourceKinds.Store)
@@ -467,20 +473,38 @@ public sealed class RuntimeWorkerOperationGateway(
         return inventory;
     }
 
-    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, ResourceScopeRef consumer, string? expected, CancellationToken ct)
+    private async Task EnsureFreshContextAsync(ScopedResourceAddress address, ResourceScopeRef consumer, string? expected,
+        ToolExecutionContext operation, CancellationToken ct)
     {
         var registry = storeProducers ?? throw ContextUnavailable();
         var refresh = producerRefresh ?? throw ContextUnavailable();
         var inventory = await RequireContextProducersAsync(address, consumer, expected, ct);
         foreach (var source in inventory.Producers)
         {
-            var effective = source.State != StoreProducerFreshness.Fresh && source.Binding.Configuration.Freshness.RefreshOnDemand
-                ? await refresh.RefreshAsync(address, source.Binding.Uid, ct)
-                : source;
+            var linked = false;
+            var refreshNeeded = source.State != StoreProducerFreshness.Fresh && source.Binding.Configuration.Freshness.RefreshOnDemand;
+            var effective = refreshNeeded ? await refresh.RefreshAsync(address, source.Binding.Uid, ReportAsync, ct) : source;
+            if (!linked && usageEvidence is not null)
+            {
+                var concurrent = source.Binding.RefreshUid is not null || effective.State == StoreProducerFreshness.Refreshing
+                    || refreshNeeded && source.Binding.Publication?.ExecutionUid != effective.Binding.Publication?.ExecutionUid;
+                var kind = concurrent
+                    ? ExecutionCausalEvidenceKind.SharedPreparation
+                    : effective.State == StoreProducerFreshness.Fresh || !refreshNeeded && effective.CanServeStale
+                        ? ExecutionCausalEvidenceKind.ReusedPreparation : ExecutionCausalEvidenceKind.UnknownPreparation;
+                await usageEvidence.RecordPreparationAsync(operation, kind, null, ct);
+            }
             await registry.RequireProducerAsync(effective.Binding.Configuration.Producer, consumer, ct);
             if (effective.Binding.Failure is "acquisition-unavailable" or "store_producer_unavailable"
                 || effective.State != StoreProducerFreshness.Fresh && !effective.CanServeStale)
                 throw ContextUnavailable();
+
+            async Task ReportAsync(string flowRunId, CancellationToken token)
+            {
+                if (usageEvidence is not null)
+                    await usageEvidence.RecordPreparationAsync(operation, ExecutionCausalEvidenceKind.AttributedPreparation, flowRunId, token);
+                linked = true;
+            }
         }
     }
 

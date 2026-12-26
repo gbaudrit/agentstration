@@ -285,6 +285,7 @@ public static class OpenApiConfiguration
         if (value.StartsWith("/api/work/workitems", StringComparison.Ordinal)) return "Work";
         if (value.StartsWith("/api/tasks", StringComparison.Ordinal)) return "Work operations";
         if (value.StartsWith("/api/runtime", StringComparison.Ordinal)) return "Runtime";
+        if (value.StartsWith("/api/execution-comparisons", StringComparison.Ordinal)) return "Execution comparisons";
         if (value.StartsWith("/api/flows", StringComparison.Ordinal)
             || value.StartsWith("/api/flowruns", StringComparison.Ordinal)
             || value.Contains("/flows", StringComparison.Ordinal)) return "Flows";

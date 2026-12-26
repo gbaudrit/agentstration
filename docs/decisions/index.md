@@ -447,3 +447,7 @@ Use **Proposed** when implementation or repository evidence does not establish a
 324. [ADR-0324 — Snapshot discovery and Current reads](0324-snapshot-discovery-and-current-reads.md)
 
 325. [ADR-0325 — Sequential Flows use durable Tool approvals](0325-sequential-flows-use-durable-tool-approvals.md)
+
+326. [ADR-0326 — Project direct execution metrics from durable evidence](0326-project-direct-execution-metrics-from-durable-evidence.md)
+
+327. [ADR-0327 — Attribute inclusive execution usage through durable links](0327-attribute-inclusive-execution-usage-through-durable-links.md)

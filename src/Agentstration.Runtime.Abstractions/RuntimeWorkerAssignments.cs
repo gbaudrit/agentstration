@@ -79,27 +79,16 @@ public sealed record RuntimeWorkerAssignment
         };
     }
 
-    public AgentExecutionUsage? GetRuntimeRunUsage()
+    public AgentExecutionUsage? GetRuntimeRunUsage(IEnumerable<RuntimeModelCall>? calls = null)
     {
-        var diagnostics = ExecutionEvents.Where(value => value.Kind == "Diagnostic"
-                && value.RunId == TargetRunId && value.StepExecutionId is null && value.TurnId is not null
-                && value.Payload is { ValueKind: JsonValueKind.Object })
-            .GroupBy(value => value.TurnId).Select(group => group.Last().Payload!.Value).ToArray();
-        var input = SumTokenCounts(diagnostics, "inputTokens");
-        var output = SumTokenCounts(diagnostics, "outputTokens");
-        var total = SumTokenCounts(diagnostics, "totalTokens");
+        var metrics = RuntimeRunUsageMetrics.Project(calls ?? [], this);
+        var input = ToStatusTokenCount(metrics.Input.Value);
+        var output = ToStatusTokenCount(metrics.Output.Value);
+        var total = ToStatusTokenCount(metrics.Total.Value);
         return input is null && output is null && total is null ? null : new(input, output, total);
     }
 
-    private static int? SumTokenCounts(JsonElement[] diagnostics, string name)
-    {
-        var counts = diagnostics.Select(payload => ReadTokenCount(payload, name)).Where(value => value.HasValue).ToArray();
-        return counts.Length == 0 ? null : (int)Math.Min(int.MaxValue, counts.Sum(value => (long)value!.Value));
-    }
-
-    private static int? ReadTokenCount(JsonElement payload, string name) =>
-        payload.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
-            && property.TryGetInt32(out var count) && count >= 0 ? count : null;
+    private static int? ToStatusTokenCount(long? count) => count is { } value ? (int)Math.Min(int.MaxValue, value) : null;
 }
 
 public sealed record StoredRuntimeWorkerAssignment(RuntimeWorkerAssignment Value, string ETag);
