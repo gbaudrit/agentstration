@@ -421,21 +421,65 @@ A fake submitter cannot prove Pending recovery. Serialization alone cannot
 prove cross-Worker continuity. Keep the required lanes offline with SQLite and
 deterministic models. Live providers remain optional.
 
+## Trigger recovery and manual dispatch
+
+For a scheduled occurrence that is still Pending after a restart, Core checks
+the configured execution identity again. It enters the Trigger's Work scope
+before looking up the occurrence's WorkItem in the original Workspace.
+Finding that WorkItem confirms the original submission. A missing WorkItem or
+a denied lookup does not submit another one. Confirming an older occurrence
+preserves the latest schedule observation. Replaying a terminal occurrence
+returns the existing record without another lookup.
+
+Each Run Now dispatch uses the Trigger as the initiator and a fresh occurrence.
+The security audit records the authenticated operator separately under
+`trigger.run-now`. A submitted dispatch records success. A skipped, failed,
+rejected or interrupted dispatch records failure. The reason code contains
+the bounded outcome and opaque occurrence ID. A rejection before creation
+can have a command ID without a persisted occurrence. The audit describes
+dispatch only. Read the Work and Flow history for completion. An interruption
+can leave a committed WorkItem, so check the existing history before issuing
+another manual command.
+
+The HTTP, AWP, Store and Knowledge contracts are unchanged. Hosts composing
+`TriggerFiringService` directly must supply the existing `ISecurityAuditWriter`
+port. The standard Core host already registers it.
+
 ## Implementation coverage for #1594
 
-| Case | Named witness | Boundary evidence or remaining check |
+The table names repeatable regression tests and the observations required
+at each boundary. The [qualification record](https://github.com/gbaudrit/agentstration/issues/1594)
+also covers disposable, cross-project traces. Use the record for results
+and revisions.
+
+For case 9, correlate the child's owner with the parent assignment, call
+and attempt. Keep the Worker available during dispatch. A temporary queue
+state or timeout cannot prove refusal. Check the terminal decision, child
+inventory and delivered results together.
+
+| Decision point | Child executions | Matching results consumed by the model |
+|---|---|---|
+| Use remains granted through a restart and Worker replacement | One | One |
+| Use withdrawn before dispatch | Zero | Zero |
+| Use withdrawn after completion and before resume | One, unchanged after resume | Zero |
+
+The Agent owner needs current Use for each directly selected inherited
+Tool. Selecting a published ToolSet member alone does not add a direct
+Tool grant requirement. Selecting it both ways retains the direct check.
+
+| Case | Named witness | Boundary observation |
 |---|---|---|
 | 1 | `SharedKnowledgeAndItsStoreResolveOnlyTheSelectedPartition`, `StoresFromTheSameProfileKeepIndependentContentAfterCoreRestart` | A second Workspace attempting to access the exact Store selected by the first user after restart. |
 | 2 | `RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions`, `OccurrenceStoreIsIdempotentWorkspaceScopedAndSurvivesRestartAsync` | Observe both scheduled launches reuse one durable Store UID. |
-| 3 | `RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions`, `ScheduledFiringSubmitsAtMostOneWorkForTheOccurrenceAsync` | Restart between Work creation and occurrence confirmation and observe the two Store UIDs. |
+| 3 | `RepeatedTriggerSharesOnlyTheRequestedIsolationDimensions`, `ScheduledFiringSubmitsAtMostOneWorkForTheOccurrenceAsync`, `PendingReplayRecoversExistingWorkInTheAuthorizedTriggerWorkspaceAsync`, `PendingReplayRejectsRevokedIdentityBeforeWorkLookupAsync` | Restart between Work creation and occurrence confirmation and observe the two Store UIDs. |
 | 4 | `AgentsSelectingDifferentOperationsFromTheSameKnowledgeSeeOnlyTheirOwnSelection`, `AssignedFlowCallCreatesOneDurableChildWithInheritedContextAndIdempotentIdentity` | Observe two live participants use the same Knowledge UID and preserve origin through a Tool-created child over AWP. |
 | 5 | `AgentsInTheSameInvocationRetainSeparatePrivateStores`, `BootstrapPinsNamedAgentOperationsAndDefersContextualStoresUntilAdmission` | Write private memory as two Agents on a shared provider, then resume after an Agent revision changes. |
 | 6 | `DeferredKnowledgeApprovalSurvivesAuthorityRestart`, `SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart`, `RequiredDataSourceContextWaitsForApprovalAndResumesOnAnotherWorker`, `RequiredContextSurvivesRestartOnlyWhileThePreparedQueryRemainsAuthorized`, `RetainedQueryContributionRevalidatesItsRights` | The replacement Worker cannot dispatch a suspended Query relay after revocation of its original PAT or removal of the Query's `Use` grant. Case 13 covers both Store pins after reassignment. |
 | 7 | `MissingOriginOrAmbiguousContextFailsClosed`, `HttpEnvelopeAndWorkerAgreeOnInitiatorKind` | Observe that prompt and Tool content naming a different user cannot modify the verified pair at ingress. |
 | 8 | `MissingOriginOrAmbiguousContextFailsClosed`, `StoreResolutionKeysCoverAllLifetimeContextAndIsolationCombinations`, `SharedKnowledgeAndItsStoreResolveOnlyTheSelectedPartition` | Reject a conflicting persisted receipt without dispatching to the provider. |
-| 9 | `WorkspaceUsesTheApprovedInstanceToolAndCannotFallBackToItsLocalCopyAfterRevocation`, `RetainedKnowledgeUsesTheAdmittedStoreAndRequiresCurrentAuthority`, `RetainedQueryContributionRevalidatesItsRights` | The inherited Query is independently authorized even when the relay remains usable. A constrained PAT is rechecked at resume. The combination with a child Run still needs a single trace. |
+| 9 | `WorkspaceUsesTheApprovedInstanceToolAndCannotFallBackToItsLocalCopyAfterRevocation`, `RetainedKnowledgeUsesTheAdmittedStoreAndRequiresCurrentAuthority`, `RetainedQueryContributionRevalidatesItsRights` | The inherited Query is independently authorized even when the relay remains usable. A constrained PAT is rechecked at resume. Correlate the three child outcomes above with the direct Tool checks in `ResourceRuntimeAgentResolverTests`. |
 | 10 | `RetainedBorrowersLeaveUseSlotsAvailableAndProtectTheStoreAlongsideSuspendedRuns`, `StoreRetirementRecoversALostDeleteReplyWithoutAllowingLateWrites` | Observe a completed durable per-occurrence Store after restart through the full retention interval. |
-| 11 | `ScheduledOccurrenceIdentityIsStablePerTriggerAndInstant`, `TriggerCanPreserveItsOccurrenceWorkItemIdentity` | Replay Run Now between scheduled firings and compare the resulting Stores and recorded operator. |
+| 11 | `ScheduledOccurrenceIdentityIsStablePerTriggerAndInstant`, `TriggerCanPreserveItsOccurrenceWorkItemIdentity`, `RunNowAuditsTheOperatorIndependentlyOfTheTriggerExecutionIdentity`, `RunNowRecordsAnInterruptionWithoutConvertingItToASuccess` | Replay Run Now between scheduled firings and compare the resulting Stores and recorded operator. |
 | 12 | `RestoredInstallationReusesItsAllocationOnTheSharedBackend`, `HindsightStoreReusesItsPersistedBankLocatorAfterCoreRestart` | The SQLite backup restore preserves the Core's protected locator and the existing Hindsight bank. |
 | 13 | `PublishedAliasesOfTheSameStoreToolReadTheirOwnTargetWithIdenticalArguments`, `HindsightRecallApprovalsKeepBothTargetsAfterRebindingAndCoreRestart` | Direct and sequential Flow runs verify two aliases, separate approval decisions, and the original banks after rebinding and Worker replacement. |
 

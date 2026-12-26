@@ -15,10 +15,10 @@ model {
     description 'Open-source, self-hosted agent platform built on the Microsoft .NET AI stack'
 
     server = container 'Authoritative server and API' {
-      description 'Agentstration.Web: authoritative APIs, application services, workers, embedded standalone Console, and storage composition'
+      description 'Agentstration.Web hosts authoritative APIs, application services, background processing, the embedded Console and storage adapters'
 
       transport = component 'API transport' {
-        description 'Family-owned REST, MCP, SignalR, OpenAPI, and request-security adapters'
+        description 'Family-owned REST, AWP, MCP, SignalR, OpenAPI, and request-security adapters'
 
         apiHost = component 'Agentstration.Web API host' {
           description 'Authoritative executable composition that registers and maps the shared API surface'
@@ -39,8 +39,16 @@ model {
             description 'Staged and durable Artifact metadata, content materialization, and governed lifecycle transport'
           }
 
+          connectedServicesApi = component 'ConnectedServices.Api' {
+            description 'Connected Service configuration, service types and operation discovery'
+          }
+
           dataSourcesApi = component 'DataSources.Api' {
-            description 'Data Source profiles, origins, direct or retained acquisitions, independent freshness and history, and exact provenance transport'
+            description 'Data Source profiles, acquisitions, published Queries, Snapshot selection and discovery'
+          }
+
+          functionsApi = component 'Functions.Api' {
+            description 'Transformation functions, function kinds and contract resolution'
           }
 
           storageApi = component 'Storage.Api' {
@@ -52,7 +60,7 @@ model {
           }
 
           storesApi = component 'Stores.Api' {
-            description 'Store profile definitions and immutable publications, Store allocation, adopted models, producer bindings and freshness'
+            description 'Store profiles and versions, allocations, collections, adopted models, producer bindings and freshness'
           }
 
           modelsApi = component 'Models.Api' {
@@ -65,6 +73,10 @@ model {
 
           resourcesApi = component 'Resources.Api' {
             description 'Generic resource-scope projection transport'
+          }
+
+          schemasApi = component 'Schemas.Api' {
+            description 'Schema definitions and immutable versions'
           }
 
           secretsApi = component 'Secrets.Api' {
@@ -84,7 +96,7 @@ model {
           }
 
           identityApi = component 'Identity.Api' {
-            description 'Authentication, authorization, accounts, and identity administration transport'
+            description 'Authentication, authorization, accounts, Worker enrollment and session activation'
           }
 
           packsApi = component 'Packs.Api' {
@@ -112,7 +124,7 @@ model {
           }
 
           runtimeApi = component 'Runtime.Api' {
-            description 'Runtime profiles, readiness, and technical Run transport'
+            description 'Runtime profiles, readiness, Runs, Tool approval inputs and AWP assignment operations'
           }
 
           toolsApi = component 'Tools.Api' {
@@ -134,7 +146,7 @@ model {
       }
 
       resources = component 'Resource-family services' {
-        description 'Family-owned exact-scope lifecycle and descendant-access services for Agents, Models, Entries, Triggers, Extensions, Sources, Storages, Data Sources, Artifacts, Knowledge, Secrets, and related resources'
+        description 'Family-owned exact-scope lifecycle and descendant-access services for Agents, Models, Entries, Triggers, Extensions, Sources, Storages, Data Sources, Artifacts, Secrets, and related resources'
       }
 
       distribution = component 'Distribution and bootstrap' {
@@ -150,7 +162,7 @@ model {
       }
 
       runtime = component 'Runtime execution' {
-        description 'Durable Runs, verified origin, Agent admission, AWP 1.1, required context preparation, model resolution, attempts and normalized events'
+        description 'Durable Runs, AWP assignments, verified origin, Agent admission, context preparation, model calls and checkpoint recovery'
       }
 
       tools = component 'Tool execution pipeline' {
@@ -158,11 +170,11 @@ model {
       }
 
       storageExecution = component 'Storage execution adapters' {
-        description 'Exact StorageType and StoreType resolution, local content and document Artifacts, ASC Store lifecycle, protected AEP operations and usage leases'
+        description 'StorageType governs backend configuration. StoreType maps logical space operations to local or AEP implementations. Adapters enforce lifecycle and use leases.'
       }
 
       information = component 'Stores and Knowledge' {
-        description 'Immutable Store profiles and Knowledge publications, logical allocations, local unit and private Store bindings, and independent Projection provenance'
+        description 'Pins Storage and StoreType in published profiles. Resolves shared Knowledge, private Stores and admitted operations. Retains Projection Snapshots.'
       }
 
       scheduling = component 'Scheduling and background processing' {
@@ -170,12 +182,16 @@ model {
       }
     }
 
+    runtimeWorker = container 'Independent Runtime Worker' {
+      description 'Executes transient Microsoft Agent Framework agents and workflows for a direct Agent Run or root Flow Run'
+    }
+
     console = container 'Operations Console host' {
-      description 'Agentstration.Console.Web: independently hostable Console UI and BFF with no authoritative business state'
+      description 'Agentstration.Console.Web hosts the Console UI and BFF without authoritative business state'
     }
 
     workplace = container 'Workplace host' {
-      description 'Agentstration.Workplace.Web: independently hostable end-user UI with no authoritative business state'
+      description 'Agentstration.Workplace.Web hosts the end-user UI without authoritative business state'
     }
 
     controlPlaneData = container 'Control-plane data' {
@@ -195,16 +211,16 @@ model {
     }
 
     runtimeData = container 'Runtime data' {
-      description 'Workspace-owned technical Runtime Runs, events, attempts, and execution state, including protected operational Workspaces'
+      description 'Workspace-owned Runs, assignments, attempts, events, admission receipts, checkpoints and prepared context'
     }
 
     storageContent = container 'Storage content data' {
-      description 'Operator-mounted local root with separate exact Storage UID directories; historical Artifact locations and receipts remain preserved'
+      description 'Operator-mounted local root with separate directories per Storage UID and preserved historical Artifact locations and receipts'
     }
   }
 
   aepExtensions = softwareSystem 'AEP extensions' {
-    description 'Independently deployable adapters including optional PostgreSQL document/query storage and the Hindsight bank StoreType'
+    description 'Optional adapters for models, Tools, sources and storage, including PostgreSQL documents and Hindsight banks'
   }
 
   providerServices = softwareSystem 'Optional provider services' {
@@ -227,9 +243,11 @@ model {
   apiConsumer -> agentstration.server 'Invokes governed APIs'
   agentstration.console -> agentstration.server 'Uses Management, Work, Flow, and Runtime APIs'
   agentstration.workplace -> agentstration.server 'Uses Entry, Work, interaction, and realtime APIs'
+  agentstration.runtimeWorker -> agentstration.server 'Claims assignments and requests governed operations over AWP 1.1'
   apiConsumer -> agentstration.server.transport 'Invokes REST, MCP, and realtime APIs'
   agentstration.console -> agentstration.server.transport 'Uses typed HTTP and realtime clients exclusively'
   agentstration.workplace -> agentstration.server.transport 'Uses typed HTTP and SignalR clients exclusively'
+  agentstration.runtimeWorker -> agentstration.server.transport 'Uses authenticated AWP assignment operations'
   agentstration.server -> agentstration.controlPlaneData 'Reads and writes'
   agentstration.server -> agentstration.identityData 'Reads and writes'
   agentstration.server -> agentstration.workData 'Reads and writes'
@@ -249,7 +267,9 @@ model {
   agentstration.server.transport.apiHost -> agentstration.server.transport.apiAggregator 'Registers and maps'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.agentsApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.artifactsApi 'Composes'
+  agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.connectedServicesApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.dataSourcesApi 'Composes'
+  agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.functionsApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.storageApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.knowledgeApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.storesApi 'Composes'
@@ -263,6 +283,7 @@ model {
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.platformApis.resourcePlanningApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.resourcesApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.executionApis.runtimeApi 'Composes'
+  agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.schemasApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.resourceApis.secretsApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.platformApis.sourcesApi 'Composes'
   agentstration.server.transport.apiAggregator -> agentstration.server.transport.executionApis.toolsApi 'Composes'
@@ -274,12 +295,13 @@ model {
   agentstration.server.scheduling -> agentstration.server.resources 'Reads governed schedules and refresh policies'
   agentstration.server.scheduling -> agentstration.server.work 'Submits scheduled execution'
   agentstration.server.work -> agentstration.server.flow 'Submits pinned Flow references'
-  agentstration.server.flow -> agentstration.server.runtime 'Invokes Agent steps'
+  agentstration.server.flow -> agentstration.server.runtime 'Submits root Flow assignments'
   agentstration.server.flow -> agentstration.server.tools 'Resolves ToolSets and invokes governed Tool steps'
   agentstration.server.runtime -> agentstration.server.resources 'Resolves immutable Agents and profiles'
   agentstration.server.transport -> agentstration.server.information 'Delegates Store, Knowledge and Projection requests'
   agentstration.server.distribution -> agentstration.server.information 'Publishes and binds information resources through family services'
-  agentstration.server.runtime -> agentstration.server.information 'Resolves shared Knowledge and private Stores at admission'
+  agentstration.server.runtime -> agentstration.server.information 'Resolves shared Knowledge and private Stores and rechecks access on resume'
+  agentstration.server.runtime -> agentstration.server.identity 'Revalidates the original delegation'
   agentstration.server.information -> agentstration.server.storageExecution 'Resolves compatible implementations and governs allocation'
   agentstration.server.information -> agentstration.controlPlaneData 'Records publications, allocation state and provenance'
   agentstration.server.runtime -> agentstration.server.tools 'Invokes assigned agent Tools'
@@ -287,13 +309,14 @@ model {
   agentstration.server.storageExecution -> agentstration.server.resources 'Resolves exact Storage, type, service and manual export pins'
   agentstration.server.storageExecution -> agentstration.server.identity 'Checks current scoped use and execution rights'
   agentstration.server.tools -> agentstration.server.storageExecution 'Dispatches qualified run-bound operations with exact targets'
+  agentstration.server.tools -> agentstration.server.information 'Uses reviewed Knowledge operations and Snapshot evidence'
   agentstration.server.storageExecution -> agentstration.storageContent 'Reads and writes isolated local content'
-  agentstration.server.storageExecution -> aepExtensions 'Configures protected bindings and invokes generic ASC operations'
+  agentstration.server.storageExecution -> aepExtensions 'Invokes protected ASC and native Store operations'
   agentstration.server.identity -> agentstration.identityData 'Reads and writes'
   agentstration.server.resources -> agentstration.controlPlaneData 'Reads and writes'
   agentstration.server.work -> agentstration.workData 'Reads and writes'
   agentstration.server.flow -> agentstration.flowData 'Reads and writes'
-  agentstration.server.runtime -> agentstration.runtimeData 'Reads and writes'
+  agentstration.server.runtime -> agentstration.runtimeData 'Persists assignments, receipts and checkpoints'
   agentstration.server.identity -> identityProvider 'Uses configured OIDC authentication'
   agentstration.server.resources -> aepExtensions 'Enrolls and catalogs contributions'
   agentstration.server.runtime -> aepExtensions 'Invokes model contributions'
