@@ -180,14 +180,19 @@ try {
     $selection = Get-FixtureSelection @('src/ApiModuleGlobalUsings.cs')
     Require ($selection.dotnet -and $selection.container -and ($selection.imageIds -join ',') -ceq 'server') 'The shared API source must select the server.'
     # Exercise the real catalogues before substituting the synthetic native protocol below.
-    foreach ($path in @('asc/src/Agentstration.Asc.Abstractions/AscContracts.cs', 'asc/Directory.Build.props')) {
+    $selection = Get-FixtureSelection @('asc/src/Agentstration.Asc.Abstractions/AscContracts.cs')
+    Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'hindsight,opendal,postgresql,server') 'Shared ASC abstractions must select their dependent images and product validation.'
+    foreach ($path in @('asc/src/Agentstration.Asc.Aep/Agentstration.Asc.Aep.csproj', 'asc/src/Agentstration.Asc.Server/AscMcpServer.cs')) {
         $selection = Get-FixtureSelection @($path)
-        Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'opendal,postgresql,server') "Shared ASC lost dependent images or product validation: $path"
+        Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'hindsight,opendal,postgresql') "Shared ASC adapters must retain dependent extensions and product validation: $path"
     }
-    $selection = Get-FixtureSelection @('asc/src/Agentstration.Asc.Aep/Agentstration.Asc.Aep.csproj')
-    Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'opendal,postgresql') 'ASC extension adapters must retain both extension images and product validation.'
+    foreach ($path in @('asc/src/Agentstration.Asc.Xml/XmlInput.cs', 'asc/Directory.Build.props', 'asc/Directory.Packages.props')) {
+        $selection = Get-FixtureSelection @($path)
+        Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'hindsight,opendal,postgresql,maf-worker,server') "The XML SDK and its build settings must select all affected images: $path"
+    }
     foreach ($path in @('src/Agentstration.Http.Diagnostics/BodyCapture.cs', 'src/Agentstration.Identity.Contracts/IdentityResources.cs',
-            'json-schema-to-edm/src/Agentstration.JsonSchemaToEdm/ConversionContracts.cs', 'json-schema-to-edm/Directory.Build.props')) {
+            'json-schema-to-edm/src/Agentstration.JsonSchemaToEdm/ConversionContracts.cs', 'json-schema-to-edm/Directory.Build.props',
+            'src/Agentstration.Stores/Agentstration.Stores.csproj', 'src/Agentstration.Storage.Contracts/Agentstration.Storage.Contracts.csproj')) {
         $selection = Get-FixtureSelection @($path)
         Require ($selection.dotnet -and ($selection.imageIds -join ',') -ceq 'maf-worker,server') "Shared Worker dependencies lost image or product validation: $path"
     }

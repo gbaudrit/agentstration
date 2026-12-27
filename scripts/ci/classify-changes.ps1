@@ -19,10 +19,10 @@ $workerLibraries = @(
     'Agents|ConnectedServices\.Contracts|Extensions\.Contracts|Flows(\.Application|\.Storage\.Abstractions)?'
     'Functions(\.Abstractions|\.Contracts)?|Http\.Diagnostics|Identity\.Contracts|ModelProviders|Models|Parameters'
     'ResourceGraph\.Contracts|ResourceManagement(\.Contracts)?|Resources|Schemas(\.Contracts)?'
-    'Secrets(\.Abstractions)?|Security\.Contracts|Sources\.Contracts|Tools'
+    'Secrets(\.Abstractions)?|Security\.Contracts|Sources\.Contracts|Storage\.Contracts|Stores|Tools'
 ) -join '|'
-$workerDependencies = "^(src/Agentstration\.($workerLibraries)/|aep/src/Agentstration\.Aep\.(Abstractions|Client|MicrosoftExtensionsAI)/|json-schema-to-edm/src/|(aep|json-schema-to-edm)/Directory\.(Build|Packages)\.(props|targets)$)"
-$serverDependencies = '^src/ApiModuleGlobalUsings\.cs$|^asc/(src/Agentstration\.Asc\.(Abstractions|Client|OData)/|Directory\.(Build|Packages)\.(props|targets)$)'
+$workerDependencies = "^(src/Agentstration\.($workerLibraries)/|aep/src/Agentstration\.Aep\.(Abstractions|Client|MicrosoftExtensionsAI)/|json-schema-to-edm/src/|asc/src/Agentstration\.Asc\.Xml/|(aep|asc|json-schema-to-edm)/Directory\.(Build|Packages)\.(props|targets)$)"
+$serverDependencies = '^src/ApiModuleGlobalUsings\.cs$|^asc/src/Agentstration\.Asc\.(Abstractions|Client|OData)/'
 $workerImages = "$workerDependencies|^(src/Agentstration\.Runtime\.(Worker\.MicrosoftAgentFramework|MicrosoftAgentFramework|Abstractions|Core|Api)/|src/Agentstration\.Identity[^/]*/[^/]*Awp|awp/|tests/Agentstration\.(Runtime(\.Integration)?|Awp)\.Tests/|tests/Agentstration\.Runtime\.Worker\.MicrosoftAgentFramework\.slnx$|tests/RuntimeTestFixtures/|Dockerfile\.worker$|deploy/images/workers/maf-worker\.json$|scripts/packaging/(worker_smoke|test_worker_smoke)\.py$|scripts/packaging/maf-worker\.smoke\.compose\.yml$)"
 $serverImages = "$serverDependencies|^(src/Agentstration\.|aep/|awp/|Dockerfile$|deploy/images/applications/server\.json$|deploy/preview/|deploy/profiles/|deploy/bootstrap/|scripts/preview/|\.github/workflows/(preview-environment|preview-azure-validation|preview-azure-environment|preview-on-demand)\.yml$|tests/Agentstration\.(Api|Web)[./])|$workerImages"
 $imageIds = @($extensionSelection.imageIds)
