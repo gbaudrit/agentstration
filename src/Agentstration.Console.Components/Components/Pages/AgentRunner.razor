@@ -55,7 +55,9 @@
         <div hidden="@(section != "overview")">
             @if (state.Run is { } saved)
             {
-                <section class="metric-grid runner-metrics"><MetricCard Label="@I("Status")" Value="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /><MetricCard Label="@I("Duration")" Value="@Duration(saved)" Status="UiStatus.Neutral" /></section>
+                <section class="metric-grid runner-metrics"><MetricCard Label="@I("Status")" Value="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /><RunDurationMetric Label="@I("Duration")" Kind="RuntimeAssignmentTargetKind.RuntimeRun"
+                                                          RunId="@saved.Id" ScopeRef="@saved.ExecutionScopeRef" CreatedAt="@saved.Status.CreatedAt"
+                                                          CompletedAt="@saved.Status.CompletedAt" RunSnapshot="@saved" /></section>
                 <ResourceIdentitySummary DisplayName="@saved.Name" TechnicalName="@saved.Id"><AdditionalDetails><dt>@T("RecordedAgent")</dt><dd><a href="@BackUrl"><code>@saved.Properties.Agent.Namespace.Value/@saved.Properties.Agent.ResourceId</code></a></dd><dt>@T("DefinitionScope")</dt><dd>@(saved.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</dd><dt>@T("ExecutionScope")</dt><dd><ResourceScopeBadge ScopeRef="saved.Scope.AccessScopeRef" /></dd></AdditionalDetails></ResourceIdentitySummary>
             }
             else
@@ -103,7 +105,10 @@
                         <dt>@I("RunId")</dt><dd><code>@state.Run.Id</code></dd>
                         <dt>@I("DefinitionScope")</dt><dd data-testid="agent-run-definition-scope">@if (state.Run.Properties.Agent.ScopeRef is { } definitionOwner) { <ResourceScopeBadge ScopeRef="definitionOwner" /> } else { <span>@T("NotRecorded")</span> }</dd>
                         <dt>@I("Status")</dt><dd><StatusBadge Text="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /></dd>
-                        <dt>@I("Duration")</dt><dd>@Duration(state.Run)</dd>
+                        <dt>@I("Duration")</dt>
+                        <dd><RunDurationMetric Kind="RuntimeAssignmentTargetKind.RuntimeRun" RunId="@state.Run.Id"
+                                               ScopeRef="@state.Run.ExecutionScopeRef" CreatedAt="@state.Run.Status.CreatedAt"
+                                               CompletedAt="@state.Run.Status.CompletedAt" RunSnapshot="@state.Run" Inline="true" /></dd>
                         <dt>@T("GenerationLabel")</dt><dd>@state.Run.Properties.Agent.Version</dd>
                         <dt>@I("ModelProfile")</dt><dd>@(state.Run.Status.ModelProfile ?? I("NotResolved"))</dd>
                         <dt>@I("ResolvedModel")</dt><dd>@(state.Run.Status.ResolvedModel ?? I("ModelNotReported"))</dd>
@@ -572,7 +577,7 @@
     private string ScopeLabel(ResourceScopeRef scopeRef) => $"{T($"Scope.{scopeRef.Kind}")} · {scopeRef.Value}";
     private static string ShortId(string id) => id.Length > 13 ? id[..13] : id;
     private static string PromptPreview(RuntimeRun run) { var value = run.Properties.Input.Messages.LastOrDefault(message => message.Role == RuntimeMessageRole.User)?.Content ?? "—"; return value.Length > 60 ? $"{value[..60]}…" : value; }
-    private string Duration(RuntimeRun run) { var start = run.Status.StartedAt ?? run.Status.CreatedAt; var end = run.Status.CompletedAt; return end is null ? I("Live") : (end.Value - start).ToString("g"); }
+    private string Duration(RuntimeRun run) { var start = run.Status.CreatedAt; var end = run.Status.CompletedAt; return end is null ? I("Live") : (end.Value - start).ToString("g"); }
     private bool retainToolArguments
     {
         get => model.ToolArgumentRetention == ToolArgumentRetentionMode.Retain;

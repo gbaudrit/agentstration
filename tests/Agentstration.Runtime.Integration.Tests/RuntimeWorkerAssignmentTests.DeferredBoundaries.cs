@@ -418,7 +418,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
     [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public async Task ResultCommitFailureAfterAnEffectOnlyReplaysVerifiedWork(bool postgres, bool replaySafe)
+    public async Task ResultCommitFailureAfterAnEffectDoesNotRedispatch(bool postgres, bool replaySafe)
     {
         await using var database = await DeferredTestDatabase.CreateAsync(postgres);
         await using var fixture = await database.OpenAsync();
@@ -466,19 +466,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(lease.Id, result.Id);
         Assert.IsNotNull(result.ProtectedResult);
         using var body = JsonDocument.Parse(result.ProtectedResult);
-        if (replaySafe)
-        {
-            Assert.HasCount(2, effects);
-            Assert.AreEqual(firstEffect.ToolCallId, effects[1].ToolCallId);
-            Assert.AreNotEqual(firstEffect.DeferredInvocationId, effects[1].DeferredInvocationId);
-            Assert.AreEqual(42, body.RootElement.GetProperty("answer").GetInt32());
-        }
-        else
-        {
-            Assert.HasCount(1, effects);
-            Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
-            Assert.AreEqual(result.OutcomeCode, body.RootElement.GetProperty("code").GetString());
-        }
+        Assert.HasCount(1, effects);
+        Assert.AreEqual(firstEffect.DeferredInvocationId, result.ExecutionId);
+        Assert.AreEqual("deferred_tool_outcome_uncertain", result.OutcomeCode);
+        Assert.AreEqual(result.OutcomeCode, body.RootElement.GetProperty("code").GetString());
 
         var events = await fixture.Runs.ListEventsAsync(Workspace, fixture.RunId, 0, default);
         Assert.HasCount(1, events.Where(entry => entry.DeferredTool?.CallNumber is not null).ToArray());
@@ -497,6 +488,64 @@ public sealed partial class RuntimeWorkerAssignmentTests
             .Returns((StoredRuntimeWorkerAssignment expected, RuntimeDeferredToolWork call, RuntimeAssignmentState state,
                 DateTimeOffset now, CancellationToken ct) => stored.TryUpdateDeferredToolAsync(expected, call, state, now, ct));
         return proxy;
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task ApprovalPauseSurvivesRestartAndLeavesTheRemainingRunBudget(bool postgres, bool expires)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var first = await database.OpenAsync();
+        var suspension = await PrepareSuspensionAsync(first, requiresApproval: true);
+        var originalDeadline = suspension.Materials.Material.RunDeadline!.Value;
+        first.Clock.Advance(TimeSpan.FromSeconds(10));
+        var suspendedAt = first.Clock.GetUtcNow();
+        await suspension.SendAsync(default);
+
+        await using var restarted = await database.OpenAsync();
+        var scope = suspension.Proof.ExecutionScopeRef;
+        var input = (await restarted.Service.ListToolInputsAsync(scope, first.RunId, default)).Single();
+        Assert.AreEqual(suspendedAt.AddDays(7), input.ExpiresAt);
+        var paused = expires ? input.ExpiresAt - suspendedAt : TimeSpan.FromDays(1);
+        restarted.Clock.Advance(suspendedAt + paused - restarted.Clock.GetUtcNow());
+        Assert.IsEmpty(await restarted.Service.ExpireLeasesAsync(20, default));
+        Assert.IsNull(await restarted.ClaimAsync(Guid.NewGuid(), Guid.NewGuid()));
+
+        async Task<RuntimeWorkerAssignment> ReadAsync() =>
+            (await restarted.Assignments.GetExactAsync(scope, first.AssignmentId, default))!.Value;
+        var waiting = await ReadAsync();
+        Assert.AreEqual(suspendedAt, waiting.ApprovalWaitStartedAt);
+        Assert.AreEqual(paused, waiting.GetApprovalWaitDuration(restarted.Clock.GetUtcNow()));
+        Assert.AreEqual(originalDeadline + paused, waiting.GetRunDeadline(restarted.Clock.GetUtcNow()));
+
+        if (!expires)
+            await restarted.Service.RespondToToolInputAsync(scope, first.RunId, input.Id, Guid.NewGuid(), true, default);
+        restarted.Clock.Advance(TimeSpan.FromSeconds(5));
+        var dispatchedAt = restarted.Clock.GetUtcNow();
+        restarted.Operations.DeferredResponse = _ => JsonSerializer.SerializeToElement(new { answer = 42 });
+        await DeferredExecutor(restarted, suspension.Materials, new ControlledExecutionScope((_, _) => ValueTask.CompletedTask))
+            .DrainAsync(default);
+
+        var settled = await ReadAsync();
+        Assert.AreEqual(RuntimeAssignmentState.Pending, settled.State);
+        Assert.IsNull(settled.ApprovalWaitStartedAt);
+        Assert.AreEqual(paused, settled.ApprovalWaitDuration);
+        Assert.AreEqual(expires ? 0 : 1, restarted.Operations.ToolInvocations);
+        var result = settled.DeferredBatch!.Calls.Single();
+        Assert.AreEqual(expires ? "deferred_tool_approval_expired" : null, result.OutcomeCode);
+        Assert.AreEqual(expires ? null : dispatchedAt.AddSeconds(60), result.DeadlineAt);
+
+        var resumed = await restarted.ClaimRequiredAsync();
+        Assert.AreEqual(first.AssignmentId, resumed.Assignment.Id);
+        Assert.AreEqual(first.RunId, resumed.Assignment.TargetRunId);
+        Assert.AreEqual(TimeSpan.FromSeconds(105), resumed.Assignment.GetRunDeadline(dispatchedAt) - dispatchedAt);
+        restarted.Clock.Advance(TimeSpan.FromSeconds(105));
+        var terminal = (await restarted.Service.ExpireLeasesAsync(20, default)).Single();
+        Assert.AreEqual(RuntimeRunState.TimedOut, terminal.RunState);
+        Assert.AreEqual(paused, terminal.Assignment.ApprovalWaitDuration);
     }
 
     private static async Task<DeferredSuspension> PrepareSuspensionAsync(AssignmentFixture fixture, bool requiresApproval = false,

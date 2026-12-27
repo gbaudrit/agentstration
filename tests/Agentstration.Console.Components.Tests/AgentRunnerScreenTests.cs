@@ -213,6 +213,35 @@ public sealed class AgentRunnerScreenTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "including {0} waiting for approval")]
+    [DataRow("fr-FR", "dont {0} d’attente d’approbation")]
+    public void ExecutionDetailsShowWallClockAndApprovalWait(string locale, string approvalDetail)
+    {
+        using var culture = new TestCultureScope(locale);
+        var createdAt = DateTimeOffset.UnixEpoch;
+        using var handler = new Handler
+        {
+            CompletedAt = createdAt.AddDays(1).AddMinutes(2),
+            Placement = new(Guid.NewGuid(), "RuntimeRun", "recorded", "Succeeded", "fixture", "1.0", "1.4",
+                createdAt, createdAt.AddDays(1).AddMinutes(2), [], Execution)
+            {
+                ApprovalWaitDuration = TimeSpan.FromDays(1)
+            }
+        };
+        using var context = Context(handler);
+        using var http = new HttpClient(handler, disposeHandler: false) { BaseAddress = new("http://localhost/") };
+        context.Services.AddSingleton<IRuntimeApiClient>(new RuntimeApiClient(http));
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef="
+            + Uri.EscapeDataString(Execution.Value) + "#execution/details");
+        var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
+
+        var wait = rendered.WaitForElement("[data-testid=run-approval-wait]");
+        var formatting = System.Globalization.CultureInfo.CurrentCulture;
+        Assert.Contains(string.Format(formatting, approvalDetail, TimeSpan.FromDays(1).ToString("g", formatting)), wait.TextContent);
+        Assert.Contains((TimeSpan.FromDays(1) + TimeSpan.FromMinutes(2)).ToString("g", formatting), wait.ParentElement!.TextContent);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Worker released while waiting for 1 Tool call(s)", "Model call completed", "Tool call 1 of 1 failed")]
     [DataRow("fr-FR", "Worker libéré pendant l’attente de 1 appel(s) d’outil", "Appel au modèle terminé", "Échec de l’appel d’outil 1 sur 1")]
     public void ActivityShowsDeferredToolsAndModelCallsInSequence(string locale, string waiting, string model, string failed)
@@ -378,6 +407,8 @@ public sealed class AgentRunnerScreenTests
         };
         public RuntimeRunState RecordedState { get; set; } = RuntimeRunState.Succeeded;
         public string? RecordedResponse { get; init; } = "Recorded response";
+        public DateTimeOffset? CompletedAt { get; init; }
+        public RuntimeAssignmentPlacementResponse? Placement { get; init; }
         public ResourceScopeRef? RecordedLogicalScope { get; init; }
         public Agentstration.Schemas.DataContractFailure? ContractFailure { get; init; }
         public RuntimeRun Stored
@@ -388,7 +419,7 @@ public sealed class AgentRunnerScreenTests
                 return run with
                 {
                     Scope = run.Scope with { LogicalScopeRef = RecordedLogicalScope },
-                    Status = run.Status with { State = RecordedState, Response = RecordedResponse, ContractFailure = ContractFailure }
+                    Status = run.Status with { State = RecordedState, Response = RecordedResponse, ContractFailure = ContractFailure, CompletedAt = CompletedAt }
                 };
             }
         }
@@ -421,6 +452,7 @@ public sealed class AgentRunnerScreenTests
                 RecordedState = RuntimeRunState.Cancelled;
                 return Reply(Stored);
             }
+            if (path == "/api/runtime/placements/RuntimeRun/recorded" && Placement is not null) return Reply(Placement);
             if (path == "/api/runtime/runs/recorded") { RunReads++; return Reply(Stored); }
             if (path.Contains("/agents/", StringComparison.Ordinal)) { AgentReads++; var name = path.Split('/').Last(); return AgentLoader is not null ? await AgentLoader(name) : Reply(Agent with { Metadata = Agent.Metadata with { Name = name } }); }
             throw new InvalidOperationException("Unexpected fixture request: " + request.Method + " " + request.RequestUri);

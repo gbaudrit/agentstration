@@ -13,7 +13,7 @@ namespace Agentstration.Runtime.ToolCalls.Tests;
 public sealed class DeferredToolBatchTests
 {
     [TestMethod]
-    public void ExpiredAttemptIsOnlyEligibleForOneReplayWithinTheDeadline()
+    public void ExpiredAttemptIsIneligibleEvenForReplayVerifiedReads()
     {
         var now = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
         var work = new RuntimeDeferredToolWork(Guid.NewGuid(), "checkpoint", "read", Guid.NewGuid(), 1, "call",
@@ -24,7 +24,7 @@ public sealed class DeferredToolBatchTests
         };
         Assert.IsFalse(work.IsEligibleForAttempt(now));
         var safe = work with { ReplaySafe = true };
-        Assert.IsTrue(safe.IsEligibleForAttempt(now));
+        Assert.IsFalse(safe.IsEligibleForAttempt(now));
         Assert.IsFalse(safe.IsEligibleForAttempt(now.AddSeconds(1)));
         Assert.IsFalse((safe with { AttemptNumber = 2 }).IsEligibleForAttempt(now));
     }
@@ -49,13 +49,11 @@ public sealed class DeferredToolBatchTests
     {
         var now = DateTimeOffset.UnixEpoch;
         var approvedAt = now.AddSeconds(25);
-        var runDeadline = now.AddMinutes(2);
         var approval = new RuntimeDeferredToolApproval(now.AddMinutes(1));
         var call = new RuntimeDeferredToolWork(Guid.NewGuid(), "checkpoint", "read", Guid.NewGuid(), 1, "call",
             Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now)
         {
             Approval = approval,
-            ApprovalRunDeadlineAt = runDeadline,
             TotalTimeout = TimeSpan.FromSeconds(45)
         };
         Assert.IsFalse(call.IsEligibleForAttempt(approvedAt));
@@ -65,11 +63,11 @@ public sealed class DeferredToolBatchTests
         var denied = call with { Approval = approval with { Decision = new(false, actor, approvedAt) } };
         Assert.AreEqual("deferred_tool_approval_denied", denied.GetApprovalFailure(approvedAt));
         Assert.IsFalse(denied.IsEligibleForAttempt(approvedAt));
-        var granted = call with { Approval = approval with { Decision = new(true, actor, approvedAt) } };
-        Assert.IsTrue(granted.IsEligibleForAttempt(approvedAt));
-        Assert.AreEqual(approvedAt.AddSeconds(45), granted.GetAttemptDeadline(approvedAt));
-        Assert.AreEqual(runDeadline, granted.GetAttemptDeadline(runDeadline.AddSeconds(-1)));
-        Assert.IsFalse(granted.IsEligibleForAttempt(runDeadline));
+        var granted = call.ResolveApproval(new(true, actor, approvedAt));
+        var dispatchedAt = approvedAt.AddMinutes(1);
+        Assert.IsNull(granted.DeadlineAt);
+        Assert.IsTrue(granted.IsEligibleForAttempt(dispatchedAt));
+        Assert.AreEqual(dispatchedAt.AddSeconds(45), granted.GetToolDeadline(dispatchedAt));
     }
 
     [TestMethod]

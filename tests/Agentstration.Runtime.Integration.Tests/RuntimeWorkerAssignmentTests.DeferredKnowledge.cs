@@ -70,7 +70,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(work.CallId, stored.Value.DeferredBatch!.Calls.Single().CallId);
         Assert.IsTrue(stored.Value.Checkpoints.Any(value => value.CheckpointId == work.CheckpointId));
         var now = restarted.Clock.GetUtcNow();
-        var claimed = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var claimed = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, DeadlineAt = work.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await restarted.Assignments.TryUpdateDeferredToolAsync(stored, claimed,
             RuntimeAssignmentState.WaitingForTool, now, default));
         var locked = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
@@ -144,7 +144,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             initial.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
         await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(work.Id, work.CheckpointId, [work]), default);
         var waiting = (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
-        var claimed = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var claimed = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, DeadlineAt = work.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimed, RuntimeAssignmentState.WaitingForTool, now, default));
         var leased = (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
         var completed = claimed with { ProtectedResult = "protected-result", LeaseExpiresAt = null };
@@ -187,10 +187,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
             (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
 
         var waiting = await ReadAsync();
-        var claimedSecond = second with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var claimedSecond = second with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, DeadlineAt = second.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimedSecond,
             RuntimeAssignmentState.WaitingForTool, now, default));
-        var claimedFirst = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var claimedFirst = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, DeadlineAt = first.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, claimedFirst,
             RuntimeAssignmentState.WaitingForTool, now, default));
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(await ReadAsync(),
@@ -240,7 +240,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         async Task<StoredRuntimeWorkerAssignment> ReadAsync() =>
             (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
 
-        var claimed = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var claimed = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, DeadlineAt = first.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(await ReadAsync(), claimed,
             RuntimeAssignmentState.WaitingForTool, now, default));
         var invocationSnapshot = await ReadAsync();
@@ -258,9 +258,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(1, saved.DeferredBatch.Calls[0].AttemptNumber);
         var approved = saved.DeferredBatch.Next!;
         Assert.AreEqual(decision, approved.Approval?.Decision);
-        Assert.AreEqual(now.AddSeconds(30), approved.DeadlineAt);
-        Assert.AreEqual(now.AddSeconds(30), approved.GetAttemptDeadline(now.AddSeconds(20)));
-        Assert.IsFalse(approved.IsEligibleForAttempt(now.AddSeconds(30)));
+        Assert.IsNull(approved.DeadlineAt);
+        Assert.AreEqual(now.AddSeconds(50), approved.GetToolDeadline(now.AddSeconds(20)));
+        Assert.IsTrue(approved.IsEligibleForAttempt(now.AddSeconds(30)));
+        Assert.AreEqual(TimeSpan.Zero, saved.GetApprovalWaitDuration(now));
     }
 
     [TestMethod]
@@ -324,7 +325,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
     [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public async Task ExpiredDeferredAttemptRequiresExplicitReplaySafety(bool postgres, bool safe)
+    public async Task ExpiredDeferredAttemptCannotBeReclaimed(bool postgres, bool safe)
     {
         await using var database = await DeferredTestDatabase.CreateAsync(postgres);
         await using var fixture = await database.OpenAsync();
@@ -341,7 +342,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await fixture.Service.SuspendForToolAsync(initial.Ownership, checkpoint, new(batchId, checkpointId, [work]), default);
         async Task<StoredRuntimeWorkerAssignment> ReadAsync() =>
             (await fixture.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
-        var first = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var first = work with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, DeadlineAt = work.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(await ReadAsync(), first,
             RuntimeAssignmentState.WaitingForTool, now, default));
         var expiredAt = now.AddMinutes(1);
@@ -350,24 +351,11 @@ public sealed partial class RuntimeWorkerAssignmentTests
             first with { ProtectedResult = "late-result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, expiredAt, default));
 
         var retry = first with { ExecutionId = Guid.NewGuid(), AttemptNumber = 2, LeaseExpiresAt = now.AddMinutes(2) };
-        Assert.AreEqual(safe, await fixture.Assignments.TryUpdateDeferredToolAsync(expired, retry,
+        Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(expired, retry,
             RuntimeAssignmentState.WaitingForTool, expiredAt, default));
-        if (safe)
-        {
-            var current = await ReadAsync();
-            Assert.AreEqual(work.Id, current.Value.DeferredBatch?.Next?.Id);
-            Assert.AreNotEqual(first.ExecutionId, current.Value.DeferredBatch?.Next?.ExecutionId);
-            Assert.IsFalse(await fixture.Assignments.TryUpdateDeferredToolAsync(current,
-                first with { ProtectedResult = "stale-result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, expiredAt, default));
-            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(current,
-                retry with { ProtectedResult = "recovered-result", LeaseExpiresAt = null }, RuntimeAssignmentState.Pending, expiredAt, default));
-        }
-        else
-        {
-            Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(expired,
-                first with { ProtectedResult = "outcome-uncertain", LeaseExpiresAt = null, ExpiredWithoutResult = true },
-                RuntimeAssignmentState.Pending, expiredAt, default));
-        }
+        Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(expired,
+            first with { ProtectedResult = "outcome-uncertain", LeaseExpiresAt = null, ExpiredWithoutResult = true },
+            RuntimeAssignmentState.Pending, expiredAt, default));
         Assert.AreEqual(RuntimeAssignmentState.Pending, (await ReadAsync()).Value.State);
     }
 
@@ -396,7 +384,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 claim!.Assignment.ExecutionMaterialDigest, JsonSerializer.SerializeToElement("protected-session"), now);
             var work = new RuntimeDeferredToolWork(Guid.NewGuid(), checkpoint.CheckpointId, "tool", Guid.NewGuid(), 1, "call",
                 Guid.NewGuid(), Guid.NewGuid(), "protected-arguments", now)
-            { Approval = new(deadline.AddMinutes(10)) };
+            { AvailableAt = deadline.AddMinutes(10) };
             await fixture.Service.SuspendForToolAsync(claim.Ownership, checkpoint, new(id, checkpoint.CheckpointId, [work]), default);
         }
 
@@ -443,7 +431,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await fixture.Service.SuspendForToolAsync(parent.Ownership, checkpoint, new(id, checkpoint.CheckpointId, [work]), default);
         var waiting = (await fixture.Assignments.GetAsync(Workspace, parent.Assignment.Id, default))!;
         var effect = Guid.NewGuid();
-        var invocation = work with { ExecutionId = effect, AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var invocation = work with { ExecutionId = effect, AttemptNumber = 1, DeadlineAt = work.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(waiting, invocation,
             RuntimeAssignmentState.WaitingForTool, now, default));
         var invoker = (await fixture.Assignments.GetAsync(Workspace, parent.Assignment.Id, default))!;

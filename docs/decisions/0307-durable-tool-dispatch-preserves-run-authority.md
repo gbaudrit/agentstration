@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted by the maintainer in [#2158](https://github.com/gbaudrit/agentstration/issues/2158). Implementation and qualification of the revised policies are pending in the milestone 21 scope.
+Accepted by the maintainer in [#2158](https://github.com/gbaudrit/agentstration/issues/2158). The milestone 21 implementation and its qualification are tracked in [#2726](https://github.com/gbaudrit/agentstration/pull/2726) and [#1984](https://github.com/gbaudrit/agentstration/issues/1984).
 
 ## Context
 
@@ -35,4 +35,6 @@ PostgreSQL adds the relational columns and indexes through a migration. SQLite a
 
 ## Implementation reconciliation
 
-For this delivery scope, the approved decisions supersede the corresponding timing rules in ADR-0301, ADR-0305 and ADR-0306 and the automatic recovery allowance in ADR-0304. Those records retain their historical decisions. The previously qualified candidate `4956b626` still starts Tool budgets at suspension or approval, charges approval waiting to the Run and permits a verified recovery attempt. Its earlier evidence applies to that revision. Implement the revised policies and requalify timing, ordered resumption, no automatic redispatch and the Console duration breakdown before relying on the revised contract.
+For this delivery scope, the approved decisions supersede the corresponding timing rules in ADR-0301, ADR-0305 and ADR-0306 and the automatic recovery allowance in ADR-0304. Those records retain their historical decisions. The previously qualified candidate `4956b626` still starts Tool budgets at suspension or approval, charges approval waiting to the Run and permits a verified recovery attempt. Its earlier evidence applies to that revision. The revised implementation persists the start of the active head-call approval wait and the accumulated wait in the Assignment document. The indexed deadline includes the maximum duration of the active wait through its recorded expiry. A decision or an expired head settles the interval within the same Assignment update. The original creation deadline remains stable for submission idempotency. The Console combines the Run's wall-clock duration with the approval portion from the scoped runtime placement query.
+
+The current approval timeout applies when opening a Tool approval. Already persisted approvals retain their advertised expiry. Work already acquired retains its attempt identity and deadline. Verify timing, ordered resumption, no automatic redispatch and the duration breakdown in #1984 before relying on the revised contract.
