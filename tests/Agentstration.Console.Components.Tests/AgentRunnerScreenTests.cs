@@ -229,8 +229,6 @@ public sealed class AgentRunnerScreenTests
             }
         };
         using var context = Context(handler);
-        using var http = new HttpClient(handler, disposeHandler: false) { BaseAddress = new("http://localhost/") };
-        context.Services.AddSingleton<IRuntimeApiClient>(new RuntimeApiClient(http));
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef="
             + Uri.EscapeDataString(Execution.Value) + "#execution/details");
         var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
@@ -376,7 +374,9 @@ public sealed class AgentRunnerScreenTests
         var http = new HttpClient(handler) { BaseAddress = new("http://localhost/") };
         if (navigationContext is not null) context.Services.AddSingleton<IConsoleNavigationContext>(navigationContext);
         context.Services.AddSingleton<IAgentRunnerManagementClient>(new ManagementApiClient(http));
-        context.Services.AddSingleton<IAgentRunnerRuntimeClient>(new RuntimeApiClient(http));
+        var runtime = new RuntimeApiClient(http);
+        context.Services.AddSingleton<IAgentRunnerRuntimeClient>(runtime);
+        if (handler.Placement is not null) context.Services.AddSingleton<IRuntimeApiClient>(runtime);
         context.Services.AddSingleton<IAgentsModelClient>(new AgentsModelApiClient(http));
         context.Services.AddSingleton<IConsoleContextProvider>(new ContextProvider(canWrite, canExecute ?? canWrite)); context.Services.AddScoped<ConsoleContextState>();
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/agents/runner/run?namespace=team&scopeRef=" + Uri.EscapeDataString(Owner.Value) + "#run");
