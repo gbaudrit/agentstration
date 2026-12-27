@@ -462,7 +462,7 @@ else
         var revision = loadRevision;
         try { await action(); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (AgentstrationApiException exception) when (Name is not null && KnowledgeRequestErrors.LostResource(exception))
+        catch (AgentstrationApiException exception) when (Name is not null && KnowledgeRequestErrors.LostResource(exception, "knowledge_definition_not_found"))
         {
             if (revision == loadRevision) ClearUnavailable(exception);
         }

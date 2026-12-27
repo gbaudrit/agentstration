@@ -5,6 +5,7 @@ using Agentstration.Api.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
@@ -385,6 +386,8 @@ public sealed partial class KnowledgeSelectionTests
         public int AlphaReads { get; private set; }
         public HttpStatusCode? AlphaWriteFailure { get; set; }
         public HttpResponseMessage? BindingWriteFailure { get; set; }
+        public HttpResponseMessage? ProfileVersionFailure { get; init; }
+        public string? ProfileVersionRequest { get; private set; }
         public HttpResponseMessage? MajorFailure { get; init; }
         public TaskCompletionSource? MajorRelease { get; init; }
         public ResourceGovernance BindingGovernance { get; init; } = ResourceGovernance.User;
@@ -451,6 +454,15 @@ public sealed partial class KnowledgeSelectionTests
                 { Name = "published_query", Description = "Published description" }])
             : null);
 
+        public StoreProfileDefinitionResource Profile { get; } = new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = ResourceScopeRef.Instance,
+            Kind = StoreProfileKinds.Definition, Uid = Guid.NewGuid(), Metadata = new() { Name = "articles" },
+            Definition = new("Articles",
+                new(new(ResourceScopeRef.Instance, ResourceNamespace.Default, StorageResourceKinds.Storage, "backend"), Guid.NewGuid(), 1, "digest"),
+                new("documents", "1.0.0", "version"), JsonSerializer.SerializeToElement(new { }), [])
+        };
+
         public KnowledgeBindingResource VisibleBinding => new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
@@ -484,6 +496,12 @@ public sealed partial class KnowledgeSelectionTests
             if (path == "/api/agents/knowledge-preview")
                 return Reply(new Agentstration.Agents.AgentKnowledgePreview([], [], []));
             if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
+            if (request.Method == HttpMethod.Get && path.StartsWith("/api/store-profiles/articles/versions/", StringComparison.Ordinal)
+                && ProfileVersionFailure is { } profileFailure)
+            {
+                ProfileVersionRequest = request.RequestUri!.PathAndQuery;
+                return profileFailure;
+            }
             if (path == "/api/knowledge-bindings/local" && request.Method == HttpMethod.Put)
             {
                 if (BindingWriteFailure is not null) return BindingWriteFailure;
@@ -539,7 +557,8 @@ public sealed partial class KnowledgeSelectionTests
                     { DisplayName = "News", Enabled = true, Profile = new("web-builtin", ResourceScopeRef.Instance) }
                 }] : []),
                 "/api/stores" => Reply(new PagedResponse<StoreResource>([], null)),
-                "/api/store-profiles" => Reply(new PagedResponse<StoreProfileDefinitionResource>([], null)),
+                "/api/store-profiles" => Reply(new PagedResponse<StoreProfileDefinitionResource>(
+                    ProfileVersionFailure is null ? [] : [Profile], null)),
                 "/api/knowledge-bindings" => Reply(new PagedResponse<KnowledgeBindingResource>([VisibleBinding], null)),
                 "/api/knowledge-bindings/local" => Reply(VisibleBinding with
                 {

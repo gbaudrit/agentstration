@@ -276,7 +276,14 @@
                     ? Policy(inherited.ContextScope, inherited.Isolation) : Policy(null, InitiatorIsolationMode.None)));
             else if (Editor.Profiles.SingleOrDefault(profile => profile.Uid == target) is { } profile)
             {
-                var published = await Stores.GetProfileVersionAsync(Exact(profile), draft.Version.Trim(), ct);
+                StoreProfileVersionResource published;
+                try { published = await Stores.GetProfileVersionAsync(Exact(profile), draft.Version.Trim(), ct); }
+                catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound)
+                {
+                    // This read targets the profile, never the binding being edited.
+                    Editor.Error = T("Error");
+                    return;
+                }
                 var policy = Policy(Editor.ContextScope, draft.Unit.Definition.Requirements.RequiredIsolation ?? Editor.Isolation)
                     with { MinimumRemoval = draft.Unit.Definition.Requirements.MinimumRemoval };
                 units.Add(new(draft.Unit.Uid, operations, StoreProfile: new(Exact(published), published.Uid, published.Digest), StorePolicy: policy));
@@ -457,7 +464,8 @@
         Editor.Error = null;
         try { await action(cancellation.Token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (AgentstrationApiException exception) when (bindingOperation && Editor.Saved is not null && KnowledgeRequestErrors.LostResource(exception))
+        catch (AgentstrationApiException exception) when (bindingOperation && Editor.Saved is not null
+            && KnowledgeRequestErrors.LostResource(exception, "knowledge_binding_unavailable"))
         {
             Reject("BindingChanged");
         }

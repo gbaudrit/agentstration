@@ -7,14 +7,16 @@ namespace Agentstration.Web.Components.Pages;
 internal static class KnowledgeRequestErrors
 {
     // Losing the edited resource invalidates its draft. An unavailable dependency can be corrected.
-    public static bool LostResource(AgentstrationApiException exception) => exception.StatusCode switch
+    public static bool LostResource(AgentstrationApiException exception, string missingResourceCode)
     {
-        HttpStatusCode.Unauthorized or HttpStatusCode.NotFound => true,
-        HttpStatusCode.Forbidden => exception.ProblemType is not
-            ("https://agentstration.dev/problems/knowledge_version_unavailable" or
-             "https://agentstration.dev/problems/knowledge_target_denied"),
-        _ => false
-    };
+        if (exception.StatusCode == HttpStatusCode.Unauthorized) return true;
+        if (exception.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.NotFound)) return false;
+
+        const string prefix = "https://agentstration.dev/problems/";
+        // A generic HTTP denial has no more precise cause. Knowledge also forwards typed dependency errors.
+        return exception.ProblemType is not { } type || !type.StartsWith(prefix, StringComparison.Ordinal)
+            || type == prefix + "resource-scope-access-denied" || type == prefix + missingResourceCode;
+    }
 
     public static bool IsRequestFailure(Exception exception) => exception is HttpRequestException or AgentstrationApiException
         or ArgumentException or OperationCanceledException or InvalidOperationException or JsonException;

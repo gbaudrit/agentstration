@@ -79,6 +79,8 @@ public sealed partial class KnowledgeSelectionTests
     [DataRow(HttpStatusCode.NotFound, "knowledge_binding_unavailable", false)]
     [DataRow(HttpStatusCode.Forbidden, "knowledge_target_denied", true)]
     [DataRow(HttpStatusCode.Forbidden, "knowledge_version_unavailable", true)]
+    [DataRow(HttpStatusCode.Forbidden, "store_profile_version_unavailable", true)]
+    [DataRow(HttpStatusCode.NotFound, "store_profile_not_found", true)]
     [DataRow(HttpStatusCode.Conflict, "resource-version-conflict", true)]
     public async Task BindingWriteFailureRetainsOnlyCorrectableDrafts(HttpStatusCode status, string code, bool retain)
     {
@@ -98,6 +100,37 @@ public sealed partial class KnowledgeSelectionTests
         Assert.AreEqual(retain ? InitiatorIsolationMode.PerInitiatorRun : InitiatorIsolationMode.None, Isolation(page));
         Assert.AreEqual(!retain, BindingAction(page, "Save binding").HasAttribute("disabled"));
         Assert.HasCount(1, api.Writes);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Forbidden, "store_profile_version_unavailable")]
+    [DataRow(HttpStatusCode.NotFound, "store_profile_not_found")]
+    public async Task StoreProfileLookupFailureRetainsBindingDraftWithoutWriting(HttpStatusCode status, string code)
+    {
+        using var locale = new TestCultureScope("en-US");
+        using var api = new KnowledgeApi
+        {
+            ProfileVersionFailure = new(status)
+            {
+                Content = JsonContent.Create(new { code, status = (int)status, detail = "Store profile unavailable." })
+            }
+        };
+        using var context = Console(api);
+        var page = RenderVersions(context, api);
+        await page.Find(BindingRow).ClickAsync(new());
+        await BindingEditor(page).FindComponent<ClearableSelect<Guid?>>().Find("select").ChangeAsync(api.Profile.Uid.ToString());
+        await BindingEditor(page).Find("input[type=text]").InputAsync("2.1.0");
+        Assert.IsTrue(HasUnsavedBinding(page));
+        await BindingAction(page, "Save binding").ClickAsync(new());
+
+        Assert.AreEqual("/api/store-profiles/articles/versions/2.1.0?scopeRef=%2Finstance&resourceNamespace=default", api.ProfileVersionRequest);
+        Assert.IsEmpty(api.Writes);
+        var editor = BindingEditor(page);
+        Assert.IsNotEmpty(editor.FindAll("[role=alert]"));
+        Assert.AreEqual<Guid?>(api.Profile.Uid, editor.FindComponent<ClearableSelect<Guid?>>().Instance.Value);
+        Assert.AreEqual("2.1.0", editor.Find("input[type=text]").GetAttribute("value"));
+        Assert.IsFalse(BindingAction(page, "Save binding").HasAttribute("disabled"));
+        Assert.IsTrue(HasUnsavedBinding(page));
     }
 
     private static HttpResponseMessage KnowledgeFailure(HttpStatusCode status, string code) => new(status)
