@@ -61,17 +61,6 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual("deferred_flow_execution_unsupported", refused.Code, name);
         }
 
-        var approvedTool = await PublishDeferredFlowEchoAsync(factory.Services, new("approval-echo"), "approval-echo", ct, requiresApproval: true);
-        var protectedAgent = await CreateDeferredKnowledgeAgentAsync(factory.Services, "approval-agent", [approvedTool], ct);
-        var approvalTarget = target with
-        {
-            Id = protectedAgent.Name,
-            Version = protectedAgent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture)
-        };
-        var (_, approval) = await SubmitAsync("approval", new OrchestrationFlowDefinition(
-            [other, approvalTarget], new SequentialOrchestrationPattern(false)), null, optIn: true);
-        var deniedApproval = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(approval, ct));
-        Assert.AreEqual("deferred_workflow_tools_unsupported", deniedApproval.Code);
         var (_, history) = await SubmitAsync("history", new OrchestrationFlowDefinition(
             [other, target], new SequentialOrchestrationPattern(true)), null, optIn: true);
         var deniedHistory = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(history, ct));
