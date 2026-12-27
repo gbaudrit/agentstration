@@ -66,12 +66,15 @@
                 <Information Context="item">
                     @if (UsesQueryAuthoring)
                     {
-                        var exposed = tools.Any(tool => tool.QueryUid == item.Uid && tool.Managed && tool.Exposed);
-                        <CollectionValue Label="@T("Queries.Expose")">
-                            <ResourceActivationToggle Enabled="exposed" EnabledChanged="value => SetExposureAsync(item, value)"
-                                Disabled="@(busy || !CanWrite || item.ScopeRef != Owner || !item.Definition.Enabled && !exposed)"
-                                AccessibleLabel="@($"{T("Queries.Expose")} · {item.Definition.DisplayName}")" ShowLabel="false" TestId="dataset-query-expose" />
-                        </CollectionValue>
+                        var exposed = IsExposed(item);
+                        if (exposed || exposableQueries.Contains(item.Uid))
+                        {
+                            <CollectionValue Label="@T("Queries.Expose")">
+                                <ResourceActivationToggle Enabled="exposed" EnabledChanged="value => SetExposureAsync(item, value)"
+                                    Disabled="@(busy || !CanManageExposure(item))"
+                                    AccessibleLabel="@($"{T("Queries.Expose")} · {item.Definition.DisplayName}")" ShowLabel="false" TestId="dataset-query-expose" />
+                            </CollectionValue>
+                        }
                     }
                 </Information>
                 <Actions Context="item"><CollectionActions ResourceName="@item.Name">
@@ -159,6 +162,7 @@
     private IReadOnlyList<DataSourceQueryResource> queries = [];
     private IReadOnlyList<DataSourceQueryToolPublication> tools = [];
     private ResourceReference? toolSet;
+    private HashSet<Guid> exposableQueries = [];
     private IReadOnlyList<DataSourceQueryVersionResource> versions = [];
     private ResourceSnapshot<DataSourceQueryResource>? selected;
     private DataSourceQueryExecutionResult? result;
@@ -168,6 +172,9 @@
     private Exception? error;
     private ResourceScopeRef Owner => ResourceScopeRef.Parse(Context.Current?.SelectedScopeRef ?? Source.ScopeRef!.Value.Value);
     private bool CanWrite => Context.HasPermission("resources/write");
+    private bool CanManageExposure(DataSourceQueryResource query) => CanWrite && query.ScopeRef == Owner
+        && query.Governance.Origin.Kind is not (ResourceOriginKind.Pack or ResourceOriginKind.Extension);
+    private bool IsExposed(DataSourceQueryResource query) => tools.Any(tool => tool.QueryUid == query.Uid && tool.Managed && tool.Exposed);
     private bool UsesQueryAuthoring => Source.Definition.Dataset is { Structured: not null } or { Retained: false, Lifecycle.AllowDirect: true };
     private RenderFragment CollectionToolbar => @<ResourceToolbar Label="@T(ShowTools ? "Tools" : "Queries")">
         <Actions>
@@ -194,7 +201,7 @@
         if (loadedSourceKey != sourceKey)
         {
             loadedSourceKey = sourceKey; loading = true; error = null;
-            selected = null; versions = []; queries = []; tools = []; toolSet = null; result = null; selectedUid = "";
+            selected = null; versions = []; queries = []; tools = []; exposableQueries = []; toolSet = null; result = null; selectedUid = "";
             try { await LoadAsync(); } catch (Exception e) { error = e; } finally { loading = false; }
         }
         if (!ShowTools && !string.IsNullOrWhiteSpace(RequestedQuery) && ResourceScopeRef.TryParse(RequestedQueryOwner, out var requestedOwner))
@@ -211,24 +218,75 @@
     }
     private async Task LoadAsync()
     {
-        if (!ShowTools && CanWrite && UsesQueryAuthoring && Source.Definition.Enabled)
+        var source = Source;
+        var owner = Owner;
+        var sourceKey = loadedSourceKey;
+        if (!ShowTools && CanWrite && UsesQueryAuthoring && source.Definition.Enabled)
         {
-            try { await Client.EnsureDefaultQueryAsync(Source, Owner, cancellation.Token); }
+            try { await Client.EnsureDefaultQueryAsync(source, owner, cancellation.Token); }
             catch (AgentstrationApiException exception) { error = exception; }
         }
-        queries = await Client.GetQueriesAsync(Owner, Source.Uid, cancellation.Token);
-        tools = (await Client.GetQueryToolsAsync(Owner, Source.Uid, cancellation.Token)).Where(item => !item.Generic).ToArray();
-        if (ShowTools && tools.Any(item => item.QueryUid != Guid.Empty && item.Tool.ScopeRef == Owner))
+        var listedQueries = await Client.GetQueriesAsync(owner, source.Uid, cancellation.Token);
+        var listedTools = (await Client.GetQueryToolsAsync(owner, source.Uid, cancellation.Token)).Where(item => !item.Generic).ToArray();
+        if (sourceKey != loadedSourceKey) return;
+        queries = listedQueries;
+        tools = listedTools;
+        exposableQueries = [];
+
+        if (!ShowTools && UsesQueryAuthoring)
         {
-            toolSet = await (CanWrite ? Client.SynchronizeQueryToolSetAsync(Owner, Source.Uid, cancellation.Token)
-                : Client.GetQueryToolSetAsync(Owner, Source.Uid, cancellation.Token));
+            var candidates = queries.Where(query => CanManageExposure(query) && query.Definition.Enabled && !IsExposed(query)).ToArray();
+            var eligible = new System.Collections.Concurrent.ConcurrentBag<Guid>();
+            var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+            await Parallel.ForEachAsync(candidates, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = 4,
+                CancellationToken = cancellation.Token
+            }, async (query, ct) =>
+            {
+                try
+                {
+                    if (await HasOrdinaryPublicationAsync(query, ct)) eligible.Add(query.Uid);
+                }
+                catch (Exception exception) when (exception is AgentstrationApiException or HttpRequestException or JsonException)
+                {
+                    failures.Enqueue(exception);
+                }
+            });
+            if (sourceKey != loadedSourceKey) return;
+            exposableQueries = eligible.ToHashSet();
+            if (failures.TryDequeue(out var failure)) error ??= failure;
+        }
+        if (ShowTools && tools.Any(item => item.QueryUid != Guid.Empty && item.Tool.ScopeRef == owner))
+        {
+            var set = await (CanWrite ? Client.SynchronizeQueryToolSetAsync(owner, source.Uid, cancellation.Token)
+                : Client.GetQueryToolSetAsync(owner, source.Uid, cancellation.Token));
+            if (sourceKey == loadedSourceKey) toolSet = set;
         }
     }
     private Task RefreshAsync() => PerformAsync(LoadAsync);
+    private async Task<bool> HasOrdinaryPublicationAsync(DataSourceQueryResource query, CancellationToken ct)
+    {
+        var publications = await Client.GetQueryVersionsAsync(query.ScopeRef!.Value, query.Namespace, query.Name, ct);
+        // The API orders publications by newest first, independently of the working definition.
+        return publications.FirstOrDefault() is { Definition.Snapshot: null } latest && latest.QueryUid == query.Uid;
+    }
+
     private Task SetExposureAsync(DataSourceQueryResource query, bool enabled) => PerformAsync(async () =>
     {
+        if (!CanManageExposure(query) || query.Definition.Selection.SourceUid != Source.Uid || (!enabled && !IsExposed(query))) return;
+        if (enabled)
+        {
+            if (!exposableQueries.Contains(query.Uid)) return;
+            if (!await HasOrdinaryPublicationAsync(query, cancellation.Token))
+            {
+                exposableQueries.Remove(query.Uid);
+                return;
+            }
+            if (!CanManageExposure(query) || query.Definition.Selection.SourceUid != Source.Uid) return;
+        }
         await Client.SetQueryExposureAsync(query, enabled, cancellation.Token);
-        tools = (await Client.GetQueryToolsAsync(Owner, Source.Uid, cancellation.Token)).Where(item => !item.Generic).ToArray();
+        await LoadAsync();
         notice = true;
     });
     private async Task SelectQueryAsync(ChangeEventArgs args)

@@ -283,6 +283,8 @@ For an existing snapshot, Refreshing and Failed with `HasContent=true` keep the 
 
 Evaluate whether the definition is dirty when the refresh response arrives. A pristine form may adopt the new snapshot. A draft keeps its model, `EditContext`, parser state, baseline and original ETag; refresh is never an implicit save. If the server version changed, Agent retains the newer snapshot separately and displays a localized warning. Save still uses the draft's original ETag; explicit Discard adopts the newer snapshot. A failed refresh leaves every draft and its leave guard available for Retry. This guarantee concerns the in-app Refresh action; a full browser reload does not persist drafts.
 
+Snapshot query authoring associates validation messages with policy fields and retains the input while the policy is incomplete. Check the same rules at the write boundary for creation, duplication, editing and publication. History retains the displayed rows and next cursor during temporary errors. A version change or access failure clears them. The query collection and detail actions use the latest published definition to determine eligibility for managed Tool exposure. Existing exposures can be withdrawn, and Snapshot offers keep their explicit publication action.
+
 ## Verification and delivery
 
 ### Localized form validation

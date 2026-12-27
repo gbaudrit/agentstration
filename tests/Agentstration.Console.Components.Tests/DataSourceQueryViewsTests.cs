@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Agentstration.Web.Tests;
 
 [TestClass]
-public sealed class DataSourceQueryViewsTests
+public sealed partial class DataSourceQueryViewsTests
 {
     [TestMethod]
     [DataRow("en-US", "Latest published version")]
@@ -360,8 +360,19 @@ public sealed class DataSourceQueryViewsTests
         public string? PreviewedAcquisition { get; private set; }
         public DataSourceQueryExecutionRequest? Execution { get; private set; }
         public bool RejectPreview { get; init; }
-        public DataSourceQueryExposure Exposure { get; init; } = new(false, null, null);
+        public DataSourceQueryExposure Exposure { get; set; } = new(false, null, null);
         public string? ExecutionQuery { get; private set; }
+        public List<DataSourceQueryProperties> Saves { get; } = [];
+        public PublishDataSourceQueryRequest? Published { get; private set; }
+        public List<DataSourceQueryExposureRequest> ExposureWrites { get; } = [];
+        public List<string?> HistoryCursors { get; } = [];
+        public HttpStatusCode? ContinuationFailure { get; set; }
+        public bool PaginateSnapshots { get; init; }
+        public bool? PublishedSnapshot { get; set; }
+        public bool ExposeFromCollection { get; init; }
+        private DataSourceSnapshotPolicy? initialSnapshot;
+        private readonly Guid publicationUid = Guid.NewGuid();
+
 
         public DataSourceAcquisitionResource StructuredAcquisition()
         {
@@ -427,6 +438,7 @@ public sealed class DataSourceQueryViewsTests
                     }
                 }
             };
+            initialSnapshot = Query.Definition.Snapshot;
         }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -470,13 +482,33 @@ public sealed class DataSourceQueryViewsTests
                 }) : preview.Definition.Query;
                 body = new DataSourceQueryPreview(Shape(preview.Definition.Query), result, effective);
             }
-            else if (path.EndsWith("/exposure", StringComparison.Ordinal)) body = Exposure;
+            else if (path.EndsWith("/exposure", StringComparison.Ordinal))
+            {
+                if (request.Method == HttpMethod.Put)
+                {
+                    var written = (await request.Content!.ReadFromJsonAsync<DataSourceQueryExposureRequest>(ct))!;
+                    ExposureWrites.Add(written);
+                    Exposure = Exposure with { Enabled = written.Enabled };
+                }
+                body = Exposure;
+            }
             else if (path.EndsWith("/snapshots", StringComparison.Ordinal))
+            {
+                var criteria = (await request.Content!.ReadFromJsonAsync<DataSourceSnapshotSearch>(ct))!;
+                HistoryCursors.Add(criteria.Cursor);
+                if (criteria.Cursor is not null && ContinuationFailure is { } failure)
+                    return new HttpResponseMessage(failure)
+                    {
+                        Content = JsonContent.Create(new { title = "Discovery unavailable", code = failure == HttpStatusCode.UnprocessableEntity
+                            ? "data_source_query_discovery_denied" : null })
+                    };
                 body = new
                 {
-                    items = new[] { new { snapshotId = "snapshot-fixture", producingVersion = "1.0.0",
-                    publishedAt = DateTimeOffset.UnixEpoch, members = new[] { new { contribution = "direct", artifactId = "artifact-fixture" } } } }
+                    nextCursor = PaginateSnapshots && criteria.Cursor is null ? "page-2" : null,
+                    items = new[] { new { snapshotId = criteria.Cursor is null ? "snapshot-fixture" : "snapshot-next", producingVersion = "1.0.0",
+                        publishedAt = DateTimeOffset.UnixEpoch, members = new[] { new { contribution = "direct", artifactId = "artifact-fixture" } } } }
                 };
+            }
             else if (path.EndsWith("/execute", StringComparison.Ordinal))
             {
                 ExecutionQuery = request.RequestUri.Query;
@@ -509,35 +541,60 @@ public sealed class DataSourceQueryViewsTests
                         new("agentstration.beta-query-tool.v" + Publication.Version, ResourceScopeRef.Instance, ResourceNamespace.Default),
                         Query.Uid, Query.Name, Publication.Version, Publication.QueryVersion, null,
                         Definition: new("beta-query-tool", ResourceScopeRef.Instance, ResourceNamespace.Default)));
+                    if (ExposeFromCollection && Exposure.Tool is { } managedTool)
+                        publications.Add(new(managedTool, Query.Uid, Query.Name, "1.0.0", "A", null, Managed: true, Exposed: Exposure.Enabled));
                     body = publications;
                 }
             }
             else if (path.EndsWith("/versions", StringComparison.Ordinal))
             {
-                if (request.Method == HttpMethod.Post) PublishedVersion = (await request.Content!.ReadFromJsonAsync<PublishDataSourceQueryRequest>(ct))!.Version;
+                if (request.Method == HttpMethod.Post)
+                {
+                    Published = (await request.Content!.ReadFromJsonAsync<PublishDataSourceQueryRequest>(ct))!;
+                    PublishedVersion = Published.Version;
+                    PublishedSnapshot = null;
+                }
+                var publishedDefinition = PublishedSnapshot switch
+                {
+                    null => Query.Definition,
+                    true => Query.Definition with { Snapshot = initialSnapshot },
+                    false => Query.Definition with { Snapshot = null }
+                };
                 var version = new DataSourceQueryVersionResource
                 {
                     ApiVersion = ResourceApiVersions.CoreV1,
                     Kind = DataSourceResourceKinds.DataSourceQueryVersion,
                     Metadata = new() { Name = "query-version" },
                     ScopeRef = Query.ScopeRef,
-                    Uid = Guid.NewGuid(),
+                    Uid = publicationUid,
                     QueryUid = Query.Uid,
                     QueryName = Query.Name,
                     QueryGeneration = 1,
                     Version = PublishedVersion,
-                    Definition = Query.Definition,
+                    Definition = publishedDefinition,
                     DefinitionDigest = "definition",
                     ContractDigest = "contract",
                     PublishedAt = DateTimeOffset.UnixEpoch,
                     Shape = Shape(Query.Definition.Query)
                 };
-                body = request.Method == HttpMethod.Post ? version : new[] { version, version with { Version = "A" }, version with { Version = "1.0.1" } };
+                body = request.Method == HttpMethod.Post ? version : new[] { version, version with { Version = "A" },
+                    version with { Version = "1.0.1", Uid = Guid.Empty, Definition = publishedDefinition with { Snapshot = PublishedSnapshot == true ? null : publishedDefinition.Snapshot } } };
+            }
+            else if (path == "/api/datasourcequeries" && request.Method == HttpMethod.Post)
+            {
+                var created = (await request.Content!.ReadFromJsonAsync<DataSourceQueryResource>(ct))!;
+                Saves.Add(created.Definition);
+                body = created;
             }
             else if (path == "/api/datasourcequeries") body = new[] { Query };
             else
             {
-                if (request.Method == HttpMethod.Put) Query = Query with { Definition = (await request.Content!.ReadFromJsonAsync<DataSourceQueryProperties>(ct))! };
+                if (request.Method == HttpMethod.Put)
+                {
+                    var edited = (await request.Content!.ReadFromJsonAsync<DataSourceQueryProperties>(ct))!;
+                    Saves.Add(edited);
+                    Query = Query with { Definition = edited };
+                }
                 body = Query;
             }
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body, body.GetType()) };
