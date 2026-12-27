@@ -218,14 +218,15 @@ regressions and implementation smoke remain required now.
 
 ## Selected reconciliation review
 
-`Reconciliation` consumes authorized neutral impact/inventory ports. POST
-`/api/system-reconciliation/preview` reviews an exact source pair and up to 32
-explicit consumers/target version proposals. `/revalidate` recomputes current
-authorized relevant evidence against the reviewed fingerprint. Both routes read
-existing state. Compatible dynamic Query changes are no-op and incompatible contracts
-block. For a selected Model Profile generation, its Agent revision and one owned
-Direct Flow publication, the Agent and Flow family reviews can supply conditional
-execution evidence. Global coverage remains partial.
+At `/system-explorer/reconciliation`, the operator compares exact identities
+and selects consumers. `Reconciliation` uses neutral SystemGraph inventory and
+impact ports to order the selected consumers by dependency. Under
+`/api/system-reconciliation`, POST `/preview` reviews one source pair,
+1–32 explicit consumers and any proposed target versions. POST `/revalidate`
+recomputes the authorized evidence against the reviewed fingerprint.
+Neither operation writes resources or receipts.
+Compatible dynamic Query changes need no publication. Incompatible contracts
+block execution. Coverage remains partial even when a plan can execute.
 
 With a shared in-process graph reader, the initial double-checked comparison
 also supplies up to 32 authorized first pages of 200 nodes for the selected
@@ -234,21 +235,61 @@ path and pagination rules as the inventory. Separate inventory adapters
 continue to supply pages individually. Neither mode retains a projection
 between requests or replaces the independent final comparison.
 
-`/system-explorer/reconciliation` presents comparison, explicit consumer selection,
-ordered review and revalidation. Its fingerprint covers relevant identity, pin,
-current authoring ETag, relation and choice evidence; unrelated changes do not by
-themselves stale the review. During construction, a final impact observation and
-context check detect concurrent changes. Neighbor-slice hashes are not compared to
-whole-observation hashes. See [ADR-0354](../../decisions/0354-reconciliation-preview-reviews-selected-authorized-evidence.md).
-`/execute` accepts the same reviewed selections and a stable operation ID. The
-actor- and owner-scoped ledger tracks Agent adoption and then Flow publication.
-The original Flow version and active version retain their references. The operation
-routes let the same authorized actor inspect, resume or request cancellation.
-Partial outcomes preserve committed publications and unresolved outcomes remain
-retryable. Worker readiness is a separate operation. See
-[ADR-0357](../../decisions/0357-reconciliation-executes-selected-family-publications.md)
-for the exact cohort and its inter-store limits. Deferred scenario #1202 retains
-its maintainer-validation and merge gates.
+The fingerprint binds the current authorization context, relevant identities,
+pins, authoring ETags, relations, operator choices and family review evidence.
+An unrelated change need not invalidate the review. A final impact observation
+and context check detect changes during construction. Neighbor-slice hashes
+are distinct from the whole-observation hash. See
+[ADR-0354](../../decisions/0354-reconciliation-preview-reviews-selected-authorized-evidence.md).
+
+### Conditional publication and adoption
+
+Each row requires a separate review and explicit confirmation. An executable
+plan selects one or two consumers and at most one target version. A target
+version is mandatory for two consumers. The operator must supply an unused
+version for any Tool relay, ToolSet or Flow publication. Unsupported selections
+remain in preview.
+
+| Reviewed change | Actions in one confirmed plan |
+| --- | --- |
+| [Model Profile generation](../../decisions/0356-agent-model-profile-adoption-publishes-a-new-generation.md) | Compare the generation pinned by the Agent revision with the current generation of the same profile. Select that revision and one Direct Flow publication. The Agent family advances the Agent generation and publishes an immutable revision with the new profile pin. The Flow family then publishes the selected version. |
+| [Upstream Tool generation](../../decisions/0359-reconciliation-publishes-reviewed-tool-relay-versions.md) | Compare the pinned and current generations of the same upstream Tool. Select the previous relay publication and supply a higher target version. The Tools service finds the prepared single-level relay draft for the same definition and verifies its target version and upstream pin. The upstream provider must be external. Tools publishes the relay and its materialized Tool together, preserving public schemas and execution policy without weakening approval requirements. |
+| [Materialized relay Tool](../../decisions/0358-reconciliation-publishes-toolsets-with-reviewed-relays.md) | Select the old and new materialized Tools of the same relay and a ToolSet publication matching its draft. Tools publishes a ToolSet version that replaces one member pin and preserves its route, capability and all other members. |
+| [ToolSet publication](../../decisions/0360-reconciliation-publishes-prepared-agent-toolset-adoptions.md) | Select two versions of the same ToolSet and the pinned Agent revision. The target ToolSet must replace exactly one member with a compatible publication of the same relay. The next Agent generation must already be prepared with only the version of its single complete ToolSet assignment changed. The Agent family publishes that revision. Only an explicitly selected Direct Flow follows. |
+
+Relay and ToolSet changes require the same owner and namespace. A selected
+Flow must be a static Direct Flow with no graph or schema bindings. It must
+share the Agent owner and pin the source revision. Managed Flows and Flows
+with a saved draft stay in preview. The Flow family uses the exact successor
+from the Agent receipt. Earlier publications, unselected consumers and the
+active Flow version retain their references. Publication does not activate a
+version or establish Worker readiness.
+
+### Execution and recovery
+
+POST `/execute` takes the reviewed selections, expected digest and a stable
+operation ID. On first confirmation the service repeats the review and checks
+the digest. The planning ledger binds the accepted plan to the actor, owner
+scope and operation ID. Each family rechecks current authority and preconditions
+and commits its publication and action receipt together. A retry uses the same
+action ID to recover a committed result.
+
+The stores commit independently. If Flow publication fails after Agent adoption,
+the Agent revision remains published and the ledger reports both outcomes.
+A forced purge between successor validation and Flow commit can leave an
+unavailable exact reference. See
+[ADR-0357](../../decisions/0357-reconciliation-executes-selected-family-publications.md).
+
+The same authorized actor can inspect outcomes with GET `/operations/{id}`.
+POST `/operations/{id}/resume` retries an unresolved action. POST
+`/operations/{id}/cancel` stops further actions after the admitted action is
+resolved. Execution, resume and cancellation require resource write permission
+in addition to read permission.
+
+The reusable Playwright scenario #1202 remains separate from implementation.
+It can start once #1199 is Done, #2331 is complete with explicit maintainer
+acceptance of the reviewed UX revision, and all corresponding UX pull
+requests have merged into the delivery branch.
 
 ## Separate operational evidence
 

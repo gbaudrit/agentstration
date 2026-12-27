@@ -173,11 +173,15 @@ also expose the scoped `ISystemGraphStreamClient` alias of that same client for
 There is no graph database or hosted collector.
 See [Semantic SystemGraph](../data/system-graph.md) and ADR-0351, ADR-0352 and ADR-0353.
 
-`AddAgentstrationSystemGraph` also composes one `IReconciliationPreviewService`
-owned by `Reconciliation`. It uses only neutral graph/authorization ports and has
-no mutation, family lifecycle or persistence dependency. `Reconciliation.Api`
-maps preview/revalidation; both Console hosts register `ReconciliationApiClient`.
-ADR-0354 records this read-only boundary and the remaining execution prerequisites.
+`AddAgentstrationSystemGraph` registers the singleton `ReconciliationPreviewService`
+and exposes the same instance as `IReconciliationPreviewService`. Preview reads
+authorized graph and family evidence. The separate `IReconciliationExecutionService`
+coordinates confirmed actions through the Infrastructure adapter
+`IReconciliationExecutionFamilies`. The selected SQLite or PostgreSQL planning
+store supplies `IReconciliationExecutionStore` for durable operation checkpoints.
+Families own publication and action receipts. `Reconciliation.Api` maps review,
+execution and recovery routes. Both Console hosts register `ReconciliationApiClient`.
+See [Selected reconciliation review](../data/system-graph.md#selected-reconciliation-review).
 
 SystemOperations adds singleton read-model, current-authorization and family-evidence
 ports in the same composition entry point. Its core depends only on neutral
