@@ -10,10 +10,11 @@ using Agentstration.Reconciliation.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
+using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.SystemGraph;
 
-internal sealed class ReconciliationExecutionFamilies(AgentManagementService agents, FlowService flows, IResourceScopeOperations scopes,
+internal sealed class ReconciliationExecutionFamilies(AgentManagementService agents, FlowService flows, ToolSetService toolSets, IResourceScopeOperations scopes,
     ICurrentRequestContext requests, ISystemGraphAuthorization graphAuthorization) : IReconciliationExecutionFamilies
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -124,6 +125,61 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         }
     }
 
+    public async Task<ReviewedToolSetReconciliation?> ReviewToolSetAsync(ReconciliationToolSetSelection selection, CancellationToken ct)
+    {
+        var owner = selection.ToolSet.Identity.OwnerScope;
+        var ns = selection.ToolSet.Identity.Namespace;
+        if (owner != scopes.DefaultScopeRef(ToolResourceKinds.ToolSet) || selection.ToolSetVersion.Identity != selection.ToolSet.Identity
+            || selection.FromRelay.Identity.OwnerScope != owner || selection.ToRelay.Identity.OwnerScope != owner
+            || selection.FromRelay.Identity.Namespace != ns || selection.ToRelay.Identity.Namespace != ns
+            || selection.ToolSetVersion.Evidence is not { Publication: { } sourceVersion, PublicationUid: { } sourceUid })
+            return null;
+
+        try
+        {
+            var evidence = await toolSets.ReviewRelayAdoptionAsync(owner, ns, selection.ToolSet.Identity.Name,
+                sourceVersion, selection.TargetVersion, selection.FromRelay.Identity.Name, selection.ToRelay.Identity.Name, ct);
+            if (!Matches(selection.ToolSet, evidence.Draft) || evidence.Source.Uid != sourceUid
+                || !Matches(selection.FromRelay, evidence.FromRelay) || !Matches(selection.ToRelay, evidence.ToRelay))
+                return null;
+            return new(owner, selection, JsonSerializer.Serialize(evidence, Json));
+        }
+        catch (Exception exception) when (IsReviewRefusal(exception))
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> IsToolSetVisibleAsync(ReviewedToolSetReconciliation review, CancellationToken ct)
+    {
+        if (scopes.DefaultScopeRef(ToolResourceKinds.ToolSet) != review.Owner) return false;
+        var context = await graphAuthorization.GetContextAsync(ct);
+        foreach (var node in new[] { review.Selection.ToolSet, review.Selection.ToolSetVersion, review.Selection.FromRelay, review.Selection.ToRelay })
+        {
+            var access = await graphAuthorization.EvaluateAsync(node.Identity, context, ct);
+            if (!access.Discover || !access.InspectBindings) return false;
+        }
+        return true;
+    }
+
+    public async Task<ReconciliationFamilyOutcome> PublishToolSetAsync(ReviewedToolSetReconciliation review, Guid actionId, CancellationToken ct)
+    {
+        var evidence = Deserialize<ToolSetRelayAdoptionEvidence>(review.Evidence);
+        try
+        {
+            await toolSets.AdoptRelayAsync(actionId, evidence, ct);
+            return new("published", Publication: evidence.TargetVersion);
+        }
+        catch (Exception exception) when (IsReviewRefusal(exception))
+        {
+            return new("blocked", "tool-set-publication-refused");
+        }
+        catch (Exception exception) when (exception is System.Data.Common.DbException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            return new("retry-required", "action-result-unavailable");
+        }
+    }
+
     private static ReconciliationFamilyOutcome AgentOutcome(AgentModelProfileAdoptionResult result) => result.Status switch
     {
         AgentModelProfileAdoptionStatus.Published when result.Publication is { } published =>
@@ -142,11 +198,16 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         && node.Identity.Kind == version.Kind && node.Identity.Name == version.Name
         && (node.Evidence?.ETag is null || node.Evidence.ETag == version.ETag);
 
+    private static bool Matches(SystemGraphNode node, ToolSetRelayAdoptionStamp value) =>
+        node.Identity == new SystemGraphIdentity(value.Uid, value.Scope, value.Namespace, value.Kind, value.Name)
+        && node.Evidence?.Generation == value.Generation && node.Evidence.ETag == value.ETag;
+
     private Task<T> InFlowOwnerAsync<T>(ResourceScopeRef owner, Func<CancellationToken, Task<T>> action, CancellationToken ct) =>
         scopes.WriteAsync("Flow", owner, AuthorizationPermissions.ResourcesWrite, action, ct);
 
     private static bool IsReviewRefusal(Exception exception) => exception is FlowValidationException or FlowConcurrencyException or FlowNotFoundException
-        or ResourceScopeAccessDeniedException or ResourceScopePolicyException or AuthorizationDeniedException or ResourceNotFoundException;
+        or ResourceScopeAccessDeniedException or ResourceScopePolicyException or AuthorizationDeniedException or ResourceNotFoundException
+        or ToolSetValidationException or ResourceConcurrencyException;
 
     private static T Deserialize<T>(string value) where T : class => JsonSerializer.Deserialize<T>(value, Json)
         ?? throw new ReconciliationPreviewException("reconciliation_operation_unavailable");

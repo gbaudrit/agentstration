@@ -17,7 +17,7 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
     public async Task<ReconciliationPreview> PreviewAsync(ReconciliationPreviewRequest request, CancellationToken ct) =>
         (await ReviewAsync(request, ct)).Preview;
 
-    internal async Task<(ReconciliationPreview Preview, ReviewedReconciliationCohort? Cohort)> ReviewAsync(
+    internal async Task<(ReconciliationPreview Preview, ReviewedReconciliationCohort? Cohort, ReviewedToolSetReconciliation? ToolSet)> ReviewAsync(
         ReconciliationPreviewRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -108,6 +108,7 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             .OrderBy(edge => edge.Source, StringComparer.Ordinal).ThenBy(edge => edge.Target, StringComparer.Ordinal).ThenBy(edge => edge.Kind, StringComparer.Ordinal)
             .ThenBy(edge => edge.SourceField, StringComparer.Ordinal).ThenBy(edge => JsonSerializer.Serialize(edge), StringComparer.Ordinal).ToArray();
         ReviewedReconciliationCohort? cohort = null;
+        ReviewedToolSetReconciliation? toolSet = null;
         if (executionFamilies is not null && consumers.Length == request.Consumers.Count
             && FirstCohort(request, comparison.Assessment, nodes, steps, relations, blockers) is { } selection)
         {
@@ -119,6 +120,22 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
                 blockers.Remove("conditional-family-command-unavailable");
                 steps[0] = steps[0] with { Status = "ready", Reason = "profile-adoption-reviewed" };
                 steps[1] = steps[1] with { Status = "ready", Reason = "flow-publication-reviewed" };
+            }
+        }
+        if (executionFamilies is not null && consumers.Length == request.Consumers.Count
+            && ToolSetSelection(request, nodes, steps, blockers) is { } toolSetSelection)
+        {
+            toolSet = await executionFamilies.ReviewToolSetAsync(toolSetSelection, ct);
+            if (toolSet is not null)
+            {
+                blockers.Remove("execution-not-available");
+                blockers.Remove("conditional-family-command-unavailable");
+                steps[0] = steps[0] with
+                {
+                    Status = "ready",
+                    Reason = "tool-set-publication-reviewed",
+                    AfterBindings = [new(steps[0].Consumer, toolSetSelection.ToRelay.Id, "exact-dependency", toolSetSelection.SourceField)]
+                };
             }
         }
         // Bind only relevant authorized evidence and explicit choices, never the global graph digest
@@ -136,10 +153,11 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             Steps = steps,
             Blockers = blockers.ToArray(),
             AgentEvidence = cohort?.AgentEvidence,
-            FlowEvidence = cohort?.FlowEvidence
+            FlowEvidence = cohort?.FlowEvidence,
+            ToolSetEvidence = toolSet?.Evidence
         })));
         return (new(digest, finalObservation.Current.ObservedAt, comparison.Assessment, readSet, relations, steps,
-            blockers.ToArray(), cohort is not null, false), cohort);
+            blockers.ToArray(), cohort is not null || toolSet is not null, false), cohort, toolSet);
 
         IReadOnlyList<string> SelectRoots(SystemGraphChangeResult result) =>
             result.Previous.Nodes.Concat(result.Current.Nodes)
@@ -171,6 +189,24 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             return null;
 
         return new(previous, current, steps[0].AuthoringSource!, agent, steps[1].AuthoringSource!, flow, target);
+    }
+
+    private static ReconciliationToolSetSelection? ToolSetSelection(ReconciliationPreviewRequest request,
+        IReadOnlyDictionary<string, SystemGraphNode> nodes, IReadOnlyList<ReconciliationPreviewStep> steps, SortedSet<string> blockers)
+    {
+        if (steps.Count != 1 || request.TargetVersions?.Count != 1
+            || blockers.Any(reason => reason is not ("partial-coverage" or "execution-not-available" or "conditional-family-command-unavailable"))
+            || steps[0] is not { Identity.Kind: "ToolSet", Action: "publish", AuthoringSource: { Identity.Kind: "ToolSet" } draft, ProposedVersion: { } target }
+            || !nodes.TryGetValue(request.From, out var from) || from is not { State: "definition", Identity.Kind: "Tool" }
+            || !nodes.TryGetValue(request.To, out var to) || to is not { State: "definition", Identity.Kind: "Tool" }
+            || from.Identity.ResourceUid == to.Identity.ResourceUid || nodes[steps[0].Consumer] is not { State: "publication" } source)
+            return null;
+
+        var oldBindings = steps[0].BeforeBindings.Where(edge => edge.Kind == "exact-dependency"
+            && edge.SourceField?.EndsWith("].tool", StringComparison.Ordinal) == true
+            && nodes.TryGetValue(edge.Target, out var pin) && pin.Identity == from.Identity
+            && pin.Evidence?.Generation == from.Evidence?.Generation).ToArray();
+        return oldBindings is [{ SourceField: { } field }] ? new(from, to, draft, source, target, field) : null;
     }
 
     private static string AuthoringRoot(SystemGraphNode node) =>

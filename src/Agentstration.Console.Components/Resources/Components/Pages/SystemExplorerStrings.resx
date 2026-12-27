@@ -93,11 +93,12 @@
   <data name="ReconTruncated" xml:space="preserve"><value>A bounded evidence read was truncated.</value></data>
   <data name="ReconAuthoringSource" xml:space="preserve"><value>Current consumer definition</value></data>
   <data name="ReconPreviewHelp" xml:space="preserve"><value>Reviewing the plan leaves the selected resources unchanged.</value></data>
-  <data name="ReconAdoptionSelectionHelp" xml:space="preserve"><value>For Model Profile adoption, select one published Agent revision and one published Flow. Enter the new publication version for the Flow.</value></data>
-  <data name="ReconExecutable" xml:space="preserve"><value>The selected Agent and Flow actions are ready to confirm.</value></data>
+  <data name="ReconAdoptionSelectionHelp" xml:space="preserve"><value>For Model Profile adoption, select a published Agent revision and Flow, then enter a new Flow version. To adopt a published relay, compare the two relay Tools and select a ToolSet publication and a new version.</value></data>
+  <data name="ReconExecutable" xml:space="preserve"><value>The reviewed actions are ready to confirm.</value></data>
   <data name="ReconExecute" xml:space="preserve"><value>Execute reviewed plan</value></data>
   <data name="ReconConfirmExecution" xml:space="preserve"><value>Confirm execution</value></data>
   <data name="ReconExecutionConfirmMessage" xml:space="preserve"><value>The confirmed plan can adopt the Model Profile and publish the selected Flow version. Previously published revisions are preserved. Activation and Worker readiness are separate operations.</value></data>
+  <data name="ReconToolSetConfirmMessage" xml:space="preserve"><value>Publish the new ToolSet version with the reviewed relay. Existing versions and consumers keep their current bindings.</value></data>
   <data name="ReconOutcomes" xml:space="preserve"><value>Execution results</value></data>
   <data name="ReconRefreshExecution" xml:space="preserve"><value>Refresh status</value></data>
   <data name="ReconRetryExecution" xml:space="preserve"><value>Resume operation</value></data>
@@ -119,9 +120,11 @@
   <data name="ReconSkipped" xml:space="preserve"><value>Skipped</value></data>
   <data name="ReconProfileAdoptionReady" xml:space="preserve"><value>Adopt the reviewed Model Profile generation in a new Agent revision.</value></data>
   <data name="ReconFlowPublicationReady" xml:space="preserve"><value>Publish the selected Flow version with the resulting Agent revision.</value></data>
+  <data name="ReconToolSetPublicationReady" xml:space="preserve"><value>Publish the selected ToolSet version with the reviewed relay.</value></data>
   <data name="ReconMissingPublication" xml:space="preserve"><value>An earlier action did not produce the required publication.</value></data>
   <data name="ReconAdoptionRefused" xml:space="preserve"><value>The Agent family declined adoption.</value></data>
   <data name="ReconPublicationRefused" xml:space="preserve"><value>The Flow family declined publication.</value></data>
+  <data name="ReconToolSetPublicationRefused" xml:space="preserve"><value>The ToolSet could not be published with the reviewed relay.</value></data>
   <data name="OpsTitle" xml:space="preserve"><value>Operational evidence</value></data>
   <data name="OpsEnable" xml:space="preserve"><value>Enable live overlay</value></data>
   <data name="OpsLive" xml:space="preserve"><value>Live, authorized sample</value></data>

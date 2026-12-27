@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Reconciliation.Contracts;
 using Agentstration.SystemGraph;
 
@@ -24,11 +25,12 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
                 var reviewed = await preview.ReviewAsync(request.Review, cancellationToken);
                 if (!string.Equals(reviewed.Preview.Digest, request.ExpectedDigest, StringComparison.Ordinal))
                     throw new ReconciliationPreviewException("reconciliation_review_stale");
-                if (reviewed.Cohort is not { } cohort || cohort.Owner.Value != key.Scope)
+                if ((reviewed.Cohort?.Owner ?? reviewed.ToolSet?.Owner)?.Value != key.Scope)
                     throw new ReconciliationPreviewException("reconciliation_execution_unavailable");
-                var initial = new Plan(fingerprint, cohort, Guid.NewGuid(), Guid.NewGuid());
+                var initial = new Plan(fingerprint, reviewed.Cohort, Guid.NewGuid(),
+                    reviewed.Cohort is null ? null : Guid.NewGuid(), reviewed.ToolSet);
                 entry = await store.GetOrCreateAsync(key, JsonSerializer.Serialize(initial, Json),
-                    Serialize(new State(new("pending"), new("pending"))), cancellationToken);
+                    Serialize(new State(new("pending"), reviewed.Cohort is null ? null : new("pending"))), cancellationToken);
             }
             catch (Exception exception) when (exception is ReconciliationPreviewException or SystemGraphException { Code: "system_graph_changed" })
             {
@@ -79,10 +81,12 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
 
             // Admitted actions keep a stable family key. A repeat can recover the family result
             // even if the request stopped after publication and before writing this checkpoint.
-            var outcome = action == Action.Agent
-                ? await families.AdoptAsync(plan.Cohort, plan.AgentActionId, cancellationToken)
-                : await families.PublishAsync(plan.Cohort, plan.FlowActionId, state.Agent.ContinuationEvidence!, cancellationToken);
-            if (action == Action.Agent && Succeeded(outcome.Status) && outcome.ContinuationEvidence is null)
+            var outcome = plan.ToolSet is { } toolSet
+                ? await families.PublishToolSetAsync(toolSet, plan.FirstActionId, cancellationToken)
+                : action == Action.First
+                    ? await families.AdoptAsync(plan.Cohort!, plan.FirstActionId, cancellationToken)
+                    : await families.PublishAsync(plan.Cohort!, plan.SecondActionId!.Value, state.First.ContinuationEvidence!, cancellationToken);
+            if (action == Action.First && state.Second is not null && Succeeded(outcome.Status) && outcome.ContinuationEvidence is null)
                 outcome = new("retry-required", "action-result-unavailable");
             // A timed-out process may still return an authoritative family receipt. A takeover
             // may report a refusal, but it cannot prove the old writer did not commit.
@@ -144,7 +148,10 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
 
     private async Task RequireVisibilityAsync(Plan plan, CancellationToken ct)
     {
-        if (!await families.IsVisibleAsync(plan.Cohort, ct))
+        var visible = plan.ToolSet is { } toolSet
+            ? await families.IsToolSetVisibleAsync(toolSet, ct)
+            : await families.IsVisibleAsync(plan.Cohort!, ct);
+        if (!visible)
             throw new ReconciliationPreviewException("reconciliation_execution_forbidden");
     }
 
@@ -156,7 +163,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
         var review = request.Review;
         if (request.OperationId == Guid.Empty || request.ExpectedDigest is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit)
             || review is null || review.From is null or { Length: > 512 } || review.To is null or { Length: > 512 }
-            || review.Consumers is not { Count: 2 } || review.Consumers.Any(id => id is null or { Length: > 512 })
+            || review.Consumers is not { Count: 1 or 2 } || review.Consumers.Any(id => id is null or { Length: > 512 })
             || review.TargetVersions is not { Count: 1 } || review.TargetVersions.Any(pair => pair.Key.Length > 512 || pair.Value is null or { Length: > 128 }))
             throw new ReconciliationPreviewException("reconciliation_request_invalid");
         return JsonSerializer.Serialize(new
@@ -175,44 +182,60 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
 
     private static Action? Next(State state)
     {
-        if (Admitted(state.Agent.Status) || (state.Agent.Status == "pending" && !state.CancelRequested)) return Action.Agent;
-        if (Succeeded(state.Agent.Status) && (Admitted(state.Flow.Status) || (state.Flow.Status == "pending" && !state.CancelRequested)))
-            return Action.Flow;
+        if (Admitted(state.First.Status) || (state.First.Status == "pending" && !state.CancelRequested)) return Action.First;
+        if (state.Second is { } second && Succeeded(state.First.Status)
+            && (Admitted(second.Status) || (second.Status == "pending" && !state.CancelRequested)))
+            return Action.Second;
         return null;
     }
 
-    private static Step Select(State state, Action action) => action == Action.Agent ? state.Agent : state.Flow;
+    private static Step Select(State state, Action action) => action == Action.First ? state.First : state.Second!;
     private static State With(State state, Action action, Step value) =>
-        action == Action.Agent ? state with { Agent = value } : state with { Flow = value };
+        action == Action.First ? state with { First = value } : state with { Second = value };
 
     private static ReconciliationExecutionResult Present(Guid operationId, Plan plan, State state)
     {
         var next = Next(state);
         var status = next is { } action
             ? Select(state, action).Status == "retry-required" ? "retry-required" : state.CancelRequested ? "cancelling" : "running"
-            : Succeeded(state.Flow.Status) ? "completed" : state.CancelRequested ? "cancelled" : Succeeded(state.Agent.Status) ? "partial" : "failed";
-        var agent = state.Agent;
-        var flow = state.Flow;
+            : Succeeded((state.Second ?? state.First).Status) ? "completed"
+            : state.CancelRequested ? "cancelled" : Succeeded(state.First.Status) ? "partial" : "failed";
+        var first = state.First;
+        var second = state.Second;
         if (next is null)
         {
-            if (agent.Status == "pending") agent = new("cancelled");
-            if (flow.Status == "pending") flow = state.CancelRequested ? new("cancelled") : new("blocked", "prerequisite-not-published");
+            if (first.Status == "pending") first = new("cancelled");
+            if (second?.Status == "pending") second = state.CancelRequested ? new("cancelled") : new("blocked", "prerequisite-not-published");
         }
+        if (plan.ToolSet is { } toolSet)
+            return new(operationId, status,
+                [new(toolSet.Selection.ToolSetVersion.Id, "publish", first.Status, first.Reason, first.Publication)]);
+        var selection = plan.Cohort!.Selection;
         return new(operationId, status,
         [
-            new(plan.Cohort.Selection.AgentRevision.Id, "adopt", agent.Status, agent.Reason, agent.Publication),
-            new(plan.Cohort.Selection.FlowVersion.Id, "publish", flow.Status, flow.Reason, flow.Publication)
+            new(selection.AgentRevision.Id, "adopt", first.Status, first.Reason, first.Publication),
+            new(selection.FlowVersion.Id, "publish", second!.Status, second.Reason, second.Publication)
         ]);
     }
 
-    private static Plan ReadPlan(ReconciliationExecutionEntry entry) => Deserialize<Plan>(entry.PlanJson);
+    private static Plan ReadPlan(ReconciliationExecutionEntry entry)
+    {
+        var plan = Deserialize<Plan>(entry.PlanJson);
+        if ((plan.Cohort is null) == (plan.ToolSet is null) || plan.Cohort is not null && plan.SecondActionId is null)
+            throw new ReconciliationPreviewException("reconciliation_operation_unavailable");
+        return plan;
+    }
     private static T Deserialize<T>(string value) where T : class => JsonSerializer.Deserialize<T>(value, Json)
         ?? throw new ReconciliationPreviewException("reconciliation_operation_unavailable");
     private static string Serialize(State state) => JsonSerializer.Serialize(state, Json);
 
-    private enum Action { Agent, Flow }
-    private sealed record Plan(string Fingerprint, ReviewedReconciliationCohort Cohort, Guid AgentActionId, Guid FlowActionId);
+    private enum Action { First, Second }
+    private sealed record Plan(string Fingerprint, ReviewedReconciliationCohort? Cohort,
+        [property: JsonPropertyName("agentActionId")] Guid FirstActionId,
+        [property: JsonPropertyName("flowActionId")] Guid? SecondActionId,
+        ReviewedToolSetReconciliation? ToolSet = null);
     private sealed record Step(string Status, string? Reason = null, string? Publication = null, string? ContinuationEvidence = null);
     private sealed record Attempt(Guid Id, DateTimeOffset ExpiresAt);
-    private sealed record State(Step Agent, Step Flow, bool CancelRequested = false, Attempt? Attempt = null);
+    private sealed record State([property: JsonPropertyName("agent")] Step First,
+        [property: JsonPropertyName("flow")] Step? Second, bool CancelRequested = false, Attempt? Attempt = null);
 }

@@ -8,6 +8,30 @@ namespace Agentstration.Reconciliation.Tests;
 public sealed class ReconciliationExecutionTests
 {
     [TestMethod]
+    public async Task ResumingToolSetPublicationUsesTheSameFamilyActionAndNoAgentOrFlowAction()
+    {
+        var fixture = new Fixture(toolSet: true);
+        var review = await fixture.ReviewAsync();
+        Assert.IsTrue(review.CanExecute);
+        var step = review.Steps.Single();
+        Assert.AreEqual("tool-set-publication-reviewed", step.Reason);
+        Assert.AreEqual(fixture.Request.From, step.BeforeBindings.Single().Target);
+        Assert.AreEqual(fixture.Request.To, step.AfterBindings.Single().Target);
+        var command = new ReconciliationExecutionRequest(Guid.NewGuid(), fixture.Request, review.Digest);
+
+        var initial = await fixture.Service().ExecuteAsync(command, default);
+        Assert.AreEqual("retry-required", initial.Status);
+        var resumed = await fixture.Service().ResumeAsync(command.OperationId, default);
+        Assert.IsNotNull(resumed);
+        Assert.AreEqual("completed", resumed.Status);
+        Assert.AreEqual("2.0", resumed.Actions.Single().Publication);
+        Assert.AreEqual(0, fixture.AgentCalls);
+        Assert.IsEmpty(fixture.FlowKeys);
+        Assert.HasCount(2, fixture.ToolSetKeys);
+        Assert.AreEqual(fixture.ToolSetKeys[0], fixture.ToolSetKeys[1]);
+    }
+
+    [TestMethod]
     public async Task ResumingAfterAnUncertainFlowResponseRecoversTheSameActions()
     {
         var fixture = new Fixture();
@@ -121,9 +145,23 @@ public sealed class ReconciliationExecutionTests
         private readonly SystemGraphNode flow;
         private readonly SystemGraphNode version;
         private readonly SystemGraphRelation[] relations;
+        private readonly bool toolSet;
 
-        public Fixture()
+        public Fixture(bool toolSet = false)
         {
+            this.toolSet = toolSet;
+            if (toolSet)
+            {
+                previous = Node(Guid.NewGuid(), "relay-v1", "Tool", "definition", new(1, "old-relay"));
+                current = Node(Guid.NewGuid(), "relay-v2", "Tool", "definition", new(1, "new-relay"));
+                flow = Node(Guid.NewGuid(), "set", "ToolSet", "definition", new(1, "set"));
+                version = flow with { Id = "old-set-version", State = "publication", Evidence = new(1, Publication: "1.0") };
+                agent = flow;
+                revision = version;
+                relations = [new(flow.Id, version.Id, "publication"), new(version.Id, previous.Id, "exact-dependency", "members[search].tool")];
+                Request = new(previous.Id, current.Id, [version.Id], TargetVersions: new Dictionary<string, string> { [version.Id] = "2.0" });
+                return;
+            }
             current = Node(Guid.NewGuid(), "profile", "ModelProfile", "definition", new(2, "p2"));
             previous = current with { Id = "profile-old", State = "recorded-generation", Evidence = new(1) };
             agent = Node(Guid.NewGuid(), "agent", "Agent", "definition", new(1, "a1"));
@@ -146,6 +184,7 @@ public sealed class ReconciliationExecutionTests
         public string AuthorizationKey { get; set; } = "actor";
         public int AgentCalls { get; private set; }
         public List<Guid> FlowKeys { get; } = [];
+        public List<Guid> ToolSetKeys { get; } = [];
         public TaskCompletionSource AgentStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource? WaitForAgent { get; set; }
         public bool RejectSecondAgentAttempt { get; init; }
@@ -160,6 +199,14 @@ public sealed class ReconciliationExecutionTests
 
         public Task<SystemGraphChangeResult> CompareAsync(SystemGraphChangeQuery query, CancellationToken cancellationToken)
         {
+            if (toolSet)
+            {
+                var previousImpact = new SystemGraphImpactResult([previous, version],
+                    [new([previous.Id, version.Id], [relations[1]], "recorded-dependency-review")], "snapshot",
+                    DateTimeOffset.UnixEpoch, false, false, false, []);
+                var currentImpact = previousImpact with { Nodes = [current], Paths = [] };
+                return Task.FromResult(new SystemGraphChangeResult("different-identities", previousImpact, currentImpact));
+            }
             var path = new SystemGraphImpactPath([current.Id, previous.Id, revision.Id, version.Id], relations, "generation-drift");
             var result = new SystemGraphImpactResult([previous, current, agent, revision, flow, version], [path], "snapshot",
                 DateTimeOffset.UnixEpoch, false, false, false, []);
@@ -180,6 +227,18 @@ public sealed class ReconciliationExecutionTests
         public Task<ReviewedReconciliationCohort?> ReviewAsync(ReconciliationFirstCohort selection, CancellationToken cancellationToken) =>
             Task.FromResult<ReviewedReconciliationCohort?>(new(owner, selection, "agent-evidence", "flow-evidence"));
         public Task<bool> IsVisibleAsync(ReviewedReconciliationCohort cohort, CancellationToken cancellationToken) => Task.FromResult(Visible);
+
+        public Task<ReviewedToolSetReconciliation?> ReviewToolSetAsync(ReconciliationToolSetSelection selection, CancellationToken cancellationToken) =>
+            Task.FromResult<ReviewedToolSetReconciliation?>(new(owner, selection, "tool-set-evidence"));
+
+        public Task<bool> IsToolSetVisibleAsync(ReviewedToolSetReconciliation review, CancellationToken cancellationToken) => Task.FromResult(Visible);
+
+        public Task<ReconciliationFamilyOutcome> PublishToolSetAsync(ReviewedToolSetReconciliation review, Guid actionId, CancellationToken cancellationToken)
+        {
+            ToolSetKeys.Add(actionId);
+            return Task.FromResult(ToolSetKeys.Count == 1 ? new ReconciliationFamilyOutcome("retry-required")
+                : new("published", Publication: review.Selection.TargetVersion));
+        }
 
         public async Task<ReconciliationFamilyOutcome> AdoptAsync(ReviewedReconciliationCohort cohort, Guid actionId, CancellationToken cancellationToken)
         {

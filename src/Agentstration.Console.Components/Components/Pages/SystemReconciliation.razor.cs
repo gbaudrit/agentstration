@@ -248,6 +248,8 @@ public partial class SystemReconciliation
         }
     }
 
+    private bool ToolSetReady => review?.Steps is [{ Reason: "tool-set-publication-reviewed" }];
+
     private static bool IsExecutionActive(string status) => status is "pending" or "running" or "cancelling" or "retry-required";
 
     private string ExecutionConsumer(string id)
@@ -284,6 +286,7 @@ public partial class SystemReconciliation
         "contract-mismatch" => "ReconMismatch",
         "profile-adoption-reviewed" => "ReconProfileAdoptionReady",
         "flow-publication-reviewed" => "ReconFlowPublicationReady",
+        "tool-set-publication-reviewed" => "ReconToolSetPublicationReady",
         "agent-adoption-policy-unavailable" => "ReconAgentUnavailable",
         "conditional-family-command-unavailable" => "ReconConditionalUnavailable",
         "source-unavailable" or "selection-unavailable" => "ReconUnavailable",
@@ -295,6 +298,7 @@ public partial class SystemReconciliation
         "prerequisite-not-published" => "ReconMissingPublication",
         "agent-adoption-refused" => "ReconAdoptionRefused",
         "flow-publication-refused" => "ReconPublicationRefused",
+        "tool-set-publication-refused" => "ReconToolSetPublicationRefused",
         "review-stale" => "ReconStaleExecution",
         _ => "ReconUnknown"
     });

@@ -497,3 +497,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 356. [ADR-0356 — Agent Model Profile adoption publishes a new generation](0356-agent-model-profile-adoption-publishes-a-new-generation.md)
 
 357. [ADR-0357 — Reconciliation executes selected family publications](0357-reconciliation-executes-selected-family-publications.md)
+
+358. [ADR-0358 — Reconciliation publishes ToolSets with reviewed relays](0358-reconciliation-publishes-toolsets-with-reviewed-relays.md)

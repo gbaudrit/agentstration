@@ -10,6 +10,11 @@ public sealed record ReconciliationFirstCohort(SystemGraphNode PreviousProfile, 
 public sealed record ReviewedReconciliationCohort(ResourceScopeRef Owner, ReconciliationFirstCohort Selection,
     string AgentEvidence, string FlowEvidence);
 
+public sealed record ReconciliationToolSetSelection(SystemGraphNode FromRelay, SystemGraphNode ToRelay,
+    SystemGraphNode ToolSet, SystemGraphNode ToolSetVersion, string TargetVersion, string SourceField);
+
+public sealed record ReviewedToolSetReconciliation(ResourceScopeRef Owner, ReconciliationToolSetSelection Selection, string Evidence);
+
 public sealed record ReconciliationFamilyOutcome(string Status, string? Reason = null, string? Publication = null,
     string? ContinuationEvidence = null);
 
@@ -21,4 +26,8 @@ public interface IReconciliationExecutionFamilies
     Task<ReconciliationFamilyOutcome> AdoptAsync(ReviewedReconciliationCohort cohort, Guid actionId, CancellationToken cancellationToken);
     Task<ReconciliationFamilyOutcome> PublishAsync(ReviewedReconciliationCohort cohort, Guid actionId, string adoptionReceipt,
         CancellationToken cancellationToken);
+
+    Task<ReviewedToolSetReconciliation?> ReviewToolSetAsync(ReconciliationToolSetSelection selection, CancellationToken cancellationToken);
+    Task<bool> IsToolSetVisibleAsync(ReviewedToolSetReconciliation review, CancellationToken cancellationToken);
+    Task<ReconciliationFamilyOutcome> PublishToolSetAsync(ReviewedToolSetReconciliation review, Guid actionId, CancellationToken cancellationToken);
 }
