@@ -23,5 +23,15 @@
     "Hindsight__AllowedClients__0": "agentstration-development",
     "Hindsight__AllowedHosts__0": "localhost",
     "Hindsight__ReflectEnabled": "false"
+  },
+  "ci": {
+    "sharedPaths": [
+      "asc/src/Agentstration.Asc.Abstractions/**",
+      "asc/src/Agentstration.Asc.Aep/**",
+      "asc/src/Agentstration.Asc.Server/**",
+      "asc/src/Agentstration.Asc.Xml/**",
+      "asc/Directory.Build.props",
+      "asc/Directory.Packages.props"
+    ]
   }
 }
