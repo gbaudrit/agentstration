@@ -23,6 +23,6 @@
     "pretest": "node generate-resource-icons.mjs"
   },
   "overrides": {
-    "postcss-selector-parser": "7.1.6"
+    "postcss-selector-parser": "7.1.8"
   }
 }
