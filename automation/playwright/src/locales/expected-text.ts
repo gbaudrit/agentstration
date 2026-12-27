@@ -352,6 +352,11 @@ export const CollectionTextByLocale = {
   'fr-FR': { scope: 'Périmètre propriétaire', state: 'État', actions: 'Actions', unknown: 'Inconnu', scopeTypes: ['Instance', 'Tenant', 'Espace de travail'], joinedScopeTypes: ['Instance', 'Tenant', 'Workspace'] },
 } as const;
 
+export const CopyFeedbackByLocale = {
+  'en-US': { denied: 'Copy unavailable. Select the value to copy it.', copied: 'Copied' },
+  'fr-FR': { denied: 'Copie indisponible. Sélectionnez la valeur pour la copier.', copied: 'Copié' },
+} as const;
+
 export const CollectionVersionTextByLocale = {
   'en-US': { version: 'Version', active: 'Published version', draft: 'Draft version', generation: 'Generation', targetArchive: 'Target archive version', open: 'Open', editDefinition: 'Edit definition', configure: 'Configure' },
   'fr-FR': { version: 'Version', active: 'Version publiée', draft: 'Version du brouillon', generation: 'Génération', targetArchive: 'Version cible de l’archive', open: 'Ouvrir', editDefinition: 'Modifier la définition', configure: 'Configurer' },
