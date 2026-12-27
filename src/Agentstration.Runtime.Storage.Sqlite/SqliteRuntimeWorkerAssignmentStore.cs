@@ -65,7 +65,7 @@ internal static class RuntimeWorkerAssignmentModel
 public sealed class SqliteRuntimeWorkerAssignmentStore(
     IDbContextFactory<RuntimeRunDbContext> contextFactory, IRuntimeAssignmentPayloadPersistence? payloads = null, TimeProvider? timeProvider = null) : IRuntimeWorkerAssignmentStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -136,6 +136,11 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var etag = NewETag();
         context.WorkerAssignments.Add(ToDocument(assignment, etag, null));
         try { await context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException exception) when (exception.InnerException is Microsoft.Data.Sqlite.SqliteException
+        { SqliteExtendedErrorCode: 2067 })
+        {
+            throw new RuntimeAssignmentTargetConflictException();
+        }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return new StoredRuntimeWorkerAssignment(assignment, etag);
     }
@@ -615,7 +620,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         var assignment = Deserialize(document).Value;
         var eligible = interruptedFlow
             ? assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun
-                && assignment.ExecutionMaterialVersion == RuntimeExecutionMaterialVersions.DurableGraph
+                && RuntimeExecutionMaterialVersions.SupportsGraphRecovery(assignment.ExecutionMaterialVersion)
                 && assignment.State == RuntimeAssignmentState.Failed
                 && assignment.CurrentAttempt?.State is RuntimeAssignmentAttemptState.Interrupted or RuntimeAssignmentAttemptState.Failed
             : assignment.State == RuntimeAssignmentState.Succeeded
@@ -935,7 +940,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             ?? throw new InvalidOperationException($"Stored runtime run '{document.RunId}' is invalid.");
         if (run.Status.State.IsTerminal() && run.Status.State != RuntimeRunState.Cancelled) return;
         var usage = assignment.DeferredBatch is not null || state.IsTerminal() || state == RuntimeRunState.WaitingForTool
-            ? assignment.GetRuntimeRunUsage() : null;
+            ? assignment.GetRuntimeRunUsage(await ReadModelCallsAsync(context, assignment, cancellationToken)) : null;
         var status = run.Status with
         {
             State = state,
@@ -954,6 +959,18 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
         document.ETag = etag;
         document.UpdatedAt = now.UtcTicks;
         document.Payload = JsonSerializer.Serialize(run with { Status = status, ETag = etag }, JsonOptions);
+    }
+
+    private static async Task<RuntimeModelCall[]> ReadModelCallsAsync(RuntimeRunDbContext context,
+        RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
+    {
+        var documents = await context.Events.FromSql($"""
+            SELECT * FROM "RuntimeRunEvents"
+            WHERE "ScopeRef" = {assignment.ExecutionScopeRef.Value} AND "RunId" = {assignment.TargetRunId}
+                AND json_extract("Payload", '$.kind') = 'ModelCallCompleted'
+            """).AsNoTracking().OrderBy(entry => entry.Sequence).Select(entry => entry.Payload).ToArrayAsync(cancellationToken);
+        return documents.Select(payload => JsonSerializer.Deserialize<RuntimeRunEvent>(payload, JsonOptions)?.ModelCall)
+            .OfType<RuntimeModelCall>().ToArray();
     }
 
     private static async Task AppendRunStateEventAsync(

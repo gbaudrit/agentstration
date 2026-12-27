@@ -1,0 +1,9 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: nantes-news-http
+definition:
+  version: 1.0.0
+  displayName: Nantes - News via HTTP
+  description: Creates a local Ollama Agent that reads the raw Google News RSS response through a direct HTTP Tool call.
+  targetScope: instance

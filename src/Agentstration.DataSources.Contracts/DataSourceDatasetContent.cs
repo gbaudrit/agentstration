@@ -11,7 +11,7 @@ public static class DataSourceDatasetContent
     {
         if (acquisition.ExpandedArtifacts is not { } expanded)
         {
-            var count = acquisition.Publication?.DataSpace?.Members.Count;
+            var count = acquisition.Publication?.Store?.Members.Count;
             if (count is not null && records.GetArrayLength() != count)
                 throw new ArgumentException("Consumed record count differs from the accepted publication.", nameof(records));
             var maximumRecords = count ?? StorageRecordSets.MaximumRecords;

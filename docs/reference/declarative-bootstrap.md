@@ -479,7 +479,7 @@ existing `https` and `https-NoBootstrap` profiles retain their PairingCode/manua
 settings. For a separately managed external extension, configure trust explicitly
 and select SharedKeyFile mode rather than relying on those default profiles.
 
-AppHost forwards dependency timeouts, ordered scoped `InitialApplications`,
+AppHost forwards dependency timeouts, AEP descriptor discovery settings, ordered scoped `InitialApplications`,
 effective enrollment mode gates, `AutoEnrollmentLevel`, and external extension
 trust metadata. Its launch profile still owns catalog path resolution and initial
 activation, and its generated key files remain authoritative for bundled
@@ -500,6 +500,7 @@ variables use double underscores in place of colons):
     "Aep": {
       "EnrollmentMode": "SharedKeyFile",
       "Enrollment": { "AutoEnrollmentLevel": "/instance" },
+      "Discovery": { "Timeout": "00:05:00", "RetryCount": 2 },
       "Transport": {
         "AllowedHttpHosts": ["localhost"],
         "AllowedPrivateNetworkHosts": ["localhost"]
@@ -997,9 +998,99 @@ Vault, Secret and Schema handlers compose with Storage, DataSource and Knowledge
 A Schema may declare `definition.publishVersion`; publication delegates to the normal
 immutable Schema service.
 
+Declare `StoreProfileDefinition` and `Knowledge` publications before their
+`KnowledgeBinding`. Preview checks each unit's `storePolicy.minimumRemoval`
+against the selected profile, including a profile planned in the same application.
+For local content Stores, `activeData` requires `local-content` version `1.1.0`
+and the `store.delete` operation alongside `store.ensure`. If preview cannot verify
+a required removal guarantee, resolve the Storage dependency before applying the binding.
+
+An Agent can select a published Knowledge binding by resource name and Knowledge
+version. Each operation selection names the Knowledge unit key and the approved
+offer name. Declare the Agent after the binding and its `toolOffers`. Optional
+requirements can omit their binding and selections. `contextProviders` selects
+already published providers by name on the same binding.
+
+```yaml
+knowledgeRequirements:
+  - key: investigation
+    required: true
+    binding: { name: investigations-local }
+    version: 1.0.0
+    operations: [{ unit: documentation, name: list }]
+privateStoreRequirements:
+  - key: notes
+    knowledgeKey: investigation
+    profile: { name: investigation-content }
+    version: 1.0.0
+    policy:
+      visibility: private
+      lifetime: contextual
+      contextScope: runtimeRun
+      isolation: perInitiatorRun
+    operations: [{ operation: list, profile: asc.content/1, profileVersion: 1.0.0 }]
+```
+
+Relative references resolve in the Agent's scope and namespace. Use an explicit
+`scopeRef` and namespace to select an existing authorized resource elsewhere.
+The Agent pins the resolved publication, binding, unit identifiers, Tool offer
+and Store profile. Bootstrap preserves the binding identifiers on reapplication.
+Admission resolves the Store once it has the required context and origin.
+
+For a Data Source unit, `useDefaultQueryTool: true` selects the exact exposed
+default Query Tool for that source. Declare the unit with the native `query`
+operation and place `DataSourceQueryExposure` before the Knowledge binding.
+Preview can defer resolution until that exposure is applied. Bootstrap records
+the resolved Tool reference in the binding and compares it on reapplication.
+Use `publishedQueryTool` to select an explicitly published custom Tool.
+
+For direct acquisition in the Data Source's own execution scope, declare
+`{ operation: acquire }` on the unit and its binding. Select it explicitly
+in `toolOffers`, then select its reviewed name on the Agent. No Query Tool
+is required. For the offline investigation profile, the binding entry is
+`{ unit: reference-feed, operation: { operation: acquire } }` and the Agent
+selection is `{ unit: reference-feed, name: acquire }`. Review and admission
+do not start the Flow. A deferred call uses the saved parameters and current
+permissions. It returns only the success status and artifact count. Sources
+that require a discovery target cannot be selected this way.
+
+A `Projection` names its Data Sources and published Flow. For a structured output,
+give it the same `materializationBinding` declaration used by a structured Data
+Source. Select the destination Store and adopted `modelVersion` alongside the
+named materialization and its publication version. The mapping determines the
+target EntitySet. Declare any new destination and mapping before the Projection.
+
+Add a `StoreProducerBinding` after the structured Data Source or Projection to
+configure refresh and reserve the producer's EntitySet.
+
+```yaml
+apiVersion: agentstration.io/v1
+kind: StoreProducerBinding
+metadata: { name: rss-articles-producer }
+definition:
+  store: { name: rss-2-0-articles }
+  producer: { kind: DataSource, name: rss-2-0-actualites }
+  modelVersion: 1.0.0
+  entitySet: RssItems
+  freshness: { maximumAge: '01:00:00', refreshOnDemand: true }
+```
+
+The Store belongs to the Bootstrap target scope. The producer's compiled
+destination and mapping must match the adopted model and declared EntitySet.
+Bootstrap checks overlapping write scopes and preserves the existing receipt on
+reapplication. Change existing configurations through the corresponding resource
+management service.
+
 The [Nantes RSS, OpenAPI and Knowledge profile](https://github.com/gbaudrit/agentstration/blob/main/deploy/bootstrap/profiles/rss-2-0-complete/README.md)
-materializes both sources in separate Data Spaces backed by PostgreSQL JSONB and
-projects their acquisitions into one Knowledge Source.
+materializes both sources in separate Stores backed by PostgreSQL JSONB. It
+publishes a Knowledge definition with one unit per source and an Agent using
+both query offers, a local Ollama model and the installed Hindsight recall profile.
+
+A `StoreToolActivation` document can enable a discovered extension Tool
+for an operation of an exact published Instance Store Profile. Declare it after
+the Store Profile publication. Bootstrap verifies the operation mapping, Tool
+schema, and ownership by the profile's extension before enabling the Tool.
+An already enabled Tool is skipped. Calls still require an admitted Store binding.
 
 A `DataSourceQueryExposure` declares the initial exposure of the default `get`
 Query as a Tool. Its metadata name and namespace identify the Data Source in
@@ -1023,8 +1114,8 @@ ToolSet is skipped on subsequent applications.
 ```yaml
 dataset:
   storage:
-    resourceRef: {name: nantes-alertes-jsonb}
-  documentCollection: alertes
+    resourceRef: {name: nantes-alertes-content}
+  rule: {read: true, write: true, list: true, stat: true, prefix: ""}
   acquisition:
     operation:
       resourceRef: {name: nantes-operations, output: alertes}
@@ -1039,8 +1130,14 @@ permissions. Missing, wrong-kind, ambiguous and unsupported forward references f
 Type selectors also require `version`; extension-owned types continue to use
 `extensionContribution`. Storage `connectedService.resourceRef` resolves its exact
 revision and type; each explicit `{requirementId, exportName}` mapping resolves the
-complete authoritative export descriptor. `documentCollection` resolves a unique
-collection name within the selected Storage, never across storages.
+complete authoritative export descriptor.
+
+This example stores content directly. Structured ingestion instead uses
+`materializationBinding` with the selected Store and adopted model. A Storage
+manifest with `definition.collections` fails preview with
+`bootstrap_storage_collections_require_store`, even for an empty list.
+A dataset with `documentCollection` or `documentCollectionUid` fails with
+`bootstrap_dataset_collection_retired`. See [updating existing configurations](storages.md#updating-existing-configurations).
 
 An explicit `ConnectedServiceOperationDiscovery` instruction declares
 `connectedService: {resourceRef: {name: ...}}` and an `operations` array of

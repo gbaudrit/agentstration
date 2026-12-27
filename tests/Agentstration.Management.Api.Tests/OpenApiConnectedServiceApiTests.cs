@@ -75,7 +75,7 @@ public sealed partial class ConnectedServiceApiTests
         });
         await using var factory = Factory().WithWebHostBuilder(builder =>
         {
-            AwpTestWorker.Configure(builder);
+            AwpTestHostConfiguration.Configure(builder);
             builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "https://localhost");
             builder.ConfigureTestServices(services =>
             {

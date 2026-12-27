@@ -175,11 +175,11 @@ public static class OpenApiConfiguration
         operation.Description ??= contract.Description;
         operation.Responses ??= new OpenApiResponses();
 
-        if (HasContent(operation, contract.StatusCode)) return;
         if (contract.StatusCode != StatusCodes.Status200OK
             && operation.Responses.TryGetValue("200", out var inferred)
             && inferred is OpenApiResponse { Content.Count: 0 })
             operation.Responses.Remove("200");
+        if (HasContent(operation, contract.StatusCode)) return;
 
         var statusCode = contract.StatusCode.ToString(CultureInfo.InvariantCulture);
         if (contract.BodyType is null)
@@ -285,6 +285,7 @@ public static class OpenApiConfiguration
         if (value.StartsWith("/api/work/workitems", StringComparison.Ordinal)) return "Work";
         if (value.StartsWith("/api/tasks", StringComparison.Ordinal)) return "Work operations";
         if (value.StartsWith("/api/runtime", StringComparison.Ordinal)) return "Runtime";
+        if (value.StartsWith("/api/execution-comparisons", StringComparison.Ordinal)) return "Execution comparisons";
         if (value.StartsWith("/api/flows", StringComparison.Ordinal)
             || value.StartsWith("/api/flowruns", StringComparison.Ordinal)
             || value.Contains("/flows", StringComparison.Ordinal)) return "Flows";

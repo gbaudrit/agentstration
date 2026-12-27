@@ -16,7 +16,7 @@
         @if (StartedAt is { } start) { <span>@Localizer["OperationProgress.Since", start.ToLocalTime().ToString("g")]</span> }
         @if (ErrorCode is { } errorCode)
         {
-            var diagnostic = Localizer[$"OperationProgress.Error.{(errorCode == "data_space_provider_provider_unavailable" ? "data_space_provider_unavailable" : errorCode)}"];
+            var diagnostic = Localizer[$"OperationProgress.Error.{(errorCode == "store_provider_provider_unavailable" ? "store_provider_unavailable" : errorCode)}"];
             @if (!diagnostic.ResourceNotFound) { <span>@diagnostic.Value</span> }
             else if (!string.IsNullOrWhiteSpace(ErrorMessage)) { <span>@ErrorMessage</span> }
             <code>@errorCode</code>

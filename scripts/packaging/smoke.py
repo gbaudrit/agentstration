@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Smoke a staged OCI image without any cloud credential or model request."""
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,15 @@ def wait_for_health(base, timeout_seconds=60):
             time.sleep(1)
 
 
+def write_smoke_environment(path, entry):
+    settings = dict(smoke_environment(entry))
+    if entry["id"] == "hindsight":
+        settings["Hindsight__BankIdentityKey"] = base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    with open(path, "x", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
+        for name, value in settings.items():
+            stream.write(f"{name}={value}\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--delivery", required=True, type=Path)
@@ -59,15 +69,15 @@ def main():
         key_path = Path(temporary) / "key"
         with open(key_path, "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
             output.write(key)
-        configuration = []
-        for setting, value in smoke_environment(delivery_entry(delivery)).items():
-            configuration.extend(["--env", setting + "=" + value])
+        environment = Path(temporary) / "extension.env"
+        write_smoke_environment(environment, delivery_entry(delivery))
         try:
             subprocess.run(["docker", "run", "--detach", "--name", name,
                             "--user", f"{os.getuid()}:{os.getgid()}", "--publish", "127.0.0.1::8080",
                             "--mount", f"type=bind,source={key_path},target=/run/secrets/aep-key,readonly",
                             "--env", "Aep__EnrollmentMode=SharedKeyFile",
-                            "--env", "Aep__SharedKeyFile__Path=/run/secrets/aep-key", *configuration, args.image], check=True)
+                            "--env", "Aep__SharedKeyFile__Path=/run/secrets/aep-key",
+                            "--env-file", str(environment), args.image], check=True)
             for iteration in range(2):
                 # Docker can allocate a new ephemeral host port when the container restarts.
                 container = json.loads(subprocess.check_output(["docker", "inspect", name], text=True))[0]

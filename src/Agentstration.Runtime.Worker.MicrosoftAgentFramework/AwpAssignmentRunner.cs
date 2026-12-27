@@ -74,11 +74,20 @@ internal sealed class AwpAssignmentRunner(
             await client.CompleteAsync(new(session.Context, new(Guid.NewGuid()), null), stoppingToken);
             activity?.SetStatus(ActivityStatusCode.Ok, "waiting_for_input");
         }
+        catch (AwpContextSuspendedException)
+        {
+            activity?.SetStatus(ActivityStatusCode.Ok, "waiting_for_context");
+        }
         catch (OperationCanceledException) when (cancellationRequested && session.CanStartMutation())
         {
             activity?.SetStatus(ActivityStatusCode.Error, "assignment_cancelled");
             await TryFailAsync(session, AwpExecutionFailureKind.Cancelled, "assignment_cancelled",
                 "The authoritative server requested cancellation.", stoppingToken);
+        }
+        catch (AwpClientException exception) when (exception.Code == AwpErrorCodes.AssignmentCancelled && session.CanStartMutation())
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Code);
+            await TryFailAsync(session, AwpExecutionFailureKind.Cancelled, exception.Code, exception.Message, stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested && session.CanStartMutation())
         {

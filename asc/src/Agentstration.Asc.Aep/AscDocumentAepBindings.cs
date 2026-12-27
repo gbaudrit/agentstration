@@ -32,9 +32,10 @@ public sealed class AscDocumentAepBindings(IAscDocumentAepBindingFactory factory
     public async Task<AepStorageBindingLease> ConfigureAsync(AepStorageBindingRequest request, ClaimsPrincipal caller, CancellationToken ct)
     {
         var subject = Subject(caller);
+        AscValidation.Require(request.OperationSelection is null, "forbidden", "An operation selection requires an operation binding.");
         AscValidation.Require(canConfigure(caller), "forbidden", "The caller cannot configure document bindings.");
         var version = factory.Contributions.SingleOrDefault(c => c.Id == request.ContributionId)?.Versions.SingleOrDefault(v => v.Version == request.Version);
-        AscValidation.Require(version?.Documents is not null && version.Asc.Profile == AscDocuments.Profile
+        AscValidation.Require(version?.Documents is not null && version.Asc?.Profile == AscDocuments.Profile
             && AepStorageProtocol.Digest(version) == request.Digest, "incompatible_provider", "The exact document contribution is unavailable.");
         var now = clock.GetUtcNow();
         var deadline = now.Add(limits.DocumentBindingLifetime);

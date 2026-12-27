@@ -198,10 +198,10 @@ public sealed partial class SourceSampleLifecycleTests
             fixture.Access.Setup(port => port.EvaluateAsync(new(source.Uid, fixture.Scope, source.Namespace, source.Kind, source.Generation),
                 workspace, ResourceAccessAction.Use, It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceAccessDecision(true, ResourceAccessDecisionReasons.SameScope));
         var sources = authoring.KnowledgeSources();
-        var draft = new KnowledgeSourceResource
+        var draft = new ProjectionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = owner,
             Metadata = new() { Name = "native-draft" },
             Definition = new()
@@ -212,14 +212,12 @@ public sealed partial class SourceSampleLifecycleTests
                 DataSources = [new() { Name = "dataset", DataSource = new(source.Name, fixture.Scope) }]
             }
         };
-        var id = new KnowledgeSourceId(draft.Name, ScopeRef: owner);
+        var id = new ProjectionId(draft.Name, ScopeRef: owner);
 
         var created = await sources.CreateAsync(draft, default);
         var readiness = await sources.GetReadinessAsync(id, default);
         var edited = await sources.PutAsync(id, draft.Definition with { DisplayName = "Edited draft" }, created.ETag, default);
-        var enable = await Assert.ThrowsExactlyAsync<KnowledgeSourceValidationException>(() => sources.SetEnabledAsync(id, true, edited.ETag, default));
-        var putEnabled = await Assert.ThrowsExactlyAsync<KnowledgeSourceValidationException>(() =>
-            sources.PutAsync(id, edited.Value.Definition with { Enabled = true }, edited.ETag, default));
+        var enabled = await sources.SetEnabledAsync(id, true, edited.ETag, default);
         var foreign = draft.Definition with
         {
             DataSources = [draft.Definition.DataSources[0], new() { Name = "foreign", DataSource = new("foreign", ResourceScopeRef.Workspace(Guid.NewGuid())) }]
@@ -234,19 +232,19 @@ public sealed partial class SourceSampleLifecycleTests
             draft with { Metadata = new() { Name = "missing-flow-draft" }, Definition = missing }, default));
 
         Assert.IsFalse(created.Value.Definition.Enabled);
-        Assert.IsNull(created.Value.Composition);
+        Assert.IsNotNull(created.Value.Composition);
         Assert.AreEqual(source.Name, created.Value.Definition.DataSources.Single().DataSource.Name);
         Assert.AreEqual("False", created.Value.Status!.Conditions.Single(condition => condition.Type == "Ready").Status);
         Assert.IsFalse(readiness.Ready);
         Assert.IsFalse(readiness.Enabled);
         Assert.AreEqual("Edited draft", edited.Value.Definition.DisplayName);
-        Assert.IsNull(edited.Value.Composition);
-        Assert.AreEqual("knowledge_projection_dataset_input_unsupported", enable.Code);
-        Assert.AreEqual(enable.Code, putEnabled.Code);
+        Assert.IsNotNull(edited.Value.Composition);
+        Assert.IsTrue(enabled.Value.Definition.Enabled);
+        Assert.AreEqual(edited.Value.Composition.DependencyHash, enabled.Value.Composition?.DependencyHash);
         Assert.AreEqual("knowledge_source_flow_unavailable", missingFlow.Code);
-        var retained = (await fixture.Resources.ListExactAsync<KnowledgeSourceResource>(owner, draft.Kind, 0, 100, default)).Single().Value;
-        Assert.AreEqual(edited.Value, retained);
-        Assert.AreEqual(2, fixture.Resources.Writes);
+        var retained = (await fixture.Resources.ListExactAsync<ProjectionResource>(owner, draft.Kind, 0, 100, default)).Single().Value;
+        Assert.AreEqual(enabled.Value, retained);
+        Assert.AreEqual(3, fixture.Resources.Writes);
     }
 
     private sealed class Authoring
@@ -401,7 +399,7 @@ public sealed partial class SourceSampleLifecycleTests
         public KnowledgePreviewService Preview { get; }
         public DataSourceDatasetCompositionService Compositions { get; }
 
-        public KnowledgeSourceManagementService KnowledgeSources()
+        public ProjectionCompositionService KnowledgeSources()
         {
             fixture.Authorization.Setup(port => port.EnsurePermissionAsync(fixture.Owner, AuthorizationPermissions.ResourcesWrite, It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);

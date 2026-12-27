@@ -49,7 +49,7 @@ internal static class KnowledgeToolNavigation
         catch (AgentstrationApiException) { return (null, null); }
     }
 
-    private static async Task<KnowledgeSourceResource?> ResolveSourceAsync(
+    private static async Task<ProjectionResource?> ResolveSourceAsync(
         IServiceProvider services, ResourceMetadata metadata, CancellationToken cancellationToken)
     {
         if (!metadata.Annotations.TryGetValue(SourceName, out var name) || string.IsNullOrWhiteSpace(name)
@@ -70,7 +70,7 @@ internal static class KnowledgeToolNavigation
     }
 
     private static async Task<string?> ToolSetHrefAsync(
-        IServiceProvider services, KnowledgeSourceResource source, ResourceScopeRef owner, CancellationToken cancellationToken)
+        IServiceProvider services, ProjectionResource source, ResourceScopeRef owner, CancellationToken cancellationToken)
     {
         if (services.GetService<IToolSetsClient>() is not { } client) return null;
         var name = source.Name + ".access";
@@ -85,6 +85,6 @@ internal static class KnowledgeToolNavigation
         catch (AgentstrationApiException) { return null; }
     }
 
-    private static string SourceHref(IServiceProvider services, KnowledgeSourceResource source) =>
-        ResourceOwnershipContext.Resource(services, "/knowledge-sources", source.Name, source.Namespace, source.ScopeRef) + "&toolsView=published#tools";
+    private static string SourceHref(IServiceProvider services, ProjectionResource source) =>
+        ResourceOwnershipContext.Resource(services, "/data-projections", source.Name, source.Namespace, source.ScopeRef) + "&toolsView=published#tools";
 }

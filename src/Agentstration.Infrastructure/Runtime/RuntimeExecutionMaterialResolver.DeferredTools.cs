@@ -1,3 +1,5 @@
+using Agentstration.Agents;
+using Agentstration.Infrastructure.Knowledge;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Tools;
@@ -24,6 +26,12 @@ public sealed partial class RuntimeExecutionMaterialResolver
                     "A deferred Tool must be a published ToolDefinition.");
             selected.Add(reference);
         }
+        if (knowledge is not null)
+        {
+            try { selected.AddRange(await knowledge.DeferredBoundToolsAsync(agent, cancellationToken)); }
+            catch (AgentDefinitionValidationException exception)
+            { throw new RuntimeExecutionMaterialException(exception.Code, exception.Message); }
+        }
         return selected;
     }
 
@@ -36,19 +44,27 @@ public sealed partial class RuntimeExecutionMaterialResolver
         var deferredIds = new List<string>(pins.Count);
         foreach (var pin in pins)
         {
+            var knowledgeTool = pin.Id.StartsWith(RuntimeKnowledgeAdmission.DeferredReferencePrefix, StringComparison.Ordinal);
             var tool = material.Agent.Tools.SingleOrDefault(value => value.Uid == pin.Uid
                 && value.Generation == pin.Generation && value.ScopeRef == pin.ScopeRef
-                && value.Namespace == pin.Namespace && value.Execution?.Deferred == true);
+                && value.Namespace == pin.Namespace
+                && (knowledgeTool
+                    ? (value.RequiresBoundApproval || value.KnowledgeDataSource is not null && value.Execution?.Deferred == true)
+                        && RuntimeKnowledgeAdmission.DeferredReferencePrefix + value.Name == pin.Id
+                    : value.Execution?.Deferred == true && value.Id == pin.Id));
             if (tool is null) throw InvalidSelection();
             deferredIds.Add(tool.Id);
         }
+
+        if (material.Agent.Tools.Any(tool => tool.RequiresBoundApproval && !deferredIds.Contains(tool.Id, StringComparer.Ordinal)))
+            throw InvalidSelection();
 
         return material with { DeferredToolIds = deferredIds, DeferredResume = ReadDeferredToolResume(assignment) };
     }
 
     private RuntimeDeferredToolResume? ReadDeferredToolResume(RuntimeWorkerAssignment assignment)
     {
-        if (assignment.DeferredBatch is { Next: null } batch && deferredPayloads is not null)
+        if (assignment.DeferredBatch is { Next: null, PreparationKey: null } batch && deferredPayloads is not null)
         {
             var results = batch.Calls.Select(call => new RuntimeDeferredToolResult(call.CallId,
                 deferredPayloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id,
@@ -63,19 +79,31 @@ public sealed partial class RuntimeExecutionMaterialResolver
         CancellationToken cancellationToken)
     {
         if (resources is null) throw InvalidSelection();
-        foreach (var tool in agents.SelectMany(agent => agent.Tools).Where(tool => tool.Execution?.Deferred == true))
+        foreach (var tool in agents.SelectMany(agent => agent.Tools)
+                     .Where(tool => tool.Execution?.Deferred == true && !(tool.RequiresBoundApproval && tool.BoundExposure is not null)))
         {
             if (tool is not { ScopeRef: { } scope, Uid: { } uid, Generation: { } generation }) throw InvalidSelection();
-            var name = ToolResourceIdentity.ParseCatalogId(tool.Id).Name;
+            var name = tool.CanonicalToolId ?? ToolResourceIdentity.ParseCatalogId(tool.Id).Name;
             var stored = await resources.GetExactAsync<ToolResource>(
                 ScopedResourceAddress.Create(scope, tool.Namespace, ToolResourceKinds.Tool, name), cancellationToken);
-            if (stored?.Value is not { } exact || exact.Uid != uid || exact.Generation != generation || !IsPublishedDeferredTool(exact))
+            if (stored?.Value is not { } exact || exact.Uid != uid || exact.Generation != generation
+                || !IsAuthorizedDeferredSource(tool, exact))
                 throw InvalidSelection();
         }
     }
 
-    private static bool IsPublishedDeferredTool(ToolResource tool) => tool.Definition.Enabled
-        && tool.Definition.Execution.Mode == ToolExecutionMode.Deferred
+    private static bool IsAuthorizedDeferredSource(RuntimeExecutionToolMaterial tool, ToolResource exact) =>
+        tool.KnowledgeDataSource switch
+        {
+            null => IsPublishedDeferredTool(exact),
+            { Operation: "acquire" } target => target.ReviewedDigest is not null && KnowledgeAcquireTool.Matches(exact),
+            _ => IsPublishedInternalTool(exact)
+        };
+
+    private static bool IsPublishedDeferredTool(ToolResource tool) => tool.Definition.Execution.Mode == ToolExecutionMode.Deferred
+        && IsPublishedInternalTool(tool);
+
+    private static bool IsPublishedInternalTool(ToolResource tool) => tool.Definition.Enabled
         && tool.Definition.Provider?.Name == AgentstrationToolProvider.Name
         && tool.Definition.Metadata.ContainsKey("agentstration.toolPublicationUid");
 

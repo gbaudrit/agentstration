@@ -148,6 +148,7 @@ public sealed class PacksCollectionTests
     private static BunitContext Context(Handler handler, ResourceListContextProvider? provider = null)
     {
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext(provider);
+        PackCatalogHandler.Register(context);
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IPacksClient>(new PacksApiClient(new HttpClient(handler, false) { BaseAddress = new("https://agentstration.test/") }));

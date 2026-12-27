@@ -22,6 +22,17 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
         return await response.Content.ReadFromJsonAsync<FlowContentAnalysis>(ct);
     }
 
+    public async Task<IReadOnlyList<FlowAgentConstraintTool>> GetAgentConstraintToolsAsync(FlowResourceReference agent, ResourceNamespace ns, CancellationToken ct)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/flows/agent-constraint-tools", new FlowAgentConstraintChoicesRequest(agent, ns), ct);
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.NotFound) return [];
+        await ApiResponse.EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<FlowAgentConstraintTool[]>(ct) ?? [];
+    }
+
+    public async Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) =>
+        await ApiResponse.ReadAsync<FlowCollectionSourceChoice[]>(httpClient, "api/flowCollectionSources", ct);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken)
@@ -134,6 +145,10 @@ public sealed class FlowApiClient(HttpClient httpClient) : IFlowApiClient
 
     public Task<FlowVersionResponse> GetFlowVersionAsync(ResourceNamespace @namespace, string flowId, string version, ResourceScopeRef? scopeRef, CancellationToken cancellationToken) =>
         ApiResponse.ReadAsync<FlowVersionResponse>(httpClient, $"{FlowPath(@namespace, flowId)}/versions/{Uri.EscapeDataString(version)}{ScopeQuery(scopeRef)}", cancellationToken);
+
+    public Task<FlowRunPageResponse> GetFlowRunsPageAsync(ResourceScopeRef scope, int skip, int take, CancellationToken cancellationToken) =>
+        ApiResponse.ReadAsync<FlowRunPageResponse>(httpClient,
+            $"api/flowRuns?scopeRef={Uri.EscapeDataString(scope.Value)}&skip={skip}&top={take}", cancellationToken);
 
     public async Task<IReadOnlyList<FlowRun>> GetFlowRunsAsync(string? flowId, CancellationToken cancellationToken)
     {

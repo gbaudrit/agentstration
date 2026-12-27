@@ -20,6 +20,7 @@
   <data name="BindingTargetKind.ModelProvider" xml:space="preserve"><value>Fournisseur de modèles</value></data>
   <data name="BindingTargetKind.RuntimeProfile" xml:space="preserve"><value>Profil d’exécution</value></data>
   <data name="BindingTargetKind.ExtensionRegistration" xml:space="preserve"><value>Enregistrement d’extension</value></data>
+  <data name="BindingTargetKind.Parameter" xml:space="preserve"><value>Paramètre</value></data>
   <data name="BindingTargetKind.Secret" xml:space="preserve"><value>Secret</value></data>
   <data name="PackResourceCount.One" xml:space="preserve"><value>{0} ressource</value></data>
   <data name="PackResourceCount.Many" xml:space="preserve"><value>{0} ressources</value></data>
@@ -101,4 +102,9 @@
   <data name="ImportScopeRequired" xml:space="preserve"><value>Choisissez le périmètre de destination.</value></data>
   <data name="Disabled" xml:space="preserve"><value>Désactivé</value></data>
   <data name="PackPreviewMismatch" xml:space="preserve"><value>Le Pack retourné ne correspond pas à la sélection de Source demandée. Actualisez l’aperçu avant de continuer.</value></data>
+  <data name="BindingTargetKind.Storage" xml:space="preserve"><value>Stockage</value></data>
+  <data name="BindingTargetKind.DataSource" xml:space="preserve"><value>Source de données</value></data>
+  <data name="BindingTargetKind.KnowledgeBinding" xml:space="preserve"><value>Liaison de connaissances</value></data>
+  <data name="BindingTargetKind.StoreProfile" xml:space="preserve"><value>Profil de Store</value></data>
+  <data name="NoBindingTarget" xml:space="preserve"><value>Aucune cible disponible dans ce périmètre</value></data>
 </root>

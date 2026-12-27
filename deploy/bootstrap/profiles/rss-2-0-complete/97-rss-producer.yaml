@@ -1,0 +1,9 @@
+apiVersion: agentstration.io/v1
+kind: StoreProducerBinding
+metadata: { name: rss-articles-producer }
+definition:
+  store: { name: rss-2-0-articles }
+  producer: { kind: DataSource, name: rss-2-0-actualites }
+  modelVersion: 1.0.0
+  entitySet: RssItems
+  freshness: { maximumAge: '01:00:00', refreshOnDemand: true }

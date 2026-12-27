@@ -2,6 +2,7 @@
 @implements IDisposable
 @using System.Globalization
 @inject ISourceConsoleApiClient Service
+@inject PackInformationTargets InformationTargets
 @inject IServiceProvider Services
 @inject ConsoleContextState ContextState
 @inject TimeProvider Clock
@@ -129,7 +130,27 @@ else
                     <section class="source-pack-bindings"><h3>@T("PackBindingsTitle")</h3><p>@T("PackBindingsHelp")</p>
                     @foreach (var binding in packPreview.Bindings)
                     {
-                        <FormField Label="@BindingKindLabel(binding.TargetKind)" Class="source-pack-binding"><LabelContent><span class="source-pack-binding-heading"><span><strong>@BindingKindLabel(binding.TargetKind)</strong><small><code>@binding.Name</code></small></span><StatusBadge Text="@(binding.Required ? T("Required") : T("Optional"))" Status="@(binding.Required ? UiStatus.Info : UiStatus.Neutral)" /></span></LabelContent><ChildContent><ClearableSelect TValue="string" Value="@Convert.ToString(PackBindingValue(binding.Name), System.Globalization.CultureInfo.InvariantCulture)" disabled="@packInstalling" ValueChanged="changed => SetPackBindingAsync(binding.Name, new ChangeEventArgs { Value = changed })"><option value="">@F("SelectPackBindingTarget", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>@if (!string.IsNullOrEmpty(PackBindingValue(binding.Name)) && !PackChoices(binding.TargetKind).Any(choice => choice.Key == PackBindingValue(binding.Name))) { <option value="@PackBindingValue(binding.Name)" disabled>@T("RetainedProvider") · @PackBindingValue(binding.Name)</option> }@foreach (var choice in PackChoices(binding.TargetKind)) { <option value="@choice.Key">@choice.Label</option> }</ClearableSelect></ChildContent></FormField>
+                        var selection = PackBindingValue(binding.Name);
+                        var choices = PackChoices(binding.TargetKind);
+                        <FormField Label="@BindingKindLabel(binding.TargetKind)" Class="source-pack-binding" Help="@(informationOptions.Selected(binding.TargetKind, selection)?.Label)">
+                            <LabelContent>
+                                <span class="source-pack-binding-heading">
+                                    <span><strong>@BindingKindLabel(binding.TargetKind)</strong><small><code>@binding.Name</code></small></span>
+                                    <StatusBadge Text="@(binding.Required ? T("Required") : T("Optional"))" Status="@(binding.Required ? UiStatus.Info : UiStatus.Neutral)" />
+                                </span>
+                            </LabelContent>
+                            <ChildContent>
+                                <ClearableSelect TValue="string" Value="@selection" disabled="@packInstalling" ValueChanged="changed => SetPackBindingAsync(binding.Name, new ChangeEventArgs { Value = changed })">
+                                    <option value="">@F("SelectPackBindingTarget", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>
+                                    @if (!string.IsNullOrEmpty(selection) && !choices.Any(choice => choice.Key == selection))
+                                    {
+                                        <option value="@selection" disabled>@T("RetainedProvider")</option>
+                                    }
+                                    @if (PackInformationTargets.Supports(binding.TargetKind) && choices.Count == 0) { <option disabled>@T("NoBindingTarget")</option> }
+                                    @foreach (var choice in choices) { <option value="@choice.Key">@choice.Label</option> }
+                                </ClearableSelect>
+                            </ChildContent>
+                        </FormField>
                     }
                     </section>
                 }
@@ -322,6 +343,7 @@ else
     private IReadOnlyList<RuntimeProfileSummaryResponse> packRuntimeProfiles = [];
     private IReadOnlyList<ExtensionRegistrationResource> packExtensions = [];
     private IReadOnlyList<ParameterResource> packParameters = [];
+    private PackTargetOptions informationOptions = new();
     private IReadOnlyList<SecretResponse> packSecrets = [];
     private string? packError;
     private bool packPreviewing;
@@ -338,17 +360,17 @@ else
     private bool CanImport => importScope is not null && importModel.HasManifest;
     private bool CanInstallPack => CanInstall && installedPacksKnown && packPreview is not null && !packPreviewing && !packInstalling
         && (packPreview.CanInstall || packPreview.AlreadyInstalled && replacePack)
-        && packPreview.Bindings.All(binding => !binding.Required || !string.IsNullOrWhiteSpace(PackBindingValue(binding.Name)));
+        && packPreview.Bindings.All(binding => informationOptions.Satisfies(binding, PackBindingValue(binding.Name)));
 
-    private sealed record PackChoice(string Key, string Label);
-    private IReadOnlyList<PackChoice> PackChoices(PackBindingTargetKind kind) => kind switch
+    private IReadOnlyList<PackTargetChoice> PackChoices(PackBindingTargetKind kind) => kind switch
     {
-        PackBindingTargetKind.ModelProfile => packModelProfiles.Select(item => new PackChoice(BindingValue(item.Name, ResourceNamespace.Parse(item.Namespace), item.ScopeRef), $"{item.Properties.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
-        PackBindingTargetKind.ModelProvider => packModelProviders.Select(item => new PackChoice(BindingValue(item.Name, ResourceNamespace.Parse(item.Namespace), item.ScopeRef), $"{item.Properties.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
-        PackBindingTargetKind.RuntimeProfile => packRuntimeProfiles.Select(item => new PackChoice(BindingValue(item.Name, ResourceNamespace.Parse(item.Namespace), item.ScopeRef), $"{item.Properties.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
-        PackBindingTargetKind.ExtensionRegistration => packExtensions.Select(item => new PackChoice(BindingValue(item.Name, item.Namespace, item.ScopeRef), $"{item.Definition.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
-        PackBindingTargetKind.Parameter => packParameters.Select(item => new PackChoice(BindingValue(item.Name, item.Namespace, item.ScopeRef), $"{item.Definition.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
-        _ => packSecrets.Select(item => new PackChoice(BindingValue(item.Resource.Name, item.Resource.Namespace, item.Resource.ScopeRef), $"{item.Resource.Definition.DisplayName} — {item.Resource.ScopeRef} · {item.Resource.Namespace}/{item.Resource.Name}")).ToArray()
+        PackBindingTargetKind.ModelProfile => packModelProfiles.Select(item => new PackTargetChoice(BindingValue(item.Name, ResourceNamespace.Parse(item.Namespace), item.ScopeRef), $"{item.Properties.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
+        PackBindingTargetKind.ModelProvider => packModelProviders.Select(item => new PackTargetChoice(BindingValue(item.Name, ResourceNamespace.Parse(item.Namespace), item.ScopeRef), $"{item.Properties.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
+        PackBindingTargetKind.RuntimeProfile => packRuntimeProfiles.Select(item => new PackTargetChoice(BindingValue(item.Name, ResourceNamespace.Parse(item.Namespace), item.ScopeRef), $"{item.Properties.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
+        PackBindingTargetKind.ExtensionRegistration => packExtensions.Select(item => new PackTargetChoice(BindingValue(item.Name, item.Namespace, item.ScopeRef), $"{item.Definition.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
+        PackBindingTargetKind.Parameter => packParameters.Select(item => new PackTargetChoice(BindingValue(item.Name, item.Namespace, item.ScopeRef), $"{item.Definition.DisplayName} — {item.ScopeRef} · {item.Namespace}/{item.Name}")).ToArray(),
+        PackBindingTargetKind.Secret => packSecrets.Select(item => new PackTargetChoice(BindingValue(item.Resource.Name, item.Resource.Namespace, item.Resource.ScopeRef), $"{item.Resource.Definition.DisplayName} — {item.Resource.ScopeRef} · {item.Resource.Namespace}/{item.Resource.Name}")).ToArray(),
+        _ => informationOptions.Choices(kind)
     };
     private static bool MatchesPackPin(SourcePackInstallationPreview preview, SourcePackSelection selection) => preview.Pin.SourceVersionUid == selection.SourceVersionUid
         && preview.Pin.Channel == selection.Channel && preview.Pin.SnapshotUid == selection.SnapshotUid && preview.Pin.CatalogName == selection.CatalogName && preview.Pin.EntryName == selection.EntryName;
@@ -359,7 +381,7 @@ else
         packSelection = new(ScopeRef(), Publisher!, Name!, detail!.SelectedVersion.Uid, channel.Definition.Name,
             channel.Status.Refresh!.Definition.CurrentSnapshotUid!.Value, catalog.Provenance.CatalogName, entry.Name);
         var selection = packSelection; reinstallPack = IsPackInstalled(entry);
-        sourcePackPreview = null; packError = null; replacePack = reinstallPack; packBindingSelections.Clear(); packPreviewing = true;
+        sourcePackPreview = null; informationOptions = new(); packError = null; replacePack = reinstallPack; packBindingSelections.Clear(); packPreviewing = true;
         try
         {
             var preview = await Service.PreviewPackAsync(selection, [], replacePack, lifetime.Token);
@@ -368,7 +390,7 @@ else
             sourcePackPreview = preview;
             foreach (var binding in preview.Pack.Bindings.Where(value => value.TargetAvailable && value.Target is not null))
                 packBindingSelections[binding.Name] = BindingValue(binding.Target!.Name, binding.Target.Namespace ?? ResourceNamespace.Default, binding.Target.ScopeRef);
-            await LoadPackBindingOptionsAsync(preview.Pack.Bindings, epoch, key, request);
+            await LoadPackBindingOptionsAsync(preview.Pack, epoch, key, request);
             if (!CurrentCommand(epoch, key) || request != packRevision || packSelection != selection) return;
             if (packBindingSelections.Count > 0)
             {
@@ -424,8 +446,12 @@ else
         catch (Exception exception) { if (CurrentCommand(epoch, key) && request == packRevision) { packError = exception.Message; sourcePackPreview = null; } }
         finally { if (CurrentCommand(epoch, key) && request == packRevision) packPreviewing = false; }
     }
-    private async Task LoadPackBindingOptionsAsync(IReadOnlyList<PackBindingPreview> bindings, long epoch, string key, long request)
+    private async Task LoadPackBindingOptionsAsync(PackInstallationPreview preview, long epoch, string key, long request)
     {
+        var bindings = preview.Bindings;
+        var options = await InformationTargets.LoadAsync(preview, ContextState.Current, lifetime.Token);
+        if (!CurrentCommand(epoch, key) || request != packRevision) return;
+        informationOptions = options;
         if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.ModelProfile)) { var values = await Services.GetRequiredService<IModelProfilesClient>().GetModelProfilesAsync(null, null, null, lifetime.Token); if (!CurrentCommand(epoch, key) || request != packRevision) return; packModelProfiles = values; }
         if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.ModelProvider)) { var values = await Services.GetRequiredService<IModelProvidersClient>().GetModelProvidersAsync(lifetime.Token); if (!CurrentCommand(epoch, key) || request != packRevision) return; packModelProviders = values; }
         if (bindings.Any(value => value.TargetKind == PackBindingTargetKind.RuntimeProfile)) { var values = await Services.GetRequiredService<IRuntimeProfilesClient>().GetRuntimeProfilesAsync(lifetime.Token); if (!CurrentCommand(epoch, key) || request != packRevision) return; packRuntimeProfiles = values; }

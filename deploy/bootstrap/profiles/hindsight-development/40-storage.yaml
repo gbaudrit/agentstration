@@ -1,0 +1,18 @@
+apiVersion: agentstration.io/v1
+kind: Storage
+metadata: { name: hindsight-development }
+definition:
+  displayName: Hindsight development storage
+  configuration: {}
+  type:
+    extensionContribution:
+      extensionId: agentstration.extensions.hindsight
+      contributionId: hindsight
+      kind: StorageType
+      version: 1.0.0
+  connectedService:
+    resourceRef: { name: hindsight-development }
+  bindings:
+    - { requirementId: endpoint, exportName: endpoint }
+    - { requirementId: token, exportName: token }
+  envelope: {}

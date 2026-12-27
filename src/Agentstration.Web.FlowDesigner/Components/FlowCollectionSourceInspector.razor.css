@@ -1,0 +1,17 @@
+select {
+    width: 100%;
+    min-height: 2.5rem;
+}
+
+dl {
+    margin: .5rem 0;
+    overflow-wrap: anywhere;
+}
+
+dt {
+    font-weight: 600;
+}
+
+dd {
+    margin: 0 0 .5rem;
+}

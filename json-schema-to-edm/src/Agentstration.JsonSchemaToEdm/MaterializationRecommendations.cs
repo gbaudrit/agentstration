@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using Microsoft.OData.Edm;
 
@@ -48,7 +49,7 @@ public static partial class JsonSchemaConverter
             return new(candidates.AsReadOnly(), recommended, diagnostics.Distinct().ToArray());
         }
 
-        private static IReadOnlyList<PropertySelection> MatchNames(IReadOnlyList<PropertySelection> properties,
+        private static List<PropertySelection> MatchNames(IReadOnlyList<PropertySelection> properties,
             IEdmStructuredType target, string? generatedKey)
         {
             var matches = new List<PropertySelection>();
@@ -69,23 +70,23 @@ public static partial class JsonSchemaConverter
             return matches;
         }
 
-        private IReadOnlyList<PropertySelection> Discover(SchemaNode initial, string pointer, int depth,
+        private ReadOnlyCollection<PropertySelection> Discover(SchemaNode initial, string pointer, int depth,
             List<MaterializationCandidate>? candidates, ref int budget)
         {
             if (depth >= MaximumDepth || budget-- <= 0 || Dereference(initial) is not { } node || Shape(node) is not { } shape)
-                return [];
+                return ReadOnlyCollection<PropertySelection>.Empty;
 
             var collection = shape.Type == "array";
             if (collection)
             {
                 if (shape.Nullable || Item(node) is not { } item || Dereference(item) is not { } element || Shape(element) is not { } itemShape)
-                    return [];
+                    return ReadOnlyCollection<PropertySelection>.Empty;
                 node = element;
                 shape = itemShape;
             }
 
             if (shape.Type != "object" || !node.Value.TryGetProperty("properties", out var declared) || declared.ValueKind != JsonValueKind.Object)
-                return [];
+                return ReadOnlyCollection<PropertySelection>.Empty;
 
             var properties = new List<PropertySelection>();
             foreach (var property in declared.EnumerateObject())

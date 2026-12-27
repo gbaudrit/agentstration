@@ -26,6 +26,7 @@ public sealed record SubmitWorkItemCommand(
     public ResourceScopeRef? ExecutionScopeRef { get; init; }
     internal ToolInvocationOwner? RootToolInvocationOwner { get; init; }
     internal DateTimeOffset? RootToolExecutionDeadline { get; init; }
+    internal ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 
 public sealed class WorkItemService(
@@ -77,6 +78,9 @@ public sealed class WorkItemService(
         var item = WorkItem.Create(
             command.Id ?? WorkItemId.New(), executionScope.Exact, command.Type, command.Instruction, now, command.Title, command.Description,
             command.RequesterIdentity, command.CorrelationId, command.Metadata, command.RequestedAgentId, command.Inputs, command.Attachments, command.Flow);
+        item.AdmitOrigin(command.VerifiedOrigin ?? (ExecutionOriginEvidence.User(executionScope.PrincipalId, item.Id.ToString(), LogicalContextKind.Work)
+            with
+        { Delegation = executionScope.Delegation }));
         activity?.SetTag("work.item.id", item.Id.ToString());
         activity?.SetTag("work.correlation.id", item.CorrelationId.ToString());
         await repository.CreateAsync(item, cancellationToken);
@@ -86,7 +90,8 @@ public sealed class WorkItemService(
             executionScope)
         {
             RootToolInvocationOwner = command.RootToolInvocationOwner,
-            RootToolExecutionDeadline = command.RootToolExecutionDeadline
+            RootToolExecutionDeadline = command.RootToolExecutionDeadline,
+            VerifiedOrigin = item.VerifiedOrigin
         }, cancellationToken);
         var expectedVersion = item.Version;
         item.MarkQueued(accepted.ExecutionId, accepted.SelectedAgentId, accepted.EventId, accepted.AcceptedAt);

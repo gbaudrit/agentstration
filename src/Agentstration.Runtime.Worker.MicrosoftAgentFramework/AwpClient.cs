@@ -62,9 +62,19 @@ internal sealed class AwpClient : IDisposable
         CancellationToken cancellationToken) => PostAsync<AwpOpenStepExecutionRequest, AwpOpenStepExecutionResponse>(
             AwpProtocol.OpenStepExecutionPath, request, commandId, cancellationToken);
 
-    public Task<AwpOpenTurnResponse> OpenTurnAsync(AwpOpenTurnRequest request, Guid commandId,
-        CancellationToken cancellationToken) => PostAsync<AwpOpenTurnRequest, AwpOpenTurnResponse>(
-            AwpProtocol.OpenTurnPath, request, commandId, cancellationToken);
+    public async Task<AwpOpenTurnResponse> OpenTurnAsync(AwpOpenTurnRequest request, Guid commandId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await PostAsync<AwpOpenTurnRequest, AwpOpenTurnResponse>(
+                AwpProtocol.OpenTurnPath, request, commandId, cancellationToken);
+        }
+        catch (AwpClientException exception) when (exception.Code == AwpProtocol.ExecutionSuspendedCode)
+        {
+            throw new AwpContextSuspendedException();
+        }
+    }
 
     public Task<AwpAppendEventsResponse> AppendEventsAsync(AwpAppendEventsRequest request,
         CancellationToken cancellationToken) => PostAsync<AwpAppendEventsRequest, AwpAppendEventsResponse>(
@@ -205,6 +215,13 @@ internal sealed class AwpClient : IDisposable
     public Task<AwpArtifactResponse> GetArtifactAsync(AwpGetArtifactRequest request,
         CancellationToken cancellationToken) => PostAsync<AwpGetArtifactRequest, AwpArtifactResponse>(
             AwpProtocol.GetArtifactPath, request, Guid.NewGuid(), cancellationToken);
+
+    public Task<AwpReviewAgentConstraintsResponse> ReviewAgentConstraintsAsync(AwpReviewAgentConstraintsRequest request, CancellationToken token) =>
+        PostAsync<AwpReviewAgentConstraintsRequest, AwpReviewAgentConstraintsResponse>(AwpProtocol.ReviewAgentConstraintsPath,
+            request, Guid.NewGuid(), token);
+
+    public Task<AwpReadCollectionPageResponse> ReadCollectionPageAsync(AwpReadCollectionPageRequest request, CancellationToken token) =>
+        PostAsync<AwpReadCollectionPageRequest, AwpReadCollectionPageResponse>(AwpProtocol.ReadCollectionPagePath, request, Guid.NewGuid(), token);
 
     public Task<AwpCloseProcessResponse> CloseProcessAsync(AwpCloseProcessRequest request, CancellationToken token) =>
         PostAsync<AwpCloseProcessRequest, AwpCloseProcessResponse>(AwpProtocol.CloseProcessPath, request, Guid.NewGuid(), token);
@@ -381,3 +398,5 @@ internal sealed class AwpModelStreamException(string code, string message, Excep
 {
     public string Code { get; } = code;
 }
+
+internal sealed class AwpContextSuspendedException : OperationCanceledException;

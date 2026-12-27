@@ -47,16 +47,21 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, RuntimeProfileBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ModelProfileBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, ToolSetBootstrapResourceHandler>();
+        services.AddScoped<AgentBootstrapInformationBindings>();
         services.AddScoped<IBootstrapResourceHandler, AgentBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, FlowBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceProfileBootstrapResourceHandler>();
         services.AddScoped<DataSourceMaterializationBootstrapBinding>();
         services.AddScoped<IBootstrapResourceHandler, DataMaterializationBootstrapResourceHandler>();
-        services.AddScoped<IBootstrapResourceHandler, DataSpaceBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, StoreBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, StoreProfileBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, StoreToolActivationBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, DataSourceQueryExposureBootstrapHandler>();
-        services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceBootstrapResourceHandler>();
-        services.AddScoped<IBootstrapResourceHandler, KnowledgeSourceToolExposureBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, ProjectionBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, StoreProducerBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, KnowledgeDefinitionBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, KnowledgeBindingBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, EntryBootstrapResourceHandler>();
         return services;
     }

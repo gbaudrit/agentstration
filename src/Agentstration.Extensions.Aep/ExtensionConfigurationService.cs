@@ -19,8 +19,13 @@ public sealed class ExtensionConfigurationService(
     IResourceStore store, IResourceScopeOperations scopeOperations, ICurrentRequestContext current,
     IRequestContextScopeFactory requestScopes, IHttpClientFactory clients, ISecretResolver secrets,
     IParameterResolver parameters, ISecretCapabilityService capabilities, IConfiguration configuration,
-    AepTransportSecurityOptions transportOptions, ISecurityAuditWriter audit) : IExtensionConfigurationService, IExtensionConfigurationSynchronizer, IDisposable
+    AepTransportSecurityOptions transportOptions, ISecurityAuditWriter audit, AepDescriptorDiscovery? descriptorDiscovery = null)
+    : IExtensionConfigurationService, IExtensionConfigurationSynchronizer, IDisposable
 {
+    private const string HttpClientName = "agentstration-aep-configuration";
+    private readonly AepDescriptorDiscovery? configurationDiscovery =
+        descriptorDiscovery?.WithClientFactory(() => clients.CreateClient(HttpClientName));
+
     // Bounded stripes serialize saves, refreshes and observed-state updates for an installation.
     private readonly SemaphoreSlim[] gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
@@ -278,12 +283,13 @@ public sealed class ExtensionConfigurationService(
     private SemaphoreSlim Gate(ExtensionRegistrationResource registration) => gates[(registration.Uid.GetHashCode() & int.MaxValue) % gates.Length];
     private HttpClient CreateHttp(ExtensionRegistrationResource registration)
     {
-        var http = clients.CreateClient("agentstration-aep-configuration");
+        var http = clients.CreateClient(HttpClientName);
         http.BaseAddress = registration.Definition.Endpoint;
         return http;
     }
     private AepClient Client(HttpClient http, ExtensionRegistrationResource registration) => new(http,
-        new ConfigurationAccessTokenProvider(registration, secrets, requestScopes), transportOptions, registration.Definition.ExpectedExtensionId);
+        new ConfigurationAccessTokenProvider(registration, secrets, requestScopes), transportOptions,
+        registration.Definition.ExpectedExtensionId, configurationDiscovery);
 
     private static ExtensionConfigurationView View(StoredResource<ExtensionConfigurationResource>? saved, AepOperationalConfigurationState? state)
     {

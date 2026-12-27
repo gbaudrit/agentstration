@@ -12,24 +12,30 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Knowledge;
 
 /// <summary>Retires producer-owned content after replacement, without deleting immutable provenance.</summary>
 public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentRequestContext current,
     IRequestContextScopeFactory scopes, IAuthorizationService authorization, IResourceAccessPolicyService access,
-    IStorageContentGateway content, IStoragePublicationGateway publications, TimeProvider clock, IFlowRepository flowRuns)
+    IStorageContentGateway content, IStoragePublicationGateway publications, TimeProvider clock, IFlowRepository flowRuns,
+    IStoreExecutionLeaseReader? executionLeases = null)
     : IDataSourceHistoryMaintenance, IKnowledgeHistoryMaintenance, IArtifactMaterializationAdmission
 {
-    public async Task MaintainAsync(DataSourceAcquisitionResource completed, CancellationToken ct)
+    private long sweep = -1;
+
+    public Task MaintainAsync(DataSourceAcquisitionResource completed, CancellationToken ct) => MaintainAsync(completed, 0, ct);
+
+    private async Task MaintainAsync(DataSourceAcquisitionResource completed, long round, CancellationToken ct)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(15));
-        try { await MaintainDatasetAsync(completed, budget.Token); }
+        try { await MaintainDatasetAsync(completed, round, budget.Token); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         catch (Exception exception) when (Expected(exception)) { }
     }
-    private async Task MaintainDatasetAsync(DataSourceAcquisitionResource completed, CancellationToken ct)
+    private async Task MaintainDatasetAsync(DataSourceAcquisitionResource completed, long round, CancellationToken ct)
     {
         var context = Context(); var consumer = Consumer();
         if (context.WorkspaceId != completed.WorkspaceId || context.TenantId != completed.TenantId) return;
@@ -41,10 +47,11 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         await EnsureUseAsync(source.Value, consumer, ct);
         var values = await WorkspaceListAsync<DataSourceAcquisitionResource>(DataSourceResourceKinds.DataSourceAcquisition, ct);
         var succeeded = values.Where(value => value.Value.DataSourceUid == source.Value.Uid && value.Value.State == DataSourceAcquisitionState.Succeeded
-            && value.Value.Content is not null && value.Value.ContentRetiredAt is null).OrderByDescending(value => value.Value.CompletedAt)
-            .ThenByDescending(value => value.Value.Name, StringComparer.Ordinal).ToArray();
+            && !value.Value.ProducerPublicationPending && value.Value.Content is not null && value.Value.ContentRetiredAt is null)
+            .OrderByDescending(value => value.Value.CompletedAt).ThenByDescending(value => value.Value.Name, StringComparer.Ordinal).ToArray();
         var hasCurrentSuccess = values.Any(value => value.Value.DataSourceUid == source.Value.Uid
-            && value.Value.DataSourceGeneration == source.Value.Generation && value.Value.State == DataSourceAcquisitionState.Succeeded);
+            && value.Value.DataSourceGeneration == source.Value.Generation && value.Value.State == DataSourceAcquisitionState.Succeeded
+            && !value.Value.ProducerPublicationPending);
         var latest = succeeded.FirstOrDefault(value => value.Value.DataSourceGeneration == source.Value.Generation)
             ?? (hasCurrentSuccess ? null : succeeded.FirstOrDefault());
         if (succeeded.Length == 0) return;
@@ -52,19 +59,23 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         var projections = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, ct);
         var snapshots = await WorkspaceListAsync<KnowledgeSnapshotResource>(KnowledgeResourceKinds.KnowledgeSnapshot, ct);
         var snapshotStates = await WorkspaceListAsync<KnowledgeSnapshotObservedResource>(KnowledgeResourceKinds.KnowledgeSnapshotObservedState, ct);
-        var retiredSnapshots = snapshotStates.SelectMany(value => value.Value.RetiredSnapshots.Keys).ToHashSet();
-        foreach (var candidate in succeeded.Where(value => (latest is null || value.Value.Uid != latest.Value.Uid)
-            && (!policy.KeepHistory || value.Value.CompletedAt + policy.HistoryRetention <= clock.GetUtcNow())).Take(16))
+        var retiredSnapshots = RetiredSnapshots(snapshotStates);
+        var eligible = succeeded.Where(value => (latest is null || value.Value.Uid != latest.Value.Uid)
+            && (!policy.KeepHistory || value.Value.CompletedAt + policy.HistoryRetention <= clock.GetUtcNow()));
+        foreach (var candidate in Batch(eligible, round, 16, out _))
         {
             var item = candidate.Value;
             if (item.ProjectionLeases.Any(pair => pair.Value > clock.GetUtcNow())
                 || projections.Any(projection => projection.Value.State == KnowledgeProjectionState.Running
                     && projection.Value.Inputs.Any(input => input.AcquisitionUid == item.Uid))
-                || item.Publication?.DataSpace is { } borrowed && snapshots.Any(snapshot =>
-                    !retiredSnapshots.Contains(snapshot.Value.Uid) && snapshot.Value.Artifacts.Any(artifact =>
-                        artifact.BorrowedPublication && artifact.Content?.DataSpace is { } retained
-                        && retained.DataSpaceUid == borrowed.DataSpaceUid && retained.EntitySetUid == borrowed.EntitySetUid
-                        && retained.PublicationId == borrowed.PublicationId && retained.PublicationDigest == borrowed.PublicationDigest))) continue;
+                || item.Manifest is { } manifest && projections.Any(projection =>
+                    manifest.Artifacts.Any(artifact => RetainedDirectArtifact(projection.Value, artifact.ArtifactId)))
+                || item.Publication?.Store is { } borrowed && (await HasStoreReferenceAsync(borrowed, ct)
+                    || snapshots.Any(snapshot => !retiredSnapshots.Contains(SnapshotCoordinate(snapshot.Value, ResourceScopeRef.Workspace(context.WorkspaceId)))
+                        && snapshot.Value.Artifacts.Any(artifact =>
+                        artifact.BorrowedPublication && artifact.Content?.Store is { } retained
+                        && retained.StoreUid == borrowed.StoreUid && retained.EntitySetUid == borrowed.EntitySetUid
+                        && retained.PublicationId == borrowed.PublicationId && retained.PublicationDigest == borrowed.PublicationDigest)))) continue;
             try
             {
                 var claimed = await InWorkspaceAsync(() => resources.PutExactAsync(item.ScopeRef!.Value, item with
@@ -90,39 +101,104 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         }
     }
 
-    public async Task MaintainAsync(KnowledgeSourceResource source, CancellationToken ct)
+    public Task MaintainAsync(ProjectionResource source, CancellationToken ct) => MaintainAsync(source, 0, ct);
+
+    private async Task MaintainAsync(ProjectionResource source, long round, CancellationToken ct)
     {
         if (source.Definition.Lifecycle is not { } policy) return;
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(15));
-        try { await MaintainSnapshotsAsync(source, policy, budget.Token); }
+        var scope = ResourceScopeRef.Workspace(Context().WorkspaceId);
+        var key = new ScopedResourceAddress(scope, source.Namespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState,
+            $"snapshot-state-{source.Uid:N}");
+        try
+        {
+            var runs = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, budget.Token);
+            var retained = runs.Where(item => item.Value.KnowledgeSourceUid == source.Uid && item.Value.OutputRetention is not null
+                    && KnowledgeProjectionService.HistoryAddress(item.Value) is null && item.Value.State == KnowledgeProjectionState.Succeeded)
+                .ToDictionary(item => item.Value.Uid, item => item.Value.OutputRetention!);
+            await MaintainSnapshotsAsync(source, key, snapshot =>
+                snapshot.KnowledgeSourceUid == source.Uid ? KeepPromisedRetention(retained.GetValueOrDefault(snapshot.ProjectionUid), policy) : null,
+                false, round, budget.Token);
+        }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         catch (Exception exception) when (Expected(exception)) { }
     }
-    private async Task MaintainSnapshotsAsync(KnowledgeSourceResource source, KnowledgeProjectionPolicy policy, CancellationToken ct)
+
+    public Task MaintainAsync(KnowledgeProjectionResource projection, CancellationToken ct) => MaintainAsync(projection, 0, ct);
+
+    private async Task MaintainAsync(KnowledgeProjectionResource projection, long round, CancellationToken ct)
     {
+        if (KnowledgeProjectionService.HistoryAddress(projection) is not { } key
+            || (projection.KnowledgeSourceScopeRef ?? projection.Projection?.Address.ScopeRef) is not { } owner
+            || projection.State != KnowledgeProjectionState.Succeeded || projection.SnapshotName is null) return;
         var context = Context();
-        await authorization.EnsurePermissionAsync(context, AuthorizationPermissions.RunsExecute, ct);
+        if (projection.WorkspaceId != context.WorkspaceId || projection.TenantId != context.TenantId
+            || projection.CreatedBy != context.PrincipalId || (projection.LogicalScopeRef ?? key.ScopeRef) != Consumer()) return;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var token = budget.Token;
+            ProjectionResource? definition;
+            using (scopes.PushSystem())
+                definition = (await resources.GetExactAsync<ProjectionResource>(new(owner, projection.KnowledgeSourceNamespace,
+                    ProjectionKinds.Projection, projection.KnowledgeSourceName), token))?.Value;
+            if (definition?.Uid != projection.KnowledgeSourceUid || !definition.Definition.Enabled || definition.Definition.Lifecycle is not { } currentPolicy)
+                return;
+            var runs = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, token);
+            var members = runs.Where(item => item.Value.State == KnowledgeProjectionState.Succeeded
+                    && item.Value.SnapshotName is not null && KnowledgeProjectionService.HistoryAddress(item.Value) == key)
+                .ToDictionary(item => item.Value.Uid, item => item.Value);
+            await MaintainSnapshotsAsync(definition, key, snapshot =>
+            {
+                if (!members.TryGetValue(snapshot.ProjectionUid, out var member) || member.SnapshotName != snapshot.Name
+                    || member.OutputRetention is not { } accepted) return null;
+                return KeepPromisedRetention(accepted, currentPolicy);
+            }, true, round, token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        catch (Exception exception) when (Expected(exception)) { }
+    }
+
+    private static KnowledgeProjectionPolicy KeepPromisedRetention(KnowledgeProjectionPolicy? accepted, KnowledgeProjectionPolicy current) =>
+        accepted is { KeepHistory: true } && (!current.KeepHistory || accepted.HistoryRetention >= current.HistoryRetention)
+            ? accepted : current;
+
+    private async Task MaintainSnapshotsAsync(Resource source, ScopedResourceAddress key,
+        Func<KnowledgeSnapshotResource, KnowledgeProjectionPolicy?> policyFor, bool autonomous, long round, CancellationToken ct)
+    {
+        await authorization.EnsurePermissionAsync(Context(), AuthorizationPermissions.RunsExecute, ct);
         await EnsureUseAsync(source, Consumer(), ct);
         if (await HasActiveFlowAsync(ct)) return;
-        var all = await WorkspaceListAsync<KnowledgeSnapshotResource>(KnowledgeResourceKinds.KnowledgeSnapshot, ct);
-        var states = await WorkspaceListAsync<KnowledgeSnapshotObservedResource>(KnowledgeResourceKinds.KnowledgeSnapshotObservedState, ct);
-        var retired = states.SelectMany(state => state.Value.RetiredSnapshots.Keys).ToHashSet();
-        foreach (var snapshot in all.Where(value => value.Value.KnowledgeSourceUid == source.Uid && !retired.Contains(value.Value.Uid))
-            .OrderBy(value => value.Value.PublishedAt).Take(16))
+        var observed = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));
+        if (observed is null || observed.Value.KnowledgeSourceUid != source.Uid) return;
+        var all = (await WorkspaceListAsync<KnowledgeSnapshotResource>(KnowledgeResourceKinds.KnowledgeSnapshot, ct))
+            .Select(item => item.Value).ToArray();
+        var partition = all.Where(snapshot => autonomous ? snapshot.PublicationPartition == key : snapshot.PublicationPartition is null)
+            .ToArray();
+        if (autonomous && !partition.Any(snapshot => snapshot.Uid == observed.Value.ActiveSnapshotUid && policyFor(snapshot) is not null))
+            return;
+        var now = clock.GetUtcNow();
+        var eligible = partition.Where(snapshot => !IsDesignated(observed.Value, snapshot.Uid)
+            && !observed.Value.RetiredSnapshots.ContainsKey(snapshot.Uid) && policyFor(snapshot) is { } policy
+            && (!policy.KeepHistory || snapshot.PublishedAt + policy.HistoryRetention <= now));
+        foreach (var snapshot in Batch(eligible.OrderBy(value => value.PublishedAt).ThenBy(value => value.Uid), round, 16, out _))
         {
-            if (policy.KeepHistory && snapshot.Value.PublishedAt + policy.HistoryRetention > clock.GetUtcNow()) continue;
-            try { await RetireSnapshotAsync(source, snapshot.Value, all.Select(value => value.Value).ToArray(), ct); }
+            try { await RetireSnapshotAsync(key, snapshot, all, autonomous, ct); }
             catch (Exception exception) when (Expected(exception)) { }
         }
     }
-    private async Task RetireSnapshotAsync(KnowledgeSourceResource source, KnowledgeSnapshotResource snapshot,
-        IReadOnlyList<KnowledgeSnapshotResource> all, CancellationToken ct)
+
+    private static bool IsDesignated(KnowledgeSnapshotObservedResource state, Guid uid) =>
+        state.ActiveSnapshotUid == uid || state.KnowledgeHeads?.Values.Any(head => head.Uid == uid) == true;
+
+    private async Task RetireSnapshotAsync(ScopedResourceAddress key, KnowledgeSnapshotResource snapshot,
+        IReadOnlyList<KnowledgeSnapshotResource> all, bool autonomous, CancellationToken ct)
     {
-        var scope = ResourceScopeRef.Workspace(Context().WorkspaceId);
-        var key = new ScopedResourceAddress(scope, source.Namespace, KnowledgeResourceKinds.KnowledgeSnapshotObservedState, $"snapshot-state-{source.Uid:N}");
+        var scope = key.ScopeRef;
         var observed = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));
-        if (observed is null || observed.Value.ActiveSnapshotUid == snapshot.Uid || observed.Value.RetiredSnapshots.ContainsKey(snapshot.Uid)) return;
+        if (observed is null || IsDesignated(observed.Value, snapshot.Uid) || observed.Value.RetiredSnapshots.ContainsKey(snapshot.Uid)) return;
         var pendingBeforeClaim = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, ct);
         if (pendingBeforeClaim.Any(value => value.Value.Name == snapshot.ProjectionId && value.Value.State == KnowledgeProjectionState.Running)) return;
         var claimed = observed.Value.RetiringSnapshots.Contains(snapshot.Uid) ? observed
@@ -140,32 +216,95 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         var projections = await WorkspaceListAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, ct);
         if (projections.Any(value => value.Value.Name == snapshot.ProjectionId && value.Value.State == KnowledgeProjectionState.Running)) return;
         var states = await WorkspaceListAsync<KnowledgeSnapshotObservedResource>(KnowledgeResourceKinds.KnowledgeSnapshotObservedState, ct);
-        var retiredIds = states.SelectMany(value => value.Value.RetiredSnapshots.Keys).ToHashSet();
+        if (states.Any(value => IsDesignated(value.Value, snapshot.Uid))) return;
+        var retired = RetiredSnapshots(states);
         var success = true;
+        var acquisitions = autonomous
+            ? await WorkspaceListAsync<DataSourceAcquisitionResource>(DataSourceResourceKinds.DataSourceAcquisition, ct) : [];
         foreach (var artifact in snapshot.Artifacts)
         {
             if (artifact.BorrowedPublication) continue;
             if (artifact.Content is not { } reference) { success = false; continue; }
-            if (all.Any(other => other.Uid != snapshot.Uid && !retiredIds.Contains(other.Uid)
-                && other.Artifacts.Any(item => item.Content is { } retained
-                    && retained.Target.Storage.StorageUid == reference.Target.Storage.StorageUid
-                    && retained.Key == reference.Key && retained.Version == reference.Version))) continue;
+            var retainedBySnapshot = all.Any(other => other.Uid != snapshot.Uid && !retired.Contains(SnapshotCoordinate(other, scope))
+                && other.Artifacts.Any(item => item.Content is { } retained && SamePublication(retained, reference)));
+            if (retainedBySnapshot)
+            {
+                if (autonomous) success = false;
+                continue;
+            }
+            if (autonomous && (acquisitions.Any(value => value.Value.ContentRetiredAt is null
+                    && value.Value.Publication is { } retained && SamePublication(retained, reference))
+                || projections.Any(item => RetainedDirectArtifact(item.Value, artifact.ArtifactId)))
+                || reference.Store is { } storedPublication && await HasStoreReferenceAsync(storedPublication, ct))
+            {
+                success = false;
+                continue;
+            }
             var validationTarget = reference.Target with { Consumer = reference.Target.Consumer with { ConsumerScopeRef = Consumer() } };
-            if (reference.DataSpace is null) await content.ValidateAsync(validationTarget, ct);
+            if (reference.Store is null) await content.ValidateAsync(validationTarget, ct);
             success &= await publications.RetireAsync(reference, ct);
         }
         var latest = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));
-        if (latest is null || latest.Value.ActiveSnapshotUid == snapshot.Uid) return;
-        var retired = latest.Value.RetiredSnapshots.ToDictionary(pair => pair.Key, pair => pair.Value);
-        if (success) retired[snapshot.Uid] = clock.GetUtcNow();
+        if (latest is null || IsDesignated(latest.Value, snapshot.Uid)) return;
+        var retiredInPartition = latest.Value.RetiredSnapshots.ToDictionary(pair => pair.Key, pair => pair.Value);
+        if (success) retiredInPartition[snapshot.Uid] = clock.GetUtcNow();
         _ = await InWorkspaceAsync(() => resources.PutExactAsync(scope, latest.Value with
         {
             Generation = checked(latest.Value.Generation + 1),
-            RetiredSnapshots = retired,
+            RetiredSnapshots = retiredInPartition,
             RetiringSnapshots = latest.Value.RetiringSnapshots.Where(id => id != snapshot.Uid).ToArray(),
             RetirementPendingSnapshots = success ? latest.Value.RetirementPendingSnapshots.Where(id => id != snapshot.Uid).ToArray()
                 : latest.Value.RetirementPendingSnapshots.Append(snapshot.Uid).Distinct().ToArray()
         }, latest.ETag, false, ct));
+    }
+
+    private static HashSet<(ScopedResourceAddress Partition, Guid Uid)> RetiredSnapshots(
+        IEnumerable<StoredResource<KnowledgeSnapshotObservedResource>> histories) =>
+        histories.SelectMany(value => value.Value.RetiredSnapshots.Keys.Select(uid =>
+            (new ScopedResourceAddress(value.Value.ScopeRef!.Value, value.Value.Namespace, value.Value.Kind, value.Value.Name), uid))).ToHashSet();
+
+    private static (ScopedResourceAddress Partition, Guid Uid) SnapshotCoordinate(KnowledgeSnapshotResource snapshot,
+        ResourceScopeRef workspace) => (snapshot.PublicationPartition ?? new(workspace, snapshot.KnowledgeSourceNamespace,
+            KnowledgeResourceKinds.KnowledgeSnapshotObservedState, $"snapshot-state-{snapshot.KnowledgeSourceUid:N}"), snapshot.Uid);
+
+    private async Task<bool> HasStoreReferenceAsync(StoreMaterializationReference publication, CancellationToken ct)
+    {
+        StoreResource? store;
+        using (scopes.PushSystem())
+            store = (await resources.GetExactAsync<StoreResource>(publication.Address, ct))?.Value;
+        if (store?.Uid != publication.StoreUid) return true;
+        if (store.Producers.Any(binding => (binding.Configuration.Scope.EntitySetUid is null
+                || binding.Configuration.Scope.EntitySetUid == publication.EntitySetUid)
+            && binding.Publication?.References(publication.PublicationId, publication.PublicationDigest) == true))
+            return true;
+        var now = clock.GetUtcNow();
+        if (store.Provisioning?.RetainedReferences.Any(item => item.ExpiresAt is null || item.ExpiresAt > now) == true)
+            return true;
+        foreach (var lease in store.Provisioning?.UseLeases ?? [])
+        {
+            if (lease.ExpiresAt is { } expiresAt)
+            {
+                if (expiresAt > now) return true;
+                continue;
+            }
+            if (lease.ExecutionScope is not { } scope || executionLeases is null
+                || await executionLeases.IsActiveAsync(scope, lease.GrantUid, ct))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool RetainedDirectArtifact(KnowledgeProjectionResource projection, string artifactId) =>
+        projection is { Projection: not null, SnapshotName: null, State: KnowledgeProjectionState.Succeeded }
+        && projection.Manifest?.Artifacts.Any(output => output.ArtifactId == artifactId) == true;
+
+    private static bool SamePublication(StoragePublicationReference left, StoragePublicationReference right)
+    {
+        if (left.Target.Storage.StorageUid != right.Target.Storage.StorageUid) return false;
+        if (right.Store is { } publication)
+            return left.Store is { } retained && retained.StoreUid == publication.StoreUid && retained.EntitySetUid == publication.EntitySetUid
+                && retained.PublicationId == publication.PublicationId && retained.PublicationDigest == publication.PublicationDigest;
+        return left.Key == right.Key && left.Version == right.Version;
     }
 
     public async Task ReconcileAsync(CancellationToken ct)
@@ -177,28 +316,55 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
             acquisitions = await resources.ListAllAsync<DataSourceAcquisitionResource>(DataSourceResourceKinds.DataSourceAcquisition, ct);
             projections = await resources.ListAllAsync<KnowledgeProjectionResource>(KnowledgeResourceKinds.KnowledgeProjection, ct);
         }
-        foreach (var group in acquisitions.Where(value => value.Value.Dataset?.Definition.Lifecycle is not null
-                     && value.Value.State == DataSourceAcquisitionState.Succeeded)
-                     .GroupBy(value => (value.Value.WorkspaceId, value.Value.DataSourceUid)).Take(32))
+        var pass = Interlocked.Increment(ref sweep);
+        var datasets = acquisitions.Where(value => value.Value.Dataset?.Definition.Lifecycle is not null
+                && value.Value.State == DataSourceAcquisitionState.Succeeded)
+            .GroupBy(value => (value.Value.WorkspaceId, value.Value.DataSourceUid)).OrderBy(group => group.Key);
+        foreach (var group in Batch(datasets, pass, 32, out var datasetRound))
         {
             var item = group.OrderByDescending(value => value.Value.DataSourceGeneration).ThenByDescending(value => value.Value.CompletedAt).First().Value;
-            if (item.CreatedBy == Guid.Empty || item.WorkspaceId == Guid.Empty || item.TenantId == Guid.Empty) continue;
-            using var actor = Enter(new(item.CreatedBy, item.TenantId, item.WorkspaceId), item.LogicalScopeRef);
-            await MaintainAsync(item, ct);
+            if (item.CreatedBy == Guid.Empty || item.WorkspaceId == Guid.Empty || item.TenantId == Guid.Empty
+                || item.VerifiedOrigin is not { IsValid: true }) continue;
+            using var actor = Enter(RequestContext.Resume(item.CreatedBy, item.TenantId, item.WorkspaceId, item.VerifiedOrigin), item.LogicalScopeRef);
+            await MaintainAsync(item, datasetRound, ct);
         }
-        foreach (var group in projections.Where(value => value.Value.State == KnowledgeProjectionState.Succeeded)
-                     .GroupBy(value => (value.Value.WorkspaceId, value.Value.KnowledgeSourceUid)).Take(32))
+        var sources = projections.Where(value => value.Value.State == KnowledgeProjectionState.Succeeded
+            && KnowledgeProjectionService.HistoryAddress(value.Value) is null)
+            .GroupBy(value => (value.Value.WorkspaceId, value.Value.KnowledgeSourceUid)).OrderBy(group => group.Key);
+        foreach (var group in Batch(sources, pass, 32, out var sourceRound))
         {
             var item = group.OrderByDescending(value => value.Value.CreatedAt).First().Value;
             if (item.CreatedBy == Guid.Empty || item.WorkspaceId == Guid.Empty || item.TenantId == Guid.Empty || item.KnowledgeSourceScopeRef is not { } owner) continue;
-            StoredResource<KnowledgeSourceResource>? source;
-            using (scopes.PushSystem()) source = await resources.GetExactAsync<KnowledgeSourceResource>(new(owner,
-                item.KnowledgeSourceNamespace, KnowledgeResourceKinds.KnowledgeSource, item.KnowledgeSourceName), ct);
+            StoredResource<ProjectionResource>? source;
+            using (scopes.PushSystem()) source = await resources.GetExactAsync<ProjectionResource>(new(owner,
+                item.KnowledgeSourceNamespace, KnowledgeResourceKinds.Projection, item.KnowledgeSourceName), ct);
             if (source?.Value.Uid != item.KnowledgeSourceUid || source.Value.Definition.Lifecycle is null) continue;
-            using var actor = Enter(new(item.CreatedBy, item.TenantId, item.WorkspaceId), item.LogicalScopeRef);
-            await MaintainAsync(source.Value, ct);
+            using var actor = Enter(RequestContext.Resume(item.CreatedBy, item.TenantId, item.WorkspaceId, item.VerifiedOrigin), item.LogicalScopeRef);
+            await MaintainAsync(source.Value, sourceRound, ct);
+        }
+        var partitions = projections.Select(item => item.Value)
+            .Where(item => item.State == KnowledgeProjectionState.Succeeded && item.SnapshotName is not null && item.TenantId != Guid.Empty)
+            .GroupBy(KnowledgeProjectionService.HistoryAddress).Where(group => group.Key is not null)
+            .OrderBy(group => group.Key!.Value.ScopeRef.Value, StringComparer.Ordinal)
+            .ThenBy(group => group.Key!.Value.Name, StringComparer.Ordinal);
+        foreach (var group in Batch(partitions, pass, 32, out var projectionRound))
+        {
+            var item = group.OrderByDescending(value => value.CreatedAt).ThenByDescending(value => value.Name, StringComparer.Ordinal).First();
+            using var actor = Enter(RequestContext.Resume(item.CreatedBy, item.TenantId, item.WorkspaceId, item.VerifiedOrigin), item.LogicalScopeRef);
+            await MaintainAsync(item, projectionRound, ct);
         }
     }
+
+    // One bounded page per sweep. Advance the inner page only after visiting all partitions,
+    // so retained references and read leases cannot indefinitely hide later candidates.
+    private static IEnumerable<T> Batch<T>(IEnumerable<T> ordered, long pass, int size, out long round)
+    {
+        var items = ordered.ToArray();
+        var pages = Math.Max(1, (items.Length + size - 1) / size);
+        round = pass / pages;
+        return items.Skip((int)(pass % pages) * size).Take(size);
+    }
+
     private IDisposable Enter(RequestContext actor, ResourceScopeRef? logical) => logical?.Kind switch
     { ResourceScopeKind.Instance => scopes.PushInstance(actor), ResourceScopeKind.Tenant => scopes.PushTenantAdministration(actor), _ => scopes.Push(actor) };
 
@@ -213,7 +379,8 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
         var related = snapshots.Where(value => value.Value.Artifacts.Any(artifact => artifact.ArtifactId == id)).Select(value => value.Value.Uid).ToArray();
         if (related.Length == 0) return;
         var states = await WorkspaceListAsync<KnowledgeSnapshotObservedResource>(KnowledgeResourceKinds.KnowledgeSnapshotObservedState, cancellationToken);
-        var closed = states.SelectMany(value => value.Value.RetiringSnapshots.Concat(value.Value.RetiredSnapshots.Keys)).ToHashSet();
+        var closed = states.SelectMany(value => value.Value.RetiringSnapshots.Concat(value.Value.RetiredSnapshots.Keys)
+            .Concat(value.Value.Name.StartsWith("projection-state-", StringComparison.Ordinal) ? value.Value.RetirementPendingSnapshots : [])).ToHashSet();
         if (related.All(closed.Contains))
             throw new ArtifactValidationException("artifact_source_content_retired", "This Snapshot no longer accepts new local copies.");
     }

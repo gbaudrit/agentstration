@@ -168,12 +168,18 @@ concrete evidence after validating content. See
 
 ## Asynchronous projection launch
 
-`POST /api/knowledgesources/{name}/projections` returns `202 Accepted`, the durable
+`POST /api/projections/{name}/runs` returns `202 Accepted`, the durable
 projection resource, `Location` and `ETag` after authorization, source/dependency
 admission and persistence. It does not wait for acquisition, Agent execution or
 Snapshot publication. Supply an `idempotencyKey` and reuse it after a lost response;
 a changed request with the same identity is rejected. Poll the returned resource or
-Source projection history for the authoritative terminal state.
+Projection history for the authoritative terminal state. The definition uses
+kind `Projection` and is managed at `/api/projections` and in the Console at
+`/data-projections`.
+
+Projection Flow Runs retain their execution status and progress when the reader
+loses access to an input. Run and step payloads are then withheld from detail,
+collection and live views. See [ADR-0321](../decisions/0321-projections-own-publication-and-govern-run-payloads.md).
 
 Each Workspace admits at most 32 pending/running projections; admission returns 429
 when that bound is reached. A bounded wake-up accelerates the existing recoverable pending-resource scan. A lost

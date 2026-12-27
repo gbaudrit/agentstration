@@ -5,7 +5,8 @@ contract revision `1.0` over MCP `2026-07-28`. AEP Storage Type versions explici
 declare these identities alongside their operation profile and provider pins.
 See the [identity replacement inventory](../docs/reference/asc-identity-migration.md).
 
-ASC is a standalone bounded content/object profile over MCP. Its contracts, MCP
+ASC defines independent profiles for bounded content, documents and Store
+lifecycle over MCP. Its contracts, MCP
 server and typed client have no dependency on the Agentstration product, AEP,
 EF Core or a provider SDK. The optional `Agentstration.Asc.Aep` package adds AEP
 configuration integration without adding product-resource dependencies. See [the specification](docs/protocol.md).
@@ -17,9 +18,15 @@ dotnet build Asc.slnx -c Release
 dotnet test --solution Asc.slnx -c Release --no-build
 dotnet run --project samples/LocalStorage -c Release --no-build -- --demo
 dotnet pack src/Agentstration.Asc.Abstractions -c Release -o artifacts
+dotnet pack src/Agentstration.Asc.Xml -c Release -o artifacts
 dotnet pack src/Agentstration.Asc.Server -c Release -o artifacts
 dotnet pack src/Agentstration.Asc.Client -c Release -o artifacts
 ```
+
+The server uses the standalone `Agentstration.Asc.Xml` library for bounded XML input,
+local XSD checks and XML-to-JSON projection. Publish this package alongside the
+server package. The same assembly supplies these operations to the product
+schema and function modules without pulling the product into ASC.
 
 The demo starts a loopback-only MCP server, creates an ephemeral Bearer credential,
 uses the real HTTP MCP client, demonstrates complete and progressive text/binary transfers, a byte range, lists/stats, checks a
@@ -43,7 +50,32 @@ The extension resolves the exact logical identity to its physical backend and
 applies the target policy and current grant. Use transport request-body limits.
 Physical configuration is opaque provider-defined JSON with the provider's own
 schema/version; ASC does not impose a bucket/path/table model or configure backends
-through content-call arguments. AEP/product integration owns that separate lifecycle.
+through content-call arguments.
+
+## Protected Store lifecycle
+
+A StoreType can independently offer `asc.store/1`. Its mandatory
+`store.ensure` makes an exact scoped Store usable. `store.inspect` observes
+without mutation. `store.delete` reports a confirmed logical or active-data
+removal only after earlier effects can no longer recreate the allocation.
+Inspect and delete are optional. A lifecycle profile grants no content or
+document operations.
+
+Use `AscStoreLifecycleServer` only on a Core-authorized route. Its authorization
+callback resolves the installation, owning scope, Store UID, one operation,
+configuration digest, options and expiry from trusted transport state. The MCP
+schema accepts a request ID for correlation. Repeating an identifier provides
+no durability guarantee. The provider must converge on the same compatible,
+isolated allocation across concurrency, restart and response loss. It must
+refuse conflicting ownership or configuration without changing the existing
+target. A process-local receipt cache cannot prove this contract.
+
+`AscStoreLifecycleClient` verifies the exact schemas, operation, scoped Store
+and configuration digest. It does not retry an uncertain effect automatically.
+Keep an optional opaque locator inside the protected result and bound to the
+admitted Store. Keep the route out of ordinary Tool discovery and relays.
+
+## Content bindings and client
 
 For dynamically configured AEP hosts, the optional `Agentstration.Asc.Aep` package
 provides `AscAepBindings` and `MapAscAepBindings()`. Publish immutable
@@ -113,3 +145,39 @@ the sample entity-set selection. The input fixture
 `title` in two independent records. Connect to the returned publication with
 its exact digest before sealing or reading. The same fixture with an empty
 `items` array seals an empty publication.
+
+### Optional native input
+
+A standalone document host can enable native ingestion on an
+`AscDocumentServer` with `EnableNativeIngestion = true`. Supply `NativeInputs`
+on the authorized `AscDocumentBinding` for the exact adopted target. For
+example, `[AscNativeAdapter.Json, AscNativeAdapter.Xml(mediaType, id, version, xsd, rules)]`
+allows direct logical JSON and one declared XML conversion. Compile the
+adapters from trusted definitions at registration. Retain accepted versions
+during their retry window. A caller cannot supply a schema, mapping or
+converter in the ingestion arguments. A binding with `NativeInputs` requires
+verified bytes. Keep `NativeInputs` unset for existing logical-only clients
+or serve their calls through a separate protected binding.
+
+Call `AscDocumentClient.DescribeInputsAsync` and select an exact returned
+profile. The client can then send original UTF-8 bytes with their length and
+lowercase SHA-256 using `IngestNativeAsync`. An inline request supplies
+`ContentBase64`. Both payload and serialized request limits apply. The adapter
+checks local XSD and bounded declarative rules before passing logical JSON
+to the existing materializer. The host can narrow XML instance budgets with
+`AscXmlLimits`. The conversion pin binds the declaration ID, version, effective
+engine revision, XSD and mapping rules. Logical source, structural selection
+and adopted model have independent fingerprints.
+
+A successful receipt still refers to a prepared immutable publication.
+Select its exact ID and digest to seal it. The optional mappings leave the
+original document schemas unchanged. See the [standalone MCP fixture](tests/Agentstration.Asc.Tests/AscNativeIngestionTests.cs)
+for negotiation, retries and validation failures.
+
+For progressive input, provide a host-owned `AscNativeUploads` instance on
+`AscDocumentServer.Uploads` and dispose it with the host. For retained input,
+set `AscDocumentBinding.RetainedInputs` to the authorized `AscMcpServer`
+that issued the versioned content references. Opt each adapter into its
+supported modes, for example `adapter with { Modes = ["inline", "progressive", "retained"] }`.
+The [native ingestion protocol](docs/protocol.md#optional-native-structured-ingestion)
+describes the header, staged chunks, authorization, deadlines and replay.

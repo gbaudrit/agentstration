@@ -109,17 +109,34 @@ public sealed class RootFlowSubmissionTests
     {
         await using var fixture = await Fixture.CreateAsync();
         var occurrenceId = Guid.Parse("44444444-4444-4444-4444-444444444444");
+        var triggerUid = Guid.Parse("55555555-5555-5555-5555-555555555555");
         var command = Command("occurrence", JsonSerializer.SerializeToElement(new { })) with
         {
             Origin = FlowInvocationOrigin.Trigger,
             Trigger = FlowRunTrigger.Schedule,
-            WorkItemId = new WorkItemId(occurrenceId)
+            WorkItemId = new WorkItemId(occurrenceId),
+            VerifiedOrigin = new(new(InitiatorKind.Trigger, triggerUid), new(InitiatorKind.Trigger, occurrenceId), [])
         };
 
         var result = await fixture.Submissions.SubmitAsync(command, default);
 
         Assert.AreEqual(occurrenceId, result.WorkItem.Value.Id.Value);
         Assert.AreEqual($"flowrun-root-{occurrenceId:N}", result.FlowRun.Run.Id);
+        Assert.AreEqual(new InitiatorIdentity(InitiatorKind.Trigger, triggerUid), result.WorkItem.Value.VerifiedOrigin?.Identity);
+        Assert.AreEqual(new InitiatorRun(InitiatorKind.Trigger, occurrenceId), result.WorkItem.Value.VerifiedOrigin?.Occurrence);
+    }
+
+    [TestMethod]
+    public async Task TriggerWithoutVerifiedOriginCannotInheritTheSubmittingPrincipal()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var command = Command("unverified-occurrence", JsonSerializer.SerializeToElement(new { })) with
+        {
+            Origin = FlowInvocationOrigin.Trigger,
+            Trigger = FlowRunTrigger.Schedule
+        };
+        var failure = await Assert.ThrowsExactlyAsync<WorkValidationException>(() => fixture.Submissions.SubmitAsync(command, default));
+        Assert.AreEqual("work_origin_invalid", failure.Code);
     }
 
     [TestMethod]

@@ -77,7 +77,8 @@ public sealed class AgentExecutionCoordinator(
         string input,
         string initiator,
         RuntimeRunOrigin origin,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ExecutionOriginEvidence? verifiedOrigin = null)
     {
         var created = await runtimeRuns.CreateAsync(
             scope,
@@ -86,7 +87,8 @@ public sealed class AgentExecutionCoordinator(
             new RuntimeExecutionOptions(),
             origin,
             initiator,
-            cancellationToken);
+            cancellationToken,
+            verifiedOrigin: verifiedOrigin);
 
         await foreach (var _ in runtimeRuns.ObserveAsync(scope.WorkspaceId, created.Value.Id, 0, cancellationToken)) { }
         var completed = await runtimeRuns.GetAsync(scope.WorkspaceId, created.Value.Id, cancellationToken)

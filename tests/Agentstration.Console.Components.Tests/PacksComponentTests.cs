@@ -123,6 +123,39 @@ public sealed class PacksComponentTests
     }
 
     [TestMethod]
+    public async Task NewArchiveInstallationRequiresAnExplicitScopedStorage()
+    {
+        using var context = CreateContext();
+        var client = new FakePacksClient
+        {
+            PreviewResult = new(new() { Publisher = "agentstration", Name = "docs", Version = "1.0.0" }, [], false)
+            { Bindings = [PackCatalogHandler.StorageBinding], TargetScope = ResourceScopeKind.Instance }
+        };
+        context.Services.AddSingleton<IPacksClient>(client);
+        var page = context.Render<PacksPage>();
+        await page.FindAll("button").First(button => button.TextContent.Contains("Install local Pack", StringComparison.Ordinal)).ClickAsync(new());
+        page.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>().UploadFiles(
+            InputFileContent.CreateFromBinary([1, 2, 3], "docs.pack.zip", contentType: "application/zip"));
+
+        var select = page.WaitForElement(".pack-binding-editor select");
+        StringAssert.Contains(select.TextContent, "Shared documentation");
+        Assert.IsTrue(page.FindAll("button").Single(button => button.TextContent.Trim() == "Install Pack").HasAttribute("disabled"));
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.BackupSelection });
+        var descriptionId = select.GetAttribute("aria-describedby");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(descriptionId));
+        StringAssert.Contains(page.Find($"#{descriptionId}").TextContent, "Shared documentation — /instance · catalog/docs-backup");
+        await select.ChangeAsync(new() { Value = string.Empty });
+        Assert.IsFalse(page.Find($"#{descriptionId}").TextContent.Contains("Shared documentation", StringComparison.Ordinal));
+        Assert.IsTrue(page.FindAll("button").Single(button => button.TextContent.Trim() == "Install Pack").HasAttribute("disabled"));
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.Selection });
+        StringAssert.Contains(page.Find($"#{descriptionId}").TextContent, "Shared documentation — /instance · catalog/docs");
+        Assert.IsFalse(page.Find($"#{descriptionId}").TextContent.Contains("docs-backup", StringComparison.Ordinal));
+        await page.FindAll("button").Single(button => button.TextContent.Trim() == "Install Pack").ClickAsync(new());
+        Assert.AreEqual(false, client.LastReplaceExisting);
+        Assert.AreEqual(new ResourceReference("docs", ResourceScopeRef.Instance, new("catalog")), client.LastBindings.Single().Target);
+    }
+
+    [TestMethod]
     public async Task LegacyPackForkPromptsForItsOriginalSourceArchive()
     {
         using var context = CreateContext();
@@ -188,6 +221,7 @@ public sealed class PacksComponentTests
     private static BunitContext CreateContext()
     {
         var context = new BunitContext().WithCollectionPresentation();
+        PackCatalogHandler.Register(context);
         context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js").Mode = JSRuntimeMode.Loose;
         context.JSInterop.SetupVoid("Blazor._internal.domWrapper.focus", _ => true).SetVoidResult();
         context.Services.AddSingleton<IConsoleContextProvider>(new ResourceListContextProvider());
@@ -225,6 +259,7 @@ public sealed class PacksComponentTests
     {
         public PackInstallationPreview? PreviewResult { get; init; }
         public bool? LastReplaceExisting { get; private set; }
+        public IReadOnlyList<PackBindingSelection> LastBindings { get; private set; } = [];
 
         private readonly InstalledPackResource pack = new()
         {
@@ -261,6 +296,7 @@ public sealed class PacksComponentTests
         public Task<ResourceSnapshot<InstalledPackResource>> InstallAsync(byte[] archive, string fileName, bool replaceExisting, bool removeDashboardReferences, IReadOnlyList<PackBindingSelection> bindings, CancellationToken cancellationToken)
         {
             LastReplaceExisting = replaceExisting;
+            LastBindings = bindings;
             return Task.FromResult(new ResourceSnapshot<InstalledPackResource>(pack, "\"etag-2\""));
         }
         public Task UninstallAsync(string publisher, string name, string etag, bool removeDashboardReferences, CancellationToken cancellationToken) => throw new NotSupportedException();

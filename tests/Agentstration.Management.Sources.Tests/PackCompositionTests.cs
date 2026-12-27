@@ -83,11 +83,11 @@ public sealed class PackCompositionTests
         public Task<PackCompositionResourceSnapshot?> GetAsync(PackCompositionResourceKey resource, CancellationToken cancellationToken) =>
             Task.FromResult(Values.GetValueOrDefault(resource.Address));
 
-        public Task<JsonElement> ExportAsync(PackCompositionResourceKey resource, IReadOnlyDictionary<ResourceAddress, string> bindings, CancellationToken cancellationToken)
+        public Task<JsonElement> ExportAsync(PackCompositionResourceKey resource, IReadOnlyDictionary<PackCompositionResourceKey, string> bindings, CancellationToken cancellationToken)
         {
             object manifest = resource.Kind switch
             {
-                AgentResourceKinds.Agent => new { apiVersion = ResourceApiVersions.CoreV1, kind = AgentResourceKinds.Agent, metadata = new { name = resource.Name }, definition = new { modelProfile = new { binding = bindings[Model.Address] } } },
+                AgentResourceKinds.Agent => new { apiVersion = ResourceApiVersions.CoreV1, kind = AgentResourceKinds.Agent, metadata = new { name = resource.Name }, definition = new { modelProfile = new { binding = bindings[Model] } } },
                 _ => new { apiVersion = ResourceApiVersions.CoreV1, kind = resource.Kind, metadata = new { name = resource.Name }, definition = new { } }
             };
             return Task.FromResult(JsonSerializer.SerializeToElement(manifest));

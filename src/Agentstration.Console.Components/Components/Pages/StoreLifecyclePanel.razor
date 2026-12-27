@@ -1,0 +1,77 @@
+@using Agentstration.Stores
+@implements IDisposable
+@inject IStoresClient Client
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+
+<FormSection Title="@T("Store.Retirement.Title")">
+    <dl class="store-model-facts">
+        <div><dt>@T("Store.Retirement.Status")</dt><dd>@T($"Store.Retirement.State.{Store.Value.Status.ProvisioningState}")</dd></div>
+        <div><dt>@T("Store.Retirement.Ownership")</dt><dd>@T($"Store.Retirement.Owner.{Store.Value.Provisioning?.Policy?.Visibility.ToString() ?? "Manual"}")</dd></div>
+        @if (review is not null)
+        {
+            <div><dt>@T("Store.Retirement.References")</dt><dd>@review.ActiveReferences</dd></div>
+            <div><dt>@T("Store.Retirement.Removal")</dt><dd>@T($"Store.Retirement.Guarantee.{review.Guarantee}")</dd></div>
+            @if (review.RetainUntil is { } retainUntil)
+            {
+                <div><dt>@T("Store.Retirement.RetainUntil")</dt><dd><time datetime="@retainUntil.ToString("O")">@retainUntil.ToString("g")</time></dd></div>
+            }
+        }
+    </dl>
+    @if (failure is not null) { <p role="alert">@failure</p> }
+    @if (review?.BlockReason is { } reason) { <p>@T($"Store.Retirement.Block.{reason}")</p> }
+    <FormActions>
+        <button type="button" class="button-secondary" disabled="@busy" @onclick="InspectAsync">@T("Store.Retirement.Inspect")</button>
+        @if (CanRetire && review?.CanRetire == true)
+        {
+            <button type="button" class="button-danger" disabled="@busy" @onclick="() => confirming = true">@T("Store.Retirement.Retire")</button>
+        }
+    </FormActions>
+    @if (confirming)
+    {
+        <p>@T("Store.Retirement.Confirm")</p>
+        <FormActions>
+            <button type="button" class="button-secondary" disabled="@busy" @onclick="() => confirming = false">@T("Store.Retirement.Cancel")</button>
+            <button type="button" class="button-danger" disabled="@busy" @onclick="RetireAsync">@T("Store.Retirement.ConfirmAction")</button>
+        </FormActions>
+    }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public ResourceSnapshot<StoreResource> Store { get; set; } = null!;
+    [Parameter] public bool CanRetire { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    private readonly CancellationTokenSource cancellation = new();
+    private StoreRetirementPreview? review;
+    private bool busy, confirming;
+    private string? failure;
+    private string T(string key) => Localizer[key].Value;
+    private ScopedResourceAddress Address => new(Store.Value.ScopeRef!.Value, Store.Value.Namespace, Store.Value.Kind, Store.Value.Name);
+
+    private Task InspectAsync() => ExecuteAsync(async () =>
+    {
+        confirming = false;
+        review = await Client.GetRetirementAsync(Address, cancellation.Token);
+    });
+
+    private Task RetireAsync() => ExecuteAsync(async () =>
+    {
+        if (!CanRetire || review?.CanRetire != true || !confirming) return;
+        confirming = false;
+        _ = await Client.RetireAsync(Address, Store.ETag, cancellation.Token);
+        review = await Client.GetRetirementAsync(Address, cancellation.Token);
+        await OnChanged.InvokeAsync();
+    });
+
+    private async Task ExecuteAsync(Func<Task> action)
+    {
+        busy = true;
+        failure = null;
+        try { await action(); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        { failure = T("Store.Retirement.Error"); }
+        finally { busy = false; }
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

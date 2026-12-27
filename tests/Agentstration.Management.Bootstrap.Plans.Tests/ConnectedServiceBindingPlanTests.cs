@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
+using static Agentstration.Management.Tests.BootstrapApplicationTestFixture;
 using static Agentstration.Management.Tests.BootstrapConnectedServiceBindingFixture;
 
 namespace Agentstration.Management.Tests;
@@ -45,7 +46,7 @@ public sealed partial class DeclarativeBootstrapTests
             ? [consumer] : [new("binding-infrastructure"), consumer]);
         if (existingConnection)
         {
-            var path = Path.Combine(directory.Path, "binding-consumer", "10-storage.yaml");
+            var path = Path.Combine(directory.Path, "binding-consumer", "20-store.yaml");
             var original = await File.ReadAllTextAsync(path);
             const string reference = "name: binding-document-schema, scopeRef: /instance, namespace: default, version: 1.0.0";
             foreach (var invalid in new[]
@@ -70,9 +71,9 @@ public sealed partial class DeclarativeBootstrapTests
             string.Join(',', result.Definition.Resources.Select(row => row.Failure?.Code)));
         using (scope.ServiceProvider.GetRequiredService<IRequestContextScopeFactory>().PushSystem())
         {
-            var storage = (await scope.ServiceProvider.GetRequiredService<IResourceStore>().GetExactAsync<StorageResource>(
-                new(ResourceScopeRef.Instance, ResourceNamespace.Default, "Storage", "binding-content"), default))!.Value;
-            Assert.IsNotNull(storage.Definition.Collections.Single().SchemaSnapshot);
+            var store = (await scope.ServiceProvider.GetRequiredService<IResourceStore>().GetExactAsync<Agentstration.Stores.StoreResource>(
+                new(ResourceScopeRef.Instance, ResourceNamespace.Default, "Store", "binding-documents"), default))!.Value;
+            Assert.IsNotNull(store.Definition.Collections.Single().SchemaSnapshot);
         }
         var replay = await management.PreviewAsync(selection, actor.PrincipalId, default);
         Assert.IsTrue(replay.CanApply);

@@ -1,3 +1,4 @@
+using Agentstration.Aep.Client;
 using Agentstration.Bootstrap.Contracts;
 using Agentstration.DataSources;
 using Agentstration.Flows;
@@ -26,6 +27,7 @@ internal static class BootstrapFailureDiagnostics
             ResourceGovernanceViolationException value => ("access", value.Code),
             AuthorizationDeniedException => ("access", "bootstrap_access_denied"),
             KeyNotFoundException => ("dependency", "bootstrap_dependency_missing"),
+            AepProtocolException { Code: "aep_discovery_timeout" } value => ("timeout", value.Code),
             TimeoutException value when value.Message == "bootstrap_discovery_timeout" => ("timeout", "bootstrap_discovery_timeout"),
             TimeoutException => ("timeout", "bootstrap_dependency_timeout"),
             IOException => ("storage", "bootstrap_storage_failed"),

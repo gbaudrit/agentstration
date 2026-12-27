@@ -8,7 +8,7 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     IIdentityStore identities,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
-    IRequestContextScopeFactory scopeFactory) : IRuntimeRunExecutionScope
+    IRequestContextScopeFactory scopeFactory, ExecutionDelegationPolicy? delegations = null) : IRuntimeRunExecutionScope
 {
     public async ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
         => await ValidateAsync(scope, AuthorizationPermissions.RunsExecute, cancellationToken);
@@ -23,6 +23,8 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
     {
         var principal = await identities.GetPrincipalAsync(scope.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
+        if (scope.Delegation is not null && (scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace || delegations is null
+            || !await delegations.IsCurrentAsync(scope.Delegation, scope.PrincipalId, scope.WorkspaceId, cancellationToken))) throw Denied();
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)
         {
             if (!await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) throw Denied();
@@ -40,17 +42,25 @@ public sealed class WorkspaceRuntimeRunExecutionScope(
         }
         var workspace = await identities.GetWorkspaceAsync(scope.TenantId, scope.WorkspaceId.Value, cancellationToken);
         if (workspace?.Status != WorkspaceStatus.Active || scope.AccessScopeRef != ResourceScopeRef.Workspace(scope.WorkspaceId.Value)) throw Denied();
-        try { await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value), permission, cancellationToken); }
+        try
+        {
+            await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation)), permission, cancellationToken);
+        }
         catch (AuthorizationDeniedException) { throw Denied(); }
     }
 
     public IDisposable Enter(RuntimeRunScope scope)
     {
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation));
         return scope.AccessScopeRef.Kind switch
         {
+            ResourceScopeKind.Instance when scope.ScopeRef.Kind == ResourceScopeKind.Workspace => scopeFactory.PushInstance(operational),
+            ResourceScopeKind.Tenant when scope.ScopeRef.Kind == ResourceScopeKind.Workspace => scopeFactory.PushTenantAdministration(operational),
             ResourceScopeKind.Instance => scopeFactory.PushSystem(),
             ResourceScopeKind.Tenant => scopeFactory.PushTenant(scope.PrincipalId, scope.TenantId),
-            ResourceScopeKind.Workspace => scopeFactory.Push(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value)),
+            ResourceScopeKind.Workspace => scopeFactory.Push(operational),
             _ => throw Denied()
         };
     }

@@ -6,6 +6,7 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Storage;
 
@@ -13,24 +14,22 @@ namespace Agentstration.Infrastructure.Storage;
 public sealed class StoragePublicationGateway(LocalStoragePublicationGateway local, IStorageDocumentGateway documents,
     IStorageResolver storages, ICurrentRequestContext current, TimeProvider? clock = null,
     StorageContentOptions? options = null, IStorageStructuredMaterialization? structured = null,
-    AscStructuredIngestionLimits? ingestionLimits = null) : IStoragePublicationGateway
+    AscStructuredIngestionLimits? ingestionLimits = null, StoreService? stores = null) : IStoragePublicationGateway
 {
     private readonly StorageContentOptions limits = options ?? new();
     private readonly AscStructuredIngestionLimits documentLimits = ingestionLimits ?? new();
     public async Task ValidateAsync(StorageContentRequest target, CancellationToken ct)
     {
-        if (target.DocumentCollectionUid is not { } collection) { await local.ValidateAsync(target, ct); return; }
-        var resolved = await storages.ResolveAsync(target.Storage, target.Consumer, ct);
-        var declaration = resolved.Collections.SingleOrDefault(c => c.Uid == collection && c.Enabled)
-            ?? throw new StorageException("storage_collection_unavailable", "The structured output collection is unavailable.");
-        var description = await documents.DescribeAsync(new(target.Storage, target.Consumer, collection, declaration.Policy), ct);
+        if (target.DocumentCollection is null) { await local.ValidateAsync(target, ct); return; }
+        var collection = await ResolveDocumentTargetAsync(target, ct);
+        var description = await documents.DescribeAsync(collection, ct);
         if (!description.Capabilities.ImmutablePublications || !description.Policy.Publish || !description.Policy.Get
             || !description.Policy.Query || description.QueryProfiles.Count == 0)
             throw new StorageException("storage_document_publication_unsupported", "Structured output requires retained immutable publication, read and a compatible query profile.");
     }
     public Task<StoragePublicationReference> PrepareAsync(StorageContentRequest target, string id, ReadOnlyMemory<byte> content, CancellationToken ct)
     {
-        if (target.DocumentCollectionUid is not null) throw new StorageException("storage_document_publication_required", "Structured output uses the document publication pipeline.");
+        if (target.DocumentCollection is not null) throw new StorageException("storage_document_publication_required", "Structured output uses the document publication pipeline.");
         return local.PrepareAsync(target, id, content, ct);
     }
     public async Task<StoragePublicationReference> PrepareRecordsAsync(StorageContentRequest target, string id,
@@ -39,13 +38,13 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
         var aggregate = StorageRecordSets.Encode(records);
         if (aggregate.Length > Math.Min(limits.MaximumObjectBytes, Math.Min(limits.MaximumWriteBytes, target.Policy.MaximumWriteBytes)))
             throw new StorageException("storage_publication_limit", "The record set exceeds the publication limit.");
-        if (target.DocumentCollectionUid is not { } collection) return await local.PrepareRecordsAsync(target, id, records, ct, notAfter);
+        if (target.DocumentCollection is null) return await local.PrepareRecordsAsync(target, id, records, ct, notAfter);
         await ValidateAsync(target, ct);
         var resolved = await storages.ResolveAsync(target.Storage, target.Consumer, ct);
-        var declaration = resolved.Collections.Single(c => c.Uid == collection && c.Enabled);
+        var collection = await ResolveDocumentTargetAsync(target, ct);
         var identity = StorageRecordSets.Digest(Encoding.UTF8.GetBytes(id));
         var values = records.Select((record, index) => new StorageDocumentValue(identity + "-" + index.ToString("D3", System.Globalization.CultureInfo.InvariantCulture), string.Empty, record)).ToArray();
-        var publication = await documents.PrepareAsync(new(target.Storage, target.Consumer, collection, declaration.Policy),
+        var publication = await documents.PrepareAsync(collection,
             "records-" + identity, values, "records-" + identity, notAfter ?? (clock ?? TimeProvider.System).GetUtcNow().AddMinutes(4), ct);
         return new(target, "records-" + identity, publication.Publication.Digest, aggregate.Length, StorageRecordSets.Digest(aggregate))
         {
@@ -58,6 +57,16 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
                 return new StorageRecordMember(value.Id, bytes.Length, StorageRecordSets.Digest(bytes));
             }).ToArray(), publication)
         };
+    }
+
+    private async Task<StorageDocumentTarget> ResolveDocumentTargetAsync(StorageContentRequest target, CancellationToken ct)
+    {
+        if (stores is null || target.DocumentCollection is not { } collection)
+            throw new StorageException("store_collection_unavailable", "The publication requires a Store collection.");
+        var resolved = await stores.ResolveCollectionAsync(collection, target.Consumer, ct);
+        if (resolved.Store.Definition.Storage != target.Storage)
+            throw new StorageException("store_collection_storage_mismatch", "The collection is not on the selected Storage.", 403);
+        return new(target.Storage, target.Consumer, collection, resolved.Collection.Policy);
     }
     public async Task SealAsync(StoragePublicationReference reference, CancellationToken ct)
     {
@@ -72,7 +81,7 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
     }
     public async Task<ReadOnlyMemory<byte>> ReadAsync(StoragePublicationReference reference, long offset, int length, CancellationToken ct)
     {
-        if (reference.DataSpace is not null)
+        if (reference.Store is not null)
         {
             if (structured is null)
                 throw new StorageException("storage_structured_materialization_unavailable", "Structured materialization is unavailable.");
@@ -111,7 +120,7 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
             return aggregateBytes.AsMemory((int)offset, (int)Math.Min(length, aggregateBytes.Length - offset));
         }
         if (reference.Document is not { } document) return await local.ReadAsync(reference, offset, length, ct);
-        if (reference.Target.Storage != document.Publication.Target.Storage || reference.Target.DocumentCollectionUid != document.Publication.Target.CollectionUid
+        if (reference.Target.Storage != document.Publication.Target.Storage || reference.Target.DocumentCollection != document.Publication.Target.Collection
             || reference.Key != document.DocumentId || reference.Version != document.Revision || reference.Length < 0 || reference.Length > documentLimits.MaximumDocumentBytes
             || offset < 0 || offset > reference.Length || length < 1)
             throw new StorageException("storage_document_reference_invalid", "The exact document materialization evidence is inconsistent.");
@@ -186,7 +195,7 @@ public sealed class StoragePublicationGateway(LocalStoragePublicationGateway loc
 
     public async Task<bool> RetireAsync(StoragePublicationReference reference, CancellationToken ct)
     {
-        if (reference.DataSpace is not null)
+        if (reference.Store is not null)
         {
             if (structured is null)
                 throw new StorageException("storage_structured_materialization_unavailable", "Structured materialization is unavailable.");

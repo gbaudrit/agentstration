@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Agents.Tests;
@@ -139,6 +140,25 @@ public sealed class AgentDefinitionAndManifestTests
         Assert.AreEqual("string", resolved.InputSchema?.GetProperty("properties").GetProperty("prompt").GetProperty("type").GetString());
         Assert.AreEqual("string", resolved.OutputSchema?.GetProperty("properties").GetProperty("answer").GetProperty("type").GetString());
         Assert.AreNotEqual(withoutContract.DefinitionHash, resolved.DefinitionHash);
+    }
+
+    [TestMethod]
+    public void KnowledgeSelectionIsPinnedInTheAgentRevision()
+    {
+        var compiler = new AgentDefinitionCompiler();
+        var agent = Agent("assistant");
+        var binding = new RuntimeBoundResourceReference(
+            new(ResourceScopeRef.Instance, ResourceNamespace.Default, "KnowledgeBinding", "support"), Guid.NewGuid());
+        var requirement = new RuntimeKnowledgeRequirement("support", true, binding, ToolOfferDigest: "sha256:example",
+            Operations: [new(Guid.NewGuid(), "recall")], ContextProviders: ["sha256:context"]);
+        var configured = agent with { Definition = agent.Definition with { Knowledge = [requirement], Tools = [new("independent")] } };
+        var revision = compiler.Compile(configured, LocalSpec());
+        var changed = compiler.Compile(configured with
+        { Definition = configured.Definition with { Knowledge = [requirement with { ContextProviders = [] }] } }, LocalSpec());
+        Assert.AreEqual(requirement, revision.Knowledge.Single());
+        Assert.AreNotEqual(revision.DefinitionHash, changed.DefinitionHash);
+        Assert.AreEqual("independent", revision.EffectiveToolNames.Single());
+        Assert.AreEqual(requirement, RuntimeAgentDefinitionMapper.ToExecutable(revision).KnowledgeRequirements.Single());
     }
 
     private static AgentResource Agent(string name) => new()

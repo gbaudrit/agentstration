@@ -1,0 +1,60 @@
+apiVersion: agentstration.io/v1
+kind: Schema
+metadata: { name: nantes-classified-records }
+definition:
+  displayName: Corpus Nantes classé
+  format: json-schema
+  publishVersion: 1.0.0
+  dialect: https://json-schema.org/draft/2020-12/schema
+  content:
+    type: array
+    items:
+      type: object
+      required: [source, provenance, original, classification]
+      properties:
+        source: { type: string, enum: [actualites, alertes] }
+        provenance:
+          type: object
+          required: [acquisitionId, acquisitionUid, publicationId, documentId, revision, classifierRunId]
+          properties:
+            acquisitionId: { type: string }
+            acquisitionUid: { type: string }
+            publicationId: { type: string }
+            documentId: { type: string }
+            revision: { type: string }
+            classifierRunId: { type: string }
+        original:
+          type: object
+          properties:
+            Id: { type: string }
+            title: { type: string }
+            description: { type: string }
+            link: { type: string }
+            publishedAt: { type: string }
+            id: { type: string }
+            titre: { type: string }
+            detail: { type: string }
+            importance: { type: string }
+            status: { type: string }
+            debut: { type: string }
+            fin: { type: string }
+            lieu_nom_complet: { type: [string, 'null'] }
+            lieu_adresse: { type: [string, 'null'] }
+            lieu_ville: { type: [string, 'null'] }
+            lieu_codepostal: { type: [integer, 'null'] }
+            lieu_quartier: { type: [string, 'null'] }
+            lieu_theme: { type: [string, 'null'] }
+            lieu_categorie: { type: [string, 'null'] }
+            lieu_type: { type: [string, 'null'] }
+            lieu_site_web: { type: [string, 'null'] }
+            geolocalisation:
+              type: [object, 'null']
+              properties:
+                lon: { type: number }
+                lat: { type: number }
+        classification:
+          type: object
+          required: [categorie, attentionImmediate]
+          properties:
+            categorie: { type: string, enum: [mobilite, securite, vie-locale, autre] }
+            attentionImmediate: { type: boolean }

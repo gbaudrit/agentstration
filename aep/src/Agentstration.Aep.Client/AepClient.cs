@@ -32,13 +32,21 @@ public sealed partial class AepClient(
     HttpClient httpClient,
     IAepAccessTokenProvider? accessTokenProvider = null,
     AepTransportSecurityOptions? transportOptions = null,
-    string? expectedExtensionId = null) : IAepClient, IAepModelProvidersClient, IAepSourceProvidersClient
+    string? expectedExtensionId = null,
+    AepDescriptorDiscovery? descriptorDiscovery = null) : IAepClient, IAepModelProvidersClient, IAepSourceProvidersClient
 {
+    public AepClient(HttpClient httpClient, IAepAccessTokenProvider? accessTokenProvider,
+        AepTransportSecurityOptions? transportOptions, string? expectedExtensionId)
+        : this(httpClient, accessTokenProvider, transportOptions, expectedExtensionId, null) { }
+
     private readonly AepTransportSecurityOptions transportOptions = transportOptions ?? new();
     public Task<AepManifest> GetManifestAsync(CancellationToken cancellationToken = default) => DiscoverAsync(cancellationToken);
 
     public async Task<AepManifest> DiscoverAsync(CancellationToken cancellationToken = default)
     {
+        if (descriptorDiscovery is not null)
+            return await descriptorDiscovery.DiscoverAsync(httpClient.BaseAddress, accessTokenProvider, transportOptions,
+                expectedExtensionId, cancellationToken);
         using var response = await SendAsync(HttpMethod.Get, AepProtocol.DiscoveryPath, null, cancellationToken);
         var descriptor = await ReadAsync<AepManifest>(response, cancellationToken);
         if (!string.Equals(descriptor.ProtocolVersion, AepProtocol.Version, StringComparison.Ordinal))

@@ -33,7 +33,7 @@ public sealed class AgentstrationDocumentationBootstrapProfileTests
         var resources = loaded.Resources.Select(value => value.Resource).ToArray();
         Assert.HasCount(2, resources);
         Assert.AreEqual(1, resources.Count(value => value.Kind == "DataSource"));
-        Assert.AreEqual(1, resources.Count(value => value.Kind == "KnowledgeSource"));
+        Assert.AreEqual(1, resources.Count(value => value.Kind == "Projection"));
 
         var dataSource = resources.Single(value => value.Kind == "DataSource");
         Assert.AreEqual("crawl4ai-web", dataSource.Definition.GetProperty("profile").GetProperty("name").GetString());
@@ -42,7 +42,7 @@ public sealed class AgentstrationDocumentationBootstrapProfileTests
         Assert.AreEqual(3, sourceConfiguration.GetProperty("maximumDepth").GetInt32());
         Assert.AreEqual(25, sourceConfiguration.GetProperty("maximumPages").GetInt32());
 
-        var source = resources.Single(value => value.Kind == "KnowledgeSource");
+        var source = resources.Single(value => value.Kind == "Projection");
         Assert.AreEqual("agentstration-documentation", source.Definition.GetProperty("dataSources")[0]
             .GetProperty("dataSource").GetProperty("name").GetString());
 
