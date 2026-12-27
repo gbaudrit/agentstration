@@ -68,6 +68,7 @@
   <data name="ReconConsumerHelp" xml:space="preserve"><value>Choisissez les consommateurs exacts à examiner. Les versions sont des propositions et ne sont pas publiées par cette revue.</value></data>
   <data name="ReconNoConsumers" xml:space="preserve"><value>Aucun consommateur autorisé n’est disponible dans ce résultat borné. L’absence de preuve ne démontre pas une absence d’impact.</value></data>
   <data name="ReconProposedVersion" xml:space="preserve"><value>Version proposée pour la nouvelle publication</value></data>
+  <data name="ReconPreparedAgentGeneration" xml:space="preserve"><value>Génération préparée de l’Agent</value></data>
   <data name="ReconPreview" xml:space="preserve"><value>Préparer la revue</value></data>
   <data name="ReconReview" xml:space="preserve"><value>Revue des dépendances</value></data>
   <data name="ReconCurrent" xml:space="preserve"><value>Les preuves examinées et votre accès actuel en lecture sont inchangés.</value></data>
@@ -95,6 +96,7 @@
   <data name="ReconPreviewHelp" xml:space="preserve"><value>La revue du plan laisse les ressources sélectionnées inchangées.</value></data>
   <data name="ReconAdoptionSelectionHelp" xml:space="preserve"><value>Pour adopter un Model Profile, sélectionnez une révision de l’Agent et un Flow publié. Pour publier un relais, comparez deux générations de son Tool source et sélectionnez la publication précédente du relais. Pour adopter un relais publié, comparez les deux Tools du relais et sélectionnez une publication du ToolSet. Saisissez la nouvelle version à publier.</value></data>
   <data name="ReconAgentToolSetSelectionHelp" xml:space="preserve"><value>Préparez l’Agent avec la version cible du ToolSet, puis sélectionnez la révision de l’Agent qui utilise la version précédente.</value></data>
+  <data name="ReconAgentToolSetFlowSelectionHelp" xml:space="preserve"><value>Pour publier aussi un Flow Direct, sélectionnez la publication liée à cette révision de l’Agent et saisissez une nouvelle version du Flow.</value></data>
   <data name="ReconExecutable" xml:space="preserve"><value>Les actions vérifiées sont prêtes à être confirmées.</value></data>
   <data name="ReconExecute" xml:space="preserve"><value>Exécuter le plan examiné</value></data>
   <data name="ReconConfirmExecution" xml:space="preserve"><value>Confirmer l’exécution</value></data>
@@ -102,6 +104,7 @@
   <data name="ReconToolSetConfirmMessage" xml:space="preserve"><value>Publier la nouvelle version du ToolSet avec le relais vérifié. Les versions et consommateurs existants conservent leurs liaisons actuelles.</value></data>
   <data name="ReconToolRelayConfirmMessage" xml:space="preserve"><value>Publier la nouvelle version du relais pour la génération vérifiée du Tool source. Les versions et consommateurs existants conservent leurs liaisons actuelles.</value></data>
   <data name="ReconAgentToolSetConfirmMessage" xml:space="preserve"><value>Publier la révision préparée de l’Agent avec la version vérifiée du ToolSet. Les révisions existantes conservent leurs liaisons. L’activation du Worker est une opération distincte.</value></data>
+  <data name="ReconAgentToolSetFlowConfirmMessage" xml:space="preserve"><value>Publier la révision préparée de l’Agent avec la version vérifiée du ToolSet, puis publier la version choisie du Flow Direct avec cette révision. Si la publication du Flow échoue, la révision de l’Agent reste publiée. L’activation du Worker est une opération distincte.</value></data>
   <data name="ReconOutcomes" xml:space="preserve"><value>Résultats de l’exécution</value></data>
   <data name="ReconRefreshExecution" xml:space="preserve"><value>Actualiser l’état</value></data>
   <data name="ReconRetryExecution" xml:space="preserve"><value>Reprendre l’opération</value></data>

@@ -20,10 +20,13 @@ public sealed record ReconciliationToolRelaySelection(SystemGraphNode PreviousUp
 
 public sealed record ReviewedToolRelayPublication(ResourceScopeRef Owner, ReconciliationToolRelaySelection Selection, string Evidence);
 
-public sealed record ReconciliationAgentToolSetSelection(SystemGraphNode PreviousToolSet, SystemGraphNode TargetToolSet,
-    SystemGraphNode PreparedAgent, SystemGraphNode SourceRevision);
+public sealed record ReconciliationDownstreamFlow(SystemGraphNode Definition, SystemGraphNode Publication, string TargetVersion);
 
-public sealed record ReviewedAgentToolSetAdoption(ResourceScopeRef Owner, ReconciliationAgentToolSetSelection Selection, string Evidence);
+public sealed record ReconciliationAgentToolSetSelection(SystemGraphNode PreviousToolSet, SystemGraphNode TargetToolSet,
+    SystemGraphNode PreparedAgent, SystemGraphNode SourceRevision, ReconciliationDownstreamFlow? Flow = null);
+
+public sealed record ReviewedAgentToolSetAdoption(ResourceScopeRef Owner, ReconciliationAgentToolSetSelection Selection,
+    string Evidence, string? FlowEvidence = null);
 
 public sealed record ReconciliationFamilyOutcome(string Status, string? Reason = null, string? Publication = null,
     string? ContinuationEvidence = null);
@@ -48,4 +51,6 @@ public interface IReconciliationExecutionFamilies
     Task<ReviewedAgentToolSetAdoption?> ReviewAgentToolSetAsync(ReconciliationAgentToolSetSelection selection, CancellationToken cancellationToken);
     Task<bool> IsAgentToolSetVisibleAsync(ReviewedAgentToolSetAdoption review, CancellationToken cancellationToken);
     Task<ReconciliationFamilyOutcome> AdoptAgentToolSetAsync(ReviewedAgentToolSetAdoption review, Guid actionId, CancellationToken cancellationToken);
+    Task<ReconciliationFamilyOutcome> PublishAgentToolSetFlowAsync(ReviewedAgentToolSetAdoption review, Guid agentActionId,
+        Guid flowActionId, string adoptionReceipt, CancellationToken cancellationToken);
 }

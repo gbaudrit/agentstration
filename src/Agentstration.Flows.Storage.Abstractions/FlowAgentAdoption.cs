@@ -1,9 +1,17 @@
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 
 namespace Agentstration.Flows.Storage.Abstractions;
 
+public enum FlowAgentAdoptionOrigin
+{
+    ModelProfile,
+    ToolSet
+}
+
 public sealed record FlowAgentAdoptionEvidence(ResourceScopeRef Owner, FlowId Flow, Guid FlowUid, string DefinitionETag,
-    string SourceVersion, string SourceETag, string SourceHash, string TargetVersion, FlowTargetReference ExpectedAgent)
+    string SourceVersion, string SourceETag, string SourceHash, string TargetVersion, FlowTargetReference ExpectedAgent,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] FlowAgentAdoptionOrigin Origin = FlowAgentAdoptionOrigin.ModelProfile)
 {
     public FlowVersion BuildPublication(StoredFlow current, StoredFlowVersion source, FlowTargetReference successor,
         DateTimeOffset publishedAt)

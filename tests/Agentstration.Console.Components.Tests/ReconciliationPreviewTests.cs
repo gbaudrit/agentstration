@@ -201,6 +201,48 @@ public sealed class ReconciliationPreviewTests
         else Assert.AreEqual("2.0.0", request.TargetVersions!.Single().Value);
     }
 
+    [TestMethod]
+    [DataRow("en-US", "To also publish a Direct Flow", "Prepared Agent generation", "Proposed new publication version",
+        "then publish the selected Direct Flow version", "If Flow publication fails, the new Agent revision remains published.")]
+    [DataRow("fr-FR", "Pour publier aussi un Flow Direct", "Génération préparée de l’Agent", "Version proposée pour la nouvelle publication",
+        "puis publier la version choisie du Flow Direct", "Si la publication du Flow échoue, la révision de l’Agent reste publiée.")]
+    public async Task PreparedAgentAndDirectFlowRequireSeparateSelectionAndOneExplicitConfirmation(
+        string culture, string help, string generation, string version, string confirmFlow, string partial)
+    {
+        using var currentCulture = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports { PublicationKind = "AgentRevision", IncludeFlow = true, Executable = true, CanWrite = true };
+        var page = await ReviewCohortAsync(context, ports);
+
+        Assert.Contains(help, page.Find(".recon-consumer").ParentElement!.TextContent);
+        var steps = page.FindAll("[data-testid=reconciliation-review] ol > li");
+        Assert.HasCount(2, steps);
+        Assert.Contains("AgentRevision", steps[0].TextContent);
+        Assert.Contains($"{generation} 2", steps[0].TextContent);
+        Assert.Contains("Flow", steps[1].TextContent);
+        Assert.Contains($"{version} 2.0.0", steps[1].TextContent);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        var dialog = page.WaitForElement("[data-testid=reconciliation-confirmation]");
+        Assert.Contains("ToolSet", dialog.TextContent);
+        Assert.Contains(confirmFlow, dialog.TextContent);
+        Assert.Contains(partial, dialog.TextContent);
+        Assert.DoesNotContain("Model Profile", dialog.TextContent);
+        Assert.IsEmpty(ports.Submissions);
+        await page.Find("[data-testid=reconciliation-confirmation-confirm]").ClickAsync();
+
+        var execution = ports.Submissions.Single();
+        var submittedDigest = execution.ExpectedDigest;
+        Assert.AreEqual(ports.Review.Digest, submittedDigest);
+        Assert.AreSame(ports.Request, execution.Review);
+        CollectionAssert.AreEqual(new[] { "agent-v1", "flow-v1" }, execution.Review.Consumers.ToArray());
+        Assert.AreEqual(new KeyValuePair<string, string>("flow-v1", "2.0.0"), execution.Review.TargetVersions!.Single());
+        var actions = page.FindAll("[data-testid=reconciliation-outcomes] ol > li");
+        Assert.HasCount(2, actions);
+        Assert.AreEqual("2", actions[0].QuerySelector("code")?.TextContent);
+        Assert.AreEqual("2.0.0", actions[1].QuerySelector("code")?.TextContent);
+    }
+
     private static async Task<IRenderedComponent<Agentstration.Web.Components.Pages.SystemReconciliation>> ReviewCohortAsync(BunitContext context, Ports ports)
     {
         Register(context, ports);
@@ -211,8 +253,11 @@ public sealed class ReconciliationPreviewTests
         await page.Find("button[type=submit]").ClickAsync();
         var choices = page.FindAll(".recon-consumer input[type=checkbox]");
         Assert.HasCount(2, choices);
-        for (var index = 0; index < choices.Count; index++)
-            await page.FindAll(".recon-consumer input[type=checkbox]")[index].ChangeAsync(true);
+        Assert.IsTrue(choices.All(choice => !choice.HasAttribute("checked")));
+        await choices[0].ChangeAsync(true);
+        Assert.IsEmpty(page.FindAll(".recon-consumer input[maxlength]"));
+        await page.FindAll(".recon-consumer input[type=checkbox]")[1].ChangeAsync(true);
+        Assert.HasCount(1, page.FindAll(".recon-consumer input[maxlength]"));
         await page.Find(".recon-consumer input[maxlength]").ChangeAsync("2.0.0");
         await page.Find(".button-primary").ClickAsync();
         page.WaitForElement("[data-testid=reconciliation-review]");
@@ -262,10 +307,12 @@ public sealed class ReconciliationPreviewTests
             _ => "tool-relay-publication-reviewed"
         };
         public ReconciliationPreview Review => new("digest", DateTimeOffset.UnixEpoch, Assessment, [], [],
-            PublicationKind is { } kind ? [new("source-v1", Node("source-v1", kind).Identity, PublicationAction,
+            PublicationKind is { } kind && !IncludeFlow ? [new("source-v1", Node("source-v1", kind).Identity, PublicationAction,
                 "ready", ReadyReason, SuccessorVersion, [], [])]
             : Executable
-                ? [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "ready", "profile-adoption-reviewed", null, [], []),
+                ? [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "ready",
+                    PublicationKind == "AgentRevision" ? ReadyReason : "profile-adoption-reviewed",
+                    PublicationKind == "AgentRevision" ? SuccessorVersion : null, [], []),
                     new("flow-v1", Node("flow-v1", "Flow").Identity, "publish", "ready", "flow-publication-reviewed", "2.0.0", [], [])]
                 : [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "blocked", "agent-adoption-policy-unavailable", null, [], [])],
             Executable ? ["partial-coverage"] : ["partial-coverage", "execution-not-available"], Executable, false);
@@ -278,7 +325,7 @@ public sealed class ReconciliationPreviewTests
         public Task<SystemGraphChangeResult> CompareAsync(ResourceScopeRef context, ResourceNamespace ns, string from, string to, CancellationToken ct)
         {
             var agent = Node("agent-v1", "AgentRevision");
-            var result = new SystemGraphImpactResult(PublicationKind is { } kind ? [Node("source-v1", kind)] : IncludeFlow ? [agent, Node("flow-v1", "Flow")] : [agent],
+            var result = new SystemGraphImpactResult(PublicationKind is { } kind && !IncludeFlow ? [Node("source-v1", kind)] : IncludeFlow ? [agent, Node("flow-v1", "Flow")] : [agent],
                 [], "snapshot", DateTimeOffset.UnixEpoch, false, false, false, ["partial"]);
             return Task.FromResult(new SystemGraphChangeResult(Assessment, result, result));
         }
@@ -292,7 +339,7 @@ public sealed class ReconciliationPreviewTests
             Submissions.Add(request);
             if (LoseFirstResponse && Submissions.Count == 1)
                 return Task.FromException<ReconciliationExecutionResult>(new HttpRequestException("private-error-detail"));
-            if (PublicationKind is not null)
+            if (PublicationKind is not null && !IncludeFlow)
                 return Task.FromResult(new ReconciliationExecutionResult(request.OperationId, "completed",
                     [new("source-v1", PublicationAction, "published", Publication: SuccessorVersion)]));
             return Task.FromResult(StartRunning
@@ -314,8 +361,9 @@ public sealed class ReconciliationPreviewTests
             return Task.FromResult<ReconciliationExecutionResult?>(Result(operationId, "cancelling", "running"));
         }
 
-        private static ReconciliationExecutionResult Result(Guid id, string status, string flowStatus, string? flowPublication = null) => new(id, status,
-            [new("agent-v1", "adopt", "published", Publication: "agent-r2"), new("flow-v1", "publish", flowStatus, Publication: flowPublication)]);
+        private ReconciliationExecutionResult Result(Guid id, string status, string flowStatus, string? flowPublication = null) => new(id, status,
+            [new("agent-v1", "adopt", "published", Publication: PublicationKind == "AgentRevision" ? SuccessorVersion : "agent-r2"),
+                new("flow-v1", "publish", flowStatus, Publication: flowPublication)]);
 
         public Task<IReadOnlyList<SystemView>> ListAsync(ResourceScopeRef context, ResourceScopeRef ownerScope, ResourceNamespace ns, CancellationToken ct) => throw new AssertFailedException();
         public Task<SystemView> CreateAsync(ResourceScopeRef context, CreateSystemRequest value, CancellationToken ct) => throw new AssertFailedException();

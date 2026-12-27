@@ -68,6 +68,7 @@
   <data name="ReconConsumerHelp" xml:space="preserve"><value>Choose the exact consumers to review. Versions are proposals and are not published by this review.</value></data>
   <data name="ReconNoConsumers" xml:space="preserve"><value>No authorized consumer is available in this bounded result. Missing evidence does not prove absence of impact.</value></data>
   <data name="ReconProposedVersion" xml:space="preserve"><value>Proposed new publication version</value></data>
+  <data name="ReconPreparedAgentGeneration" xml:space="preserve"><value>Prepared Agent generation</value></data>
   <data name="ReconPreview" xml:space="preserve"><value>Build review</value></data>
   <data name="ReconReview" xml:space="preserve"><value>Dependency review</value></data>
   <data name="ReconCurrent" xml:space="preserve"><value>The reviewed evidence and your current read access are unchanged.</value></data>
@@ -95,6 +96,7 @@
   <data name="ReconPreviewHelp" xml:space="preserve"><value>Reviewing the plan leaves the selected resources unchanged.</value></data>
   <data name="ReconAdoptionSelectionHelp" xml:space="preserve"><value>To adopt a Model Profile, select an Agent revision and a published Flow. To publish a relay, compare two generations of its source Tool and select the previous relay publication. To adopt a published relay, compare the two relay Tools and select a ToolSet publication. Enter the new publication version.</value></data>
   <data name="ReconAgentToolSetSelectionHelp" xml:space="preserve"><value>Prepare the Agent with the target ToolSet version, then select the Agent revision that uses the previous version.</value></data>
+  <data name="ReconAgentToolSetFlowSelectionHelp" xml:space="preserve"><value>To also publish a Direct Flow, select the publication that uses this Agent revision and enter a new Flow version.</value></data>
   <data name="ReconExecutable" xml:space="preserve"><value>The reviewed actions are ready to confirm.</value></data>
   <data name="ReconExecute" xml:space="preserve"><value>Execute reviewed plan</value></data>
   <data name="ReconConfirmExecution" xml:space="preserve"><value>Confirm execution</value></data>
@@ -102,6 +104,7 @@
   <data name="ReconToolSetConfirmMessage" xml:space="preserve"><value>Publish the new ToolSet version with the reviewed relay. Existing versions and consumers keep their current bindings.</value></data>
   <data name="ReconToolRelayConfirmMessage" xml:space="preserve"><value>Publish the new relay version for the reviewed source Tool generation. Existing versions and consumers keep their current bindings.</value></data>
   <data name="ReconAgentToolSetConfirmMessage" xml:space="preserve"><value>Publish the prepared Agent revision with the reviewed ToolSet version. Existing revisions retain their bindings. Worker activation is a separate operation.</value></data>
+  <data name="ReconAgentToolSetFlowConfirmMessage" xml:space="preserve"><value>Publish the prepared Agent revision with the reviewed ToolSet version, then publish the selected Direct Flow version with that revision. If Flow publication fails, the new Agent revision remains published. Worker activation is a separate operation.</value></data>
   <data name="ReconOutcomes" xml:space="preserve"><value>Execution results</value></data>
   <data name="ReconRefreshExecution" xml:space="preserve"><value>Refresh status</value></data>
   <data name="ReconRetryExecution" xml:space="preserve"><value>Resume operation</value></data>

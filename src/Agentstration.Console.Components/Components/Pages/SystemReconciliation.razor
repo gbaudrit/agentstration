@@ -35,6 +35,10 @@ else
         @if (ComparingToolSetPublications && consumers.Any(node => node.Identity.Kind == "AgentRevision"))
         {
             <p>@T("ReconAgentToolSetSelectionHelp")</p>
+            @if (consumers.Any(node => node.Identity.Kind == "Flow"))
+            {
+                <p>@T("ReconAgentToolSetFlowSelectionHelp")</p>
+            }
         }
         @foreach (var node in consumers)
         {
@@ -52,7 +56,7 @@ else
         <ol>@foreach (var step in review.Steps)
         {
             <li @key="step.Consumer"><strong>@step.Identity.Kind · @step.Identity.Namespace/@step.Identity.Name</strong> <code>@step.Identity.OwnerScope.Value</code><p>@Action(step.Action) · @Status(step.Status) — @Reason(step.Reason)</p>
-            @if (step.ProposedVersion is not null) { <p>@T("ReconProposedVersion") <code>@step.ProposedVersion</code></p> }
+            @if (step.ProposedVersion is not null) { <p>@T(step.Reason == "agent-tool-set-adoption-reviewed" ? "ReconPreparedAgentGeneration" : "ReconProposedVersion") <code>@step.ProposedVersion</code></p> }
             @if (step.AuthoringSource is { } source) { <p>@T("ReconAuthoringSource") <code>@source.Identity.Namespace/@source.Identity.Name</code> · <code>@source.Evidence?.ETag</code></p> }
             <details><summary>@T("ReconBindings")</summary><h3>@T("ReconBefore")</h3><pre>@JsonSerializer.Serialize(step.BeforeBindings, JsonOptions)</pre><h3>@T("ReconAfter")</h3><pre>@JsonSerializer.Serialize(step.AfterBindings, JsonOptions)</pre></details></li>
         }</ol>

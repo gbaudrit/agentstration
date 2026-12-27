@@ -103,7 +103,7 @@ public sealed partial class FlowTests
             FlowTargetReference reference, CancellationToken cancellationToken) => throw new InvalidOperationException("The ordinary pinning path is outside adoption.");
 
         public async Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
-            Guid sourceRevisionUid, CancellationToken cancellationToken)
+            Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken cancellationToken)
         {
             Assert.AreEqual(sourceRevision, sourceRevisionUid);
             Assert.AreEqual(successor.ScopeRef, owner);

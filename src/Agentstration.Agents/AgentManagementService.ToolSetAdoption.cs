@@ -22,6 +22,13 @@ public sealed partial class AgentManagementService
         return prepared.Evidence;
     }, ct);
 
+    public Task<AgentToolSetAdoptionReceipt?> FindToolSetAdoptionResultAsync(Guid actionId, AgentToolSetAdoptionEvidence evidence,
+        CancellationToken ct) => InAgentOwnerAsync<AgentToolSetAdoptionReceipt?>(evidence.Agent.Scope, async token =>
+    {
+        var receipt = await RequireToolSetAdoptionStore().FindToolSetAdoptionAsync(evidence.Agent.Scope, actionId, token);
+        return receipt is null ? null : await AuthorizeToolSetAdoptionReceiptAsync(receipt, evidence, ToolSetAdoptionEvidenceKey(evidence), token);
+    }, ct);
+
     public Task<AgentToolSetAdoptionReceipt> AdoptToolSetAsync(Guid actionId, AgentToolSetAdoptionEvidence evidence,
         CancellationToken ct)
     {
@@ -33,7 +40,7 @@ public sealed partial class AgentManagementService
         return InAgentOwnerAsync(owner, async token =>
         {
             var adoptionStore = RequireToolSetAdoptionStore();
-            var evidenceKey = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(evidence)));
+            var evidenceKey = ToolSetAdoptionEvidenceKey(evidence);
             if (await adoptionStore.FindToolSetAdoptionAsync(owner, actionId, token) is { } existing)
                 return await AuthorizeToolSetAdoptionReceiptAsync(existing, evidence, evidenceKey, token);
 
@@ -61,6 +68,9 @@ public sealed partial class AgentManagementService
                 : await AuthorizeToolSetAdoptionReceiptAsync(committed.Receipt, evidence, evidenceKey, token);
         }, ct);
     }
+
+    private static string ToolSetAdoptionEvidenceKey(AgentToolSetAdoptionEvidence evidence) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(evidence)));
 
     private IAgentToolSetAdoptionStore RequireToolSetAdoptionStore() => store as IAgentToolSetAdoptionStore
         ?? throw new AgentDefinitionValidationException("agent_tool_set_adoption_unsupported", "This store cannot conditionally publish an Agent revision.");

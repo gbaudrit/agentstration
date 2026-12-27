@@ -27,10 +27,11 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
                     throw new ReconciliationPreviewException("reconciliation_review_stale");
                 if ((reviewed.Cohort?.Owner ?? reviewed.ToolSet?.Owner ?? reviewed.ToolRelay?.Owner ?? reviewed.AgentToolSet?.Owner)?.Value != key.Scope)
                     throw new ReconciliationPreviewException("reconciliation_execution_unavailable");
+                var hasFlow = reviewed.Cohort is not null || reviewed.AgentToolSet?.FlowEvidence is not null;
                 var initial = new Plan(fingerprint, reviewed.Cohort, Guid.NewGuid(),
-                    reviewed.Cohort is null ? null : Guid.NewGuid(), reviewed.ToolSet, reviewed.ToolRelay, reviewed.AgentToolSet);
+                    hasFlow ? Guid.NewGuid() : null, reviewed.ToolSet, reviewed.ToolRelay, reviewed.AgentToolSet);
                 entry = await store.GetOrCreateAsync(key, JsonSerializer.Serialize(initial, Json),
-                    Serialize(new State(new("pending"), reviewed.Cohort is null ? null : new("pending"))), cancellationToken);
+                    Serialize(new State(new("pending"), hasFlow ? new("pending") : null)), cancellationToken);
             }
             catch (Exception exception) when (exception is ReconciliationPreviewException or SystemGraphException { Code: "system_graph_changed" })
             {
@@ -83,7 +84,10 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             // even if the request stopped after publication and before writing this checkpoint.
             var outcome = plan switch
             {
-                { AgentToolSet: { } agentToolSet } => await families.AdoptAgentToolSetAsync(agentToolSet, plan.FirstActionId, cancellationToken),
+                { AgentToolSet: { } agentToolSet } when action == Action.First =>
+                    await families.AdoptAgentToolSetAsync(agentToolSet, plan.FirstActionId, cancellationToken),
+                { AgentToolSet: { } agentToolSet } => await families.PublishAgentToolSetFlowAsync(agentToolSet,
+                    plan.FirstActionId, plan.SecondActionId!.Value, state.First.ContinuationEvidence!, cancellationToken),
                 { ToolRelay: { } relay } => await families.PublishToolRelayAsync(relay, plan.FirstActionId, cancellationToken),
                 { ToolSet: { } toolSet } => await families.PublishToolSetAsync(toolSet, plan.FirstActionId, cancellationToken),
                 _ when action == Action.First => await families.AdoptAsync(plan.Cohort!, plan.FirstActionId, cancellationToken),
@@ -216,8 +220,12 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             if (second?.Status == "pending") second = state.CancelRequested ? new("cancelled") : new("blocked", "prerequisite-not-published");
         }
         if (plan.AgentToolSet is { } agentToolSet)
-            return new(operationId, status,
-                [new(agentToolSet.Selection.SourceRevision.Id, "adopt", first.Status, first.Reason, first.Publication)]);
+        {
+            var adoption = new ReconciliationExecutionAction(agentToolSet.Selection.SourceRevision.Id, "adopt", first.Status, first.Reason, first.Publication);
+            return agentToolSet.Selection.Flow is { } flow && second is not null
+                ? new(operationId, status, [adoption, new(flow.Publication.Id, "publish", second.Status, second.Reason, second.Publication)])
+                : new(operationId, status, [adoption]);
+        }
         if ((plan.ToolRelay?.Selection.PreviousPublication.Id ?? plan.ToolSet?.Selection.ToolSetVersion.Id) is { } selectedPublication)
             return new(operationId, status,
                 [new(selectedPublication, "publish", first.Status, first.Reason, first.Publication)]);
@@ -235,7 +243,8 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
         if (plan is not ({ Cohort: not null, ToolSet: null, ToolRelay: null, AgentToolSet: null, SecondActionId: not null }
             or { Cohort: null, ToolSet: not null, ToolRelay: null, AgentToolSet: null, SecondActionId: null }
             or { Cohort: null, ToolSet: null, ToolRelay: not null, AgentToolSet: null, SecondActionId: null }
-            or { Cohort: null, ToolSet: null, ToolRelay: null, AgentToolSet: not null, SecondActionId: null }))
+            or { Cohort: null, ToolSet: null, ToolRelay: null, AgentToolSet: { Selection.Flow: null, FlowEvidence: null }, SecondActionId: null }
+            or { Cohort: null, ToolSet: null, ToolRelay: null, AgentToolSet: { Selection.Flow: not null, FlowEvidence: not null }, SecondActionId: not null }))
             throw new ReconciliationPreviewException("reconciliation_operation_unavailable");
         return plan;
     }

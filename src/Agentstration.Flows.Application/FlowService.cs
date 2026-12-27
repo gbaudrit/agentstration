@@ -25,13 +25,15 @@ public interface IFlowVersionActivationGuard
             ? ValidateActivationAsync(new WorkspaceId(ownerScopeRef.TargetId!.Value), version, cancellationToken) : Task.CompletedTask;
 }
 
+public sealed record FlowAgentAdoptionRevisionStamps(string AgentETag, string RevisionETag);
+
 public interface IFlowAgentReferenceResolver
 {
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken);
 
     Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
-        Guid sourceRevisionUid, CancellationToken cancellationToken) =>
+        Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken cancellationToken) =>
         throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption resolution is unavailable.");
 
     Task ValidateAdoptionReplayAsync(ResourceScopeRef owner, FlowTargetReference target, CancellationToken cancellationToken) =>

@@ -261,7 +261,24 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
                 || evidence.ToolSet.Uid != toolSet.ResourceUid || evidence.PreviousToolSet.Uid != previousUid
                 || evidence.TargetToolSet.Uid != targetUid || evidence.PreviousHash != previousHash || evidence.TargetHash != targetHash)
                 return null;
-            return new(owner, selection, JsonSerializer.Serialize(evidence, Json));
+            FlowAgentAdoptionEvidence? flowEvidence = null;
+            if (selection.Flow is { } flow)
+            {
+                if (flow.Definition.Identity.OwnerScope != owner || flow.Publication.Identity != flow.Definition.Identity
+                    || flow.Publication.Evidence?.Publication is not { } sourceVersion)
+                    return null;
+                var expectedAgent = new FlowTargetReference(FlowTargetKind.Agent, evidence.Agent.Name,
+                    (evidence.Agent.Generation - 1).ToString(CultureInfo.InvariantCulture), evidence.Agent.Namespace, owner,
+                    evidence.Agent.Uid, evidence.SourceRevision.Uid, evidence.SourceDefinitionHash);
+                flowEvidence = await InFlowOwnerAsync(owner, token => flows.ReviewAgentAdoptionAsync(owner,
+                    new FlowId(flow.Definition.Identity.Name, flow.Definition.Identity.Namespace), sourceVersion,
+                    flow.TargetVersion, expectedAgent, token, FlowAgentAdoptionOrigin.ToolSet), ct);
+                if (flowEvidence.FlowUid != flow.Definition.Identity.ResourceUid || flowEvidence.DefinitionETag != flow.Definition.Evidence?.ETag
+                    || flowEvidence.SourceETag != flow.Publication.Evidence?.ETag || flowEvidence.SourceHash != flow.Publication.Evidence?.Hash)
+                    return null;
+            }
+            return new(owner, selection, JsonSerializer.Serialize(evidence, Json),
+                flowEvidence is null ? null : JsonSerializer.Serialize(flowEvidence, Json));
         }
         catch (Exception exception) when (IsAgentToolSetRefusal(exception))
         {
@@ -274,9 +291,12 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         if (scopes.DefaultScopeRef(AgentResourceKinds.Agent) != review.Owner) return false;
         var context = await graphAuthorization.GetContextAsync(ct);
         var selected = review.Selection;
-        foreach (var identity in new[] { selected.PreparedAgent.Identity, selected.SourceRevision.Identity, selected.TargetToolSet.Identity })
+        SystemGraphNode[] visible = selected.Flow is { } flow
+            ? [selected.PreparedAgent, selected.SourceRevision, selected.TargetToolSet, flow.Definition]
+            : [selected.PreparedAgent, selected.SourceRevision, selected.TargetToolSet];
+        foreach (var node in visible)
         {
-            var access = await graphAuthorization.EvaluateAsync(identity, context, ct);
+            var access = await graphAuthorization.EvaluateAsync(node.Identity, context, ct);
             if (!access.Discover || !access.InspectBindings) return false;
         }
         return true;
@@ -287,8 +307,19 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         var evidence = Deserialize<AgentToolSetAdoptionEvidence>(review.Evidence);
         try
         {
-            await agents.AdoptToolSetAsync(actionId, evidence, ct);
-            return new("published", Publication: evidence.Agent.Generation.ToString(CultureInfo.InvariantCulture));
+            if (review.FlowEvidence is { } reviewedFlow)
+            {
+                if (await agents.FindToolSetAdoptionResultAsync(actionId, evidence, ct) is { } recovered)
+                    return ToolSetAdoptionOutcome(evidence, recovered);
+                var flow = Deserialize<FlowAgentAdoptionEvidence>(reviewedFlow);
+                if (!await IsFlowReviewCurrentAsync(flow, ct))
+                {
+                    // A concurrent attempt may have committed the Agent before the Flow changed.
+                    recovered = await agents.FindToolSetAdoptionResultAsync(actionId, evidence, ct);
+                    return recovered is null ? new("blocked", "review-stale") : ToolSetAdoptionOutcome(evidence, recovered);
+                }
+            }
+            return ToolSetAdoptionOutcome(evidence, await agents.AdoptToolSetAsync(actionId, evidence, ct));
         }
         catch (AgentToolSetAdoptionReceiptAccessException)
         {
@@ -304,6 +335,53 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
             return new("retry-required", "action-result-unavailable");
         }
     }
+
+    private async Task<bool> IsFlowReviewCurrentAsync(FlowAgentAdoptionEvidence flow, CancellationToken ct)
+    {
+        try
+        {
+            var current = await InFlowOwnerAsync(flow.Owner, token => flows.ReviewAgentAdoptionAsync(flow.Owner,
+                flow.Flow, flow.SourceVersion, flow.TargetVersion, flow.ExpectedAgent, token, flow.Origin), ct);
+            return current == flow;
+        }
+        catch (Exception exception) when (IsReviewRefusal(exception))
+        {
+            return false;
+        }
+    }
+
+    public async Task<ReconciliationFamilyOutcome> PublishAgentToolSetFlowAsync(ReviewedAgentToolSetAdoption review,
+        Guid agentActionId, Guid flowActionId, string adoptionReceipt, CancellationToken ct)
+    {
+        var agent = Deserialize<AgentToolSetAdoptionEvidence>(review.Evidence);
+        var flow = Deserialize<FlowAgentAdoptionEvidence>(review.FlowEvidence!);
+        var expected = Deserialize<AgentToolSetAdoptionReceipt>(adoptionReceipt);
+        try
+        {
+            var committed = await agents.FindToolSetAdoptionResultAsync(agentActionId, agent, ct);
+            if (committed is null || committed != expected || flow.Origin != FlowAgentAdoptionOrigin.ToolSet)
+                return new("blocked", "flow-publication-refused");
+            var target = new FlowTargetReference(FlowTargetKind.Agent, agent.Agent.Name,
+                agent.Agent.Generation.ToString(CultureInfo.InvariantCulture), agent.Agent.Namespace, review.Owner,
+                agent.Agent.Uid, committed.Revision.Uid, committed.DefinitionHash);
+            var stamps = new FlowAgentAdoptionRevisionStamps(agent.Agent.ETag, committed.Revision.ETag);
+            var published = await InFlowOwnerAsync(review.Owner,
+                token => flows.PublishAgentAdoptionAsync(flowActionId, flow, target, token, stamps), ct);
+            return new("published", Publication: published.Value.Version);
+        }
+        catch (Exception exception) when (exception is AgentToolSetAdoptionReceiptAccessException || IsAgentToolSetRefusal(exception))
+        {
+            return new("blocked", "flow-publication-refused");
+        }
+        catch (Exception exception) when (exception is System.Data.Common.DbException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            return new("retry-required", "action-result-unavailable");
+        }
+    }
+
+    private static ReconciliationFamilyOutcome ToolSetAdoptionOutcome(AgentToolSetAdoptionEvidence evidence, AgentToolSetAdoptionReceipt receipt) =>
+        new("published", Publication: evidence.Agent.Generation.ToString(CultureInfo.InvariantCulture),
+            ContinuationEvidence: JsonSerializer.Serialize(receipt, Json));
 
     private static bool IsAgentToolSetRefusal(Exception exception) => exception is AgentDefinitionValidationException
         or ResourceReferenceAmbiguousException or ResourceReferenceOutsideScopeException

@@ -253,6 +253,7 @@ public partial class SystemReconciliation
 
     private string ExecutionConfirmationMessage => T(review?.Steps switch
     {
+        [{ Reason: "agent-tool-set-adoption-reviewed" }, { Reason: "flow-publication-reviewed" }] => "ReconAgentToolSetFlowConfirmMessage",
         [{ Reason: "agent-tool-set-adoption-reviewed" }] => "ReconAgentToolSetConfirmMessage",
         [{ Reason: "tool-relay-publication-reviewed" }] => "ReconToolRelayConfirmMessage",
         [{ Reason: "tool-set-publication-reviewed" }] => "ReconToolSetConfirmMessage",

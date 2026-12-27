@@ -1,6 +1,7 @@
 using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -17,10 +18,14 @@ public sealed class FlowAgentReferenceResolver(
     IRequestContextScopeFactory requestScopes, IToolCatalog toolCatalog) : IFlowAgentReferenceResolver
 {
     public async Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
-        Guid sourceRevisionUid, CancellationToken ct)
+        Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken ct)
     {
         if (target.ScopeRef != owner || target.Namespace is not { } ns)
             throw AdoptionReferenceUnavailable();
+        if (origin == FlowAgentAdoptionOrigin.ToolSet)
+            return await ResolveToolSetAdoptionAsync(owner, ns, target, sourceRevisionUid, stamps ?? throw AdoptionReferenceUnavailable(), ct);
+        if (origin != FlowAgentAdoptionOrigin.ModelProfile) throw AdoptionReferenceUnavailable();
+
         var review = await agents.ReviewModelProfileAdoptionAsync(owner, ns, target.Id, ct);
         if (review.Status != AgentModelProfileAdoptionStatus.Unchanged || review.Evidence is not { } evidence
             || evidence.Agent.Uid != target.ResourceUid || evidence.SourceRevision.Uid != target.RevisionUid
@@ -31,13 +36,31 @@ public sealed class FlowAgentReferenceResolver(
         if (revision.Value.Uid != target.RevisionUid || revision.ETag != evidence.SourceRevision.ETag
             || revision.Value.ModelProfileAdoptionSource != sourceRevisionUid)
             throw AdoptionReferenceUnavailable();
-        return target with
-        {
-            InputSchema = revision.Value.Definition.InputSchema,
-            OutputSchema = revision.Value.Definition.OutputSchema,
-            OutputContract = revision.Value.Definition.OutputContract
-        };
+        return WithAdoptionSchemas(target, revision.Value);
     }
+
+    private async Task<FlowTargetReference> ResolveToolSetAdoptionAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowTargetReference target, Guid sourceRevisionUid, FlowAgentAdoptionRevisionStamps stamps, CancellationToken ct)
+    {
+        if (await agents.GetAgentExactAsync(owner, ns, target.Id, ct) is not { } agent
+            || agent.Value.Uid != target.ResourceUid || agent.ETag != stamps.AgentETag || agent.Value.Governance.IsManaged
+            || agent.Value.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture) != target.Version)
+            throw AdoptionReferenceUnavailable();
+        var name = AgentRevision.NameFor(target.Id, agent.Value.Generation);
+        var revision = await agents.GetRevisionAsync(ns, target.Id, name, owner, ct);
+        if (revision.Value.Uid != target.RevisionUid || revision.ETag != stamps.RevisionETag || revision.Value.Governance.IsManaged
+            || revision.Value.AgentUid != target.ResourceUid || revision.Value.AgentVersion != agent.Value.Generation || revision.Value.DefinitionHash != target.DefinitionHash
+            || revision.Value.ToolSetAdoptionSource != sourceRevisionUid || revision.Value.ModelProfileAdoptionSource is not null)
+            throw AdoptionReferenceUnavailable();
+        return WithAdoptionSchemas(target, revision.Value);
+    }
+
+    private static FlowTargetReference WithAdoptionSchemas(FlowTargetReference target, AgentRevision revision) => target with
+    {
+        InputSchema = revision.Definition.InputSchema,
+        OutputSchema = revision.Definition.OutputSchema,
+        OutputContract = revision.Definition.OutputContract
+    };
 
     public async Task ValidateAdoptionReplayAsync(ResourceScopeRef owner, FlowTargetReference target, CancellationToken ct)
     {

@@ -173,6 +173,11 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
                     ProposedVersion = agentToolSetSelection.PreparedAgent.Evidence!.Generation!.Value.ToString(CultureInfo.InvariantCulture),
                     AfterBindings = [new(steps[0].Consumer, agentToolSetSelection.TargetToolSet.Id, "exact-dependency", "definition.toolSets")]
                 };
+                if (agentToolSetSelection.Flow is not null)
+                {
+                    blockers.Remove("conditional-family-command-unavailable");
+                    steps[1] = steps[1] with { Status = "ready", Reason = "flow-publication-reviewed" };
+                }
             }
         }
         // Bind only relevant authorized evidence and explicit choices, never the global graph digest
@@ -193,11 +198,14 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             FlowEvidence = cohort?.FlowEvidence,
             ToolSetEvidence = toolSet?.Evidence
         };
-        var reviewBytes = agentToolSet is not null
-            ? JsonSerializer.SerializeToUtf8Bytes(new { Review = reviewEvidence, AgentToolSetEvidence = agentToolSet.Evidence })
-            : toolRelay is not null
-                ? JsonSerializer.SerializeToUtf8Bytes(new { Review = reviewEvidence, RelayEvidence = toolRelay.Evidence })
-                : JsonSerializer.SerializeToUtf8Bytes(reviewEvidence);
+        var reviewBytes = agentToolSet switch
+        {
+            { FlowEvidence: { } flowEvidence } => JsonSerializer.SerializeToUtf8Bytes(new
+            { Review = reviewEvidence, AgentToolSetEvidence = agentToolSet.Evidence, FlowEvidence = flowEvidence }),
+            { } adoption => JsonSerializer.SerializeToUtf8Bytes(new { Review = reviewEvidence, AgentToolSetEvidence = adoption.Evidence }),
+            _ when toolRelay is not null => JsonSerializer.SerializeToUtf8Bytes(new { Review = reviewEvidence, RelayEvidence = toolRelay.Evidence }),
+            _ => JsonSerializer.SerializeToUtf8Bytes(reviewEvidence)
+        };
         var digest = Convert.ToHexString(SHA256.HashData(reviewBytes));
         return (new(digest, finalObservation.Current.ObservedAt, comparison.Assessment, readSet, relations, steps,
             blockers.ToArray(), cohort is not null || toolSet is not null || toolRelay is not null || agentToolSet is not null, false),
@@ -259,8 +267,9 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
     private static ReconciliationAgentToolSetSelection? AgentToolSetSelection(ReconciliationPreviewRequest request,
         IReadOnlyDictionary<string, SystemGraphNode> nodes, IReadOnlyList<ReconciliationPreviewStep> steps, SortedSet<string> blockers)
     {
-        if (steps.Count != 1 || request.From == request.To || request.TargetVersions is { Count: > 0 }
-            || blockers.Any(reason => reason is not ("partial-coverage" or "execution-not-available" or "agent-adoption-policy-unavailable"))
+        if (steps.Count is not (1 or 2) || request.From == request.To
+            || blockers.Any(reason => reason is not ("partial-coverage" or "execution-not-available"
+                or "agent-adoption-policy-unavailable" or "conditional-family-command-unavailable"))
             || steps[0] is not { Identity.Kind: "AgentRevision", Action: "adopt", AuthoringSource: { Identity.Kind: "Agent", Evidence.Generation: > 0 } agent }
             || !nodes.TryGetValue(request.From, out var from) || from is not { State: "publication", Identity.Kind: "ToolSet" }
             || !nodes.TryGetValue(request.To, out var to) || to.State != "publication" || from.Identity != to.Identity
@@ -268,7 +277,22 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             || !steps[0].BeforeBindings.Any(edge => edge.Target == from.Id && edge.Kind == "exact-dependency" && edge.SourceField == "definition.toolSets"))
             return null;
 
-        return new(from, to, agent, revision);
+        if (steps.Count == 1)
+            return request.TargetVersions is not { Count: > 0 } ? new(from, to, agent, revision) : null;
+
+        if (request.TargetVersions?.Count != 1
+            || steps[1] is not
+            {
+                Identity.Kind: "Flow", Action: "publish", AuthoringSource: { Identity.Kind: "Flow" } flow,
+                ProposedVersion: { } target
+            }
+            || nodes[steps[1].Consumer] is not { State: "publication" } publication || publication.Identity != flow.Identity
+            || flow.Identity.OwnerScope != revision.Identity.OwnerScope
+            || !steps[1].BeforeBindings.Any(edge => edge.Target == revision.Id && edge.Kind == "exact-dependency"
+                && edge.SourceField == "definition.targets[0]"))
+            return null;
+
+        return new(from, to, agent, revision, new(flow, publication, target));
     }
 
     private static ReconciliationToolRelaySelection? ToolRelaySelection(ReconciliationPreviewRequest request, string assessment,

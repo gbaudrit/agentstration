@@ -8,7 +8,8 @@ public sealed partial class FlowService
 {
     // The host enters the authorized write context for this exact owner, including during review.
     public async Task<FlowAgentAdoptionEvidence> ReviewAgentAdoptionAsync(ResourceScopeRef owner, FlowId flow,
-        string sourceVersion, string targetVersion, FlowTargetReference expectedAgent, CancellationToken ct)
+        string sourceVersion, string targetVersion, FlowTargetReference expectedAgent, CancellationToken ct,
+        FlowAgentAdoptionOrigin origin = FlowAgentAdoptionOrigin.ModelProfile)
     {
         DemandAgentAdoptionSupport();
         if (!IsExactOwnedAgent(expectedAgent, owner) || string.IsNullOrWhiteSpace(sourceVersion)
@@ -34,18 +35,19 @@ public sealed partial class FlowService
         if (await repository.GetVersionExactAsync(owner, flow, targetVersion, ct) is not null)
             throw new FlowValidationException("flow_agent_adoption_stale", "The selected target version is no longer available.");
         return new(owner, flow, current.Value.Uid, current.ETag, sourceVersion, source.ETag,
-            sourceHash, targetVersion, AgentAdoptionIdentity(expectedAgent));
+            sourceHash, targetVersion, AgentAdoptionIdentity(expectedAgent), origin);
     }
 
     // The action ID is stable across retries of the same reviewed publication.
     public async Task<StoredFlowVersion> PublishAgentAdoptionAsync(Guid actionId, FlowAgentAdoptionEvidence evidence,
-        FlowTargetReference adoptedAgent, CancellationToken ct)
+        FlowTargetReference adoptedAgent, CancellationToken ct, FlowAgentAdoptionRevisionStamps? stamps = null)
     {
         DemandAgentAdoptionSupport();
         var resolver = agentReferences!;
         var target = AgentAdoptionIdentity(adoptedAgent);
         var previous = AgentAdoptionIdentity(evidence.ExpectedAgent);
-        if (actionId == Guid.Empty || !IsExactOwnedAgent(previous, evidence.Owner) || !IsExactOwnedAgent(target, evidence.Owner)
+        if (actionId == Guid.Empty || evidence.Origin == FlowAgentAdoptionOrigin.ToolSet && stamps is null
+            || !IsExactOwnedAgent(previous, evidence.Owner) || !IsExactOwnedAgent(target, evidence.Owner)
             || target.ResourceUid != previous.ResourceUid || target.Id != previous.Id || target.Namespace != previous.Namespace
             || target.RevisionUid == previous.RevisionUid || target.DefinitionHash == previous.DefinitionHash
             || !long.TryParse(previous.Version, CultureInfo.InvariantCulture, out var previousGeneration) || previousGeneration == long.MaxValue
@@ -59,7 +61,7 @@ public sealed partial class FlowService
         try
         {
             current = await ReviewAgentAdoptionAsync(evidence.Owner, evidence.Flow, evidence.SourceVersion,
-                evidence.TargetVersion, previous, ct);
+                evidence.TargetVersion, previous, ct, evidence.Origin);
         }
         catch (FlowValidationException exception) when (exception.Code == "flow_agent_adoption_stale")
         {
@@ -71,7 +73,7 @@ public sealed partial class FlowService
         if (current != evidence)
             throw new FlowValidationException("flow_agent_adoption_stale", "The Flow evidence changed after review.");
 
-        var verified = await resolver.ResolvePublishedAdoptionAsync(evidence.Owner, target, previous.RevisionUid!.Value, ct);
+        var verified = await resolver.ResolvePublishedAdoptionAsync(evidence.Owner, target, previous.RevisionUid!.Value, evidence.Origin, stamps, ct);
         if (AgentAdoptionIdentity(verified) != target)
             throw new FlowValidationException("flow_agent_adoption_stale", "The selected Agent revision has changed.");
         var committed = await repository.CommitAgentAdoptionAsync(actionId, evidence, target, ct);

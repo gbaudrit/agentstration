@@ -36,6 +36,36 @@ public sealed class ReconciliationExecutionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DownstreamToolSetFlowPreservesTheConfirmedAgentOnRefusalOrRetry(bool refuseFlow)
+    {
+        var fixture = new Fixture("AgentRevision", includeFlow: true) { RefuseToolSetFlow = refuseFlow };
+        var review = await fixture.ReviewAsync();
+        Assert.IsTrue(review.CanExecute);
+        Assert.IsFalse(review.GloballyComplete);
+        CollectionAssert.AreEqual(new[] { "agent-tool-set-adoption-reviewed", "flow-publication-reviewed" },
+            review.Steps.Select(step => step.Reason).ToArray());
+        var request = new ReconciliationExecutionRequest(Guid.NewGuid(), fixture.Request, review.Digest);
+
+        var outcome = await fixture.Service().ExecuteAsync(request, default);
+        Assert.AreEqual(refuseFlow ? "partial" : "retry-required", outcome.Status);
+        Assert.AreEqual("published", outcome.Actions[0].Status);
+        Assert.AreEqual("2", outcome.Actions[0].Publication);
+        Assert.AreEqual(refuseFlow ? "blocked" : "retry-required", outcome.Actions[1].Status);
+
+        var resumed = await fixture.Service().ResumeAsync(request.OperationId, default);
+        Assert.IsNotNull(resumed);
+        Assert.AreEqual(refuseFlow ? "partial" : "completed", resumed.Status);
+        Assert.AreEqual(outcome.Actions[0], resumed.Actions[0]);
+        Assert.AreEqual(refuseFlow ? null : "2.0", resumed.Actions[1].Publication);
+        Assert.HasCount(1, fixture.PublicationKeys);
+        Assert.HasCount(refuseFlow ? 1 : 2, fixture.FlowKeys);
+        Assert.AreEqual(fixture.FlowKeys[0], fixture.FlowKeys[^1]);
+        Assert.AreNotEqual(fixture.PublicationKeys[0], fixture.FlowKeys[0]);
+    }
+
+    [TestMethod]
     public async Task ResumingAfterAnUncertainFlowResponseRecoversTheSameActions()
     {
         var fixture = new Fixture();
@@ -151,7 +181,7 @@ public sealed class ReconciliationExecutionTests
         private readonly SystemGraphRelation[] relations;
         private readonly string? publicationKind;
 
-        public Fixture(string? publicationKind = null)
+        public Fixture(string? publicationKind = null, bool includeFlow = false)
         {
             this.publicationKind = publicationKind;
             if (publicationKind == "AgentRevision")
@@ -160,10 +190,15 @@ public sealed class ReconciliationExecutionTests
                 current = previous with { Id = "new-set", Evidence = new(Publication: "2.0") };
                 agent = Node(Guid.NewGuid(), "agent", "Agent", "definition", new(2, "draft"));
                 revision = Node(Guid.NewGuid(), "agent--000001", "AgentRevision", "publication", new(Publication: "1"));
-                flow = agent;
-                version = revision;
-                relations = [new(agent.Id, revision.Id, "publication"), new(revision.Id, previous.Id, "exact-dependency", "definition.toolSets")];
-                Request = new(previous.Id, current.Id, [revision.Id]);
+                flow = includeFlow ? Node(Guid.NewGuid(), "flow", "Flow", "definition", new(ETag: "flow-etag")) : agent;
+                version = includeFlow ? flow with { Id = "flow-version", State = "publication", Evidence = new(Publication: "1.0") } : revision;
+                relations = includeFlow
+                    ? [new(agent.Id, revision.Id, "publication"), new(revision.Id, previous.Id, "exact-dependency", "definition.toolSets"),
+                        new(flow.Id, version.Id, "publication"), new(version.Id, revision.Id, "exact-dependency", "definition.targets[0]")]
+                    : [new(agent.Id, revision.Id, "publication"), new(revision.Id, previous.Id, "exact-dependency", "definition.toolSets")];
+                Request = includeFlow
+                    ? new(previous.Id, current.Id, [version.Id, revision.Id], TargetVersions: new Dictionary<string, string> { [version.Id] = "2.0" })
+                    : new(previous.Id, current.Id, [revision.Id]);
                 return;
             }
             if (publicationKind is not null)
@@ -207,6 +242,7 @@ public sealed class ReconciliationExecutionTests
         public TaskCompletionSource AgentStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource? WaitForAgent { get; set; }
         public bool RejectSecondAgentAttempt { get; init; }
+        public bool RefuseToolSetFlow { get; init; }
         public TestClock Clock { get; } = new();
 
         private ReconciliationPreviewService Preview() => new(this, this, this, this);
@@ -220,8 +256,12 @@ public sealed class ReconciliationExecutionTests
         {
             if (publicationKind is not null)
             {
-                var previousImpact = new SystemGraphImpactResult([previous, version],
-                    [new([previous.Id, version.Id], [relations[1]], "recorded-dependency-review")], "snapshot",
+                var downstream = publicationKind == "AgentRevision" && version != revision;
+                var previousImpact = new SystemGraphImpactResult(downstream ? [previous, revision, version] : [previous, version],
+                    downstream
+                        ? [new([previous.Id, revision.Id], [relations[1]], "recorded-dependency-review"),
+                            new([previous.Id, revision.Id, version.Id], [relations[1], relations[3]], "recorded-dependency-review")]
+                        : [new([previous.Id, version.Id], [relations[1]], "recorded-dependency-review")], "snapshot",
                     DateTimeOffset.UnixEpoch, false, false, false, []);
                 var currentImpact = previousImpact with { Nodes = [current], Paths = [] };
                 var assessment = publicationKind switch
@@ -277,14 +317,29 @@ public sealed class ReconciliationExecutionTests
         }
 
         public Task<ReviewedAgentToolSetAdoption?> ReviewAgentToolSetAsync(ReconciliationAgentToolSetSelection selection, CancellationToken cancellationToken) =>
-            Task.FromResult<ReviewedAgentToolSetAdoption?>(new(owner, selection, "agent-tool-set-evidence"));
+            Task.FromResult<ReviewedAgentToolSetAdoption?>(new(owner, selection, "agent-tool-set-evidence",
+                selection.Flow is null ? null : "tool-set-flow-evidence"));
 
         public Task<bool> IsAgentToolSetVisibleAsync(ReviewedAgentToolSetAdoption review, CancellationToken cancellationToken) => Task.FromResult(Visible);
 
         public Task<ReconciliationFamilyOutcome> AdoptAgentToolSetAsync(ReviewedAgentToolSetAdoption review, Guid actionId, CancellationToken cancellationToken)
         {
             Assert.AreEqual("AgentRevision", publicationKind);
-            return PublishSelectedAsync("2", actionId);
+            if (review.Selection.Flow is null) return PublishSelectedAsync("2", actionId);
+            PublicationKeys.Add(actionId);
+            return Task.FromResult(new ReconciliationFamilyOutcome("published", Publication: "2", ContinuationEvidence: "tool-set-agent-receipt"));
+        }
+
+        public Task<ReconciliationFamilyOutcome> PublishAgentToolSetFlowAsync(ReviewedAgentToolSetAdoption review, Guid agentActionId,
+            Guid flowActionId, string adoptionReceipt, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual("tool-set-agent-receipt", adoptionReceipt);
+            Assert.AreEqual(PublicationKeys.Single(), agentActionId);
+            Assert.AreEqual("tool-set-flow-evidence", review.FlowEvidence);
+            Assert.AreEqual(version.Id, review.Selection.Flow?.Publication.Id);
+            FlowKeys.Add(flowActionId);
+            return Task.FromResult(RefuseToolSetFlow ? new ReconciliationFamilyOutcome("blocked", "flow-publication-refused")
+                : FlowKeys.Count == 1 ? new("retry-required") : new("published", Publication: "2.0"));
         }
 
         private Task<ReconciliationFamilyOutcome> PublishSelectedAsync(string target, Guid actionId)
