@@ -2,6 +2,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Contracts;
 using Agentstration.Resources;
 using Agentstration.Web.FlowDesigner.Backend;
+using Agentstration.Web.FlowDesigner.Diagramming;
 using Agentstration.Web.FlowDesigner.State;
 
 namespace Agentstration.Web.FlowDesigner.Tests;
@@ -130,6 +131,49 @@ public sealed class FlowEditorStoreTests
     }
 
     [TestMethod]
+    public void MissingPositionsKeepCardsAndPortsClearWithoutChangingTheDefinition()
+    {
+        var definition = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ForeachFlowStepDefinition { Name = "read-news" },
+                new AgentFlowStepDefinition { Name = "classify-news", Agent = new("test-agent") },
+                new TransformFlowStepDefinition { Name = "enrich-news" },
+                new ForeachFlowStepDefinition { Name = "read-alerts" },
+                new AgentFlowStepDefinition { Name = "classify-alerts", Agent = new("test-agent") },
+                new TransformFlowStepDefinition { Name = "enrich-alerts" },
+                new OutputFlowStepDefinition { Name = "done" },
+                new OutputFlowStepDefinition { Name = "failed" }
+            ],
+            Transitions = []
+        };
+
+        var projected = FlowDesignerDocument.From(definition);
+        Assert.IsEmpty(definition.Designer.NodePositions);
+        AssertSeparated(projected);
+
+        // A later step has been dragged onto a previous fallback position.
+        var authored = projected.Nodes[1].Position;
+        var moved = new MoveStepCommand("failed", authored).Apply(definition);
+        var reloaded = FlowDesignerDocument.From(moved);
+        Assert.AreEqual(authored, reloaded.Nodes[^1].Position);
+        Assert.HasCount(1, moved.Designer.NodePositions);
+        AssertSeparated(reloaded);
+
+        static void AssertSeparated(FlowDesignerDocument document)
+        {
+            foreach (var first in document.Nodes)
+                foreach (var second in document.Nodes.Where(node => node.Name != first.Name))
+                    Assert.IsTrue(Math.Abs(first.Position.X - second.Position.X) >= FlowDiagramNode.RenderedWidth + 16
+                        || Math.Abs(first.Position.Y - second.Position.Y) >= FlowDiagramNode.RenderedHeight + 16,
+                        $"Overlapping cards or ports: {first.Name}, {second.Name}");
+        }
+    }
+
+    [TestMethod]
     public void AutoLayoutUsesGraphLayersAndSeparatesBranches()
     {
         var definition = new FlowGraphDefinition
@@ -163,7 +207,8 @@ public sealed class FlowEditorStoreTests
         Assert.IsTrue(vertical.Designer.NodePositions["input"].Y < vertical.Designer.NodePositions["router"].Y);
         Assert.IsTrue(vertical.Designer.NodePositions["agent"].Y < vertical.Designer.NodePositions["failure"].Y);
         Assert.AreEqual(vertical.Designer.NodePositions["output"].Y, vertical.Designer.NodePositions["failure"].Y);
-        Assert.AreNotEqual(vertical.Designer.NodePositions["output"].X, vertical.Designer.NodePositions["failure"].X);
+        Assert.IsTrue(Math.Abs(vertical.Designer.NodePositions["output"].X - vertical.Designer.NodePositions["failure"].X)
+            >= FlowDiagramNode.RenderedWidth + 16);
         Assert.AreEqual("Horizontal", horizontal.Designer.PreferredLayout);
         Assert.AreEqual("Vertical", vertical.Designer.PreferredLayout);
     }

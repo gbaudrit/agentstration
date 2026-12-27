@@ -131,7 +131,8 @@ public sealed class ToolDefinitionExecutor(
     IEnumerable<IWorkExecutionScopeAccessor>? executionScopeAccessors = null,
     IResourceReferenceResolver? references = null,
     Agentstration.Secrets.Abstractions.ISecretInputResolver? secretInputs = null,
-    TimeProvider? timeProvider = null) : IToolDefinitionExecutor
+    TimeProvider? timeProvider = null,
+    Agentstration.Infrastructure.Runtime.ExecutionCausalEvidenceRecorder? usageEvidence = null) : IToolDefinitionExecutor
 {
     private static readonly JsonSerializerOptions WebJsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -252,6 +253,7 @@ public sealed class ToolDefinitionExecutor(
                 })
             {
                 SecretInputs = references,
+                VerifiedOrigin = invocation.ExecutionContext?.VerifiedOrigin,
                 WorkItemId = owner is not null ? new WorkItemId(owner.ToolCallId) : null,
                 ToolInvocationOwner = owner,
                 ToolExecutionDeadline = deadline
@@ -262,6 +264,8 @@ public sealed class ToolDefinitionExecutor(
             throw new ToolDefinitionInvocationException("tool_definition_submission_failed", exception.Message, exception);
         }
 
+        if (usageEvidence is not null)
+            await usageEvidence.RecordToolFlowAsync(invocation.ExecutionContext, submission.FlowRun.Run, cancellationToken);
         var completed = await AwaitCompletionAsync(submission.FlowRun.Run.Id, scope, cancellationToken);
 
         if (owner is not null && completed.Value.Status == FlowRunStatus.WaitingForInput)
@@ -321,7 +325,7 @@ public sealed class ToolDefinitionExecutor(
                 "agentstration.io/knowledge-source-scope", out var serializedScope)
                 ? ResourceScopeRef.Parse(serializedScope)
                 : (ResourceScopeRef?)null;
-            var sourceId = new KnowledgeSourceId(sourceName, definition.Namespace, sourceScope);
+            var sourceId = new ProjectionId(sourceName, definition.Namespace, sourceScope);
             var executionContext = new KnowledgeRetrievalExecutionContext(
                 invocation.ExecutionContext?.AgentId,
                 invocation.ExecutionContext?.AgentRevisionId,
@@ -334,6 +338,7 @@ public sealed class ToolDefinitionExecutor(
                 SecretInputs = invocation.ExecutionContext?.SecretInputs ?? [],
                 TransientPayloads = invocation.ExecutionContext?.TransientPayloads == true,
                 SymbolicRequest = symbolicRequest,
+                VerifiedOrigin = invocation.ExecutionContext?.VerifiedOrigin,
                 ProtectState = value => resolvedInputs?.Protect(value) ?? value
             };
             var result = operation switch
@@ -368,7 +373,7 @@ public sealed class ToolDefinitionExecutor(
                 result.CorrelationId,
                 false,
                 new ToolDefinitionKnowledgeReceipt(
-                    result.KnowledgeSourceId,
+                    result.ProjectionId,
                     result.KnowledgeSourceUid,
                     result.KnowledgeSourceGeneration,
                     result.SnapshotName,

@@ -22,6 +22,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Server;
+using NotificationMethods = ModelContextProtocol.Protocol.NotificationMethods;
+using ProgressNotificationParams = ModelContextProtocol.Protocol.ProgressNotificationParams;
+using ProgressToken = ModelContextProtocol.Protocol.ProgressToken;
 
 namespace Agentstration.Web.Tests;
 
@@ -178,22 +181,25 @@ public sealed class McpToolCatalogTests
             Arguments = [executable]
         });
         await using var client = await McpClient.CreateAsync(transport, cancellationToken: limit.Token);
-        var progress = new StdioProgressProbe();
+        var progressToken = new ProgressToken(Guid.NewGuid().ToString("N"));
+        var progress = new TaskCompletionSource<ProgressNotificationValue>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The SDK can dispatch the tool response before it dispatches the progress notification.
+        await using var listener = client.RegisterNotificationHandler(NotificationMethods.ProgressNotification, (notification, _) =>
+        {
+            var report = notification.Params.Deserialize<ProgressNotificationParams>(McpJsonUtilities.DefaultOptions);
+            if (report is not null && report.ProgressToken == progressToken)
+                progress.TrySetResult(report.Progress);
+            return ValueTask.CompletedTask;
+        });
         var result = await client.CallToolAsync("echo_message", new Dictionary<string, object?> { ["text"] = "offline echo" },
-            progress: progress, cancellationToken: limit.Token);
+            options: new() { ProgressToken = progressToken }, cancellationToken: limit.Token);
         Assert.IsNotNull(result.StructuredContent);
         Assert.IsTrue(result.StructuredContent.Value.GetProperty("progressRequested").GetBoolean());
         Assert.AreEqual("offline echo", result.StructuredContent.Value.GetProperty("text").GetString());
-        var notification = await progress.Received.Task.WaitAsync(limit.Token);
+        var notification = await progress.Task.WaitAsync(limit.Token);
         Assert.AreEqual(1d, notification.Progress);
         Assert.AreEqual<double?>(1d, notification.Total);
         Assert.AreEqual("Echo ready", notification.Message);
-    }
-
-    private sealed class StdioProgressProbe : IProgress<ProgressNotificationValue>
-    {
-        public TaskCompletionSource<ProgressNotificationValue> Received { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public void Report(ProgressNotificationValue value) => Received.TrySetResult(value);
     }
 
     [TestMethod]

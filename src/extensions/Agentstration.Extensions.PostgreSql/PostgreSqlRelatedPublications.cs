@@ -119,7 +119,7 @@ public sealed partial class PostgreSqlDocumentProvider
             row with { Value = JsonSerializer.SerializeToElement(projected) });
     }
 
-    private static AscMaterializationReference Member(AscDataSpaceTarget target, AscDocumentInput record) =>
+    private static AscMaterializationReference Member(AscStoreTarget target, AscDocumentInput record) =>
         new(target.EntitySetId, record.Id, AscStructuredEvidence.Digest(record.Value));
 
     private async Task<AscDocumentPublication> StoreRelatedAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,

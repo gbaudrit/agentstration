@@ -13,7 +13,7 @@ class WorkerEvidenceTests(unittest.TestCase):
         self.worker = {"workerId": "worker", "sessionId": "session", "enrollmentState": "Active",
                        "softwareVersion": self.entry["version"] + "+source", "maximumConcurrentAssignments": 1,
                        "capabilities": [{"runtimeKind": "microsoft-agent-framework", "capabilityVersion": "1.0",
-                                         "executionMaterialVersions": ["1.0", "1.1", "1.2", "1.4", "1.5"]}]}
+                                         "executionMaterialVersions": ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"]}]}
 
     def test_registered_version_and_material_compatibility_are_required(self):
         self.assertEqual("session", worker_evidence(self.worker, self.entry, "worker")["sessionId"])
@@ -27,6 +27,14 @@ class WorkerEvidenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     worker_evidence(worker, self.entry, "worker")
 
+    def test_every_flow_material_must_be_registered_by_the_packaged_worker(self):
+        for version in ("1.6", "1.7", "1.8"):
+            with self.subTest(version=version):
+                worker = copy.deepcopy(self.worker)
+                worker["capabilities"][0]["executionMaterialVersions"].remove(version)
+                with self.assertRaisesRegex(ValueError, "capabilities do not match"):
+                    worker_evidence(worker, self.entry, "worker")
+
     def test_pending_and_completed_flow_evidence_preserve_exact_output_and_assignment_identity(self):
         api = Mock()
         api.call.return_value = {"status": 0}
@@ -36,12 +44,11 @@ class WorkerEvidenceTests(unittest.TestCase):
         api.call.side_effect = [{"status": 3, "output": {"echo": "value"}}, placement]
         self.assertEqual({"runId": "run", "assignmentId": "assignment", "attemptId": "attempt"},
                          completed_flow(api, "run", {"echo": "value"}, "worker", "session"))
-        for actual in ("another-worker", "worker"):
+        for field in ("workerId", "workerSessionId"):
             wrong = copy.deepcopy(placement)
-            wrong["attempts"][0]["workerId"] = actual
-            wrong["attempts"][0]["workerSessionId"] = "another-session"
+            wrong["attempts"][0][field] = "unexpected"
             api.call.side_effect = [{"status": 3, "output": {"echo": "value"}}, wrong]
-            with self.assertRaises(ValueError):
+            with self.subTest(field=field), self.assertRaises(ValueError):
                 completed_flow(api, "run", {"echo": "value"}, "worker", "session")
         api.call.side_effect = [{"status": 3, "output": {"echo": "wrong"}}]
         with self.assertRaises(ValueError):

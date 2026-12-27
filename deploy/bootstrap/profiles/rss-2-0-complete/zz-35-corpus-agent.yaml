@@ -1,0 +1,21 @@
+apiVersion: agentstration.io/v1
+kind: Agent
+metadata: { name: nantes-corpus-classe }
+definition:
+  displayName: Nantes — Corpus classé
+  handler: prompt-agent
+  instructions: |
+    Réponds en français aux questions sur le corpus classé de Nantes.
+    Appelle nantes_corpus_query avant de répondre, avec un objet query et au plus 25 résultats.
+    Appuie-toi sur les données originales et la classification des résultats.
+    Cite le titre, la date et le lien d’origine lorsqu'ils sont disponibles.
+    Si la requête ne renvoie aucun résultat ou si le corpus est indisponible, indique-le sans inventer de contenu.
+  modelProfile: { name: nantes-ollama-chat, scopeRef: /instance }
+  runtimeProfile: { name: maf-builtin, scopeRef: /instance }
+  knowledgeRequirements:
+    - key: nantes
+      required: true
+      binding: { name: nantes-metropole-knowledge-local }
+      version: 1.0.0
+      operations:
+        - { unit: corpus, name: query }

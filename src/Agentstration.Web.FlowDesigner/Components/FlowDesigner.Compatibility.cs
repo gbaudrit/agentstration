@@ -8,12 +8,27 @@ public partial class FlowDesigner
     private IReadOnlyList<string> ConnectionWarnings()
     {
         if (Editor.State.Resource is not { } resource) return [];
-        return resource.Definition.Transitions.Select(edge => ConnectionProblem(edge.FromStep, edge.Event, edge.ToStep, Agentstration.Web.FlowDesigner.Diagramming.FlowDiagramMapper.IsProcessingReturn(Editor.State.Diagram, edge.ToStep, edge.FromStep) ? "result" : "input"))
+        return resource.Definition.Transitions.Select(edge => ConnectionProblem(edge.FromStep, edge.Event, edge.ToStep, FlowProcessGraph.ResolveTargetInput(resource.Definition, edge)))
             .OfType<string>().ToArray();
+    }
+
+    private string? TargetInputProblem(string from, string to, string inputPort)
+    {
+        if (Editor.State.Resource?.Definition is not { } graph) return null;
+        var target = graph.Steps.FirstOrDefault(step => step.Name == to);
+        if (target is null || from == to || !FlowProcessGraph.SupportsTargetInput(target, inputPort))
+            return T("ConnectionTargetUnavailable");
+        var fromRegion = FlowProcessGraph.IsInRegion(graph, target, from);
+        if (fromRegion && inputPort != FlowProcessGraph.ProcessResultInput)
+            return T("ConnectionTargetUseResult");
+        if (!fromRegion && inputPort == FlowProcessGraph.ProcessResultInput)
+            return T("ConnectionTargetResultOutsideRegion");
+        return null;
     }
 
     private string? ConnectionProblem(string from, string eventName, string to, string inputPort)
     {
+        if (TargetInputProblem(from, to, inputPort) is { } problem) return problem;
         if (Editor.State.Resource?.Definition is not { } graph) return null;
         var source = graph.Steps.FirstOrDefault(step => step.Name == from);
         var target = graph.Steps.FirstOrDefault(step => step.Name == to);

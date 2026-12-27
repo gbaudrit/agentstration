@@ -1,11 +1,11 @@
 using System.Text.Json;
-using Agentstration.DataSpaces;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 using Agentstration.Tools;
 
 namespace Agentstration.Knowledge;
@@ -23,7 +23,7 @@ public interface IKnowledgeAccessToolResolver
 }
 
 public sealed partial class KnowledgeSourceToolExposureService(
-    KnowledgeSourceManagementService sources,
+    ProjectionCompositionService sources,
     ToolDefinitionService definitions,
     ToolSetService toolSets,
     IResourceStore store,
@@ -32,7 +32,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
     IRequestContextScopeFactory requestScopes,
     ISecurityAuditWriter audit,
     IKnowledgeAccessToolResolver? nativeTools = null, KnowledgeSnapshotService? snapshots = null,
-    KnowledgeToolMetadataService? metadata = null, IDataSpacePublicationQuery? structured = null)
+    KnowledgeToolMetadataService? metadata = null, IStorePublicationQuery? structured = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly ToolExecutionPolicy ImmediateExecution = new();
@@ -46,7 +46,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
     private const string KnowledgeSourceUidAnnotation = "agentstration.io/knowledge-source-uid";
 
     public async Task<StoredResource<KnowledgeSourceToolExposureResource>?> GetAsync(
-        KnowledgeSourceId id,
+        ProjectionId id,
         CancellationToken cancellationToken)
     {
         var administrative = KnowledgeOperationalRead.AdministrativeContext(requestContext);
@@ -61,7 +61,7 @@ public sealed partial class KnowledgeSourceToolExposureService(
     }
 
     public async Task<StoredResource<KnowledgeSourceToolExposureResource>> PublishAsync(
-        KnowledgeSourceId id,
+        ProjectionId id,
         string version,
         bool requiresApproval,
         CancellationToken cancellationToken, string? proposalDigest = null)

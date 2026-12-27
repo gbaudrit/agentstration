@@ -71,6 +71,7 @@ class ContractTests(unittest.TestCase):
                               (("component", "kind"), "aep-extension"), (("component", "version"), "1.0.0-alpha.01"),
                               (("component", "awpVersion"), "99.0"), (("component", "executionMaterialVersions"), [["1.0"]]),
                               (("component", "executionMaterialVersions"), ["99.0"]),
+                              (("component", "executionMaterialVersions"), ["1.3"]),
                               (("component", "executionMaterialVersions"), ["1.0", "1.2", "99.0"])):
             value = request()
             current = value["deliveries"]["worker"]
@@ -81,7 +82,9 @@ class ContractTests(unittest.TestCase):
                 contract.validate(value)
 
     def test_durable_material_and_older_worker_deliveries_round_trip_without_protocol_upgrade(self):
-        for versions in (["1.0"], ["1.0", "1.1"], ["1.0", "1.1", "1.2"], ["1.2"], ["1.0", "1.1", "1.2", "1.4", "1.5"]):
+        for versions in (["1.0"], ["1.0", "1.1"], ["1.0", "1.1", "1.2"], ["1.2"],
+                         ["1.0", "1.1", "1.2", "1.4", "1.5"],
+                         ["1.0", "1.1", "1.2", "1.4", "1.5", "1.6", "1.7", "1.8"]):
             value = request()
             value["deliveries"]["worker"]["component"]["executionMaterialVersions"] = versions
             with self.subTest(versions=versions):

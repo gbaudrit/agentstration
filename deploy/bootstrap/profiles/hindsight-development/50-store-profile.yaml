@@ -1,0 +1,14 @@
+apiVersion: agentstration.io/v1
+kind: StoreProfileDefinition
+metadata: { name: hindsight-recall }
+definition:
+  displayName: Hindsight recall
+  storage: { name: hindsight-development }
+  storeType: hindsight-bank-recall
+  storeTypeVersion: 1.0.0
+  options: {}
+  operations:
+    - { operation: store.ensure, profile: asc.store/1, profileVersion: 1.0.0 }
+    - { operation: store.inspect, profile: asc.store/1, profileVersion: 1.0.0 }
+    - { operation: recall }
+  publish: 1.0.0

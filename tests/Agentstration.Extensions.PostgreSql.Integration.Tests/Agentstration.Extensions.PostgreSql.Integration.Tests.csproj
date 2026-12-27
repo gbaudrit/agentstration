@@ -1,7 +1,11 @@
 <Project Sdk="MSTest.Sdk/4.3.3">
   <PropertyGroup><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../asc/tests/Agentstration.Asc.TestFixtures/Agentstration.Asc.TestFixtures.csproj" />
+    <ProjectReference Include="../../asc/samples/LocalStorage/LocalStorage.csproj" />
     <Compile Include="../ExtensionTestFixtures/PostgreSqlDocumentFixture.cs" Link="PostgreSqlDocumentFixture.cs" />
+    <None Include="../../asc/tests/Agentstration.Asc.Integration.Tests/StructuredFixture.json" Link="StructuredFixture.json" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../json-schema-to-edm/src/Agentstration.JsonSchemaToEdm/Agentstration.JsonSchemaToEdm.csproj" />
     <None Include="../Agentstration.Extensions.PostgreSql.Tests/Fixtures/*.json" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj" />
     <ProjectReference Include="../../asc/samples/StructuredDocuments/StructuredDocuments.csproj" />

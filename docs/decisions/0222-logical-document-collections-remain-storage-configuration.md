@@ -2,7 +2,12 @@
 
 ## Status
 
-Proposed
+Superseded
+
+[ADR-0287](0287-dataspaces-replace-storage-owned-document-collections.md)
+moves structured destinations to DataSpaces.
+[ADR-0348](0348-dataspaces-and-storage-collections-during-transition.md)
+explains why existing Storage declarations remain during the transition.
 
 ## Context
 

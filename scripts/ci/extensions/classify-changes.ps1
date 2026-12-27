@@ -107,7 +107,7 @@ foreach ($file in Get-ChildItem -LiteralPath $catalogueDirectory -Filter '*.json
     }
 }
 
-$common = '^(scripts/ci/extensions/|aep/|Dockerfile\.extension$|\.dockerignore$|\.github/workflows/(oci-images|validate-oci-image)\.yml$|scripts/packaging/(images|test_images|smoke|enrollment_smoke|test_enrollment_smoke)\.py$|scripts/packaging/aep-extension\.smoke\.compose\.yml$)'
+$common = '^(scripts/ci/extensions/|aep/|LICENSE$|NOTICE$|Dockerfile\.extension$|\.dockerignore$|\.github/workflows/(oci-images|validate-oci-image)\.yml$|scripts/packaging/(images|test_images|smoke|enrollment_smoke|test_enrollment_smoke)\.py$|scripts/packaging/aep-extension\.smoke\.compose\.yml$)'
 $selected = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $owned = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 foreach ($path in $Paths) {

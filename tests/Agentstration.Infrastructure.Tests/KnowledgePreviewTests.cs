@@ -25,7 +25,7 @@ public sealed partial class KnowledgeMetadataTests
         var left = ConsumedSample(fixture, "preview-left", "leftValue", "left");
         var right = ConsumedSample(fixture, "preview-right", "rightValue", "right");
         var target = new KnowledgeFlowTarget { Name = "knowledge-projection-builtin", ScopeRef = owner };
-        var definition = new KnowledgeSourceProperties
+        var definition = new ProjectionDefinition
         {
             DisplayName = "Preview only",
             ProjectionFlow = target,

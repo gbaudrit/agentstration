@@ -12,6 +12,8 @@ public sealed record InspectionToolCall(
     string? Provider = null, string? ToolResource = null)
 {
     public DateTimeOffset? CompletedAt { get; init; }
+    public string? AcquisitionId { get; init; }
+    public string? AcquisitionFlowRunId { get; init; }
     public IReadOnlyList<InspectionToolCall> RelayCalls { get; init; } = [];
 }
 
@@ -90,7 +92,7 @@ public static class ExecutionInspectionProjection
         new(tool.Id, tool.InvocationId, tool.Name, tool.AgentName ?? run.Properties.Agent.ResourceId, null,
             tool.State.ToString(), tool.StartedAt, tool.DurationMilliseconds, tool.EstimatedResultTokens, tool.HasResponse,
             tool.Arguments, tool.Error, tool.Attempt, tool.ProviderId, tool.ToolId)
-        { CompletedAt = tool.CompletedAt };
+        { CompletedAt = tool.CompletedAt, AcquisitionId = tool.AcquisitionId, AcquisitionFlowRunId = tool.AcquisitionFlowRunId };
 
     internal static (InspectionModelCausality[] Calls, InspectionToolCall[] Unlinked) RuntimeCausality(
         RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events)
@@ -141,6 +143,7 @@ public static class ExecutionInspectionProjection
 
     public static IReadOnlyList<InspectionToolCall> FlowTools(IReadOnlyList<FlowRunEvent> events) =>
         events.Where(entry => entry.Type is FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallGovernanceEvaluated
+                or FlowRunEventType.ToolCallAcquisitionStarted
                 or FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed)
             .Select(entry => (Entry: entry, Call: ReadString(entry.Payload, "ToolCallId"),
                 Invocation: ReadString(entry.Payload, "InvocationId")))
@@ -153,6 +156,7 @@ public static class ExecutionInspectionProjection
                     var first = ordered[0];
                     var latest = ordered[^1];
                     var payload = latest.Payload;
+                    var acquisition = ordered.LastOrDefault(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted);
                     return new InspectionToolCall(call.Key, attempt.Key,
                         ReadString(payload, "ToolName") ?? ReadString(first.Payload, "ToolName") ?? call.Key,
                         ReadString(first.Payload, "AgentName") ?? ReadString(first.Payload, "AgentId"),
@@ -162,7 +166,11 @@ public static class ExecutionInspectionProjection
                         Property(payload, "HasResponse") is { ValueKind: JsonValueKind.True },
                         ReadString(payload, "Arguments") ?? ReadString(first.Payload, "Arguments"),
                         ReadString(payload, "Error"), index + 1, ReadString(first.Payload, "ProviderId"),
-                        QualifiedTool(ReadString(first.Payload, "ToolId"), ReadString(first.Payload, "ToolNamespace")));
+                        QualifiedTool(ReadString(first.Payload, "ToolId"), ReadString(first.Payload, "ToolNamespace")))
+                    {
+                        AcquisitionId = ReadString(acquisition?.Payload, "AcquisitionId"),
+                        AcquisitionFlowRunId = ReadString(acquisition?.Payload, "AcquisitionFlowRunId")
+                    };
                 })).OrderBy(item => item.StartedAt).ToArray();
 
     public static IReadOnlyList<InspectionToolCall> CausalTools(FlowRunCausalityNode node) =>
@@ -171,7 +179,8 @@ public static class ExecutionInspectionProjection
             tool.AgentName ?? node.AgentExecutions.FirstOrDefault(agent => agent.StepName == tool.StepName)?.AgentResourceId,
             tool.StepName, attempt.Status, attempt.StartedAt, attempt.DurationMilliseconds,
             attempt.EstimatedResultTokens, attempt.HasResponse, null, attempt.ErrorCode, attempt.Attempt, tool.ProviderId,
-            QualifiedTool(tool.ToolId, tool.ToolNamespace))))
+            QualifiedTool(tool.ToolId, tool.ToolNamespace))
+        { AcquisitionId = attempt.AcquisitionId, AcquisitionFlowRunId = attempt.AcquisitionFlowRunId }))
             .OrderBy(tool => tool.StartedAt).ToArray();
 
     public static IReadOnlyList<InspectionTokenRow> RuntimeRows(RuntimeRun run, IReadOnlyList<RuntimeRunEvent> events,
@@ -294,6 +303,8 @@ public static class ExecutionInspectionProjection
         JsonElement? payload = null;
         if (entry.ModelCall is { } model) payload = JsonSerializer.SerializeToElement(model, ActivityJson);
         else if (entry.ToolCall is { } tool) payload = JsonSerializer.SerializeToElement(new { ToolName = tool.Name, tool.AgentName });
+        else if (type == FlowRunEventType.FlowRunFailed && run.Status.ErrorCode is { Length: > 0 } code)
+            payload = JsonSerializer.SerializeToElement(new { errorCode = code, message = run.Status.Error ?? entry.Content }, ActivityJson);
         else if ((entry.Content ?? (entry.Kind == RuntimeRunEventKind.RunCompleted ? run.Status.Error : null)) is { } content)
             payload = JsonSerializer.SerializeToElement(content);
         return new FlowRunEvent(entry.ScopeRef, entry.RunId, entry.Sequence, type.Value, run.Properties.Agent.ResourceId, payload, entry.Timestamp);

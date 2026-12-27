@@ -40,7 +40,15 @@ public sealed partial class FlowRunService
             var run = stored.Value;
             if (!run.AuthorityCoordinated || run.Scope != scope)
                 throw new FlowValidationException("flow_authority_coordinator_required", "The execution does not belong to this authority.");
-            if (run.Status.IsTerminal()) return;
+            if (run.Status.IsTerminal())
+            {
+                if (run.TokenUsage.State == FlowRunTokenUsageState.Final) return;
+                var usage = await tokenUsageConsolidator.FinalizeAsync(run, token);
+                if (usage == run.TokenUsage) return;
+                try { await repository.UpdateRunAsync(run with { TokenUsage = usage }, stored.ETag, token); }
+                catch (FlowConcurrencyException) when (retry < 20) { continue; }
+                return;
+            }
             var graph = run.DefinitionSnapshot.Graph!;
             var step = stepName is null
                 ? run.Steps.First(value => value.StepName != graph.EntryStep && value.Status != FlowStepRunStatus.Succeeded)
@@ -89,6 +97,8 @@ public sealed partial class FlowRunService
                             : failed && value.Status == FlowStepRunStatus.NotStarted
                                 ? value with { Status = FlowStepRunStatus.Skipped, CompletedAt = now } : value).ToArray()
             };
+            if (updated.Status.IsTerminal())
+                updated = updated with { TokenUsage = await tokenUsageConsolidator.FinalizeAsync(updated, token) };
             try { await repository.UpdateRunAsync(updated, stored.ETag, token); }
             catch (FlowConcurrencyException) when (retry < 20) { continue; }
             if (run.StartedAt is null)

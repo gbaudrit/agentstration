@@ -216,7 +216,13 @@ internal static class StandaloneHostCompositionExtensions
             }
             await next(context);
         });
-        app.UseExceptionHandler();
+        app.UseExceptionHandler(new ExceptionHandlerOptions
+        {
+            // Development throws on invalid request binding before endpoint validation runs.
+            // A JSON error while reading persisted state is still a server failure.
+            StatusCodeSelector = static error => error is BadHttpRequestException { StatusCode: StatusCodes.Status400BadRequest }
+                ? StatusCodes.Status400BadRequest : StatusCodes.Status500InternalServerError
+        });
         app.UseStatusCodePages();
         app.UseRateLimiter();
         app.UseAuthentication();
@@ -264,6 +270,7 @@ internal static class StandaloneHostCompositionExtensions
             {
                 await app.Services.GetRequiredService<IAgentstrationStorageInitializer>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<AgentManagementService>().InitializeAsync(app.Lifetime.ApplicationStopping);
+                await app.Services.GetRequiredService<InstallationMetadata>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<LocalIdentityDatabaseInitializer>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<WorkItemService>().InitializeAsync(app.Lifetime.ApplicationStopping);
                 await app.Services.GetRequiredService<WorkplaceService>().InitializeAsync(app.Lifetime.ApplicationStopping);

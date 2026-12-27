@@ -1,3 +1,4 @@
+using Agentstration.DataSources.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -20,6 +21,30 @@ internal sealed class DataSourceExecutionContext(
         }
         throw new DataSourceAcquisitionException(errorCode,
             "The selected context has no governed operational Workspace.");
+    }
+
+    // A direct admission has the same root identity that the Flow service would assign.
+    // Preserve it on the acquisition itself so retries and completion callbacks share that root.
+    public static ExecutionOriginEvidence AdmissionOrigin(RequestContext context, string runId)
+    {
+        var origin = context.VerifiedOrigin ?? ExecutionOriginEvidence.User(context.PrincipalId, runId, LogicalContextKind.FlowRun);
+        if (!origin.IsValid)
+            throw new DataSourceAcquisitionException("data_source_origin_invalid", "A valid execution origin is required.");
+        return origin.Delegation is null && context.Restriction is { } restriction
+            ? origin with { Delegation = restriction.ToExecutionEvidence() }
+            : origin;
+    }
+
+    public static IDisposable Resume(IRequestContextScopeFactory scopes, DataSourceAcquisitionResource accepted,
+        out RequestContext caller)
+    {
+        caller = RequestContext.Resume(accepted.CreatedBy, accepted.TenantId, accepted.WorkspaceId, accepted.VerifiedOrigin);
+        return accepted.LogicalScopeRef?.Kind switch
+        {
+            ResourceScopeKind.Instance => scopes.PushInstance(caller),
+            ResourceScopeKind.Tenant => scopes.PushTenantAdministration(caller),
+            _ => scopes.Push(caller)
+        };
     }
 
     public ResourceScopeRef ConsumerScope => requestContext.AccessMode switch

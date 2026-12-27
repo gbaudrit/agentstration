@@ -4,7 +4,7 @@ metadata:
   name: nantes-alertes
 definition:
   displayName: Nantes - Alertes
-  description: Alertes Nantes Métropole, actualités RSS et Knowledge Source, sans transformation. Nécessite les extensions OpenAPI et PostgreSQL et un Worker.
+  description: Alertes Nantes Métropole et actualités RSS dans une projection sans transformation. Nécessite les extensions OpenAPI et PostgreSQL et un Worker.
   targetScope: instance
   bindings:
     - name: documents-database

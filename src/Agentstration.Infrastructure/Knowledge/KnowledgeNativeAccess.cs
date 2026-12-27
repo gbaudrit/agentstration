@@ -101,7 +101,7 @@ public sealed class KnowledgeAccessToolResolver(InternalMcpToolProjectionService
     }
 }
 
-public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, KnowledgeSourceManagementService sources,
+public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
     ICurrentRequestContext current) : IInternalMcpToolHandler
 {
     protected abstract KnowledgeSourceOperation Operation { get; }
@@ -126,7 +126,7 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Know
         {
             var source = invocation.Arguments.GetProperty("source").Deserialize<Source>(Json)
                 ?? throw new KnowledgeAccessException("knowledge_access_source_invalid", "The source identity is invalid.");
-            var id = new KnowledgeSourceId(source.Name, ResourceNamespace.Parse(source.Namespace), ResourceScopeRef.Parse(source.ScopeRef));
+            var id = new ProjectionId(source.Name, ResourceNamespace.Parse(source.Namespace), ResourceScopeRef.Parse(source.ScopeRef));
             var consumer = current.AccessMode switch
             {
                 ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
@@ -162,20 +162,20 @@ public abstract class KnowledgeAccessMcpTool(KnowledgeAccessService access, Know
         catch (JsonException) { throw new ToolDefinitionInvocationException("knowledge_access_request_invalid", "The Knowledge request is invalid."); }
     }
 }
-public sealed class KnowledgeContentReadMcpTool(KnowledgeAccessService access, KnowledgeSourceManagementService sources,
+public sealed class KnowledgeContentReadMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
     ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)
 { protected override KnowledgeSourceOperation Operation => KnowledgeSourceOperation.Read; }
-public sealed class KnowledgeContentRegexMcpTool(KnowledgeAccessService access, KnowledgeSourceManagementService sources,
+public sealed class KnowledgeContentRegexMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
     ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)
 { protected override KnowledgeSourceOperation Operation => KnowledgeSourceOperation.SearchRegex; }
-public sealed class KnowledgeContentStatusMcpTool(KnowledgeAccessService access, KnowledgeSourceManagementService sources,
+public sealed class KnowledgeContentStatusMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
     ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)
 { protected override KnowledgeSourceOperation Operation => KnowledgeSourceOperation.GetStatus; }
 
-public sealed class KnowledgeDocumentQueryMcpTool(KnowledgeAccessService access, KnowledgeSourceManagementService sources,
+public sealed class KnowledgeDocumentQueryMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
     ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)
 { protected override KnowledgeSourceOperation Operation => KnowledgeSourceOperation.StructuredQuery; }
 
-public sealed class KnowledgeDescribeMcpTool(KnowledgeAccessService access, KnowledgeSourceManagementService sources,
+public sealed class KnowledgeDescribeMcpTool(KnowledgeAccessService access, ProjectionCompositionService sources,
     ICurrentRequestContext current) : KnowledgeAccessMcpTool(access, sources, current)
 { protected override KnowledgeSourceOperation Operation => KnowledgeSourceOperation.Describe; }

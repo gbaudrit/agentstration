@@ -114,10 +114,21 @@ public sealed class ToolRelayExecutor(
                 WorkspaceId = invocation.WorkspaceId,
                 PrincipalId = invocation.PrincipalId,
                 RunId = execution?.RuntimeRunId ?? execution?.FlowRunId,
+                ScopeRef = execution?.ExecutionScopeRef,
                 RunDeadline = execution?.ExecutionDeadline,
                 InvocationOwner = execution?.InvocationOwner,
                 FlowStepId = execution?.FlowStepId,
                 ExposedTools = execution?.ExposedTools,
+                VerifiedOrigin = execution?.VerifiedOrigin,
+                QueryDispatch = values.ContainsKey("/offer") && values.ContainsKey("/query") && values.ContainsKey("/contract")
+                    ? (execution?.QueryDispatch ?? new RuntimeQueryDispatch(null, definition.ScopeRef, null, false)) with
+                    {
+                        Publication = publication.Value.Uid,
+                        Name = publication.Value.DefinitionName,
+                        Version = relay.Version
+                    } : null,
+                ContextPreparationId = execution?.ContextPreparationId,
+                PersistResponse = execution?.ContextPreparationId is not null ? false : null,
                 AgentId = execution?.AgentId,
                 AgentRevisionId = execution?.AgentRevisionId,
                 AgentVersion = execution?.AgentVersion,

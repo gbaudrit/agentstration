@@ -1,0 +1,47 @@
+apiVersion: agentstration.io/v1
+kind: Flow
+metadata: { name: nantes-classification-projection }
+definition:
+  displayName: Nantes — Projection des contenus classés
+  version: 1.0.0
+  metadata: { flow.contract: knowledge.projection/v1 }
+  spec: { flowKind: workflow, entryNodeId: input, nodes: [{ id: input, kind: input }], edges: [] }
+  graph:
+    entryStep: input
+    inputSchema:
+      type: object
+      properties: { knowledgeSourceId: {}, knowledgeSourceUid: {}, knowledgeSourceGeneration: {}, inputs: {}, artifacts: {}, parameters: {}, caller: {}, correlationId: {}, projectionId: {} }
+      required: [knowledgeSourceId, knowledgeSourceUid, knowledgeSourceGeneration, inputs, artifacts, parameters, caller, correlationId, projectionId]
+    outputSchema: { type: object, properties: { artifacts: { type: array } }, required: [artifacts] }
+    steps:
+      - { type: input, name: input }
+      - type: flow
+        name: classify
+        flow: { resourceId: nantes-classification, versionStrategy: exact, version: 1.0.0, scopeRef: /instance }
+        inputMapping: {}
+      - type: transform
+        name: prepare-publication
+        mode: Content
+        function: { name: artifact-explode-builtin, version: 1.0.0, scopeRef: /instance }
+        functionParameters:
+          path: ''
+          mode: concatenateArrays
+          maximumOutputs: 1
+          itemSchema: { reference: { name: nantes-classified-records, version: 1.0.0, scopeRef: /instance } }
+        mapping:
+          content: ['${transition.output.actualites}', '${transition.output.alertes}']
+      - { type: output, name: completed, outcome: success, outputMapping: '${transition.output}' }
+      - type: output
+        name: failed
+        outcome: error
+        code: classification_projection_failed
+        detailsExpression: '${transition.output}'
+        outputMapping: { artifacts: [] }
+    transitions:
+      - { id: start, fromStep: input, event: completed, toStep: classify, targetInput: input }
+      - { id: packaged, fromStep: classify, event: completed, toStep: prepare-publication, targetInput: input }
+      - { id: classified-failed, fromStep: classify, event: failed, toStep: failed, targetInput: input }
+      - { id: finish, fromStep: prepare-publication, event: completed, toStep: completed, targetInput: input }
+      - { id: package-failed, fromStep: prepare-publication, event: error, toStep: failed, targetInput: input }
+  publish: true
+  activate: true

@@ -1,10 +1,11 @@
 using Agentstration.Identity;
+using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 
 namespace Agentstration.Infrastructure.Tests;
 
-internal sealed class MemoryResourceStore(CurrentRequestContext context) : IResourceStore
+internal sealed class MemoryResourceStore(CurrentRequestContext context, int maximumPageSize = int.MaxValue) : IResourceStore
 {
     private readonly Dictionary<ScopedResourceAddress, Resource> values = [];
     public int Writes { get; private set; }
@@ -23,7 +24,7 @@ internal sealed class MemoryResourceStore(CurrentRequestContext context) : IReso
         lock (values)
         {
             IReadOnlyList<StoredResource<T>> result = values.Values.Where(value => value.ScopeRef == scope && value.Kind == kind)
-                .Cast<T>().Skip(skip).Take(take).Select(Wrap).ToArray();
+                .Cast<T>().Skip(skip).Take(Math.Min(take, maximumPageSize)).Select(Wrap).ToArray();
             return Task.FromResult(result);
         }
     }
@@ -42,8 +43,18 @@ internal sealed class MemoryResourceStore(CurrentRequestContext context) : IReso
     }
     public Task<StoredResource<T>?> GetAsync<T>(ResourceKey key, CancellationToken ct) where T : Resource =>
         GetExactAsync<T>(new(ResourceScopeRef.Workspace(context.Current.WorkspaceId), key.Namespace, key.Kind, key.Name), ct);
-    public Task<IReadOnlyList<StoredResource<T>>> ListAsync<T>(string kind, int skip, int take, CancellationToken ct) where T : Resource =>
-        ListExactAsync<T>(ResourceScopeRef.Workspace(context.Current.WorkspaceId), kind, skip, take, ct);
+    public Task<IReadOnlyList<StoredResource<T>>> ListAsync<T>(string kind, int skip, int take, CancellationToken ct) where T : Resource
+    {
+        if (context.AccessMode != ControlPlaneAccessMode.System)
+            return ListExactAsync<T>(ResourceScopeRef.Workspace(context.Current.WorkspaceId), kind, skip, take, ct);
+        ct.ThrowIfCancellationRequested();
+        lock (values)
+        {
+            IReadOnlyList<StoredResource<T>> result = values.Values.Where(value => value.Kind == kind)
+                .Cast<T>().Skip(skip).Take(take).Select(Wrap).ToArray();
+            return Task.FromResult(result);
+        }
+    }
     public Task InitializeAsync(CancellationToken ct) => Task.CompletedTask;
     public Task<StoredResource<T>> PutAsync<T>(T resource, string? ifMatch, bool ifNoneMatch, CancellationToken ct) where T : Resource => throw new NotSupportedException();
     public Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken ct) where T : Resource =>

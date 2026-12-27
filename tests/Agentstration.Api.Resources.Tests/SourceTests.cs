@@ -1537,7 +1537,7 @@ public sealed class SourceTests
         private readonly Dictionary<string, ManagedPackResource> resources = new(StringComparer.Ordinal);
         public string Kind => "Recording";
         public int InstallOrder => 0;
-        public Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<bool> ExistsAsync(ResourceNamespace @namespace, string name, CancellationToken cancellationToken) => Task.FromResult(resources.ContainsKey(name));
         public Task<ManagedPackResource> InstallAsync(PackResourceDocument resource, PackIdentity pack, ResourceNamespace @namespace, string packVersion, CancellationToken cancellationToken)
         {

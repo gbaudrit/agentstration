@@ -13,14 +13,14 @@ using NpgsqlTypes;
 namespace Agentstration.Extensions.PostgreSql;
 
 /// <summary>Fixed extension-owned layout; every statement is partitioned independently of the query.</summary>
-public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer, IAscDataSpaceWriter, IAscRelatedPublications
+public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, IAscDocumentPublisher, IAscDocumentSubsetProvider, IAscStructuredMaterializer, IAscStoreWriter, IAscRelatedPublications
 {
     private readonly string connectionString;
     private readonly JsonElement schema;
     private readonly TimeProvider clock;
     private readonly ODataDocumentProfile profile;
     private readonly CsdlDocumentModel? model;
-    private readonly AscDataSpaceTarget? adopted;
+    private readonly AscStoreTarget? adopted;
     private readonly string? publishedModelDigest;
     private readonly JsonElement? historicalDefaults;
     private readonly AscStructuredIngestionLimits limits;
@@ -338,15 +338,22 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     {
         try
         {
-            AscDocumentValidation.Demand(context, "seal"); AscDocumentValidation.Publication(context, request.PublicationId);
-            var target = context with { Selection = context.Selection with { Publication = request.PublicationId } };
+            AscDocumentValidation.Demand(context, "seal");
+            AscDocumentValidation.Publication(context, request.PublicationId);
+            AscStructuredEvidence.ValidateSelection(context.Selection);
+            AscValidation.Require(adopted == context.Selection.Target && publishedModelDigest is null,
+                "forbidden", "The seal requires the original publishing target.");
+            AscValidation.Require(context.Selection.PublicationDigest is null || context.Selection.PublicationDigest == request.Digest,
+                "invalid_reference", "The operation must use the exact retained publication fingerprint.");
+
             await using var connection = await OpenAsync(ct);
-            await using var command = Command(connection, null, target,
-                "UPDATE asc_jsonb.publications d SET sealed=true WHERE " + PublicationPartition + " AND digest=@digest RETURNING count,model_digest");
+            await using var command = Command(connection, null, context,
+                "UPDATE asc_jsonb.publications d SET sealed=true WHERE " + PublicationPartition
+                + " AND d.digest=@digest AND d.model_digest=@model RETURNING d.count,d.model_digest");
             command.Parameters.AddWithValue("digest", request.Digest);
+            command.Parameters.AddWithValue("model", profile.Descriptor.Reference.ModelDigest);
             await using var reader = await command.ExecuteReaderAsync(ct);
             AscValidation.Require(await reader.ReadAsync(ct), "version_unavailable", "The exact publication is unavailable.");
-            AscValidation.Require(reader.GetString(1) == (publishedModelDigest ?? profile.Descriptor.Reference.ModelDigest), "version_unavailable", "The publication model is unavailable.");
             return new(request.PublicationId, request.Digest, reader.GetInt32(0), reader.GetString(1));
         }
         catch (NpgsqlException error) { throw PostgreSqlDocumentFailure.Translate(error); }
@@ -449,7 +456,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
         var bytes = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             context.Store,
-            DataSpace = context.Selection.Target?.DataSpaceId,
+            StoreUid = context.Selection.Target?.StoreUid,
             context.Selection.Collection
         }, AscContract.JsonOptions));
         await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@key); DELETE FROM asc_jsonb.receipts WHERE (authority,request_id) IN (SELECT authority,request_id FROM asc_jsonb.receipts WHERE expires_at < now() ORDER BY expires_at LIMIT @batch_size)", connection, transaction) { CommandTimeout = options.CommandTimeoutSeconds };
@@ -462,7 +469,7 @@ public sealed partial class PostgreSqlDocumentProvider : IAscDocumentProvider, I
     {
         var command = new NpgsqlCommand(sql, connection, transaction) { CommandTimeout = options.CommandTimeoutSeconds };
         command.Parameters.AddWithValue("store", context.Store.StoreId); command.Parameters.AddWithValue("binding", context.Store.BindingId);
-        command.Parameters.AddWithValue("space", context.Selection.Target?.DataSpaceId ?? "");
+        command.Parameters.AddWithValue("space", context.Selection.Target?.StoreUid ?? "");
         command.Parameters.AddWithValue("collection", context.Selection.Collection); command.Parameters.AddWithValue("publication", context.Selection.Publication ?? "");
         if (context.Policy.DocumentIds is not null)
             command.Parameters.AddWithValue("allowed_documents", context.Policy.DocumentIds.ToArray());

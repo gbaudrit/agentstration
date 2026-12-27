@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -44,6 +45,8 @@ public sealed class RuntimeApiClient(HttpClient httpClient) : IRuntimeApiClient,
         run.Status.Response,
         run.Status.Error)
     {
+        TotalTokens = run.Status.TotalTokens,
+        Version = run.Properties.Agent.Version.ToString(CultureInfo.InvariantCulture),
         ExecutionScopeRef = run.ExecutionScopeRef
     };
 

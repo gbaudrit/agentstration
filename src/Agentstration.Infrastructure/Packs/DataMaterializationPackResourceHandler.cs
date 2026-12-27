@@ -1,9 +1,9 @@
 using System.Text.Json;
-using Agentstration.DataSpaces;
 using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Packs;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Packs;
 
@@ -15,7 +15,7 @@ internal sealed class DataMaterializationPackResourceHandler(DataMaterialization
     public int InstallOrder => 51;
     private ResourceScopeRef Scope => scopes.DefaultScopeRef(Kind);
 
-    public async Task ValidateAsync(PackResourceDocument resource, IReadOnlyList<PackResourceDocument> allResources, CancellationToken ct)
+    public async Task ValidateAsync(PackResourceDocument resource, PackResourcePlan plan, CancellationToken ct)
     {
         var manifest = Parse(resource);
         var definition = manifest.Definition;

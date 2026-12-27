@@ -1,3 +1,5 @@
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<Agentstration.Web.Components.Pages.ExecutionComparisonStrings> ComparisonStrings
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 @inject Microsoft.Extensions.Localization.IStringLocalizer<Agentstration.Web.Components.Pages.KnowledgeSourcesStrings> Knowledge
 @inject Microsoft.Extensions.Localization.IStringLocalizer<Agentstration.Web.Components.Pages.FlowRunsStrings> Localizer
@@ -5,7 +7,7 @@
         <Identity Context="run">
 @{ var hasWarning = FlowRunInspection.PublicationWarning(run) is not null; }
 <CollectionIdentity DisplayName="@(run.ProcessOrigin is { } process ? T("ProcessRun", process.Definition.OwnerStepDisplayName ?? process.OwnerStepName, process.Ordinal + 1) : run.FlowId.Value)" Name="@run.Id" Href="@RunUrl(run)" IconName="workflow" ><IconBadges><StatusBadge Text="@(hasWarning ? Knowledge["PublicationWithWarning"].Value : StatusLabel(run.Status))" Status="@(hasWarning ? UiStatus.Warning : PlatformDashboardService.ToStatus(run.Status.ToString()))" IconOnly /></IconBadges><Badges>@if (run.ProcessOrigin is not null) { <small>@T("SourceFlow"): @run.FlowId.Value</small> }</Badges></CollectionIdentity></Identity>
-        <Scope Context="run"><ResourceScopeBadge ScopeRef="run.ExecutionScopeRef" /></Scope>
+        <Scope Context="run"><ResourceScopeBadge ScopeRef="run.Scope.AccessScopeRef" /></Scope>
         <Information Context="run">
             <CollectionValue Label="@T("Started")">@(run.StartedAt?.LocalDateTime.ToString("g") ?? T("Pending"))</CollectionValue>
             <CollectionValue Label="@T("Duration")">@Duration(run)</CollectionValue>
@@ -14,9 +16,15 @@
             <CollectionValue Label="@T("Trigger")">@TriggerLabel(run.Trigger)</CollectionValue>
             <CollectionValue Label="@T("StartedBy")">@(run.StartedBy ?? "—")</CollectionValue>
         </Information>
-        <Actions Context="run"><CollectionActions ResourceName="@run.Id"><a href="@RunUrl(run)">@Shared["OpenItem"]</a></CollectionActions></Actions>
+        <Actions Context="run"><CollectionActions ResourceName="@run.Id"><a href="@RunUrl(run)">@Shared["OpenItem"]</a>
+            @if (AllowComparison && run.Status.IsTerminal())
+            {
+                <a href="@ResourceOwnershipContext.PreserveNavigation($"/execution-comparison?addFlowRun={Uri.EscapeDataString(run.Id)}", Services)">@ComparisonStrings["CompareRun"]</a>
+            }
+        </CollectionActions></Actions>
     </CollectionView>
 @code {
+    [Parameter] public bool AllowComparison { get; set; }
     [Parameter,EditorRequired] public IReadOnlyList<FlowRun> Runs {get;set;}=[];
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private string StatusLabel(FlowRunStatus value) => Localizer[$"Status.{value}"];

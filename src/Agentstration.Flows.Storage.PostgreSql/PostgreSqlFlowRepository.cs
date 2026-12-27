@@ -62,7 +62,7 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     private const string RunEventKind = "runEvent";
     private const string InputRequestKind = "inputRequest";
     private const string ToolResponseKind = "toolResponse";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -149,11 +149,9 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
             ?? throw new FlowNotFoundException(id);
         if (expectedETag is not null && !string.Equals(definition.ETag, expectedETag, StringComparison.Ordinal))
             throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var removable = await context.Documents.Where(value =>
-            value.Key.StartsWith(flowPrefix)
-            && (value.Kind == DefinitionKind || value.Kind == VersionKind)).ToArrayAsync(cancellationToken);
-        context.Documents.RemoveRange(removable);
+        var versions = await VersionDocuments(context, scopeRef, id).ToArrayAsync(cancellationToken);
+        context.Documents.RemoveRange(versions);
+        context.Documents.Remove(definition);
         await SaveUpdateAsync(context, cancellationToken);
     }
 
@@ -177,11 +175,14 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
     public async Task<IReadOnlyList<StoredFlowVersion>> ListVersionsExactAsync(ResourceScopeRef scopeRef, FlowId id, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var documents = await context.Documents.AsNoTracking().Where(value => value.Key.StartsWith(flowPrefix) && value.Kind == VersionKind)
+        var documents = await VersionDocuments(context, scopeRef, id).AsNoTracking()
             .OrderBy(value => value.Version).ToArrayAsync(cancellationToken);
         return documents.Select(ToVersion).ToArray();
     }
+
+    private static IQueryable<FlowDocument> VersionDocuments(FlowDbContext context, ResourceScopeRef scopeRef, FlowId id) =>
+        context.Documents.Where(value => value.ScopeRef == scopeRef.Value && value.Namespace == id.Namespace.Value
+            && value.Kind == VersionKind && value.FlowId == id.Value);
 
     public async Task<StoredFlowRun> CreateRunAsync(FlowRun run, CancellationToken cancellationToken)
     {
@@ -416,6 +417,21 @@ public sealed class PostgreSqlFlowRepository(IDbContextFactory<FlowDbContext> co
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var documents = await context.Documents.AsNoTracking().Where(value => value.ScopeRef == executionScopeRef.Value && value.Kind == RunEventKind && value.FlowId == runId).OrderBy(value => value.Key).ToArrayAsync(cancellationToken);
         return documents.Select(document => Deserialize<FlowRunEvent>(document)).Where(runEvent => runEvent.Sequence > afterSequence).ToArray();
+    }
+
+    public async Task<IReadOnlyList<FlowRunEvent>> ReadRunEventPageAsync(ResourceScopeRef executionScopeRef, string runId,
+        long afterSequence, int take, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var limit = Math.Clamp(take, 1, 1000);
+        // Event versions store the sequence, including rows with legacy key prefixes.
+        var documents = await context.Documents.FromSql($"""
+            SELECT * FROM flow."FlowResources"
+            WHERE "ScopeRef" = {executionScopeRef.Value} AND "Kind" = {RunEventKind} AND "FlowId" = {runId}
+                AND CASE WHEN "Kind" = {RunEventKind} THEN CAST("Version" AS bigint) END > {afterSequence}
+            ORDER BY CAST("Version" AS bigint) LIMIT {limit}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return documents.Select(Deserialize<FlowRunEvent>).ToArray();
     }
 
     public async Task<StoredInputRequest> CreateInputRequestAsync(InputRequest request, CancellationToken cancellationToken)

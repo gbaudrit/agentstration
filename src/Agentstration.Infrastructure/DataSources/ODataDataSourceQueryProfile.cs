@@ -65,7 +65,8 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
             var groups = parsed.IsAggregate ? GroupSchema(parsed) : null;
             return new(effective, JsonSerializer.SerializeToElement(rows, Json),
                 groups is null ? null : JsonSerializer.SerializeToElement(groups, Json),
-                JsonSerializer.SerializeToElement(RequestSchema(available, configured, definition.Selection.Direct, model.Policy.MaximumPageSize), Json),
+                JsonSerializer.SerializeToElement(RequestSchema(available, configured,
+                    !definition.Selection.Direct && definition.Selection.StorePublication is null, model.Policy.MaximumPageSize), Json),
                 JsonSerializer.SerializeToElement(ResultSchema(rows, groups), Json), available)
             {
                 MaterializedSchema = JsonSerializer.SerializeToElement(storedSchema, Json)
@@ -205,29 +206,33 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
     };
 
     private JsonObject RequestSchema(IReadOnlyList<DataSourceQueryableField> available,
-        IReadOnlyList<DataSourceQueryField>? fields, bool direct, int maximumPageSize)
+        IReadOnlyList<DataSourceQueryField>? fields, bool allowAcquisition, int maximumPageSize)
     {
         var schema = EmptyObject();
         var properties = schema["properties"]!.AsObject();
         properties["pageSize"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = maximumPageSize };
-        if (!direct) properties["acquisitionId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 128 };
+        if (allowAcquisition) properties["acquisitionId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 128 };
         properties["cursor"] = new JsonObject { ["type"] = "string", ["maxLength"] = documentOptions.NamedQueryMaximumCursorCharacters };
+        AddOptions(properties, available, fields, limits);
+        return schema;
+    }
+
+    internal static void AddOptions(JsonObject properties, IReadOnlyList<DataSourceQueryableField> available,
+        IReadOnlyList<DataSourceQueryField>? fields, AscStructuredIngestionLimits limits)
+    {
         var filters = available.Where(field => fields?.Any(option => option.Name == field.Name && option.Filter) == true).ToArray();
         var sort = available.Where(field => fields?.Any(option => option.Name == field.Name && option.Sort) == true).ToArray();
         if (filters.Length > 0) properties["filters"] = JsonSerializer.SerializeToNode(new
         {
             type = "array",
             maxItems = limits.MaximumODataFilterClauses,
-            items = new
+            items = ExclusiveUnion(filters.Select(field => JsonSerializer.SerializeToElement(new
             {
-                oneOf = filters.Select(field => new
-                {
-                    type = "object",
-                    additionalProperties = false,
-                    required = new[] { "field", "operator", "value" },
-                    properties = new { field = new { type = "string", @enum = new[] { field.Name } }, @operator = new { type = "string", @enum = field.FilterOperators }, value = field.Schema }
-                }).ToArray()
-            }
+                type = "object",
+                additionalProperties = false,
+                required = new[] { "field", "operator", "value" },
+                properties = new { field = new { type = "string", @enum = new[] { field.Name } }, @operator = new { type = "string", @enum = field.FilterOperators }, value = field.Schema }
+            }, Json)).ToArray())
         }, Json);
         if (sort.Length > 0) properties["orderby"] = JsonSerializer.SerializeToNode(new
         {
@@ -245,7 +250,15 @@ internal sealed class ODataDataSourceQueryProfile(AscStructuredIngestionLimits? 
                 }
             }
         }, Json);
-        return schema;
+    }
+
+    private static JsonElement ExclusiveUnion(JsonElement[] branches)
+    {
+        const int maximumBranches = 8;
+        // The field names make the branches disjoint. A bounded tree preserves the exact contract for wide models.
+        while (branches.Length > maximumBranches)
+            branches = branches.Chunk(maximumBranches).Select(chunk => JsonSerializer.SerializeToElement(new { oneOf = chunk }, Json)).ToArray();
+        return JsonSerializer.SerializeToElement(new { oneOf = branches }, Json);
     }
 
     private string Literal(JsonElement value, JsonElement schema, bool direct)

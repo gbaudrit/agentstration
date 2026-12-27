@@ -8,10 +8,10 @@ public sealed record AscModelDefinition(string Format, string Dialect, string Ve
 
 public sealed record AscProfileReference(string Id, string Version, string Encoding);
 
-public sealed record AscDataSpaceTarget(string DataSpaceId, string EntitySetId, string AdoptionId, string ModelDigest);
+public sealed record AscStoreTarget(string StoreUid, string EntitySetId, string AdoptionId, string ModelDigest);
 
 public sealed record AscModelBinding(
-    AscDataSpaceTarget Target, string EntitySetName, AscModelDefinition Model,
+    AscStoreTarget Target, string EntitySetName, AscModelDefinition Model,
     AscModelDefinition? Source = null, AscModelDefinition? Mapping = null, AscProfileReference? IngestionProfile = null,
     AscModelDefinition? Adaptation = null)
 {
@@ -27,7 +27,7 @@ public sealed record AscStructuredCapability(
     string ModelFormat, string ModelDialect, AscProfileReference Ingestion, AscProfileReference Query,
     IReadOnlyList<string> SupportedConstructs);
 
-public sealed record AscStructuredDescription(AscDataSpaceTarget Target, IReadOnlyList<AscStructuredCapability> Capabilities)
+public sealed record AscStructuredDescription(AscStoreTarget Target, IReadOnlyList<AscStructuredCapability> Capabilities)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? WriteModes { get; init; }
@@ -44,7 +44,7 @@ public sealed record AscStructuredIngest(string RequestId, DateTimeOffset NotAft
 public sealed record AscMaterializationReference(string EntitySetId, string RecordId, string ContentDigest);
 
 public sealed record AscIngestionReceipt(
-    AscDataSpaceTarget Target, AscDocumentPublication Publication, AscInputEvidence Input,
+    AscStoreTarget Target, AscDocumentPublication Publication, AscInputEvidence Input,
     string LogicalDigest, string SourceDigest, string MappingDigest, AscProfileReference Profile,
     IReadOnlyList<AscMaterializationReference> Members);
 
@@ -118,7 +118,7 @@ public static class AscStructuredEvidence
         AscValidation.Require(binding is not null && selection.Target is not null && binding.Target == selection.Target,
             "forbidden", "The model binding is outside the authorized structured target.");
         var target = binding.Target;
-        AscDocumentValidation.Identity(target.DataSpaceId);
+        AscDocumentValidation.Identity(target.StoreUid);
         AscDocumentValidation.Identity(target.EntitySetId);
         AscDocumentValidation.Identity(target.AdoptionId);
         AscValidation.Require(target.EntitySetId == selection.Collection, "forbidden", "The authorized entity set differs from the target.");

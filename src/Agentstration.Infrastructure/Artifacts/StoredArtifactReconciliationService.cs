@@ -54,7 +54,7 @@ public sealed class StoredArtifactReconciliationService(IResourceStore resources
                     using var workspace = scopes.Push(new(projection.CreatedBy, projection.TenantId, projection.WorkspaceId));
                     _ = await artifacts.RegisterStoredAsync(new(ArtifactStorageReferences.PublicationIdentity(reference),
                         snapshot.ProjectionFlowRunId, new(snapshot.KnowledgeSourceScopeRef ?? reference.Target.Consumer.ConsumerScopeRef,
-                            snapshot.KnowledgeSourceNamespace, KnowledgeResourceKinds.KnowledgeSource, snapshot.KnowledgeSourceName),
+                            snapshot.KnowledgeSourceNamespace, KnowledgeResourceKinds.Projection, snapshot.KnowledgeSourceName),
                         snapshot.ProjectionId, entry.MediaType, new(workspaceId, reference.Target, reference.Key, reference.Version,
                             reference.Length, reference.Sha256, reference)
                         { RecordContract = entry.RecordContract },

@@ -89,9 +89,9 @@ public sealed record StorageTypeReference
 /// <summary>Explicit consumer confirmation; the export is pinned by complete descriptor.</summary>
 public sealed record StorageExportBinding(string RequirementId, ConnectedServiceExportDescriptor Export);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record StorageProperties
 {
-    public IReadOnlyList<StorageDocumentCollection> Collections { get; init; } = [];
     public required string DisplayName { get; init; }
     public string? Description { get; init; }
     public bool Enabled { get; init; } = true;
@@ -135,7 +135,7 @@ public sealed class ProtectedStorageContext(
     ConnectedServiceRevisionReference? connectedService, ConnectedServiceTypeReference? connectedServiceType,
     JsonElement configuration, JsonElement envelope, IReadOnlyList<StorageExportBinding> bindings,
     StorageCapabilities capabilities, StorageLimits limits,
-    StorageDocumentCapabilities? documents = null, IReadOnlyList<StorageDocumentCollection>? collections = null)
+    StorageDocumentCapabilities? documents = null)
 {
     public StorageRevisionReference Reference { get; } = reference;
     public StorageTypeReference Type { get; } = type;
@@ -147,7 +147,6 @@ public sealed class ProtectedStorageContext(
     [JsonIgnore] public StorageCapabilities Capabilities { get; } = capabilities;
     [JsonIgnore] public StorageLimits Limits { get; } = limits;
     [JsonIgnore] public StorageDocumentCapabilities? Documents { get; } = documents;
-    [JsonIgnore] public IReadOnlyList<StorageDocumentCollection> Collections { get; } = collections ?? [];
     public override string ToString() => "[REDACTED]";
 }
 
