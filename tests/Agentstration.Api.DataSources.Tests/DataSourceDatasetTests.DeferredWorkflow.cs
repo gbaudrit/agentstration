@@ -48,6 +48,7 @@ public sealed partial class DataSourceDatasetTests
         {
             var flowId = new FlowId("deferred-sequence");
             FlowRun run;
+            string capacityRunId;
             RuntimeWorkerAssignment waiting;
             await using (var factory = DeferredFlowFactory(probe, directory.FullName, model))
             {
@@ -119,6 +120,7 @@ public sealed partial class DataSourceDatasetTests
                     JsonSerializer.SerializeToElement(new { message = "capacity" }), "1.0.0"), ct);
                 Assert.AreEqual(HttpStatusCode.Accepted, capacity.StatusCode, await capacity.Content.ReadAsStringAsync(ct));
                 var other = (await capacity.Content.ReadFromJsonAsync<FlowRun>(ct))!;
+                capacityRunId = other.Id;
                 RuntimeWorkerAssignment placement;
                 do
                 {
@@ -201,7 +203,8 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(1, model.Results);
             Assert.AreEqual(denied ? "deferred_tool_approval_denied" : "retained draft", model.ToolOutput);
             Assert.AreEqual(denied ? "Handled declined tool" : "Verified retained draft", run.Output?.GetString());
-            var children = (await runs.ListAsync(childId, null, 0, 10, run.Scope, ct)).Items;
+            var children = (await runs.ListAsync(childId, null, 0, 10, run.Scope, ct)).Items
+                .Where(child => child.Value.Id != capacityRunId).ToArray();
             Assert.HasCount(denied ? 0 : 1, children);
             if (denied) return;
             var child = children.Single().Value;
