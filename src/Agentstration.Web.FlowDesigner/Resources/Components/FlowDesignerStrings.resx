@@ -160,6 +160,7 @@
   <data name="CompositionPoint" xml:space="preserve"><value>Point name</value></data>
   <data name="CompositionAllowEmpty" xml:space="preserve"><value>Allow an empty sequence (identity)</value></data>
   <data name="CompositionHelp" xml:space="preserve"><value>The consuming resource selects an ordered sequence of published Flows here. Each Flow receives value and its saved parameters.</value></data>
+  <data name="InspectorDraftInvalid" xml:space="preserve"><value>Correct the highlighted step fields before saving or publishing.</value></data>
   <data name="InvalidJson" xml:space="preserve"><value>Enter valid JSON.</value></data>
   <data name="Step.foreachArtifacts" xml:space="preserve"><value>For each Artifact</value></data>
   <data name="ArtifactProcessingHelp" xml:space="preserve"><value>Connect process to any processing steps, then connect their result back to this step. completed continues with the output Artifact manifest; error handles processing failure.</value></data>

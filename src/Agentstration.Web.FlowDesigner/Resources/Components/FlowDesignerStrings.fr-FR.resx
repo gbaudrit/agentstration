@@ -155,6 +155,7 @@
   <data name="CompositionPoint" xml:space="preserve"><value>Nom du point</value></data>
   <data name="CompositionAllowEmpty" xml:space="preserve"><value>Autoriser une séquence vide (identité)</value></data>
   <data name="CompositionHelp" xml:space="preserve"><value>La ressource utilisatrice choisit ici une séquence ordonnée de Flows publiés. Chaque Flow reçoit value et ses paramètres enregistrés.</value></data>
+  <data name="InspectorDraftInvalid" xml:space="preserve"><value>Corrigez les champs signalés dans la configuration des étapes avant d’enregistrer ou de publier.</value></data>
   <data name="InvalidJson" xml:space="preserve"><value>Saisissez un JSON valide.</value></data>
   <data name="Step.foreachArtifacts" xml:space="preserve"><value>Pour chaque artefact</value></data>
   <data name="ArtifactProcessingHelp" xml:space="preserve"><value>Reliez process aux étapes de votre traitement, puis leur résultat à cette étape. completed poursuit avec le manifeste des artefacts produits ; error gère un échec du traitement.</value></data>

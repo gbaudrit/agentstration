@@ -15,7 +15,7 @@ public partial class FlowDesigner
         bool includeSource = true,
         CancellationToken queuedCancellation = default)
     {
-        if (ReadOnly || Editor.State.Resource is null || Editor.State.ETag is null) return;
+        if (ReadOnly || inspectorDrafts.HasInvalidFields || Editor.State.Resource is null || Editor.State.ETag is null) return;
         var target = Target with { ScopeRef = OwnerScope };
         var token = targetCancellation!.Token;
         using var queued = CancellationTokenSource.CreateLinkedTokenSource(token, queuedCancellation);
@@ -25,10 +25,11 @@ public partial class FlowDesigner
             await saveGate.WaitAsync(queued.Token);
             acquired = true;
             queued.Token.ThrowIfCancellationRequested();
+            if (inspectorDrafts.HasInvalidFields) return;
             saving = true;
             error = null;
             if (!await SavePendingChangesAsync(target, includeSource, token)) return;
-            if (action is not null) await action(target, token);
+            if (action is not null && !inspectorDrafts.HasInvalidFields) await action(target, token);
         }
         catch (OperationCanceledException) when (queued.IsCancellationRequested) { }
         catch (FlowDesignerDraftInvalidException)
@@ -61,6 +62,7 @@ public partial class FlowDesigner
         while (Editor.State.IsDirty)
         {
             token.ThrowIfCancellationRequested();
+            if (inspectorDrafts.HasInvalidFields) return false;
             var snapshot = Editor.CaptureSave();
             // Typing YAML is a local buffer until the user explicitly saves/applies it.
             if (snapshot.HasSourceChanges && !includeSource) return false;

@@ -166,7 +166,7 @@ public partial class FlowDesigner
     private ResourceScopeRef OwnerScope => Editor.State.Resource?.ScopeRef ?? ScopeRef
         ?? throw new InvalidOperationException("The Flow owner scope is unavailable.");
     private bool ReadOnly => disposed || loadingTarget || IsReadOnly || Editor.State.IsReadOnly;
-    private bool CanRunDraft => !disposed && !loadingTarget && !loadingResources && Editor.State.Resource is not null && !Editor.State.IsReadOnly
+    private bool CanRunDraft => !inspectorDrafts.HasInvalidFields && !disposed && !loadingTarget && !loadingResources && Editor.State.Resource is not null && !Editor.State.IsReadOnly
         && (ExecutionAllowed ?? !IsReadOnly) && (!ReadOnly || !Editor.State.IsDirty && !Editor.State.HasSourceChanges);
     private string FlowListUrl => PreserveNavigationContext("/flows", Navigation.Uri);
     private string DraftUrl => Navigation.GetUriWithQueryParameter("version", (string?)null);
@@ -185,7 +185,18 @@ public partial class FlowDesigner
     }
 
     private int resourceLoadRevision;
-    protected override void OnInitialized() => Editor.StateChanged += EditorChanged;
+    private readonly FlowInspectorDrafts inspectorDrafts = new();
+
+    protected override void OnInitialized()
+    {
+        Editor.StateChanged += EditorChanged;
+        inspectorDrafts.Changed += InspectorDraftChanged;
+    }
+
+    private void InspectorDraftChanged() => _ = InvokeAsync(() =>
+    {
+        if (!disposed) StateHasChanged();
+    });
 
     protected override async Task OnParametersSetAsync()
     {
@@ -193,6 +204,7 @@ public partial class FlowDesigner
         var targetKey = $"{target.ScopeRef?.Value}/{target.Namespace.Value}/{target.ResourceId}/{target.PublishedVersion}/{ConsumerScopeRef?.Value}";
         if (loadedResource == targetKey) return;
         loadedResource = targetKey;
+        inspectorDrafts.Clear();
         contentAnalysis = null; contentAnalysisKey = null; contentContractsUpdating = false; contentAnalysisRevision++;
         resourceLoadRevision++;
         loadingResources = true;
@@ -406,6 +418,7 @@ public partial class FlowDesigner
     {
         if (disposed) return;
         StateHasChanged();
+        if (Editor.State.Resource?.Definition is { } graph) inspectorDrafts.Reconcile(graph);
         if (!loadingTarget) await RefreshContentContractsAsync();
     });
     private void SourceChanged(string source) { if (ReadOnly) return; Editor.SetSource(source, null); }
@@ -422,7 +435,7 @@ public partial class FlowDesigner
 
     private async Task PublishAsync()
     {
-        if (ReadOnly || publishing) return;
+        if (ReadOnly || publishing || inspectorDrafts.HasInvalidFields) return;
         publishing = true;
         publication = null;
         var token = targetCancellation!.Token;
@@ -710,6 +723,7 @@ public partial class FlowDesigner
         GC.SuppressFinalize(this);
         resourceLoadRevision++;
         Editor.StateChanged -= EditorChanged;
+        inspectorDrafts.Changed -= InspectorDraftChanged;
         autosave?.Cancel(); autosave?.Dispose(); targetCancellation?.Cancel(); targetCancellation?.Dispose(); cancellation.Cancel(); cancellation.Dispose();
         try
         {
