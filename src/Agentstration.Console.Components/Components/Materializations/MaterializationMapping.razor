@@ -75,7 +75,7 @@
     @if (Mapping is not null && Target is not null)
     {
         <details class="mapping-technical"><summary>@T("Materialization.TechnicalDefinition")</summary>
-            <DataSpaceModelSchema Content="Target.Content" Dialect="Target.Dialect" />
+            <StoreModelSchema Content="Target.Content" Dialect="Target.Dialect" />
             <details><summary>@T("StructuredModel.Mapping")</summary><pre><code>@JsonSerializer.Serialize(Mapping, PrettyJson)</code></pre></details>
         </details>
     }

@@ -15,14 +15,84 @@ namespace Agentstration.Web.Tests;
 public sealed class PostgreSqlFlowRecoveryTests
 {
     [TestMethod]
-    public async Task FlowRecoveryRepairsLegacyStatusesAndDrainsChangingPages()
+    public Task FlowRecoveryRepairsLegacyStatusesAndDrainsChangingPages() => InIsolatedDatabaseAsync(AssertRecoveryAsync);
+
+    [TestMethod]
+    public Task FlowEventPagesUseExactScopeAndSequence() => InIsolatedDatabaseAsync(async connectionString =>
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
+        services.AddPostgreSqlFlowStorage(connectionString);
+        await using var provider = services.BuildServiceProvider();
+        var factory = provider.GetRequiredService<IDbContextFactory<FlowDbContext>>();
+        await using var context = await factory.CreateDbContextAsync();
+        await context.Database.MigrateAsync();
+        var repository = provider.GetRequiredService<IFlowRepository>();
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var other = ResourceScopeRef.Workspace(Guid.NewGuid());
+        const string id = "same-flow-run-id";
+        var start = new FlowRunEvent(scope, id, 0, FlowRunEventType.FlowRunStarted, null, null, DateTimeOffset.UnixEpoch);
+        var first = await repository.AppendRunEventAsync(start, default);
+        await repository.AppendRunEventAsync(start with { ScopeRef = other }, default);
+        var second = await repository.AppendRunEventAsync(start with
+        {
+            Type = FlowRunEventType.ExecutionDependencyObserved,
+            CausalEvidence = new(ExecutionCausalEvidenceKind.AttributedPreparation, "preparation", "attributed-flow")
+        }, default);
+        var oldKey = $"workspace:{scope.TargetId:D}:run:{id}:event:{first.Sequence:D12}";
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE flow."FlowResources" SET "Key" = {oldKey}
+            WHERE "ScopeRef" = {scope.Value} AND "FlowId" = {id} AND "Version" = '1'
+            """);
+
+        Assert.AreEqual(first, (await repository.ReadRunEventPageAsync(scope, id, 0, 1, default)).Single());
+        var observed = (await repository.ReadRunEventPageAsync(scope, id, first.Sequence, 1, default)).Single();
+        Assert.AreEqual(second, observed);
+        Assert.DoesNotContain("attributed-flow", JsonSerializer.Serialize(observed), StringComparison.Ordinal);
+        Assert.IsEmpty(await repository.ReadRunEventPageAsync(other, id, first.Sequence, 1, default));
+    });
+
+    [TestMethod]
+    public Task FlowVersionHistoryAndDeletionDistinguishCommonNamePrefixes() =>
+        InIsolatedDatabaseAsync(async connectionString =>
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(TimeProvider.System);
+            services.AddPostgreSqlFlowStorage(connectionString);
+            await using var provider = services.BuildServiceProvider();
+            var factory = provider.GetRequiredService<IDbContextFactory<FlowDbContext>>();
+            await using var context = await factory.CreateDbContextAsync();
+            await context.Database.MigrateAsync();
+            var repository = provider.GetRequiredService<IFlowRepository>();
+            await repository.InitializeAsync(default);
+            var owner = ResourceScopeRef.Instance;
+            var flow = new FlowId("inventory");
+            var related = new FlowId("inventory-index");
+            var definition = new DirectFlowDefinition(new(FlowTargetKind.Agent, "assistant"));
+            var metadata = new Dictionary<string, string>();
+            var now = DateTimeOffset.UtcNow;
+            foreach (var id in new[] { flow, related })
+            {
+                await repository.CreateAsync(new(owner, id, id.Value, null, "1.0.0", true, "1.0.0", definition, metadata, now, now), default);
+                await repository.CreateVersionAsync(new(owner, id, "1.0.0", null, definition, metadata, now), default);
+            }
+
+            var history = await repository.ListVersionsExactAsync(owner, flow, default);
+            Assert.HasCount(1, history);
+            Assert.AreEqual(flow, history[0].Value.FlowId);
+            await repository.DeleteExactAsync(owner, flow, (await repository.GetExactAsync(owner, flow, default))!.ETag, default);
+            Assert.IsEmpty(await repository.ListVersionsExactAsync(owner, flow, default));
+            Assert.IsNotNull(await repository.GetExactAsync(owner, related, default));
+            Assert.IsNotNull(await repository.GetVersionExactAsync(owner, related, "1.0.0", default));
+        });
+
+    private static async Task InIsolatedDatabaseAsync(Func<string, Task> test)
     {
         var connectionString = Environment.GetEnvironmentVariable("AGENTSTRATION_TEST_POSTGRES");
         if (string.IsNullOrWhiteSpace(connectionString))
             Assert.Inconclusive("Set AGENTSTRATION_TEST_POSTGRES to run PostgreSQL integration tests.");
 
-        // An isolated database lets this test exercise an actual upgrade without touching other stores.
-        var databaseName = $"flow_recovery_{Guid.NewGuid():N}";
+        var databaseName = $"flow_test_{Guid.NewGuid():N}";
         await using var admin = new NpgsqlConnection(connectionString);
         await admin.OpenAsync();
         await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\"", admin))
@@ -30,7 +100,7 @@ public sealed class PostgreSqlFlowRecoveryTests
         try
         {
             var isolated = new NpgsqlConnectionStringBuilder(connectionString) { Database = databaseName, Pooling = false };
-            await AssertRecoveryAsync(isolated.ConnectionString);
+            await test(isolated.ConnectionString);
         }
         finally
         {

@@ -165,6 +165,51 @@ public sealed partial class ToolExecutionLifecycleTests
 
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task AuthorityAttemptExpiryPreventsDispatchGateFromRecordingSuccess(bool expiresInGate)
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        var deadline = now.AddSeconds(5);
+        var clock = new Mock<TimeProvider>();
+        clock.Setup(value => value.GetUtcNow()).Returns(() => now);
+        var gate = new Mock<IToolDispatchGate>();
+        var recordedSuccess = false;
+        gate.Setup(value => value.DispatchAsync(
+                It.IsAny<Func<CancellationToken, ValueTask<ToolInvocationResult>>>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Func<CancellationToken, ValueTask<ToolInvocationResult>> dispatch, CancellationToken token) =>
+            {
+                if (expiresInGate) now = deadline;
+                var result = await dispatch(token);
+                recordedSuccess = true;
+                return result;
+            });
+
+        var invocations = 0;
+        var events = new RecordingSink();
+        var pipeline = new ToolExecutionPipeline(new DelegateInvoker((_, _) =>
+        {
+            invocations++;
+            now = deadline;
+            return ValueTask.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new { answer = "late" }));
+        }), [], [events], clock.Object);
+        var context = Context() with
+        {
+            DispatchGate = gate.Object,
+            UsesAuthorityAttemptBudget = true,
+            InvocationOwner = new ToolInvocationOwner(ResourceScopeRef.Workspace(Workspace.Value),
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), deadline)
+        };
+
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(() => pipeline.ExecuteAsync(context).AsTask());
+
+        Assert.AreEqual(expiresInGate ? 0 : 1, invocations);
+        Assert.IsFalse(recordedSuccess);
+        Assert.IsEmpty(events.Events.OfType<ToolExecutionCompleted>());
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task HooksRunInStableOrderAndUnwindAfterInvocation()
     {
         var calls = new List<string>();

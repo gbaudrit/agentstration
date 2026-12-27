@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Storage.Contracts;
 
 /// <summary>A consumer can only narrow the Storage envelope; omitted numeric bounds add no restriction to server configuration.</summary>
@@ -10,7 +12,14 @@ public sealed record StorageContentRequest(
     StorageRevisionReference Storage, StorageResolutionContext Consumer, StorageContentPolicy Policy)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public Guid? DocumentCollectionUid { get; init; }
+    public StoreDocumentCollectionReference? DocumentCollection { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ManagedStorageContentTarget? ManagedStore { get; init; }
+}
+
+public sealed record ManagedStorageContentTarget(ScopedResourceAddress Address, Guid Uid)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? OperationLeaseUid { get; init; }
 }
 
 public sealed record StorageObject(string Key, string? Version, long Length, string? Sha256, string Reference);
@@ -48,7 +57,6 @@ public sealed record StorageAscBindingDescriptor(string Profile, string McpServe
 /// <summary>Pure provider-owned validation in addition to the immutable JSON schemas. Never resolves values or performs I/O.</summary>
 public interface IStorageDefinitionValidator
 {
-    bool ValidatesDocumentSchemas(StorageTypeVersionDescriptor version) => false;
     void Validate(StorageTypeResource type, StorageTypeVersionDescriptor version, StorageProperties definition);
 }
 

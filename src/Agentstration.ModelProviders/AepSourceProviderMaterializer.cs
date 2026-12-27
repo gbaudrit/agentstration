@@ -9,7 +9,8 @@ using Agentstration.Sources.Contracts;
 namespace Agentstration.ModelProviders;
 
 public sealed class AepSourceProviderMaterializer(IHttpClientFactory httpClients, ISecretResolver? secrets = null,
-    IRequestContextScopeFactory? requestScopes = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null) : ISourceProviderMaterializer
+    IRequestContextScopeFactory? requestScopes = null, IExtensionConfigurationSynchronizer? configurationSynchronizer = null,
+    AepDescriptorDiscovery? descriptorDiscovery = null) : ISourceProviderMaterializer
 {
     public async Task<ResolvedSourceRevision> ResolveAsync(
         SourceProviderInvocation invocation,
@@ -70,7 +71,7 @@ public sealed class AepSourceProviderMaterializer(IHttpClientFactory httpClients
                 invocation.ExtensionScopeRef,
                 invocation.ExtensionName,
                 secrets, requestScopes),
-            expectedExtensionId: invocation.ExpectedExtensionId).CreateSourceProvider(invocation.ContributionId);
+            expectedExtensionId: invocation.ExpectedExtensionId, descriptorDiscovery: descriptorDiscovery).CreateSourceProvider(invocation.ContributionId);
     }
 
     private static AepVersionedOptions Map(SourceChannelConfiguration configuration) =>

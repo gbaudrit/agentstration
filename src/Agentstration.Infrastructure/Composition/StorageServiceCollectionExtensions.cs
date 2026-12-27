@@ -7,6 +7,7 @@ using Agentstration.ResourceManagement.Storage.PostgreSql;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.ResourcePlanning.Storage.PostgreSql;
 using Agentstration.ResourcePlanning.Storage.Sqlite;
+using Agentstration.Resources;
 using Agentstration.Runtime.Storage.PostgreSql;
 using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Storage.PostgreSql;
@@ -32,6 +33,8 @@ internal static class StorageServiceCollectionExtensions
         services.AddSingleton<Agentstration.Infrastructure.Bootstrap.BootstrapStartupModelOverrideStore>();
         services.AddSingleton<Agentstration.Bootstrap.Contracts.IBootstrapStartupStatus>(provider => provider.GetRequiredService<BootstrapStartupState>());
         services.AddSingleton<IInstanceInitializationCoordinator, InstanceInitializationCoordinator>();
+        services.AddSingleton<InstallationMetadata>();
+        services.AddSingleton<IInstallationIdentity>(provider => provider.GetRequiredService<InstallationMetadata>());
         services.AddSingleton<WorkspacePlatformResourceProvisioner>();
         services.AddSingleton<ConnectedServicePlatformResourceProvisioner>();
         services.AddStorageResources();

@@ -30,6 +30,52 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    [DataRow("data-step-settings", "classify", "button[data-modal-close]")]
+    [DataRow("data-collection-step", "read", "button[data-modal-close]")]
+    [DataRow("data-step-settings", "classify", ".step-settings-footer button")]
+    [DataRow("data-collection-step", "read", ".step-settings-close")]
+    public void StepSettingsUseTheSharedModalAndRestoreTheInvokingCanvasControl(string attribute, string step, string close)
+    {
+        using var context = CreateContext();
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps = [
+                new InputFlowStepDefinition { Name = "input" },
+                new ForeachFlowStepDefinition { Name = "read" },
+                new AgentFlowStepDefinition { Name = "classify", Agent = new("classifier") }],
+            Transitions = []
+        };
+        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly: false, graph));
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub());
+        context.Services.AddSingleton<FlowEditorStore>();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new(0, 0, 1024, 768));
+        var rendered = context.Render<FlowDesignerComponent>(parameters => parameters.Add(component => component.ResourceId, "sample"));
+
+        rendered.Find($"button[{attribute}='{step}']").Click();
+        var dialog = rendered.Find("dialog[aria-modal='true'][aria-labelledby='step-settings-title']");
+        Assert.IsNotNull(dialog.QuerySelector("#step-settings-title"));
+        Assert.IsNotNull(dialog.QuerySelector(".step-settings-close[autofocus]"));
+        rendered.Find("[data-testid='step-settings-tab-configuration']").Click();
+        Assert.HasCount(1, context.JSInterop.Invocations.Where(call => call.Identifier == "openDialog"));
+
+        rendered.Find($"dialog {close}").Click();
+        rendered.WaitForAssertion(() =>
+        {
+            Assert.IsEmpty(rendered.FindAll("dialog.step-settings-backdrop, .flow-editor-shell.inspector-open"));
+            var restore = context.JSInterop.Invocations.Single(call => call.Identifier == "restoreStepSettingsFocus");
+            Assert.AreEqual(attribute, restore.Arguments[1]);
+            Assert.AreEqual(step, restore.Arguments[2]);
+        });
+
+        rendered.Find("[data-testid='configure-selected-step']").Click();
+        rendered.Find(".step-settings-close").Click();
+        Assert.HasCount(1, context.JSInterop.Invocations.Where(call => call.Identifier == "restoreStepSettingsFocus"));
+    }
+
+    [TestMethod]
     public async Task OutputInspectorShowsCanonicalMappingAndInheritedSchemaAndEditsErrorDetails()
     {
         using var culture = new CultureScope("en-US");

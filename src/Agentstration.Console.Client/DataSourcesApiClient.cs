@@ -24,6 +24,7 @@ public interface IDataSourcesClient
     Task<IReadOnlyList<DataSourceQueryVersionResource>> GetQueryVersionsAsync(ResourceScopeRef scope, ResourceNamespace ns, string name, CancellationToken ct = default) => throw new NotSupportedException();
     Task<DataSourceQueryVersionResource> PublishQueryAsync(DataSourceQueryResource value, string version, string etag, CancellationToken ct = default) => throw new NotSupportedException();
     Task<DataSourceQueryExecutionResult> ExecuteQueryAsync(DataSourceQueryResource value, string? version, DataSourceQueryExecutionRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<JsonElement> ListSnapshotsAsync(DataSourceQueryResource value, string version, DataSourceSnapshotSearch search, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResourceReference> PublishQueryToolAsync(DataSourceQueryResource value, PublishDataSourceQueryToolRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<IReadOnlyList<DataSourceQueryToolPublication>> GetQueryToolsAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) => throw new NotSupportedException();
     Task<ResourceReference?> GetQueryToolSetAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) => throw new NotSupportedException();
@@ -141,6 +142,8 @@ public sealed class DataSourcesApiClient(HttpClient httpClient) : IDataSourcesCl
         (await SendAsync<DataSourceQueryVersionResource>(HttpMethod.Post, QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "versions"), new PublishDataSourceQueryRequest(version), etag, ct)).Value;
     public Task<DataSourceQueryExecutionResult> ExecuteQueryAsync(DataSourceQueryResource value, string? version, DataSourceQueryExecutionRequest request, CancellationToken ct = default) =>
         DocumentPostAsync<DataSourceQueryExecutionResult>(QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "execute") + (version is null ? "" : "&version=" + Uri.EscapeDataString(version)), request, ct);
+    public Task<JsonElement> ListSnapshotsAsync(DataSourceQueryResource value, string version, DataSourceSnapshotSearch search, CancellationToken ct = default) =>
+        DocumentPostAsync<JsonElement>(QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "snapshots") + "&version=" + Uri.EscapeDataString(version), search, ct);
     public Task<ResourceReference> PublishQueryToolAsync(DataSourceQueryResource value, PublishDataSourceQueryToolRequest request, CancellationToken ct = default) =>
         DocumentPostAsync<ResourceReference>(QueryPath(value.ScopeRef!.Value, value.Namespace, value.Name, "tools"), request, ct);
     public Task<IReadOnlyList<DataSourceQueryToolPublication>> GetQueryToolsAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct = default) =>

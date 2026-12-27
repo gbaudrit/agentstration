@@ -105,7 +105,7 @@ public sealed partial class DataSourceQueryToolService
     private async Task<IReadOnlyList<ToolSetMember>> ToolSetMembersAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
     {
         var tools = await ListAsync(scope, sourceUid, ct);
-        var candidates = tools.Where(item => item.QueryUid != Guid.Empty && item.Exposed && item.Tool.ScopeRef == scope)
+        var candidates = tools.Where(item => item.Snapshot is null && item.QueryUid != Guid.Empty && item.Exposed && item.Tool.ScopeRef == scope)
             .OrderBy(item => item.Tool.Namespace?.Value, StringComparer.Ordinal).ThenBy(item => item.Tool.Name, StringComparer.Ordinal);
         List<ToolSetMember> members = [];
         foreach (var item in candidates)
@@ -121,7 +121,7 @@ public sealed partial class DataSourceQueryToolService
     private async Task<ResourceReference?> FindSourceReferenceAsync(ResourceScopeRef scope, Guid sourceUid, CancellationToken ct)
     {
         var sourceQueries = await queries.ListAsync(scope, sourceUid, ct);
-        return sourceQueries.FirstOrDefault()?.Value.Definition.Selection.Source;
+        return sourceQueries.FirstOrDefault(query => query.Value.Definition.Selection.StorePublication is null)?.Value.Definition.Selection.Source;
     }
 
     private static string ToolSetName(Guid sourceUid) => $"query-tools-{sourceUid:N}";

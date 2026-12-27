@@ -34,7 +34,7 @@ public sealed class ContractFailurePanelTests
         using var culture = new TestCultureScope(language);
         using var context = new BunitContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
-        const string code = "data_space_provider_schema_validation";
+        const string code = "store_provider_schema_validation";
         const string previousMessage = "The accepted publication is unavailable or no longer authorized.";
         var failure = new DataContractFailure("ingestion-input", "schema:rss/1.0.0", "/items/1/publishedAt", "format",
             "value matching the source schema", "invalid value", Code: code);

@@ -10,6 +10,8 @@ namespace Agentstration.Asc.Server;
 public delegate ValueTask<AscDocumentContext> AscDocumentAuthorize(RequestContext<CallToolRequestParams> request, CancellationToken ct);
 public sealed record AscDocumentBinding(AscStoreRef Store, AscDocumentPolicy Policy, IAscDocumentProvider Provider, AscDocumentAuthorize Authorize)
 {
+    public AscMcpServer? RetainedInputs { get; init; }
+    public IReadOnlyList<AscNativeAdapter>? NativeInputs { get; init; }
     public AscModelBinding? ModelBinding { get; init; }
 }
 
@@ -27,7 +29,7 @@ public sealed partial class AscDocumentServer(
         ct.ThrowIfCancellationRequested();
         return ValueTask.FromResult(new ListToolsResult
         {
-            Tools = AscDocumentSchemas.Operations.Select(op => new Tool
+            Tools = AscDocumentSchemas.Operations.Concat(EnableNativeIngestion ? AscDocumentSchemas.NativeOperations : []).Select(op => new Tool
             {
                 Name = prefix + "_" + op,
                 Description = "Governed ASC document " + op + "; select an authorized logical collection.",
@@ -49,7 +51,7 @@ public sealed partial class AscDocumentServer(
                 ?? throw new AscException("invalid_request", "A request identity is required.");
             AscValidation.RequestId(requestId);
             id = requestId;
-            var isSingleIngestion = parameters.Name == prefix + "_ingest";
+            var isSingleIngestion = parameters.Name == prefix + "_ingest" || parameters.Name == prefix + "_ingest_native";
             var isIngestion = isSingleIngestion || parameters.Name == prefix + "_ingest_related";
             var isPrepare = parameters.Name == prefix + "_prepare";
             var maximumRequestBytes = isIngestion || isPrepare ? limits.MaximumIngestionRequestBytes : limits.MaximumRequestBytes;
@@ -64,7 +66,8 @@ public sealed partial class AscDocumentServer(
             else AscDocumentValidation.ValidateJson(wire, limits);
             AscValidation.Require(parameters.Name.StartsWith(prefix + "_", StringComparison.Ordinal), "unsupported_operation", "Unknown mapping.");
             var operation = parameters.Name[(prefix.Length + 1)..];
-            AscValidation.Require(AscDocumentSchemas.Operations.Contains(operation, StringComparer.Ordinal), "unsupported_operation", "Unknown mapping.");
+            var native = EnableNativeIngestion && AscDocumentSchemas.NativeOperations.Contains(operation, StringComparer.Ordinal);
+            AscValidation.Require(native || AscDocumentSchemas.Operations.Contains(operation, StringComparer.Ordinal), "unsupported_operation", "Unknown mapping.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(limits.DocumentOperationTimeout);
             var binding = await resolve(request, call.Store, call.Selection, timeout.Token);
@@ -84,11 +87,16 @@ public sealed partial class AscDocumentServer(
             if (context.ModelBinding?.PublishedModel is not null)
                 AscValidation.Require(operation is "describe" or "query" or "inspect", "forbidden", "An effective historical model is read-only.");
             AscDocumentValidation.Policy(context.Policy, limits);
-            AscDocumentValidation.Demand(context, operation);
+            AscDocumentValidation.Demand(context, native ? "ingest" : operation);
+            // A native binding must verify original bytes itself. Caller-asserted logical evidence cannot bypass it.
+            AscValidation.Require(operation != "ingest" || binding.NativeInputs is null,
+                "unsupported_capability", "The binding requires negotiated native input.");
             AscValidation.Require(context.Policy.DocumentIds is null || binding.Provider is IAscDocumentSubsetProvider,
                 "unsupported_capability", "The provider does not implement governed document subsets.");
             var maximumReplyBytes = isSingleIngestion ? EffectiveReceiptLimit(parameters.Meta) : context.Policy.MaximumResultBytes;
-            var result = await ExecuteAsync(binding.Provider, context, operation, call.Arguments, maximumReplyBytes, timeout.Token);
+            var result = native
+                ? await ExecuteNativeAsync(request, binding, context, operation, call.Arguments, maximumReplyBytes, timeout.Token)
+                : await ExecuteAsync(binding.Provider, context, operation, call.Arguments, maximumReplyBytes, timeout.Token);
             var reply = Reply(id, result);
             var receivedBytes = JsonSerializer.SerializeToUtf8Bytes(reply.StructuredContent).Length;
             if (receivedBytes > maximumReplyBytes)
@@ -144,7 +152,7 @@ public sealed partial class AscDocumentServer(
                     Structured = context.Selection.Target is { } target && provider is IAscStructuredMaterializer structured
                         ? new(target, structured.StructuredCapabilities)
                         {
-                            WriteModes = provider is IAscDataSpaceWriter writer && context.Policy.WriteModes is { } granted
+                            WriteModes = provider is IAscStoreWriter writer && context.Policy.WriteModes is { } granted
                                 ? writer.WriteModes.Intersect(granted, StringComparer.Ordinal).ToArray() : null
                         } : null
                 };
@@ -156,16 +164,16 @@ public sealed partial class AscDocumentServer(
                     "invalid_result", "The model check changed the accepted target or returned excessive diagnostics.");
                 return modelCheck;
             case "write":
-                var write = AscValidation.Parse<AscDataSpaceWrite>(args);
+                var write = AscValidation.Parse<AscStoreWrite>(args);
                 AscValidation.Require(context.Policy.WriteModes!.Contains(write.Mode, StringComparer.Ordinal),
-                    "forbidden", "This DataSpace write operation is not authorized.");
-                AscValidation.Require(provider is IAscDataSpaceWriter && ((IAscDataSpaceWriter)provider).WriteModes.Contains(write.Mode, StringComparer.Ordinal),
+                    "forbidden", "This Store write operation is not authorized.");
+                AscValidation.Require(provider is IAscStoreWriter && ((IAscStoreWriter)provider).WriteModes.Contains(write.Mode, StringComparer.Ordinal),
                     "unsupported_capability", "The provider does not implement this write operation.");
                 AscValidation.RequestId(write.RequestId);
                 AscValidation.Deadline(write.NotAfter, clock, limits.DocumentRequestValidity);
                 AscValidation.Require(write.Records is { } && write.Records.Count <= limits.MaximumRecordsPerWrite, "limit_exceeded", "The write contains too many records.");
                 foreach (var record in write.Records) AscDocumentValidation.Document(record, context.Policy.MaximumDocumentBytes, limits);
-                var receipt = await ((IAscDataSpaceWriter)provider).WriteAsync(context, write, ct);
+                var receipt = await ((IAscStoreWriter)provider).WriteAsync(context, write, ct);
                 AscValidation.Require(receipt.Target == context.Selection.Target && receipt.Mode == write.Mode
                     && receipt.Producer == context.Subject && receipt.Publication.SchemaDigest == context.Selection.Target!.ModelDigest
                     && AscStructuredEvidence.IsDigest(receipt.Publication.Digest) && receipt.AffectedRecords is { } && receipt.AffectedRecords.Count <= limits.MaximumRecordsPerWrite,

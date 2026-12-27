@@ -109,7 +109,15 @@ profile-based Data Sources retain their existing journey. Discovery and operatio
 enablement stay on the Connected Service. This implements the maintainer-approved
 tab mockup; it does not remove #1033's implemented-UX review and merge gates.
 
-## Knowledge form submission
+## Data Source consumers
+
+A Projection can use a native Data Source directly. Its inputs pin the
+acquisition source and its configuration. Concurrent refresh can reuse only
+compatible retained acquisitions. A Knowledge unit can expose a published
+Query directly or select a Store operation. At resume, Core checks both the
+published Tool and the caller's current right to use the Query.
+
+## Historical Knowledge Source form submission
 
 The Knowledge Source editor names its form and disables fields until the Blazor
 connection is interactive, both on create and embedded edit. A failure to list
@@ -171,7 +179,7 @@ Source or acquired content, or implement native Knowledge Snapshot composition.
   dataset Tool exposure or replacement relay engine. Historical acquisition Tools
   retain their governed replay path.
 
-## Disabled Knowledge configuration validation
+## Historical validation of disabled Knowledge Source configurations
 
 Follow-up to the tabbed Console on 2026-11-09:
 

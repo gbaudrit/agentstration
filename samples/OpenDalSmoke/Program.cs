@@ -30,8 +30,9 @@ var lease = await response.Content.ReadFromJsonAsync<AepStorageBindingLease>(Aep
     ?? throw new InvalidDataException("The extension returned no binding.");
 http.DefaultRequestHeaders.Add(AepStorageProtocol.BindingHeader, lease.Token);
 await using var mcp = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new(endpoint, "/mcp") }, http));
-var client = await AscClient.ConnectAsync(mcp, version.Asc.ToolPrefix, store,
-    expectedProviderId: version.Asc.ProviderId, expectedProviderVersion: version.Asc.ProviderVersion);
+var mapping = version.Asc ?? throw new InvalidDataException("The selected Storage type has no content mapping.");
+var client = await AscClient.ConnectAsync(mcp, mapping.ToolPrefix, store,
+    expectedProviderId: mapping.ProviderId, expectedProviderVersion: mapping.ProviderVersion);
 var existing = (await client.ListAsync(new("before", "demo/", 10))).Objects.SingleOrDefault(o => o.Key == "demo/smoke.txt");
 if (args.Length == 2)
 {

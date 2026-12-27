@@ -52,7 +52,7 @@ public static class FlowDataContracts
         var types = new List<string?>();
         foreach (var output in outputs)
         {
-            var incoming = graph.Transitions.Where(edge => edge.ToStep == output.Name).ToArray();
+            var incoming = FlowProcessGraph.ActivationInputs(graph, output).ToArray();
             if (incoming.Length != 1 || !IsIdentity(output.OutputMapping, incoming[0].FromStep)) return null;
             types.Add(graph.Steps.First(step => step.Name == incoming[0].FromStep) switch
             {

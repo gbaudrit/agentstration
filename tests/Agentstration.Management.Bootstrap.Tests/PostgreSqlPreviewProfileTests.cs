@@ -28,7 +28,7 @@ public sealed partial class DeclarativeBootstrapTests
         Assert.IsEmpty(profile.Bindings, "Connection values come from the target configuration, without interactive bindings.");
         var loaded = await catalog.LoadAsync([profile.Name], default);
         var resources = loaded.Single().Resources.Select(value => value.Resource).ToArray();
-        CollectionAssert.AreEqual(new[] { "Schema", "Vault", "Secret", "ConnectedService", "Storage", "DataMaterialization", "DataSpace" },
+        CollectionAssert.AreEqual(new[] { "Schema", "Vault", "Secret", "ConnectedService", "Storage", "DataMaterialization", "Store" },
             resources.Select(resource => resource.Kind).ToArray());
 
         var document = resources[0];

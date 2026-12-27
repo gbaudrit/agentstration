@@ -15,13 +15,13 @@ public sealed partial class KnowledgeSourceEditorTests
         var source = ProjectedSource();
         var client = new KnowledgeClientStub(source);
         using var context = CreateContext(client);
-        var original = new ResourceSnapshot<KnowledgeSourceResource>(source, "\"original\"");
+        var original = new ResourceSnapshot<ProjectionResource>(source, "\"original\"");
         var page = context.Render<KnowledgeSourceEditor>(p => p.Add(x => x.Name, source.Name).Add(x => x.Embedded, true).Add(x => x.Snapshot, original));
         var editContext = page.FindComponent<EditForm>().Instance.EditContext;
         page.Find("[data-testid=lifecycle-enable]").Change(true);
         page.Find("[data-testid=lifecycle-ttl]").Change("invalid duration");
         page.Find("[data-testid=knowledge-source-display-name]").Change("Local draft");
-        var latest = new ResourceSnapshot<KnowledgeSourceResource>(source with { Definition = source.Definition with { DisplayName = "New server value" } }, "\"latest\"");
+        var latest = new ResourceSnapshot<ProjectionResource>(source with { Definition = source.Definition with { DisplayName = "New server value" } }, "\"latest\"");
         page.Render(p => p.Add(x => x.Name, source.Name).Add(x => x.Embedded, true).Add(x => x.Snapshot, latest));
         Assert.AreSame(editContext, page.FindComponent<EditForm>().Instance.EditContext);
         Assert.AreEqual("invalid duration", page.Find("[data-testid=lifecycle-ttl]").GetAttribute("value"));
@@ -40,11 +40,11 @@ public sealed partial class KnowledgeSourceEditorTests
     {
         var source = ProjectedSource();
         using var context = CreateContext(new KnowledgeClientStub(source));
-        var original = new ResourceSnapshot<KnowledgeSourceResource>(source, "\"original\"");
+        var original = new ResourceSnapshot<ProjectionResource>(source, "\"original\"");
         var page = context.Render<KnowledgeSourceEditor>(p => p.Add(x => x.Name, source.Name).Add(x => x.Embedded, true).Add(x => x.Snapshot, original));
         var editContext = page.FindComponent<EditForm>().Instance.EditContext;
         page.Find("[data-testid=knowledge-source-display-name]").Change("Local draft");
-        var latest = new ResourceSnapshot<KnowledgeSourceResource>(source with { Definition = source.Definition with { DisplayName = "Accepted server value" } }, "\"latest\"");
+        var latest = new ResourceSnapshot<ProjectionResource>(source with { Definition = source.Definition with { DisplayName = "Accepted server value" } }, "\"latest\"");
         page.Render(p => p.Add(x => x.Name, source.Name).Add(x => x.Embedded, true).Add(x => x.Snapshot, latest));
         await page.InvokeAsync(() => page.Instance.DiscardAsync());
         Assert.AreNotSame(editContext, page.FindComponent<EditForm>().Instance.EditContext);

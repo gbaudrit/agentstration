@@ -73,6 +73,8 @@ public interface IFlowRepository
 
     Task<FlowRunEvent> AppendRunEventAsync(FlowRunEvent runEvent, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRunEvent>> ListRunEventsExactAsync(ResourceScopeRef executionScopeRef, string runId, long afterSequence, CancellationToken cancellationToken);
+    Task<IReadOnlyList<FlowRunEvent>> ReadRunEventPageAsync(ResourceScopeRef executionScopeRef, string runId,
+        long afterSequence, int take, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRunEvent>> ListRunEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken) =>
         ListRunEventsExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), runId, afterSequence, cancellationToken);
     Task<StoredInputRequest> CreateInputRequestAsync(InputRequest request, CancellationToken cancellationToken);

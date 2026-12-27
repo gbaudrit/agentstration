@@ -260,6 +260,21 @@ public sealed class OpenApiTests
     }
 
     [TestMethod]
+    public async Task ProjectionWritesExposeTheirActualSuccessContracts()
+    {
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        using var document = JsonDocument.Parse(await client.GetStringAsync(OpenApiConfiguration.DocumentPath));
+        var paths = document.RootElement.GetProperty("paths");
+        var start = paths.GetProperty("/api/projections/{name}/runs").GetProperty("post");
+        AssertSchemaHasProperty(start, "202", "state", document.RootElement);
+        Assert.IsFalse(start.GetProperty("responses").TryGetProperty("200", out _));
+        var publish = paths.GetProperty("/api/projections/{name}/tool-exposure").GetProperty("post");
+        AssertSchemaHasProperty(publish, "201", "toolSet", document.RootElement);
+        Assert.IsFalse(publish.GetProperty("responses").TryGetProperty("200", out _));
+    }
+
+    [TestMethod]
     public async Task BootstrapApplicationsDocumentAcceptanceProgressAndCancellation()
     {
         await using var factory = CreateFactory();
@@ -347,13 +362,15 @@ public sealed class OpenApiTests
         .EnumerateObject()
         .Select(response => $"{response.Name}:[{(response.Value.TryGetProperty("content", out var content) ? string.Join('|', content.EnumerateObject().Select(media => media.Name)) : string.Empty)}]"));
 
-    private static void AssertSchemaHasProperty(JsonElement operation, string statusCode, string propertyName)
+    private static void AssertSchemaHasProperty(JsonElement operation, string statusCode, string propertyName, JsonElement? document = null)
     {
         var schema = operation.GetProperty("responses")
             .GetProperty(statusCode)
             .GetProperty("content")
             .GetProperty("application/json")
             .GetProperty("schema");
+        if (document is { } api && schema.TryGetProperty("$ref", out var reference))
+            schema = api.GetProperty("components").GetProperty("schemas").GetProperty(reference.GetString()!.Split('/')[^1]);
         Assert.IsTrue(schema.GetProperty("properties").TryGetProperty(propertyName, out _),
             $"Response {statusCode} does not expose schema property '{propertyName}'.");
     }

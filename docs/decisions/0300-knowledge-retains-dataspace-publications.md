@@ -7,7 +7,8 @@ Proposed
 ## Context
 
 ADR 0224 pinned immutable document publications for Knowledge. Data Source
-materialization subsequently moved to DataSpaces under ADR 0287, and ADR 0299
+materialization subsequently moved to DataSpaces under
+[ADR-0287](0287-dataspaces-replace-storage-owned-document-collections.md), and ADR 0299
 placed publication under the observable Knowledge orchestration. After PR
 #1511, Data Source Artifacts had exact DataSpace evidence, but Knowledge copied
 their content to a separate Storage collection. That discarded the adopted model

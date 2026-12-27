@@ -17,19 +17,19 @@ public sealed record StoragePublicationReference(StorageContentRequest Target, s
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StorageRecordSet? Records { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public DataSpaceMaterializationReference? DataSpace { get; init; }
+    public StoreMaterializationReference? Store { get; init; }
 }
 public sealed record StorageRecordMember(string Id, long Length, string Sha256);
 public sealed record StorageRecordSet(IReadOnlyList<StorageRecordMember> Members,
     StorageDocumentPublicationReference? DocumentPublication = null);
 public sealed record StorageDocumentArtifactReference(StorageDocumentPublicationReference Publication, string DocumentId, string Revision);
 
-public sealed record DataSpaceMaterializationReference(
-    ScopedResourceAddress Address, Guid DataSpaceUid, Guid ModelRevisionUid, Guid EntitySetUid,
+public sealed record StoreMaterializationReference(
+    ScopedResourceAddress Address, Guid StoreUid, Guid ModelRevisionUid, Guid EntitySetUid,
     string PublicationId, string PublicationDigest, string ModelDigest, string MappingDigest, string? AdaptationDigest,
-    IReadOnlyList<DataSpaceMaterializedRecord> Members);
+    IReadOnlyList<StoreMaterializedRecord> Members);
 
-public sealed record DataSpaceMaterializedRecord(string Id, string Digest);
+public sealed record StoreMaterializedRecord(string Id, string Digest);
 
 public interface IStorageStructuredMaterialization
 {

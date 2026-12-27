@@ -13,7 +13,7 @@ internal static class KnowledgeInputFreshness
         if (!string.IsNullOrWhiteSpace(acquisitionId)) return false;
         if (directOnly) return true;
         if (policy is null) return KnowledgeFreshness.RequiresRefresh(binding, completedAt, clock);
-        return completedAt is null || HasExpired(policy, completedAt.Value, clock);
+        return completedAt is null || policy.IsExpired(completedAt.Value, clock.GetUtcNow());
     }
 
     internal static bool IsStale(KnowledgeDataSourceBinding binding, DataSourceAcquisitionPolicy? policy,
@@ -22,7 +22,7 @@ internal static class KnowledgeInputFreshness
         if (directOnly) return false;
         return policy is null
             ? !KnowledgeFreshness.IsFresh(binding, completedAt, clock)
-            : HasExpired(policy, completedAt, clock);
+            : policy.IsExpired(completedAt, clock.GetUtcNow());
     }
 
     internal static bool AllowsFallback(bool directOnly, KnowledgeDataSourceBinding binding,
@@ -39,7 +39,4 @@ internal static class KnowledgeInputFreshness
             || dataset?.Lifecycle?.TimeToLive is { } ttl && maximum < ttl)
             throw new KnowledgeSourceValidationException("knowledge_source_fallback_invalid", "Stale fallback requires a retained input and a positive age ceiling at least as long as the Data Source TTL.");
     }
-
-    private static bool HasExpired(DataSourceAcquisitionPolicy policy, DateTimeOffset completedAt, TimeProvider clock) =>
-        policy.TimeToLive is { } ttl && clock.GetUtcNow() >= completedAt + ttl;
 }

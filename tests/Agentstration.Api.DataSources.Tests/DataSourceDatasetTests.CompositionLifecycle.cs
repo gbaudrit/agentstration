@@ -40,12 +40,12 @@ public sealed partial class DataSourceDatasetTests
         }, default);
         var knowledgeDefinition = CompositionKnowledge("history-windows", fixture,
             [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]);
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(knowledgeDefinition with
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(knowledgeDefinition with
         {
             Definition = knowledgeDefinition.Definition with
             { Lifecycle = new() { KeepHistory = true, HistoryRetention = TimeSpan.FromHours(2) } }
         }, default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
         var acquisitions = factory.Services.GetRequiredService<DataSourceAcquisitionService>();
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
@@ -187,12 +187,12 @@ public sealed partial class DataSourceDatasetTests
             }, default);
             sourceNames.Add(source.Value.Name);
         }
-        var management = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
+        var management = factory.Services.GetRequiredService<ProjectionCompositionService>();
         var knowledge = await management.CreateAsync(CompositionKnowledge("failure-sequence", fixture,
             [new() { Name = "first", DataSource = new(sourceNames[0], Owner) },
                 new() { Name = "second", DataSource = new(sourceNames[1], Owner), Transformations = [CompositionCall("manifest-success")] }],
             [CompositionCall("manifest-success")]), default);
-        var id = new KnowledgeSourceId(knowledge.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(knowledge.Value.Name, ScopeRef: Owner);
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
         var snapshots = factory.Services.GetRequiredService<KnowledgeSnapshotService>();
         var baseline = await projections.StartAsync(id, new(), default);
@@ -259,7 +259,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("A", oldContent.GetProperty("previous").GetProperty("label").GetString());
         Assert.AreEqual("1.0.0", oldContent.GetProperty("previous").GetProperty("implementation").GetString());
 
-        var knowledge = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(
+        var knowledge = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(
             CompositionKnowledge("reordered-knowledge", fixture, [new() { Name = "input", DataSource = new(source.Value.Name, Owner) }]), default);
         var projected = await factory.Services.GetRequiredService<KnowledgeProjectionService>().StartAsync(new(knowledge.Value.Name, ScopeRef: Owner), new(), default);
         var current = (await acquisitions.GetAsync(source.Value.Namespace, projected.Value.Inputs.Single().AcquisitionId, default)).Value;
@@ -282,11 +282,11 @@ public sealed partial class DataSourceDatasetTests
     private static FlowCompositionCall CompositionCall(string name, string label = "identity") => new()
     { Flow = new(name, ScopeRef: Owner), Parameters = JsonSerializer.SerializeToElement(new { label }) };
 
-    private static KnowledgeSourceResource CompositionKnowledge(string name, Fixture fixture,
+    private static ProjectionResource CompositionKnowledge(string name, Fixture fixture,
         IReadOnlyList<KnowledgeDataSourceBinding> bindings, IReadOnlyList<FlowCompositionCall>? transformations = null) => new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = name },
             ScopeRef = Owner,
             Definition = new()

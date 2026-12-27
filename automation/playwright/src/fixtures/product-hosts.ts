@@ -22,7 +22,7 @@ export interface ProductHosts extends ProductAddresses {
 }
 
 export interface SourcePolicyTestControl {
-  change(command: { advanceSeconds?: number; failWrites?: boolean; reconcile?: boolean }): Promise<void>;
+  change(command: { advanceSeconds?: number; failWrites?: boolean; reconcile?: boolean; resetClock?: boolean }): Promise<void>;
 }
 
 export interface PlatformHealthTestControl {
@@ -297,7 +297,7 @@ async function startProductHostsOnPorts(
   const formPending = formPendingFixture ? JSON.parse(await fs.readFile(fixtureReadyFile, 'utf8')) as { interactionId: string } : undefined;
   return {
     ...(formPending ? { formPendingInteractionId: formPending.interactionId } : {}),
-    ...(sourcePolicyFixture ? { sourcePolicy: { change: async (command: { advanceSeconds?: number; failWrites?: boolean; reconcile?: boolean }) => {
+    ...(sourcePolicyFixture ? { sourcePolicy: { change: async (command: { advanceSeconds?: number; failWrites?: boolean; reconcile?: boolean; resetClock?: boolean }) => {
       const response = await fetch(`${consoleUrl}/__fixture/source-policy`, { method: 'POST', signal: AbortSignal.timeout(30_000), headers: {
         'Content-Type': 'application/json', 'X-Fixture-Control': sourcePolicyKey,
       }, body: JSON.stringify(command) });

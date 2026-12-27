@@ -137,7 +137,18 @@ public sealed class ToolExecutionPipeline : IToolExecutionPipeline
             }
             await PublishGovernanceAsync(context, evaluations, cancellationToken);
             EnsureAuthorityAttemptActive();
-            result = await invoker.InvokeDetailedAsync(context, cancellationToken);
+            if (context.DispatchGate is { } gate)
+            {
+                await invoker.ValidateAsync(context, cancellationToken);
+                result = await gate.DispatchAsync(async token =>
+                {
+                    EnsureAuthorityAttemptActive();
+                    var invoked = await invoker.InvokeDetailedAsync(context, token);
+                    EnsureAuthorityAttemptActive();
+                    return invoked;
+                }, cancellationToken);
+            }
+            else result = await invoker.InvokeDetailedAsync(context, cancellationToken);
             var succeededAt = timeProvider.GetUtcNow();
             EnsureAuthorityAttemptActive(succeededAt);
             terminalHooksInvoked = true;

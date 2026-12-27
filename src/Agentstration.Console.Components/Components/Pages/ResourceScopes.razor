@@ -118,7 +118,7 @@ else
             case "Storage": <StorageResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "DataSourceProfile": <DataSourceProfileResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "DataSource": <DataSourceResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
-            case "KnowledgeSource": <KnowledgeSourceResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
+            case "Projection": <KnowledgeSourceResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "RuntimeProfile": <RuntimeProfileResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "ToolProvider": <ToolProviderResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
             case "Tool": <ToolResourcePreview Address="address" OverviewHref="@(InspectionUrl(address) ?? string.Empty)" DefinitionHref="@(InspectionUrl(address)?.Split('#')[0] + "#definition/configuration")" /> break;
@@ -155,9 +155,9 @@ else
     private long revision;
     private string? InspectionContextKey => contextState?.Current is not { } context ? null : $"{context.UserId}|{context.SelectedScopeRef}|{context.WorkspaceId}";
     private static readonly IReadOnlySet<string> SupportedPreviewKinds = new HashSet<string>(StringComparer.Ordinal)
-    { "Agent", "Flow", "Entry", "Parameter", "Schema", "Vault", "Secret", "ConnectedService", "StorageType", "Storage", "DataSourceProfile", "DataSource", "KnowledgeSource", "RuntimeProfile", "ToolProvider", "Tool", "ToolSet", "ToolCategory", "ToolDefinition", "ModelProvider", "ModelProfile", "Model", "SourceProvider", "SourceRegistryRegistration", "Source", "Trigger", "TransformationFunction", "FunctionKind", "InstalledPack", "PackProject", "AwpWorkerIdentity", "AepEnrollmentRequest", "ExtensionRegistration", "ConnectedServiceOperation", "FlowRunArtifact", "StagedArtifact", "DataSourceQuery" };
+    { "Agent", "Flow", "Entry", "Parameter", "Schema", "Vault", "Secret", "ConnectedService", "StorageType", "Storage", "DataSourceProfile", "DataSource", "Projection", "RuntimeProfile", "ToolProvider", "Tool", "ToolSet", "ToolCategory", "ToolDefinition", "ModelProvider", "ModelProfile", "Model", "SourceProvider", "SourceRegistryRegistration", "Source", "Trigger", "TransformationFunction", "FunctionKind", "InstalledPack", "PackProject", "AwpWorkerIdentity", "AepEnrollmentRequest", "ExtensionRegistration", "ConnectedServiceOperation", "FlowRunArtifact", "StagedArtifact", "DataSourceQuery" };
     private static readonly IReadOnlySet<string> DefinitionKinds = new HashSet<string>(StringComparer.Ordinal)
-    { "Agent", "Flow", "Parameter", "Schema", "Vault", "Secret", "ConnectedService", "StorageType", "Storage", "DataSourceProfile", "DataSource", "KnowledgeSource", "RuntimeProfile", "ToolProvider", "ToolCategory", "ToolDefinition", "ModelProvider", "ModelProfile", "SourceProvider", "SourceRegistryRegistration", "Source", "Trigger", "TransformationFunction" };
+    { "Agent", "Flow", "Parameter", "Schema", "Vault", "Secret", "ConnectedService", "StorageType", "Storage", "DataSourceProfile", "DataSource", "Projection", "RuntimeProfile", "ToolProvider", "ToolCategory", "ToolDefinition", "ModelProvider", "ModelProfile", "SourceProvider", "SourceRegistryRegistration", "Source", "Trigger", "TransformationFunction" };
     private bool CanEdit(ResourceScopeInventoryItemResponse value) => !value.IsManaged && DefinitionKinds.Contains(value.Kind)
         && Selected?.ScopeRef.Value == contextState?.Current?.SelectedScopeRef && contextState?.HasPermission(AuthorizationPermissions.ResourcesWrite) == true;
     private void OpenPreview(ResourceScopeInventoryItemResponse value)
@@ -190,7 +190,7 @@ else
             "Storage" => "/storages/" + name + "?namespace=" + ns,
             "DataSourceProfile" => "/data-source-profiles/" + name + "?namespace=" + ns,
             "DataSource" => "/data-sources/" + name + "?namespace=" + ns,
-            "KnowledgeSource" => "/knowledge-sources/" + name + "?namespace=" + ns,
+            "Projection" => "/data-projections/" + name + "?namespace=" + ns,
             "RuntimeProfile" => "/runtimeprofiles/" + name + "?namespace=" + ns,
             "ToolProvider" => "/tools/providers/" + name + "?namespace=" + ns,
             "Tool" => "/tools/" + name + "?namespace=" + ns,

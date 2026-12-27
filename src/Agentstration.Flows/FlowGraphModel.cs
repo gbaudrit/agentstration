@@ -122,6 +122,7 @@ public sealed record AgentFlowStepDefinition : FlowStepDefinition
     public FlowResourceReference? ModelProfileOverride { get; init; }
     public string? AdditionalInstructions { get; init; }
     public int? TimeoutSeconds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<FlowAgentConstraint>? Constraints { get; init; }
 }
 
 public sealed record FlowRouterCandidate(string Route, FlowResourceReference Agent, string? Description = null, IReadOnlyList<string>? Examples = null);
@@ -289,7 +290,12 @@ public sealed record FlowTransitionDefinition(
     string Event,
     string ToStep,
     string? Condition = null,
-    int? Priority = null);
+    int? Priority = null)
+{
+    [JsonPropertyName("targetInput")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetInput { get; init; }
+}
 
 public sealed record FlowGraphDefinition
 {
@@ -422,14 +428,13 @@ public static class FlowGraphDefinitionExtensions
         if (output.Schema is { } declared) return declared;
         if (output.Outcome is FlowOutputOutcome.Error) return null;
         if (output.Outcome is not FlowOutputOutcome.Error && definition.OutputSchema is { } legacy) return legacy;
-        var incoming = definition.Transitions.Where(transition => transition.ToStep == output.Name).ToArray();
+        var incoming = FlowProcessGraph.ActivationInputs(definition, output).ToArray();
         if (output.OutputMapping is { } mapping && (mapping.ValueKind != JsonValueKind.String
             || mapping.GetString() != "${transition.output}"
                 && (incoming.Select(edge => edge.FromStep).Distinct(StringComparer.Ordinal).Count() != 1
                     || mapping.GetString() != "${steps." + incoming[0].FromStep + ".output}"))) return null;
 
-        var candidates = definition.Transitions
-            .Where(transition => transition.ToStep == output.Name)
+        var candidates = incoming
             .Select(transition => definition.Steps.FirstOrDefault(step => step.Name == transition.FromStep))
             .Select(step => step switch
             {

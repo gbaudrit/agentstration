@@ -26,9 +26,9 @@ public static class AscDocumentValidation
             foreach (var id in ids) Identity(id);
             AscValidation.Require(!policy.Put && !policy.Delete && !policy.Publish && policy.WriteModes is not { Count: > 0 }, "invalid_policy", "A document subset is read-only.");
         }
-        AscValidation.Require(policy.WriteModes is null || policy.WriteModes.Count <= AscDataSpaceWriteModes.All.Count
+        AscValidation.Require(policy.WriteModes is null || policy.WriteModes.Count <= AscStoreWriteModes.All.Count
             && policy.WriteModes.Distinct(StringComparer.Ordinal).Count() == policy.WriteModes.Count
-            && policy.WriteModes.All(AscDataSpaceWriteModes.All.Contains), "invalid_policy", "Invalid DataSpace write restrictions.");
+            && policy.WriteModes.All(AscStoreWriteModes.All.Contains), "invalid_policy", "Invalid Store write restrictions.");
         AscValidation.Require(policy.MaximumPageSize is > 0 and < int.MaxValue
             && policy.MaximumDocumentBytes > 0 && policy.MaximumResultBytes >= policy.MaximumDocumentBytes
             && policy.MaximumResultBytes < Array.MaxLength

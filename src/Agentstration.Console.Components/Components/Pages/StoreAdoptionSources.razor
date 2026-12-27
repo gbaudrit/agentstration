@@ -1,0 +1,130 @@
+@using Agentstration.Stores
+@implements IDisposable
+@inject IStoresClient Stores
+@inject IDataSourcesClient Sources
+@inject Microsoft.Extensions.Localization.IStringLocalizer<StorageStrings> Localizer
+
+@if (unavailable)
+{
+    <p role="status">@Localizer["Store.ImpactUnavailable"]</p>
+}
+else if (producers is null)
+{
+    <LoadingState Message="@(Localizer["Store.ImpactLoading"].Value)" />
+}
+else
+{
+    @if (producers.Count < Math.Min(Store.Producers.Count, DisplayLimit))
+    {
+        <p role="status">@Localizer["Store.ImpactUnavailable"]</p>
+    }
+    @if (producers.Count > 0)
+    {
+        <p class="form-field-help">@Localizer["Store.ImpactVisibility", DisplayLimit]</p>
+    }
+    @foreach (var item in producers)
+    {
+        var binding = item.Binding.Configuration;
+        <section @key="item.Binding.Uid" class="configuration-summary">
+            <strong>@item.DisplayName</strong>
+            @if (binding.Materialization is { } mapping)
+            {
+                <p>@Localizer["Store.ImpactMapping", mapping.Address.Name, mapping.Version]</p>
+            }
+            @if (binding.Producer.Address.Kind == DataSourceResourceKinds.DataSource)
+            {
+                <button type="button" class="button-secondary" disabled="@loading" @onclick="() => InspectAsync(binding.Producer)">
+                    @Localizer["Store.InspectConsumers"]
+                </button>
+                @if (selected == binding.Producer.Uid && !loading)
+                {
+                    @if (queries is null)
+                    {
+                        <p role="status">@Localizer["Store.QueriesUnavailable"]</p>
+                    }
+                    else
+                    {
+                        <p>@Localizer["Store.VisibleQueries", queries.Count]</p>
+                        <ul>@foreach (var query in queries.Take(DisplayLimit)) { <li>@query.Definition.DisplayName</li> }</ul>
+                    }
+                    @if (tools is null)
+                    {
+                        <p role="status">@Localizer["Store.ToolsUnavailable"]</p>
+                    }
+                    else
+                    {
+                        <p>@Localizer["Store.VisibleTools", tools.Count]</p>
+                        <ul>@foreach (var tool in tools.Take(DisplayLimit)) { <li>@tool.Tool.Name · @tool.ToolVersion</li> }</ul>
+                    }
+                }
+            }
+        </section>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public StoreResource Store { get; set; } = null!;
+
+    private const int DisplayLimit = 32;
+    private readonly CancellationTokenSource cancellation = new();
+    private IReadOnlyList<(StoreProducerBinding Binding, string DisplayName)>? producers;
+    private IReadOnlyList<DataSourceQueryResource>? queries;
+    private IReadOnlyList<DataSourceQueryToolPublication>? tools;
+    private Guid? selected;
+    private bool unavailable, loading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Store.Producers.Count == 0)
+        {
+            producers = [];
+            return;
+        }
+        try
+        {
+            var candidates = await Stores.GetProducerCandidatesAsync(
+                new(Store.ScopeRef!.Value, Store.Namespace, Store.Kind, Store.Name), cancellation.Token);
+            // The authorized inventory describes current candidates. The Store owns the
+            // actual bindings, including an earlier generation or a different mapping.
+            producers = Store.Producers.Join(candidates,
+                binding => (binding.Configuration.Producer.Address, binding.Configuration.Producer.Uid),
+                candidate => (candidate.Producer.Address, candidate.Producer.Uid),
+                (binding, candidate) => (binding, candidate.DisplayName)).Take(DisplayLimit).ToArray();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception error) when (error is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        { unavailable = true; }
+    }
+
+    private async Task InspectAsync(StoreProducerReference producer)
+    {
+        if (loading) return;
+        loading = true;
+        selected = producer.Uid;
+        queries = null;
+        tools = null;
+        try
+        {
+            var token = cancellation.Token;
+            var scope = Store.ScopeRef!.Value;
+            queries = await InventoryAsync(Sources.GetQueriesAsync);
+            token.ThrowIfCancellationRequested();
+            tools = await InventoryAsync(Sources.GetQueryToolsAsync);
+
+            async Task<IReadOnlyList<T>?> InventoryAsync<T>(Func<ResourceScopeRef, Guid, CancellationToken, Task<IReadOnlyList<T>>> read)
+            {
+                try { return await read(scope, producer.Uid, token); }
+                catch (Exception error) when (error is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+                { return null; }
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        finally { loading = false; }
+    }
+
+    public void Dispose()
+    {
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
+}

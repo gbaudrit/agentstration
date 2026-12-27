@@ -8,10 +8,14 @@
 }
 @if (ActiveTab == FlowStepSettingsTab.Input)
 {
+<FlowCollectionSourceInspector Step="Step" Choices="Choices" Drop="Drop" Owner="Owner" Namespace="Namespace" ReadOnly="ReadOnly" Changed="Changed" />
+@if (Step.Source is null)
+{
 <FormField Label="@T("Foreach.Collection")"><ClearableText UpdateOnInput="false" Multiline="true" Disabled="@ReadOnly" Value="@Step.ItemsMapping?.GetRawText()" ValueChanged="value => MappingAsync(new ChangeEventArgs { Value = value })" data-testid="foreach-collection" /></FormField>
 @if (invalidJson) { <p class="validation-error" role="alert">@T("InvalidJson")</p> }
 <h3>@T("Foreach.ItemSchema")</h3>
 <SchemaDocumentEditor Value="@(Step.ItemSchema ?? JsonSerializer.Deserialize<JsonElement>("{}"))" ReadOnly="ReadOnly" ValueChanged="schema => Changed.InvokeAsync(Step with { ItemSchema = schema })" />
+}
 }
 @if (ActiveTab == FlowStepSettingsTab.Output)
 {
@@ -21,6 +25,10 @@
 
 @code {
     [Parameter, EditorRequired] public ForeachFlowStepDefinition Step { get; set; } = default!;
+    [Parameter, EditorRequired] public ResourceScopeRef Owner { get; set; }
+    [Parameter] public ResourceNamespace Namespace { get; set; }
+    [Parameter] public IReadOnlyList<FlowCollectionSourceChoice> Choices { get; set; } = [];
+    [Parameter] public CollectionSourceDrop? Drop { get; set; }
     [Parameter] public FlowStepSettingsTab ActiveTab { get; set; }
     [Parameter] public bool ReadOnly { get; set; }
     [Parameter] public EventCallback<FlowStepDefinition> Changed { get; set; }

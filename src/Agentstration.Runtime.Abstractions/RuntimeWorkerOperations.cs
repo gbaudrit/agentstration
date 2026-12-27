@@ -1,11 +1,16 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
+[JsonPolymorphic]
+[JsonDerivedType(typeof(RuntimeGovernedModelText), "text")]
+[JsonDerivedType(typeof(RuntimeGovernedModelToolCall), "toolCall")]
+[JsonDerivedType(typeof(RuntimeGovernedModelToolResult), "toolResult")]
 public abstract record RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelText(string Text) : RuntimeGovernedModelContent;
 public sealed record RuntimeGovernedModelToolCall(string CallId, string Name, JsonElement Arguments) : RuntimeGovernedModelContent;
@@ -22,9 +27,13 @@ public sealed record RuntimeGovernedModelRequest(
     WorkspaceId WorkspaceId,
     Guid PrincipalId)
 {
+    public ExecutionDelegationEvidence? Delegation { get; init; }
+    public IReadOnlyList<string> PreparedContext { get; init; } = [];
     public string? RunId { get; init; }
     public string? StepName { get; init; }
     public Guid? TurnId { get; init; }
+    public Guid? TurnAttemptId { get; init; }
+    public Guid? StepExecutionId { get; init; }
     public bool AllowToolInputCapture { get; init; }
     public ResourceScopeRef ExecutionScopeRef { get; init; } = WorkspaceId.Value != Guid.Empty
         ? ResourceScopeRef.Workspace(WorkspaceId.Value)
@@ -38,6 +47,11 @@ public sealed record RuntimeModelCall(
     bool RequestedTools, bool ReceivedToolResults, AgentExecutionUsage Usage,
     string? Provider = null, string? Model = null)
 {
+    public Guid? TurnAttemptId { get; init; }
+    public Guid? StepExecutionId { get; init; }
+    public string? ParticipantId { get; init; }
+    public Guid? AgentRevisionUid { get; init; }
+    public string? ModelProfile { get; init; }
     public bool HasToolInput { get; init; }
     public bool HasPrompt { get; init; }
     public IReadOnlyList<Guid> RequestedToolCallIds { get; init; } = [];
@@ -87,6 +101,9 @@ public sealed record RuntimeGovernedToolRequest(
     JsonElement? Arguments,
     bool? PersistArguments)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
+    public ExecutionDelegationEvidence? Delegation { get; init; }
+    public RuntimeContextPreparationMaterial? ContextPreparation { get; init; }
     public Guid? InvocationRequestId { get; init; }
     public Guid? DeferredInvocationId { get; init; }
     public Guid? ModelToolCallId { get; init; }
@@ -165,8 +182,17 @@ public sealed class RuntimeGovernedOperationException(string code, string messag
     public DataContractFailure? ContractFailure { get; init; }
 }
 
+public sealed record FlowAgentConstraintReview(bool Accepted, string? Correction, string? ErrorCode, string? Candidate, JsonElement? Session)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataContractFailure? ContractFailure { get; init; }
+}
+
 public interface IRuntimeWorkerOperationGateway
 {
+    Task<FlowAgentConstraintReview?> ReviewAgentConstraintsAsync(ResourceScopeRef scope, string runId, string step, Guid reviewId,
+        string? candidate, JsonElement? session, CancellationToken ct) =>
+        throw new RuntimeGovernedOperationException("agent_constraint_unavailable", "Agent constraints are unavailable.");
+
     Task<JsonElement> ProcessArtifactAsync(ResourceScopeRef executionScopeRef, WorkspaceId workspaceId,
         string flowRunId, string stepDefinitionId, int index, string action, JsonElement arguments,
         CancellationToken cancellationToken) => Task.FromException<JsonElement>(
@@ -209,6 +235,10 @@ public interface IRuntimeWorkerOperationGateway
         string name, string contentType, byte[] content, CancellationToken cancellationToken);
     Task<RuntimeGovernedArtifact?> GetArtifactAsync(WorkspaceId workspaceId, RuntimeAssignmentId assignmentId,
         Guid artifactId, CancellationToken cancellationToken);
+    Task<RuntimeFlowCollectionPage> ReadCollectionPageAsync(ResourceScopeRef scope, WorkspaceId workspaceId,
+        string ownerRunId, string stepName, int pageIndex, JsonElement arguments, CancellationToken token) =>
+        throw new RuntimeGovernedOperationException("foreach_source_unavailable", "This authority cannot admit collection pages.");
+
     Task CloseProcessAsync(ResourceScopeRef scope, string ownerRunId, string stepName, CancellationToken token) =>
         Task.FromException(new RuntimeGovernedOperationException("process_unavailable", "Process admission is unavailable."));
     Task<RuntimeGovernedChildFlow> AdmitProcessUnitAsync(ResourceScopeRef scope, WorkspaceId workspaceId,
@@ -220,3 +250,5 @@ public interface IRuntimeWorkerOperationGateway
         string stepDefinitionId, JsonElement input, string purpose, int? iteration,
         CancellationToken cancellationToken);
 }
+
+public sealed record RuntimeFlowCollectionPage(int FirstOrdinal, IReadOnlyList<JsonElement> Items, bool IsLast);

@@ -178,6 +178,12 @@ public interface IEntryAdministrationApiClient
 
 public interface IFlowApiClient
 {
+    Task<IReadOnlyList<FlowAgentConstraintTool>> GetAgentConstraintToolsAsync(FlowResourceReference agent, ResourceNamespace ns, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<FlowAgentConstraintTool>>([]);
+
+    Task<IReadOnlyList<FlowCollectionSourceChoice>> GetCollectionSourcesAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<FlowCollectionSourceChoice>>([]);
+
     Task<FlowContentAnalysis?> AnalyzeContentContractsAsync(FlowContentAnalysisRequest request, CancellationToken ct) => Task.FromResult<FlowContentAnalysis?>(null);
 
     Task<IReadOnlyList<FlowSummary>> GetFlowsAsync(CancellationToken cancellationToken);
@@ -213,6 +219,8 @@ public interface IFlowApiClient
         (await GetFlowVersionsAsync(@namespace, flowId, cancellationToken)).Single(value => string.Equals(value.Version, version, StringComparison.Ordinal));
     async Task<FlowVersionResponse> GetFlowVersionAsync(ResourceNamespace @namespace, string flowId, string version, ResourceScopeRef? scopeRef, CancellationToken cancellationToken) =>
         (await GetFlowVersionsAsync(@namespace, flowId, scopeRef, cancellationToken)).Single(value => string.Equals(value.Version, version, StringComparison.Ordinal));
+    Task<FlowRunPageResponse> GetFlowRunsPageAsync(ResourceScopeRef scope, int skip, int take, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     Task<IReadOnlyList<FlowRun>> GetFlowRunsAsync(string? flowId, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRun>> GetFlowRunsAsync(string? flowId, ResourceScopeRef scopeRef, CancellationToken cancellationToken) =>
         GetFlowRunsAsync(flowId, cancellationToken);

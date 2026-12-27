@@ -2,10 +2,10 @@ using System.Net;
 using System.Text;
 using Agentstration.Asc.Abstractions;
 using Agentstration.DataSources;
-using Agentstration.DataSpaces;
 using Agentstration.Infrastructure.DataSources;
 using Agentstration.Infrastructure.Storage;
 using Agentstration.Storage;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Tests;
 
@@ -31,12 +31,12 @@ public sealed class StorageBindingFailureTests
         Assert.AreEqual(reason, provider.Code);
         Assert.AreEqual(kind, provider.ProviderFailure);
         Assert.AreEqual(diagnostic, provider.Message);
-        var space = StructuredDataSpaceStorage.TranslateProviderError(provider);
+        var space = StructuredStoreStorage.TranslateProviderError(provider);
         var storage = Assert.IsInstanceOfType<StorageException>(DataSourceDatasetAcquisitionService.TranslatePublicationError(space));
         var failure = PublicationStorageFailure.Classify(storage, attempt: 1, maximumAttempts: 3);
 
         Assert.AreEqual(status, storage.StatusCode);
-        Assert.AreEqual("data_space_provider_" + reason, failure.Code);
+        Assert.AreEqual("store_provider_" + reason, failure.Code);
         Assert.AreEqual(diagnostic, failure.PublicProviderMessage);
         Assert.AreEqual(diagnostic, failure.TerminalMessage);
         Assert.AreEqual(retry, failure.CanRetry);
@@ -46,7 +46,7 @@ public sealed class StorageBindingFailureTests
     [TestCategory("Unit")]
     public void PrivateNonTransientPublicationFailureRemainsAnAcquisitionError()
     {
-        var space = new DataSpaceException("data_space_provider_binding_refused", "Internal cause", 422);
+        var space = new StoreException("store_provider_binding_refused", "Internal cause", 422);
 
         var error = Assert.IsInstanceOfType<DataSourceAcquisitionException>(DataSourceDatasetAcquisitionService.TranslatePublicationError(space));
 

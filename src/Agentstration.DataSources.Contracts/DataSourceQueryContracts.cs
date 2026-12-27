@@ -6,6 +6,7 @@ namespace Agentstration.DataSources.Contracts;
 
 public sealed record DataSourceQueryProperties
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataSourceSnapshotPolicy? Snapshot { get; init; }
     public required string DisplayName { get; init; }
     public bool Enabled { get; init; } = true;
     public required DataSourceDocumentSelection Selection { get; init; }
@@ -55,6 +56,10 @@ public sealed record DataSourceQueryReference
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DataSourceQueryExecutionRequest
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? SnapshotId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Contribution { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ArtifactId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? KnowledgeVersion { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? PageSize { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? AcquisitionId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Cursor { get; init; }
@@ -65,6 +70,7 @@ public sealed record DataSourceQueryExecutionRequest
 public sealed record DataSourceQueryExecutionResult(DataSourceQueryReference Query, Guid QueryVersionUid,
     string DefinitionDigest, string ContractDigest, DataSourceDocumentQueryResult Result, string? NextCursor)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataSourceSnapshotEvidence? Snapshot { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public JsonElement? EffectiveQuery { get; init; }
 }
 public sealed record DataSourceQueryPreviewRequest(DataSourceQueryProperties Definition, DataSourceQueryExecutionRequest? Execution = null);
@@ -78,7 +84,13 @@ public sealed record DataSourceQueryExposure(bool Enabled, ResourceReference? To
 public sealed record DataSourceQueryAcquisitionPin(string Id, Guid Uid);
 public sealed record PublishDataSourceQueryRequest(string Version, bool UpdateExposedTool = false);
 public sealed record PublishDataSourceQueryToolRequest(string Name, string DisplayName, string Version,
-    string? QueryVersion = null, DataSourceQueryAcquisitionPin? Acquisition = null, bool RequiresApproval = false);
+    string? QueryVersion = null, DataSourceQueryAcquisitionPin? Acquisition = null, bool RequiresApproval = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataSourceSnapshotTool? Snapshot { get; init; }
+}
 public sealed record DataSourceQueryToolPublication(ResourceReference Tool, Guid QueryUid, string QueryName,
     string ToolVersion, string? SelectedQueryVersion, DataSourceQueryAcquisitionPin? Acquisition, bool Legacy = false, bool Generic = false,
-    string? DisplayName = null, ResourceReference? Definition = null, bool Managed = false, bool Exposed = true);
+    string? DisplayName = null, ResourceReference? Definition = null, bool Managed = false, bool Exposed = true)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DataSourceSnapshotTool? Snapshot { get; init; }
+}

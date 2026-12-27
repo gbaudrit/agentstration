@@ -1,0 +1,124 @@
+@namespace Agentstration.Web.Components
+@using Agentstration.Web.Components.Pages
+@inject Microsoft.Extensions.Localization.IStringLocalizer<DataSourcesStrings> Localizer
+@inject IDataSourcesClient Client
+@using Agentstration.Web.Console
+
+<FormSection Title="@L("Tool")" Description="@L("Approval")" Collapsible InitiallyCollapsed>
+    <fieldset class="form-grid" disabled="@busy" data-testid="query-snapshot-tool">
+        <FormField Label="@L("ToolName")" Required>
+            <ClearableText @bind-Value="name" maxlength="200" />
+        </FormField>
+        <FormField Label="@Localizer["Queries.Version"].Value" Required>
+            <ClearableText @bind-Value="version" maxlength="32" />
+        </FormField>
+        <FormField Label="@L("Release")" Required>
+            <ClearableText @bind-Value="release" maxlength="32" />
+        </FormField>
+        <FormField Label="@L("Member")" Required>
+            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="member">
+                @foreach (var entry in Policy.Members) { <option value="@entry">@entry</option> }
+            </ClearableSelect>
+        </FormField>
+        <FormField Label="@L("Mode")" Required>
+            <ClearableSelect TValue="string" AllowClear="false" @bind-Value="mode" data-testid="snapshot-tool-mode">
+                @if (Policy.Current) { <option value="current">@L("Current")</option> }
+                @if (Policy.Exact) { <option value="exact">@L("Exact")</option> }
+                @if (Policy.Current && Policy.Exact) { <option value="both">@L("Both")</option> }
+                @if (Policy.Exact) { <option value="fixed">@L("Fixed")</option> }
+                @if (Policy.Discovery) { <option value="discovery">@L("Discovery")</option> }
+            </ClearableSelect>
+        </FormField>
+        @if (mode == "fixed")
+        {
+            <FormField Label="@L("SnapshotId")" Required>
+                <ClearableText @bind-Value="fixedSnapshot" maxlength="200" data-testid="snapshot-tool-fixed" />
+            </FormField>
+            <FormField Label="@L("Artifact")">
+                <ClearableText @bind-Value="artifact" maxlength="200" />
+            </FormField>
+        }
+        <label><FormCheckbox @bind-Value="follow" /> @L("Follow")</label>
+        @if (follow && mode != "discovery")
+        {
+            @foreach (var right in rights)
+            {
+                <FormField Label="@right.Name" Help="@L("Rights")">
+                    @if (right.CanFilter)
+                    {
+                        <label><FormCheckbox @bind-Value="right.Filter" /> @Localizer["Queries.Filter"]</label>
+                    }
+                    @if (right.CanSort)
+                    {
+                        <label><FormCheckbox @bind-Value="right.Sort" /> @Localizer["Queries.Sort"]</label>
+                    }
+                </FormField>
+            }
+        }
+        <label><FormCheckbox @bind-Value="approval" /> @Localizer["Queries.Approval"]</label>
+    </fieldset>
+    <button class="button-secondary" type="button" disabled="@(busy || string.IsNullOrWhiteSpace(name)
+        || string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(release)
+        || mode == "fixed" && string.IsNullOrWhiteSpace(fixedSnapshot))"
+        @onclick="PublishAsync" data-testid="snapshot-tool-publish">@Localizer["Documents.PublishTool"]</button>
+    @if (feedback is not null) { <p role="status">@feedback</p> }
+</FormSection>
+
+@code {
+    [Parameter, EditorRequired] public DataSourceQueryResource Query { get; set; } = null!;
+    [Parameter, EditorRequired] public DataSourceQueryVersionResource Published { get; set; } = null!;
+    [Parameter] public CancellationToken Cancellation { get; set; }
+
+    private DataSourceSnapshotPolicy Policy => Published.Definition.Snapshot!;
+    private string name = "", version = "", release = "", member = "", mode = "", fixedSnapshot = "", artifact = "";
+    private bool approval, busy, follow = true;
+    private sealed class Right(DataSourceQueryField grant, DataSourceQueryableField? available)
+    {
+        public string Name => grant.Name;
+        public bool Return => grant.Return;
+        public bool CanFilter => available?.FilterOperators.Count > 0;
+        public bool CanSort => available?.CanSort == true;
+        public bool Filter { get; set; } = grant.Filter;
+        public bool Sort { get; set; } = grant.Sort;
+    }
+
+    private Right[] rights = [];
+    private string? feedback;
+    private string L(string key) => Localizer["Queries.Snapshot." + key];
+
+    protected override void OnInitialized()
+    {
+        version = release = Published.Version;
+        rights = Published.Definition.Fields!.Select(field => new Right(field,
+            Published.Shape?.AvailableFields.SingleOrDefault(value => value.Name == field.Name))).ToArray();
+        member = Policy.Members.First();
+        mode = Policy.Current ? "current" : "exact";
+    }
+
+    private async Task PublishAsync()
+    {
+        if (busy) return;
+        busy = true;
+        feedback = null;
+        try
+        {
+            var offer = new DataSourceSnapshotTool(name.Trim(), version.Trim(), release.Trim(), [member],
+                mode is "current" or "both", mode is "exact" or "both")
+            {
+                FollowMajor = follow, Discovery = mode == "discovery",
+                FieldRights = follow && mode != "discovery"
+                    ? rights.Select(right => new DataSourceQueryField(right.Name, right.Return, right.Filter, right.Sort)).ToArray()
+                    : null,
+                FixedSnapshotId = mode == "fixed" ? fixedSnapshot.Trim() : null,
+                FixedArtifactId = mode == "fixed" && !string.IsNullOrWhiteSpace(artifact) ? artifact.Trim() : null
+            };
+            var tool = await Client.PublishQueryToolAsync(Query,
+                new(offer.Name, offer.Name, offer.Version, Published.Version, RequiresApproval: approval)
+                { Snapshot = offer }, Cancellation);
+            feedback = Localizer["Queries.Done"] + " · " + tool.Name;
+        }
+        catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) { }
+        catch (Exception) { feedback = L("Rejected"); }
+        finally { busy = false; }
+    }
+}

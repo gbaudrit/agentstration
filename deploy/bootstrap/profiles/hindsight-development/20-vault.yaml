@@ -1,0 +1,6 @@
+apiVersion: agentstration.io/v1
+kind: Vault
+metadata: { name: hindsight-development }
+definition:
+  providerType: local
+  displayName: Hindsight development credentials
