@@ -70,8 +70,8 @@
   <data name="ReconProposedVersion" xml:space="preserve"><value>Version proposée pour la nouvelle publication</value></data>
   <data name="ReconPreview" xml:space="preserve"><value>Préparer la revue</value></data>
   <data name="ReconReview" xml:space="preserve"><value>Revue des dépendances</value></data>
-  <data name="ReconCurrent" xml:space="preserve"><value>Les preuves examinées et votre accès actuel en lecture sont inchangés. L’exécution reste indisponible.</value></data>
-  <data name="ReconPartial" xml:space="preserve"><value>La couverture est partielle. Cette revue ne peut certifier un plan globalement complet ou exécutable.</value></data>
+  <data name="ReconCurrent" xml:space="preserve"><value>Les preuves examinées et votre accès actuel en lecture sont inchangés.</value></data>
+  <data name="ReconPartial" xml:space="preserve"><value>La couverture est partielle. D’autres impacts peuvent rester hors de cette revue.</value></data>
   <data name="ReconDigest" xml:space="preserve"><value>Empreinte de la revue</value></data>
   <data name="ReconBindings" xml:space="preserve"><value>Examiner les liaisons enregistrées</value></data>
   <data name="ReconBefore" xml:space="preserve"><value>Preuves précédentes</value></data>
@@ -86,12 +86,42 @@
   <data name="ReconCompatible" xml:space="preserve"><value>La liaison dynamique compatible ne nécessite aucune publication en aval.</value></data>
   <data name="ReconSame" xml:space="preserve"><value>Les deux sélections désignent la même observation.</value></data>
   <data name="ReconMismatch" xml:space="preserve"><value>Le dernier contrat sélectionné est incompatible ; aucun repli vers une version antérieure n’a été choisi.</value></data>
-  <data name="ReconAgentUnavailable" xml:space="preserve"><value>L’adoption par un Agent nécessite une politique d’adoption et de publication validée.</value></data>
+  <data name="ReconAgentUnavailable" xml:space="preserve"><value>La révision sélectionnée de l’Agent est indisponible pour l’adoption dans ce plan.</value></data>
   <data name="ReconConditionalUnavailable" xml:space="preserve"><value>Une commande de publication conditionnelle validée est nécessaire pour cette famille.</value></data>
   <data name="ReconUnavailable" xml:space="preserve"><value>Certaines preuves sélectionnées sont indisponibles dans votre contexte actuel.</value></data>
   <data name="ReconCycle" xml:space="preserve"><value>Un cycle de dépendances empêche un ordonnancement sûr.</value></data>
   <data name="ReconTruncated" xml:space="preserve"><value>Une lecture bornée des preuves a été tronquée.</value></data>
   <data name="ReconAuthoringSource" xml:space="preserve"><value>Définition actuelle du consommateur</value></data>
+  <data name="ReconPreviewHelp" xml:space="preserve"><value>La revue du plan laisse les ressources sélectionnées inchangées.</value></data>
+  <data name="ReconAdoptionSelectionHelp" xml:space="preserve"><value>Pour adopter un Model Profile, sélectionnez une révision publiée de l’Agent et un Flow publié. Saisissez la nouvelle version à publier pour le Flow.</value></data>
+  <data name="ReconExecutable" xml:space="preserve"><value>Les actions sélectionnées pour l’Agent et le Flow sont prêtes à confirmer.</value></data>
+  <data name="ReconExecute" xml:space="preserve"><value>Exécuter le plan examiné</value></data>
+  <data name="ReconConfirmExecution" xml:space="preserve"><value>Confirmer l’exécution</value></data>
+  <data name="ReconExecutionConfirmMessage" xml:space="preserve"><value>Le plan confirmé peut adopter le Model Profile et publier la version du Flow sélectionné. Les révisions déjà publiées sont conservées. L’activation et la vérification de disponibilité des Workers restent des opérations distinctes.</value></data>
+  <data name="ReconOutcomes" xml:space="preserve"><value>Résultats de l’exécution</value></data>
+  <data name="ReconRefreshExecution" xml:space="preserve"><value>Actualiser l’état</value></data>
+  <data name="ReconRetryExecution" xml:space="preserve"><value>Reprendre l’opération</value></data>
+  <data name="ReconCancelExecution" xml:space="preserve"><value>Annuler les actions restantes</value></data>
+  <data name="ReconOperationLink" xml:space="preserve"><value>Lien vers cette opération</value></data>
+  <data name="ReconOperationUnavailable" xml:space="preserve"><value>L’opération est indisponible dans votre contexte actuel.</value></data>
+  <data name="ReconExecutionUncertain" xml:space="preserve"><value>Le résultat de l’opération est encore indisponible. Vérifiez son état ou reprenez la même opération.</value></data>
+  <data name="ReconEligible" xml:space="preserve"><value>Prêt à confirmer</value></data>
+  <data name="ReconPending" xml:space="preserve"><value>En attente</value></data>
+  <data name="ReconRunning" xml:space="preserve"><value>Exécution en cours</value></data>
+  <data name="ReconCancelRequested" xml:space="preserve"><value>Annulation demandée pour les actions restantes</value></data>
+  <data name="ReconInterrupted" xml:space="preserve"><value>Le résultat est incertain. Reprenez la même opération pour le retrouver.</value></data>
+  <data name="ReconSucceeded" xml:space="preserve"><value>Exécution terminée</value></data>
+  <data name="ReconExecutionFailed" xml:space="preserve"><value>Échec de l’exécution</value></data>
+  <data name="ReconPartialExecution" xml:space="preserve"><value>Exécution partielle</value></data>
+  <data name="ReconCanceled" xml:space="preserve"><value>Annulé</value></data>
+  <data name="ReconStaleExecution" xml:space="preserve"><value>Les preuves examinées ont changé.</value></data>
+  <data name="ReconDenied" xml:space="preserve"><value>Autorisation refusée</value></data>
+  <data name="ReconSkipped" xml:space="preserve"><value>Non exécuté</value></data>
+  <data name="ReconProfileAdoptionReady" xml:space="preserve"><value>Adopter la génération examinée du Model Profile dans une nouvelle révision de l’Agent.</value></data>
+  <data name="ReconFlowPublicationReady" xml:space="preserve"><value>Publier la version sélectionnée du Flow avec la révision résultante de l’Agent.</value></data>
+  <data name="ReconMissingPublication" xml:space="preserve"><value>Une action précédente n’a pas produit la publication requise.</value></data>
+  <data name="ReconAdoptionRefused" xml:space="preserve"><value>La famille Agent a refusé l’adoption.</value></data>
+  <data name="ReconPublicationRefused" xml:space="preserve"><value>La famille Flow a refusé la publication.</value></data>
   <data name="OpsTitle" xml:space="preserve"><value>Données opérationnelles</value></data>
   <data name="OpsEnable" xml:space="preserve"><value>Activer la supervision en direct</value></data>
   <data name="OpsLive" xml:space="preserve"><value>Échantillon autorisé en direct</value></data>

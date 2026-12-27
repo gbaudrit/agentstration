@@ -30,6 +30,13 @@ public interface IFlowAgentReferenceResolver
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken);
 
+    Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
+        Guid sourceRevisionUid, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption resolution is unavailable.");
+
+    Task ValidateAdoptionReplayAsync(ResourceScopeRef owner, FlowTargetReference target, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption replay is unavailable.");
+
     Task<IReadOnlyList<FlowAgentConstraintTool>> GetConstraintToolsAsync(ResourceScopeRef owner, ResourceNamespace ns,
         FlowResourceReference authored, CancellationToken ct) => Task.FromResult<IReadOnlyList<FlowAgentConstraintTool>>([]);
 
@@ -56,7 +63,7 @@ public interface IFlowUsePolicy
     Task ValidateAsync(FlowResource flow, string version, ResourceScopeRef consumer, CancellationToken cancellationToken);
 }
 
-public sealed class FlowService(
+public sealed partial class FlowService(
     IFlowRepository repository,
     TimeProvider timeProvider,
     IEnumerable<IFlowDeletionGuard> deletionGuards,

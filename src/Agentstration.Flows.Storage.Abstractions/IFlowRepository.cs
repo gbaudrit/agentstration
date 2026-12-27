@@ -31,6 +31,14 @@ public interface IFlowRepository
     Task<StoredFlow> UpdateAsync(FlowResource resource, string expectedETag, CancellationToken cancellationToken);
     Task DeleteExactAsync(ResourceScopeRef scopeRef, FlowId id, string? expectedETag, CancellationToken cancellationToken);
     Task<StoredFlowVersion> CreateVersionAsync(FlowVersion version, CancellationToken cancellationToken);
+    bool SupportsAgentAdoption => false;
+    Task<bool> HasAgentAdoptionDraftAsync(ResourceScopeRef owner, FlowId flow, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The Flow store does not support conditional Agent adoption.");
+    Task<FlowAgentAdoptionReceipt?> FindAgentAdoptionAsync(ResourceScopeRef owner, Guid actionId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The Flow store does not support conditional Agent adoption.");
+    Task<FlowAgentAdoptionCommit> CommitAgentAdoptionAsync(Guid actionId, FlowAgentAdoptionEvidence evidence,
+        FlowTargetReference adoptedAgent, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("The Flow store does not support conditional Agent adoption.");
     Task<StoredFlowVersion?> GetVersionExactAsync(ResourceScopeRef scopeRef, FlowId id, string version, CancellationToken cancellationToken);
     Task<IReadOnlyList<StoredFlowVersion>> ListVersionsExactAsync(ResourceScopeRef scopeRef, FlowId id, CancellationToken cancellationToken);
     async Task<FlowVersionPage> ListVersionsPageExactAsync(ResourceScopeRef scopeRef, FlowId id,

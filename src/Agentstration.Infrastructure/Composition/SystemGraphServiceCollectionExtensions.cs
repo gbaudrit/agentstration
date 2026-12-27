@@ -53,7 +53,10 @@ internal static class SystemGraphServiceCollectionExtensions
         services.AddSingleton<SystemFlowBindingReader>();
         services.AddSingleton<ISystemOperationsEvidenceReader, SystemOperationsEvidenceReader>();
         services.AddSingleton<ISystemOperationsService, SystemOperationsService>();
-        services.AddSingleton<IReconciliationPreviewService, ReconciliationPreviewService>();
+        services.AddSingleton<IReconciliationExecutionFamilies, ReconciliationExecutionFamilies>();
+        services.AddSingleton<ReconciliationPreviewService>();
+        services.AddSingleton<IReconciliationPreviewService>(provider => provider.GetRequiredService<ReconciliationPreviewService>());
+        services.AddSingleton<IReconciliationExecutionService, ReconciliationExecutionService>();
         services.AddSingleton<ISystemGraphQueryService>(provider => provider.GetRequiredService<SystemGraphQueryService>());
         services.AddSingleton<ISystemGraphStreamService>(provider => provider.GetRequiredService<SystemGraphQueryService>());
         services.AddSingleton<ISystemGraphImpactService>(provider => provider.GetRequiredService<SystemGraphQueryService>());

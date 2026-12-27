@@ -69,6 +69,18 @@ public sealed partial class AgentManagementService
     private Task<T> InAgentOwnerAsync<T>(ResourceScopeRef owner, Func<CancellationToken, Task<T>> operation, CancellationToken ct) =>
         scopeOperations.WriteAsync(AgentResourceKinds.Agent, owner, AuthorizationPermissions.ResourcesWrite, operation, ct);
 
+    public Task<AgentModelProfileAdoptionResult?> FindModelProfileAdoptionResultAsync(Guid actionId,
+        AgentModelProfileAdoptionEvidence evidence, CancellationToken cancellationToken) =>
+        InAgentOwnerAsync<AgentModelProfileAdoptionResult?>(evidence.Agent.Scope, async token =>
+        {
+            if (store is not IAgentModelProfileAdoptionStore adoptionStore) return null;
+            var existing = await adoptionStore.FindReceiptAsync(evidence.Agent.Scope, actionId, token);
+            if (existing is null) return null;
+            if (!existing.Evidence.Matches(evidence))
+                return new(AgentModelProfileAdoptionStatus.Conflict, "action-evidence-mismatch");
+            return await AuthorizedAdoptionReplayAsync(existing, token);
+        }, cancellationToken);
+
     private async Task<AgentModelProfileAdoptionResult> ConfirmOwnedAdoptionAsync(
         IAgentModelProfileAdoptionStore adoptionStore, Guid actionId, AgentModelProfileAdoptionEvidence evidence, CancellationToken ct)
     {

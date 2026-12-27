@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Reconciliation.Contracts;
 using Agentstration.Resources;
 using Agentstration.SystemGraph.Contracts;
+using Agentstration.Web.Console;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -12,11 +13,12 @@ public partial class SystemReconciliation
     [SupplyParameterFromQuery(Name = "context")] public string? ContextQuery { get; set; }
     [SupplyParameterFromQuery(Name = "namespace")] public string? NamespaceQuery { get; set; }
     [SupplyParameterFromQuery(Name = "root")] public string? RootQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "operation")] public string? OperationQuery { get; set; }
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private CancellationTokenSource? cancellation;
     private long revision;
-    private bool loading = true, busy, revalidated;
-    private string? error, actionError;
+    private bool loading = true, busy, revalidated, canWrite, confirmExecution, submitting, readingOperation;
+    private string? error, actionError, executionError;
     private string from = "", to = "";
     private ResourceScopeRef actor;
     private ResourceNamespace resourceNamespace = ResourceNamespace.Default;
@@ -24,33 +26,65 @@ public partial class SystemReconciliation
     private SystemGraphChangeResult? comparison;
     private ReconciliationPreview? review;
     private ReconciliationPreviewRequest? reviewedRequest;
+    private ReconciliationExecutionRequest? submittedRequest;
+    private ReconciliationExecutionResult? execution;
+    private Guid? operationId;
+    private string? pendingOperationNavigation;
     private readonly HashSet<string> selected = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> versions = new(StringComparer.Ordinal);
     private string T(string key) => Localizer[key];
     private string ExplorerUrl => NavigationContext.AddToUri(QueryHelpers.AddQueryString("/system-explorer", new Dictionary<string, string?> { ["context"] = ContextQuery, ["namespace"] = NamespaceQuery, ["root"] = RootQuery }));
+    private string OperationUrl => Navigation.GetUriWithQueryParameters(new Dictionary<string, object?>
+    {
+        ["operation"] = operationId?.ToString("D"),
+        ["context"] = actor.Value
+    });
+    private bool ExecutionActive => execution is not null && IsExecutionActive(execution.Status);
+    private bool ReviewLocked => submitting || ExecutionActive || (submittedRequest is not null && execution is null);
+    private bool CanConfirm => canWrite && review is { CanExecute: true } currentReview && reviewedRequest is not null && !busy && !ReviewLocked
+        && (submittedRequest is null || submittedRequest.ExpectedDigest != currentReview.Digest);
+    private bool CanRetry => canWrite && !submitting && !readingOperation && (ExecutionActive || (submittedRequest is not null && execution is null));
     protected override async Task OnParametersSetAsync()
     {
+        var target = pendingOperationNavigation;
+        pendingOperationNavigation = null;
+        // Adding a recovery link to the current address keeps the confirmed review in this circuit.
+        if (target is not null && string.Equals(target, Navigation.Uri, StringComparison.Ordinal)
+            && Guid.TryParse(OperationQuery, out var currentOperation) && currentOperation == operationId)
+            return;
+
         cancellation?.Cancel(); cancellation?.Dispose(); cancellation = new();
         var token = cancellation.Token;
+        canWrite = busy = submitting = readingOperation = false;
+        operationId = null; submittedRequest = null; execution = null; executionError = null;
         loading = true; error = null; candidates = []; ClearReview(); var current = revision;
         try
         {
             var context = await ContextProvider.GetAsync(token);
             var scope = ResourceScopeRef.Parse(ContextQuery ?? context.SelectedScopeRef);
             var ns = ResourceNamespace.Parse(NamespaceQuery ?? ResourceNamespace.DefaultValue);
+            if (current != revision) return;
+            actor = scope; resourceNamespace = ns;
+            canWrite = scope.Value == context.SelectedScopeRef && context.Permissions.Contains("resources/write");
+            if (Guid.TryParse(OperationQuery, out var savedOperation) && savedOperation != Guid.Empty)
+            {
+                operationId = savedOperation;
+                await RefreshExecutionAsync();
+            }
+            else if (!string.IsNullOrEmpty(OperationQuery)) executionError = T("ReconOperationUnavailable");
             var page = await Inventory.ReadAsync(scope, ns, RootQuery, null, token);
             if (current != revision) return;
-            actor = scope; resourceNamespace = ns; candidates = page.Nodes;
+            candidates = page.Nodes;
             from = page.Nodes.Any(node => node.Id == RootQuery) ? RootQuery! : ""; to = "";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { if (current == revision) error = T("LoadFailed"); }
         finally { if (current == revision) loading = false; }
     }
-    private void ClearReview() { ++revision; comparison = null; consumers = []; review = null; reviewedRequest = null; selected.Clear(); versions.Clear(); actionError = null; revalidated = false; }
-    private void Select(string id, bool value) { ++revision; if (value) selected.Add(id); else selected.Remove(id); review = null; reviewedRequest = null; revalidated = false; }
+    private void ClearReview() { ++revision; comparison = null; consumers = []; review = null; reviewedRequest = null; selected.Clear(); versions.Clear(); actionError = null; revalidated = confirmExecution = false; }
+    private void Select(string id, bool value) { ++revision; if (value) selected.Add(id); else selected.Remove(id); review = null; reviewedRequest = null; revalidated = confirmExecution = false; }
     private string Version(string id) => versions.GetValueOrDefault(id, "");
-    private void ChangeVersion(string id, string? value) { ++revision; versions[id] = value ?? ""; review = null; reviewedRequest = null; revalidated = false; }
+    private void ChangeVersion(string id, string? value) { ++revision; versions[id] = value ?? ""; review = null; reviewedRequest = null; revalidated = confirmExecution = false; }
     private string NodeLabel(SystemGraphNode node)
     {
         var category = T(node.State switch
@@ -93,20 +127,163 @@ public partial class SystemReconciliation
     });
     private async Task RunAsync(Func<CancellationToken, long, Task> operation)
     {
-        if (busy || cancellation is null) return;
+        if (busy || ReviewLocked || cancellation is not { } session) return;
         busy = true; actionError = null; var current = revision;
-        try { await operation(cancellation.Token, current); }
-        catch (OperationCanceledException) when (current != revision || cancellation.IsCancellationRequested) { }
+        try { await operation(session.Token, current); }
+        catch (OperationCanceledException) when (current != revision || session.IsCancellationRequested) { }
         catch (Exception) { if (current == revision) { review = null; reviewedRequest = null; revalidated = false; actionError = T("ReconFailed"); } }
-        finally { busy = false; }
+        finally { if (ReferenceEquals(session, cancellation)) busy = false; }
     }
+
+    private Task ConfirmExecutionAsync()
+    {
+        confirmExecution = false;
+        return CanConfirm && reviewedRequest is not null && review is not null
+            ? SubmitExecutionAsync(new(Guid.NewGuid(), reviewedRequest, review.Digest))
+            : Task.CompletedTask;
+    }
+
+    private Task RetryExecutionAsync()
+    {
+        if (!CanRetry) return Task.CompletedTask;
+        return ExecutionActive ? ReadExecutionAsync(OperationCommand.Resume) : SubmitExecutionAsync(submittedRequest!);
+    }
+
+    private async Task SubmitExecutionAsync(ReconciliationExecutionRequest request)
+    {
+        if (submitting || cancellation is not { } session) return;
+        if (operationId != request.OperationId) execution = null;
+        operationId = request.OperationId;
+        submittedRequest = request;
+        submitting = true;
+        executionError = null;
+        try
+        {
+            if (!string.Equals(Navigation.Uri, OperationUrl, StringComparison.Ordinal))
+            {
+                pendingOperationNavigation = OperationUrl;
+                Navigation.NavigateTo(pendingOperationNavigation, replace: true);
+            }
+            var result = await Client.ExecuteAsync(actor, request, session.Token);
+            if (ReferenceEquals(session, cancellation)) ApplyExecution(result);
+        }
+        catch (OperationCanceledException) when (session.IsCancellationRequested) { }
+        catch (AgentstrationApiException exception) when (exception.ProblemTitle is "reconciliation_review_stale" or "reconciliation_request_invalid" or "reconciliation_execution_unavailable")
+        {
+            if (ReferenceEquals(session, cancellation))
+            {
+                submittedRequest = null;
+                operationId = null;
+                execution = null;
+                ClearReview();
+                actionError = T("ReconFailed");
+            }
+        }
+        catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            if (ReferenceEquals(session, cancellation))
+            {
+                submittedRequest = null;
+                execution = null;
+                ClearReview();
+                executionError = T("ReconOperationUnavailable");
+            }
+        }
+        catch (Exception)
+        {
+            if (ReferenceEquals(session, cancellation)) executionError = T("ReconExecutionUncertain");
+        }
+        finally { if (ReferenceEquals(session, cancellation)) submitting = false; }
+    }
+
+    private Task RefreshExecutionAsync() => ReadExecutionAsync(OperationCommand.Read);
+
+    private Task CancelExecutionAsync() => canWrite && ExecutionActive ? ReadExecutionAsync(OperationCommand.Cancel) : Task.CompletedTask;
+
+    private async Task ReadExecutionAsync(OperationCommand command)
+    {
+        if (readingOperation || operationId is not { } id || cancellation is not { } session) return;
+        readingOperation = true;
+        executionError = null;
+        try
+        {
+            var result = await (command switch
+            {
+                OperationCommand.Resume => Client.ResumeExecutionAsync(actor, id, session.Token),
+                OperationCommand.Cancel => Client.CancelExecutionAsync(actor, id, session.Token),
+                _ => Client.GetExecutionAsync(actor, id, session.Token)
+            });
+            if (!ReferenceEquals(session, cancellation) || operationId != id) return;
+            if (result is null)
+            {
+                execution = null;
+                executionError = T("ReconOperationUnavailable");
+                return;
+            }
+            ApplyExecution(result);
+        }
+        catch (OperationCanceledException) when (session.IsCancellationRequested) { }
+        catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            if (ReferenceEquals(session, cancellation) && operationId == id)
+            {
+                execution = null;
+                submittedRequest = null;
+                executionError = T("ReconOperationUnavailable");
+            }
+        }
+        catch (Exception)
+        {
+            if (ReferenceEquals(session, cancellation) && operationId == id) executionError = T("ReconExecutionUncertain");
+        }
+        finally { if (ReferenceEquals(session, cancellation)) readingOperation = false; }
+    }
+
+    private void ApplyExecution(ReconciliationExecutionResult result)
+    {
+        if (operationId == result.OperationId && (execution is null || ExecutionActive || !IsExecutionActive(result.Status)))
+        {
+            execution = result;
+            executionError = null;
+        }
+    }
+
+    private static bool IsExecutionActive(string status) => status is "pending" or "running" or "cancelling" or "retry-required";
+
+    private string ExecutionConsumer(string id)
+    {
+        var identity = submittedRequest?.OperationId == operationId && submittedRequest?.ExpectedDigest == review?.Digest
+            ? review?.Steps.FirstOrDefault(step => step.Consumer == id)?.Identity : null;
+        return identity is null ? id : $"{identity.Kind} · {identity.Namespace}/{identity.Name}";
+    }
+
     private string Action(string action) => T(action switch { "no-op" => "ReconNoOp", "adopt" => "ReconAdopt", "publish" => "ReconPublish", _ => "ReconReview" });
-    private string Status(string status) => T(status switch { "no-op" => "ReconNoOp", "blocked" => "ReconBlocked", _ => "ReconUnknown" });
+    private string Status(string status) => T(status switch
+    {
+        "no-op" or "unchanged" => "ReconNoOp",
+        "eligible" or "ready" => "ReconEligible",
+        "blocked" or "unsupported" => "ReconBlocked",
+        "pending" => "ReconPending",
+        "running" => "ReconRunning",
+        "cancelling" => "ReconCancelRequested",
+        "retry-required" => "ReconInterrupted",
+        "published" or "adopted" => "Published",
+        "succeeded" or "completed" => "ReconSucceeded",
+        "failed" => "ReconExecutionFailed",
+        "partial" => "ReconPartialExecution",
+        "cancelled" or "canceled" => "ReconCanceled",
+        "conflict" or "stale" => "ReconStaleExecution",
+        "denied" => "ReconDenied",
+        "skipped" => "ReconSkipped",
+        _ => "ReconUnknown"
+    });
     private string Reason(string reason) => T(reason switch
     {
         "compatible-dynamic-no-republication" => "ReconCompatible",
         "same-observation" => "ReconSame",
         "contract-mismatch" => "ReconMismatch",
+        "profile-adoption-reviewed" => "ReconProfileAdoptionReady",
+        "flow-publication-reviewed" => "ReconFlowPublicationReady",
         "agent-adoption-policy-unavailable" => "ReconAgentUnavailable",
         "conditional-family-command-unavailable" => "ReconConditionalUnavailable",
         "source-unavailable" or "selection-unavailable" => "ReconUnavailable",
@@ -114,7 +291,13 @@ public partial class SystemReconciliation
         "analysis-truncated" or "authoring-evidence-truncated" => "ReconTruncated",
         "partial-coverage" => "ReconPartial",
         "execution-not-available" => "ReconReadOnly",
+        "action-result-unavailable" => "ReconInterrupted",
+        "prerequisite-not-published" => "ReconMissingPublication",
+        "agent-adoption-refused" => "ReconAdoptionRefused",
+        "flow-publication-refused" => "ReconPublicationRefused",
+        "review-stale" => "ReconStaleExecution",
         _ => "ReconUnknown"
     });
+    private enum OperationCommand { Read, Resume, Cancel }
     public void Dispose() { ++revision; cancellation?.Cancel(); cancellation?.Dispose(); GC.SuppressFinalize(this); }
 }

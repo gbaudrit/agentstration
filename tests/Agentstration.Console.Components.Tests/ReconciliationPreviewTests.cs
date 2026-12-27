@@ -6,6 +6,7 @@ using Agentstration.Systems.Contracts;
 using Agentstration.Web.Components.State;
 using Agentstration.Web.Console;
 using Bunit;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.Tests;
@@ -80,14 +81,14 @@ public sealed class ReconciliationPreviewTests
     public async Task ChangingVersionWhilePreviewIsPendingDiscardsTheOldResponse()
     {
         using var context = new BunitContext();
-        var ports = new Ports { Pending = new(TaskCreationOptions.RunContinuationsAsynchronously) }; Register(context, ports);
+        var ports = new Ports { IncludeFlow = true, Pending = new(TaskCreationOptions.RunContinuationsAsynchronously) }; Register(context, ports);
         var page = context.Render<Agentstration.Web.Components.Pages.SystemReconciliation>();
         page.WaitForElement("select");
         await page.FindAll("select")[0].ChangeAsync("old");
         await page.FindAll("select")[1].ChangeAsync("current");
         await page.Find("button[type=submit]").ClickAsync();
         page.WaitForElement("input[type=checkbox]");
-        await page.Find("input[type=checkbox]").ChangeAsync(true);
+        await page.FindAll("input[type=checkbox]")[1].ChangeAsync(true);
         var click = page.Find(".button-primary").ClickAsync();
         page.WaitForAssertion(() => Assert.IsNotNull(ports.Request));
         await page.Find(".recon-consumer input[maxlength]").ChangeAsync("2.0.0");
@@ -95,6 +96,93 @@ public sealed class ReconciliationPreviewTests
         await click;
         Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-review]"));
     }
+
+    [TestMethod]
+    [DataRow("en-US", "Confirm execution", "Execution completed")]
+    [DataRow("fr-FR", "Confirmer l’exécution", "Exécution terminée")]
+    public async Task ReviewedPlanRequiresLocalizedConfirmationAndRetriesWithTheSameOperation(string culture, string confirm, string completed)
+    {
+        using var currentCulture = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports { IncludeFlow = true, Executable = true, CanWrite = true, LoseFirstResponse = true };
+        var page = await ReviewCohortAsync(context, ports);
+
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        var button = page.WaitForElement("[data-testid=reconciliation-confirmation-confirm]");
+        Assert.AreEqual(confirm, button.TextContent);
+        Assert.IsEmpty(ports.Submissions);
+        await button.ClickAsync();
+
+        var first = ports.Submissions.Single();
+        Assert.AreNotEqual(Guid.Empty, first.OperationId);
+        var submittedDigest = first.ExpectedDigest;
+        Assert.AreEqual(ports.Review.Digest, submittedDigest);
+        CollectionAssert.AreEqual(new[] { "agent-v1", "flow-v1" }, first.Review.Consumers.ToArray());
+        Assert.AreEqual("2.0.0", first.Review.TargetVersions!["flow-v1"]);
+        Assert.Contains(first.OperationId.ToString("D"), context.Services.GetRequiredService<NavigationManager>().Uri);
+        Assert.Contains(first.OperationId.ToString("D"), page.Find("[data-testid=reconciliation-operation-link]").GetAttribute("href")!);
+        await page.Find("[data-testid=reconciliation-retry]").ClickAsync();
+        Assert.HasCount(2, ports.Submissions);
+        Assert.AreEqual(first, ports.Submissions[1]);
+        var outcomes = page.WaitForElement("[data-testid=reconciliation-outcomes]");
+        Assert.Contains(completed, outcomes.TextContent);
+        Assert.Contains("agent-r2", outcomes.TextContent);
+        Assert.Contains("2.0.0", outcomes.TextContent);
+        Assert.DoesNotContain("private-error-detail", page.Markup);
+    }
+
+    [TestMethod]
+    public async Task AcceptedOperationCanCancelRemainingActionsAndResumeItsRecordedResult()
+    {
+        using var currentCulture = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports { IncludeFlow = true, Executable = true, CanWrite = true, StartRunning = true };
+        var page = await ReviewCohortAsync(context, ports);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        await page.WaitForElement("[data-testid=reconciliation-confirmation-confirm]").ClickAsync();
+
+        await page.WaitForElement("[data-testid=reconciliation-cancel]").ClickAsync();
+        var id = ports.Submissions.Single().OperationId;
+        Assert.AreEqual(id, ports.CancelledOperation);
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-cancel]"));
+        await page.Find("[data-testid=reconciliation-retry]").ClickAsync();
+        Assert.AreEqual(id, ports.ResumedOperation);
+        Assert.HasCount(1, ports.Submissions);
+        var outcomes = page.WaitForElement("[data-testid=reconciliation-outcomes]");
+        Assert.Contains("Canceled", outcomes.TextContent);
+        Assert.Contains("agent-r2", outcomes.TextContent);
+    }
+
+    [TestMethod]
+    public async Task ExecutablePreviewForAReaderExposesNoConfirmation()
+    {
+        using var context = new BunitContext();
+        var ports = new Ports { IncludeFlow = true, Executable = true };
+        var page = await ReviewCohortAsync(context, ports);
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-execute]"));
+        Assert.IsEmpty(ports.Submissions);
+    }
+
+    private static async Task<IRenderedComponent<Agentstration.Web.Components.Pages.SystemReconciliation>> ReviewCohortAsync(BunitContext context, Ports ports)
+    {
+        Register(context, ports);
+        var page = context.Render<Agentstration.Web.Components.Pages.SystemReconciliation>();
+        page.WaitForElement("select");
+        await page.FindAll("select")[0].ChangeAsync("old");
+        await page.FindAll("select")[1].ChangeAsync("current");
+        await page.Find("button[type=submit]").ClickAsync();
+        var choices = page.FindAll(".recon-consumer input[type=checkbox]");
+        Assert.HasCount(2, choices);
+        for (var index = 0; index < choices.Count; index++)
+            await page.FindAll(".recon-consumer input[type=checkbox]")[index].ChangeAsync(true);
+        await page.Find(".recon-consumer input[maxlength]").ChangeAsync("2.0.0");
+        await page.Find(".button-primary").ClickAsync();
+        page.WaitForElement("[data-testid=reconciliation-review]");
+        return page;
+    }
+
     private static void Register(BunitContext context, Ports ports)
     {
         context.Services.AddLocalization(o => o.ResourcesPath = "Resources");
@@ -110,26 +198,66 @@ public sealed class ReconciliationPreviewTests
         public ReconciliationPreviewRequest? Request { get; private set; }
         public bool RejectRevalidation { get; set; }
         public TaskCompletionSource<ReconciliationPreview>? Pending { get; set; }
+        public bool IncludeFlow { get; init; }
+        public bool Executable { get; init; }
+        public bool CanWrite { get; init; }
+        public bool LoseFirstResponse { get; init; }
+        public bool StartRunning { get; init; }
+        public List<ReconciliationExecutionRequest> Submissions { get; } = [];
+        public Guid? CancelledOperation { get; private set; }
+        public Guid? ResumedOperation { get; private set; }
         public string? ScopeRef => owner.Value;
         public string AddToUri(string uri) => uri;
         private SystemGraphNode Node(string id, string kind) => new(id, new(Guid.NewGuid(), owner, ResourceNamespace.Default, kind, id), "publication", new(1, Publication: "1"));
         public ReconciliationPreview Review => new("digest", DateTimeOffset.UnixEpoch, "generation-drift", [], [],
-            [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "blocked", "agent-adoption-policy-unavailable", null, [], [])],
-            ["partial-coverage", "execution-not-available"], false, false);
+            Executable
+                ? [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "ready", "profile-adoption-reviewed", null, [], []),
+                    new("flow-v1", Node("flow-v1", "Flow").Identity, "publish", "ready", "flow-publication-reviewed", "2.0.0", [], [])]
+                : [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "blocked", "agent-adoption-policy-unavailable", null, [], [])],
+            Executable ? ["partial-coverage"] : ["partial-coverage", "execution-not-available"], Executable, false);
         public Task<ConsoleContextSnapshot> GetAsync(CancellationToken cancellationToken) => Task.FromResult(new ConsoleContextSnapshot(
-            Guid.NewGuid(), "Operator", owner.Value, ConsoleContextKind.Workspace, Guid.NewGuid(), "tenant", "Tenant", Guid.NewGuid(), "workspace", "Workspace", new HashSet<string> { "resources/read" }, [], []));
+            Guid.NewGuid(), "Operator", owner.Value, ConsoleContextKind.Workspace, Guid.NewGuid(), "tenant", "Tenant", Guid.NewGuid(), "workspace", "Workspace",
+            CanWrite ? new HashSet<string> { "resources/read", "resources/write" } : new HashSet<string> { "resources/read" }, [], []));
         public Task<SystemGraphPage> ReadAsync(ResourceScopeRef context, ResourceNamespace ns, string? root, string? cursor, CancellationToken ct) =>
             Task.FromResult(new SystemGraphPage(Candidates ?? [Node("old", "ModelProfile"), Node("current", "ModelProfile")], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null));
         public Task<SystemGraphChangeResult> CompareAsync(ResourceScopeRef context, ResourceNamespace ns, string from, string to, CancellationToken ct)
         {
             var agent = Node("agent-v1", "AgentRevision");
-            var result = new SystemGraphImpactResult([agent], [], "snapshot", DateTimeOffset.UnixEpoch, false, false, false, ["partial"]);
+            var result = new SystemGraphImpactResult(IncludeFlow ? [agent, Node("flow-v1", "Flow")] : [agent], [], "snapshot", DateTimeOffset.UnixEpoch, false, false, false, ["partial"]);
             return Task.FromResult(new SystemGraphChangeResult("generation-drift", result, result));
         }
         public Task<ReconciliationPreview> PreviewAsync(ResourceScopeRef context, ReconciliationPreviewRequest request, CancellationToken ct)
         { Request = request; return Pending?.Task ?? Task.FromResult(Review); }
         public Task<ReconciliationPreview> RevalidateAsync(ResourceScopeRef context, ReconciliationRevalidationRequest request, CancellationToken ct) =>
             RejectRevalidation ? Task.FromException<ReconciliationPreview>(new AgentstrationApiException("private-error-detail", "correlation", HttpStatusCode.Conflict)) : Task.FromResult(Review);
+
+        public Task<ReconciliationExecutionResult> ExecuteAsync(ResourceScopeRef context, ReconciliationExecutionRequest request, CancellationToken ct)
+        {
+            Submissions.Add(request);
+            if (LoseFirstResponse && Submissions.Count == 1)
+                return Task.FromException<ReconciliationExecutionResult>(new HttpRequestException("private-error-detail"));
+            return Task.FromResult(StartRunning
+                ? Result(request.OperationId, "running", "running") : Result(request.OperationId, "completed", "published", "2.0.0"));
+        }
+
+        public Task<ReconciliationExecutionResult?> GetExecutionAsync(ResourceScopeRef context, Guid operationId, CancellationToken ct) =>
+            Task.FromResult<ReconciliationExecutionResult?>(Result(operationId, "running", "running"));
+
+        public Task<ReconciliationExecutionResult?> ResumeExecutionAsync(ResourceScopeRef context, Guid operationId, CancellationToken ct)
+        {
+            ResumedOperation = operationId;
+            return Task.FromResult<ReconciliationExecutionResult?>(Result(operationId, "cancelled", "cancelled"));
+        }
+
+        public Task<ReconciliationExecutionResult?> CancelExecutionAsync(ResourceScopeRef context, Guid operationId, CancellationToken ct)
+        {
+            CancelledOperation = operationId;
+            return Task.FromResult<ReconciliationExecutionResult?>(Result(operationId, "cancelling", "running"));
+        }
+
+        private static ReconciliationExecutionResult Result(Guid id, string status, string flowStatus, string? flowPublication = null) => new(id, status,
+            [new("agent-v1", "adopt", "published", Publication: "agent-r2"), new("flow-v1", "publish", flowStatus, Publication: flowPublication)]);
+
         public Task<IReadOnlyList<SystemView>> ListAsync(ResourceScopeRef context, ResourceScopeRef ownerScope, ResourceNamespace ns, CancellationToken ct) => throw new AssertFailedException();
         public Task<SystemView> CreateAsync(ResourceScopeRef context, CreateSystemRequest value, CancellationToken ct) => throw new AssertFailedException();
         public Task<SystemView> RenameAsync(ResourceScopeRef context, SystemView value, string displayName, CancellationToken ct) => throw new AssertFailedException();

@@ -16,6 +16,40 @@ public sealed class FlowAgentReferenceResolver(
     AgentManagementService agents,
     IRequestContextScopeFactory requestScopes, IToolCatalog toolCatalog) : IFlowAgentReferenceResolver
 {
+    public async Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
+        Guid sourceRevisionUid, CancellationToken ct)
+    {
+        if (target.ScopeRef != owner || target.Namespace is not { } ns)
+            throw AdoptionReferenceUnavailable();
+        var review = await agents.ReviewModelProfileAdoptionAsync(owner, ns, target.Id, ct);
+        if (review.Status != AgentModelProfileAdoptionStatus.Unchanged || review.Evidence is not { } evidence
+            || evidence.Agent.Uid != target.ResourceUid || evidence.SourceRevision.Uid != target.RevisionUid
+            || evidence.Agent.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture) != target.Version
+            || evidence.SourceDefinitionHash != target.DefinitionHash)
+            throw AdoptionReferenceUnavailable();
+        var revision = await agents.GetRevisionAsync(ns, target.Id, evidence.SourceRevision.Name, owner, ct);
+        if (revision.Value.Uid != target.RevisionUid || revision.ETag != evidence.SourceRevision.ETag
+            || revision.Value.ModelProfileAdoptionSource != sourceRevisionUid)
+            throw AdoptionReferenceUnavailable();
+        return target with
+        {
+            InputSchema = revision.Value.Definition.InputSchema,
+            OutputSchema = revision.Value.Definition.OutputSchema,
+            OutputContract = revision.Value.Definition.OutputContract
+        };
+    }
+
+    public async Task ValidateAdoptionReplayAsync(ResourceScopeRef owner, FlowTargetReference target, CancellationToken ct)
+    {
+        if (target.ScopeRef != owner || target.Namespace is not { } ns
+            || await agents.GetAgentExactAsync(owner, ns, target.Id, ct) is not { } agent
+            || agent.Value.Uid != target.ResourceUid || agent.Value.Governance.IsManaged)
+            throw AdoptionReferenceUnavailable();
+    }
+
+    private static FlowValidationException AdoptionReferenceUnavailable() =>
+        new("flow_agent_adoption_stale", "The reviewed Agent adoption is unavailable.");
+
     public async Task<IReadOnlyList<FlowAgentConstraintTool>> GetConstraintToolsAsync(ResourceScopeRef owner, ResourceNamespace ns,
         FlowResourceReference authored, CancellationToken ct)
     {

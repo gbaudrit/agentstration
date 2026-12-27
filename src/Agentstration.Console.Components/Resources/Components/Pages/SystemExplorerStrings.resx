@@ -70,8 +70,8 @@
   <data name="ReconProposedVersion" xml:space="preserve"><value>Proposed new publication version</value></data>
   <data name="ReconPreview" xml:space="preserve"><value>Build review</value></data>
   <data name="ReconReview" xml:space="preserve"><value>Dependency review</value></data>
-  <data name="ReconCurrent" xml:space="preserve"><value>The reviewed evidence and your current read access are unchanged. Execution remains unavailable.</value></data>
-  <data name="ReconPartial" xml:space="preserve"><value>Coverage is partial. This review cannot certify a globally complete or executable plan.</value></data>
+  <data name="ReconCurrent" xml:space="preserve"><value>The reviewed evidence and your current read access are unchanged.</value></data>
+  <data name="ReconPartial" xml:space="preserve"><value>Coverage is partial. Other impacts may remain outside this review.</value></data>
   <data name="ReconDigest" xml:space="preserve"><value>Review fingerprint</value></data>
   <data name="ReconBindings" xml:space="preserve"><value>Inspect recorded bindings</value></data>
   <data name="ReconBefore" xml:space="preserve"><value>Previous evidence</value></data>
@@ -86,12 +86,42 @@
   <data name="ReconCompatible" xml:space="preserve"><value>The compatible dynamic binding requires no downstream publication.</value></data>
   <data name="ReconSame" xml:space="preserve"><value>Both selections refer to the same observation.</value></data>
   <data name="ReconMismatch" xml:space="preserve"><value>The selected latest contract is incompatible; no older fallback was selected.</value></data>
-  <data name="ReconAgentUnavailable" xml:space="preserve"><value>Agent adoption requires an approved adoption and publication policy.</value></data>
+  <data name="ReconAgentUnavailable" xml:space="preserve"><value>The selected Agent revision is unavailable for adoption in this plan.</value></data>
   <data name="ReconConditionalUnavailable" xml:space="preserve"><value>A reviewed conditional publication command is required for this family.</value></data>
   <data name="ReconUnavailable" xml:space="preserve"><value>Some selected evidence is unavailable in your current context.</value></data>
   <data name="ReconCycle" xml:space="preserve"><value>A dependency cycle prevents safe ordering.</value></data>
   <data name="ReconTruncated" xml:space="preserve"><value>A bounded evidence read was truncated.</value></data>
   <data name="ReconAuthoringSource" xml:space="preserve"><value>Current consumer definition</value></data>
+  <data name="ReconPreviewHelp" xml:space="preserve"><value>Reviewing the plan leaves the selected resources unchanged.</value></data>
+  <data name="ReconAdoptionSelectionHelp" xml:space="preserve"><value>For Model Profile adoption, select one published Agent revision and one published Flow. Enter the new publication version for the Flow.</value></data>
+  <data name="ReconExecutable" xml:space="preserve"><value>The selected Agent and Flow actions are ready to confirm.</value></data>
+  <data name="ReconExecute" xml:space="preserve"><value>Execute reviewed plan</value></data>
+  <data name="ReconConfirmExecution" xml:space="preserve"><value>Confirm execution</value></data>
+  <data name="ReconExecutionConfirmMessage" xml:space="preserve"><value>The confirmed plan can adopt the Model Profile and publish the selected Flow version. Previously published revisions are preserved. Activation and Worker readiness are separate operations.</value></data>
+  <data name="ReconOutcomes" xml:space="preserve"><value>Execution results</value></data>
+  <data name="ReconRefreshExecution" xml:space="preserve"><value>Refresh status</value></data>
+  <data name="ReconRetryExecution" xml:space="preserve"><value>Resume operation</value></data>
+  <data name="ReconCancelExecution" xml:space="preserve"><value>Cancel remaining actions</value></data>
+  <data name="ReconOperationLink" xml:space="preserve"><value>Link to this operation</value></data>
+  <data name="ReconOperationUnavailable" xml:space="preserve"><value>The operation is unavailable in your current context.</value></data>
+  <data name="ReconExecutionUncertain" xml:space="preserve"><value>The operation outcome is not available yet. Check its status or resume the same operation.</value></data>
+  <data name="ReconEligible" xml:space="preserve"><value>Ready to confirm</value></data>
+  <data name="ReconPending" xml:space="preserve"><value>Pending</value></data>
+  <data name="ReconRunning" xml:space="preserve"><value>Execution in progress</value></data>
+  <data name="ReconCancelRequested" xml:space="preserve"><value>Cancellation requested for remaining actions</value></data>
+  <data name="ReconInterrupted" xml:space="preserve"><value>The result is uncertain. Resume the same operation to recover it.</value></data>
+  <data name="ReconSucceeded" xml:space="preserve"><value>Execution completed</value></data>
+  <data name="ReconExecutionFailed" xml:space="preserve"><value>Execution failed</value></data>
+  <data name="ReconPartialExecution" xml:space="preserve"><value>Partially completed</value></data>
+  <data name="ReconCanceled" xml:space="preserve"><value>Canceled</value></data>
+  <data name="ReconStaleExecution" xml:space="preserve"><value>The reviewed evidence changed.</value></data>
+  <data name="ReconDenied" xml:space="preserve"><value>Permission denied</value></data>
+  <data name="ReconSkipped" xml:space="preserve"><value>Skipped</value></data>
+  <data name="ReconProfileAdoptionReady" xml:space="preserve"><value>Adopt the reviewed Model Profile generation in a new Agent revision.</value></data>
+  <data name="ReconFlowPublicationReady" xml:space="preserve"><value>Publish the selected Flow version with the resulting Agent revision.</value></data>
+  <data name="ReconMissingPublication" xml:space="preserve"><value>An earlier action did not produce the required publication.</value></data>
+  <data name="ReconAdoptionRefused" xml:space="preserve"><value>The Agent family declined adoption.</value></data>
+  <data name="ReconPublicationRefused" xml:space="preserve"><value>The Flow family declined publication.</value></data>
   <data name="OpsTitle" xml:space="preserve"><value>Operational evidence</value></data>
   <data name="OpsEnable" xml:space="preserve"><value>Enable live overlay</value></data>
   <data name="OpsLive" xml:space="preserve"><value>Live, authorized sample</value></data>

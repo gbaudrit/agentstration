@@ -52,7 +52,7 @@ internal sealed class FlowDocument
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contextFactory, TimeProvider timeProvider, IFlowPayloadPersistence? payloads = null) : IFlowRepository
+public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contextFactory, TimeProvider timeProvider, IFlowPayloadPersistence? payloads = null) : IFlowRepository
 {
     private const string DefinitionKind = "definition";
     private const string VersionKind = "version";

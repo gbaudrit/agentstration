@@ -221,11 +221,11 @@ regressions and implementation smoke remain required now.
 `Reconciliation` consumes authorized neutral impact/inventory ports. POST
 `/api/system-reconciliation/preview` reviews an exact source pair and up to 32
 explicit consumers/target version proposals. `/revalidate` recomputes current
-authorized relevant evidence against the reviewed fingerprint. No source resource,
-publication, value, grant or runtime state is mutated. The result is always partial
-and non-executable; compatible dynamic Query changes are no-op, incompatible
-contracts block, Agent adoption awaits #1031's approved primitive, and other
-publication requires reviewed conditional family commands.
+authorized relevant evidence against the reviewed fingerprint. Both routes read
+existing state. Compatible dynamic Query changes are no-op and incompatible contracts
+block. For a selected Model Profile generation, its Agent revision and one owned
+Direct Flow publication, the Agent and Flow family reviews can supply conditional
+execution evidence. Global coverage remains partial.
 
 With a shared in-process graph reader, the initial double-checked comparison
 also supplies up to 32 authorized first pages of 200 nodes for the selected
@@ -240,9 +240,15 @@ current authoring ETag, relation and choice evidence; unrelated changes do not b
 themselves stale the review. During construction, a final impact observation and
 context check detect concurrent changes. Neighbor-slice hashes are not compared to
 whole-observation hashes. See [ADR-0354](../../decisions/0354-reconciliation-preview-reviews-selected-authorized-evidence.md).
-Durable selective execution and receipts remain an explicit remaining part of #1199;
-no generic ChangeSet or renderer command substitutes for them. Deferred scenario
-#1202 retains its maintainer-validation and merge gates.
+`/execute` accepts the same reviewed selections and a stable operation ID. The
+actor- and owner-scoped ledger tracks Agent adoption and then Flow publication.
+The original Flow version and active version retain their references. The operation
+routes let the same authorized actor inspect, resume or request cancellation.
+Partial outcomes preserve committed publications and unresolved outcomes remain
+retryable. Worker readiness is a separate operation. See
+[ADR-0357](../../decisions/0357-reconciliation-executes-selected-family-publications.md)
+for the exact cohort and its inter-store limits. Deferred scenario #1202 retains
+its maintainer-validation and merge gates.
 
 ## Separate operational evidence
 

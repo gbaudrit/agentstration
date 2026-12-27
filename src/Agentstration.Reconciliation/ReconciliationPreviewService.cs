@@ -12,9 +12,13 @@ public sealed class ReconciliationPreviewException(string code) : Exception(code
 
 /// <summary>Read-only, selected reconciliation review. Never owns publication or Agent-adoption policy.</summary>
 public sealed class ReconciliationPreviewService(ISystemGraphImpactService impact, ISystemGraphQueryService inventory,
-    ISystemGraphAuthorization authorization) : IReconciliationPreviewService
+    ISystemGraphAuthorization authorization, IReconciliationExecutionFamilies? executionFamilies = null) : IReconciliationPreviewService
 {
-    public async Task<ReconciliationPreview> PreviewAsync(ReconciliationPreviewRequest request, CancellationToken ct)
+    public async Task<ReconciliationPreview> PreviewAsync(ReconciliationPreviewRequest request, CancellationToken ct) =>
+        (await ReviewAsync(request, ct)).Preview;
+
+    internal async Task<(ReconciliationPreview Preview, ReviewedReconciliationCohort? Cohort)> ReviewAsync(
+        ReconciliationPreviewRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!ValidId(request.From) || !ValidId(request.To) || request.Consumers is null || request.Consumers.Count is < 1 or > 32
@@ -103,6 +107,20 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
         var relations = edges.Where(edge => retainedIds.Contains(edge.Source) && retainedIds.Contains(edge.Target)).Distinct()
             .OrderBy(edge => edge.Source, StringComparer.Ordinal).ThenBy(edge => edge.Target, StringComparer.Ordinal).ThenBy(edge => edge.Kind, StringComparer.Ordinal)
             .ThenBy(edge => edge.SourceField, StringComparer.Ordinal).ThenBy(edge => JsonSerializer.Serialize(edge), StringComparer.Ordinal).ToArray();
+        ReviewedReconciliationCohort? cohort = null;
+        if (executionFamilies is not null && consumers.Length == request.Consumers.Count
+            && FirstCohort(request, comparison.Assessment, nodes, steps, relations, blockers) is { } selection)
+        {
+            cohort = await executionFamilies.ReviewAsync(selection, ct);
+            if (cohort is not null)
+            {
+                blockers.Remove("execution-not-available");
+                blockers.Remove("agent-adoption-policy-unavailable");
+                blockers.Remove("conditional-family-command-unavailable");
+                steps[0] = steps[0] with { Status = "ready", Reason = "profile-adoption-reviewed" };
+                steps[1] = steps[1] with { Status = "ready", Reason = "flow-publication-reviewed" };
+            }
+        }
         // Bind only relevant authorized evidence and explicit choices, never the global graph digest
         // or sample time. Unrelated changes therefore need not invalidate an unchanged review.
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
@@ -116,15 +134,43 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             ReadSet = readSet,
             Relations = relations,
             Steps = steps,
-            Blockers = blockers.ToArray()
+            Blockers = blockers.ToArray(),
+            AgentEvidence = cohort?.AgentEvidence,
+            FlowEvidence = cohort?.FlowEvidence
         })));
-        return new(digest, finalObservation.Current.ObservedAt, comparison.Assessment, readSet, relations, steps, blockers.ToArray(), false, false);
+        return (new(digest, finalObservation.Current.ObservedAt, comparison.Assessment, readSet, relations, steps,
+            blockers.ToArray(), cohort is not null, false), cohort);
 
         IReadOnlyList<string> SelectRoots(SystemGraphChangeResult result) =>
             result.Previous.Nodes.Concat(result.Current.Nodes)
                 .Where(node => consumers.Contains(node.Id, StringComparer.Ordinal))
                 .DistinctBy(node => node.Id, StringComparer.Ordinal)
                 .Select(AuthoringRoot).Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static ReconciliationFirstCohort? FirstCohort(ReconciliationPreviewRequest request, string assessment,
+        IReadOnlyDictionary<string, SystemGraphNode> nodes, IReadOnlyList<ReconciliationPreviewStep> steps,
+        IReadOnlyList<SystemGraphRelation> relations, SortedSet<string> blockers)
+    {
+        if (assessment != "generation-drift" || steps.Count != 2 || request.TargetVersions?.Count != 1
+            || blockers.Any(reason => reason is not ("partial-coverage" or "execution-not-available"
+                or "agent-adoption-policy-unavailable" or "conditional-family-command-unavailable"))
+            || steps[0] is not { Identity.Kind: "AgentRevision", Action: "adopt", AuthoringSource.Identity.Kind: "Agent" }
+            || steps[1] is not { Identity.Kind: "Flow", Action: "publish", AuthoringSource.Identity.Kind: "Flow", ProposedVersion: { } target }
+            || !nodes.TryGetValue(request.From, out var previous) || previous.Identity.Kind != "ModelProfile"
+            || !nodes.TryGetValue(request.To, out var current) || current.Identity != previous.Identity
+            || previous.Evidence?.Generation is not { } before || current.Evidence?.Generation is not { } after || after <= before)
+            return null;
+
+        var agent = nodes[steps[0].Consumer];
+        var flow = nodes[steps[1].Consumer];
+        if (flow.State != "publication" || flow.Identity.OwnerScope != agent.Identity.OwnerScope
+            || !relations.Any(relation => relation.Source == agent.Id && relation.Target == previous.Id
+                && relation.Kind == "exact-dependency" && relation.SourceField == "definition.modelProfile")
+            || !relations.Any(relation => relation.Source == flow.Id && relation.Target == agent.Id && relation.Kind == "exact-dependency"))
+            return null;
+
+        return new(previous, current, steps[0].AuthoringSource!, agent, steps[1].AuthoringSource!, flow, target);
     }
 
     private static string AuthoringRoot(SystemGraphNode node) =>
