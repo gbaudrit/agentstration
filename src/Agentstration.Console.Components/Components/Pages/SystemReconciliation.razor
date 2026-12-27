@@ -97,6 +97,6 @@ else
         }
     </section>
 }
-<ConfirmationDialog IsOpen="@confirmExecution" Title="@T("ReconExecute")" Message="@T(ToolSetReady ? "ReconToolSetConfirmMessage" : "ReconExecutionConfirmMessage")"
+<ConfirmationDialog IsOpen="@confirmExecution" Title="@T("ReconExecute")" Message="@ExecutionConfirmationMessage"
                     ConfirmLabel="@T("ReconConfirmExecution")" OnConfirm="ConfirmExecutionAsync" OnCancel="() => confirmExecution = false"
                     TestId="reconciliation-confirmation" />

@@ -15,7 +15,9 @@ namespace Agentstration.Management.Tests;
 public sealed class ReconciliationToolSetExecutionApiTests : ModelManagementApiTestBase
 {
     [TestMethod]
-    public async Task PublishesOnlyTheSelectedToolSetVersionWithTheReviewedRelaySuccessor()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RelaysRequireAnExternalUpstreamProviderBeforeSeparateToolSetPublication(bool internalProvider)
     {
         await using var factory = Factory();
         var context = await GetBootstrapContextAsync(factory);
@@ -32,14 +34,20 @@ public sealed class ReconciliationToolSetExecutionApiTests : ModelManagementApiT
         const string targetVersion = "1.1.0";
         const string staleVersion = "1.2.0";
 
-        await resources.PutExactAsync(owner, new ToolProviderResource
+        var sourceProvider = await resources.PutExactAsync(owner, new ToolProviderResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.ToolProvider,
             ScopeRef = owner,
             Metadata = new() { Name = providerName, Namespace = ns },
             Generation = 1,
-            Definition = new() { DisplayName = "Fixture provider", ProviderType = ToolProviderType.Mcp, Mcp = new() { Internal = true } }
+            Definition = new()
+            {
+                DisplayName = "Fixture provider",
+                ProviderType = ToolProviderType.Mcp,
+                Mcp = internalProvider ? new() { Internal = true }
+                    : new() { Transport = McpToolProviderTransport.StreamableHttp, Endpoint = new Uri("https://tools.fixture.invalid") }
+            }
         }, null, true, default);
         var sourceTool = await CreateSourceToolAsync("source-tool");
         var retainedTool = await CreateSourceToolAsync("retained-tool");
@@ -84,12 +92,29 @@ public sealed class ReconciliationToolSetExecutionApiTests : ModelManagementApiT
                 Target = originalProperties.Target with { Generation = currentTool.Value.Generation }
             }
         }, relayDraft.ETag, false, default);
-        var relaySuccessor = await definitions.PublishAsync(owner, relayName, ns, targetVersion, default, successorDraft.ETag);
+        using var client = factory.CreateClient();
+        SelectConsoleContext(client, owner);
+        Assert.AreEqual(sourceTool.Value.Uid, currentTool.Value.Uid);
+        var relayId = SystemGraphIds.Publication(relayDraft.Value.Uid, sourceVersion);
+        var relayRequest = new ReconciliationPreviewRequest(
+            SystemGraphIds.Generation(sourceTool.Value.Uid, sourceTool.Value.Generation),
+            SystemGraphIds.Definition(currentTool.Value.Uid), [relayId], ns,
+            new Dictionary<string, string> { [relayId] = targetVersion });
+        if (internalProvider)
+        {
+            var blocked = await PreviewAsync(relayRequest);
+            Assert.IsFalse(blocked.CanExecute, JsonSerializer.Serialize(blocked.Blockers));
+            var relayStep = blocked.Steps.Single();
+            Assert.AreEqual(relayId, relayStep.Consumer);
+            Assert.AreEqual("blocked", relayStep.Status);
+            Assert.Contains("conditional-family-command-unavailable", blocked.Blockers);
+            await AssertRelaySuccessorUnpublishedAsync();
+            return;
+        }
+        var relaySuccessor = await PublishReviewedRelayAsync();
         var successorRelay = await ReadRelayAsync(relaySuccessor);
         Assert.AreNotEqual(originalRelay.Value.Uid, successorRelay.Value.Uid);
 
-        using var client = factory.CreateClient();
-        SelectConsoleContext(client, owner);
         var sourceId = SystemGraphIds.Publication(selected.Value.Uid, sourceVersion);
         var request = new ReconciliationPreviewRequest(SystemGraphIds.Definition(originalRelay.Value.Uid),
             SystemGraphIds.Definition(successorRelay.Value.Uid), [sourceId], ns,
@@ -154,6 +179,82 @@ public sealed class ReconciliationToolSetExecutionApiTests : ModelManagementApiT
         using var staleResponse = await client.PostAsJsonAsync("/api/system-reconciliation/execute", staleConfirmation);
         Assert.AreEqual(HttpStatusCode.Conflict, staleResponse.StatusCode, await staleResponse.Content.ReadAsStringAsync());
         Assert.IsNull(await toolSets.GetVersionExactAsync(owner, ns, selected.Value.Name, staleVersion, default));
+
+        async Task<ToolDefinitionVersionResource> PublishReviewedRelayAsync()
+        {
+            var originalPublication = await definitions.GetPublicationAsync(relayPublication.Name, ns, owner, default);
+            Assert.IsNotNull(originalPublication);
+            var obsoleteReview = await PreviewAsync(relayRequest);
+            Assert.IsTrue(obsoleteReview.CanExecute, JsonSerializer.Serialize(obsoleteReview.Blockers));
+            Assert.IsFalse(obsoleteReview.GloballyComplete);
+            Assert.AreEqual(successorDraft.ETag, (await definitions.GetExactAsync(relayName, ns, owner, default))?.ETag);
+            await AssertRelaySuccessorUnpublishedAsync();
+
+            // A new draft generation invalidates the reviewed authoring evidence even when its content is unchanged.
+            var refreshedDraft = await definitions.PutAsync(successorDraft.Value, successorDraft.ETag, false, default);
+            Assert.AreNotEqual(successorDraft.ETag, refreshedDraft.ETag);
+            var obsoleteConfirmation = new ReconciliationExecutionRequest(Guid.NewGuid(), relayRequest, obsoleteReview.Digest);
+            using var refused = await client.PostAsJsonAsync("/api/system-reconciliation/execute", obsoleteConfirmation);
+            Assert.AreEqual(HttpStatusCode.Conflict, refused.StatusCode, await refused.Content.ReadAsStringAsync());
+            await AssertRelaySuccessorUnpublishedAsync();
+
+            var reviewed = await PreviewAsync(relayRequest);
+            Assert.IsTrue(reviewed.CanExecute, JsonSerializer.Serialize(reviewed.Blockers));
+            Assert.AreNotEqual(obsoleteReview.Digest, reviewed.Digest);
+            var relayStep = reviewed.Steps.Single();
+            Assert.AreEqual(relayId, relayStep.Consumer);
+            Assert.AreEqual("publish", relayStep.Action);
+            Assert.AreEqual("ready", relayStep.Status);
+            Assert.AreEqual(targetVersion, relayStep.ProposedVersion);
+            await AssertRelaySuccessorUnpublishedAsync();
+
+            var relayConfirmation = new ReconciliationExecutionRequest(Guid.NewGuid(), relayRequest, reviewed.Digest);
+            using var relayResponse = await client.PostAsJsonAsync("/api/system-reconciliation/execute", relayConfirmation);
+            var outcome = await ReadResultAsync<ReconciliationExecutionResult>(relayResponse);
+            Assert.AreEqual(relayConfirmation.OperationId, outcome.OperationId);
+            Assert.AreEqual("completed", outcome.Status, JsonSerializer.Serialize(outcome.Actions));
+            var relayAction = outcome.Actions.Single();
+            Assert.AreEqual(new ReconciliationExecutionAction(relayId, "publish", "published", Publication: targetVersion), relayAction);
+
+            var publicationName = ToolDefinitionService.VersionName(relayName, targetVersion);
+            var publication = await definitions.GetPublicationAsync(publicationName, ns, owner, default);
+            Assert.IsNotNull(publication);
+            Assert.AreEqual(refreshedDraft.Value.Uid, publication.Value.DefinitionUid);
+            Assert.AreNotEqual(originalPublication.Value.Uid, publication.Value.Uid);
+            Assert.IsNotNull(publication.Value.Source);
+            Assert.AreEqual(currentTool.Value.Uid, publication.Value.Source.Tool.Uid);
+            Assert.AreEqual(currentTool.Value.Generation, publication.Value.Source.Tool.Generation);
+            Assert.AreEqual(sourceProvider.Value.Uid, publication.Value.Source.Provider.Uid);
+            Assert.AreEqual(sourceProvider.Value.Generation, publication.Value.Source.Provider.Generation);
+            var materialized = await ReadRelayAsync(publication.Value);
+            Assert.AreEqual(targetVersion, materialized.Value.Definition.Version);
+            Assert.AreEqual(publication.Value.Uid, materialized.Value.Definition.Metadata["agentstration.toolPublicationUid"].GetGuid());
+            Assert.AreEqual(refreshedDraft.Value.Uid, materialized.Value.Definition.Metadata["agentstration.toolDefinitionUid"].GetGuid());
+
+            using var relayReplayResponse = await client.PostAsJsonAsync("/api/system-reconciliation/execute", relayConfirmation);
+            var relayReplay = await ReadResultAsync<ReconciliationExecutionResult>(relayReplayResponse);
+            Assert.AreEqual(outcome.OperationId, relayReplay.OperationId);
+            Assert.AreEqual(outcome.Status, relayReplay.Status);
+            Assert.AreEqual(relayAction, relayReplay.Actions.Single());
+            Assert.AreEqual(publication.ETag, (await definitions.GetPublicationAsync(publicationName, ns, owner, default))?.ETag);
+            Assert.AreEqual(materialized.ETag, (await ReadRelayAsync(publication.Value)).ETag);
+            Assert.HasCount(2, await definitions.ListVersionsAsync(relayName, ns, owner, default));
+            Assert.AreEqual(refreshedDraft.ETag, (await definitions.GetExactAsync(relayName, ns, owner, default))?.ETag);
+            Assert.AreEqual(originalPublication.ETag,
+                (await definitions.GetPublicationAsync(relayPublication.Name, ns, owner, default))?.ETag);
+            Assert.AreEqual(originalRelay.ETag, (await ReadRelayAsync(relayPublication)).ETag);
+            Assert.AreEqual(selected.ETag, (await toolSets.GetExactAsync(owner, ns, selected.Value.Name, default))?.ETag);
+            Assert.AreEqual(original.ETag, (await toolSets.ListVersionsExactAsync(owner, ns, selected.Value.Name, default)).Single().ETag);
+            return publication.Value;
+        }
+
+        async Task AssertRelaySuccessorUnpublishedAsync()
+        {
+            var publicationName = ToolDefinitionService.VersionName(relayName, targetVersion);
+            Assert.IsNull(await definitions.GetPublicationAsync(publicationName, ns, owner, default));
+            Assert.IsNull(await resources.GetExactAsync<ToolResource>(ScopedResourceAddress.Create(owner, ns, ToolResourceKinds.Tool,
+                AgentstrationToolProvider.ToolResourceName(publicationName)), default));
+        }
 
         Task<StoredResource<ToolResource>> CreateSourceToolAsync(string name) => resources.PutExactAsync(owner, new ToolResource
         {

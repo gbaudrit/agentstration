@@ -15,6 +15,11 @@ public sealed record ReconciliationToolSetSelection(SystemGraphNode FromRelay, S
 
 public sealed record ReviewedToolSetReconciliation(ResourceScopeRef Owner, ReconciliationToolSetSelection Selection, string Evidence);
 
+public sealed record ReconciliationToolRelaySelection(SystemGraphNode PreviousUpstream, SystemGraphNode CurrentUpstream,
+    SystemGraphNode RelayDraft, SystemGraphNode PreviousPublication, string TargetVersion);
+
+public sealed record ReviewedToolRelayPublication(ResourceScopeRef Owner, ReconciliationToolRelaySelection Selection, string Evidence);
+
 public sealed record ReconciliationFamilyOutcome(string Status, string? Reason = null, string? Publication = null,
     string? ContinuationEvidence = null);
 
@@ -30,4 +35,8 @@ public interface IReconciliationExecutionFamilies
     Task<ReviewedToolSetReconciliation?> ReviewToolSetAsync(ReconciliationToolSetSelection selection, CancellationToken cancellationToken);
     Task<bool> IsToolSetVisibleAsync(ReviewedToolSetReconciliation review, CancellationToken cancellationToken);
     Task<ReconciliationFamilyOutcome> PublishToolSetAsync(ReviewedToolSetReconciliation review, Guid actionId, CancellationToken cancellationToken);
+
+    Task<ReviewedToolRelayPublication?> ReviewToolRelayAsync(ReconciliationToolRelaySelection selection, CancellationToken cancellationToken);
+    Task<bool> IsToolRelayVisibleAsync(ReviewedToolRelayPublication review, CancellationToken cancellationToken);
+    Task<ReconciliationFamilyOutcome> PublishToolRelayAsync(ReviewedToolRelayPublication review, Guid actionId, CancellationToken cancellationToken);
 }

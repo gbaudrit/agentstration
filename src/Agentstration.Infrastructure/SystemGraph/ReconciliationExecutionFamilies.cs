@@ -14,7 +14,8 @@ using Agentstration.Tools;
 
 namespace Agentstration.Infrastructure.SystemGraph;
 
-internal sealed class ReconciliationExecutionFamilies(AgentManagementService agents, FlowService flows, ToolSetService toolSets, IResourceScopeOperations scopes,
+internal sealed class ReconciliationExecutionFamilies(AgentManagementService agents, FlowService flows, ToolSetService toolSets,
+    ToolDefinitionService tools, IResourceScopeOperations scopes,
     ICurrentRequestContext requests, ISystemGraphAuthorization graphAuthorization) : IReconciliationExecutionFamilies
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -180,6 +181,63 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         }
     }
 
+    public async Task<ReviewedToolRelayPublication?> ReviewToolRelayAsync(ReconciliationToolRelaySelection selection, CancellationToken ct)
+    {
+        var draft = selection.RelayDraft;
+        var upstream = selection.CurrentUpstream;
+        var owner = draft.Identity.OwnerScope;
+        var ns = draft.Identity.Namespace;
+        if (owner != scopes.DefaultScopeRef(ToolResourceKinds.ToolDefinition) || selection.PreviousPublication.Identity != draft.Identity
+            || selection.PreviousUpstream.Identity != upstream.Identity || upstream.Identity.OwnerScope != owner || upstream.Identity.Namespace != ns
+            || selection.PreviousUpstream.Evidence?.Generation is not { } previousGeneration
+            || upstream.Evidence?.Generation is not { } currentGeneration
+            || selection.PreviousPublication.Evidence is not { Publication: { } sourceVersion, PublicationUid: { } sourceUid })
+            return null;
+
+        try
+        {
+            var evidence = await tools.ReviewRelayPublicationAsync(owner, ns, draft.Identity.Name, sourceVersion,
+                selection.TargetVersion, previousGeneration, upstream.Identity.ResourceUid, currentGeneration, ct);
+            if (!Matches(draft, evidence.Draft) || !Matches(upstream, evidence.Upstream) || evidence.PreviousPublication.Uid != sourceUid)
+                return null;
+            return new(owner, selection, JsonSerializer.Serialize(evidence, Json));
+        }
+        catch (Exception exception) when (exception is ToolDefinitionValidationException || IsReviewRefusal(exception))
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> IsToolRelayVisibleAsync(ReviewedToolRelayPublication review, CancellationToken ct)
+    {
+        if (scopes.DefaultScopeRef(ToolResourceKinds.ToolDefinition) != review.Owner) return false;
+        var context = await graphAuthorization.GetContextAsync(ct);
+        foreach (var node in new[] { review.Selection.RelayDraft, review.Selection.CurrentUpstream })
+        {
+            var access = await graphAuthorization.EvaluateAsync(node.Identity, context, ct);
+            if (!access.Discover || !access.InspectBindings) return false;
+        }
+        return true;
+    }
+
+    public async Task<ReconciliationFamilyOutcome> PublishToolRelayAsync(ReviewedToolRelayPublication review, Guid actionId, CancellationToken ct)
+    {
+        var evidence = Deserialize<ToolRelayPublicationEvidence>(review.Evidence);
+        try
+        {
+            await tools.PublishReviewedRelayAsync(actionId, evidence, ct);
+            return new("published", Publication: evidence.TargetVersion);
+        }
+        catch (Exception exception) when (exception is ToolDefinitionValidationException || IsReviewRefusal(exception))
+        {
+            return new("blocked", "tool-relay-publication-refused");
+        }
+        catch (Exception exception) when (exception is System.Data.Common.DbException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            return new("retry-required", "action-result-unavailable");
+        }
+    }
+
     private static ReconciliationFamilyOutcome AgentOutcome(AgentModelProfileAdoptionResult result) => result.Status switch
     {
         AgentModelProfileAdoptionStatus.Published when result.Publication is { } published =>
@@ -199,6 +257,10 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         && (node.Evidence?.ETag is null || node.Evidence.ETag == version.ETag);
 
     private static bool Matches(SystemGraphNode node, ToolSetRelayAdoptionStamp value) =>
+        node.Identity == new SystemGraphIdentity(value.Uid, value.Scope, value.Namespace, value.Kind, value.Name)
+        && node.Evidence?.Generation == value.Generation && node.Evidence.ETag == value.ETag;
+
+    private static bool Matches(SystemGraphNode node, ToolRelayPublicationStamp value) =>
         node.Identity == new SystemGraphIdentity(value.Uid, value.Scope, value.Namespace, value.Kind, value.Name)
         && node.Evidence?.Generation == value.Generation && node.Evidence.ETag == value.ETag;
 

@@ -37,6 +37,7 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     internal DbSet<ResourceAccessPolicyRow> ResourceAccessPolicies => Set<ResourceAccessPolicyRow>();
     internal DbSet<AgentModelProfileAdoptionReceiptRow> AgentModelProfileAdoptionReceipts => Set<AgentModelProfileAdoptionReceiptRow>();
     internal DbSet<ToolSetRelayAdoptionReceiptRow> ToolSetRelayAdoptionReceipts => Set<ToolSetRelayAdoptionReceiptRow>();
+    internal DbSet<ToolRelayPublicationReceiptRow> ToolRelayPublicationReceipts => Set<ToolRelayPublicationReceiptRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -88,6 +89,10 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
         toolSetAdoption.ToTable("ToolSetRelayAdoptionReceipts");
         toolSetAdoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
         toolSetAdoption.Property(value => value.OwnerScopeRef).HasMaxLength(128);
+        var relayPublication = modelBuilder.Entity<ToolRelayPublicationReceiptRow>();
+        relayPublication.ToTable("ToolRelayPublicationReceipts");
+        relayPublication.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
+        relayPublication.Property(value => value.OwnerScopeRef).HasMaxLength(128);
         modelBuilder.ConfigureIdentityModel();
     }
 }
@@ -120,7 +125,7 @@ public sealed partial class SqliteResourceStore(
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IToolSetRelayAdoptionStore
+    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -137,6 +142,13 @@ public sealed partial class SqliteResourceStore(
             """, cancellationToken);
         await context.Database.ExecuteSqlRawAsync("""
             CREATE TABLE IF NOT EXISTS ToolSetRelayAdoptionReceipts (
+                OwnerScopeRef TEXT NOT NULL,
+                ActionId TEXT NOT NULL,
+                Payload TEXT NOT NULL,
+                PRIMARY KEY (OwnerScopeRef, ActionId))
+            """, cancellationToken);
+        await context.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS ToolRelayPublicationReceipts (
                 OwnerScopeRef TEXT NOT NULL,
                 ActionId TEXT NOT NULL,
                 Payload TEXT NOT NULL,
@@ -973,6 +985,7 @@ public static class SqliteResourceManagementServiceCollectionExtensions
         services.AddSingleton<IResourceStore, SqliteResourceStore>();
         services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IToolSetRelayAdoptionStore>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
+        services.AddSingleton<IToolRelayPublicationStore>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentResourceQueries>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IModelProfileLookupQueries>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentProfileUsageQueries>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());

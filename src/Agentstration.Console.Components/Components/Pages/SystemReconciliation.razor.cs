@@ -248,7 +248,12 @@ public partial class SystemReconciliation
         }
     }
 
-    private bool ToolSetReady => review?.Steps is [{ Reason: "tool-set-publication-reviewed" }];
+    private string ExecutionConfirmationMessage => T(review?.Steps switch
+    {
+        [{ Reason: "tool-relay-publication-reviewed" }] => "ReconToolRelayConfirmMessage",
+        [{ Reason: "tool-set-publication-reviewed" }] => "ReconToolSetConfirmMessage",
+        _ => "ReconExecutionConfirmMessage"
+    });
 
     private static bool IsExecutionActive(string status) => status is "pending" or "running" or "cancelling" or "retry-required";
 
@@ -287,6 +292,7 @@ public partial class SystemReconciliation
         "profile-adoption-reviewed" => "ReconProfileAdoptionReady",
         "flow-publication-reviewed" => "ReconFlowPublicationReady",
         "tool-set-publication-reviewed" => "ReconToolSetPublicationReady",
+        "tool-relay-publication-reviewed" => "ReconToolRelayPublicationReady",
         "agent-adoption-policy-unavailable" => "ReconAgentUnavailable",
         "conditional-family-command-unavailable" => "ReconConditionalUnavailable",
         "source-unavailable" or "selection-unavailable" => "ReconUnavailable",
@@ -299,6 +305,7 @@ public partial class SystemReconciliation
         "agent-adoption-refused" => "ReconAdoptionRefused",
         "flow-publication-refused" => "ReconPublicationRefused",
         "tool-set-publication-refused" => "ReconToolSetPublicationRefused",
+        "tool-relay-publication-refused" => "ReconToolRelayPublicationRefused",
         "review-stale" => "ReconStaleExecution",
         _ => "ReconUnknown"
     });

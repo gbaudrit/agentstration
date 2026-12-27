@@ -166,14 +166,16 @@ public sealed class ReconciliationPreviewTests
     }
 
     [TestMethod]
-    [DataRow("en-US", "Publish the new ToolSet version with the reviewed relay.")]
-    [DataRow("fr-FR", "Publier la nouvelle version du ToolSet avec le relais vérifié.")]
-    public async Task ToolSetConfirmationNamesTheRelayOperationAndSubmitsOnlyItsSelectedVersion(string culture, string message)
+    [DataRow("en-US", "ToolSet", "Publish the new ToolSet version with the reviewed relay.")]
+    [DataRow("fr-FR", "ToolSet", "Publier la nouvelle version du ToolSet avec le relais vérifié.")]
+    [DataRow("en-US", "ToolDefinition", "Publish the new relay version for the reviewed source Tool generation.")]
+    [DataRow("fr-FR", "ToolDefinition", "Publier la nouvelle version du relais pour la génération vérifiée du Tool source.")]
+    public async Task ConfirmationNamesTheSelectedPublicationAndSubmitsItsVersion(string culture, string kind, string message)
     {
         using var currentCulture = new TestCultureScope(culture);
         using var context = new BunitContext();
         context.JSInterop.Mode = JSRuntimeMode.Loose;
-        var ports = new Ports { ToolSet = true, Executable = true, CanWrite = true };
+        var ports = new Ports { PublicationKind = kind, Executable = true, CanWrite = true };
         Register(context, ports);
         var page = context.Render<Agentstration.Web.Components.Pages.SystemReconciliation>();
         page.WaitForElement("select");
@@ -191,7 +193,7 @@ public sealed class ReconciliationPreviewTests
         await confirm.ClickAsync();
 
         var request = ports.Submissions.Single().Review;
-        Assert.AreEqual("tool-set-v1", request.Consumers.Single());
+        Assert.AreEqual("source-v1", request.Consumers.Single());
         Assert.AreEqual("2.0.0", request.TargetVersions!.Single().Value);
     }
 
@@ -229,7 +231,7 @@ public sealed class ReconciliationPreviewTests
         public bool RejectRevalidation { get; set; }
         public TaskCompletionSource<ReconciliationPreview>? Pending { get; set; }
         public bool IncludeFlow { get; init; }
-        public bool ToolSet { get; init; }
+        public string? PublicationKind { get; init; }
         public bool Executable { get; init; }
         public bool CanWrite { get; init; }
         public bool LoseFirstResponse { get; init; }
@@ -240,8 +242,10 @@ public sealed class ReconciliationPreviewTests
         public string? ScopeRef => owner.Value;
         public string AddToUri(string uri) => uri;
         private SystemGraphNode Node(string id, string kind) => new(id, new(Guid.NewGuid(), owner, ResourceNamespace.Default, kind, id), "publication", new(1, Publication: "1"));
-        public ReconciliationPreview Review => new("digest", DateTimeOffset.UnixEpoch, ToolSet ? "different-identities" : "generation-drift", [], [],
-            ToolSet ? [new("tool-set-v1", Node("tool-set-v1", "ToolSet").Identity, "publish", "ready", "tool-set-publication-reviewed", "2.0.0", [], [])]
+        private string Assessment => PublicationKind == "ToolSet" ? "different-identities" : "generation-drift";
+        public ReconciliationPreview Review => new("digest", DateTimeOffset.UnixEpoch, Assessment, [], [],
+            PublicationKind is { } kind ? [new("source-v1", Node("source-v1", kind).Identity, "publish", "ready",
+                kind == "ToolSet" ? "tool-set-publication-reviewed" : "tool-relay-publication-reviewed", "2.0.0", [], [])]
             : Executable
                 ? [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "ready", "profile-adoption-reviewed", null, [], []),
                     new("flow-v1", Node("flow-v1", "Flow").Identity, "publish", "ready", "flow-publication-reviewed", "2.0.0", [], [])]
@@ -251,13 +255,14 @@ public sealed class ReconciliationPreviewTests
             Guid.NewGuid(), "Operator", owner.Value, ConsoleContextKind.Workspace, Guid.NewGuid(), "tenant", "Tenant", Guid.NewGuid(), "workspace", "Workspace",
             CanWrite ? new HashSet<string> { "resources/read", "resources/write" } : new HashSet<string> { "resources/read" }, [], []));
         public Task<SystemGraphPage> ReadAsync(ResourceScopeRef context, ResourceNamespace ns, string? root, string? cursor, CancellationToken ct) =>
-            Task.FromResult(new SystemGraphPage(Candidates ?? [Node("old", ToolSet ? "Tool" : "ModelProfile"), Node("current", ToolSet ? "Tool" : "ModelProfile")], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null));
+            Task.FromResult(new SystemGraphPage(Candidates ?? [Node("old", PublicationKind is null ? "ModelProfile" : "Tool"),
+                Node("current", PublicationKind is null ? "ModelProfile" : "Tool")], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null));
         public Task<SystemGraphChangeResult> CompareAsync(ResourceScopeRef context, ResourceNamespace ns, string from, string to, CancellationToken ct)
         {
             var agent = Node("agent-v1", "AgentRevision");
-            var result = new SystemGraphImpactResult(ToolSet ? [Node("tool-set-v1", "ToolSet")] : IncludeFlow ? [agent, Node("flow-v1", "Flow")] : [agent],
+            var result = new SystemGraphImpactResult(PublicationKind is { } kind ? [Node("source-v1", kind)] : IncludeFlow ? [agent, Node("flow-v1", "Flow")] : [agent],
                 [], "snapshot", DateTimeOffset.UnixEpoch, false, false, false, ["partial"]);
-            return Task.FromResult(new SystemGraphChangeResult(ToolSet ? "different-identities" : "generation-drift", result, result));
+            return Task.FromResult(new SystemGraphChangeResult(Assessment, result, result));
         }
         public Task<ReconciliationPreview> PreviewAsync(ResourceScopeRef context, ReconciliationPreviewRequest request, CancellationToken ct)
         { Request = request; return Pending?.Task ?? Task.FromResult(Review); }
@@ -269,9 +274,9 @@ public sealed class ReconciliationPreviewTests
             Submissions.Add(request);
             if (LoseFirstResponse && Submissions.Count == 1)
                 return Task.FromException<ReconciliationExecutionResult>(new HttpRequestException("private-error-detail"));
-            if (ToolSet)
+            if (PublicationKind is not null)
                 return Task.FromResult(new ReconciliationExecutionResult(request.OperationId, "completed",
-                    [new("tool-set-v1", "publish", "published", Publication: "2.0.0")]));
+                    [new("source-v1", "publish", "published", Publication: "2.0.0")]));
             return Task.FromResult(StartRunning
                 ? Result(request.OperationId, "running", "running") : Result(request.OperationId, "completed", "published", "2.0.0"));
         }

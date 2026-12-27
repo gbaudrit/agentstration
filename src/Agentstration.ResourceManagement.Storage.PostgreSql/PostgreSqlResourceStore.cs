@@ -37,6 +37,7 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     internal DbSet<ResourceAccessPolicyRow> ResourceAccessPolicies => Set<ResourceAccessPolicyRow>();
     internal DbSet<AgentModelProfileAdoptionReceiptRow> AgentModelProfileAdoptionReceipts => Set<AgentModelProfileAdoptionReceiptRow>();
     internal DbSet<ToolSetRelayAdoptionReceiptRow> ToolSetRelayAdoptionReceipts => Set<ToolSetRelayAdoptionReceiptRow>();
+    internal DbSet<ToolRelayPublicationReceiptRow> ToolRelayPublicationReceipts => Set<ToolRelayPublicationReceiptRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -89,6 +90,10 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
         toolSetAdoption.ToTable("ToolSetRelayAdoptionReceipts");
         toolSetAdoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
         toolSetAdoption.Property(value => value.OwnerScopeRef).HasMaxLength(128);
+        var relayPublication = modelBuilder.Entity<ToolRelayPublicationReceiptRow>();
+        relayPublication.ToTable("ToolRelayPublicationReceipts");
+        relayPublication.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
+        relayPublication.Property(value => value.OwnerScopeRef).HasMaxLength(128);
         modelBuilder.ConfigureIdentityModel();
     }
 }
@@ -118,7 +123,7 @@ public sealed partial class PostgreSqlResourceStore(
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IToolSetRelayAdoptionStore
+    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -873,6 +878,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.AddSingleton<IResourceStore, PostgreSqlResourceStore>();
         services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IToolSetRelayAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
+        services.AddSingleton<IToolRelayPublicationStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentResourceQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IModelProfileLookupQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentProfileUsageQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());

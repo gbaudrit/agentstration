@@ -25,10 +25,10 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
                 var reviewed = await preview.ReviewAsync(request.Review, cancellationToken);
                 if (!string.Equals(reviewed.Preview.Digest, request.ExpectedDigest, StringComparison.Ordinal))
                     throw new ReconciliationPreviewException("reconciliation_review_stale");
-                if ((reviewed.Cohort?.Owner ?? reviewed.ToolSet?.Owner)?.Value != key.Scope)
+                if ((reviewed.Cohort?.Owner ?? reviewed.ToolSet?.Owner ?? reviewed.ToolRelay?.Owner)?.Value != key.Scope)
                     throw new ReconciliationPreviewException("reconciliation_execution_unavailable");
                 var initial = new Plan(fingerprint, reviewed.Cohort, Guid.NewGuid(),
-                    reviewed.Cohort is null ? null : Guid.NewGuid(), reviewed.ToolSet);
+                    reviewed.Cohort is null ? null : Guid.NewGuid(), reviewed.ToolSet, reviewed.ToolRelay);
                 entry = await store.GetOrCreateAsync(key, JsonSerializer.Serialize(initial, Json),
                     Serialize(new State(new("pending"), reviewed.Cohort is null ? null : new("pending"))), cancellationToken);
             }
@@ -81,11 +81,13 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
 
             // Admitted actions keep a stable family key. A repeat can recover the family result
             // even if the request stopped after publication and before writing this checkpoint.
-            var outcome = plan.ToolSet is { } toolSet
-                ? await families.PublishToolSetAsync(toolSet, plan.FirstActionId, cancellationToken)
-                : action == Action.First
-                    ? await families.AdoptAsync(plan.Cohort!, plan.FirstActionId, cancellationToken)
-                    : await families.PublishAsync(plan.Cohort!, plan.SecondActionId!.Value, state.First.ContinuationEvidence!, cancellationToken);
+            var outcome = plan switch
+            {
+                { ToolRelay: { } relay } => await families.PublishToolRelayAsync(relay, plan.FirstActionId, cancellationToken),
+                { ToolSet: { } toolSet } => await families.PublishToolSetAsync(toolSet, plan.FirstActionId, cancellationToken),
+                _ when action == Action.First => await families.AdoptAsync(plan.Cohort!, plan.FirstActionId, cancellationToken),
+                _ => await families.PublishAsync(plan.Cohort!, plan.SecondActionId!.Value, state.First.ContinuationEvidence!, cancellationToken)
+            };
             if (action == Action.First && state.Second is not null && Succeeded(outcome.Status) && outcome.ContinuationEvidence is null)
                 outcome = new("retry-required", "action-result-unavailable");
             // A timed-out process may still return an authoritative family receipt. A takeover
@@ -148,9 +150,12 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
 
     private async Task RequireVisibilityAsync(Plan plan, CancellationToken ct)
     {
-        var visible = plan.ToolSet is { } toolSet
-            ? await families.IsToolSetVisibleAsync(toolSet, ct)
-            : await families.IsVisibleAsync(plan.Cohort!, ct);
+        var visible = plan switch
+        {
+            { ToolRelay: { } relay } => await families.IsToolRelayVisibleAsync(relay, ct),
+            { ToolSet: { } toolSet } => await families.IsToolSetVisibleAsync(toolSet, ct),
+            _ => await families.IsVisibleAsync(plan.Cohort!, ct)
+        };
         if (!visible)
             throw new ReconciliationPreviewException("reconciliation_execution_forbidden");
     }
@@ -207,9 +212,9 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             if (first.Status == "pending") first = new("cancelled");
             if (second?.Status == "pending") second = state.CancelRequested ? new("cancelled") : new("blocked", "prerequisite-not-published");
         }
-        if (plan.ToolSet is { } toolSet)
+        if ((plan.ToolRelay?.Selection.PreviousPublication.Id ?? plan.ToolSet?.Selection.ToolSetVersion.Id) is { } selectedPublication)
             return new(operationId, status,
-                [new(toolSet.Selection.ToolSetVersion.Id, "publish", first.Status, first.Reason, first.Publication)]);
+                [new(selectedPublication, "publish", first.Status, first.Reason, first.Publication)]);
         var selection = plan.Cohort!.Selection;
         return new(operationId, status,
         [
@@ -221,7 +226,9 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
     private static Plan ReadPlan(ReconciliationExecutionEntry entry)
     {
         var plan = Deserialize<Plan>(entry.PlanJson);
-        if ((plan.Cohort is null) == (plan.ToolSet is null) || plan.Cohort is not null && plan.SecondActionId is null)
+        if (plan is not ({ Cohort: not null, ToolSet: null, ToolRelay: null, SecondActionId: not null }
+            or { Cohort: null, ToolSet: not null, ToolRelay: null }
+            or { Cohort: null, ToolSet: null, ToolRelay: not null }))
             throw new ReconciliationPreviewException("reconciliation_operation_unavailable");
         return plan;
     }
@@ -233,7 +240,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
     private sealed record Plan(string Fingerprint, ReviewedReconciliationCohort? Cohort,
         [property: JsonPropertyName("agentActionId")] Guid FirstActionId,
         [property: JsonPropertyName("flowActionId")] Guid? SecondActionId,
-        ReviewedToolSetReconciliation? ToolSet = null);
+        ReviewedToolSetReconciliation? ToolSet = null, ReviewedToolRelayPublication? ToolRelay = null);
     private sealed record Step(string Status, string? Reason = null, string? Publication = null, string? ContinuationEvidence = null);
     private sealed record Attempt(Guid Id, DateTimeOffset ExpiresAt);
     private sealed record State([property: JsonPropertyName("agent")] Step First,

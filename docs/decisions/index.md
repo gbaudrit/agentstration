@@ -499,3 +499,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 357. [ADR-0357 — Reconciliation executes selected family publications](0357-reconciliation-executes-selected-family-publications.md)
 
 358. [ADR-0358 — Reconciliation publishes ToolSets with reviewed relays](0358-reconciliation-publishes-toolsets-with-reviewed-relays.md)
+
+359. [ADR-0359 — Reconciliation publishes reviewed Tool relay versions](0359-reconciliation-publishes-reviewed-tool-relay-versions.md)

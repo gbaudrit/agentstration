@@ -527,6 +527,24 @@ namespace Agentstration.ResourceManagement.Storage.PostgreSql.Migrations
                     b.ToTable("Tenants", "management");
                 });
 
+            modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.ToolRelayPublicationReceiptRow", b =>
+                {
+                    b.Property<string>("OwnerScopeRef")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<Guid>("ActionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("OwnerScopeRef", "ActionId");
+
+                    b.ToTable("ToolRelayPublicationReceipts", "management");
+                });
+
             modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.ToolSetRelayAdoptionReceiptRow", b =>
                 {
                     b.Property<string>("OwnerScopeRef")
