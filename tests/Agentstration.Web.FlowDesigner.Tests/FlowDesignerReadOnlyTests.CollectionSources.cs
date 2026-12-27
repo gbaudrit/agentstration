@@ -156,6 +156,7 @@ public sealed partial class FlowDesignerReadOnlyTests
         designer.Find("[data-testid=foreach-maximum-items]").Change("8");
         Assert.IsFalse(designer.Find("[data-testid=flow-designer-save]").HasAttribute("disabled"));
 
+        await designer.Find("[data-testid=step-settings-tab-input]").ClickAsync();
         var step = editor.State.Resource!.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single();
         Assert.AreEqual("specimens", step.Source!.Output);
         Assert.AreEqual("live", step.Source.OutputRevision);
