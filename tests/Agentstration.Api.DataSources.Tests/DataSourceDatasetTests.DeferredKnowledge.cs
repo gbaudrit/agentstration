@@ -326,7 +326,8 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static WebApplicationFactory<Program> DeferredKnowledgeFactory(DeferredKnowledgeProbe probe, string? ollamaModel,
-        string? restartDirectory, IChatClientResolver? deterministic = null) => Factory().WithWebHostBuilder(builder =>
+        string? restartDirectory, IChatClientResolver? deterministic = null,
+        RuntimeDeferredToolOptions? deferredToolOptions = null) => Factory().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
         builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
@@ -351,7 +352,7 @@ public sealed partial class DataSourceDatasetTests
                 services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(provider =>
                     new ObservedOllamaResolver(ActivatorUtilities.CreateInstance<ChatClientResolver>(provider), probe)));
             }
-            services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions
+            services.Replace(ServiceDescriptor.Singleton((deferredToolOptions ?? new()) with
             {
                 InitialDispatchDelay = TimeSpan.FromSeconds(restartDirectory is not null ? 15 : ollamaModel is not null ? 20 : 6)
             }));

@@ -145,6 +145,9 @@ public sealed partial class DataSourceDatasetTests
         var ct = limit.Token;
         using var probe = new DeferredKnowledgeProbe();
         var directory = Directory.CreateTempSubdirectory("agentstration-mixed-approval-");
+        var approvalTimeout = TimeSpan.FromDays(1);
+        WebApplicationFactory<Program> CreateFactory() => DeferredFlowFactory(probe, directory.FullName,
+            deferredToolOptions: new() { ApprovalTimeout = approvalTimeout });
         try
         {
             RuntimeRun run;
@@ -153,7 +156,7 @@ public sealed partial class DataSourceDatasetTests
             RuntimeToolApprovalInput granted;
             var first = new FlowId("first-echo");
             var second = new FlowId("second-echo");
-            await using (var factory = DeferredFlowFactory(probe, directory.FullName))
+            await using (var factory = CreateFactory())
             {
                 await using var worker = await AwpTestWorker.StartAsync(factory);
                 var fixture = await PrepareAsync(factory.Services);
@@ -184,7 +187,10 @@ public sealed partial class DataSourceDatasetTests
                 var inputs = await client.GetFromJsonAsync<RuntimeToolApprovalInput[]>(inputsUri, ct);
                 Assert.IsNotNull(inputs);
                 Assert.HasCount(2, inputs);
-                Assert.IsTrue(inputs.All(input => input.ExpiresAt == waiting.RunDeadline));
+                Assert.IsTrue(inputs.All(input => input.ExpiresAt > waiting.RunDeadline));
+                var batch = waiting.DeferredBatch!;
+                CollectionAssert.AreEqual(batch.Calls.Select(call => call.CreatedAt + approvalTimeout).ToArray(),
+                    inputs.Select(input => input.ExpiresAt).ToArray());
                 pending = inputs[0];
                 Assert.AreEqual(waiting.DeferredBatch!.Calls[0].Id, pending.Id);
                 Assert.AreEqual(waiting.DeferredBatch.Calls[1].Id, inputs[1].Id);
@@ -193,7 +199,7 @@ public sealed partial class DataSourceDatasetTests
                 Assert.IsTrue(granted.Decision?.Approved);
             }
 
-            await using var restarted = DeferredFlowFactory(probe, directory.FullName);
+            await using var restarted = CreateFactory();
             using var operatorClient = restarted.CreateClient();
             SelectConsoleContext(operatorClient, Owner);
             var restored = await operatorClient.GetFromJsonAsync<RuntimeToolApprovalInput[]>(inputsUri, ct);
@@ -202,7 +208,9 @@ public sealed partial class DataSourceDatasetTests
             var assignments = restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
             async Task<RuntimeWorkerAssignment> ReadAsync() =>
                 (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun, run.Id, ct))!.Value;
-            Assert.IsTrue((await ReadAsync()).DeferredBatch!.Calls.All(call => call.AttemptNumber == 0));
+            var parked = await ReadAsync();
+            Assert.IsNotNull(parked.ApprovalWaitStartedAt);
+            Assert.IsTrue(parked.DeferredBatch!.Calls.All(call => call.AttemptNumber == 0 && call.DeadlineAt is null));
             await using var replacement = await AwpTestWorker.StartAsync(restarted);
             await ApproveAsync(operatorClient, pending.Id);
             var runs = restarted.Services.GetRequiredService<IRuntimeRunStore>();
@@ -460,8 +468,8 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static WebApplicationFactory<Program> DeferredFlowFactory(DeferredKnowledgeProbe probe, string? restartDirectory = null,
-        IChatClientResolver? model = null, bool persistToolPayloadsByDefault = false) =>
-        DeferredKnowledgeFactory(probe, null, restartDirectory, model).WithWebHostBuilder(builder =>
+        IChatClientResolver? model = null, bool persistToolPayloadsByDefault = false, RuntimeDeferredToolOptions? deferredToolOptions = null) =>
+        DeferredKnowledgeFactory(probe, null, restartDirectory, model, deferredToolOptions).WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Agentstration:ToolExecution:PersistArguments", persistToolPayloadsByDefault ? "true" : "false");
             builder.UseSetting("Agentstration:ToolExecution:PersistResponses", persistToolPayloadsByDefault ? "true" : "false");
