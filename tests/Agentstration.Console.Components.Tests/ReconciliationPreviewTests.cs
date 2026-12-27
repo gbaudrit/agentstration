@@ -170,7 +170,9 @@ public sealed class ReconciliationPreviewTests
     [DataRow("fr-FR", "ToolSet", "Publier la nouvelle version du ToolSet avec le relais vérifié.")]
     [DataRow("en-US", "ToolDefinition", "Publish the new relay version for the reviewed source Tool generation.")]
     [DataRow("fr-FR", "ToolDefinition", "Publier la nouvelle version du relais pour la génération vérifiée du Tool source.")]
-    public async Task ConfirmationNamesTheSelectedPublicationAndSubmitsItsVersion(string culture, string kind, string message)
+    [DataRow("en-US", "AgentRevision", "Publish the prepared Agent revision with the reviewed ToolSet version.")]
+    [DataRow("fr-FR", "AgentRevision", "Publier la révision préparée de l’Agent avec la version vérifiée du ToolSet.")]
+    public async Task ConfirmationNamesTheSelectedPublicationAndSubmitsTheReview(string culture, string kind, string message)
     {
         using var currentCulture = new TestCultureScope(culture);
         using var context = new BunitContext();
@@ -183,7 +185,8 @@ public sealed class ReconciliationPreviewTests
         await page.FindAll("select")[1].ChangeAsync("current");
         await page.Find("button[type=submit]").ClickAsync();
         await page.Find(".recon-consumer input[type=checkbox]").ChangeAsync(true);
-        await page.Find(".recon-consumer input[maxlength]").ChangeAsync("2.0.0");
+        if (kind == "AgentRevision") Assert.IsEmpty(page.FindAll(".recon-consumer input[maxlength]"));
+        else await page.Find(".recon-consumer input[maxlength]").ChangeAsync("2.0.0");
         await page.Find(".button-primary").ClickAsync();
 
         await page.WaitForElement("[data-testid=reconciliation-execute]").ClickAsync();
@@ -194,7 +197,8 @@ public sealed class ReconciliationPreviewTests
 
         var request = ports.Submissions.Single().Review;
         Assert.AreEqual("source-v1", request.Consumers.Single());
-        Assert.AreEqual("2.0.0", request.TargetVersions!.Single().Value);
+        if (kind == "AgentRevision") Assert.IsEmpty(request.TargetVersions!);
+        else Assert.AreEqual("2.0.0", request.TargetVersions!.Single().Value);
     }
 
     private static async Task<IRenderedComponent<Agentstration.Web.Components.Pages.SystemReconciliation>> ReviewCohortAsync(BunitContext context, Ports ports)
@@ -242,10 +246,24 @@ public sealed class ReconciliationPreviewTests
         public string? ScopeRef => owner.Value;
         public string AddToUri(string uri) => uri;
         private SystemGraphNode Node(string id, string kind) => new(id, new(Guid.NewGuid(), owner, ResourceNamespace.Default, kind, id), "publication", new(1, Publication: "1"));
-        private string Assessment => PublicationKind == "ToolSet" ? "different-identities" : "generation-drift";
+        private string Assessment => PublicationKind switch
+        {
+            "ToolSet" => "different-identities",
+            "AgentRevision" => "publication-compatibility-unknown",
+            _ => "generation-drift"
+        };
+        private string RootKind => PublicationKind switch { "AgentRevision" => "ToolSet", null => "ModelProfile", _ => "Tool" };
+        private string PublicationAction => PublicationKind == "AgentRevision" ? "adopt" : "publish";
+        private string SuccessorVersion => PublicationKind == "AgentRevision" ? "2" : "2.0.0";
+        private string ReadyReason => PublicationKind switch
+        {
+            "ToolSet" => "tool-set-publication-reviewed",
+            "AgentRevision" => "agent-tool-set-adoption-reviewed",
+            _ => "tool-relay-publication-reviewed"
+        };
         public ReconciliationPreview Review => new("digest", DateTimeOffset.UnixEpoch, Assessment, [], [],
-            PublicationKind is { } kind ? [new("source-v1", Node("source-v1", kind).Identity, "publish", "ready",
-                kind == "ToolSet" ? "tool-set-publication-reviewed" : "tool-relay-publication-reviewed", "2.0.0", [], [])]
+            PublicationKind is { } kind ? [new("source-v1", Node("source-v1", kind).Identity, PublicationAction,
+                "ready", ReadyReason, SuccessorVersion, [], [])]
             : Executable
                 ? [new("agent-v1", Node("agent-v1", "AgentRevision").Identity, "adopt", "ready", "profile-adoption-reviewed", null, [], []),
                     new("flow-v1", Node("flow-v1", "Flow").Identity, "publish", "ready", "flow-publication-reviewed", "2.0.0", [], [])]
@@ -255,8 +273,8 @@ public sealed class ReconciliationPreviewTests
             Guid.NewGuid(), "Operator", owner.Value, ConsoleContextKind.Workspace, Guid.NewGuid(), "tenant", "Tenant", Guid.NewGuid(), "workspace", "Workspace",
             CanWrite ? new HashSet<string> { "resources/read", "resources/write" } : new HashSet<string> { "resources/read" }, [], []));
         public Task<SystemGraphPage> ReadAsync(ResourceScopeRef context, ResourceNamespace ns, string? root, string? cursor, CancellationToken ct) =>
-            Task.FromResult(new SystemGraphPage(Candidates ?? [Node("old", PublicationKind is null ? "ModelProfile" : "Tool"),
-                Node("current", PublicationKind is null ? "ModelProfile" : "Tool")], [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null));
+            Task.FromResult(new SystemGraphPage(Candidates ?? [Node("old", RootKind), Node("current", RootKind)],
+                [], "snapshot", DateTimeOffset.UnixEpoch, "partial", false, false, null));
         public Task<SystemGraphChangeResult> CompareAsync(ResourceScopeRef context, ResourceNamespace ns, string from, string to, CancellationToken ct)
         {
             var agent = Node("agent-v1", "AgentRevision");
@@ -276,7 +294,7 @@ public sealed class ReconciliationPreviewTests
                 return Task.FromException<ReconciliationExecutionResult>(new HttpRequestException("private-error-detail"));
             if (PublicationKind is not null)
                 return Task.FromResult(new ReconciliationExecutionResult(request.OperationId, "completed",
-                    [new("source-v1", "publish", "published", Publication: "2.0.0")]));
+                    [new("source-v1", PublicationAction, "published", Publication: SuccessorVersion)]));
             return Task.FromResult(StartRunning
                 ? Result(request.OperationId, "running", "running") : Result(request.OperationId, "completed", "published", "2.0.0"));
         }

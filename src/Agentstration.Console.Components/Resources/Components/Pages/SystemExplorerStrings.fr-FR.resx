@@ -94,12 +94,14 @@
   <data name="ReconAuthoringSource" xml:space="preserve"><value>Définition actuelle du consommateur</value></data>
   <data name="ReconPreviewHelp" xml:space="preserve"><value>La revue du plan laisse les ressources sélectionnées inchangées.</value></data>
   <data name="ReconAdoptionSelectionHelp" xml:space="preserve"><value>Pour adopter un Model Profile, sélectionnez une révision de l’Agent et un Flow publié. Pour publier un relais, comparez deux générations de son Tool source et sélectionnez la publication précédente du relais. Pour adopter un relais publié, comparez les deux Tools du relais et sélectionnez une publication du ToolSet. Saisissez la nouvelle version à publier.</value></data>
+  <data name="ReconAgentToolSetSelectionHelp" xml:space="preserve"><value>Préparez l’Agent avec la version cible du ToolSet, puis sélectionnez la révision de l’Agent qui utilise la version précédente.</value></data>
   <data name="ReconExecutable" xml:space="preserve"><value>Les actions vérifiées sont prêtes à être confirmées.</value></data>
   <data name="ReconExecute" xml:space="preserve"><value>Exécuter le plan examiné</value></data>
   <data name="ReconConfirmExecution" xml:space="preserve"><value>Confirmer l’exécution</value></data>
   <data name="ReconExecutionConfirmMessage" xml:space="preserve"><value>Le plan confirmé peut adopter le Model Profile et publier la version du Flow sélectionné. Les révisions déjà publiées sont conservées. L’activation et la vérification de disponibilité des Workers restent des opérations distinctes.</value></data>
   <data name="ReconToolSetConfirmMessage" xml:space="preserve"><value>Publier la nouvelle version du ToolSet avec le relais vérifié. Les versions et consommateurs existants conservent leurs liaisons actuelles.</value></data>
   <data name="ReconToolRelayConfirmMessage" xml:space="preserve"><value>Publier la nouvelle version du relais pour la génération vérifiée du Tool source. Les versions et consommateurs existants conservent leurs liaisons actuelles.</value></data>
+  <data name="ReconAgentToolSetConfirmMessage" xml:space="preserve"><value>Publier la révision préparée de l’Agent avec la version vérifiée du ToolSet. Les révisions existantes conservent leurs liaisons. L’activation du Worker est une opération distincte.</value></data>
   <data name="ReconOutcomes" xml:space="preserve"><value>Résultats de l’exécution</value></data>
   <data name="ReconRefreshExecution" xml:space="preserve"><value>Actualiser l’état</value></data>
   <data name="ReconRetryExecution" xml:space="preserve"><value>Reprendre l’opération</value></data>
@@ -123,11 +125,13 @@
   <data name="ReconFlowPublicationReady" xml:space="preserve"><value>Publier la version sélectionnée du Flow avec la révision résultante de l’Agent.</value></data>
   <data name="ReconToolSetPublicationReady" xml:space="preserve"><value>Publier la version sélectionnée du ToolSet avec le relais vérifié.</value></data>
   <data name="ReconToolRelayPublicationReady" xml:space="preserve"><value>Publier la version sélectionnée du relais pour la génération vérifiée du Tool source.</value></data>
+  <data name="ReconAgentToolSetAdoptionReady" xml:space="preserve"><value>Publier la révision préparée de l’Agent avec la version vérifiée du ToolSet.</value></data>
   <data name="ReconMissingPublication" xml:space="preserve"><value>Une action précédente n’a pas produit la publication requise.</value></data>
   <data name="ReconAdoptionRefused" xml:space="preserve"><value>La famille Agent a refusé l’adoption.</value></data>
   <data name="ReconPublicationRefused" xml:space="preserve"><value>La famille Flow a refusé la publication.</value></data>
   <data name="ReconToolSetPublicationRefused" xml:space="preserve"><value>Le ToolSet n’a pas pu être publié avec le relais vérifié.</value></data>
   <data name="ReconToolRelayPublicationRefused" xml:space="preserve"><value>Le relais n’a pas pu être publié pour la génération vérifiée du Tool source.</value></data>
+  <data name="ReconAgentToolSetAdoptionRefused" xml:space="preserve"><value>La révision de l’Agent n’a pas pu être publiée avec la version vérifiée du ToolSet.</value></data>
   <data name="OpsTitle" xml:space="preserve"><value>Données opérationnelles</value></data>
   <data name="OpsEnable" xml:space="preserve"><value>Activer la supervision en direct</value></data>
   <data name="OpsLive" xml:space="preserve"><value>Échantillon autorisé en direct</value></data>

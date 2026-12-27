@@ -36,6 +36,7 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     internal DbSet<TriggerOccurrenceRow> TriggerOccurrences => Set<TriggerOccurrenceRow>();
     internal DbSet<ResourceAccessPolicyRow> ResourceAccessPolicies => Set<ResourceAccessPolicyRow>();
     internal DbSet<AgentModelProfileAdoptionReceiptRow> AgentModelProfileAdoptionReceipts => Set<AgentModelProfileAdoptionReceiptRow>();
+    internal DbSet<AgentToolSetAdoptionReceiptRow> AgentToolSetAdoptionReceipts => Set<AgentToolSetAdoptionReceiptRow>();
     internal DbSet<ToolSetRelayAdoptionReceiptRow> ToolSetRelayAdoptionReceipts => Set<ToolSetRelayAdoptionReceiptRow>();
     internal DbSet<ToolRelayPublicationReceiptRow> ToolRelayPublicationReceipts => Set<ToolRelayPublicationReceiptRow>();
 
@@ -86,6 +87,10 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
         adoption.ToTable("AgentModelProfileAdoptionReceipts");
         adoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
         adoption.Property(value => value.OwnerScopeRef).HasMaxLength(128);
+        var agentToolSetAdoption = modelBuilder.Entity<AgentToolSetAdoptionReceiptRow>();
+        agentToolSetAdoption.ToTable("AgentToolSetAdoptionReceipts");
+        agentToolSetAdoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
+        agentToolSetAdoption.Property(value => value.OwnerScopeRef).HasMaxLength(128);
         var toolSetAdoption = modelBuilder.Entity<ToolSetRelayAdoptionReceiptRow>();
         toolSetAdoption.ToTable("ToolSetRelayAdoptionReceipts");
         toolSetAdoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
@@ -123,7 +128,7 @@ public sealed partial class PostgreSqlResourceStore(
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore
+    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore, IAgentToolSetAdoptionStore, IToolSetRelayAdoptionStore, IToolRelayPublicationStore
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -417,33 +422,52 @@ public sealed partial class PostgreSqlResourceStore(
     public async Task<StoredResource<T>> CreateImmutableAsync<T>(T resource, CancellationToken cancellationToken) where T : Resource
     {
         resource = await ApplyGovernanceAsync(resource, null, cancellationToken);
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var etag = NewETag();
         var now = timeProvider.GetUtcNow();
         var uid = Guid.NewGuid();
         var scopeRef = ResolveWriteScopeRef(resource);
         EnsureCanWrite(scopeRef);
-        var scope = await RequireScopeAsync(context, scopeRef, cancellationToken);
         var versioned = ApplySystemState(resource, uid, scopeRef, etag);
-        context.Documents.Add(new ControlPlaneDocument
+        var suffixed = IsSuffixedAgentRevision(resource);
+        if (suffixed)
         {
-            StorageKey = uid.ToString("N"),
-            Uid = uid,
-            Kind = resource.Kind,
-            Name = resource.Metadata.Name,
-            Namespace = resource.Namespace.Value,
-            ScopeId = scope.Id,
-            Scope = scope,
-            Payload = JsonSerializer.Serialize(versioned, JsonOptions),
-            ETag = etag,
-            UpdatedAt = now
-        });
-        try { await SaveAsync(context, cancellationToken); }
-        catch (ResourceConcurrencyException exception) { throw new ResourceConcurrencyException($"Immutable resource '{resource.Kind}/{resource.Metadata.Name}' already exists: {exception.Message}"); }
+            await using var strategyContext = await contextFactory.CreateDbContextAsync(cancellationToken);
+            await strategyContext.Database.CreateExecutionStrategy().ExecuteAsync(PersistAsync, cancellationToken);
+        }
+        else
+        {
+            await PersistAsync(cancellationToken);
+        }
         if (versioned.Governance.AppliedBy is not null)
             governanceContext.ObserveBootstrapCreation(scopeRef, versioned.Namespace, versioned.Kind, versioned.Name, uid);
         await AuditReconciliationAsync(versioned.Governance, cancellationToken);
         return new StoredResource<T>(versioned, etag, now);
+
+        async Task PersistAsync(CancellationToken ct)
+        {
+            await using var context = await contextFactory.CreateDbContextAsync(ct);
+            await using var transaction = suffixed
+                ? await context.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct) : null;
+            var scope = await RequireScopeAsync(context, scopeRef, ct);
+            if (suffixed && resource is AgentRevision revision)
+                await EnsureAgentToolSetAdoptionSlotAsync(context, scope, revision, ct);
+            context.Documents.Add(new ControlPlaneDocument
+            {
+                StorageKey = uid.ToString("N"),
+                Uid = uid,
+                Kind = resource.Kind,
+                Name = resource.Metadata.Name,
+                Namespace = resource.Namespace.Value,
+                ScopeId = scope.Id,
+                Scope = scope,
+                Payload = JsonSerializer.Serialize(versioned, JsonOptions),
+                ETag = etag,
+                UpdatedAt = now
+            });
+            try { await SaveAsync(context, ct); }
+            catch (ResourceConcurrencyException exception) { throw new ResourceConcurrencyException($"Immutable resource '{resource.Kind}/{resource.Metadata.Name}' already exists: {exception.Message}"); }
+            if (transaction is not null) await transaction.CommitAsync(ct);
+        }
     }
 
     public async Task DeleteAsync(ResourceKey key, string? ifMatch, CancellationToken cancellationToken)
@@ -877,6 +901,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.AddDbContextFactory<ResourceManagementDbContext>(options => options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "management").EnableRetryOnFailure()).AddInterceptors(new UtcDateTimeOffsetInterceptor()));
         services.AddSingleton<IResourceStore, PostgreSqlResourceStore>();
         services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
+        services.AddSingleton<IAgentToolSetAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IToolSetRelayAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IToolRelayPublicationStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentResourceQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());

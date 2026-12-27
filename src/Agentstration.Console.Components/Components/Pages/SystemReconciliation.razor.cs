@@ -248,8 +248,12 @@ public partial class SystemReconciliation
         }
     }
 
+    private bool ComparingToolSetPublications => candidates.Any(node => node.Id == from && node is { Identity.Kind: "ToolSet", State: "publication" })
+        && candidates.Any(node => node.Id == to && node is { Identity.Kind: "ToolSet", State: "publication" });
+
     private string ExecutionConfirmationMessage => T(review?.Steps switch
     {
+        [{ Reason: "agent-tool-set-adoption-reviewed" }] => "ReconAgentToolSetConfirmMessage",
         [{ Reason: "tool-relay-publication-reviewed" }] => "ReconToolRelayConfirmMessage",
         [{ Reason: "tool-set-publication-reviewed" }] => "ReconToolSetConfirmMessage",
         _ => "ReconExecutionConfirmMessage"
@@ -293,6 +297,7 @@ public partial class SystemReconciliation
         "flow-publication-reviewed" => "ReconFlowPublicationReady",
         "tool-set-publication-reviewed" => "ReconToolSetPublicationReady",
         "tool-relay-publication-reviewed" => "ReconToolRelayPublicationReady",
+        "agent-tool-set-adoption-reviewed" => "ReconAgentToolSetAdoptionReady",
         "agent-adoption-policy-unavailable" => "ReconAgentUnavailable",
         "conditional-family-command-unavailable" => "ReconConditionalUnavailable",
         "source-unavailable" or "selection-unavailable" => "ReconUnavailable",
@@ -306,6 +311,7 @@ public partial class SystemReconciliation
         "flow-publication-refused" => "ReconPublicationRefused",
         "tool-set-publication-refused" => "ReconToolSetPublicationRefused",
         "tool-relay-publication-refused" => "ReconToolRelayPublicationRefused",
+        "agent-tool-set-adoption-refused" => "ReconAgentToolSetAdoptionRefused",
         "review-stale" => "ReconStaleExecution",
         _ => "ReconUnknown"
     });

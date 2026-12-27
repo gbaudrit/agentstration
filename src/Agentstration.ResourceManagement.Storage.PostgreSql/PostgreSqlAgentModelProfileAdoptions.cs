@@ -91,7 +91,7 @@ public sealed partial class PostgreSqlResourceStore
             return AdoptionConflict(evidence, "resource_evidence_changed");
         if (agent.Governance.IsManaged || source.Governance.IsManaged)
             return new(new(evidence, new(AgentModelProfileAdoptionStatus.Unsupported, "managed_agent")), false);
-        if (!await CanUseAdoptionProfileAsync(context, agentRow.Scope, profileRow, evidence.ProfileAccessPolicyETag, cancellationToken))
+        if (!await CanUseAdoptionResourceAsync(context, agentRow.Scope, profileRow, evidence.ProfileAccessPolicyETag, cancellationToken))
             return new(new(evidence, new(AgentModelProfileAdoptionStatus.Denied, "profile_access_denied")), false);
 
         AgentModelProfileAdoptionReceipt receipt;
@@ -193,17 +193,17 @@ public sealed partial class PostgreSqlResourceStore
         && evidence.PinnedProfile.ScopeRef == evidence.ProposedProfile.Scope && evidence.PinnedProfile.Namespace == evidence.ProposedProfile.Namespace
         && evidence.PinnedProfile.Name == evidence.ProposedProfile.Name;
 
-    private static async Task<bool> CanUseAdoptionProfileAsync(ResourceManagementDbContext context, ResourceScopeRow owner,
-        ControlPlaneDocument profile, string? policyETag, CancellationToken cancellationToken)
+    private static async Task<bool> CanUseAdoptionResourceAsync(ResourceManagementDbContext context, ResourceScopeRow owner,
+        ControlPlaneDocument resource, string? policyETag, CancellationToken cancellationToken)
     {
-        if (profile.ScopeId == owner.Id) return policyETag is null;
+        if (resource.ScopeId == owner.Id) return policyETag is null;
         var scopes = await VisibleScopeIdsAsync(context, owner, cancellationToken);
-        if (!scopes.Contains(profile.ScopeId)) return false;
+        if (!scopes.Contains(resource.ScopeId)) return false;
         var policy = await context.ResourceAccessPolicies.FromSqlInterpolated($"""
-            SELECT * FROM management."ResourceAccessPolicies" WHERE "ResourceUid" = {profile.Uid} FOR SHARE
+            SELECT * FROM management."ResourceAccessPolicies" WHERE "ResourceUid" = {resource.Uid} FOR SHARE
             """).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-        if (policy is null || policy.ETag != policyETag || !MatchesAccessIdentity(policy, profile)) return false;
-        var propagationScopes = scopes.Skip(1).TakeWhile(value => value != profile.ScopeId).ToArray();
+        if (policy is null || policy.ETag != policyETag || !MatchesAccessIdentity(policy, resource)) return false;
+        var propagationScopes = scopes.Skip(1).TakeWhile(value => value != resource.ScopeId).ToArray();
         var propagationTargets = await context.ResourceScopes.AsNoTracking().Where(value => propagationScopes.Contains(value.Id))
             .Select(value => value.Ref).ToArrayAsync(cancellationToken);
         var grants = JsonSerializer.Deserialize<ResourceAccessGrant[]>(policy.GrantsJson, JsonOptions) ?? [];

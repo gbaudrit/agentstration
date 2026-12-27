@@ -41,6 +41,24 @@ namespace Agentstration.ResourceManagement.Storage.PostgreSql.Migrations
                     b.ToTable("AgentModelProfileAdoptionReceipts", "management");
                 });
 
+            modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.AgentToolSetAdoptionReceiptRow", b =>
+                {
+                    b.Property<string>("OwnerScopeRef")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<Guid>("ActionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("OwnerScopeRef", "ActionId");
+
+                    b.ToTable("AgentToolSetAdoptionReceipts", "management");
+                });
+
             modelBuilder.Entity("Agentstration.ResourceManagement.Storage.PostgreSql.ControlPlaneDocument", b =>
                 {
                     b.Property<string>("StorageKey")

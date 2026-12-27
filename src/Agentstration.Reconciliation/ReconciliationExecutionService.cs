@@ -25,10 +25,10 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
                 var reviewed = await preview.ReviewAsync(request.Review, cancellationToken);
                 if (!string.Equals(reviewed.Preview.Digest, request.ExpectedDigest, StringComparison.Ordinal))
                     throw new ReconciliationPreviewException("reconciliation_review_stale");
-                if ((reviewed.Cohort?.Owner ?? reviewed.ToolSet?.Owner ?? reviewed.ToolRelay?.Owner)?.Value != key.Scope)
+                if ((reviewed.Cohort?.Owner ?? reviewed.ToolSet?.Owner ?? reviewed.ToolRelay?.Owner ?? reviewed.AgentToolSet?.Owner)?.Value != key.Scope)
                     throw new ReconciliationPreviewException("reconciliation_execution_unavailable");
                 var initial = new Plan(fingerprint, reviewed.Cohort, Guid.NewGuid(),
-                    reviewed.Cohort is null ? null : Guid.NewGuid(), reviewed.ToolSet, reviewed.ToolRelay);
+                    reviewed.Cohort is null ? null : Guid.NewGuid(), reviewed.ToolSet, reviewed.ToolRelay, reviewed.AgentToolSet);
                 entry = await store.GetOrCreateAsync(key, JsonSerializer.Serialize(initial, Json),
                     Serialize(new State(new("pending"), reviewed.Cohort is null ? null : new("pending"))), cancellationToken);
             }
@@ -83,6 +83,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             // even if the request stopped after publication and before writing this checkpoint.
             var outcome = plan switch
             {
+                { AgentToolSet: { } agentToolSet } => await families.AdoptAgentToolSetAsync(agentToolSet, plan.FirstActionId, cancellationToken),
                 { ToolRelay: { } relay } => await families.PublishToolRelayAsync(relay, plan.FirstActionId, cancellationToken),
                 { ToolSet: { } toolSet } => await families.PublishToolSetAsync(toolSet, plan.FirstActionId, cancellationToken),
                 _ when action == Action.First => await families.AdoptAsync(plan.Cohort!, plan.FirstActionId, cancellationToken),
@@ -152,6 +153,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
     {
         var visible = plan switch
         {
+            { AgentToolSet: { } agentToolSet } => await families.IsAgentToolSetVisibleAsync(agentToolSet, ct),
             { ToolRelay: { } relay } => await families.IsToolRelayVisibleAsync(relay, ct),
             { ToolSet: { } toolSet } => await families.IsToolSetVisibleAsync(toolSet, ct),
             _ => await families.IsVisibleAsync(plan.Cohort!, ct)
@@ -169,7 +171,8 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
         if (request.OperationId == Guid.Empty || request.ExpectedDigest is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit)
             || review is null || review.From is null or { Length: > 512 } || review.To is null or { Length: > 512 }
             || review.Consumers is not { Count: 1 or 2 } || review.Consumers.Any(id => id is null or { Length: > 512 })
-            || review.TargetVersions is not { Count: 1 } || review.TargetVersions.Any(pair => pair.Key.Length > 512 || pair.Value is null or { Length: > 128 }))
+            || (review.Consumers.Count == 2 && review.TargetVersions?.Count != 1) || review.TargetVersions?.Count > 1
+            || review.TargetVersions?.Any(pair => pair.Key.Length > 512 || pair.Value is null or { Length: > 128 }) == true)
             throw new ReconciliationPreviewException("reconciliation_request_invalid");
         return JsonSerializer.Serialize(new
         {
@@ -178,7 +181,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             review.To,
             review.Namespace,
             Consumers = review.Consumers.Order(StringComparer.Ordinal).ToArray(),
-            Versions = review.TargetVersions.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray()
+            Versions = review.TargetVersions?.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray() ?? []
         }, Json);
     }
 
@@ -212,6 +215,9 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             if (first.Status == "pending") first = new("cancelled");
             if (second?.Status == "pending") second = state.CancelRequested ? new("cancelled") : new("blocked", "prerequisite-not-published");
         }
+        if (plan.AgentToolSet is { } agentToolSet)
+            return new(operationId, status,
+                [new(agentToolSet.Selection.SourceRevision.Id, "adopt", first.Status, first.Reason, first.Publication)]);
         if ((plan.ToolRelay?.Selection.PreviousPublication.Id ?? plan.ToolSet?.Selection.ToolSetVersion.Id) is { } selectedPublication)
             return new(operationId, status,
                 [new(selectedPublication, "publish", first.Status, first.Reason, first.Publication)]);
@@ -226,9 +232,10 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
     private static Plan ReadPlan(ReconciliationExecutionEntry entry)
     {
         var plan = Deserialize<Plan>(entry.PlanJson);
-        if (plan is not ({ Cohort: not null, ToolSet: null, ToolRelay: null, SecondActionId: not null }
-            or { Cohort: null, ToolSet: not null, ToolRelay: null }
-            or { Cohort: null, ToolSet: null, ToolRelay: not null }))
+        if (plan is not ({ Cohort: not null, ToolSet: null, ToolRelay: null, AgentToolSet: null, SecondActionId: not null }
+            or { Cohort: null, ToolSet: not null, ToolRelay: null, AgentToolSet: null, SecondActionId: null }
+            or { Cohort: null, ToolSet: null, ToolRelay: not null, AgentToolSet: null, SecondActionId: null }
+            or { Cohort: null, ToolSet: null, ToolRelay: null, AgentToolSet: not null, SecondActionId: null }))
             throw new ReconciliationPreviewException("reconciliation_operation_unavailable");
         return plan;
     }
@@ -240,7 +247,8 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
     private sealed record Plan(string Fingerprint, ReviewedReconciliationCohort? Cohort,
         [property: JsonPropertyName("agentActionId")] Guid FirstActionId,
         [property: JsonPropertyName("flowActionId")] Guid? SecondActionId,
-        ReviewedToolSetReconciliation? ToolSet = null, ReviewedToolRelayPublication? ToolRelay = null);
+        ReviewedToolSetReconciliation? ToolSet = null, ReviewedToolRelayPublication? ToolRelay = null,
+        ReviewedAgentToolSetAdoption? AgentToolSet = null);
     private sealed record Step(string Status, string? Reason = null, string? Publication = null, string? ContinuationEvidence = null);
     private sealed record Attempt(Guid Id, DateTimeOffset ExpiresAt);
     private sealed record State([property: JsonPropertyName("agent")] Step First,

@@ -501,3 +501,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 358. [ADR-0358 — Reconciliation publishes ToolSets with reviewed relays](0358-reconciliation-publishes-toolsets-with-reviewed-relays.md)
 
 359. [ADR-0359 — Reconciliation publishes reviewed Tool relay versions](0359-reconciliation-publishes-reviewed-tool-relay-versions.md)
+
+360. [ADR-0360 — Reconciliation publishes prepared Agent ToolSet adoptions](0360-reconciliation-publishes-prepared-agent-toolset-adoptions.md)

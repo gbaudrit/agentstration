@@ -238,6 +238,77 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         }
     }
 
+    public async Task<ReviewedAgentToolSetAdoption?> ReviewAgentToolSetAsync(ReconciliationAgentToolSetSelection selection, CancellationToken ct)
+    {
+        var agent = selection.PreparedAgent;
+        var revision = selection.SourceRevision;
+        var toolSet = selection.TargetToolSet.Identity;
+        var owner = agent.Identity.OwnerScope;
+        var ns = agent.Identity.Namespace;
+        if (owner != scopes.DefaultScopeRef(AgentResourceKinds.Agent) || revision.Identity.OwnerScope != owner
+            || revision.Identity.Namespace != ns || toolSet.OwnerScope != owner || toolSet.Namespace != ns
+            || selection.PreviousToolSet.Identity != toolSet
+            || selection.PreviousToolSet.Evidence is not { Publication: { } previousVersion, PublicationUid: { } previousUid, Hash: { } previousHash }
+            || selection.TargetToolSet.Evidence is not { Publication: { } targetVersion, PublicationUid: { } targetUid, Hash: { } targetHash })
+            return null;
+
+        try
+        {
+            var evidence = await agents.ReviewToolSetAdoptionAsync(owner, ns, agent.Identity.Name, revision.Identity.Name,
+                toolSet.Name, previousVersion, targetVersion, ct);
+            if (!Matches(agent, evidence.Agent) || agent.Evidence?.Generation != evidence.Agent.Generation
+                || !Matches(revision, evidence.SourceRevision) || revision.Evidence?.Hash != evidence.SourceDefinitionHash
+                || evidence.ToolSet.Uid != toolSet.ResourceUid || evidence.PreviousToolSet.Uid != previousUid
+                || evidence.TargetToolSet.Uid != targetUid || evidence.PreviousHash != previousHash || evidence.TargetHash != targetHash)
+                return null;
+            return new(owner, selection, JsonSerializer.Serialize(evidence, Json));
+        }
+        catch (Exception exception) when (IsAgentToolSetRefusal(exception))
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> IsAgentToolSetVisibleAsync(ReviewedAgentToolSetAdoption review, CancellationToken ct)
+    {
+        if (scopes.DefaultScopeRef(AgentResourceKinds.Agent) != review.Owner) return false;
+        var context = await graphAuthorization.GetContextAsync(ct);
+        var selected = review.Selection;
+        foreach (var identity in new[] { selected.PreparedAgent.Identity, selected.SourceRevision.Identity, selected.TargetToolSet.Identity })
+        {
+            var access = await graphAuthorization.EvaluateAsync(identity, context, ct);
+            if (!access.Discover || !access.InspectBindings) return false;
+        }
+        return true;
+    }
+
+    public async Task<ReconciliationFamilyOutcome> AdoptAgentToolSetAsync(ReviewedAgentToolSetAdoption review, Guid actionId, CancellationToken ct)
+    {
+        var evidence = Deserialize<AgentToolSetAdoptionEvidence>(review.Evidence);
+        try
+        {
+            await agents.AdoptToolSetAsync(actionId, evidence, ct);
+            return new("published", Publication: evidence.Agent.Generation.ToString(CultureInfo.InvariantCulture));
+        }
+        catch (AgentToolSetAdoptionReceiptAccessException)
+        {
+            // The immutable revision exists. A caller who can no longer read the receipt cannot turn it into a refusal.
+            throw new ReconciliationPreviewException("reconciliation_execution_forbidden");
+        }
+        catch (Exception exception) when (IsAgentToolSetRefusal(exception))
+        {
+            return new("blocked", "agent-tool-set-adoption-refused");
+        }
+        catch (Exception exception) when (exception is System.Data.Common.DbException or Microsoft.EntityFrameworkCore.DbUpdateException)
+        {
+            return new("retry-required", "action-result-unavailable");
+        }
+    }
+
+    private static bool IsAgentToolSetRefusal(Exception exception) => exception is AgentDefinitionValidationException
+        or ResourceReferenceAmbiguousException or ResourceReferenceOutsideScopeException
+        || IsReviewRefusal(exception);
+
     private static ReconciliationFamilyOutcome AgentOutcome(AgentModelProfileAdoptionResult result) => result.Status switch
     {
         AgentModelProfileAdoptionStatus.Published when result.Publication is { } published =>

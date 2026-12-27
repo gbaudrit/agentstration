@@ -140,7 +140,8 @@ public sealed partial class AgentManagementService
                     ModelProfilePin = pin
                 },
                 CreatedAt = timeProvider.GetUtcNow(),
-                ModelProfileAdoptionSource = source.Value.Uid
+                ModelProfileAdoptionSource = source.Value.Uid,
+                ToolSetAdoptionSource = null
             };
         }
 

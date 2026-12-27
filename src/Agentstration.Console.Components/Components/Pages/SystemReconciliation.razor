@@ -32,6 +32,10 @@ else
         {
             <p>@T("ReconAdoptionSelectionHelp")</p>
         }
+        @if (ComparingToolSetPublications && consumers.Any(node => node.Identity.Kind == "AgentRevision"))
+        {
+            <p>@T("ReconAgentToolSetSelectionHelp")</p>
+        }
         @foreach (var node in consumers)
         {
             <div class="recon-consumer" @key="node.Id"><label><input type="checkbox" checked="@selected.Contains(node.Id)" disabled="@ReviewLocked" @onchange="args => Select(node.Id, args.Value is true)" /> @NodeLabel(node)</label>

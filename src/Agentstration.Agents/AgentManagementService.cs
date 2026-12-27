@@ -227,8 +227,8 @@ public sealed partial class AgentManagementService(
         if (existing is not null)
         {
             if (Matches(existing.Value, agent.Value, resolved)) return existing;
-            if (existing.Value.AgentUid == agent.Value.Uid && existing.Value.ModelProfileAdoptionSource is not null)
-                throw new ResourceConcurrencyException("This Agent generation already has a Model Profile adoption revision.");
+            if (existing.Value.AgentUid == agent.Value.Uid && AdoptionRevisionConflict(existing.Value) is { } canonicalConflict)
+                throw canonicalConflict;
             revisionName = suffixedName;
             revisionAddress = ScopedResourceAddress.Create(ownerScopeRef, @namespace, AgentResourceKinds.AgentRevision, revisionName);
             existing = await GetRevisionInternalAsync(revisionAddress, cancellationToken);
@@ -239,10 +239,10 @@ public sealed partial class AgentManagementService(
             }
         }
         else if (await GetRevisionInternalAsync(revisionAddress with { Name = suffixedName }, cancellationToken) is { } suffixed
-            && suffixed.Value.AgentUid == agent.Value.Uid && suffixed.Value.ModelProfileAdoptionSource is not null)
+            && suffixed.Value.AgentUid == agent.Value.Uid && AdoptionRevisionConflict(suffixed.Value) is { } suffixedConflict)
         {
             if (Matches(suffixed.Value, agent.Value, resolved)) return suffixed;
-            throw new ResourceConcurrencyException("This Agent generation already has a Model Profile adoption revision.");
+            throw suffixedConflict;
         }
 
         var revision = new AgentRevision
@@ -309,6 +309,13 @@ public sealed partial class AgentManagementService(
             HostingMode = AgentHostingMode.DedicatedProcess
         }, cancellationToken);
     }
+
+    private static ResourceConcurrencyException? AdoptionRevisionConflict(AgentRevision revision) => revision switch
+    {
+        { ModelProfileAdoptionSource: not null } => new("This Agent generation already has a Model Profile adoption revision."),
+        { ToolSetAdoptionSource: not null } => new("This Agent generation already has a ToolSet adoption revision."),
+        _ => null
+    };
 
     private static bool Matches(AgentRevision revision, AgentResource agent, ResolvedAgentDefinition definition) =>
         revision.AgentUid == agent.Uid

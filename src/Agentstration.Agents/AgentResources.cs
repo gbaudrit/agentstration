@@ -107,6 +107,8 @@ public sealed record AgentRevision : Resource
     public required ProvisioningState ProvisioningState { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ModelProfileAdoptionSource { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ToolSetAdoptionSource { get; init; }
 
     public static string NameFor(string agentName, long generation, Guid? agentUid = null)
     {

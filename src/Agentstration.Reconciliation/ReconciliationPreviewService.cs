@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Agentstration.Reconciliation.Contracts;
@@ -18,7 +19,7 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
         (await ReviewAsync(request, ct)).Preview;
 
     internal async Task<(ReconciliationPreview Preview, ReviewedReconciliationCohort? Cohort, ReviewedToolSetReconciliation? ToolSet,
-        ReviewedToolRelayPublication? ToolRelay)> ReviewAsync(
+        ReviewedToolRelayPublication? ToolRelay, ReviewedAgentToolSetAdoption? AgentToolSet)> ReviewAsync(
         ReconciliationPreviewRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -111,6 +112,7 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
         ReviewedReconciliationCohort? cohort = null;
         ReviewedToolSetReconciliation? toolSet = null;
         ReviewedToolRelayPublication? toolRelay = null;
+        ReviewedAgentToolSetAdoption? agentToolSet = null;
         if (executionFamilies is not null && consumers.Length == request.Consumers.Count
             && FirstCohort(request, comparison.Assessment, nodes, steps, relations, blockers) is { } selection)
         {
@@ -156,6 +158,23 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
                 };
             }
         }
+        if (executionFamilies is not null && consumers.Length == request.Consumers.Count
+            && AgentToolSetSelection(request, nodes, steps, blockers) is { } agentToolSetSelection)
+        {
+            agentToolSet = await executionFamilies.ReviewAgentToolSetAsync(agentToolSetSelection, ct);
+            if (agentToolSet is not null)
+            {
+                blockers.Remove("execution-not-available");
+                blockers.Remove("agent-adoption-policy-unavailable");
+                steps[0] = steps[0] with
+                {
+                    Status = "ready",
+                    Reason = "agent-tool-set-adoption-reviewed",
+                    ProposedVersion = agentToolSetSelection.PreparedAgent.Evidence!.Generation!.Value.ToString(CultureInfo.InvariantCulture),
+                    AfterBindings = [new(steps[0].Consumer, agentToolSetSelection.TargetToolSet.Id, "exact-dependency", "definition.toolSets")]
+                };
+            }
+        }
         // Bind only relevant authorized evidence and explicit choices, never the global graph digest
         // or sample time. Unrelated changes therefore need not invalidate an unchanged review.
         var reviewEvidence = new
@@ -174,12 +193,15 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
             FlowEvidence = cohort?.FlowEvidence,
             ToolSetEvidence = toolSet?.Evidence
         };
-        var reviewBytes = toolRelay is null
-            ? JsonSerializer.SerializeToUtf8Bytes(reviewEvidence)
-            : JsonSerializer.SerializeToUtf8Bytes(new { Review = reviewEvidence, RelayEvidence = toolRelay.Evidence });
+        var reviewBytes = agentToolSet is not null
+            ? JsonSerializer.SerializeToUtf8Bytes(new { Review = reviewEvidence, AgentToolSetEvidence = agentToolSet.Evidence })
+            : toolRelay is not null
+                ? JsonSerializer.SerializeToUtf8Bytes(new { Review = reviewEvidence, RelayEvidence = toolRelay.Evidence })
+                : JsonSerializer.SerializeToUtf8Bytes(reviewEvidence);
         var digest = Convert.ToHexString(SHA256.HashData(reviewBytes));
         return (new(digest, finalObservation.Current.ObservedAt, comparison.Assessment, readSet, relations, steps,
-            blockers.ToArray(), cohort is not null || toolSet is not null || toolRelay is not null, false), cohort, toolSet, toolRelay);
+            blockers.ToArray(), cohort is not null || toolSet is not null || toolRelay is not null || agentToolSet is not null, false),
+            cohort, toolSet, toolRelay, agentToolSet);
 
         IReadOnlyList<string> SelectRoots(SystemGraphChangeResult result) =>
             result.Previous.Nodes.Concat(result.Current.Nodes)
@@ -233,6 +255,21 @@ public sealed class ReconciliationPreviewService(ISystemGraphImpactService impac
 
     private static string AuthoringRoot(SystemGraphNode node) =>
         node.Identity.Kind == "AgentRevision" ? node.Id : SystemGraphIds.Definition(node.Identity.ResourceUid);
+
+    private static ReconciliationAgentToolSetSelection? AgentToolSetSelection(ReconciliationPreviewRequest request,
+        IReadOnlyDictionary<string, SystemGraphNode> nodes, IReadOnlyList<ReconciliationPreviewStep> steps, SortedSet<string> blockers)
+    {
+        if (steps.Count != 1 || request.From == request.To || request.TargetVersions is { Count: > 0 }
+            || blockers.Any(reason => reason is not ("partial-coverage" or "execution-not-available" or "agent-adoption-policy-unavailable"))
+            || steps[0] is not { Identity.Kind: "AgentRevision", Action: "adopt", AuthoringSource: { Identity.Kind: "Agent", Evidence.Generation: > 0 } agent }
+            || !nodes.TryGetValue(request.From, out var from) || from is not { State: "publication", Identity.Kind: "ToolSet" }
+            || !nodes.TryGetValue(request.To, out var to) || to.State != "publication" || from.Identity != to.Identity
+            || nodes[steps[0].Consumer] is not { State: "publication" } revision
+            || !steps[0].BeforeBindings.Any(edge => edge.Target == from.Id && edge.Kind == "exact-dependency" && edge.SourceField == "definition.toolSets"))
+            return null;
+
+        return new(from, to, agent, revision);
+    }
 
     private static ReconciliationToolRelaySelection? ToolRelaySelection(ReconciliationPreviewRequest request, string assessment,
         IReadOnlyDictionary<string, SystemGraphNode> nodes, IReadOnlyList<ReconciliationPreviewStep> steps, SortedSet<string> blockers)
