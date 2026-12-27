@@ -294,7 +294,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var expiredApprovals = await restarted.Assignments.ListDueDeferredToolsAsync(now.AddMinutes(2), 500, default);
         Assert.HasCount(57, expiredApprovals);
 
-        restarted.Operations.ToolEffect = _ => JsonSerializer.SerializeToElement(new { answer = 42 });
+        restarted.Operations.DeferredResponse = _ => JsonSerializer.SerializeToElement(new { answer = 42 });
         var scopes = new ControlledExecutionScope((_, _) => ValueTask.CompletedTask);
         await DeferredExecutor(restarted, suspended.Materials, scopes).DrainAsync(default);
         Assert.AreEqual(1, restarted.Operations.ToolInvocations);

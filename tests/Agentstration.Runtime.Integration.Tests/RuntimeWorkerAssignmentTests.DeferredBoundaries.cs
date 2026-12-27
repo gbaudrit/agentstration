@@ -187,7 +187,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         await suspension.SendAsync(default);
         var scopes = new ControlledExecutionScope((_, _) => ValueTask.CompletedTask);
         var executor = DeferredExecutor(fixture, suspension.Materials, scopes);
-        fixture.Operations.ToolEffect = request =>
+        fixture.Operations.DeferredResponse = request =>
         {
             // Return despite cancellation, one second past the attempt budget but within the total and Run budgets.
             fixture.Clock.Advance(request.InvocationOwner!.ExpiresAt - fixture.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
@@ -222,7 +222,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var scope = suspension.Proof.ExecutionScopeRef;
         var store = fixture.Assignments;
         var scopes = new ControlledExecutionScope((_, _) => ValueTask.CompletedTask);
-        fixture.Operations.ToolEffect = _ => JsonSerializer.SerializeToElement(new { answer = 42 });
+        fixture.Operations.DeferredResponse = _ => JsonSerializer.SerializeToElement(new { answer = 42 });
 
         // Both authorities must observe the same eligible revision before either tries to acquire it.
         var readers = 0;
