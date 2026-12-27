@@ -1,8 +1,11 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Flows.Storage.Sqlite;
 using Agentstration.Resources;
+using Microsoft.EntityFrameworkCore;
 
 namespace Agentstration.Application.Tests;
 
@@ -29,10 +32,13 @@ public sealed partial class FlowTests
             fixture.Service.PublishAgentAdoptionAsync(actionId, evidence, successor, default))));
         var result = attempts[0];
         Assert.IsTrue(attempts.All(attempt => attempt.ETag == result.ETag));
-        Assert.AreEqual("1.1.0", result.Value.Version);
-        Assert.AreEqual(flow.Value.Uid, result.Value.ResourceUid);
-        Assert.AreEqual(successor, ((DirectFlowDefinition)result.Value.Definition).Target);
-        Assert.AreEqual(FlowDefinitionHash.Compute(result.Value.Definition), result.Value.DefinitionHash);
+        Assert.AreEqual("1.1.0", result.Version);
+        var publication = await fixture.Repository.GetVersionExactAsync(evidence.Owner, evidence.Flow, result.Version, default);
+        Assert.IsNotNull(publication);
+        Assert.AreEqual(flow.Value.Uid, publication.Value.ResourceUid);
+        Assert.AreEqual(successor, ((DirectFlowDefinition)publication.Value.Definition).Target);
+        Assert.AreEqual(FlowDefinitionHash.Compute(publication.Value.Definition), result.DefinitionHash);
+        Assert.AreEqual(publication.ETag, result.ETag);
         Assert.AreEqual(2, (await fixture.Repository.ListVersionsExactAsync(evidence.Owner, evidence.Flow, default)).Count);
 
         var retained = await fixture.Repository.GetVersionExactAsync(evidence.Owner, evidence.Flow, source.Value.Version, default);
@@ -43,9 +49,26 @@ public sealed partial class FlowTests
         Assert.AreEqual(source.Value.Version, unchanged?.Value.ActiveVersion);
 
         await fixture.Repository.UpdateAsync(flow.Value with { Description = "Later authoring edit" }, flow.ETag, default);
-        var restarted = new FlowService(new SqliteFlowRepository(fixture.ContextFactory, TimeProvider.System), TimeProvider.System,
-            [], new TestSchemaBindingResolver(), agentReferences: resolver);
-        Assert.AreEqual(result.ETag, (await restarted.PublishAgentAdoptionAsync(actionId, evidence, successor, default)).ETag);
+        await using var context = await fixture.ContextFactory.CreateDbContextAsync();
+        const string readReceipt = """SELECT "Payload" AS "Value" FROM "FlowResources" WHERE "Kind" = 'agentAdoptionReceipt'""";
+        var payload = await context.Database.SqlQueryRaw<string>(readReceipt).SingleAsync();
+        Assert.DoesNotContain("authored fixture note", payload);
+        Assert.AreEqual("authored fixture note", publication.Value.Metadata["note"]);
+
+        // Earlier development builds stored the publication inside the receipt. Startup repairs that payload in place.
+        var legacy = JsonNode.Parse(payload)!.AsObject();
+        legacy["publication"] = JsonSerializer.SerializeToNode(publication, JsonSerializerOptions.Web);
+        var legacyPayload = legacy.ToJsonString();
+        Assert.Contains("authored fixture note", legacyPayload);
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "FlowResources" SET "Payload" = {legacyPayload} WHERE "Kind" = 'agentAdoptionReceipt'
+            """);
+        var repository = new SqliteFlowRepository(fixture.ContextFactory, TimeProvider.System);
+        await repository.InitializeAsync(default);
+        var repaired = await context.Database.SqlQueryRaw<string>(readReceipt).SingleAsync();
+        Assert.DoesNotContain("authored fixture note", repaired);
+        var restarted = new FlowService(repository, TimeProvider.System, [], new TestSchemaBindingResolver(), agentReferences: resolver);
+        Assert.AreEqual(result, await restarted.PublishAgentAdoptionAsync(actionId, evidence, successor, default));
         var conflict = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => fixture.Service.PublishAgentAdoptionAsync(
             actionId, evidence with { TargetVersion = "1.2.0" }, successor, default));
         Assert.AreEqual("flow_agent_adoption_conflict", conflict.Code);
@@ -53,6 +76,12 @@ public sealed partial class FlowTests
         var denied = await Assert.ThrowsExactlyAsync<FlowValidationException>(() => fixture.Service.PublishAgentAdoptionAsync(
             actionId, evidence, successor, default));
         Assert.AreEqual("flow_agent_adoption_denied", denied.Code);
+
+        await repository.DeleteExactAsync(evidence.Owner, evidence.Flow, null, default);
+        Assert.IsNull(await repository.GetVersionExactAsync(evidence.Owner, evidence.Flow, result.Version, default));
+        Assert.AreEqual(repaired, await context.Database.SqlQueryRaw<string>(readReceipt).SingleAsync());
+        var technicalReceipt = await repository.FindAgentAdoptionAsync(evidence.Owner, actionId, default);
+        Assert.AreEqual(result, technicalReceipt?.Publication);
     }
 
     [TestMethod]
@@ -83,7 +112,7 @@ public sealed partial class FlowTests
         var scope = ResourceScopeRef.Instance;
         var id = new FlowId("selected-flow");
         var definition = new DirectFlowDefinition(agent);
-        var metadata = new Dictionary<string, string>();
+        var metadata = new Dictionary<string, string> { ["note"] = "authored fixture note" };
         var flow = await repository.CreateAsync(new(scope, id, id.Value, null, "1.0.0", true, "1.0.0",
             definition, metadata, Now, Now), default);
         var publication = await repository.CreateVersionAsync(new(scope, id, "1.0.0", null, definition, metadata, Now,

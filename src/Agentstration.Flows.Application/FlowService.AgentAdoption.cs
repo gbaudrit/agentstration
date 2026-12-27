@@ -39,7 +39,7 @@ public sealed partial class FlowService
     }
 
     // The action ID is stable across retries of the same reviewed publication.
-    public async Task<StoredFlowVersion> PublishAgentAdoptionAsync(Guid actionId, FlowAgentAdoptionEvidence evidence,
+    public async Task<FlowAgentAdoptionPublication> PublishAgentAdoptionAsync(Guid actionId, FlowAgentAdoptionEvidence evidence,
         FlowTargetReference adoptedAgent, CancellationToken ct, FlowAgentAdoptionRevisionStamps? stamps = null)
     {
         DemandAgentAdoptionSupport();
@@ -79,7 +79,7 @@ public sealed partial class FlowService
         var committed = await repository.CommitAgentAdoptionAsync(actionId, evidence, target, ct);
         return committed.FirstCommit ? committed.Receipt.Publication : await ReplayAsync(committed.Receipt);
 
-        async Task<StoredFlowVersion> ReplayAsync(FlowAgentAdoptionReceipt receipt)
+        async Task<FlowAgentAdoptionPublication> ReplayAsync(FlowAgentAdoptionReceipt receipt)
         {
             if (receipt.Evidence != evidence || receipt.AdoptedAgent != target)
                 throw new FlowValidationException("flow_agent_adoption_conflict", "This action identity has different reviewed evidence.");

@@ -3,6 +3,7 @@ using Agentstration.Agents;
 using Agentstration.Identity.Contracts;
 using Agentstration.Models;
 using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
@@ -92,6 +93,7 @@ public sealed class AgentModelProfileAdoptionPersistenceTests
                 var receipt = await adoptions.FindReceiptAsync(Owner, write.ActionId, default);
                 Assert.IsNotNull(receipt);
                 Assert.IsTrue(receipt.Evidence.Matches(write.Evidence));
+                Assert.IsNull(receipt.Evidence.OtherDependencyUseProofs);
                 Assert.AreEqual(result, receipt.Result);
                 var replay = await adoptions.CommitAsync(write, default);
                 Assert.IsFalse(replay.FirstCommit);
@@ -140,6 +142,102 @@ public sealed class AgentModelProfileAdoptionPersistenceTests
         }
     }
 
+    [TestMethod]
+    public async Task AdoptionRejectsRetainedUseChangesBeforeWritingEvenWhenTheResourceStampIsCurrent()
+    {
+        var directory = Directory.CreateTempSubdirectory("agentstration-agent-retained-use-");
+        var connection = $"Data Source={Path.Combine(directory.FullName, "management.db")}";
+        try
+        {
+            await using var provider = Open(connection);
+            var store = provider.GetRequiredService<IResourceStore>();
+            await store.InitializeAsync(default);
+            var tenant = Guid.NewGuid();
+            var workspace = Guid.NewGuid();
+            var owner = ResourceScopeRef.Workspace(workspace);
+            var identity = provider.GetRequiredService<IIdentityStore>();
+            await identity.AddTenantAsync(new(tenant, "adoption", "Adoption", TenantStatus.Active, DateTimeOffset.UnixEpoch), default);
+            await identity.AddWorkspaceAsync(new(workspace, tenant, "adoption", "Adoption", WorkspaceStatus.Active, DateTimeOffset.UnixEpoch), default);
+            var profile = await store.PutExactAsync(owner, new ModelProfileResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = ModelResourceKinds.ModelProfile,
+                Metadata = new() { Name = "offline-model" },
+                ScopeRef = owner,
+                Generation = 1,
+                Definition = new() { DisplayName = "Offline Model", Provider = new("offline"), Model = new() { Name = "deterministic" } }
+            }, null, true, default);
+            var runtime = await store.PutExactAsync(Owner, new RuntimeProfileResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = RuntimeProfileResourceKinds.RuntimeProfile,
+                Metadata = new() { Name = "offline-runtime" },
+                ScopeRef = Owner,
+                Generation = 1,
+                Definition = new() { DisplayName = "Offline Runtime", RuntimeType = "microsoft-agent-framework" }
+            }, null, true, default);
+            var agent = await store.PutExactAsync(owner, new AgentResource
+            {
+                ApiVersion = ResourceApiVersions.CoreV1,
+                Kind = AgentResourceKinds.Agent,
+                Metadata = new() { Name = "adopting-agent" },
+                ScopeRef = owner,
+                Generation = 1,
+                Definition = new()
+                {
+                    DisplayName = "Adopting Agent",
+                    Instructions = "Use the published profile.",
+                    ModelProfile = new(profile.Value.Name, owner),
+                    RuntimeProfile = new(runtime.Value.Name, Owner)
+                }
+            }, null, true, default);
+            var policies = provider.GetRequiredService<IResourceAccessPolicyStore>();
+            var allow = new ResourceAccessPolicy(new(runtime.Value.Uid, Owner, runtime.Value.Namespace, runtime.Value.Kind),
+                [new(owner, [ResourceAccessAction.Discover, ResourceAccessAction.Use])]);
+            var policy = await policies.PutAsync(allow, null, default);
+            var source = await store.CreateImmutableAsync(Revision(agent.Value, Pin(profile.Value), Pin(runtime.Value)), default);
+            var target = await AdvanceProfileAsync(store, profile, 1024);
+            var previousReview = Adoption(agent, source, target, runtime);
+            var adoptions = provider.GetRequiredService<IAgentModelProfileAdoptionStore>();
+            await AssertRejectedAsync(previousReview, AgentModelProfileAdoptionStatus.Conflict);
+            var approved = WithPolicy(previousReview, policy.ETag);
+
+            await policies.DeleteAsync(runtime.Value.Uid, Owner, policy.ETag, default);
+            await AssertRejectedAsync(approved, AgentModelProfileAdoptionStatus.Denied);
+
+            var restored = await policies.PutAsync(allow, null, default);
+            await AssertRejectedAsync(approved, AgentModelProfileAdoptionStatus.Denied);
+            var refreshed = WithPolicy(approved, restored.ETag);
+            var committed = await adoptions.CommitAsync(refreshed, default);
+            Assert.IsTrue(committed.FirstCommit);
+            Assert.AreEqual(AgentModelProfileAdoptionStatus.Published, committed.Receipt.Result.Status);
+            await policies.DeleteAsync(runtime.Value.Uid, Owner, restored.ETag, default);
+            var replay = await adoptions.CommitAsync(refreshed, default);
+            Assert.IsFalse(replay.FirstCommit);
+            Assert.AreEqual(committed.Receipt.Result, replay.Receipt.Result);
+
+            AgentModelProfileAdoptionWrite WithPolicy(AgentModelProfileAdoptionWrite write, string etag) => write with
+            {
+                Evidence = write.Evidence with { OtherDependencyUseProofs = [new(Version(runtime), Version(runtime), etag)] }
+            };
+
+            async Task AssertRejectedAsync(AgentModelProfileAdoptionWrite write, AgentModelProfileAdoptionStatus status)
+            {
+                var result = await adoptions.CommitAsync(write, default);
+                Assert.IsFalse(result.FirstCommit);
+                Assert.AreEqual(status, result.Receipt.Result.Status);
+                Assert.IsNull(await adoptions.FindReceiptAsync(owner, write.ActionId, default));
+                Assert.AreEqual(agent.ETag, (await store.GetExactAsync<AgentResource>(Version(agent).Address, default))?.ETag);
+                Assert.HasCount(1, await store.ListExactAsync<AgentRevision>(owner, AgentResourceKinds.AgentRevision, 0, 10, default));
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            directory.Delete(recursive: true);
+        }
+    }
+
     private static AgentModelProfileAdoptionWrite Adoption(StoredResource<AgentResource> agent,
         StoredResource<AgentRevision> source, StoredResource<ModelProfileResource> profile, StoredResource<RuntimeProfileResource> runtime)
     {
@@ -162,7 +260,7 @@ public sealed class AgentModelProfileAdoptionPersistenceTests
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = AgentResourceKinds.AgentRevision,
             Metadata = new() { Name = AgentRevision.NameFor(agent.Name, agent.Generation), Namespace = agent.Namespace },
-            ScopeRef = Owner,
+            ScopeRef = agent.ScopeRef,
             AgentUid = agent.Uid,
             AgentName = agent.Name,
             AgentNamespace = agent.Namespace,
@@ -176,7 +274,7 @@ public sealed class AgentModelProfileAdoptionPersistenceTests
 
     private static Task<StoredResource<ModelProfileResource>> AdvanceProfileAsync(IResourceStore store,
         StoredResource<ModelProfileResource> profile, int maxTokens) =>
-        store.PutExactAsync(Owner, profile.Value with
+        store.PutExactAsync(profile.Value.ScopeRef!.Value, profile.Value with
         {
             Generation = profile.Value.Generation + 1,
             Definition = profile.Value.Definition with
@@ -186,10 +284,10 @@ public sealed class AgentModelProfileAdoptionPersistenceTests
         }, profile.ETag, false, default);
 
     private static AgentAdoptionResourceVersion Version<T>(StoredResource<T> stored) where T : Resource =>
-        new(Owner, stored.Value.Namespace, stored.Value.Kind, stored.Value.Name, stored.Value.Uid, stored.Value.Generation, stored.ETag);
+        new(stored.Value.ScopeRef!.Value, stored.Value.Namespace, stored.Value.Kind, stored.Value.Name, stored.Value.Uid, stored.Value.Generation, stored.ETag);
 
     private static ResolvedResourceDependency Pin(Resource resource) =>
-        new(resource.Uid, Owner, resource.Namespace, resource.Kind, resource.Name, resource.Generation);
+        new(resource.Uid, resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name, resource.Generation);
 
     private static ServiceProvider Open(string connection)
     {

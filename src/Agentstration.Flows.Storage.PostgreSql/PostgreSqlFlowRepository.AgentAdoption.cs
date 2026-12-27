@@ -71,7 +71,8 @@ public sealed partial class PostgreSqlFlowRepository
         var publication = evidence.BuildPublication(ToFlow(definition), ToVersion(source), adoptedAgent, now);
         var document = Document(evidence.Owner, VersionKey(evidence.Owner, evidence.Flow, evidence.TargetVersion), VersionKind,
             evidence.Flow, evidence.TargetVersion, publication, now);
-        var receipt = new FlowAgentAdoptionReceipt(evidence, adoptedAgent, new(publication, document.ETag, now));
+        var receipt = new FlowAgentAdoptionReceipt(evidence, adoptedAgent,
+            new(publication.Version, document.ETag, publication.PublishedAt, publication.DefinitionHash!));
         context.Documents.Add(document);
         context.Documents.Add(Document(evidence.Owner, AgentAdoptionReceiptKey(evidence.Owner, actionId), AgentAdoptionReceiptKind,
             evidence.Flow, null, receipt, now));
@@ -79,6 +80,18 @@ public sealed partial class PostgreSqlFlowRepository
         await transaction.CommitAsync(cancellationToken);
         return new(receipt, true);
     }
+
+    private static Task<int> MinimizeLegacyAgentAdoptionReceiptsAsync(FlowDbContext context, CancellationToken cancellationToken) =>
+        context.Database.ExecuteSqlRawAsync(
+            """
+            UPDATE flow."FlowResources"
+            SET "Payload" = jsonb_set("Payload"::jsonb, ARRAY['publication'], jsonb_build_object(
+                'version', "Payload"::jsonb -> 'publication' -> 'value' -> 'version',
+                'eTag', "Payload"::jsonb -> 'publication' -> 'eTag',
+                'publishedAt', "Payload"::jsonb -> 'publication' -> 'value' -> 'publishedAt',
+                'definitionHash', "Payload"::jsonb -> 'publication' -> 'value' -> 'definitionHash'))::text
+            WHERE "Kind" = 'agentAdoptionReceipt' AND jsonb_typeof("Payload"::jsonb -> 'publication' -> 'value') = 'object'
+            """, cancellationToken);
 
     private static Task<bool> HasAgentAdoptionDraftAsync(FlowDbContext context, ResourceScopeRef owner, FlowId flow,
         CancellationToken cancellationToken) =>

@@ -34,6 +34,7 @@ public sealed record ReconciliationFamilyOutcome(string Status, string? Reason =
 public interface IReconciliationExecutionFamilies
 {
     Task<ReconciliationExecutionKey> GetOperationKeyAsync(Guid operationId, CancellationToken cancellationToken);
+    Task<bool> HasCurrentWritePermissionAsync(ReconciliationExecutionKey key, CancellationToken cancellationToken);
     Task<ReviewedReconciliationCohort?> ReviewAsync(ReconciliationFirstCohort selection, CancellationToken cancellationToken);
     Task<bool> IsVisibleAsync(ReviewedReconciliationCohort cohort, CancellationToken cancellationToken);
     Task<ReconciliationFamilyOutcome> AdoptAsync(ReviewedReconciliationCohort cohort, Guid actionId, CancellationToken cancellationToken);

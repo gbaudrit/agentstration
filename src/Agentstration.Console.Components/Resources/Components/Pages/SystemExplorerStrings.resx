@@ -78,6 +78,7 @@
   <data name="ReconBefore" xml:space="preserve"><value>Previous evidence</value></data>
   <data name="ReconAfter" xml:space="preserve"><value>Current evidence</value></data>
   <data name="ReconRevalidate" xml:space="preserve"><value>Revalidate review</value></data>
+  <data name="ReconReviewAgain" xml:space="preserve"><value>No operation started. Inspect the affected consumers again, then build a new review.</value></data>
   <data name="ReconFailed" xml:space="preserve"><value>The review could not be completed or its evidence changed. Reload and build a fresh review.</value></data>
   <data name="ReconNoOp" xml:space="preserve"><value>No publication needed</value></data>
   <data name="ReconAdopt" xml:space="preserve"><value>Dependency adoption</value></data>

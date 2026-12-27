@@ -198,7 +198,10 @@ public sealed partial class AgentManagementService
         if (!unchanged && (agent.Value.Generation == long.MaxValue || FindAdoptionPublicationSpec(agent.Value, source.Value) is null))
             return new(AgentModelProfileAdoptionStatus.Unsupported, "source-publication-unavailable");
         var evidence = new AgentModelProfileAdoptionEvidence(AdoptionStamp(agent), AdoptionStamp(source),
-            source.Value.DefinitionHash, pin, AdoptionStamp(profile.Profile), dependencies, profile.PolicyETag);
+            source.Value.DefinitionHash, pin, AdoptionStamp(profile.Profile), dependencies.Versions, profile.PolicyETag)
+        {
+            OtherDependencyUseProofs = dependencies.UseProofs.Count == 0 ? null : dependencies.UseProofs
+        };
         return unchanged
             ? new(AgentModelProfileAdoptionStatus.Unchanged, "profile-already-adopted", evidence)
             : new(AgentModelProfileAdoptionStatus.Eligible, "profile-adoption-eligible", evidence);
@@ -241,14 +244,14 @@ public sealed partial class AgentManagementService
         return new(AgentModelProfileAdoptionStatus.Eligible, "profile-usable", profile, policy.ETag);
     }
 
-    private async Task<IReadOnlyList<AgentAdoptionResourceVersion>?> ReadAdoptionOtherDependenciesAsync(
+    private async Task<AdoptionDependencyRead?> ReadAdoptionOtherDependenciesAsync(
         ResolvedAgentDefinition definition, ResourceScopeRef owner, CancellationToken ct)
     {
         var dependencies = new List<AgentAdoptionResourceVersion>();
+        var useProofs = new List<AgentAdoptionUseProof>();
         if (definition.RuntimeProfilePin is not { } runtime || await ReadAdoptionPinAsync<RuntimeProfileResource>(runtime, ct) is not { } runtimeStamp
-            || !await CanUseAdoptionDependencyAsync(runtimeStamp, owner, ct))
+            || !await AddAsync(runtimeStamp))
             return null;
-        dependencies.Add(runtimeStamp);
 
         var inheritedDirectTools = definition.ToolPins.Where(pin => pin.ScopeRef != owner).ToList();
         foreach (var assignment in definition.ToolSetAssignments)
@@ -260,9 +263,8 @@ public sealed partial class AgentManagementService
                 return null;
             var set = await store.GetExactAsync<ToolSetResource>(new(assignment.ToolSetScopeRef, assignment.ToolSetNamespace,
                 ToolResourceKinds.ToolSet, assignment.ToolSetName), ct);
-            if (set is null || set.Value.Uid != version.Value.ToolSetUid || !await CanUseAdoptionDependencyAsync(AdoptionStamp(set), owner, ct))
+            if (set is null || set.Value.Uid != version.Value.ToolSetUid || !await AddAsync(AdoptionStamp(set)))
                 return null;
-            dependencies.Add(AdoptionStamp(set));
             dependencies.Add(AdoptionStamp(version));
             foreach (var member in version.Value.Members.Where(member => assignment.Members.Contains(
                          ToolResourceIdentity.CatalogId(member.ToolNamespace, member.ToolName), StringComparer.Ordinal)))
@@ -272,9 +274,8 @@ public sealed partial class AgentManagementService
         foreach (var tool in definition.ToolPins)
         {
             var stamp = await ReadAdoptionPinAsync<ToolResource>(tool, ct);
-            if (stamp is null || (inheritedDirectTools.Contains(tool) && !await CanUseAdoptionDependencyAsync(stamp, owner, ct)))
+            if (stamp is null || !await AddAsync(stamp, inheritedDirectTools.Contains(tool)))
                 return null;
-            dependencies.Add(stamp);
         }
         foreach (var binding in definition.SchemaBindings.Values)
         {
@@ -282,18 +283,55 @@ public sealed partial class AgentManagementService
             if (schemas is null || binding.Source.ScopeRef is not { } scope || binding.Source.Namespace is not { } ns)
                 return null;
             var schema = await store.GetExactAsync<SchemaResource>(new(scope, ns, SchemaResourceKinds.Schema, binding.Source.Name), ct);
-            if (schema is null || schema.Value.Uid != binding.SchemaUid || !await CanUseAdoptionDependencyAsync(AdoptionStamp(schema), owner, ct))
+            if (schema is null || schema.Value.Uid != binding.SchemaUid || !await AddAsync(AdoptionStamp(schema)))
                 return null;
             var version = await schemas.GetVersionAsync(scope, ns, binding.Source.Name, binding.Source.Version, ct);
             if (version is null || version.Value.SchemaUid != binding.SchemaUid || version.Value.SchemaGeneration != binding.SchemaGeneration
                 || version.Value.DefinitionHash != (binding.ParentDefinitionHash ?? binding.DefinitionHash))
                 return null;
-            dependencies.Add(AdoptionStamp(schema));
             dependencies.Add(AdoptionStamp(version));
         }
-        return dependencies.Distinct().OrderBy(stamp => stamp.Scope.Value, StringComparer.Ordinal)
+        var versions = dependencies.Distinct().OrderBy(stamp => stamp.Scope.Value, StringComparer.Ordinal)
             .ThenBy(stamp => stamp.Namespace.Value, StringComparer.Ordinal).ThenBy(stamp => stamp.Kind, StringComparer.Ordinal)
             .ThenBy(stamp => stamp.Name, StringComparer.Ordinal).ToArray();
+        var proofs = useProofs.Distinct().OrderBy(proof => proof.Resource.Uid).ToArray();
+        if (proofs.Select(proof => proof.Resource.Uid).Distinct().Count() != proofs.Length) return null;
+        return new(versions, proofs);
+
+        async Task<bool> AddAsync(AgentAdoptionResourceVersion stamp, bool checkUse = true)
+        {
+            if (checkUse && stamp.Scope != owner)
+            {
+                var proof = await ReadAdoptionDependencyUseProofAsync(stamp, owner, ct);
+                if (proof is null) return false;
+                useProofs.Add(proof);
+            }
+            dependencies.Add(stamp);
+            return true;
+        }
+    }
+
+    private async Task<AgentAdoptionUseProof?> ReadAdoptionDependencyUseProofAsync(
+        AgentAdoptionResourceVersion dependency, ResourceScopeRef owner, CancellationToken ct)
+    {
+        var identity = await store.GetIdentityByUidAsync(dependency.Uid, ct);
+        if (identity is null || AdoptionStamp(identity) != dependency) return null;
+        var policySource = dependency;
+        if (identity.AccessPolicySource is { } link)
+        {
+            var source = await store.GetIdentityByUidAsync(link.Uid, ct);
+            if (source is null || source.Uid == dependency.Uid || source.ScopeRef != dependency.Scope || source.AccessPolicySource is not null
+                || source.ScopeRef != link.OwnerScopeRef || source.Namespace != link.Namespace || source.Kind != link.Kind
+                || link.Generation is { } generation && generation != source.Generation
+                || link.Version is { } version && version != source.Version)
+                return null;
+            policySource = AdoptionStamp(source);
+        }
+
+        var policy = await accessPolicies.GetAsync(policySource.Uid, ct);
+        if (policy is null || !await CanUseAdoptionDependencyAsync(dependency, owner, ct)) return null;
+        var current = await accessPolicies.GetAsync(policySource.Uid, ct);
+        return current?.ETag == policy.ETag ? new(dependency, policySource, policy.ETag) : null;
     }
 
     private async Task<AgentAdoptionResourceVersion?> ReadAdoptionPinAsync<T>(ResolvedResourceDependency pin, CancellationToken ct) where T : Resource
@@ -334,6 +372,12 @@ public sealed partial class AgentManagementService
     private static AgentAdoptionResourceVersion AdoptionStamp<T>(StoredResource<T> stored) where T : Resource =>
         new(stored.Value.ScopeRef!.Value, stored.Value.Namespace, stored.Value.Kind, stored.Value.Name,
             stored.Value.Uid, stored.Value.Generation, stored.ETag);
+
+    private static AgentAdoptionResourceVersion AdoptionStamp(ResourceIdentitySnapshot identity) =>
+        new(identity.ScopeRef, identity.Namespace, identity.Kind, identity.Name, identity.Uid, identity.Generation, identity.ETag);
+
+    private sealed record AdoptionDependencyRead(IReadOnlyList<AgentAdoptionResourceVersion> Versions,
+        IReadOnlyList<AgentAdoptionUseProof> UseProofs);
 
     private sealed record AdoptionProfileRead(AgentModelProfileAdoptionStatus Status, string Reason,
         StoredResource<ModelProfileResource>? Profile = null, string? PolicyETag = null);

@@ -69,6 +69,7 @@ public sealed partial class PostgreSqlFlowRepository(IDbContextFactory<FlowDbCon
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         if (!await context.Database.CanConnectAsync(cancellationToken)) throw new InvalidOperationException("The PostgreSQL Flow store is not accessible.");
         await MigrateLegacyDefinitionScopesAsync(context, cancellationToken);
+        await MinimizeLegacyAgentAdoptionReceiptsAsync(context, cancellationToken);
     }
 
     public async Task<StoredFlow> CreateAsync(FlowResource definition, CancellationToken cancellationToken)

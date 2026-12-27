@@ -133,6 +133,205 @@ public sealed class ReconciliationPreviewTests
     }
 
     [TestMethod]
+    public void ReopenedReceiptUsesOnlyReturnedNamesForItsActionIds()
+    {
+        using var context = new BunitContext();
+        Register(context, new Ports
+        {
+            ConsumerNames = new Dictionary<string, string>
+            {
+                ["agent-v1"] = "projects/assistant",
+                ["flow-v1"] = "projects/reports",
+                ["unrelated"] = "other/unrelated"
+            }
+        });
+        var id = Guid.NewGuid();
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo($"/system-explorer/reconciliation?operation={id:D}");
+        var page = context.Render<Agentstration.Web.Components.Pages.SystemReconciliation>();
+        var outcomes = page.WaitForElement("[data-testid=reconciliation-outcomes]");
+        CollectionAssert.AreEqual(new[] { "projects/assistant", "projects/reports" },
+            outcomes.QuerySelectorAll("ol strong").Select(element => element.TextContent).ToArray());
+        Assert.DoesNotContain("unrelated", outcomes.TextContent);
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-review]"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "The reviewed evidence changed.", "Inspect the affected consumers again")]
+    [DataRow("fr-FR", "Les preuves examinées ont changé.", "Examinez à nouveau les consommateurs concernés")]
+    public async Task RejectedReviewRemovesTheProposedOperationAndAllowsFreshInspection(string culture, string changed, string guidance)
+    {
+        using var currentCulture = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports { IncludeFlow = true, Executable = true, CanWrite = true, RejectStale = true };
+        var page = await ReviewCohortAsync(context, ports);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        await page.WaitForElement("[data-testid=reconciliation-confirmation-confirm]").ClickAsync();
+
+        var navigation = context.Services.GetRequiredService<NavigationManager>();
+        Assert.DoesNotContain("operation=", navigation.Uri);
+        Assert.DoesNotContain(ports.Submissions.Single().OperationId.ToString("D"), navigation.Uri);
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-outcomes],[data-testid=reconciliation-review]"));
+        var alert = page.Find("[role=alert]");
+        Assert.Contains(changed, alert.TextContent);
+        Assert.Contains(guidance, alert.TextContent);
+        Assert.DoesNotContain("private-error-detail", page.Markup);
+
+        await page.Find("button[type=submit]").ClickAsync();
+        Assert.IsEmpty(page.FindAll("[role=alert]"));
+        await page.Find(".recon-consumer input[type=checkbox]").ChangeAsync(true);
+        await page.Find(".button-primary").ClickAsync();
+        page.WaitForElement("[data-testid=reconciliation-review]");
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-outcomes]"));
+        Assert.HasCount(1, ports.Submissions);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Execution in progress", "Execution completed")]
+    [DataRow("fr-FR", "Exécution en cours", "Exécution terminée")]
+    public async Task ConfirmationDescribesTheConsequencesAndTransfersFocusToTheUpdatingResult(string culture, string running, string completed)
+    {
+        using var currentCulture = new TestCultureScope(culture);
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports { IncludeFlow = true, Executable = true, CanWrite = true, PendingExecution = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var page = await ReviewCohortAsync(context, ports);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        var dialog = page.WaitForElement("dialog[role=alertdialog]");
+        Assert.AreEqual(dialog.QuerySelector("p")!.TextContent, page.Find($"#{dialog.GetAttribute("aria-describedby")}").TextContent);
+        await page.Find("[data-testid=reconciliation-confirmation] .button-secondary").ClickAsync();
+        Assert.IsEmpty(ports.Submissions);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        var confirm = page.WaitForElement("[data-testid=reconciliation-confirmation-confirm]").ClickAsync();
+        var status = page.WaitForElement("[data-testid=reconciliation-outcomes] [role=status]");
+        Assert.AreEqual(running, status.TextContent.Trim());
+        var heading = page.Find("[data-testid=reconciliation-outcomes] h2");
+        Assert.AreEqual("-1", heading.GetAttribute("tabindex"));
+        Assert.AreEqual(status.Id, heading.GetAttribute("aria-describedby"));
+        Assert.AreEqual("polite", status.GetAttribute("aria-live"));
+        Assert.AreEqual("true", status.GetAttribute("aria-atomic"));
+        Assert.AreEqual(1, context.JSInterop.Invocations.Count(call => call.Identifier == "Blazor._internal.domWrapper.focus"));
+
+        ports.PendingExecution.SetResult(new(ports.Submissions.Single().OperationId, "completed", []));
+        await confirm;
+        Assert.AreEqual(completed, page.Find($"#{status.Id}[role=status]").TextContent.Trim());
+    }
+
+    [TestMethod]
+    public async Task PendingConfirmationAllowsRefreshThenCancellationOfTheAdmittedOperation()
+    {
+        using var currentCulture = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports
+        {
+            IncludeFlow = true,
+            Executable = true,
+            CanWrite = true,
+            PendingExecution = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            MissingOperation = true
+        };
+        var page = await ReviewCohortAsync(context, ports);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        var confirmation = page.WaitForElement("[data-testid=reconciliation-confirmation-confirm]").ClickAsync();
+        var refresh = page.WaitForElement("[data-testid=reconciliation-refresh]");
+        Assert.IsFalse(refresh.HasAttribute("disabled"));
+        await refresh.ClickAsync();
+        var id = ports.Submissions.Single().OperationId;
+        Assert.AreEqual(id, ports.ReadOperation);
+        Assert.IsEmpty(page.FindAll("[role=alert],[data-testid=reconciliation-cancel]"));
+        Assert.Contains("Execution in progress", page.Find("[data-testid=reconciliation-outcomes] [role=status]").TextContent);
+
+        ports.MissingOperation = false;
+        await page.Find("[data-testid=reconciliation-refresh]").ClickAsync();
+        await page.WaitForElement("[data-testid=reconciliation-cancel]").ClickAsync();
+        Assert.AreEqual(id, ports.CancelledOperation);
+        Assert.IsFalse(confirmation.IsCompleted);
+        ports.PendingExecution.SetResult(new(id, "running", []));
+        await confirmation;
+        Assert.Contains("Cancellation requested", page.Find("[data-testid=reconciliation-outcomes] [role=status]").TextContent);
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-cancel]"));
+        Assert.Contains(id.ToString("D"), context.Services.GetRequiredService<NavigationManager>().Uri);
+        Assert.HasCount(1, ports.Submissions);
+
+        ports.ReadStatus = "retry-required";
+        await page.Find("[data-testid=reconciliation-refresh]").ClickAsync();
+        Assert.Contains("Resume the same operation", page.Find("[data-testid=reconciliation-outcomes] [role=status]").TextContent);
+        Assert.IsNotNull(page.Find("[data-testid=reconciliation-retry]"));
+    }
+
+    [TestMethod]
+    public async Task RejectedConfirmationDiscardsAnEarlierReadAndAllowsAFreshRead()
+    {
+        using var currentCulture = new TestCultureScope("en-US");
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports
+        {
+            IncludeFlow = true,
+            Executable = true,
+            CanWrite = true,
+            PendingExecution = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            PendingRead = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var page = await ReviewCohortAsync(context, ports);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        var confirmation = page.WaitForElement("[data-testid=reconciliation-confirmation-confirm]").ClickAsync();
+        var read = page.WaitForElement("[data-testid=reconciliation-refresh]").ClickAsync();
+        var id = ports.Submissions.Single().OperationId;
+        Assert.AreEqual(id, ports.ReadOperation);
+        ports.PendingExecution.SetException(new AgentstrationApiException("private-error-detail", "correlation", HttpStatusCode.Forbidden));
+        await confirmation;
+        ports.PendingRead.SetResult(new(id, "completed", [new("obsolete-consumer", "adopt", "published")]));
+        await read;
+
+        Assert.Contains("unavailable", page.Find("[role=alert]").TextContent);
+        Assert.DoesNotContain("obsolete-consumer", page.Markup);
+        Assert.DoesNotContain("private-error-detail", page.Markup);
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-review]"));
+        ports.PendingRead = null;
+        await page.Find("[data-testid=reconciliation-refresh]").ClickAsync();
+        Assert.IsEmpty(page.FindAll("[role=alert]"));
+        Assert.Contains("agent-r2", page.Find("[data-testid=reconciliation-outcomes]").TextContent);
+        Assert.AreEqual(id, ports.ReadOperation);
+    }
+
+    [TestMethod]
+    public void ReopeningAForbiddenReceiptLeavesTheComparisonAvailable()
+    {
+        using var context = new BunitContext();
+        var ports = new Ports { PendingRead = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        ports.PendingRead.SetException(new AgentstrationApiException("private-error-detail", "correlation", HttpStatusCode.Forbidden));
+        Register(context, ports);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo($"/system-explorer/reconciliation?operation={Guid.NewGuid():D}");
+        var page = context.Render<Agentstration.Web.Components.Pages.SystemReconciliation>();
+        page.WaitForElement("[role=alert]");
+        Assert.HasCount(2, page.FindAll("select"));
+        Assert.DoesNotContain("private-error-detail", page.Markup);
+    }
+
+    [TestMethod]
+    public async Task ForbiddenReceiptReadDropsTheDisplayedActionsAndTheirReview()
+    {
+        using var context = new BunitContext();
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        var ports = new Ports { IncludeFlow = true, Executable = true, CanWrite = true, StartRunning = true };
+        var page = await ReviewCohortAsync(context, ports);
+        await page.Find("[data-testid=reconciliation-execute]").ClickAsync();
+        await page.WaitForElement("[data-testid=reconciliation-confirmation-confirm]").ClickAsync();
+        Assert.Contains("agent-r2", page.Find("[data-testid=reconciliation-outcomes]").TextContent);
+        ports.PendingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ports.PendingRead.SetException(new AgentstrationApiException("private-error-detail", "correlation", HttpStatusCode.Forbidden));
+        await page.Find("[data-testid=reconciliation-refresh]").ClickAsync();
+
+        Assert.IsEmpty(page.FindAll("[data-testid=reconciliation-review],.recon-consumer,[data-testid=reconciliation-cancel],[data-testid=reconciliation-retry]"));
+        Assert.DoesNotContain("agent-r2", page.Markup);
+        Assert.DoesNotContain("private-error-detail", page.Markup);
+        Assert.IsNotNull(page.Find("[role=alert]"));
+        Assert.Contains(ports.Submissions.Single().OperationId.ToString("D"), context.Services.GetRequiredService<NavigationManager>().Uri);
+    }
+
+    [TestMethod]
     public async Task AcceptedOperationCanCancelRemainingActionsAndResumeItsRecordedResult()
     {
         using var currentCulture = new TestCultureScope("en-US");
@@ -277,6 +476,13 @@ public sealed class ReconciliationPreviewTests
         private readonly ResourceScopeRef owner = ResourceScopeRef.Workspace(Guid.NewGuid());
         public IReadOnlyList<SystemGraphNode>? Candidates { get; init; }
         public ReconciliationPreviewRequest? Request { get; private set; }
+        public IReadOnlyDictionary<string, string>? ConsumerNames { get; init; }
+        public string ReadStatus { get; set; } = "running";
+        public TaskCompletionSource<ReconciliationExecutionResult?>? PendingRead { get; set; }
+        public bool MissingOperation { get; set; }
+        public Guid? ReadOperation { get; private set; }
+        public bool RejectStale { get; init; }
+        public TaskCompletionSource<ReconciliationExecutionResult>? PendingExecution { get; init; }
         public bool RejectRevalidation { get; set; }
         public TaskCompletionSource<ReconciliationPreview>? Pending { get; set; }
         public bool IncludeFlow { get; init; }
@@ -337,6 +543,10 @@ public sealed class ReconciliationPreviewTests
         public Task<ReconciliationExecutionResult> ExecuteAsync(ResourceScopeRef context, ReconciliationExecutionRequest request, CancellationToken ct)
         {
             Submissions.Add(request);
+            if (RejectStale)
+                return Task.FromException<ReconciliationExecutionResult>(new AgentstrationApiException("private-error-detail", "correlation",
+                    HttpStatusCode.Conflict, "reconciliation_review_stale"));
+            if (PendingExecution is not null) return PendingExecution.Task;
             if (LoseFirstResponse && Submissions.Count == 1)
                 return Task.FromException<ReconciliationExecutionResult>(new HttpRequestException("private-error-detail"));
             if (PublicationKind is not null && !IncludeFlow)
@@ -346,8 +556,12 @@ public sealed class ReconciliationPreviewTests
                 ? Result(request.OperationId, "running", "running") : Result(request.OperationId, "completed", "published", "2.0.0"));
         }
 
-        public Task<ReconciliationExecutionResult?> GetExecutionAsync(ResourceScopeRef context, Guid operationId, CancellationToken ct) =>
-            Task.FromResult<ReconciliationExecutionResult?>(Result(operationId, "running", "running"));
+        public Task<ReconciliationExecutionResult?> GetExecutionAsync(ResourceScopeRef context, Guid operationId, CancellationToken ct)
+        {
+            ReadOperation = operationId;
+            return PendingRead?.Task ?? Task.FromResult<ReconciliationExecutionResult?>(MissingOperation ? null
+                : Result(operationId, ReadStatus, ReadStatus) with { ConsumerNames = ConsumerNames });
+        }
 
         public Task<ReconciliationExecutionResult?> ResumeExecutionAsync(ResourceScopeRef context, Guid operationId, CancellationToken ct)
         {

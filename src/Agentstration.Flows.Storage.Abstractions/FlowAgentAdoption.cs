@@ -50,7 +50,9 @@ public sealed record FlowAgentAdoptionEvidence(ResourceScopeRef Owner, FlowId Fl
         new(target.Kind, target.Id, target.Version, target.Namespace, target.ScopeRef, target.ResourceUid, target.RevisionUid, target.DefinitionHash);
 }
 
+public sealed record FlowAgentAdoptionPublication(string Version, string ETag, DateTimeOffset PublishedAt, string DefinitionHash);
+
 public sealed record FlowAgentAdoptionReceipt(FlowAgentAdoptionEvidence Evidence, FlowTargetReference AdoptedAgent,
-    StoredFlowVersion Publication);
+    FlowAgentAdoptionPublication Publication);
 
 public sealed record FlowAgentAdoptionCommit(FlowAgentAdoptionReceipt Receipt, bool FirstCommit);

@@ -78,6 +78,7 @@
   <data name="ReconBefore" xml:space="preserve"><value>Preuves précédentes</value></data>
   <data name="ReconAfter" xml:space="preserve"><value>Preuves actuelles</value></data>
   <data name="ReconRevalidate" xml:space="preserve"><value>Revalider la revue</value></data>
+  <data name="ReconReviewAgain" xml:space="preserve"><value>Aucune opération n’a démarré. Examinez à nouveau les consommateurs concernés, puis préparez une nouvelle revue.</value></data>
   <data name="ReconFailed" xml:space="preserve"><value>La revue n’a pas pu être terminée ou ses preuves ont changé. Rechargez et préparez une nouvelle revue.</value></data>
   <data name="ReconNoOp" xml:space="preserve"><value>Aucune publication nécessaire</value></data>
   <data name="ReconAdopt" xml:space="preserve"><value>Adoption de dépendance</value></data>

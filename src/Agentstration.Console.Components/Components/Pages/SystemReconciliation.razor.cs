@@ -5,6 +5,7 @@ using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Console;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.JSInterop;
 
 namespace Agentstration.Web.Components.Pages;
 
@@ -29,7 +30,10 @@ public partial class SystemReconciliation
     private ReconciliationExecutionRequest? submittedRequest;
     private ReconciliationExecutionResult? execution;
     private Guid? operationId;
-    private string? pendingOperationNavigation;
+    private readonly HashSet<string> pendingOperationNavigations = new(StringComparer.Ordinal);
+    private ElementReference inspectButton, outcomesTitle;
+    private bool reviewStale, focusAfterConfirmation;
+    private string ExecutionStatus => execution is not null ? Status(execution.Status) : submitting || readingOperation ? T("ReconRunning") : "";
     private readonly HashSet<string> selected = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> versions = new(StringComparer.Ordinal);
     private string T(string key) => Localizer[key];
@@ -46,12 +50,10 @@ public partial class SystemReconciliation
     private bool CanRetry => canWrite && !submitting && !readingOperation && (ExecutionActive || (submittedRequest is not null && execution is null));
     protected override async Task OnParametersSetAsync()
     {
-        var target = pendingOperationNavigation;
-        pendingOperationNavigation = null;
-        // Adding a recovery link to the current address keeps the confirmed review in this circuit.
-        if (target is not null && string.Equals(target, Navigation.Uri, StringComparison.Ordinal)
-            && Guid.TryParse(OperationQuery, out var currentOperation) && currentOperation == operationId)
-            return;
+        // Adding a recovery link and removing a rejected one can both be in flight.
+        if (pendingOperationNavigations.Remove(Navigation.Uri)) return;
+        pendingOperationNavigations.Clear();
+        focusAfterConfirmation = false;
 
         cancellation?.Cancel(); cancellation?.Dispose(); cancellation = new();
         var token = cancellation.Token;
@@ -81,7 +83,7 @@ public partial class SystemReconciliation
         catch (Exception) { if (current == revision) error = T("LoadFailed"); }
         finally { if (current == revision) loading = false; }
     }
-    private void ClearReview() { ++revision; comparison = null; consumers = []; review = null; reviewedRequest = null; selected.Clear(); versions.Clear(); actionError = null; revalidated = confirmExecution = false; }
+    private void ClearReview() { ++revision; comparison = null; consumers = []; review = null; reviewedRequest = null; selected.Clear(); versions.Clear(); actionError = null; reviewStale = revalidated = confirmExecution = false; }
     private void Select(string id, bool value) { ++revision; if (value) selected.Add(id); else selected.Remove(id); review = null; reviewedRequest = null; revalidated = confirmExecution = false; }
     private string Version(string id) => versions.GetValueOrDefault(id, "");
     private void ChangeVersion(string id, string? value) { ++revision; versions[id] = value ?? ""; review = null; reviewedRequest = null; revalidated = confirmExecution = false; }
@@ -128,11 +130,29 @@ public partial class SystemReconciliation
     private async Task RunAsync(Func<CancellationToken, long, Task> operation)
     {
         if (busy || ReviewLocked || cancellation is not { } session) return;
-        busy = true; actionError = null; var current = revision;
+        busy = true; reviewStale = false; actionError = null; var current = revision;
         try { await operation(session.Token, current); }
         catch (OperationCanceledException) when (current != revision || session.IsCancellationRequested) { }
         catch (Exception) { if (current == revision) { review = null; reviewedRequest = null; revalidated = false; actionError = T("ReconFailed"); } }
         finally { if (ReferenceEquals(session, cancellation)) busy = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusAfterConfirmation) return;
+        focusAfterConfirmation = false;
+        var target = operationId is null && executionError is null ? inspectButton : outcomesTitle;
+        try { await target.FocusAsync(); }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+    }
+
+    private void ReplaceOperationUrl()
+    {
+        var target = OperationUrl;
+        if (pendingOperationNavigations.Count == 0 && string.Equals(Navigation.Uri, target, StringComparison.Ordinal)) return;
+        pendingOperationNavigations.Add(target);
+        Navigation.NavigateTo(target, replace: true);
     }
 
     private Task ConfirmExecutionAsync()
@@ -155,28 +175,28 @@ public partial class SystemReconciliation
         if (operationId != request.OperationId) execution = null;
         operationId = request.OperationId;
         submittedRequest = request;
-        submitting = true;
+        submitting = focusAfterConfirmation = true;
         executionError = null;
         try
         {
-            if (!string.Equals(Navigation.Uri, OperationUrl, StringComparison.Ordinal))
-            {
-                pendingOperationNavigation = OperationUrl;
-                Navigation.NavigateTo(pendingOperationNavigation, replace: true);
-            }
+            ReplaceOperationUrl();
             var result = await Client.ExecuteAsync(actor, request, session.Token);
-            if (ReferenceEquals(session, cancellation)) ApplyExecution(result);
+            if (ReferenceEquals(session, cancellation) && submittedRequest == request) ApplyExecution(result, fromConfirmation: true);
         }
         catch (OperationCanceledException) when (session.IsCancellationRequested) { }
-        catch (AgentstrationApiException exception) when (exception.ProblemTitle is "reconciliation_review_stale" or "reconciliation_request_invalid" or "reconciliation_execution_unavailable")
+        catch (AgentstrationApiException exception) when (exception is
+        { StatusCode: System.Net.HttpStatusCode.Conflict, ProblemTitle: "reconciliation_review_stale" or "reconciliation_execution_unavailable" }
+            or { StatusCode: System.Net.HttpStatusCode.BadRequest, ProblemTitle: "reconciliation_request_invalid" })
         {
-            if (ReferenceEquals(session, cancellation))
+            if (ReferenceEquals(session, cancellation) && submittedRequest == request && execution is null)
             {
                 submittedRequest = null;
                 operationId = null;
-                execution = null;
                 ClearReview();
-                actionError = T("ReconFailed");
+                reviewStale = exception.ProblemTitle == "reconciliation_review_stale";
+                if (!reviewStale) actionError = T("ReconFailed");
+                focusAfterConfirmation = true;
+                ReplaceOperationUrl();
             }
         }
         catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
@@ -191,7 +211,7 @@ public partial class SystemReconciliation
         }
         catch (Exception)
         {
-            if (ReferenceEquals(session, cancellation)) executionError = T("ReconExecutionUncertain");
+            if (ReferenceEquals(session, cancellation) && submittedRequest == request && execution is null) executionError = T("ReconExecutionUncertain");
         }
         finally { if (ReferenceEquals(session, cancellation)) submitting = false; }
     }
@@ -203,6 +223,9 @@ public partial class SystemReconciliation
     private async Task ReadExecutionAsync(OperationCommand command)
     {
         if (readingOperation || operationId is not { } id || cancellation is not { } session) return;
+        var current = revision;
+        bool IsCurrent() => ReferenceEquals(session, cancellation) && operationId == id && current == revision;
+        var readingDuringSubmission = command == OperationCommand.Read && submitting;
         readingOperation = true;
         executionError = null;
         try
@@ -213,9 +236,11 @@ public partial class SystemReconciliation
                 OperationCommand.Cancel => Client.CancelExecutionAsync(actor, id, session.Token),
                 _ => Client.GetExecutionAsync(actor, id, session.Token)
             });
-            if (!ReferenceEquals(session, cancellation) || operationId != id) return;
+            if (!IsCurrent()) return;
             if (result is null)
             {
+                // A read sent before admission may return 404 even after the confirmation has completed.
+                if (readingDuringSubmission) return;
                 execution = null;
                 executionError = T("ReconOperationUnavailable");
                 return;
@@ -225,27 +250,29 @@ public partial class SystemReconciliation
         catch (OperationCanceledException) when (session.IsCancellationRequested) { }
         catch (AgentstrationApiException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
         {
-            if (ReferenceEquals(session, cancellation) && operationId == id)
+            if (IsCurrent())
             {
                 execution = null;
                 submittedRequest = null;
+                if (!loading) ClearReview();
                 executionError = T("ReconOperationUnavailable");
             }
         }
         catch (Exception)
         {
-            if (ReferenceEquals(session, cancellation) && operationId == id) executionError = T("ReconExecutionUncertain");
+            if (IsCurrent()) executionError = T("ReconExecutionUncertain");
         }
         finally { if (ReferenceEquals(session, cancellation)) readingOperation = false; }
     }
 
-    private void ApplyExecution(ReconciliationExecutionResult result)
+    private void ApplyExecution(ReconciliationExecutionResult result, bool fromConfirmation = false)
     {
-        if (operationId == result.OperationId && (execution is null || ExecutionActive || !IsExecutionActive(result.Status)))
-        {
-            execution = result;
-            executionError = null;
-        }
+        if (operationId != result.OperationId) return;
+        // A late confirmation must not undo cancellation. A fresh read may report that recovery is required.
+        if (execution is not null && IsExecutionActive(result.Status)
+            && (!ExecutionActive || (fromConfirmation && execution.Status == "cancelling" && result.Status != "cancelling"))) return;
+        execution = result;
+        executionError = null;
     }
 
     private bool ComparingToolSetPublications => candidates.Any(node => node.Id == from && node is { Identity.Kind: "ToolSet", State: "publication" })
@@ -266,7 +293,8 @@ public partial class SystemReconciliation
     {
         var identity = submittedRequest?.OperationId == operationId && submittedRequest?.ExpectedDigest == review?.Digest
             ? review?.Steps.FirstOrDefault(step => step.Consumer == id)?.Identity : null;
-        return identity is null ? id : $"{identity.Kind} · {identity.Namespace}/{identity.Name}";
+        if (identity is not null) return $"{identity.Kind} · {identity.Namespace}/{identity.Name}";
+        return execution?.ConsumerNames?.GetValueOrDefault(id) ?? id;
     }
 
     private string Action(string action) => T(action switch { "no-op" => "ReconNoOp", "adopt" => "ReconAdopt", "publish" => "ReconPublish", _ => "ReconReview" });

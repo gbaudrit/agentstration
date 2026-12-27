@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentstration.Reconciliation.Contracts;
 using Agentstration.SystemGraph;
+using Agentstration.SystemGraph.Contracts;
 
 namespace Agentstration.Reconciliation;
 
@@ -17,6 +18,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
         ArgumentNullException.ThrowIfNull(request);
         var fingerprint = Fingerprint(request);
         var key = await families.GetOperationKeyAsync(request.OperationId, cancellationToken);
+        await RequireWritePermissionAsync(key, cancellationToken);
         var entry = await store.GetAsync(key, cancellationToken);
         if (entry is null)
         {
@@ -30,10 +32,12 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
                 var hasFlow = reviewed.Cohort is not null || reviewed.AgentToolSet?.FlowEvidence is not null;
                 var initial = new Plan(fingerprint, reviewed.Cohort, Guid.NewGuid(),
                     hasFlow ? Guid.NewGuid() : null, reviewed.ToolSet, reviewed.ToolRelay, reviewed.AgentToolSet);
+                await RequireWritePermissionAsync(key, cancellationToken);
                 entry = await store.GetOrCreateAsync(key, JsonSerializer.Serialize(initial, Json),
                     Serialize(new State(new("pending"), hasFlow ? new("pending") : null)), cancellationToken);
             }
-            catch (Exception exception) when (exception is ReconciliationPreviewException or SystemGraphException { Code: "system_graph_changed" })
+            catch (Exception exception) when (exception is ReconciliationPreviewException { Code: not "reconciliation_execution_forbidden" }
+                or SystemGraphException { Code: "system_graph_changed" })
             {
                 // Another identical confirmation may have accepted the plan and moved its evidence.
                 entry = await store.GetAsync(key, cancellationToken);
@@ -51,6 +55,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
     public async Task<ReconciliationExecutionResult?> ResumeAsync(Guid operationId, CancellationToken cancellationToken)
     {
         var key = await families.GetOperationKeyAsync(operationId, cancellationToken);
+        await RequireWritePermissionAsync(key, cancellationToken);
         var entry = await store.GetAsync(key, cancellationToken);
         if (entry is null) return null;
         return await RunAsync(key, ReadPlan(entry), entry, cancellationToken);
@@ -73,6 +78,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             var attempt = new Attempt(Guid.NewGuid(), now + AttemptDuration);
             var uncertainty = state.Attempt is not null || Select(state, action).Status == "retry-required";
             var admitted = With(state, action, new("running")) with { Attempt = attempt };
+            await RequireWritePermissionAsync(key, cancellationToken);
             var accepted = await store.TryUpdateAsync(key, entry.Version, Serialize(admitted), cancellationToken);
             if (accepted is null)
             {
@@ -121,6 +127,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
     public async Task<ReconciliationExecutionResult?> CancelAsync(Guid operationId, CancellationToken cancellationToken)
     {
         var key = await families.GetOperationKeyAsync(operationId, cancellationToken);
+        await RequireWritePermissionAsync(key, cancellationToken);
         var entry = await store.GetAsync(key, cancellationToken);
         if (entry is null) return null;
         var plan = ReadPlan(entry);
@@ -130,6 +137,7 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             var state = Deserialize<State>(entry.StateJson);
             if (Next(state) is null || state.CancelRequested) return Present(operationId, plan, state);
             var cancelled = state with { CancelRequested = true };
+            await RequireWritePermissionAsync(key, cancellationToken);
             var updated = await store.TryUpdateAsync(key, entry.Version, Serialize(cancelled), cancellationToken);
             if (updated is not null) return Present(operationId, plan, cancelled);
             entry = await RequireEntryAsync(key, cancellationToken);
@@ -151,6 +159,12 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
             if (written is not null) return written;
             entry = await RequireEntryAsync(key, ct);
         }
+    }
+
+    private async Task RequireWritePermissionAsync(ReconciliationExecutionKey key, CancellationToken ct)
+    {
+        if (!await families.HasCurrentWritePermissionAsync(key, ct))
+            throw new ReconciliationPreviewException("reconciliation_execution_forbidden");
     }
 
     private async Task RequireVisibilityAsync(Plan plan, CancellationToken ct)
@@ -221,20 +235,24 @@ public sealed class ReconciliationExecutionService(ReconciliationPreviewService 
         }
         if (plan.AgentToolSet is { } agentToolSet)
         {
-            var adoption = new ReconciliationExecutionAction(agentToolSet.Selection.SourceRevision.Id, "adopt", first.Status, first.Reason, first.Publication);
+            var adoption = (agentToolSet.Selection.SourceRevision, "adopt", first);
             return agentToolSet.Selection.Flow is { } flow && second is not null
-                ? new(operationId, status, [adoption, new(flow.Publication.Id, "publish", second.Status, second.Reason, second.Publication)])
-                : new(operationId, status, [adoption]);
+                ? Result(adoption, (flow.Publication, "publish", second))
+                : Result(adoption);
         }
-        if ((plan.ToolRelay?.Selection.PreviousPublication.Id ?? plan.ToolSet?.Selection.ToolSetVersion.Id) is { } selectedPublication)
-            return new(operationId, status,
-                [new(selectedPublication, "publish", first.Status, first.Reason, first.Publication)]);
+        if ((plan.ToolRelay?.Selection.PreviousPublication ?? plan.ToolSet?.Selection.ToolSetVersion) is { } selectedPublication)
+            return Result((selectedPublication, "publish", first));
         var selection = plan.Cohort!.Selection;
-        return new(operationId, status,
-        [
-            new(selection.AgentRevision.Id, "adopt", first.Status, first.Reason, first.Publication),
-            new(selection.FlowVersion.Id, "publish", second!.Status, second.Reason, second.Publication)
-        ]);
+        return Result((selection.AgentRevision, "adopt", first), (selection.FlowVersion, "publish", second!));
+
+        // The plan's selected nodes have already passed the current visibility check. Return only their scoped names.
+        ReconciliationExecutionResult Result(params (SystemGraphNode Node, string Action, Step Step)[] selected) =>
+            new(operationId, status, selected.Select(item => new ReconciliationExecutionAction(item.Node.Id,
+                item.Action, item.Step.Status, item.Step.Reason, item.Step.Publication)).ToArray())
+            {
+                ConsumerNames = selected.ToDictionary(item => item.Node.Id,
+                    item => $"{item.Node.Identity.Namespace}/{item.Node.Identity.Name}", StringComparer.Ordinal)
+            };
     }
 
     private static Plan ReadPlan(ReconciliationExecutionEntry entry)

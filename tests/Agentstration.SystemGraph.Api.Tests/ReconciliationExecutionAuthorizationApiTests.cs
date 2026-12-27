@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using Agentstration.Identity.Contracts;
+using Agentstration.Reconciliation;
 using Agentstration.Reconciliation.Contracts;
+using Agentstration.Resources;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -72,6 +74,48 @@ public sealed class ReconciliationExecutionAuthorizationApiTests : ModelManageme
         using var revoked = await client.GetAsync(route);
         Assert.AreEqual(HttpStatusCode.Forbidden, revoked.StatusCode);
         Assert.AreEqual(canWrite ? 3 : 0, probe.Mutations);
+    }
+
+    [TestMethod]
+    public async Task TenantAdministrationRequiresTheCurrentTenantGrantForTheExactActorAndOwner()
+    {
+        await using var factory = Factory();
+        var bootstrap = await GetBootstrapContextAsync(factory);
+        var services = factory.Services;
+        var identities = services.GetRequiredService<IIdentityStore>();
+        var operations = await services.GetRequiredService<IOperationalTopologyProvisioner>()
+            .GetTenantOperationsWorkspaceAsync(bootstrap.TenantId, default);
+        var principal = new Principal(Guid.NewGuid(), PrincipalKind.Human, "Reconciliation tenant operator", null,
+            PrincipalStatus.Active, DateTimeOffset.UnixEpoch);
+        var writer = new RoleDefinition(Guid.NewGuid(), "reconciliation-writer", "Reconciliation writer",
+            [AuthorizationPermissions.ResourcesWrite], false);
+        var assignment = new RoleAssignment(Guid.NewGuid(), bootstrap.TenantId, principal.Id, PrincipalType.User,
+            writer.Id, AuthorizationScopes.Workspace(operations.Id));
+        await identities.AddPrincipalAsync(principal, default);
+        await identities.AddMembershipAsync(new(Guid.NewGuid(), bootstrap.TenantId, principal.Id, MembershipStatus.Active, DateTimeOffset.UnixEpoch), default);
+        await identities.AddRoleDefinitionAsync(writer, default);
+        await identities.AddRoleAssignmentAsync(assignment, default);
+
+        var requestContext = new RequestContext(principal.Id, bootstrap.TenantId, operations.Id);
+        var scopes = services.GetRequiredService<IRequestContextScopeFactory>();
+        var families = services.GetRequiredService<IReconciliationExecutionFamilies>();
+        var operationId = Guid.NewGuid();
+        var workspaceKey = new ReconciliationExecutionKey(principal.Id, ResourceScopeRef.Workspace(operations.Id).Value, operationId);
+        using (scopes.Push(requestContext))
+            Assert.IsTrue(await families.HasCurrentWritePermissionAsync(workspaceKey, default));
+
+        using var tenant = scopes.PushTenantAdministration(requestContext);
+        var tenantKey = new ReconciliationExecutionKey(principal.Id, ResourceScopeRef.Tenant(bootstrap.TenantId).Value, operationId);
+        Assert.IsFalse(await families.HasCurrentWritePermissionAsync(tenantKey, default));
+
+        var tenantAssignment = assignment with { Id = Guid.NewGuid(), Scope = AuthorizationScopes.Tenant(bootstrap.TenantId) };
+        await identities.AddRoleAssignmentAsync(tenantAssignment, default);
+        Assert.IsTrue(await families.HasCurrentWritePermissionAsync(tenantKey, default));
+        Assert.IsFalse(await families.HasCurrentWritePermissionAsync(tenantKey with { ActorId = bootstrap.PrincipalId }, default));
+        Assert.IsFalse(await families.HasCurrentWritePermissionAsync(workspaceKey, default));
+
+        await identities.RemoveRoleAssignmentAsync(tenantAssignment.Id, default);
+        Assert.IsFalse(await families.HasCurrentWritePermissionAsync(tenantKey, default));
     }
 
     private sealed class ExecutionProbe : IReconciliationExecutionService

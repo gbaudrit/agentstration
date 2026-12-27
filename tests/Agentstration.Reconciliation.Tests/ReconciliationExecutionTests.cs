@@ -147,6 +147,50 @@ public sealed class ReconciliationExecutionTests
     }
 
     [TestMethod]
+    public async Task RevokingWritePermissionStopsTheNextActionAndKeepsTheCommittedResultReadable()
+    {
+        var releaseAgent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fixture = new Fixture { CanWrite = false, WaitForAgent = releaseAgent };
+        var service = fixture.Service();
+        var review = await fixture.ReviewAsync();
+        Assert.IsTrue(review.CanExecute);
+        var command = new ReconciliationExecutionRequest(Guid.NewGuid(), fixture.Request, review.Digest);
+
+        var beforeExecution = await Assert.ThrowsExactlyAsync<ReconciliationPreviewException>(() => service.ExecuteAsync(command, default));
+        Assert.AreEqual("reconciliation_execution_forbidden", beforeExecution.Code);
+        Assert.IsNull(await service.GetAsync(command.OperationId, default));
+
+        fixture.CanWrite = true;
+        var execution = service.ExecuteAsync(command, default);
+        await fixture.AgentStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.CanWrite = false;
+        releaseAgent.SetResult();
+
+        var afterAgent = await Assert.ThrowsExactlyAsync<ReconciliationPreviewException>(() => execution);
+        Assert.AreEqual("reconciliation_execution_forbidden", afterAgent.Code);
+        var result = await service.GetAsync(command.OperationId, default);
+        Assert.IsNotNull(result);
+        Assert.AreEqual("published", result.Actions[0].Status);
+        Assert.AreEqual("2", result.Actions[0].Publication);
+        Assert.AreEqual("pending", result.Actions[1].Status);
+        Assert.IsEmpty(fixture.FlowKeys);
+
+        var resume = await Assert.ThrowsExactlyAsync<ReconciliationPreviewException>(() => service.ResumeAsync(command.OperationId, default));
+        var cancel = await Assert.ThrowsExactlyAsync<ReconciliationPreviewException>(() => service.CancelAsync(command.OperationId, default));
+        Assert.AreEqual("reconciliation_execution_forbidden", resume.Code);
+        Assert.AreEqual("reconciliation_execution_forbidden", cancel.Code);
+
+        fixture.CanWrite = true;
+        var resumed = await service.ResumeAsync(command.OperationId, default);
+        Assert.IsNotNull(resumed);
+        Assert.AreEqual("retry-required", resumed.Status);
+        Assert.AreEqual(result.Actions[0], resumed.Actions[0]);
+        Assert.AreEqual("retry-required", resumed.Actions[1].Status);
+        Assert.AreEqual(1, fixture.AgentCalls);
+        Assert.HasCount(1, fixture.FlowKeys);
+    }
+
+    [TestMethod]
     public async Task StaleReviewAndRevokedVisibilityAreRejected()
     {
         var fixture = new Fixture();
@@ -235,6 +279,7 @@ public sealed class ReconciliationExecutionTests
 
         public ReconciliationPreviewRequest Request { get; }
         public bool Visible { get; set; } = true;
+        public bool CanWrite { get; set; } = true;
         public string AuthorizationKey { get; set; } = "actor";
         public int AgentCalls { get; private set; }
         public List<Guid> FlowKeys { get; } = [];
@@ -290,6 +335,8 @@ public sealed class ReconciliationExecutionTests
 
         public Task<ReconciliationExecutionKey> GetOperationKeyAsync(Guid operationId, CancellationToken cancellationToken) =>
             Task.FromResult(new ReconciliationExecutionKey(actor, owner.Value, operationId));
+        public Task<bool> HasCurrentWritePermissionAsync(ReconciliationExecutionKey key, CancellationToken cancellationToken) =>
+            Task.FromResult(CanWrite && key.ActorId == actor && key.Scope == owner.Value);
         public Task<ReviewedReconciliationCohort?> ReviewAsync(ReconciliationFirstCohort selection, CancellationToken cancellationToken) =>
             Task.FromResult<ReviewedReconciliationCohort?>(new(owner, selection, "agent-evidence", "flow-evidence"));
         public Task<bool> IsVisibleAsync(ReviewedReconciliationCohort cohort, CancellationToken cancellationToken) => Task.FromResult(Visible);

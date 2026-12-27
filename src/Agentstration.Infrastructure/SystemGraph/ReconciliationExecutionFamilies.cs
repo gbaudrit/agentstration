@@ -16,7 +16,8 @@ namespace Agentstration.Infrastructure.SystemGraph;
 
 internal sealed class ReconciliationExecutionFamilies(AgentManagementService agents, FlowService flows, ToolSetService toolSets,
     ToolDefinitionService tools, IResourceScopeOperations scopes,
-    ICurrentRequestContext requests, ISystemGraphAuthorization graphAuthorization) : IReconciliationExecutionFamilies
+    ICurrentRequestContext requests, ISystemGraphAuthorization graphAuthorization, IAuthorizationService permissions,
+    IPlatformAuthorizationService platformAuthorization) : IReconciliationExecutionFamilies
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -26,6 +27,25 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         _ = await graphAuthorization.GetContextAsync(cancellationToken);
         if (requests.ActorPrincipalId is not { } actor) throw new ReconciliationPreviewException("reconciliation_execution_forbidden");
         return new(actor, scopes.DefaultScopeRef(AgentResourceKinds.Agent).Value, operationId);
+    }
+
+    public async Task<bool> HasCurrentWritePermissionAsync(ReconciliationExecutionKey key, CancellationToken ct)
+    {
+        var mode = requests.AccessMode;
+        if (mode is not (ControlPlaneAccessMode.Instance or ControlPlaneAccessMode.Workspace or ControlPlaneAccessMode.Tenant
+                or ControlPlaneAccessMode.TenantAdministration)
+            || requests.ActorPrincipalId != key.ActorId
+            || scopes.DefaultScopeRef(AgentResourceKinds.Agent).Value != key.Scope)
+            return false;
+
+        if (mode == ControlPlaneAccessMode.Instance)
+            return await platformAuthorization.IsPlatformAdministratorAsync(key.ActorId, ct);
+
+        var current = requests.Current;
+        if (current.PrincipalId != key.ActorId) return false;
+        // Like CanWriteResources, Tenant Administration uses Tenant grants, independent of the operational Workspace.
+        if (mode == ControlPlaneAccessMode.TenantAdministration) current = current with { WorkspaceId = Guid.Empty };
+        return await permissions.HasPermissionAsync(current, AuthorizationPermissions.ResourcesWrite, ct);
     }
 
     public async Task<ReviewedReconciliationCohort?> ReviewAsync(ReconciliationFirstCohort selection, CancellationToken ct)
@@ -114,7 +134,7 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
         try
         {
             var publication = await InFlowOwnerAsync(cohort.Owner, token => flows.PublishAgentAdoptionAsync(actionId, flow, target, token), ct);
-            return new("published", Publication: publication.Value.Version);
+            return new("published", Publication: publication.Version);
         }
         catch (Exception exception) when (IsReviewRefusal(exception))
         {
@@ -367,7 +387,7 @@ internal sealed class ReconciliationExecutionFamilies(AgentManagementService age
             var stamps = new FlowAgentAdoptionRevisionStamps(agent.Agent.ETag, committed.Revision.ETag);
             var published = await InFlowOwnerAsync(review.Owner,
                 token => flows.PublishAgentAdoptionAsync(flowActionId, flow, target, token, stamps), ct);
-            return new("published", Publication: published.Value.Version);
+            return new("published", Publication: published.Version);
         }
         catch (Exception exception) when (exception is AgentToolSetAdoptionReceiptAccessException || IsAgentToolSetRefusal(exception))
         {

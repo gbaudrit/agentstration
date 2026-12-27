@@ -63,7 +63,8 @@ public sealed partial class SqliteFlowRepository
         var publication = evidence.BuildPublication(ToFlow(definition), ToVersion(source), adoptedAgent, now);
         var document = Document(evidence.Owner, VersionKey(evidence.Owner, evidence.Flow, evidence.TargetVersion), VersionKind,
             evidence.Flow, evidence.TargetVersion, publication, now);
-        var receipt = new FlowAgentAdoptionReceipt(evidence, adoptedAgent, new(publication, document.ETag, now));
+        var receipt = new FlowAgentAdoptionReceipt(evidence, adoptedAgent,
+            new(publication.Version, document.ETag, publication.PublishedAt, publication.DefinitionHash!));
         context.Documents.Add(document);
         context.Documents.Add(Document(evidence.Owner, AgentAdoptionReceiptKey(evidence.Owner, actionId), AgentAdoptionReceiptKind,
             evidence.Flow, null, receipt, now));
@@ -71,6 +72,18 @@ public sealed partial class SqliteFlowRepository
         await transaction.CommitAsync(cancellationToken);
         return new(receipt, true);
     }
+
+    private static Task<int> MinimizeLegacyAgentAdoptionReceiptsAsync(FlowDbContext context, CancellationToken cancellationToken) =>
+        context.Database.ExecuteSqlRawAsync(
+            """
+            UPDATE "FlowResources"
+            SET "Payload" = json_set("Payload", '$.publication', json_object(
+                'version', json_extract("Payload", '$.publication.value.version'),
+                'eTag', json_extract("Payload", '$.publication.eTag'),
+                'publishedAt', json_extract("Payload", '$.publication.value.publishedAt'),
+                'definitionHash', json_extract("Payload", '$.publication.value.definitionHash')))
+            WHERE "Kind" = 'agentAdoptionReceipt' AND json_type("Payload", '$.publication.value') = 'object'
+            """, cancellationToken);
 
     private static Task<bool> HasAgentAdoptionDraftAsync(FlowDbContext context, ResourceScopeRef owner, FlowId flow,
         CancellationToken cancellationToken) =>

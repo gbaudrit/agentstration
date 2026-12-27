@@ -68,6 +68,7 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await context.Database.EnsureCreatedAsync(cancellationToken);
         await MigrateLegacyDefinitionScopesAsync(context, cancellationToken);
+        await MinimizeLegacyAgentAdoptionReceiptsAsync(context, cancellationToken);
     }
 
     public async Task<StoredFlow> CreateAsync(FlowResource definition, CancellationToken cancellationToken)

@@ -224,6 +224,15 @@ public sealed class ReconciliationAgentToolSetExecutionApiTests : ModelManagemen
             actions.Add(new(flowId, "publish", "published", Publication: successorVersion));
         CollectionAssert.AreEqual(actions.ToArray(), result.Actions.ToArray());
 
+        using var recoveryClient = factory.CreateClient();
+        SelectConsoleContext(recoveryClient, owner);
+        using var operationResponse = await recoveryClient.GetAsync($"/api/system-reconciliation/operations/{confirmation.OperationId:D}");
+        var recovered = await ReadResultAsync<ReconciliationExecutionResult>(operationResponse);
+        Assert.IsNotNull(recovered.ConsumerNames);
+        Assert.AreEqual(actions.Count, recovered.ConsumerNames.Count);
+        Assert.AreEqual($"{ns.Value}/{originalRevision.Value.Name}", recovered.ConsumerNames[agentId]);
+        if (includeFlow) Assert.AreEqual($"{ns.Value}/{selectedFlow.Value}", recovered.ConsumerNames[flowId]);
+
         var published = await revisions.FindRevisionAsync(agent.Value.Uid, prepared.Value.Generation, default);
         Assert.IsNotNull(published);
         Assert.AreNotEqual(originalRevision.Value.Uid, published.Value.Uid);

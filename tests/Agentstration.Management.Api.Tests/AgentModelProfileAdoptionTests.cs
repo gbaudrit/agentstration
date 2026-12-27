@@ -320,6 +320,12 @@ public sealed class AgentModelProfileAdoptionTests : ModelManagementApiTestBase
         Assert.AreEqual(workspace, review.Evidence.Agent.Scope);
         Assert.AreEqual(Instance, review.Evidence.ProposedProfile.Scope);
         Assert.AreEqual(proposed.Value.Uid, review.Evidence.ProposedProfile.Uid);
+        Assert.IsNotNull(review.Evidence.OtherDependencyUseProofs);
+        var runtimeProof = review.Evidence.OtherDependencyUseProofs.Single();
+        Assert.AreEqual(RuntimeProfileResourceKinds.RuntimeProfile, runtimeProof.Resource.Kind);
+        Assert.AreEqual(Instance, runtimeProof.Resource.Scope);
+        Assert.AreEqual(runtimeProof.Resource, runtimeProof.PolicySource);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(runtimeProof.PolicyETag));
         using (requestScopes.PushInstance(context))
             await SetProfileAccessAsync(proposed.Value, use: false);
 

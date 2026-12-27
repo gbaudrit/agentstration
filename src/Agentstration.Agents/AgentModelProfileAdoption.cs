@@ -22,15 +22,22 @@ public sealed record AgentAdoptionResourceVersion(
     public ScopedResourceAddress Address => new(Scope, Namespace, Kind, Name);
 }
 
+public sealed record AgentAdoptionUseProof(AgentAdoptionResourceVersion Resource,
+    AgentAdoptionResourceVersion PolicySource, string PolicyETag);
+
 public sealed record AgentModelProfileAdoptionEvidence(
     AgentAdoptionResourceVersion Agent, AgentAdoptionResourceVersion SourceRevision,
     string SourceDefinitionHash, ResolvedResourceDependency PinnedProfile, AgentAdoptionResourceVersion ProposedProfile,
     IReadOnlyList<AgentAdoptionResourceVersion> OtherDependencies, string? ProfileAccessPolicyETag = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AgentAdoptionUseProof>? OtherDependencyUseProofs { get; init; }
+
     public bool Matches(AgentModelProfileAdoptionEvidence other) =>
         Agent == other.Agent && SourceRevision == other.SourceRevision && SourceDefinitionHash == other.SourceDefinitionHash
         && PinnedProfile == other.PinnedProfile && ProposedProfile == other.ProposedProfile
-        && ProfileAccessPolicyETag == other.ProfileAccessPolicyETag && OtherDependencies.SequenceEqual(other.OtherDependencies);
+        && ProfileAccessPolicyETag == other.ProfileAccessPolicyETag && OtherDependencies.SequenceEqual(other.OtherDependencies)
+        && (OtherDependencyUseProofs ?? []).SequenceEqual(other.OtherDependencyUseProofs ?? []);
 }
 
 public sealed record AgentModelProfileAdoptionReview(

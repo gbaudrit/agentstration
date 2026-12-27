@@ -4,6 +4,7 @@ using Agentstration.Agents;
 using Agentstration.Models;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
+using Agentstration.Tools;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -64,8 +65,9 @@ public sealed partial class PostgreSqlResourceStore
         if (await ReadAdoptionReceiptAsync(context, owner, write.ActionId, cancellationToken) is { } existing)
             return ReplayAdoption(existing, evidence);
 
+        var useProofs = evidence.OtherDependencyUseProofs ?? [];
         var readSet = new[] { evidence.Agent, evidence.SourceRevision, evidence.ProposedProfile }
-            .Concat(evidence.OtherDependencies).ToArray();
+            .Concat(evidence.OtherDependencies).Concat(useProofs.Select(proof => proof.PolicySource)).ToArray();
         var uids = readSet.Select(value => value.Uid).Distinct().ToArray();
         // Writers of any selected resource wait until the read set and publication commit together.
         var documents = await context.Documents.FromSqlInterpolated($"""
@@ -93,6 +95,12 @@ public sealed partial class PostgreSqlResourceStore
             return new(new(evidence, new(AgentModelProfileAdoptionStatus.Unsupported, "managed_agent")), false);
         if (!await CanUseAdoptionResourceAsync(context, agentRow.Scope, profileRow, evidence.ProfileAccessPolicyETag, cancellationToken))
             return new(new(evidence, new(AgentModelProfileAdoptionStatus.Denied, "profile_access_denied")), false);
+        var requiredUse = RequiredAdoptionUseProofs(source.Definition, owner, documents);
+        if (requiredUse is null || requiredUse.Count != useProofs.Count || !requiredUse.SetEquals(useProofs.Select(proof => proof.Resource.Uid))
+            || useProofs.Any(proof => !evidence.OtherDependencies.Contains(proof.Resource)))
+            return AdoptionConflict(evidence, "dependency_use_evidence_changed");
+        if (!await CanUseRetainedAdoptionDependenciesAsync(context, agentRow.Scope, documents, useProofs, cancellationToken))
+            return new(new(evidence, new(AgentModelProfileAdoptionStatus.Denied, "dependency_access_denied")), false);
 
         AgentModelProfileAdoptionReceipt receipt;
         if (write.Agent is null && write.Revision is null && evidence.PinnedProfile.Generation == evidence.ProposedProfile.Generation)
@@ -192,6 +200,51 @@ public sealed partial class PostgreSqlResourceStore
         evidence.PinnedProfile.Kind == evidence.ProposedProfile.Kind && evidence.PinnedProfile.Uid == evidence.ProposedProfile.Uid
         && evidence.PinnedProfile.ScopeRef == evidence.ProposedProfile.Scope && evidence.PinnedProfile.Namespace == evidence.ProposedProfile.Namespace
         && evidence.PinnedProfile.Name == evidence.ProposedProfile.Name;
+
+    private static HashSet<Guid>? RequiredAdoptionUseProofs(ResolvedAgentDefinition source, ResourceScopeRef owner,
+        IReadOnlyDictionary<Guid, ControlPlaneDocument> documents)
+    {
+        var required = new HashSet<Guid>();
+        if (source.RuntimeProfilePin is { } runtime && runtime.ScopeRef != owner)
+            required.Add(runtime.Uid);
+
+        var inheritedDirectTools = source.ToolPins.Where(pin => pin.ScopeRef != owner).ToList();
+        foreach (var assignment in source.ToolSetAssignments)
+        {
+            if (!documents.TryGetValue(assignment.ToolSetUid, out var document) || document.Kind != ToolResourceKinds.ToolSetVersion)
+                return null;
+            var published = DeserializeValue<ToolSetVersionResource>(document);
+            if (assignment.ToolSetScopeRef != owner)
+                required.Add(published.ToolSetUid);
+            foreach (var member in published.Members.Where(member => assignment.Members.Contains(
+                         ToolResourceIdentity.CatalogId(member.ToolNamespace, member.ToolName), StringComparer.Ordinal)))
+                inheritedDirectTools.Remove(new(member.ToolUid, member.ToolScopeRef, member.ToolNamespace,
+                    ToolResourceKinds.Tool, member.ToolName, member.ToolGeneration));
+        }
+        required.UnionWith(inheritedDirectTools.Select(pin => pin.Uid));
+        foreach (var binding in source.SchemaBindings.Values)
+        {
+            if (binding.Source is null) continue;
+            if (binding.Source.ScopeRef is not { } scope || binding.SchemaUid is not { } uid) return null;
+            if (scope != owner) required.Add(uid);
+        }
+        return required;
+    }
+
+    private static async Task<bool> CanUseRetainedAdoptionDependenciesAsync(ResourceManagementDbContext context,
+        ResourceScopeRow owner, IReadOnlyDictionary<Guid, ControlPlaneDocument> documents, IReadOnlyList<AgentAdoptionUseProof> proofs,
+        CancellationToken cancellationToken)
+    {
+        if (proofs.Count == 0) return true;
+        var sources = await LoadAccessPolicySourcesAsync(context, proofs.Select(proof => documents[proof.Resource.Uid]), cancellationToken);
+        foreach (var proof in proofs.OrderBy(proof => proof.PolicySource.Uid))
+        {
+            var sourceUid = sources.TryGetValue(proof.Resource.Uid, out var source) ? source.Document.Uid : proof.Resource.Uid;
+            if (sourceUid != proof.PolicySource.Uid || !await CanUseAdoptionResourceAsync(context, owner, documents[sourceUid],
+                    proof.PolicyETag, cancellationToken)) return false;
+        }
+        return true;
+    }
 
     private static async Task<bool> CanUseAdoptionResourceAsync(ResourceManagementDbContext context, ResourceScopeRow owner,
         ControlPlaneDocument resource, string? policyETag, CancellationToken cancellationToken)

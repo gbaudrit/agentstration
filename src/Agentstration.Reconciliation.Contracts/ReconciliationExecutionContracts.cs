@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Agentstration.Reconciliation.Contracts;
 
 public sealed record ReconciliationExecutionRequest(Guid OperationId, ReconciliationPreviewRequest Review, string ExpectedDigest);
@@ -5,7 +7,11 @@ public sealed record ReconciliationExecutionRequest(Guid OperationId, Reconcilia
 public sealed record ReconciliationExecutionAction(string Consumer, string Action, string Status, string? Reason = null,
     string? Publication = null);
 
-public sealed record ReconciliationExecutionResult(Guid OperationId, string Status, IReadOnlyList<ReconciliationExecutionAction> Actions);
+public sealed record ReconciliationExecutionResult(Guid OperationId, string Status, IReadOnlyList<ReconciliationExecutionAction> Actions)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? ConsumerNames { get; init; }
+}
 
 public interface IReconciliationExecutionService
 {
