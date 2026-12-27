@@ -8,16 +8,17 @@
 @inject IDataSourcesClient Sources
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
 
 <FormSection Title="@T("Title")">
-    @if (error is not null) { <p role="alert">@error</p> }
+    @if (Editor.Error is not null) { <p role="alert">@Editor.Error</p> }
     @if (Existing is null)
     {
-        <FormField Label="@T("Name")" Required><ClearableText @bind-Value="name" @bind-Value:after="Reset" Disabled="@busy" /></FormField>
+        <FormField Label="@T("Name")" Required><ClearableText @bind-Value="Editor.Name" @bind-Value:after="Changed" Disabled="@(BindingLocked || Editor.Saved is not null)" /></FormField>
     }
     <FormGrid>
         <FormField Label="@T("Isolation")">
-            <ClearableSelect TValue="InitiatorIsolationMode" @bind-Value="isolation" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
+            <ClearableSelect TValue="InitiatorIsolationMode" @bind-Value="Editor.Isolation" @bind-Value:after="Changed" Disabled="@BindingLocked">
                 @foreach (var value in Enum.GetValues<InitiatorIsolationMode>())
                 {
                     <option value="@value">@T(value.ToString())</option>
@@ -25,7 +26,7 @@
             </ClearableSelect>
         </FormField>
         <FormField Label="@T("Context")">
-            <ClearableSelect TValue="LogicalContextKind?" @bind-Value="contextScope" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)">
+            <ClearableSelect TValue="LogicalContextKind?" @bind-Value="Editor.ContextScope" @bind-Value:after="Changed" Disabled="@BindingLocked">
                 <option value="">@T("Durable")</option>
                 @foreach (var value in Enum.GetValues<LogicalContextKind>())
                 {
@@ -34,7 +35,7 @@
             </ClearableSelect>
         </FormField>
     </FormGrid>
-    @foreach (var draft in drafts)
+    @foreach (var draft in Editor.Units)
     {
         <FormSection @key="draft.Unit.Uid" Title="@draft.Unit.Definition.Key">
             <p>@draft.Unit.Definition.Description</p>
@@ -48,46 +49,46 @@
             }
             <FormGrid>
                 <FormField Label="@T("Target")" Help="@TargetIdentity(draft)">
-                    <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" @bind-Value:after="() => TargetChanged(draft)" Disabled="@(busy || !CanEdit)">
+                    <ClearableSelect TValue="Guid?" @bind-Value="draft.Target" @bind-Value:after="() => TargetChanged(draft)" Disabled="@BindingLocked">
                         <option value="">@T("Unbound")</option>
                         @if (draft.Saved?.StoreProfile is { } retained)
                         {
                             <option value="@retained.Uid">@T("RetainedProfile") · @retained.Address.Name</option>
                         }
-                        @if (draft.Saved?.DataSource is { } currentSource && !sources.Any(source => source.Uid == currentSource.Uid))
+                        @if (draft.Saved?.DataSource is { } currentSource && !Editor.Sources.Any(source => source.Uid == currentSource.Uid))
                         {
                             <option value="@currentSource.Uid">@T("DataSource") · @currentSource.Address.Name</option>
                         }
-                        @if (draft.Saved?.ExistingStore is { } currentStore && !stores.Any(store => store.Uid == currentStore.Uid))
+                        @if (draft.Saved?.ExistingStore is { } currentStore && !Editor.Stores.Any(store => store.Uid == currentStore.Uid))
                         {
                             <option value="@currentStore.Uid">@T("Store") · @currentStore.Address.Name</option>
                         }
-                        @foreach (var source in sources)
+                        @foreach (var source in Editor.Sources)
                         {
                             <option value="@source.Uid">@T("DataSource") · @source.Definition.DisplayName · @source.Namespace/@source.Name</option>
                         }
-                        @foreach (var store in stores)
+                        @foreach (var store in Editor.Stores)
                         {
                             <option value="@store.Uid">@T("Store") · @store.Definition.DisplayName · @store.Namespace/@store.Name</option>
                         }
-                        @foreach (var profile in profiles)
+                        @foreach (var profile in Editor.Profiles)
                         {
                             <option value="@profile.Uid">@T("Profile") · @profile.Definition.DisplayName · @profile.Namespace/@profile.Name</option>
                         }
                     </ClearableSelect>
                 </FormField>
-                @if (profiles.Any(profile => profile.Uid == draft.Target))
+                @if (Editor.Profiles.Any(profile => profile.Uid == draft.Target))
                 {
-                    <FormField Label="@T("Version")"><ClearableText @bind-Value="draft.Version" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" /></FormField>
+                    <FormField Label="@T("Version")"><ClearableText @bind-Value="draft.Version" @bind-Value:after="Changed" Disabled="@BindingLocked" /></FormField>
                 }
-                @if (sources.Any(source => source.Uid == draft.Target) && draft.Operations.Any(operation => operation.Operation == "query"))
+                @if (Editor.Sources.Any(source => source.Uid == draft.Target) && draft.Operations.Any(operation => operation.Operation == "query"))
                 {
-                    <FormField Label="@T("QueryToolName")"><ClearableText @bind-Value="draft.QueryToolName" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" data-testid="binding-query-tool" /></FormField>
+                    <FormField Label="@T("QueryToolName")"><ClearableText @bind-Value="draft.QueryToolName" @bind-Value:after="Changed" Disabled="@BindingLocked" data-testid="binding-query-tool" /></FormField>
                 }
                 @if (CanDiscover(draft) && draft.Operations.Contains(Discovery))
                 {
                     <FormField Label="@T("DiscoveryTool")" Required Help="@T("DiscoveryHelp")">
-                        <ClearableText @bind-Value="draft.DiscoveryToolName" @bind-Value:after="Changed" Disabled="@(busy || !CanEdit)" data-testid="binding-discovery-tool" />
+                        <ClearableText @bind-Value="draft.DiscoveryToolName" @bind-Value:after="Changed" Disabled="@BindingLocked" data-testid="binding-discovery-tool" />
                     </FormField>
                 }
             </FormGrid>
@@ -96,42 +97,42 @@
                 @foreach (var operation in Choices(draft))
                 {
                     <ResourceActivationToggle Label="@(operation == Discovery ? T("ListSnapshots") : operation.Operation)" Enabled="@draft.Operations.Contains(operation)"
-                        EnabledChanged="value => Select(draft, operation, value)" Disabled="@(busy || !CanEdit)" />
+                        EnabledChanged="value => Select(draft, operation, value)" Disabled="@BindingLocked" />
                 }
             }
-            @if (status?.Units.SingleOrDefault(unit => unit.UnitUid == draft.Unit.Uid) is { } unitStatus)
+            @if (Editor.Status?.Units.SingleOrDefault(unit => unit.UnitUid == draft.Unit.Uid) is { } unitStatus)
             {
                 <p>@T(unitStatus.Readiness.ToString())</p>
             }
         </FormSection>
     }
-    @if (status is not null) { <p role="status">@T(status.CanInstantiate ? "Ready" : "Incomplete")</p> }
-    @if (CanEdit)
+    @if (Editor.Status is not null) { <p role="status">@T(Editor.Status.CanInstantiate ? "Ready" : "Incomplete")</p> }
+    @if (Editable)
     {
         <FormActions>
-            <button type="button" class="button-primary" disabled="@(busy || rejected || string.IsNullOrWhiteSpace(name) || !DiscoveryValid)" @onclick="SaveAsync">@T("Save")</button>
+            <button type="button" class="button-primary" disabled="@(BindingLocked || Editor.Rejected || string.IsNullOrWhiteSpace(Editor.Name) || !DiscoveryValid)" @onclick="SaveAsync">@T("Save")</button>
         </FormActions>
     }
-    @if (saved is not null && !dirty)
+    @if (Editor.Saved is not null && !Editor.Dirty)
     {
-        <button type="button" class="button-secondary" disabled="@busy" @onclick="ReviewAsync">@T("ReviewTools")</button>
+        <button type="button" class="button-secondary" disabled="@(Busy || Editor.OfferDirty)" @onclick="ReviewAsync">@T("ReviewTools")</button>
     }
-    @if (proposal is not null)
+    @if (Editor.Proposal is not null)
     {
         <FormSection Title="@T("ToolOffer")">
-            @foreach (var unavailable in proposal.Unavailable) { <p>@unavailable · @T("OperationUnavailable")</p> }
-            @foreach (var draft in offer)
+            @foreach (var unavailable in Editor.Proposal.Unavailable) { <p>@unavailable · @T("OperationUnavailable")</p> }
+            @foreach (var draft in Editor.Offer)
             {
                 <FormSection @key="draft" Title="@(draft.Operation.UnitKey + " · " + draft.Operation.Contract.Label)">
                     @if (draft.Operation.Contract.Snapshot is { } snapshot)
                     {
                         <KnowledgeSnapshotOffer Offer="snapshot" Alias="@draft.Name" />
                     }
-                    <ResourceActivationToggle Label="@T("IncludeTool")" Enabled="@draft.Selected"
-                        EnabledChanged="value => draft.Selected = value" Disabled="@(busy || !CanEdit)" />
-                    <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" Disabled="@(busy || !CanEdit)" /></FormField>
+                    <ResourceActivationToggle Label="@T("IncludeTool")" @bind-Enabled="draft.Selected"
+                        @bind-Enabled:after="OfferChanged" Disabled="@(Busy || !Editable)" />
+                    <FormField Label="@T("ToolName")"><ClearableText @bind-Value="draft.Name" @bind-Value:after="OfferChanged" Disabled="@(Busy || !Editable)" /></FormField>
                     <p>@T("QualifiedName") <code>@KnowledgeToolNames.Qualify(draft.Operation.UnitKey, draft.Name)</code></p>
-                    <FormField Label="@T("ToolDescription")"><ClearableText @bind-Value="draft.Description" Disabled="@(busy || !CanEdit)" /></FormField>
+                    <FormField Label="@T("ToolDescription")"><ClearableText @bind-Value="draft.Description" @bind-Value:after="OfferChanged" Disabled="@(Busy || !Editable)" /></FormField>
                     @if (draft.Operation.Contract.RequiresApproval) { <p>@T("RequiresApproval")</p> }
                     <details>
                         <summary>@T("CallerSchema")</summary>
@@ -139,17 +140,23 @@
                     </details>
                 </FormSection>
             }
-            @if (CanEdit)
+            @if (Editable)
             {
-                var validNames = KnowledgeToolNames.ValidSelection(offer.Where(item => item.Selected)
+                var validNames = KnowledgeToolNames.ValidSelection(Editor.Offer.Where(item => item.Selected)
                     .Select(item => (item.Operation.UnitKey, item.Name)));
                 @if (!validNames) { <p role="alert">@T("InvalidNames")</p> }
-                <FormActions><button type="button" class="button-primary" disabled="@(busy || !validNames)" @onclick="PublishToolsAsync">@T("PublishTools")</button></FormActions>
+                <FormActions>
+                    @if (Editor.OfferDirty)
+                    {
+                        <button type="button" class="button-secondary" disabled="@Busy" data-testid="knowledge-offer-discard" @onclick="DiscardOfferAsync">@Shared["Discard"]</button>
+                    }
+                    <button type="button" class="button-primary" disabled="@(Busy || !validNames)" @onclick="PublishToolsAsync">@T("PublishTools")</button>
+                </FormActions>
             }
         </FormSection>
     }
-    @if (proposal is not null && CanEdit) { <p role="status">@T("OfferDraft")</p> }
-    else if (!dirty && saved?.Value.ActiveToolOffer is not null) { <p role="status">@T("OfferPublished")</p> }
+    @if (Editor.Proposal is not null && Editable) { <p role="status">@T("OfferDraft")</p> }
+    else if (!Editor.Dirty && Editor.Saved?.Value.ActiveToolOffer is not null) { <p role="status">@T("OfferPublished")</p> }
 </FormSection>
 
 @code {
@@ -158,67 +165,74 @@
     [Parameter] public bool CanEdit { get; set; }
     [Parameter] public KnowledgeBindingResource? Existing { get; set; }
     [Parameter] public EventCallback<KnowledgeBindingResource> Saved { get; set; }
+    [Parameter] public EditorState Editor { get; set; } = new();
+    [Parameter] public bool PanelBusy { get; set; }
+    [Parameter] public EventCallback StateChanged { get; set; }
+
     private readonly CancellationTokenSource cancellation = new();
-    private IReadOnlyList<DataSourceResource> sources = [];
-    private IReadOnlyList<StoreResource> stores = [];
-    private IReadOnlyList<StoreProfileDefinitionResource> profiles = [];
-    private IReadOnlyList<UnitDraft> drafts = [];
-    private ResourceSnapshot<KnowledgeBindingResource>? saved;
-    private KnowledgeBindingStatus? status;
-    private KnowledgeToolOfferProposal? proposal;
-    private IReadOnlyList<ToolDraft> offer = [];
-    private InitiatorIsolationMode isolation;
-    private LogicalContextKind? contextScope;
-    private string name = "";
-    private bool busy, dirty, rejected;
-    private string? error;
+    private bool busy;
+    private bool Busy => busy || PanelBusy || Editor.Writing;
+    private bool Editable => CanEdit && Existing?.Governance.IsManaged != true && Editor.Saved?.Value.Governance.IsManaged != true;
+    private bool BindingLocked => Busy || !Editable || Editor.OfferDirty || (Existing is not null && Editor.Saved is null);
     private string T(string key) => Localizer["Bindings." + key].Value;
     private string ResourceLink(string collection, ScopedResourceAddress target) =>
         ResourceOwnershipContext.Resource(Services, collection, target.Name, target.Namespace, target.ScopeRef);
-    private ScopedResourceAddress Address => Existing is { } binding ? Exact(binding) : new(Owner, Publication.Namespace, KnowledgeKinds.Binding, name.Trim());
+    private ScopedResourceAddress Address => Existing is { } binding ? Exact(binding) : new(Owner, Publication.Namespace, KnowledgeKinds.Binding, Editor.Name.Trim());
     private KnowledgeVersionReference Version => new(Exact(Publication), Publication.Uid, Publication.Digest);
 
-    protected override Task OnInitializedAsync() => ExecuteAsync(async ct =>
+    protected override Task OnInitializedAsync() => Editor.Initialized ? Task.CompletedTask : ExecuteAsync(InitializeAsync, bindingOperation: false);
+
+    private async Task InitializeAsync(CancellationToken ct)
     {
-        drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
-        if (Existing is { } existing)
+        if (!Editor.HasDraft && !Editor.Writing)
         {
-            name = existing.Name;
-            await ReadAsync(ct);
+            Editor.Units = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
+            if (Existing is { } existing)
+            {
+                Editor.Name = existing.Name;
+                await ReadAsync(ct);
+            }
         }
-        sources = (await Sources.GetAsync(ct)).Where(source => source.Definition.Enabled).ToArray();
-        stores = (await LoadAllAsync(Stores.ListAsync, ct)).Where(store => store.Definition.Enabled
+        var availableSources = await Sources.GetAsync(ct);
+        var availableStores = await LoadAllAsync(Stores.ListAsync, ct);
+        var availableProfiles = await LoadAllAsync(Stores.ListProfilesAsync, ct);
+        ct.ThrowIfCancellationRequested();
+        Editor.Sources = availableSources.Where(source => source.Definition.Enabled).ToArray();
+        Editor.Stores = availableStores.Where(store => store.Definition.Enabled
             && store.Status.ProvisioningState == ProvisioningState.Succeeded && store.Provisioning?.Policy?.Visibility != StoreVisibility.Private).ToArray();
-        profiles = (await LoadAllAsync(Stores.ListProfilesAsync, ct)).Where(profile => profile.Definition.Enabled).ToArray();
-    });
+        Editor.Profiles = availableProfiles.Where(profile => profile.Definition.Enabled).ToArray();
+        Editor.Initialized = true;
+    }
 
     private async Task ReadAsync(CancellationToken ct)
     {
         var found = await Client.GetBindingAsync(Address, ct);
+        ct.ThrowIfCancellationRequested();
         if (!AcceptBinding(found)) return;
         var definition = found.Value.Definition;
-        isolation = definition.Policy.Isolation;
-        contextScope = definition.Policy.ContextScope;
-        drafts = Publication.Units.Select(unit => new UnitDraft(unit, definition.Units.SingleOrDefault(item => item.UnitUid == unit.Uid))).ToArray();
-        status = await Client.GetBindingStatusAsync(Address, ct);
+        Editor.Isolation = definition.Policy.Isolation;
+        Editor.ContextScope = definition.Policy.ContextScope;
+        Editor.Units = Publication.Units.Select(unit => new UnitDraft(unit, definition.Units.SingleOrDefault(item => item.UnitUid == unit.Uid))).ToArray();
+        Editor.Status = await Client.GetBindingStatusAsync(Address, ct);
     }
 
     private bool AcceptBinding(ResourceSnapshot<KnowledgeBindingResource> found)
     {
         if (found.Value.Definition.Version != Version || Exact(found.Value) != Address
-            || (saved?.Value.Uid ?? Existing?.Uid) is { } uid && found.Value.Uid != uid)
+            || (Editor.Saved?.Value.Uid ?? Existing?.Uid) is { } uid && found.Value.Uid != uid)
         {
             Reject("PublicationMismatch");
             return false;
         }
-        saved = found;
-        dirty = false;
+        Editor.Saved = found;
+        Editor.Dirty = false;
+        Editor.Rejected = false;
         return true;
     }
 
     private static readonly StoreOperationRequirement Discovery = new(KnowledgeToolNames.ListSnapshots);
     private bool CanDiscover(UnitDraft draft) => draft.Target is { } uid &&
-        (draft.Saved?.DataSource?.Uid == uid || sources.Any(item => item.Uid == uid)) &&
+        (draft.Saved?.DataSource?.Uid == uid || Editor.Sources.Any(item => item.Uid == uid)) &&
         KnowledgeToolNames.OffersDiscovery(Publication, draft.Unit.Definition.Key, uid);
 
     private IEnumerable<StoreOperationRequirement> Choices(UnitDraft draft)
@@ -228,27 +242,28 @@
         if (CanDiscover(draft)) yield return Discovery;
     }
 
-    private bool DiscoveryValid => drafts.All(draft => !draft.Operations.Contains(Discovery) ||
+    private bool DiscoveryValid => Editor.Units.All(draft => !draft.Operations.Contains(Discovery) ||
         CanDiscover(draft) && !string.IsNullOrWhiteSpace(draft.DiscoveryToolName) &&
         draft.DiscoveryToolName.Trim() != draft.QueryToolName.Trim());
 
-    private void TargetChanged(UnitDraft draft)
+    private Task TargetChanged(UnitDraft draft)
     {
         draft.Operations.Remove(Discovery);
         draft.DiscoveryToolName = draft.QueryToolName = "";
-        Changed();
+        return Changed();
     }
 
-    private Task SaveAsync() => ExecuteAsync(async ct =>
+    private Task SaveAsync() => WriteAsync(async ct =>
     {
-        if (!CanEdit || rejected || !DiscoveryValid) return;
+        if (!Editable || Editor.OfferDirty || Editor.Rejected || !DiscoveryValid || string.IsNullOrWhiteSpace(Editor.Name)
+            || (Existing is not null && Editor.Saved is null)) return;
         ClearOffer();
         var units = new List<KnowledgeUnitBinding>();
-        foreach (var draft in drafts)
+        foreach (var draft in Editor.Units)
         {
             if (draft.Target is not { } target) continue;
             var operations = Choices(draft).Where(draft.Operations.Contains).ToArray();
-            if (sources.SingleOrDefault(source => source.Uid == target) is { } source)
+            if (Editor.Sources.SingleOrDefault(source => source.Uid == target) is { } source)
                 units.Add(new(draft.Unit.Uid, operations, DataSource: new(Exact(source), source.Uid, source.Generation),
                     PublishedQueryTool: string.IsNullOrWhiteSpace(draft.QueryToolName) ? null
                         : new(draft.QueryToolName.Trim(), source.ScopeRef, source.Namespace))
@@ -256,13 +271,13 @@
                     PublishedDiscoveryTool = !operations.Contains(Discovery) ? null
                         : new(draft.DiscoveryToolName.Trim(), source.ScopeRef, source.Namespace)
                 });
-            else if (stores.SingleOrDefault(store => store.Uid == target) is { } store)
+            else if (Editor.Stores.SingleOrDefault(store => store.Uid == target) is { } store)
                 units.Add(new(draft.Unit.Uid, operations, ExistingStore: new(Exact(store), store.Uid), StorePolicy: store.Provisioning?.Policy is { } inherited
                     ? Policy(inherited.ContextScope, inherited.Isolation) : Policy(null, InitiatorIsolationMode.None)));
-            else if (profiles.SingleOrDefault(profile => profile.Uid == target) is { } profile)
+            else if (Editor.Profiles.SingleOrDefault(profile => profile.Uid == target) is { } profile)
             {
                 var published = await Stores.GetProfileVersionAsync(Exact(profile), draft.Version.Trim(), ct);
-                var policy = Policy(contextScope, draft.Unit.Definition.Requirements.RequiredIsolation ?? isolation)
+                var policy = Policy(Editor.ContextScope, draft.Unit.Definition.Requirements.RequiredIsolation ?? Editor.Isolation)
                     with { MinimumRemoval = draft.Unit.Definition.Requirements.MinimumRemoval };
                 units.Add(new(draft.Unit.Uid, operations, StoreProfile: new(Exact(published), published.Uid, published.Digest), StorePolicy: policy));
             }
@@ -276,93 +291,129 @@
                 });
             else throw new InvalidOperationException("The selected unit target is unavailable.");
         }
-        var binding = new KnowledgeBindingDefinition(Version, Policy(contextScope, isolation), units);
+        ct.ThrowIfCancellationRequested();
+        if (!Editable) return;
+        var binding = new KnowledgeBindingDefinition(Version, Policy(Editor.ContextScope, Editor.Isolation), units);
         var updated = await Client.SaveBindingAsync(new(Address.Name, binding, Owner, Address.Namespace),
-            saved is null ? null : Address, saved?.ETag, ct);
+            Editor.Saved is null ? null : Address, Editor.Saved?.ETag, ct);
+        ct.ThrowIfCancellationRequested();
         if (!AcceptBinding(updated)) return;
-        drafts = Publication.Units.Select(unit => new UnitDraft(unit,
+        Editor.Units = Publication.Units.Select(unit => new UnitDraft(unit,
             updated.Value.Definition.Units.SingleOrDefault(item => item.UnitUid == unit.Uid))).ToArray();
-        status = await Client.GetBindingStatusAsync(Address, ct);
+        Editor.Status = await Client.GetBindingStatusAsync(Address, ct);
+        ct.ThrowIfCancellationRequested();
         await Saved.InvokeAsync(updated.Value);
     });
 
     private Task ReviewAsync() => ExecuteAsync(async ct =>
     {
+        if (Editor.Saved is null || Editor.Dirty || Editor.OfferDirty || PanelBusy || Editor.Writing) return;
         ClearOffer();
-        if (saved is null || dirty) return;
         var latest = await Client.GetBindingAsync(Address, ct);
-        if (latest.ETag != saved.ETag || latest.Value.Uid != saved.Value.Uid || latest.Value.Definition.Version != Version
+        ct.ThrowIfCancellationRequested();
+        if (latest.ETag != Editor.Saved.ETag || latest.Value.Uid != Editor.Saved.Value.Uid || latest.Value.Definition.Version != Version
             || Exact(latest.Value) != Address)
         {
             Reject("BindingChanged");
             return;
         }
         var reviewed = await Client.ReviewToolsAsync(Address, ct);
+        ct.ThrowIfCancellationRequested();
         if (!MatchesBinding(reviewed))
         {
             Reject("BindingChanged");
             return;
         }
-        proposal = reviewed;
+        Editor.Proposal = reviewed;
         var binding = latest.Value;
         var published = binding.ToolOfferPublications.SingleOrDefault(item =>
             item.Digest == binding.ActiveToolOffer && item.BindingGeneration == binding.Generation && item.Version == reviewed.Version);
-        offer = reviewed.Operations.Select(operation => new ToolDraft(operation, published?.Operations.SingleOrDefault(item =>
+        Editor.Offer = reviewed.Operations.Select(operation => new ToolDraft(operation, published?.Operations.SingleOrDefault(item =>
             item.UnitUid == operation.UnitUid && item.Operation == operation.Operation
             && item.Contract.Source == operation.Contract.Source && item.Contract.MappingDigest == operation.Contract.MappingDigest))).ToArray();
     });
 
     private bool MatchesBinding(KnowledgeToolOfferProposal review) =>
-        !dirty && saved is not null && Exact(saved.Value) == Address && saved.Value.Definition.Version == Version
-        && review.Version == Version && review.BindingUid == saved.Value.Uid && review.BindingGeneration == saved.Value.Generation;
+        !Editor.Dirty && Editor.Saved is not null && Exact(Editor.Saved.Value) == Address && Editor.Saved.Value.Definition.Version == Version
+        && review.Version == Version && review.BindingUid == Editor.Saved.Value.Uid && review.BindingGeneration == Editor.Saved.Value.Generation;
 
-    private Task PublishToolsAsync() => ExecuteAsync(async ct =>
+    private Task PublishToolsAsync() => WriteAsync(async ct =>
     {
-        if (!CanEdit || saved is null || proposal is null || !MatchesBinding(proposal)) return;
-        var choices = offer.Where(draft => draft.Selected).Select(draft => new KnowledgeToolOfferChoice(
+        if (!Editable || Editor.Saved is null || Editor.Proposal is null || !MatchesBinding(Editor.Proposal)) return;
+        var choices = Editor.Offer.Where(draft => draft.Selected).Select(draft => new KnowledgeToolOfferChoice(
             draft.Operation.UnitUid, draft.Operation.Operation, draft.Name, draft.Description)).ToArray();
-        var review = new KnowledgeToolOfferReview(proposal.Digest, choices);
-        _ = await Client.PublishToolsAsync(Address, review, saved.ETag, ct);
+        var review = new KnowledgeToolOfferReview(Editor.Proposal.Digest, choices);
+        _ = await Client.PublishToolsAsync(Address, review, Editor.Saved.ETag, ct);
+        ct.ThrowIfCancellationRequested();
         ClearOffer();
         var updated = await Client.GetBindingAsync(Address, ct);
+        ct.ThrowIfCancellationRequested();
         if (AcceptBinding(updated)) await Saved.InvokeAsync(updated.Value);
     });
 
     private void ClearOffer()
     {
-        proposal = null;
-        offer = [];
+        Editor.Proposal = null;
+        Editor.Offer = [];
+        Editor.OfferDirty = false;
     }
 
-    private void Changed()
+    private Task DiscardOfferAsync()
     {
-        dirty = true;
-        status = null;
+        if (Busy || !Editor.OfferDirty) return Task.CompletedTask;
         ClearOffer();
+        return StateChanged.InvokeAsync();
+    }
+
+    private Task OfferChanged()
+    {
+        if (Editor.OfferDirty) return Task.CompletedTask;
+        Editor.OfferDirty = true;
+        return StateChanged.InvokeAsync();
+    }
+
+    private Task Changed()
+    {
+        if (Editor.Dirty || Editor.OfferDirty) return Task.CompletedTask;
+        Editor.Dirty = true;
+        Editor.Status = null;
+        ClearOffer();
+        return StateChanged.InvokeAsync();
     }
 
     private void Reject(string key)
     {
-        Reset();
-        rejected = true;
-        error = T(key);
+        Editor.Rejected = true;
+        Editor.Error = T(key);
+        Editor.Dirty = false;
+        Editor.Saved = null;
+        Editor.Status = null;
+        ClearOffer();
+        Editor.Isolation = InitiatorIsolationMode.None;
+        Editor.ContextScope = null;
+        Editor.Units = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
     }
 
-    private void Reset()
+    private async Task WriteAsync(Func<CancellationToken, Task> action)
     {
-        saved = null;
-        rejected = false;
-        error = null;
-        Changed();
-        isolation = InitiatorIsolationMode.None;
-        contextScope = null;
-        drafts = Publication.Units.Select(unit => new UnitDraft(unit)).ToArray();
+        if (Busy) return;
+        Editor.Writing = true;
+        try
+        {
+            await StateChanged.InvokeAsync();
+            await ExecuteAsync(action);
+        }
+        finally
+        {
+            Editor.Writing = false;
+            await StateChanged.InvokeAsync();
+        }
     }
 
     private static StoreBindingPolicy Policy(LogicalContextKind? scope, InitiatorIsolationMode mode) =>
         new(StoreVisibility.Shared, scope is null ? StoreLifetime.Durable : StoreLifetime.Contextual, mode, scope);
 
-    private void Select(UnitDraft draft, StoreOperationRequirement operation, bool selected)
+    private Task Select(UnitDraft draft, StoreOperationRequirement operation, bool selected)
     {
         if (selected) draft.Operations.Add(operation);
         else
@@ -371,15 +422,15 @@
             if (operation == Discovery) draft.DiscoveryToolName = "";
             if (operation.Operation == "query") draft.QueryToolName = "";
         }
-        Changed();
+        return Changed();
     }
 
     private string? TargetIdentity(UnitDraft draft)
     {
         if (draft.Target is not { } target) return null;
-        Resource? selected = sources.FirstOrDefault(item => item.Uid == target)
-            ?? (Resource?)stores.FirstOrDefault(item => item.Uid == target)
-            ?? profiles.FirstOrDefault(item => item.Uid == target);
+        Resource? selected = Editor.Sources.FirstOrDefault(item => item.Uid == target)
+            ?? (Resource?)Editor.Stores.FirstOrDefault(item => item.Uid == target)
+            ?? Editor.Profiles.FirstOrDefault(item => item.Uid == target);
         var savedTarget = draft.Saved?.DataSource?.Address ?? draft.Saved?.ExistingStore?.Address ?? draft.Saved?.StoreProfile?.Address;
         var address = selected is null ? savedTarget : Exact(selected);
         return address is { } value ? $"{value.ScopeRef} · {value.Namespace}/{value.Name}" : null;
@@ -399,21 +450,49 @@
         }
     }
 
-    private async Task ExecuteAsync(Func<CancellationToken, Task> action)
+    private async Task ExecuteAsync(Func<CancellationToken, Task> action, bool bindingOperation = true)
     {
         if (busy) return;
         busy = true;
-        error = null;
+        Editor.Error = null;
         try { await action(cancellation.Token); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException or ArgumentException or InvalidOperationException or OperationCanceledException)
-        { error = T("Error"); }
+        catch (AgentstrationApiException exception) when (bindingOperation && Editor.Saved is not null && KnowledgeRequestErrors.LostResource(exception))
+        {
+            Reject("BindingChanged");
+        }
+        catch (Exception exception) when (KnowledgeRequestErrors.IsRequestFailure(exception))
+        { Editor.Error = T("Error"); }
         finally { busy = false; }
     }
 
     public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
 
-    private sealed class UnitDraft(KnowledgeUnit unit, KnowledgeUnitBinding? saved = null)
+    // CollectionView swaps its table and card render trees at the breakpoint.
+    // The selected row owns one editor state so a remount retains its draft and original ETag.
+    public sealed class EditorState
+    {
+        internal bool Initialized { get; set; }
+        internal IReadOnlyList<DataSourceResource> Sources { get; set; } = [];
+        internal IReadOnlyList<StoreResource> Stores { get; set; } = [];
+        internal IReadOnlyList<StoreProfileDefinitionResource> Profiles { get; set; } = [];
+        internal IReadOnlyList<UnitDraft> Units { get; set; } = [];
+        internal ResourceSnapshot<KnowledgeBindingResource>? Saved { get; set; }
+        internal KnowledgeBindingStatus? Status { get; set; }
+        internal KnowledgeToolOfferProposal? Proposal { get; set; }
+        internal IReadOnlyList<ToolDraft> Offer { get; set; } = [];
+        internal InitiatorIsolationMode Isolation { get; set; }
+        internal LogicalContextKind? ContextScope { get; set; }
+        internal string Name { get; set; } = "";
+        internal bool Writing { get; set; }
+        internal bool Dirty { get; set; }
+        internal bool OfferDirty { get; set; }
+        internal bool Rejected { get; set; }
+        internal string? Error { get; set; }
+        internal bool HasDraft => Dirty || OfferDirty;
+    }
+
+    internal sealed class UnitDraft(KnowledgeUnit unit, KnowledgeUnitBinding? saved = null)
     {
         public KnowledgeUnit Unit { get; } = unit;
         public KnowledgeUnitBinding? Saved { get; } = saved;
@@ -424,7 +503,7 @@
         public HashSet<StoreOperationRequirement> Operations { get; } = new(saved?.Operations ?? []);
     }
 
-    private sealed class ToolDraft(KnowledgeUnitToolOffer operation, KnowledgeUnitToolOffer? published)
+    internal sealed class ToolDraft(KnowledgeUnitToolOffer operation, KnowledgeUnitToolOffer? published)
     {
         public KnowledgeUnitToolOffer Operation { get; } = operation;
         public bool Selected { get; set; } = published is not null;
