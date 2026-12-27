@@ -82,4 +82,8 @@ public interface IResourceAccessPolicyService
         ResourceScopeRef consumerScopeRef,
         ResourceAccessAction action,
         CancellationToken cancellationToken);
+
+    Task<ResourceAccessDecision> EvaluateReadOnlyAsync(ResourceAccessIdentity resource,
+        ResourceScopeRef consumerScopeRef, ResourceAccessAction action, CancellationToken cancellationToken) =>
+        Task.FromResult(new ResourceAccessDecision(false, ResourceAccessDecisionReasons.RequestInvalid));
 }

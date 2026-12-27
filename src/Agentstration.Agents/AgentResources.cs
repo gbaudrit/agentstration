@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
@@ -104,6 +105,8 @@ public sealed record AgentRevision : Resource
     public required string DefinitionHash { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required ProvisioningState ProvisioningState { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ModelProfileAdoptionSource { get; init; }
 
     public static string NameFor(string agentName, long generation, Guid? agentUid = null)
     {

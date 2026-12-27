@@ -34,6 +34,7 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     internal DbSet<PersonalAccessTokenRow> PersonalAccessTokens => Set<PersonalAccessTokenRow>();
     internal DbSet<TriggerOccurrenceRow> TriggerOccurrences => Set<TriggerOccurrenceRow>();
     internal DbSet<ResourceAccessPolicyRow> ResourceAccessPolicies => Set<ResourceAccessPolicyRow>();
+    internal DbSet<AgentModelProfileAdoptionReceiptRow> AgentModelProfileAdoptionReceipts => Set<AgentModelProfileAdoptionReceiptRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -78,6 +79,10 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
         accessPolicy.Property(value => value.Version).HasMaxLength(128);
         accessPolicy.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
         accessPolicy.HasIndex(value => value.OwnerScopeRef);
+        var adoption = modelBuilder.Entity<AgentModelProfileAdoptionReceiptRow>();
+        adoption.ToTable("AgentModelProfileAdoptionReceipts");
+        adoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
+        adoption.Property(value => value.OwnerScopeRef).HasMaxLength(128);
         modelBuilder.ConfigureIdentityModel();
     }
 }
@@ -102,12 +107,12 @@ internal sealed class ResourceScopeRow
     public required string TargetKey { get; set; }
     public long? ParentScopeId { get; set; }
 }
-public sealed class PostgreSqlResourceStore(
+public sealed partial class PostgreSqlResourceStore(
     IDbContextFactory<ResourceManagementDbContext> contextFactory,
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries
+    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -860,6 +865,7 @@ public static class PostgreSqlResourceManagementServiceCollectionExtensions
         services.TryAddSingleton<ITriggerExecutionContext, TriggerExecutionContextAdapter>();
         services.AddDbContextFactory<ResourceManagementDbContext>(options => options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "management").EnableRetryOnFailure()).AddInterceptors(new UtcDateTimeOffsetInterceptor()));
         services.AddSingleton<IResourceStore, PostgreSqlResourceStore>();
+        services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentResourceQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IModelProfileLookupQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentProfileUsageQueries>(provider => (PostgreSqlResourceStore)provider.GetRequiredService<IResourceStore>());

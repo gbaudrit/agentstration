@@ -34,6 +34,7 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
     internal DbSet<PersonalAccessTokenRow> PersonalAccessTokens => Set<PersonalAccessTokenRow>();
     internal DbSet<TriggerOccurrenceRow> TriggerOccurrences => Set<TriggerOccurrenceRow>();
     internal DbSet<ResourceAccessPolicyRow> ResourceAccessPolicies => Set<ResourceAccessPolicyRow>();
+    internal DbSet<AgentModelProfileAdoptionReceiptRow> AgentModelProfileAdoptionReceipts => Set<AgentModelProfileAdoptionReceiptRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -77,6 +78,10 @@ public sealed class ResourceManagementDbContext(DbContextOptions<ResourceManagem
         accessPolicy.Property(value => value.Version).HasMaxLength(128);
         accessPolicy.Property(value => value.ETag).HasMaxLength(64).IsConcurrencyToken();
         accessPolicy.HasIndex(value => value.OwnerScopeRef);
+        var adoption = modelBuilder.Entity<AgentModelProfileAdoptionReceiptRow>();
+        adoption.ToTable("AgentModelProfileAdoptionReceipts");
+        adoption.HasKey(value => new { value.OwnerScopeRef, value.ActionId });
+        adoption.Property(value => value.OwnerScopeRef).HasMaxLength(128);
         modelBuilder.ConfigureIdentityModel();
     }
 }
@@ -104,12 +109,12 @@ internal sealed class ResourceScopeRow
     public long? ParentScopeId { get; set; }
 }
 
-public sealed class SqliteResourceStore(
+public sealed partial class SqliteResourceStore(
     IDbContextFactory<ResourceManagementDbContext> contextFactory,
     TimeProvider timeProvider,
     ICurrentRequestContext requestContext,
     IResourceGovernanceContext governanceContext,
-    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries
+    ISecurityAuditWriter? audit = null) : IResourceStore, IAgentResourceQueries, IResourceScopeResolver, IModelProfileLookupQueries, IAgentProfileUsageQueries, IAgentModelProfileAdoptionStore
 {
     private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
@@ -117,6 +122,13 @@ public sealed class SqliteResourceStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await context.Database.EnsureCreatedAsync(cancellationToken);
+        await context.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS AgentModelProfileAdoptionReceipts (
+                OwnerScopeRef TEXT NOT NULL,
+                ActionId TEXT NOT NULL,
+                Payload TEXT NOT NULL,
+                PRIMARY KEY (OwnerScopeRef, ActionId))
+            """, cancellationToken);
         try
         {
             await context.Database.ExecuteSqlInterpolatedAsync($"""
@@ -946,6 +958,7 @@ public static class SqliteResourceManagementServiceCollectionExtensions
         services.TryAddSingleton<ITriggerExecutionContext, TriggerExecutionContextAdapter>();
         services.AddDbContextFactory<ResourceManagementDbContext>(options => options.UseSqlite(connectionString));
         services.AddSingleton<IResourceStore, SqliteResourceStore>();
+        services.AddSingleton<IAgentModelProfileAdoptionStore>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentResourceQueries>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IModelProfileLookupQueries>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
         services.AddSingleton<IAgentProfileUsageQueries>(provider => (SqliteResourceStore)provider.GetRequiredService<IResourceStore>());
