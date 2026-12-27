@@ -17,7 +17,7 @@
                 var unit = units[index];
                 @if (Visible(unit))
                 {
-                    <option value="@index">@unit.Resource.Name / @unit.Name</option>
+                    <option value="@index">@ResourceLabel(unit.Resource) / @unit.Name</option>
                 }
             }
         </ClearableSelect>
@@ -38,7 +38,7 @@
 else if (ReadOnly && Step.Source is { } source)
 {
     <dl>
-        <dt>@T("Foreach.SourceUnit")</dt><dd>@source.Resource.Name / @source.Output</dd>
+        <dt>@T("Foreach.SourceUnit")</dt><dd>@ResourceLabel(source.Resource) / @source.Output</dd>
         <dt>@T("Foreach.SourceOffer")</dt><dd>@(Selection?.Label ?? source.Operation)</dd>
     </dl>
 }
@@ -172,7 +172,9 @@ else if (ReadOnly && Step.Source is { } source)
     private bool Visible((ResourceReference Resource, string Name) unit) =>
         (Drop?.Resource is null || Drop.Resource == unit.Resource) && (search.Length == 0
             || unit.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)
-            || unit.Resource.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase));
+            || ResourceLabel(unit.Resource).Contains(search, StringComparison.CurrentCultureIgnoreCase));
+
+    private string ResourceLabel(ResourceReference resource) => FlowInspectorPresentation.CollectionResourceLabel(Localizer, resource, Owner, Namespace);
 
     private string T(string key) => Localizer[key];
     private string PathName(IReadOnlyList<string> path) => path.Count == 0 ? T("Foreach.SourceRootArray") : string.Join(" / ", path);

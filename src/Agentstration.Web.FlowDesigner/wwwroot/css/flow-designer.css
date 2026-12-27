@@ -329,6 +329,7 @@ dialog.flow-draft-run-dialog .dialog-actions { flex-wrap: wrap; }
 }
 
 .flow-collection-resource{display:flex;align-items:center;gap:4px;padding:4px;border:1px dashed var(--primary);border-radius:8px;background:var(--surface);white-space:nowrap}
+.flow-collection-resource [data-testid="flow-collection-resource"]{max-inline-size:min(18rem,75cqi);text-align:start;white-space:normal;overflow-wrap:anywhere}
 .flow-collection-resource button,.flow-collection-handle{min-height:32px;border:1px solid var(--border);border-radius:5px;background:var(--surface-2);color:var(--text);cursor:pointer}
 .flow-collection-resource [data-collection-unit]{border-style:dashed;color:var(--primary)}
 .flow-diagram-canvas .flow-node.foreach .flow-node-copy{align-content:start}
