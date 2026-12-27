@@ -42,7 +42,7 @@
     {
       "id": "flow-run-details-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/FlowRunDetails.razor",
-      "line": 68,
+      "line": 90,
       "host": "console",
       "routes": [
         "/flow-runs/{RunId}"
@@ -183,7 +183,7 @@
     {
       "id": "run-grid-flow-run",
       "source": "src/Agentstration.Console.Components/Components/RunGrid.razor",
-      "line": 3,
+      "line": 6,
       "host": "console",
       "routes": [
         "/flow-runs",
@@ -513,7 +513,7 @@
     {
       "id": "agent-runs-execution-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentRuns.razor",
-      "line": 9,
+      "line": 11,
       "host": "console",
       "routes": [
         "/agent-runs"
@@ -523,7 +523,7 @@
       "identityLabel": "Run",
       "scope": false,
       "state": true,
-      "actions": false,
+      "actions": true,
       "informationKeys": [
         "Agent",
         "Started",
@@ -1051,7 +1051,7 @@
     {
       "id": "pack-project-details-pack-project-build-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/PackProjectDetails.razor",
-      "line": 69,
+      "line": 70,
       "host": "console",
       "routes": [
         "/pack-projects/{ProjectId:guid}"
@@ -1641,7 +1641,7 @@
     {
       "id": "packs-installed-pack-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/Packs.razor",
-      "line": 12,
+      "line": 13,
       "host": "console",
       "routes": [
         "/packs"
@@ -3425,7 +3425,7 @@
     {
       "id": "artifacts-staged-artifact-view",
       "source": "src/Agentstration.Console.Components/Components/Pages/Artifacts.razor",
-      "line": 26,
+      "line": 27,
       "host": "console",
       "routes": [
         "/artifacts"
@@ -3518,7 +3518,7 @@
     {
       "id": "artifacts-flow-run-artifact-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/Artifacts.razor",
-      "line": 12,
+      "line": 13,
       "host": "console",
       "routes": [
         "/artifacts"
@@ -4326,10 +4326,10 @@
     {
       "id": "knowledge-source-details-knowledge-data-source-binding-readiness",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 42,
+      "line": 38,
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeDataSourceBindingReadiness",
@@ -4375,10 +4375,10 @@
     {
       "id": "knowledge-source-details-knowledge-projection-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 591,
+      "line": 806,
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeProjectionResource",
@@ -4426,10 +4426,10 @@
     {
       "id": "knowledge-source-details-knowledge-projection-input-evidence",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 607,
+      "line": 836,
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeProjectionInputEvidence",
@@ -4477,10 +4477,10 @@
     {
       "id": "knowledge-source-details-knowledge-snapshot-view",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 630,
+      "line": 859,
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeSnapshotView",
@@ -4526,10 +4526,10 @@
     {
       "id": "knowledge-source-details-knowledge-snapshot-artifact",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 651,
+      "line": 887,
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeSnapshotArtifact",
@@ -4577,10 +4577,10 @@
     {
       "id": "knowledge-source-details-knowledge-source-tool-operation-exposure",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 709,
+      "line": 1082,
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeSourceToolOperationExposure",
@@ -4771,7 +4771,7 @@
       "line": 10,
       "host": "console",
       "routes": [
-        "/knowledge-sources"
+        "/data-projections"
       ],
       "renderer": "ResourceCollectionTemplate",
       "itemType": "ProjectionResource",
@@ -5139,7 +5139,7 @@
     {
       "id": "sources-source-console-list-item",
       "source": "src/Agentstration.Console.Components/Components/Pages/Sources.razor",
-      "line": 18,
+      "line": 19,
       "host": "console",
       "routes": [
         "/settings/sources",
@@ -5543,10 +5543,10 @@
     {
       "id": "knowledge-source-details-knowledge-tool-proposal",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceDetails.razor",
-      "line": 679,
+      "line": 1049,
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "CollectionView",
       "itemType": "KnowledgeToolProposal",
@@ -5667,7 +5667,7 @@
     {
       "id": "storages-storage-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/Storages.razor",
-      "line": 10,
+      "line": 11,
       "host": "console",
       "routes": [
         "/storages"
@@ -5980,7 +5980,7 @@
     {
       "id": "data-source-dataset-editor-data-source-acquisition-resource",
       "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
-      "line": 583,
+      "line": 662,
       "host": "console",
       "routes": [
         "/data-sources/new",
@@ -6973,10 +6973,10 @@
       "source": "src/Agentstration.Console.Components/Components/KnowledgeSourceResourceSummary.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}",
-        "/knowledge-sources",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/{Name}",
+        "/data-projections",
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "CollectionView",
       "itemType": "KeyValuePair<string,string>",
@@ -6987,7 +6987,7 @@
       "informationKeys": [
         "SettingValue"
       ],
-      "line": 20,
+      "line": 21,
       "validation": "source-reviewed-regression-owned",
       "verification": {
         "sourceReviewed": true,
@@ -7104,7 +7104,7 @@
       "scope": false,
       "state": true,
       "actions": true,
-      "line": 54,
+      "line": 55,
       "discoveredDuring": "2026-11-20 PR #1238 resource-screen CI reconciliation"
     },
     {
@@ -7602,7 +7602,7 @@
     {
       "id": "store-configuration-summary",
       "source": "src/Agentstration.Console.Components/Components/Pages/StoreDetails.razor",
-      "line": 130,
+      "line": 133,
       "host": "console",
       "routes": [
         "/stores/{Name}",
@@ -7710,7 +7710,7 @@
     {
       "id": "agent-selected-knowledge-operations",
       "source": "src/Agentstration.Console.Components/Components/Pages/AgentKnowledgeConfiguration.razor",
-      "line": 57,
+      "line": 68,
       "host": "console",
       "routes": ["/agents/new", "/agents/{Name}"],
       "renderer": "CollectionView",
@@ -7725,7 +7725,7 @@
     {
       "id": "knowledge-definition-units",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
-      "line": 35,
+      "line": 36,
       "host": "console",
       "routes": ["/knowledge/definitions/{Name}"],
       "renderer": "CollectionView",
@@ -7740,7 +7740,7 @@
     {
       "id": "knowledge-definition-unit-operations",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeDefinitionDetails.razor",
-      "line": 175,
+      "line": 190,
       "host": "console",
       "routes": ["/knowledge/definitions/new", "/knowledge/definitions/{Name}"],
       "renderer": "CollectionView",
@@ -7755,7 +7755,7 @@
     {
       "id": "knowledge-versions",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
-      "line": 10,
+      "line": 12,
       "host": "console",
       "routes": ["/knowledge/definitions/{Name}"],
       "renderer": "CollectionView",
@@ -7770,7 +7770,7 @@
     {
       "id": "knowledge-version-local-bindings",
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeVersionsPanel.razor",
-      "line": 37,
+      "line": 73,
       "host": "console",
       "routes": ["/knowledge/definitions/{Name}"],
       "renderer": "CollectionView",
@@ -9489,7 +9489,7 @@
         "/data-sources/new",
         "/data-sources/{Name}",
         "/flows/{FlowId}",
-        "/knowledge-sources/{Name}",
+        "/data-projections/{Name}",
         "/modelprofiles/new",
         "/modelprofiles/{Name}",
         "/modelproviders/new",
@@ -11710,8 +11710,8 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11748,8 +11748,8 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11786,8 +11786,8 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11824,8 +11824,8 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11862,8 +11862,8 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -11900,8 +11900,8 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Native binding forms and resource selects preserve exact scoped keys, validation and composition; no separate commands or lifecycle are invented for options.",
@@ -15421,7 +15421,7 @@
         "/data-source-profiles/{Name}",
         "/data-sources/{Name}",
         "/flows/{FlowId}",
-        "/knowledge-sources/{Name}",
+        "/data-projections/{Name}",
         "/modelprofiles/{Name}",
         "/modelproviders/{Name}",
         "/namespaces/{AgentNamespace}/agents/{Name}",
@@ -15881,7 +15881,7 @@
         "/settings/sources/{Publisher}/{Name}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Native Pack binding choices retain exact scoped targets across six resource families; conditional family branches share the same selector renderer.",
+      "adaptation": "Native Pack binding choices preserve exact scoped targets across ten resource families. Conditional branches share a selector.",
       "validation": "source-adopted-and-regression-mapped",
       "discoveredDuring": "2026-11-13 compact rollout reconciliation",
       "verification": {
@@ -15903,7 +15903,7 @@
       },
       "compactAdoption": {
         "decision": "shared-identity-and-applicable-markers",
-        "domainSemantics": "Native Pack binding choices retain exact scoped targets across six resource families; conditional family branches share the same selector renderer.",
+        "domainSemantics": "Native Pack binding choices preserve exact scoped targets across ten resource families. Conditional branches share a selector.",
         "implementationPR": 1123,
         "coveragePR": 1132,
         "evidenceStatus": "Current source reviewed; applicable route checks, populated host journeys and family regression ownership are recorded in verification.compactEvidence.",
@@ -16488,7 +16488,7 @@
         "/pack-projects/{ProjectId:guid}"
       ],
       "renderer": "native-specialized",
-      "adaptation": "Native build binding choices preserve exact scoped targets across the six existing resource families without per-option lookups.",
+      "adaptation": "Native build binding choices preserve exact scoped targets across ten resource families without per-option lookups.",
       "validation": "source-adopted-and-regression-mapped",
       "discoveredDuring": "2026-11-13 compact rollout reconciliation",
       "verification": {
@@ -16510,7 +16510,7 @@
       },
       "compactAdoption": {
         "decision": "shared-identity-and-applicable-markers",
-        "domainSemantics": "Native build binding choices preserve exact scoped targets across the six existing resource families without per-option lookups.",
+        "domainSemantics": "Native build binding choices preserve exact scoped targets across ten resource families without per-option lookups.",
         "implementationPR": 1123,
         "coveragePR": 1132,
         "evidenceStatus": "Current source reviewed; applicable route checks, populated host journeys and family regression ownership are recorded in verification.compactEvidence.",
@@ -17375,7 +17375,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeContentAccess.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Snapshot selection preserves real retained snapshot names and the explicit automatic-selection option.",
@@ -17399,7 +17399,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeContentAccess.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Bounded read chunks retain exact document id, character ranges, content order and real continuation.",
@@ -17423,7 +17423,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeContentAccess.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Bounded search matches retain exact document id/ranges, excerpts and direct read-match commands.",
@@ -17447,7 +17447,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeContentAccess.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Structured record lineage retains exact document/artifact identities and member ordinal; no invented resource lifecycle.",
@@ -17471,7 +17471,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeContentAccess.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Input readiness retains binding name, acquisition time and explicit fresh/stale meaning independent of resource ownership.",
@@ -17495,7 +17495,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeContentAccess.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Document availability retains exact document identity, media type and byte count; adapter bounds and cursor expiry stay unchanged.",
@@ -17586,31 +17586,6 @@
         "decision": "native-domain-presentation",
         "implementationPR": 1174,
         "domainSemantics": "Storage choices preserve exact scoped pin and generation alongside explicit direct-input behavior.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
-    },
-    {
-      "id": "dataset-document-collection-choices",
-      "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
-      "host": "console",
-      "routes": [
-        "/data-sources/new",
-        "/data-sources/{Name}"
-      ],
-      "renderer": "native-specialized",
-      "adaptation": "Compatible enabled document collections use real UIDs and retain required collection validation.",
-      "validation": "source-reviewed-current-validation-pending",
-      "discoveredDuring": "2026-11-18 main synchronization #1174",
-      "verification": {
-        "sourceReviewed": true,
-        "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
-        "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
-      },
-      "compactAdoption": {
-        "decision": "native-domain-presentation",
-        "implementationPR": 1174,
-        "domainSemantics": "Compatible enabled document collections use real UIDs and retain required collection validation.",
         "evidenceStatus": "Fresh validation pending final merged source."
       }
     },
@@ -17793,8 +17768,8 @@
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit",
+        "/data-projections/new",
+        "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
         "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
       ],
@@ -17822,8 +17797,8 @@
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit",
+        "/data-projections/new",
+        "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
         "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
       ],
@@ -17851,8 +17826,8 @@
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit",
+        "/data-projections/new",
+        "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
         "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
       ],
@@ -17880,8 +17855,8 @@
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit",
+        "/data-projections/new",
+        "/data-projections/{Name}/edit",
         "/flows/{FlowId}/designer",
         "/namespaces/{FlowNamespace}/flows/{FlowId}/designer"
       ],
@@ -17909,8 +17884,8 @@
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Orchestration candidates retain exact typed Flow references and standard orchestration semantics.",
@@ -17936,8 +17911,8 @@
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Named declared/orphaned composition points retain ordered nested editors, validation and direct orphan-removal controls.",
@@ -18057,7 +18032,7 @@
       "source": "src/Agentstration.Console.Components/Components/Flows/ExecutionProgress.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Live active Flow/step locations retain aria-live/progress semantics and exact scoped run navigation; no resource publication or owner badge is invented.",
@@ -18129,8 +18104,8 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
+        "/data-projections/new",
+        "/data-projections/{Name}/edit"
       ],
       "renderer": "native-specialized",
       "adaptation": "Authorized output Storage choices preserve exact scoped pins and allow only valid source output contracts.",
@@ -18146,31 +18121,6 @@
         "decision": "native-domain-presentation",
         "implementationPR": 1174,
         "domainSemantics": "Authorized output Storage choices preserve exact scoped pins and allow only valid source output contracts.",
-        "evidenceStatus": "Fresh validation pending final merged source."
-      }
-    },
-    {
-      "id": "knowledge-source-output-document-collection-choices",
-      "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
-      "host": "console",
-      "routes": [
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}/edit"
-      ],
-      "renderer": "native-specialized",
-      "adaptation": "Compatible document collection choices retain exact UIDs, required checks and type compatibility.",
-      "validation": "source-reviewed-current-validation-pending",
-      "discoveredDuring": "2026-11-18 main synchronization #1174",
-      "verification": {
-        "sourceReviewed": true,
-        "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
-        "routeEvidence": [],
-        "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
-      },
-      "compactAdoption": {
-        "decision": "native-domain-presentation",
-        "implementationPR": 1174,
-        "domainSemantics": "Compatible document collection choices retain exact UIDs, required checks and type compatibility.",
         "evidenceStatus": "Fresh validation pending final merged source."
       }
     },
@@ -18278,7 +18228,7 @@
       "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeContentAccess.razor",
       "host": "console",
       "routes": [
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Structured Knowledge query pages preserve query profile id/version/model digest and complete record envelope; real cursors and expiry remain adapter-owned.",
@@ -18428,8 +18378,8 @@
       "routes": [
         "/data-sources/new",
         "/data-sources/{Name}",
-        "/knowledge-sources/new",
-        "/knowledge-sources/{Name}"
+        "/data-projections/new",
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Bounded recursive Property / Type / Value inspection preserves object, array, scalar and null values, expansion and JSON/native source views. Step selection remains owned by the left sequence.",
@@ -18520,7 +18470,7 @@
       "host": "console",
       "routes": [
         "/data-sources/{Name}",
-        "/knowledge-sources/{Name}"
+        "/data-projections/{Name}"
       ],
       "renderer": "native-specialized",
       "adaptation": "Shows configured acquisition or projection stages and links to their exact related resources.",
@@ -20157,6 +20107,62 @@
           "decision": "native-domain-presentation",
           "implementationPR": 1174,
           "domainSemantics": "Bounded Storage document query pages retain complete JSON result envelopes and real continuation; the format is domain evidence rather than a governed resource list.",
+          "evidenceStatus": "Fresh validation pending final merged source."
+        }
+      }
+    },
+    {
+      "reason": "#1511 removed this selector from DataSourceDatasetEditor. The structured destination now uses Store mapping. Keep previous validation as historical evidence.",
+      "surface": {
+        "id": "dataset-document-collection-choices",
+        "source": "src/Agentstration.Console.Components/Components/Pages/DataSourceDatasetEditor.razor",
+        "host": "console",
+        "routes": [
+          "/data-sources/new",
+          "/data-sources/{Name}"
+        ],
+        "renderer": "native-specialized",
+        "adaptation": "Compatible enabled document collections use real UIDs and retain required collection validation.",
+        "validation": "source-reviewed-current-validation-pending",
+        "discoveredDuring": "2026-11-18 main synchronization #1174",
+        "verification": {
+          "sourceReviewed": true,
+          "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
+          "routeEvidence": [],
+          "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        },
+        "compactAdoption": {
+          "decision": "native-domain-presentation",
+          "implementationPR": 1174,
+          "domainSemantics": "Compatible enabled document collections use real UIDs and retain required collection validation.",
+          "evidenceStatus": "Fresh validation pending final merged source."
+        }
+      }
+    },
+    {
+      "reason": "#1511 relocated the selector and #1521 retired the document destination. Current projection output choices do not mount this selector.",
+      "surface": {
+        "id": "knowledge-source-output-document-collection-choices",
+        "source": "src/Agentstration.Console.Components/Components/Pages/KnowledgeSourceEditor.razor",
+        "host": "console",
+        "routes": [
+          "/knowledge-sources/new",
+          "/knowledge-sources/{Name}/edit"
+        ],
+        "renderer": "native-specialized",
+        "adaptation": "Compatible document collection choices retain exact UIDs, required checks and type compatibility.",
+        "validation": "source-reviewed-current-validation-pending",
+        "discoveredDuring": "2026-11-18 main synchronization #1174",
+        "verification": {
+          "sourceReviewed": true,
+          "sharedContract": "Native applicable identity, context, bounded data and accessible interaction; preserve family semantics.",
+          "routeEvidence": [],
+          "interpretation": "New specialized dataset reviewed explicitly; old host images do not certify its populated interaction."
+        },
+        "compactAdoption": {
+          "decision": "native-domain-presentation",
+          "implementationPR": 1174,
+          "domainSemantics": "Compatible document collection choices retain exact UIDs, required checks and type compatibility.",
           "evidenceStatus": "Fresh validation pending final merged source."
         }
       }
