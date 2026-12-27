@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Flows;
+using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -59,7 +61,9 @@ public sealed class SystemOperationsApiTests : ModelManagementApiTestBase
                     State = RuntimeRunState.Succeeded,
                     CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-5),
                     StartedAt = DateTimeOffset.UtcNow.AddSeconds(-4),
-                    CompletedAt = DateTimeOffset.UtcNow.AddSeconds(-1)
+                    CompletedAt = DateTimeOffset.UtcNow.AddSeconds(-1),
+                    InputTokens = 11,
+                    OutputTokens = 5
                 }
             };
             await runs.CreateAsync(run, default);
@@ -86,6 +90,10 @@ public sealed class SystemOperationsApiTests : ModelManagementApiTestBase
             CollectionAssert.AreEqual(new[] { "attested-run" }, snapshot.Facts.Runs.Select(run => run.RunId).ToArray());
             Assert.AreEqual(owner, snapshot.Facts.DataScope);
             Assert.AreEqual(1, snapshot.Facts.Metrics!.ObservedSucceeded);
+            Assert.AreEqual("complete", snapshot.Facts.Runs.Single().TokenCoverage);
+            Assert.AreEqual(11L, snapshot.Facts.Metrics.ReportedInputTokens);
+            Assert.AreEqual(5L, snapshot.Facts.Metrics.ReportedOutputTokens);
+            Assert.AreEqual("reported-complete", snapshot.Facts.Metrics.TokenCoverage);
         }
         using (var invalid = await client.GetAsync(path + "&maximumRuns=101")) Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
         await using var connection = new HubConnectionBuilder().WithUrl(new Uri(client.BaseAddress!, "/hubs/system-operations?context=" + Uri.EscapeDataString(owner.Value)),
@@ -138,5 +146,103 @@ public sealed class SystemOperationsApiTests : ModelManagementApiTestBase
         using var missing = await client.GetAsync(path);
         missing.EnsureSuccessStatusCode();
         Assert.IsNull((await missing.Content.ReadFromJsonAsync<SystemOperationalSnapshot>())!.Facts);
+    }
+
+    [TestMethod]
+    public async Task FlowOverlayDoesNotTreatStoredStepTotalsAsCompleteAttemptCoverage()
+    {
+        await using var factory = Factory();
+        var current = await GetBootstrapContextAsync(factory);
+        var scopes = factory.Services.GetRequiredService<IRequestContextScopeFactory>();
+        var repository = factory.Services.GetRequiredService<IFlowRepository>();
+        var owner = ResourceScopeRef.Workspace(current.WorkspaceId);
+        var scope = FlowRunScope.Workspace(current.TenantId, new(current.WorkspaceId), current.PrincipalId);
+        var ns = ResourceNamespace.Parse("operations-flow-fixture");
+        var flowId = new FlowId("usage-flow", ns);
+        var definition = new DirectFlowDefinition(new(FlowTargetKind.Agent, "metadata-only"));
+        var metadata = new Dictionary<string, string>();
+        var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        Guid flowUid;
+        using (scopes.PushSystem())
+        {
+            var flow = await repository.CreateAsync(new(owner, flowId, "Usage flow", null, "2.0", true, "2.0", definition, metadata, now, now), default);
+            flowUid = flow.Value.Uid;
+            var first = new FlowVersion(owner, flowId, "1.0", null, definition, metadata, now, DefinitionHash: "usage-v1") { ResourceUid = flowUid };
+            var second = first with { Version = "2.0", DefinitionHash = "usage-v2" };
+            await repository.CreateVersionAsync(first, default);
+            await repository.CreateVersionAsync(second, default);
+
+            var failedAttempt = Guid.NewGuid();
+            var successfulAttempt = Guid.NewGuid();
+            var retried = new FlowRun
+            {
+                Id = "retried-run",
+                Scope = scope,
+                WorkspaceId = scope.WorkspaceId,
+                FlowId = flowId,
+                FlowVersion = first.Version,
+                DefinitionSnapshot = first,
+                DefinitionHash = first.DefinitionHash,
+                Status = FlowRunStatus.Succeeded,
+                Input = JsonSerializer.SerializeToElement(new { }),
+                CreatedAt = now,
+                StartedAt = now,
+                CompletedAt = now,
+                Steps = [new() { StepName = "collect", StepType = "agent", Status = FlowStepRunStatus.Succeeded,
+                    StartedAt = now, CompletedAt = now, Attempt = 2, Usage = new(7, 3, 10), UsageStepExecutionId = successfulAttempt }]
+            };
+            var stored = await repository.CreateRunAsync(retried, default);
+            await repository.AppendRunEventAsync(new(owner, retried.Id, 0, FlowRunEventType.StepRunFailed, "collect", null, now)
+            { StepExecutionId = failedAttempt }, default);
+            var call = new FlowModelCall(Guid.NewGuid(), "metadata-only", null, now, true, false, false, new(7, 3, 10)) { StepExecutionId = successfulAttempt };
+            await repository.AppendRunEventAsync(new(owner, retried.Id, 0, FlowRunEventType.ModelCallCompleted, "collect",
+                JsonSerializer.SerializeToElement(call, JsonSerializerOptions.Web), now), default);
+            await repository.AppendRunEventAsync(new(owner, retried.Id, 0, FlowRunEventType.StepRunCompleted, "collect", null, now)
+            { StepExecutionId = successfulAttempt }, default);
+
+            var events = await repository.ListRunEventsExactAsync(owner, retried.Id, 0, default);
+            var journalUsage = FlowRunUsageMetrics.Project(retried, events, FlowRunUsageMetrics.ReadModelCalls(events));
+            Assert.AreEqual(ExecutionMetricCoverage.Partial, journalUsage.Input.Coverage);
+            Assert.AreEqual(ExecutionMetricCoverage.Partial, journalUsage.Output.Coverage);
+            // Legacy documents can report a complete logical step despite missing counters for an attempt.
+            var storedStepTotal = new FlowRunTokenUsageTotal(7, 3, 10, FlowRunTokenUsageCoverage.Complete, 1, 1);
+            var legacyUsage = new FlowRunTokenUsage(FlowRunTokenUsageState.Final, storedStepTotal, storedStepTotal);
+            await repository.UpdateRunAsync(retried with { TokenUsage = legacyUsage }, stored.ETag, default);
+            await repository.CreateRunAsync(retried with { Id = "foreign-run", Scope = scope with { PrincipalId = Guid.NewGuid() } }, default);
+            await repository.CreateRunAsync(retried with
+            {
+                Id = "unmeasured-run",
+                FlowVersion = second.Version,
+                DefinitionSnapshot = second,
+                DefinitionHash = second.DefinitionHash,
+                Steps = []
+            }, default);
+        }
+
+        using var client = factory.CreateClient(); SelectConsoleContext(client, owner);
+        async Task<SystemOperationalFacts> ReadPublicationAsync(string version)
+        {
+            var root = SystemGraphIds.Publication(flowUid, version);
+            var snapshot = await client.GetFromJsonAsync<SystemOperationalSnapshot>(
+                $"/api/system-operations?root={Uri.EscapeDataString(root)}&namespace={ns.Value}");
+            Assert.IsNotNull(snapshot?.Facts);
+            return snapshot.Facts;
+        }
+
+        var measured = await ReadPublicationAsync("1.0");
+        var retry = measured.Runs.Single();
+        Assert.AreEqual("retried-run", retry.RunId);
+        Assert.AreEqual("partial", retry.TokenCoverage);
+        Assert.AreEqual(7L, measured.Metrics!.ReportedInputTokens);
+        Assert.AreEqual(3L, measured.Metrics.ReportedOutputTokens);
+        Assert.AreEqual("reported-partial", measured.Metrics.TokenCoverage);
+
+        var unmeasured = await ReadPublicationAsync("2.0");
+        var unknown = unmeasured.Runs.Single();
+        Assert.AreEqual("unmeasured-run", unknown.RunId);
+        Assert.AreEqual("unavailable", unknown.TokenCoverage);
+        Assert.IsNull(unmeasured.Metrics!.ReportedInputTokens);
+        Assert.IsNull(unmeasured.Metrics.ReportedOutputTokens);
+        Assert.AreEqual("unavailable", unmeasured.Metrics.TokenCoverage);
     }
 }

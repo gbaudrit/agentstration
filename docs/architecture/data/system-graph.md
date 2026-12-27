@@ -262,8 +262,11 @@ Drill-down opens existing scoped Runtime/Flow details.
 
 Samples contain active runs and terminal runs updated within the selected window,
 observed counts, mean completed-run duration, direct reported tokens and explicit
-coverage. Missing evidence is null, never zero/healthy. Worker presence requires
-current Platform administrator authority and reveals no global load/count.
+coverage. A stored Flow direct summary counts logical steps and cannot show that
+token counts cover every attempt. The overlay displays the available Flow counts
+as partial, or unavailable when both counts are absent. It reads no attempt
+journals during sampling. Missing evidence is null, never zero/healthy. Worker
+presence requires current Platform administrator authority and reveals no global load/count.
 Attempt, lease expiry, fencing and presence remain distinct.
 
 Console defaults are 15 minutes / 50 runs; server bounds are 1–1440 minutes /

@@ -40,9 +40,11 @@ public sealed class SystemOperationsEvidenceReader(RuntimeRunService runtime, Fl
                 if (run.DefinitionSnapshot.ResourceUid is not { } uid || run.Id.Length > 160) continue;
                 var link = await WorkLinkAsync(run, context, ct);
                 var usage = run.TokenUsage.Direct;
+                // The stored Flow summary counts logical steps, so it cannot attest counters for every attempt.
+                var tokenCoverage = usage.InputTokens is not null || usage.OutputTokens is not null ? "partial" : "unavailable";
                 result.Add(new("flow", run.Id, run.Scope.AccessScopeRef, run.ExecutionScopeRef, run.DefinitionSnapshot.ScopeRef, run.FlowId.Namespace,
                     uid, null, run.FlowVersion, run.DefinitionSnapshot.DefinitionHash, State(run.Status), run.CreatedAt, run.StartedAt, run.CompletedAt,
-                    usage.InputTokens, usage.OutputTokens, usage.Coverage.ToString().ToLowerInvariant(),
+                    usage.InputTokens, usage.OutputTokens, tokenCoverage,
                     await PlacementAsync(context, RuntimeAssignmentTargetKind.FlowRun, run.Id, presence, ct), link));
             }
         }
