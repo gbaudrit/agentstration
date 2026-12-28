@@ -63,7 +63,8 @@ public sealed partial class KnowledgeSelectionTests
         var renders = page.RenderCount;
         pending.SetResult(Reply(api.Bravo, "bravo"));
         page.WaitForAssertion(() => Assert.IsGreaterThan(renders, page.RenderCount));
-        await page.Find("[data-testid=knowledge-unit-description]").InputAsync(new() { Value = "Edited unit" });
+        await page.InvokeAsync(() => page.Find("[data-testid=knowledge-unit-description]")
+            .InputAsync(new() { Value = "Edited unit" }));
         await page.Find("#knowledge-definition-form").SubmitAsync(new());
         Assert.AreEqual(("/api/knowledge/alpha", "\"alpha\""), api.Writes.Single());
     }
