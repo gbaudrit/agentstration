@@ -13,14 +13,18 @@ namespace Agentstration.Web.Components.Tests;
 public sealed class MainLayoutPlatformStatusTests
 {
     [TestMethod]
-    public void DirectNonOverviewRenderingResolvesShellPlatformStatus()
+    public void DirectNonOverviewRenderingStartsPlatformStatusAfterInteractiveSetup()
     {
         using var culture = new CultureScope("en-US");
         using var context = CreateContext(out var provider);
+        var theme = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/theme-preferences.js");
+        var pendingTheme = theme.Setup<bool>("prefersDarkTheme");
         var rendered = RenderAgentsRoute(context);
 
         Assert.AreEqual("Connecting", rendered.Find(".health-indicator small").TextContent);
-
+        Assert.AreEqual(0, provider.Calls);
+        pendingTheme.SetResult(false);
+        rendered.WaitForAssertion(() => Assert.AreEqual(1, provider.Calls));
         provider.Complete(new(UiStatus.Success, PlatformStatusKind.Operational));
 
         rendered.WaitForAssertion(() =>

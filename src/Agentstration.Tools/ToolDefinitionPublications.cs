@@ -204,16 +204,7 @@ public sealed partial class ToolDefinitionService
         var key = ScopedResourceAddress.Create(scope, @namespace, ToolResourceKinds.Tool,
             AgentstrationToolProvider.ToolResourceName(publication.Name));
         if (await store.GetExactAsync<ToolResource>(key, cancellationToken) is null)
-            await MaterializeAsync(new ToolDefinitionResource
-            {
-                ApiVersion = publication.ApiVersion,
-                Kind = ToolResourceKinds.ToolDefinition,
-                Metadata = publication.Metadata,
-                ScopeRef = scope,
-                Uid = publication.Uid,
-                Generation = 1,
-                Definition = publication.Definition
-            }, cancellationToken, publication.DefinitionUid, publication.RelayDepth);
+            await MaterializeAsync(publication, cancellationToken);
         return publication;
     }
 
@@ -234,6 +225,13 @@ public sealed partial class ToolDefinitionService
     public async Task<ToolRelaySource> ResolveRelaySourceAsync(ToolRelayTarget target, ResourceScopeRef consumerScope,
         CancellationToken cancellationToken)
     {
+        var (tool, provider) = await ResolveRelaySourceDocumentsAsync(target, consumerScope, cancellationToken);
+        return new(tool.Value, provider.Value);
+    }
+
+    private async Task<(StoredResource<ToolResource> Tool, StoredResource<ToolProviderResource> Provider)> ResolveRelaySourceDocumentsAsync(
+        ToolRelayTarget target, ResourceScopeRef consumerScope, CancellationToken cancellationToken)
+    {
         var reference = new ResourceReference(target.Name, target.ScopeRef, target.Namespace);
         var tool = references is not null
             ? await references.ResolveAsync<ToolResource>(reference, target.Namespace, ToolResourceKinds.Tool, consumerScope, cancellationToken)
@@ -251,7 +249,7 @@ public sealed partial class ToolDefinitionService
             providerNamespace, ToolResourceKinds.ToolProvider, providerReference.Name), cancellationToken);
         if (provider is null || !provider.Value.Definition.Enabled)
             throw new ToolDefinitionValidationException("tool_definition_target_unavailable", "The source provider is unavailable.");
-        return new(tool.Value, provider.Value);
+        return (tool, provider);
     }
 
     private static void ValidateVersion(string version)

@@ -12,6 +12,12 @@
             @if (CanRun) { <a class="button-primary" href="@RunHref" data-testid="agent-summary-run"><UiIcon Name="play-circle" />@T("Run")</a> }
         </ResourceQuickActions>
     }
+    @if (AfterQuickActions is not null)
+    {
+        <CascadingValue TValue="RenderFragment" Name="ResourceOverviewAfterQuickActions" Value="default">
+            @AfterQuickActions
+        </CascadingValue>
+    }
     @if (ShowModelResolution || ActiveRevision?.Definition.ToolSetAssignments.Count > 0)
     {
     <div class="resource-overview-additional">
@@ -53,7 +59,9 @@
     [Parameter] public AgentRevision? ActiveRevision { get; set; }
     [Parameter] public AgentModelResponse? AgentModel { get; set; }
     [Parameter] public string? ModelResolutionWarning { get; set; }
+    [CascadingParameter(Name = "ResourceOverviewAfterQuickActions")] public RenderFragment? AfterQuickActions { get; set; }
     [Parameter] public RenderFragment? QuickActions { get; set; }
+    [Parameter] public bool ShowRunAction { get; set; } = true;
     [Parameter] public bool ShowModelResolution { get; set; } = true;
     [Parameter] public bool ConfigurationInitiallyCollapsed { get; set; } = true;
     [Parameter] public bool ShowConfigurationViewSwitch { get; set; } = true;
@@ -61,8 +69,7 @@
     [Parameter] public string? KnownModelProfileHref { get; set; }
     [Parameter] public string? KnownRuntimeProfileHref { get; set; }
     private ConsoleContextState? ContextState => Services.GetService(typeof(ConsoleContextState)) as ConsoleContextState;
-    private bool CanRun => !string.IsNullOrEmpty(RunHref) && Resource.Namespace.IsDefault
-        && ContextState?.HasPermission(AuthorizationPermissions.RunsExecute) == true;
+    private bool CanRun => ShowRunAction && !string.IsNullOrEmpty(RunHref) && AgentResourceActions.CanRun(Resource, ContextState);
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
     private sealed record ConfigurationEntry(string Label, string Value, string? Href = null);
     private IReadOnlyList<ConfigurationEntry> ConfigurationEntries

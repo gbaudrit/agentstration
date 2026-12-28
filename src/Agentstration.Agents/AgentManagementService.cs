@@ -34,7 +34,7 @@ public sealed class AgentRevisionPurgeBlockedException(AgentRevisionPurgeImpact 
     public AgentRevisionPurgeImpact Impact { get; } = impact;
 }
 
-public sealed class AgentManagementService(
+public sealed partial class AgentManagementService(
     IResourceStore store,
     IAgentResourceQueries agentQueries,
     IAgentDefinitionCompiler compiler,
@@ -53,7 +53,8 @@ public sealed class AgentManagementService(
     ISecurityAuditWriter audit,
     AgentRevisionRetentionOptions revisionRetentionOptions,
     ISchemaBindingResolver? schemaBindingResolver = null,
-    IAgentKnowledgeBindingValidator? knowledge = null)
+    IAgentKnowledgeBindingValidator? knowledge = null,
+    Agentstration.Schemas.SchemaManagementService? schemas = null)
 {
     private const string JsonSchemaFormat = "json-schema";
 
@@ -220,12 +221,15 @@ public sealed class AgentManagementService(
         { SchemaBindings = contracts.Snapshots };
         var number = agent.Value.Generation;
         var revisionName = AgentRevision.NameFor(agentName, number);
+        var suffixedName = AgentRevision.NameFor(agentName, number, agent.Value.Uid);
         var revisionAddress = ScopedResourceAddress.Create(ownerScopeRef, @namespace, AgentResourceKinds.AgentRevision, revisionName);
         var existing = await GetRevisionInternalAsync(revisionAddress, cancellationToken);
         if (existing is not null)
         {
             if (Matches(existing.Value, agent.Value, resolved)) return existing;
-            revisionName = AgentRevision.NameFor(agentName, number, agent.Value.Uid);
+            if (existing.Value.AgentUid == agent.Value.Uid && AdoptionRevisionConflict(existing.Value) is { } canonicalConflict)
+                throw canonicalConflict;
+            revisionName = suffixedName;
             revisionAddress = ScopedResourceAddress.Create(ownerScopeRef, @namespace, AgentResourceKinds.AgentRevision, revisionName);
             existing = await GetRevisionInternalAsync(revisionAddress, cancellationToken);
             if (existing is not null)
@@ -233,6 +237,12 @@ public sealed class AgentManagementService(
                 if (Matches(existing.Value, agent.Value, resolved)) return existing;
                 throw new ResourceConcurrencyException($"Agent revision '{revisionName}' already belongs to a different Agent definition.");
             }
+        }
+        else if (await GetRevisionInternalAsync(revisionAddress with { Name = suffixedName }, cancellationToken) is { } suffixed
+            && suffixed.Value.AgentUid == agent.Value.Uid && AdoptionRevisionConflict(suffixed.Value) is { } suffixedConflict)
+        {
+            if (Matches(suffixed.Value, agent.Value, resolved)) return suffixed;
+            throw suffixedConflict;
         }
 
         var revision = new AgentRevision
@@ -299,6 +309,13 @@ public sealed class AgentManagementService(
             HostingMode = AgentHostingMode.DedicatedProcess
         }, cancellationToken);
     }
+
+    private static ResourceConcurrencyException? AdoptionRevisionConflict(AgentRevision revision) => revision switch
+    {
+        { ModelProfileAdoptionSource: not null } => new("This Agent generation already has a Model Profile adoption revision."),
+        { ToolSetAdoptionSource: not null } => new("This Agent generation already has a ToolSet adoption revision."),
+        _ => null
+    };
 
     private static bool Matches(AgentRevision revision, AgentResource agent, ResolvedAgentDefinition definition) =>
         revision.AgentUid == agent.Uid

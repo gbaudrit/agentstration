@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
@@ -104,6 +105,10 @@ public sealed record AgentRevision : Resource
     public required string DefinitionHash { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required ProvisioningState ProvisioningState { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ModelProfileAdoptionSource { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ToolSetAdoptionSource { get; init; }
 
     public static string NameFor(string agentName, long generation, Guid? agentUid = null)
     {
@@ -145,6 +150,9 @@ public sealed record ResolvedAgentDefinition
 
 public sealed record AgentDeployment : Resource
 {
+    public Guid? AgentUid { get; init; }
+    public Guid? RevisionUid { get; init; }
+    public IReadOnlyList<AgentDeploymentConfiguration> Configurations { get; init; } = [];
     public ResourceNamespace AgentNamespace { get; init; } = ResourceNamespace.Default;
     public required string RevisionName { get; init; }
     public string? AgentName { get; init; }
@@ -162,3 +170,12 @@ public sealed record AgentDeployment : Resource
     public string? LastError { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
 }
+
+/// <summary>An immutable assignment value retained atomically with its owning deployment.</summary>
+public sealed record AgentDeploymentConfiguration(Guid Id, Guid AgentUid, Guid RevisionUid,
+    ResourceScopeRef RevisionOwner, ResourceNamespace RevisionNamespace, string RevisionName,
+    long AgentVersion, string DefinitionHash, string Environment, AgentDeploymentTarget Target,
+    DateTimeOffset RecordedAt);
+
+/// <summary>A declared execution destination, not evidence of a running host or Worker.</summary>
+public sealed record AgentDeploymentTarget(string Id, string Name, string Kind = "worker-pool", string Runtime = "awp-worker");
