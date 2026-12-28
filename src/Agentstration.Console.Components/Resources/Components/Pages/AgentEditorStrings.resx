@@ -192,4 +192,37 @@
   <data name="Knowledge.InvalidKey" xml:space="preserve"><value>Use a unique key of up to 64 characters starting with a letter. Use letters, digits, hyphens or underscores.</value></data>
   <data name="Knowledge.MemoryDependency" xml:space="preserve"><value>Reassign the linked private memory before changing this prefix or clearing the binding.</value></data>
   <data name="Knowledge.Modify" xml:space="preserve"><value>Edit</value></data>
+  <data name="Access.Title" xml:space="preserve"><value>Accessible tools</value></data>
+  <data name="Access.Sets" xml:space="preserve"><value>ToolSet catalog</value></data>
+  <data name="Access.Catalog" xml:space="preserve"><value>Individual tool catalog</value></data>
+  <data name="Access.Search" xml:space="preserve"><value>Search by tool or call name</value></data>
+  <data name="Access.Origin" xml:space="preserve"><value>Origin</value></data>
+  <data name="Access.AllOrigins" xml:space="preserve"><value>All origins</value></data>
+  <data name="Access.Unique" xml:space="preserve"><value>Unique tools · {0}</value></data>
+  <data name="Access.Name" xml:space="preserve"><value>Tool and call name</value></data>
+  <data name="Access.Source" xml:space="preserve"><value>Access granted by</value></data>
+  <data name="Access.Direct" xml:space="preserve"><value>Direct</value></data>
+  <data name="Access.Individual" xml:space="preserve"><value>Individual selection</value></data>
+  <data name="Access.NoDescription" xml:space="preserve"><value>No description available.</value></data>
+  <data name="Access.Empty" xml:space="preserve"><value>No tools selected. Choose a ToolSet or individual tools from the catalogs.</value></data>
+  <data name="Access.NoResults" xml:space="preserve"><value>No matches.</value></data>
+  <data name="Access.SetSearch" xml:space="preserve"><value>Search for a ToolSet or member</value></data>
+  <data name="Access.AllSets" xml:space="preserve"><value>All ToolSets</value></data>
+  <data name="Access.Enabled" xml:space="preserve"><value>Enabled</value></data>
+  <data name="Access.Disabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="Access.ActiveSets" xml:space="preserve"><value>Enabled ToolSets · {0}</value></data>
+  <data name="Access.SetHint" xml:space="preserve"><value>Enable a ToolSet to grant all its tools or select specific members.</value></data>
+  <data name="Access.IncludedCount" xml:space="preserve"><value>{0} of {1} tools</value></data>
+  <data name="Access.Pinned" xml:space="preserve"><value>Pinned version · {0}</value></data>
+  <data name="Access.Included" xml:space="preserve"><value>Included</value></data>
+  <data name="Access.Excluded" xml:space="preserve"><value>Not included</value></data>
+  <data name="Access.ToolSearch" xml:space="preserve"><value>Search for a tool or category</value></data>
+  <data name="Access.AllCategories" xml:space="preserve"><value>All categories</value></data>
+  <data name="Access.Other" xml:space="preserve"><value>Uncategorized</value></data>
+  <data name="Access.Summary" xml:space="preserve"><value>{0} unique · {1} via ToolSets · {2} direct</value></data>
+  <data name="Access.LockHint" xml:space="preserve"><value>Manage inherited tools in their ToolSet. Selecting a category directly grants the other available tools shown.</value></data>
+  <data name="Access.CategoryCount" xml:space="preserve"><value>{0} / {1} accessible</value></data>
+  <data name="Access.ViaSet" xml:space="preserve"><value>Via ToolSet</value></data>
+  <data name="Access.Unselected" xml:space="preserve"><value>Not selected</value></data>
+  <data name="Access.Conflict" xml:space="preserve"><value>A tool with this name is already selected.</value></data>
 </root>

@@ -36,6 +36,7 @@ public sealed class AgentResourceTemplateTests
         page.WaitForAssertion(() =>
         {
             Assert.IsNotNull(page.Find(".resource-header-toolbar [data-testid=agent-header-run]"));
+            Assert.AreEqual("agent", page.FindComponent<ResourceHeader>().Instance.IconName);
             Assert.IsNotNull(page.Find(".agent-resource-summary > .relationship-map-host [data-testid=resource-relationship-map]"));
             Assert.HasCount(1, page.FindAll("[data-testid=resource-relationship-map]"));
         });
@@ -637,6 +638,8 @@ public sealed class AgentResourceTemplateTests
         Assert.IsNull(handler.LastRequest);
         cut.Find("[data-testid=agent-instructions]").Change("Saved instructions");
         await cut.InvokeAsync(() => wizard.GoToStepAsync("tools"));
+        Assert.IsNotNull(cut.Find("[data-testid=agent-bound-tools]"));
+        await cut.Find("[data-testid=agent-tools-individual-tab]").ClickAsync(new());
         Assert.IsNotNull(cut.Find("[data-testid=agent-tool-configuration]"));
         await cut.InvokeAsync(() => wizard.GoToStepAsync("review"));
         await cut.InvokeAsync(wizard.FinishAsync);

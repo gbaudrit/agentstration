@@ -102,6 +102,22 @@ details[open] > summary { margin-bottom: .65rem; }
 .series-body ::deep :is(.direct-breakdown, .call-table) .data-grid th:first-child { width: 40%; min-width: 13rem; text-align: start; }
 .series-body ::deep .data-grid :is(th,td) { text-transform: none; font-size: 1rem; color: var(--text); letter-spacing: normal; white-space: normal; overflow-wrap: anywhere; }
 .series-body ::deep .data-grid thead th { background: color-mix(in srgb, var(--primary) 7%, var(--surface)); font-weight: 650; }
+:is(.theme-dark, [data-theme="dark"]) .series-body ::deep .data-grid thead th {
+    background: color-mix(in srgb, var(--primary) 19%, var(--surface));
+    color: color-mix(in srgb, var(--primary) 25%, var(--text));
+    border-bottom-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+:is(.theme-dark, [data-theme="dark"]) .series-body > details > summary,
+:is(.theme-dark, [data-theme="dark"]) .causal-path > .path-toggle,
+:is(.theme-dark, [data-theme="dark"]) .preparation > summary {
+    box-shadow: inset 3px 0 var(--primary);
+}
+:is(.theme-dark, [data-theme="dark"]) .run-identity {
+    color: var(--muted);
+    background: transparent;
+    border: 0;
+    padding-block: 0;
+}
 .call-status { font-weight: 600; font-size: .9rem; padding: .1rem .5rem; border-radius: var(--radius-sm); }
 .call-status.success { background: color-mix(in srgb, #04ac87 16%, var(--surface)); }
 .call-status.failure { background: color-mix(in srgb, #c73a3a 13%, var(--surface)); }
@@ -120,5 +136,6 @@ th details div + div { margin-top: .25rem; }
     h3 { font-size: 1rem; gap: .4rem; }
     dd { font-size: 1rem; }
     .charts { padding: 0; }
+    .path-toggle { display: grid; grid-template-columns: auto minmax(0, 1fr); }
     .series-body:not([hidden]) { padding: .65rem; }
 }

@@ -59,41 +59,43 @@
             else
             {
                 var maximum = page.Items.Max(edge => edge.Direct.ProviderTotal.Value);
-                @foreach (var parent in page.Items.GroupBy(item => item.Parent))
-                {
-                    <section class="link-group" @key="parent.Key">
-                        @if (parent.Key != Run)
-                        {
-                            <div class="parent">@T("LinkParent") @RunLink(parent.Key)</div>
-                        }
-                        <DataGrid TItem="ComparedDependency" Items="@parent.ToArray()" ScrollLabel="@T("ChildLinks", parent.Key.RunId)">
-                            <Header>
-                                <tr>
-                                    <th scope="col">@T("LinkChild")</th>
-                                    <th scope="col">@T("ParentStep")</th>
-                                    <th scope="col">@T("LinkKind")</th>
-                                    <th scope="col">@T("DirectTokens")</th>
-                                </tr>
-                            </Header>
-                            <Row Context="edge">
-                                <tr>
-                                    <th scope="row">@RunLink(edge.Child)</th>
-                                    <td><code>@(edge.ParentStep ?? "—")</code></td>
-                                    <td><span class="relationship">@T($"Edge.{edge.Kind}")</span></td>
-                                    <td>
-                                        <div class="child-tokens">
-                                            @if (maximum is > 0 && edge.Direct.ProviderTotal.Value is { } count)
-                                            {
-                                                <meter min="0" max="@maximum.Value" value="@count" aria-hidden="true" title="@T("PageScale")"></meter>
-                                            }
-                                            <span>@Tokens(edge.Direct.ProviderTotal)</span>
-                                        </div>
-                                    </td>
-                                </tr>
-                            </Row>
-                        </DataGrid>
-                    </section>
-                }
+                var showParent = page.Items.Any(edge => edge.Parent != Run);
+                <section class="link-group @(showParent ? "with-parent" : null)">
+                    <DataGrid TItem="ComparedDependency" Items="@(page.Items)" ScrollLabel="@T("ChildLinks", Run.RunId)">
+                        <Header>
+                            <tr>
+                                @if (showParent)
+                                {
+                                    <th scope="col">@T("LinkParent")</th>
+                                }
+                                <th scope="col">@T("LinkChild")</th>
+                                <th scope="col">@T("ParentStep")</th>
+                                <th scope="col">@T("LinkKind")</th>
+                                <th scope="col">@T("DirectTokens")</th>
+                            </tr>
+                        </Header>
+                        <Row Context="edge">
+                            <tr>
+                                @if (showParent)
+                                {
+                                    <td>@RunLink(edge.Parent)</td>
+                                }
+                                <th scope="row">@RunLink(edge.Child)</th>
+                                <td><code>@(edge.ParentStep ?? "—")</code></td>
+                                <td><span class="relationship">@T($"Edge.{edge.Kind}")</span></td>
+                                <td>
+                                    <div class="child-tokens">
+                                        @if (maximum is > 0 && edge.Direct.ProviderTotal.Value is { } count)
+                                        {
+                                            <meter min="0" max="@maximum.Value" value="@count" aria-hidden="true" title="@T("PageScale")"></meter>
+                                        }
+                                        <span>@Tokens(edge.Direct.ProviderTotal)</span>
+                                    </div>
+                                </td>
+                            </tr>
+                        </Row>
+                    </DataGrid>
+                </section>
             }
             @if (page.HasMore || page.Page > 1 || page.ObservedCount > 5)
             {
