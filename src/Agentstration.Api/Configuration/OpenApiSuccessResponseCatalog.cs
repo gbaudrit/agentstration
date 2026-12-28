@@ -130,6 +130,8 @@ internal static class OpenApiSuccessResponseCatalog
 
     private static OpenApiSuccessResponse? Work(string method, string path)
     {
+        if (method == "POST" && path == "/api/work/notifications/{notificationId}/read")
+            return NoContent("Mark one notification in the current context as read");
         if (!path.StartsWith("/api/work/workitems", StringComparison.OrdinalIgnoreCase)) return null;
         if (path == "/api/work/workitems")
             return method == "POST" ? Json<WorkItemResponse>(201, "Create a Work Item") : Json<WorkItemPageResponse>(200, "List Work Items");
