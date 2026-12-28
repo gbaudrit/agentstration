@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.Http.Json;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.Pages;
+using Agentstration.Web.Components.State;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -72,6 +74,76 @@ public sealed partial class KnowledgeSelectionTests
         var expanded = page.Find($"{VersionRow} button[aria-expanded=true]").Closest(VersionRow)!;
         Assert.AreEqual(switchVersion ? "2.0.0" : "1.0.0", expanded.QuerySelector("code")!.TextContent);
         Assert.IsEmpty(api.Writes);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Add binding")]
+    [DataRow("fr-FR", "Ajouter une liaison")]
+    public async Task ChangingTheRelationsPublicationConfirmsOnlyTheBindingDraft(string culture, string addBinding)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new KnowledgeApi { WithSecondVersion = true };
+        using var context = Console(api);
+        context.Services.AddSingleton<IConsoleNavigationContext>(new KnowledgeNavigation());
+        context.ComponentFactories.AddStub<ConsoleResourceRelations>();
+        var page = RenderVersions(context, api);
+        DataSourceScreenTestSupport.Select(page, "definition/identity");
+        await page.Find("[data-testid=knowledge-display-name]").InputAsync("Uncommitted definition");
+        DataSourceScreenTestSupport.Select(page, "versions");
+        await BindingAction(page, addBinding).ClickAsync();
+        await BindingEditor(page).Find("input[type=text]").InputAsync("pending-local-binding");
+        DataSourceScreenTestSupport.Select(page, "relations");
+
+        const string discard = "[data-testid=knowledge-relationship-discard]";
+        string? Root() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.SelectedRelationshipRoot;
+        Task ChooseOtherVersion() => page.FindAll(".relationship-version-option")
+            .Single(option => option.TextContent.Trim() == "2.0.0").ClickAsync();
+
+        Assert.AreEqual(SystemGraphIds.Definition(api.Publication.Uid), Root());
+        await ChooseOtherVersion();
+        Assert.IsNull(page.Find(discard).Closest("[hidden]"));
+        Assert.AreEqual(SystemGraphIds.Definition(api.Publication.Uid), Root());
+        await page.Find($"{discard} .button-secondary").ClickAsync();
+        Assert.IsEmpty(page.FindAll(discard));
+        Assert.AreEqual("pending-local-binding", BindingEditor(page).Find("input[type=text]").GetAttribute("value"));
+
+        await ChooseOtherVersion();
+        await page.Find($"{discard} .button-danger").ClickAsync();
+        Assert.AreEqual(SystemGraphIds.Definition(api.SecondVersionUid), Root());
+        Assert.IsEmpty(page.FindComponents<KnowledgeLocalBindings>());
+        Assert.IsFalse(page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.HasAdditionalDraft);
+        DataSourceScreenTestSupport.Select(page, "definition/identity");
+        Assert.AreEqual("Uncommitted definition", page.Find("[data-testid=knowledge-display-name]").GetAttribute("value"));
+        Assert.IsEmpty(api.Writes);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.ServiceUnavailable, true)]
+    [DataRow(HttpStatusCode.Forbidden, false)]
+    [DataRow(HttpStatusCode.NotFound, false)]
+    public async Task PublicationRefreshKeepsDraftOnlyWhileItsVersionRemainsAvailable(HttpStatusCode response, bool retain)
+    {
+        using var api = new KnowledgeApi();
+        using var context = Console(api);
+        var page = RenderVersions(context, api);
+        await page.Find(BindingRow).ClickAsync();
+        await BindingEditor(page).Find("select").ChangeAsync(nameof(InitiatorIsolationMode.PerInitiatorRun));
+        api.VersionsFailure = response;
+
+        await page.Find(RefreshDefinition).ClickAsync();
+
+        var template = page.FindComponent<ConsoleResourceDetailsTemplate>().Instance;
+        Assert.AreEqual(retain, template.HasAdditionalDraft);
+        Assert.AreEqual(retain ? SystemGraphIds.Definition(api.Publication.Uid) : null, template.SelectedRelationshipRoot);
+        if (retain) Assert.AreEqual(InitiatorIsolationMode.PerInitiatorRun, Isolation(page));
+        else Assert.IsEmpty(page.FindComponents<KnowledgeLocalBindings>());
+        Assert.IsEmpty(api.Writes);
+    }
+
+    private sealed class KnowledgeNavigation : IConsoleNavigationContext
+    {
+        public string ScopeRef => ResourceScopeRef.Instance.Value;
+        public string AddToUri(string uri) => uri;
     }
 
     [TestMethod]

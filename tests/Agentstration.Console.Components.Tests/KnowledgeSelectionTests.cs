@@ -392,7 +392,8 @@ public sealed partial class KnowledgeSelectionTests
         public TaskCompletionSource? MajorRelease { get; init; }
         public ResourceGovernance BindingGovernance { get; init; } = ResourceGovernance.User;
         public bool WithSecondVersion { get; init; }
-        private readonly Guid secondVersionUid = Guid.NewGuid();
+        public Guid SecondVersionUid { get; } = Guid.NewGuid();
+        public HttpStatusCode? VersionsFailure { get; set; }
         public Task<HttpResponseMessage>? BravoResponse { get; set; }
         public List<(string Path, string ETag)> Writes { get; } = [];
         public int StatusReads { get; private set; }
@@ -545,8 +546,9 @@ public sealed partial class KnowledgeSelectionTests
             return path switch
             {
                 "/api/knowledge" => Reply(new PagedResponse<KnowledgeResource>([Alpha, Bravo], null)),
+                "/api/knowledge/alpha/versions" when VersionsFailure is { } status => Failure(status),
                 "/api/knowledge/alpha/versions" => Reply(new PagedResponse<KnowledgeVersionResource>(WithSecondVersion
-                    ? [Publication, Publication with { Uid = secondVersionUid, Metadata = new() { Name = "alpha-v2" }, Version = "2.0.0", Digest = "other" }]
+                    ? [Publication, Publication with { Uid = SecondVersionUid, Metadata = new() { Name = "alpha-v2" }, Version = "2.0.0", Digest = "other" }]
                     : [Publication], null)),
                 "/api/knowledge/alpha/versions/1.0.0" => Reply(Publication),
                 "/api/datasources" => Reply<DataSourceResource[]>(WithDiscovery ? [new()

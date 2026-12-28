@@ -566,7 +566,8 @@ public sealed class DependencyTests
 
         Assert.AreEqual(1, CountOccurrences(apiTransport, "AddSignalR("));
         Assert.AreEqual(1, CountOccurrences(apiTransport, "AddMcpServer("));
-        Assert.AreEqual(2, CountOccurrences(apiTransport, "MapHub<"));
+        Assert.AreEqual(3, CountOccurrences(apiTransport, "MapHub<"));
+        Assert.AreEqual(1, CountOccurrences(apiTransport, "MapHub<SystemOperationsHub>"));
         Assert.AreEqual(1, CountOccurrences(apiTransport, "MapMcp("));
 
         string RegistrationMethod(string method)
@@ -1552,7 +1553,7 @@ public sealed class DependencyTests
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests"
                         or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests"
                         or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
-                        or "Agentstration.Tools.Integration.Tests") continue;
+                        or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
 
                 if (include.Replace('\\', '/') == "../AepEnrollmentTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Aep.Tests"
@@ -1615,7 +1616,7 @@ public sealed class DependencyTests
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Api.Tests"
                         or "Agentstration.Management.Models.Api.Tests"
                         or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
-                        or "Agentstration.Tools.Integration.Tests") continue;
+                        or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
 
                 var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var sourcePath = Path.GetFullPath(Path.Combine(projectDirectory, normalized));

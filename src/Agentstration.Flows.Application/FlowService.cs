@@ -25,10 +25,19 @@ public interface IFlowVersionActivationGuard
             ? ValidateActivationAsync(new WorkspaceId(ownerScopeRef.TargetId!.Value), version, cancellationToken) : Task.CompletedTask;
 }
 
+public sealed record FlowAgentAdoptionRevisionStamps(string AgentETag, string RevisionETag);
+
 public interface IFlowAgentReferenceResolver
 {
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken);
+
+    Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
+        Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption resolution is unavailable.");
+
+    Task ValidateAdoptionReplayAsync(ResourceScopeRef owner, FlowTargetReference target, CancellationToken cancellationToken) =>
+        throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption replay is unavailable.");
 
     Task<IReadOnlyList<FlowAgentConstraintTool>> GetConstraintToolsAsync(ResourceScopeRef owner, ResourceNamespace ns,
         FlowResourceReference authored, CancellationToken ct) => Task.FromResult<IReadOnlyList<FlowAgentConstraintTool>>([]);
@@ -41,6 +50,8 @@ public interface IFlowAgentReferenceResolver
 public interface IFlowToolContractResolver
 {
     Task<FlowToolReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace, FlowToolReference reference, CancellationToken cancellationToken);
+    Task<FlowToolGraphIdentity?> InspectDependencyAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
+        FlowToolReference reference, CancellationToken cancellationToken) => Task.FromResult<FlowToolGraphIdentity?>(null);
 }
 
 public interface IFlowDiscoveryPolicy
@@ -54,7 +65,7 @@ public interface IFlowUsePolicy
     Task ValidateAsync(FlowResource flow, string version, ResourceScopeRef consumer, CancellationToken cancellationToken);
 }
 
-public sealed class FlowService(
+public sealed partial class FlowService(
     IFlowRepository repository,
     TimeProvider timeProvider,
     IEnumerable<IFlowDeletionGuard> deletionGuards,
@@ -336,7 +347,8 @@ public sealed class FlowService(
         var published = new FlowVersion(stored.Value.ScopeRef, id, version, stored.Value.Description, definition, stored.Value.Metadata, timeProvider.GetUtcNow(), graph,
             graph is null ? FlowDefinitionHash.Compute(definition) : FlowDefinitionHash.Compute(graph), releaseNotes, schemaBindings)
         {
-            Governance = stored.Value.Governance
+            Governance = stored.Value.Governance,
+            ResourceUid = stored.Value.Uid
         };
         FlowValidator.ValidateVersion(published);
         if (activate)

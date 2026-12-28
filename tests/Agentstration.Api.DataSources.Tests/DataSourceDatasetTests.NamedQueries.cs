@@ -10,6 +10,8 @@ using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure.DataSources;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
+using Agentstration.Security.Contracts;
+using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
 using Microsoft.Extensions.Configuration;
@@ -97,10 +99,28 @@ public sealed partial class DataSourceDatasetTests
         using var generic = await client.PostAsJsonAsync($"/api/tools/{genericName}/run?scopeRef=/instance",
             new RunToolRequest(JsonSerializer.SerializeToElement(new { query = reference }, JsonSerializerOptions.Web), ToolRunMode.Execute));
         Assert.AreEqual(HttpStatusCode.OK, generic.StatusCode, await generic.Content.ReadAsStringAsync());
+        var audit = factory.Services.GetRequiredService<ISecurityAuditStore>();
+        var priorEvents = (await audit.ListLatestAsync(100, default)).Select(item => item.Id).ToHashSet();
         var draft = await service.UpdateAsync(Owner, query.Namespace, query.Name, query.Definition with
-        { Query = StructuredStorageFixture.Json("""{"$filter":"dataset eq 'missing'"}""") }, created.Headers.ETag.ToString(), default);
+        { Query = StructuredStorageFixture.Json("""{"$filter":"dataset eq 'missing'","$orderby":"dataset desc"}""") }, created.Headers.ETag.ToString(), default);
+        await AssertMetadataOnlyAuditAsync(SecurityAuditActions.DataSourceQueryUpdated);
         Assert.HasCount(1, (await RunNamedQueryToolAsync(client, dynamicTool)).Result.Page.Documents, "Draft edits must have no effect.");
-        _ = await service.PublishAsync(Owner, query.Namespace, query.Name, "1.0.0", draft.ETag, default);
+        priorEvents = (await audit.ListLatestAsync(100, default)).Select(item => item.Id).ToHashSet();
+        var b = await service.PublishAsync(Owner, query.Namespace, query.Name, "1.0.0", draft.ETag, default);
+        await AssertMetadataOnlyAuditAsync(SecurityAuditActions.DataSourceQueryPublished);
+        Assert.AreEqual("dataset desc", b.Definition.Query.GetProperty("$orderby").GetString());
+        Assert.AreEqual(a.ContractDigest, b.ContractDigest);
+        Assert.AreNotEqual(a.DefinitionDigest, b.DefinitionDigest);
+        var dynamicPublicationId = SystemGraphIds.Publication(publishedBefore.Value.Uid, "1.0.0");
+        var bGraph = (await client.GetFromJsonAsync<SystemGraphPage>("/api/system-graph?root=" + Uri.EscapeDataString(SystemGraphIds.Publication(query.Uid, b.Version))))!;
+        Assert.DoesNotContain("dataset desc", JsonSerializer.Serialize(bGraph), StringComparison.Ordinal);
+        var selectionEdge = bGraph.Relations.Single(edge => edge.Source == dynamicPublicationId && edge.Target == SystemGraphIds.Publication(query.Uid, b.Version));
+        Assert.AreEqual("latest-published-at", selectionEdge.Resolution);
+        Assert.AreEqual("compatible-dynamic-no-republication", selectionEdge.Assessment);
+        Assert.IsFalse(bGraph.Nodes.Any(node => node.Identity.Name == "alpha-exact"));
+        var aGraph = (await client.GetFromJsonAsync<SystemGraphPage>("/api/system-graph?root=" + Uri.EscapeDataString(SystemGraphIds.Publication(query.Uid, a.Version))))!;
+        Assert.IsTrue(aGraph.Nodes.Any(node => node.Identity.Name == "alpha-exact"));
+        Assert.IsFalse(aGraph.Relations.Any(edge => edge.Source == dynamicPublicationId));
         var after = await RunNamedQueryToolAsync(client, dynamicTool);
         Assert.AreEqual("1.0.0", after.Query.Version, "Latest means publication order, not semantic version order.");
         Assert.HasCount(0, after.Result.Page.Documents);
@@ -160,9 +180,18 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(3, reloaded);
         Assert.IsTrue(reloaded.Any(p => p.Definition?.Name == editable.Name && p.ToolVersion == "2.0.0" && p.DisplayName == changed.DisplayName));
         Assert.IsTrue(reloaded.Any(p => p.Definition?.Name == editable.Name && p.ToolVersion == "1.0.0" && p.DisplayName == beforeEdit.Definition.DisplayName));
+        priorEvents = (await audit.ListLatestAsync(100, default)).Select(item => item.Id).ToHashSet();
         draft = await service.UpdateAsync(Owner, query.Namespace, query.Name, draft.Value.Definition with
         { Query = StructuredStorageFixture.Json("""{"$select":"dataset"}""") }, draft.ETag, default);
+        await AssertMetadataOnlyAuditAsync(SecurityAuditActions.DataSourceQueryUpdated);
+        priorEvents = (await audit.ListLatestAsync(100, default)).Select(item => item.Id).ToHashSet();
         _ = await service.PublishAsync(Owner, query.Namespace, query.Name, "2.0.0", draft.ETag, default);
+        await AssertMetadataOnlyAuditAsync(SecurityAuditActions.DataSourceQueryPublished);
+        var changedRoot = Uri.EscapeDataString(SystemGraphIds.Publication(query.Uid, "2.0.0"));
+        var changedGraph = (await client.GetFromJsonAsync<SystemGraphPage>("/api/system-graph?root=" + changedRoot))!;
+        Assert.IsTrue(changedGraph.Relations.Any(edge => edge.Source == dynamicPublicationId && edge.Assessment == "contract-mismatch"));
+        Assert.DoesNotContain("$select", JsonSerializer.Serialize(changedGraph), StringComparison.Ordinal);
+        Assert.DoesNotContain("dataset eq", JsonSerializer.Serialize(changedGraph), StringComparison.Ordinal);
         using var incompatible = await client.PostAsJsonAsync($"/api/tools/{dynamicTool.Name}/run?scopeRef=/instance", new RunToolRequest(Empty, ToolRunMode.Execute));
         Assert.AreEqual(HttpStatusCode.UnprocessableEntity, incompatible.StatusCode);
         Assert.Contains("data_source_query_contract_mismatch", await incompatible.Content.ReadAsStringAsync());
@@ -205,6 +234,17 @@ public sealed partial class DataSourceDatasetTests
         _ = await service.CreateAsync(query, default);
         var replaced = await Assert.ThrowsAsync<DataSourceValidationException>(() => service.ExecuteAsync(reference, new(), null, null, default));
         Assert.AreEqual("data_source_query_unavailable", replaced.Code);
+
+        async Task AssertMetadataOnlyAuditAsync(string expectedAction)
+        {
+            var events = (await audit.ListLatestAsync(100, default)).Where(item => !priorEvents.Contains(item.Id)).ToArray();
+            Assert.IsTrue(events.Any(item => item.Action == expectedAction && item.Outcome == SecurityAuditOutcome.Succeeded),
+                $"Expected a fresh successful {expectedAction} event after this operation.");
+            var serialized = JsonSerializer.Serialize(events);
+            Assert.DoesNotContain("$select", serialized, StringComparison.Ordinal);
+            Assert.DoesNotContain("dataset eq", serialized, StringComparison.Ordinal);
+            Assert.DoesNotContain("dataset desc", serialized, StringComparison.Ordinal);
+        }
     }
 
     private static async Task<DataSourceQueryExecutionResult> RunNamedQueryToolAsync(HttpClient client, ResourceReference tool)
