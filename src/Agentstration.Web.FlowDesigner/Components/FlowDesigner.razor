@@ -44,20 +44,24 @@ else
             @if (CanRunDraft) { <button class="button-secondary" @onclick="OpenRun">@T("RunDraft")</button> }
             @if (!ReadOnly)
             {
-                <button class="button-primary" data-testid="flow-designer-save" disabled="@saving" @onclick="SaveAsync">@T("Save")</button>
+                <button class="button-primary" data-testid="flow-designer-save" disabled="@(saving || inspectorDrafts.HasInvalidFields)" @onclick="SaveAsync">@T("Save")</button>
                 <div class="designer-more-actions @(moreActionsOpen ? "open" : null)">
                     <button type="button" class="button-secondary designer-more-toggle" aria-label="@T("MoreActions")" aria-expanded="@moreActionsOpen" @onclick="() => moreActionsOpen = !moreActionsOpen"><UiIcon Name="dots" /><span>@T("MoreActions")</span></button>
                     <div class="designer-more-menu">
                         <button class="button-secondary" disabled="@(!Editor.CanUndo)" @onclick="Undo">@T("Undo")</button>
                         <button class="button-secondary" disabled="@(!Editor.CanRedo)" @onclick="Redo">@T("Redo")</button>
                         <FormField Label="@T("Version")" Class="publish-version"><ChildContent><ClearableText UpdateOnInput="false" aria-label="@T("PublishVersion")" @bind-Value="publishVersion" /></ChildContent></FormField>
-                        <button class="button-primary" data-testid="flow-designer-publish" disabled="@publishing" aria-busy="@publishing" @onclick="PublishAsync">@T(publishing ? "Publishing" : "Publish")</button>
+                        <button class="button-primary" data-testid="flow-designer-publish" disabled="@(publishing || inspectorDrafts.HasInvalidFields)" aria-busy="@publishing" @onclick="PublishAsync">@T(publishing ? "Publishing" : "Publish")</button>
                     </div>
                 </div>
             }
             <ResourceCollectionLink Href="@FlowListUrl" Label="@T("Flows")" />
         </div>
     </header>
+    @if (!ReadOnly && inspectorDrafts.HasInvalidFields)
+    {
+        <p class="validation-error" role="status">@T("InspectorDraftInvalid")</p>
+    }
 
     @if (focusMode)
     {
@@ -190,8 +194,10 @@ else
                                         }
                                         else if (SelectedStep is AgentFlowStepDefinition agent)
                                         {
-                                            <FlowAgentInspector Step="agent" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" SelectedAgent="SelectedAgent" Changed="UpdateSelectedAsync" MappingOptions="MappingOptions()"
-                                                Agents="agents" SelectionValue="@AgentSelectionValue(agent.Agent)" Namespace="Namespace" UpdateAgentAsync="UpdateAgentAsync" />
+                                            <CascadingValue Value="inspectorDrafts" IsFixed="true">
+                                                <FlowAgentInspector Step="agent" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" SelectedAgent="SelectedAgent" Changed="UpdateSelectedAsync" MappingOptions="MappingOptions()"
+                                                    Agents="agents" SelectionValue="@AgentSelectionValue(agent.Agent)" Namespace="Namespace" UpdateAgentAsync="UpdateAgentAsync" />
+                                            </CascadingValue>
                                         }
                                         else if (SelectedStep is FlowCallStepDefinition flowCall)
                                         {
@@ -225,7 +231,9 @@ else
                                         }
                                         else if (SelectedStep is ForeachFlowStepDefinition iteration)
                                         {
-                                            <FlowForeachInspector Step="iteration" Choices="collectionChoices" Drop="collectionDrop?.Step == iteration.Name ? collectionDrop : null" Owner="OwnerScope" Namespace="Namespace" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" />
+                                            <CascadingValue Value="inspectorDrafts" IsFixed="true">
+                                                <FlowForeachInspector Step="iteration" Choices="collectionChoices" Drop="collectionDrop?.Step == iteration.Name ? collectionDrop : null" Owner="OwnerScope" Namespace="Namespace" ActiveTab="activeStepSettingsTab" ReadOnly="ReadOnly" Changed="UpdateSelectedAsync" />
+                                            </CascadingValue>
                                         }
                                         else if (SelectedStep is ForeachArtifactsFlowStepDefinition foreachArtifacts)
                                         {
@@ -302,7 +310,7 @@ else
         @if (Editor.State.Mode is FlowEditorMode.Definition or FlowEditorMode.Split)
         {
             <FlowSourceEditor Value="@Editor.State.SourceText" ValueChanged="SourceChanged" Error="@Editor.State.SourceError"
-                              IsReadOnly="ReadOnly" ApplyRequested="ApplySourceAsync" />
+                              IsReadOnly="ReadOnly" ApplyDisabled="inspectorDrafts.HasInvalidFields" ApplyRequested="ApplySourceAsync" />
         }
     </section>
 
@@ -311,7 +319,7 @@ else
             <button type="button" class="validation-summary" aria-expanded="@validationExpanded" @onclick="ToggleValidation"><strong>@T("Validation")</strong></button>
             @if (!ReadOnly)
             {
-                <button type="button" class="button-secondary validation-run" data-testid="flow-designer-validation-run" @onclick="ValidateAsync"><UiIcon Name="check" /><span>@T("RunValidation")</span></button>
+                <button type="button" class="button-secondary validation-run" data-testid="flow-designer-validation-run" disabled="@inspectorDrafts.HasInvalidFields" @onclick="ValidateAsync"><UiIcon Name="check" /><span>@T("RunValidation")</span></button>
             }
             <span class="validation-count">@T(Editor.State.Issues.Count + ConnectionWarnings().Count == 1 ? "IssueCount.One" : "IssueCount.Many", Editor.State.Issues.Count + ConnectionWarnings().Count)</span>
             <button type="button" class="validation-toggle" aria-label="@T(validationExpanded ? "HideValidationDetails" : "ShowValidationDetails")" aria-expanded="@validationExpanded" @onclick="ToggleValidation"><UiIcon Name="chevron-down" /></button>

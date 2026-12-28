@@ -311,6 +311,8 @@ Wrap new family Summaries in `ResourceSummary` to share section spacing, bounded
 
 Configure Identity and Configuration disclosure independently. Preview starts both open, keeps children mounted when folded and hides the configuration selector without suppressing automatic mobile cards. The initial authentication/loading phase preserves an exact incoming fragment; enabled context replacement closes its old Preview. Embedded hosts mount outside lazy section content. The shared navigation bridge routes native Preview pushes through guarded Blazor navigation and observes accepted entries; never fill a Preview by scanning collection pages or copying a draft into URL state.
 
+Step inspectors in the Flow Designer keep invalid collection arguments, numeric limits and Agent constraint values as field drafts. Switching tabs or editing another field keeps those values and their localized messages. Autosave and commands that save the draft, including validation, YAML application and publication, wait until the applicable fields are valid. A reader with execution permission can still run the saved revision when it has no pending graph or YAML edits. A field draft never becomes a graph change before parsing and validation succeed.
+
 ## Changing Console context from a resource
 
 The shared Console adapter registers the already loaded resource identity for context navigation: actual UID, owner, namespace, kind, name and optional collection destination. Supply the saved resource and its blocking load/error states through the existing template contract. Presentation scope never replaces the saved owner.

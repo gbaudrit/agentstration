@@ -114,6 +114,7 @@ public partial class FlowDesigner
     {
         if (ReadOnly || Editor.State.Resource is not { } resource || name == resource.Definition.EntryStep
             || resource.Definition.Steps.All(step => step.Name != name)) return;
+        inspectorDrafts.RemoveStep(name);
         await DispatchAsync(new RemoveStepCommand(name));
         if (Editor.State.Selection.StepName == name) Editor.SelectStep(null);
     }
