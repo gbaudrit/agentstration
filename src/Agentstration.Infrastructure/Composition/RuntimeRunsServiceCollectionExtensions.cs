@@ -26,7 +26,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<FlowRunTokenUsageConsolidator>();
         services.AddSingleton<IRuntimeAssignmentProjection, AwpAssignmentProjection>();
         services.AddSingleton<RuntimeWorkerAssignmentService>();
-        services.TryAddSingleton(provider => new RuntimeDeferredToolOptions
+        services.TryAddSingleton(provider => context.Options.DeferredTools ?? new RuntimeDeferredToolOptions
         {
             ApprovalTimeout = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<FlowRunExecutionOptions>>().Value.InputRequestTimeout
         });

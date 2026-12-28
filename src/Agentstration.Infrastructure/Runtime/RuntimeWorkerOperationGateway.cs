@@ -379,6 +379,7 @@ public sealed partial class RuntimeWorkerOperationGateway(
                 DispatchGate = await ResolveConstraintDispatchGateAsync(request, cancellationToken),
                 OwnerKind = request.StepExecutionId is null ? ToolExecutionOwnerKind.RuntimeRun : ToolExecutionOwnerKind.FlowRun,
                 ToolCallId = request.ToolCallId.ToString("D"),
+                ModelToolCallId = request.ModelToolCallId,
                 InvocationId = request.DeferredInvocationId is { } deferred ? $"awp-deferred:{deferred:D}" : invocationId,
                 ToolId = request.Tool.CanonicalToolId ?? request.Tool.Id,
                 BoundExposure = request.Tool.BoundExposure,

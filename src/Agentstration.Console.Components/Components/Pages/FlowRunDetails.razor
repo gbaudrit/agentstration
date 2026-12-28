@@ -75,7 +75,9 @@
         var toolCalls = inspectionEvents.Count == 0 ? [] : ExecutionInspectionProjection.FlowTools(inspectionEvents);
 
         <div hidden="@(activeTab != RunTab.Summary)">
-            <section class="metric-grid"><MetricCard Label="@T("Status")" Value="@RunStatusLabel(run)" Status="@RunStatusTone(run)" /><MetricCard Label="@T("Duration")" Value="@Duration(run.StartedAt, run.CompletedAt)" Status="UiStatus.Neutral" /></section>
+            <section class="metric-grid"><MetricCard Label="@T("Status")" Value="@RunStatusLabel(run)" Status="@RunStatusTone(run)" /><RunDurationMetric Label="@T("Duration")" Kind="RuntimeAssignmentTargetKind.FlowRun"
+                               RunId="@run.Id" ScopeRef="@run.ExecutionScopeRef" CreatedAt="@run.CreatedAt"
+                               CompletedAt="@run.CompletedAt" RunSnapshot="@run" /></section>
             <FormSection Title="@Shared["Identity"]">
                 <dl class="resource-details">
                     <dt>@T("RunIdentifier")</dt><dd><CopyableValue Value="@run.Id" /></dd>

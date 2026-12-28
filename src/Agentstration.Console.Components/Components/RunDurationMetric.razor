@@ -1,0 +1,76 @@
+@implements IDisposable
+@inject IServiceProvider Services
+@inject Microsoft.Extensions.Localization.IStringLocalizer<ExecutionInspectionStrings> Localizer
+
+@if (Inline)
+{
+    <span>@Value</span>
+    @if (ApprovalDetail is { } detail)
+    {
+        <span data-testid="run-approval-wait"> (@detail)</span>
+    }
+}
+else
+{
+    <MetricCard Label="@Label" Value="@Value" Detail="@ApprovalDetail" Status="UiStatus.Neutral" />
+}
+
+@code {
+    [Parameter] public string Label { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public RuntimeAssignmentTargetKind Kind { get; set; }
+    [Parameter, EditorRequired] public string RunId { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public ResourceScopeRef ScopeRef { get; set; }
+    [Parameter, EditorRequired] public DateTimeOffset CreatedAt { get; set; }
+    [Parameter] public DateTimeOffset? CompletedAt { get; set; }
+    [Parameter, EditorRequired] public object? RunSnapshot { get; set; }
+    [Parameter] public bool Inline { get; set; }
+
+    private readonly CancellationTokenSource lifetime = new();
+    private object? loadedSnapshot;
+    private TimeSpan approvalWait;
+
+    private string Value
+    {
+        get
+        {
+            var clock = Services.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
+            return Format((CompletedAt ?? clock.GetUtcNow()) - CreatedAt);
+        }
+    }
+
+    private string? ApprovalDetail => approvalWait > TimeSpan.Zero ? Localizer["DurationApprovalWait", Format(approvalWait)].Value : null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ReferenceEquals(loadedSnapshot, RunSnapshot)) return;
+        var snapshot = loadedSnapshot = RunSnapshot;
+        approvalWait = TimeSpan.Zero;
+        if (Services.GetService(typeof(IRuntimeApiClient)) is not IRuntimeApiClient client) return;
+        var (kind, id, scope) = (Kind, RunId, ScopeRef);
+        try
+        {
+            var placement = await client.GetPlacementAsync(kind, id, scope, lifetime.Token);
+            if (ReferenceEquals(loadedSnapshot, snapshot) && placement is not null
+                && placement.RunId == id && placement.TargetKind == kind.ToString() && placement.ExecutionScopeRef == scope)
+                approvalWait = placement.ApprovalWaitDuration;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (exception is HttpRequestException or AgentstrationApiException)
+        {
+            // The Run's wall-clock duration remains available when placement cannot be read.
+        }
+    }
+
+    private static string Format(TimeSpan duration)
+    {
+        var milliseconds = Math.Max(0, Math.Floor(duration.TotalMilliseconds));
+        return TimeSpan.FromMilliseconds(milliseconds).ToString("g", System.Globalization.CultureInfo.CurrentCulture);
+    }
+
+    public void Dispose()
+    {
+        loadedSnapshot = null;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

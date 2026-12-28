@@ -95,7 +95,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var pending = stored.Value.DeferredBatch!.Calls.Single();
         Assert.AreEqual(requiresApproval, pending.Approval?.Decision?.Approved == true);
         var now = fixture.Clock.GetUtcNow();
-        var leased = pending with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, LeaseExpiresAt = now.AddMinutes(1) };
+        var leased = pending with { ExecutionId = Guid.NewGuid(), AttemptNumber = 1, DeadlineAt = pending.GetToolDeadline(now), LeaseExpiresAt = now.AddMinutes(1) };
         Assert.IsTrue(await fixture.Assignments.TryUpdateDeferredToolAsync(stored, leased, RuntimeAssignmentState.WaitingForTool, now, default));
         stored = (await fixture.Assignments.GetExactAsync(scope, firstWorker.Assignment.Id, default))!;
         var finished = leased with { ProtectedResult = JsonSerializer.Serialize("Reference ready"), LeaseExpiresAt = null };

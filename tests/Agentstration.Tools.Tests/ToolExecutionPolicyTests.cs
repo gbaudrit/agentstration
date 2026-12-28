@@ -28,6 +28,14 @@ public sealed class ToolExecutionPolicyTests
     }
 
     [TestMethod]
+    public void UnknownModeIsRejectedBeforePublication()
+    {
+        var policy = new ToolExecutionPolicy { Mode = (ToolExecutionMode)42 };
+        var error = Assert.ThrowsExactly<ToolDefinitionValidationException>(() => ToolExecutionPolicy.Validate(policy));
+        Assert.AreEqual("tool_execution_mode_invalid", error.Code);
+    }
+
+    [TestMethod]
     [DataRow(0, 900)]
     [DataRow(901, 1200)]
     [DataRow(45, 44)]

@@ -48,7 +48,10 @@ public sealed record RuntimeAssignmentPlacementResponse(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     IReadOnlyList<RuntimeAssignmentAttemptResponse> Attempts,
-    ResourceScopeRef? ExecutionScopeRef = null);
+    ResourceScopeRef? ExecutionScopeRef = null)
+{
+    public TimeSpan ApprovalWaitDuration { get; init; }
+}
 
 public sealed record RuntimeWorkerDetailsResponse(
     RuntimeWorkerSummaryResponse Worker,
