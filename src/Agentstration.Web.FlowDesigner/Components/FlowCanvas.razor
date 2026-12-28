@@ -31,16 +31,20 @@
             {
                 var resourceIndex = index;
                 var resource = resources[index];
+                var label = CollectionResourceLabel(resource);
                 var units = ConnectedUnits(resource).ToArray();
                 @if (units.Length > 0 || !IsReadOnly)
                 {
                     <div class="flow-collection-resource" data-collection-resource="@resourceIndex">
-                        <button type="button" disabled="@(IsReadOnly || SelectedStepName is null)" @onclick="() => CompleteCollectionBinding(SelectedStepName ?? string.Empty, resourceIndex, null)" data-testid="flow-collection-resource">@resource.Name</button>
+                        <button type="button" disabled="@(IsReadOnly || SelectedStepName is null)" title="@label"
+                                @onclick="() => CompleteCollectionBinding(SelectedStepName ?? string.Empty, resourceIndex, null)"
+                                data-testid="flow-collection-resource">@label</button>
                         @foreach (var unit in units)
                         {
+                            var unitLabel = Localizer["Foreach.ConnectedCollection", label, unit];
                             <button type="button" disabled="@(IsReadOnly || SelectedStepName is null)" data-collection-unit="@unit"
                                     @onclick="() => CompleteCollectionBinding(SelectedStepName ?? string.Empty, resourceIndex, unit)"
-                                    aria-label="@Localizer["Foreach.ConnectedCollection", resource.Name, unit]" data-testid="flow-collection-unit-port">@unit</button>
+                                    title="@unitLabel" aria-label="@unitLabel" data-testid="flow-collection-unit-port">@unit</button>
                         }
                     </div>
                 }
@@ -69,6 +73,7 @@
     private string? renderedSelectedStepName;
     private string? renderedSelectedErrorTransitionId;
     private bool renderedShowAllErrorTransitions;
+    private bool renderedReadOnly;
     private bool rebuilding;
     private bool interactive;
     private bool synchronizingSelection, disposed;
@@ -106,7 +111,10 @@
     {
         nodeInteractions = new(RequestStepSettingsAsync, (step, port) => InspectPortAsync?.Invoke(step, port) ?? Task.CompletedTask,
             (step, port) => DescribePort?.Invoke(step, port) ?? port, step => DescribeResource?.Invoke(step))
-        { OpenCollection = step => CompleteCollectionBinding(step, null, null) };
+        {
+            OpenCollection = step => CompleteCollectionBinding(step, null, null),
+            DescribeCollectionResource = CollectionResourceLabel
+        };
         diagram.RegisterComponent<FlowDiagramNode, FlowNodeWidget>();
         diagram.PointerEnter += PreviewEnter;
         diagram.PointerLeave += PreviewLeave;
@@ -140,13 +148,15 @@
             ResolvedOutputsRevision != renderedResolvedOutputsRevision ||
             renderedSelectedStepName != SelectedStepName ||
             renderedSelectedErrorTransitionId != selectedErrorTransitionId ||
-            renderedShowAllErrorTransitions != ShowAllErrorTransitions)
+            renderedShowAllErrorTransitions != ShowAllErrorTransitions ||
+            renderedReadOnly != IsReadOnly)
         {
             renderedRevision = Revision;
             renderedResolvedOutputsRevision = ResolvedOutputsRevision;
             renderedSelectedStepName = SelectedStepName;
             renderedSelectedErrorTransitionId = selectedErrorTransitionId;
             renderedShowAllErrorTransitions = ShowAllErrorTransitions;
+            renderedReadOnly = IsReadOnly;
             Rebuild();
         }
         if (FitRevision != renderedFitRevision)

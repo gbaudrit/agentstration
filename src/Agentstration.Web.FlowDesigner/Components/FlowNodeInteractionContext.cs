@@ -1,3 +1,5 @@
+using Agentstration.Resources;
+
 namespace Agentstration.Web.FlowDesigner.Components;
 
 public sealed record FlowNodeInteractionContext(Func<string, Task> OpenSettingsAsync,
@@ -6,4 +8,5 @@ public sealed record FlowNodeInteractionContext(Func<string, Task> OpenSettingsA
     Func<string, string?>? DescribeResource = null)
 {
     public Func<string, Task>? OpenCollection { get; init; }
+    public Func<ResourceReference, string>? DescribeCollectionResource { get; init; }
 }

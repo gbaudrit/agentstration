@@ -29,7 +29,11 @@
     @if (Node.Source.Resource is not null) { <code title="@Node.Source.Resource">@(Node.Source.Type == "agent" ? Localizer["CalledAgentNode", Interactions?.DescribeResource?.Invoke(Node.Source.Name) ?? Short(Node.Source.Resource)].Value : Short(Node.Source.Resource))</code> }
     @if (Node.Source.Type == "foreach" && !Node.Locked)
     {
-        var action = Localizer["Foreach.ConnectSourceNamed", DisplayName];
+        var action = Localizer["Foreach.ConnectSourceNamed", DisplayName].Value;
+        if (Node.Source.CollectionSource is { } selectedSource)
+        {
+            action = Localizer["ResourceOption", action, CollectionTitle(selectedSource)];
+        }
         <button type="button" class="flow-collection-handle" data-collection-step="@Node.Source.Name" title="@action"
                 aria-label="@action" @onclick="OpenCollectionAsync" @onclick:stopPropagation="true">
             <UiIcon Name="database" />
@@ -65,10 +69,14 @@
     [Parameter, EditorRequired] public FlowDiagramNode Node { get; set; } = default!;
     private IReadOnlyList<FlowDiagramPort> SideOutputs => Node.Outputs.Where(port => port.Alignment != Blazor.Diagrams.Core.Models.PortAlignment.Bottom).ToArray();
     private string DisplayName => FlowInspectorPresentation.StepDisplayLabel(Localizer, Node.Source.DisplayName);
+    private string CollectionResourceLabel(FlowCollectionSource source) =>
+        Interactions?.DescribeCollectionResource?.Invoke(source.Resource) ?? source.Resource.Name;
+    private string CollectionTitle(FlowCollectionSource source) =>
+        Localizer["Foreach.ConnectedCollection", CollectionResourceLabel(source), source.Output];
+
     private RenderFragment CollectionCaption(FlowCollectionSource source) =>
-        @<code class="flow-collection-caption" data-testid="flow-collection-port"
-               title="@Localizer["Foreach.ConnectedCollection", source.Resource.Name, source.Output]">
-            <span>@source.Resource.Name</span>
+        @<code class="flow-collection-caption" data-testid="flow-collection-port" title="@CollectionTitle(source)">
+            <span>@CollectionResourceLabel(source)</span>
             <strong>@source.Output</strong>
         </code>;
     private string PortTitle(string port) => (port == "input" ? Node.Input : port == "result" ? Node.ProcessingResult : Node.Outputs.FirstOrDefault(output => output.EventName == port))?.ContractProblem

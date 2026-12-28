@@ -22,6 +22,9 @@ public partial class FlowCanvas
         Namespace = resource.Namespace ?? CollectionNamespace
     };
 
+    private string CollectionResourceLabel(ResourceReference resource) =>
+        FlowInspectorPresentation.CollectionResourceLabel(Localizer, resource, CollectionOwner, CollectionNamespace);
+
     private IReadOnlyList<ResourceReference> CollectionResources => CollectionChoices.Where(choice => choice.Active)
         .Select(choice => choice.Resource).Concat(Document.Nodes.Select(node => node.CollectionSource?.Resource).OfType<ResourceReference>())
         .Select(ResolveCollectionResource).Distinct().ToArray();
