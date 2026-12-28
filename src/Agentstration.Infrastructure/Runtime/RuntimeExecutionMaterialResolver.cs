@@ -202,7 +202,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
         {
             ScopeRef = stored.Value.ExecutionScopeRef,
             VerifiedOrigin = origin,
-            RunDeadline = assignment.RunDeadline ?? stored.Value.Status.CreatedAt.AddSeconds(stored.Value.Properties.Execution.TimeoutSeconds),
+            RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue) ?? stored.Value.Status.CreatedAt.AddSeconds(stored.Value.Properties.Execution.TimeoutSeconds),
             LogicalScopeRef = stored.Value.Scope.LogicalScopeRef
         };
         if (assignment.ExecutionMaterialVersion == RuntimeDeferredToolProtocol.MaterialVersion)
@@ -377,8 +377,8 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             FlowScopeRef = (run.DefinitionScopeRef ?? run.DefinitionSnapshot.ScopeRef).Value,
             DeferredResume = deferredWorkflow ? ReadDeferredToolResume(assignment) : null,
             DeferredWorkflowDeadline = deferredWorkflow
-                ? assignment.RunDeadline ?? run.CreatedAt + flowOptions.Value.OrchestrationTimeout : null,
-            RunDeadline = assignment.RunDeadline,
+                ? assignment.GetRunDeadline(DateTimeOffset.MaxValue) ?? run.CreatedAt + flowOptions.Value.OrchestrationTimeout : null,
+            RunDeadline = assignment.GetRunDeadline(DateTimeOffset.MaxValue),
             ProcessOrigin = run.ProcessOrigin is null ? null : JsonSerializer.SerializeToElement(run.ProcessOrigin, JsonOptions),
             ContractContext = run.ContractContext,
             PersistToolArguments = run.PersistToolArguments,

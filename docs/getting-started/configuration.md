@@ -44,6 +44,7 @@ The main verified settings are:
 | `Data:WorkPlanePath` | `<Data:Directory>/work-plane.db` | Optional explicit Work Plane SQLite database path. |
 | `Data:FlowPath` | `<Data:Directory>/flow-plane.db` | Optional explicit Flow SQLite database path. |
 | `Data:RuntimePath` | `<Data:Directory>/runtime-plane.db` | Optional explicit Runtime SQLite database path. |
+| `Agentstration:Runtime:DeferredTools:ApprovalTimeout` | `7.00:00:00` | Tool approval lifetime as a positive `TimeSpan` (for example `1.00:00:00` for one day). For Runs covered by ADR-0307, time blocked on the approval is excluded from the execution budget. |
 | `ConnectionStrings:Identity` | `.agentstration/identity.db` | ASP.NET Core Identity account database, managed through EF Core migrations. |
 | `Agentstration:Authentication:DataProtectionKeysPath` | `.agentstration/data-protection-keys` | Persistent ASP.NET Core Data Protection key ring for cookies and Identity tokens. |
 | `Agentstration:WorkApi:BaseAddress` | `http://localhost:5100/` | Console-to-Work-API connection on the authoritative server. |

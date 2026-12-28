@@ -30,7 +30,7 @@ public sealed partial class RuntimeWorkerAssignmentService
             }
             var now = timeProvider.GetUtcNow();
             if (!approval.CanAnswer(now) || stored.Value.State != RuntimeAssignmentState.WaitingForTool
-                || stored.Value.RunDeadline <= now || stored.Value.CancellationRequestedAt is not null || work.ProtectedResult is not null)
+                || stored.Value.GetRunDeadline(now) <= now || stored.Value.CancellationRequestedAt is not null || work.ProtectedResult is not null)
                 throw new InvalidOperationException("The Tool approval can no longer be answered.");
             var decision = new RuntimeDeferredToolDecision(approved, principalId, now);
             if (await assignments.TryResolveDeferredApprovalAsync(stored, inputId, decision, cancellationToken))

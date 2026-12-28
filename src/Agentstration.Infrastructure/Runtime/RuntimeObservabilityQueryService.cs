@@ -162,11 +162,14 @@ public sealed class RuntimeObservabilityQueryService(
                 value.RuntimeImplementationVersion)).ToArray() ?? []);
     }
 
-    private static RuntimeAssignmentPlacementResponse Map(RuntimeWorkerAssignment assignment) => new(
+    private RuntimeAssignmentPlacementResponse Map(RuntimeWorkerAssignment assignment) => new(
         assignment.Id.Value, assignment.TargetKind.ToString(), assignment.TargetRunId, assignment.State.ToString(),
         assignment.RuntimeCapability, assignment.RuntimeCapabilityVersion, assignment.ExecutionMaterialVersion,
         assignment.CreatedAt, assignment.UpdatedAt, assignment.Attempts.Select(attempt => new RuntimeAssignmentAttemptResponse(
             attempt.Id.Value, attempt.WorkerId.Value, attempt.WorkerSessionId.Value, attempt.FencingGeneration,
             attempt.State.ToString(), attempt.AcquiredAt, attempt.LastHeartbeatAt, attempt.LeaseExpiresAt,
-            attempt.CompletedAt, attempt.ErrorCode)).ToArray(), assignment.ExecutionScopeRef);
+            attempt.CompletedAt, attempt.ErrorCode)).ToArray(), assignment.ExecutionScopeRef)
+    {
+        ApprovalWaitDuration = assignment.GetApprovalWaitDuration(timeProvider.GetUtcNow())
+    };
 }

@@ -206,6 +206,7 @@ public sealed partial class ToolDefinitionConsoleTests
         await cut.Find("#tool-definition-resource-form").SubmitAsync();
         Assert.IsNull(client.Updated);
         Assert.Contains(validation, cut.Markup);
+        Assert.IsEmpty(cut.FindAll(".form-alert-success"));
 
         cut.Find("input[data-testid=tool-total-timeout]").Change("600");
         await cut.Find("#tool-definition-resource-form").SubmitAsync();
@@ -214,6 +215,9 @@ public sealed partial class ToolDefinitionConsoleTests
         Assert.AreEqual(TimeSpan.FromSeconds(90), client.Updated.Properties.Execution.AttemptTimeout);
         Assert.AreEqual(TimeSpan.FromMinutes(10), client.Updated.Properties.Execution.TotalTimeout);
         Assert.IsTrue(client.Updated.Properties.Publish);
+        var notice = cut.Find(".form-alert-success[role=status]");
+        Assert.AreEqual("-1", notice.GetAttribute("tabindex"));
+        Assert.AreEqual(locale == "fr-FR" ? "Version 1.0.0 de la définition de l’outil publiée." : "Tool definition version 1.0.0 published.", notice.TextContent);
 
         var reads = client.Reads;
         await cut.InvokeAsync(() => cut.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
@@ -221,6 +225,47 @@ public sealed partial class ToolDefinitionConsoleTests
         await Select(cut, "definition/configuration");
         Assert.AreEqual("Deferred", cut.Find("select[data-testid=tool-execution-mode]").GetAttribute("value"));
         Assert.AreEqual("600", cut.Find("input[data-testid=tool-total-timeout]").GetAttribute("value"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "No new version was published.", "select Discard")]
+    [DataRow("fr-FR", "Aucune nouvelle version n’a été publiée.", "choisissez Abandonner")]
+    public async Task PolicySaveAndConflictKeepTheDraftUntilExplicitDiscard(string locale, string confirmation, string recovery)
+    {
+        using var culture = new TestCultureScope(locale);
+        var client = new DefinitionClient { Resource = SavedDefinition() };
+        using var context = SavedContext(client);
+        var cut = context.Render<ToolDefinitionEditor>(parameters => parameters.Add(page => page.Name, client.Resource!.Name));
+        await Select(cut, "definition/configuration");
+        cut.Find("input[data-testid=tool-total-timeout]").Change("600");
+        await cut.Find("#tool-definition-resource-form").SubmitAsync();
+        Assert.IsFalse(client.Updated!.Properties.Publish);
+        Assert.Contains(confirmation, cut.Find(".form-alert-success[role=status]").TextContent);
+
+        cut.Find("input[data-testid=tool-total-timeout]").Change("750");
+        Assert.IsEmpty(cut.FindAll(".form-alert-success"));
+        var published = client.Resource!.Definition;
+        client.Resource = client.Resource with
+        {
+            Definition = published with { Execution = published.Execution with { TotalTimeout = TimeSpan.FromSeconds(800) } }
+        };
+        client.WriteError = new AgentstrationApiException("ETag mismatch", "fixture", System.Net.HttpStatusCode.PreconditionFailed);
+        await cut.Find("#tool-definition-resource-form").SubmitAsync();
+        Assert.AreEqual("saved-etag", client.LastEtag);
+        Assert.Contains(recovery, cut.Find(".form-alert-warning[role=status]").TextContent);
+        Assert.DoesNotContain("ETag mismatch", cut.Markup);
+        Assert.IsEmpty(cut.FindAll(".form-alert-success"));
+        Assert.AreEqual("750", cut.Find("input[data-testid=tool-total-timeout]").GetAttribute("value"));
+
+        cut.Find("input[data-testid=tool-total-timeout]").Change("600");
+        Assert.IsEmpty(cut.FindAll(".unsaved-changes-bar"));
+        Assert.Contains(locale == "fr-FR" ? "Actualisez la page" : "Refresh the page", cut.Find(".form-alert-warning[role=status]").TextContent);
+        cut.Find("input[data-testid=tool-total-timeout]").Change("750");
+        Assert.Contains(recovery, cut.Find(".form-alert-warning[role=status]").TextContent);
+
+        await cut.Find(".unsaved-changes-bar .button-secondary").ClickAsync();
+        Assert.AreEqual("800", cut.Find("input[data-testid=tool-total-timeout]").GetAttribute("value"));
+        Assert.IsEmpty(cut.FindAll(".form-alert-warning, .unsaved-changes-bar"));
     }
 
     [TestMethod]

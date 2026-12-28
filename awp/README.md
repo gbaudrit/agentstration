@@ -115,14 +115,13 @@ the root ends. Derived children remain on the owning Worker; they are not indepe
 placed assignments. See [ADR-0215](../docs/decisions/0215-process-regions-have-derived-flow-identities.md).
 
 New root graphs containing process regions, named/repeated child calls or Artifact
-capture use execution-material schema `1.1`. Current Workers advertise `1.0`, `1.1` and
-`1.2`; a `1.0`-only Worker cannot claim these new assignments. Existing `1.0`
-assignments keep their immutable references and legacy terminal-child response shape.
+capture use execution-material schema `1.1`. A Worker that advertises only `1.0`
+cannot claim these assignments. Existing `1.0` assignments keep their immutable
+references and legacy terminal-child response shape.
 Resolving a new generic process or explicitly parallel Artifact process through an
 old assignment fails explicitly instead of silently treating it as an ordinary
-mapping. Start a new run with an updated Worker in that case. Wire protocol and
-Runtime capability versions remain `1.0`; these are separate version dimensions.
-
+mapping. Start a new run with an updated Worker in that case. Registration negotiates
+the wire protocol and Runtime capability independently of the material schema.
 
 ## Durable graph publication material (1.2)
 
@@ -139,3 +138,36 @@ this field and keeps its original behavior. Workers supporting only `1.0`/`1.1`
 cannot claim a `1.2` assignment. Wire protocol and Runtime capability versions are
 unchanged. See [ADR-0279](../docs/decisions/0279-native-acquisition-publication-is-durable-flow-execution.md)
 for publication commits, explicit resume and compatibility.
+
+## Deferred Tool suspension and resumption (1.4 and 1.5)
+
+A Worker must advertise the exact execution material version to claim the
+assignment, including on resumption. The Microsoft Agent Framework Worker
+uses AWP wire version `1.1` and Runtime capability `1.0` for both paths.
+
+| Material | Placement target | Protected checkpoint for a Tool batch |
+| --- | --- | --- |
+| `1.4` | [Direct Agent Run](../docs/architecture/runtime/agent-execution.md) with pinned deferred Tools | `maf-deferred-tool/1` stores the Agent session. |
+| `1.5` | [Opted-in sequential root Flow](../docs/architecture/runtime/flow-execution.md) | `maf-sequential-deferred-tool/1` also records the participant position, revision sequence and predecessor output. |
+
+1. The Worker submits the checkpoint and all pending calls from the Turn to
+   `/assignments/checkpoints` in model order. The server validates ownership,
+   the material digest, Tool identities, call IDs and arguments before commit.
+2. In one commit the server protects the continuation, records the batch,
+   moves the assignment to `WaitingForTool` and releases the Worker lease.
+   If the acknowledgement is lost, the Worker can repeat the identical
+   authenticated request to retrieve its receipt. This does not renew ownership.
+3. The server dispatches only the first unsettled call. An approval at that
+   position blocks later calls, including Immediate siblings. The Worker slot
+   remains free. If an acquired attempt is lost, the server records an uncertain
+   outcome when the effect is unknown and does not automatically invoke it again.
+4. Once all calls have settled, a compatible Worker can claim a new
+   AssignmentAttempt for the same Run and Assignment. It reads `deferredResume`
+   from `/assignments/material`, retrieves the checkpoint through
+   `/assignments/checkpoints/get` and restores the session with the results
+   in original call order, matched by provider call ID.
+
+Cancellation prevents late results from resuming the Run. To resume after an
+authority restart, retain the assignment store and its Data Protection keys.
+See [ADR-0307](../docs/decisions/0307-durable-tool-dispatch-preserves-run-authority.md)
+and the [qualification matrix](../docs/contributing/deferred-tool-qualification.md).

@@ -32,7 +32,7 @@ public sealed partial class RuntimeWorkerExecutionService
             throw ContextUnavailable();
         var batchId = new Guid(Convert.FromHexString(key).AsSpan(0, 16));
         var checkpointId = batchId.ToString("N");
-        var limit = assignment.RunDeadline ?? now.AddMinutes(2);
+        var limit = assignment.GetRunDeadline(now) ?? now.AddMinutes(2);
         if (limit <= now) throw ContextUnavailable();
         var approvalLimit = now + (deferredOptions ?? new()).ApprovalTimeout;
         var deadline = approvalLimit < limit ? approvalLimit : limit;
