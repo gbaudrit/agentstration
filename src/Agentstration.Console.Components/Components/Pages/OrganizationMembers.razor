@@ -28,7 +28,7 @@
             <FormField Label="@T("EmailOptional")"><ChildContent><ClearableText UpdateOnInput="false" @bind-Value="newEmail" Type="email" autocomplete="off" /></ChildContent></FormField>
             <FormField Label="@T("InitialPassword")"><ChildContent><ClearableText UpdateOnInput="false" @bind-Value="newPassword" Type="password" autocomplete="new-password" /></ChildContent></FormField>
             <FormField Label="@T("Workspace")"><ChildContent><ClearableSelect @bind-Value="newWorkspaceId">@foreach(var workspace in view?.Workspaces ?? []){<option value="@workspace.Id">@workspace.DisplayName</option>}</ClearableSelect></ChildContent></FormField>
-            <FormField Label="@T("Role")"><ChildContent><ClearableSelect IncludeEmptyOption="true" @bind-Value="newRole">@foreach(var role in Agentstration.Identity.Contracts.BuiltInIdentityRoleNames.All){<option value="@role">@role</option>}</ClearableSelect></ChildContent></FormField>
+            <FormField Label="@T("Role")"><ChildContent><ClearableSelect IncludeEmptyOption="true" @bind-Value="newRole" data-testid="organization-account-role">@foreach(var role in Agentstration.Identity.Contracts.BuiltInIdentityRoleNames.All){<option value="@role">@OrganizationStrings.RoleCaption(Localizer, role)</option>}</ClearableSelect></ChildContent></FormField>
         </FormGrid>
         <FormActions><button class="button-primary" @onclick="CreateAccountAsync" disabled="@(savingAccount || invalidAccount)">@(savingAccount ? T("Creating") : T("CreateLocalAccount"))</button></FormActions>
         </CascadingValue>
