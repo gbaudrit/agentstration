@@ -45,9 +45,21 @@ export class SharedFormsPage {
   }
 
   public async exerciseEditorClearing(locale: SupportedTestLocale, definition: SharedFormCase): Promise<void> {
-    const field = this.editableText().first();
+    const field = definition.id === 'trigger' ? this.page.getByTestId('trigger-display-name') : this.editableText().first();
     const url = this.page.url();
-    await field.fill('UX shared draft');
+    if (definition.id === 'trigger') {
+      const technicalName = this.page.getByTestId('trigger-name');
+      await field.fill('readyprobe');
+      await expect(technicalName).toHaveValue('readyprobe');
+      await this.clearField(field, locale);
+      await expect(technicalName).toHaveValue('');
+      await field.pressSequentially('Quick typing 2719');
+      await expect(technicalName).toHaveValue('quick-typing-2719');
+      await expect(field).toHaveValue('Quick typing 2719');
+      await expect(field).toBeFocused();
+    } else {
+      await field.fill('UX shared draft');
+    }
     await this.clearField(field, locale);
     if (definition.id === 'parameter' || definition.id === 'model-profile') {
       // The clear button intentionally stays outside the Tab order (#1272).

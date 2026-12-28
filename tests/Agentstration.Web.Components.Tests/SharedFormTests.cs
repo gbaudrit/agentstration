@@ -240,20 +240,24 @@ public sealed class SharedFormTests
     }
 
     [TestMethod]
-    public async Task ChangeOnlyTextCommitsOnceAndHonorsExternalReset()
+    [DataRow(false, "input")]
+    [DataRow(true, "textarea")]
+    public async Task ChangeOnlyTextCommitsOnceAndHonorsExternalReset(bool multiline, string selector)
     {
         using var context = Context();
         var values = new List<string?>();
         var cut = context.Render<ClearableText>(parameters => parameters
             .Add(input => input.Value, "Initial")
+            .Add(input => input.Multiline, multiline)
             .Add(input => input.UpdateOnInput, false)
             .Add(input => input.ValueChanged, (string? value) => values.Add(value)));
-        await cut.Find("input").InputAsync(new ChangeEventArgs { Value = "Draft" });
-        await cut.Find("input").ChangeAsync(new ChangeEventArgs { Value = "Draft" });
+        await cut.Find(selector).InputAsync(new ChangeEventArgs { Value = "Draft" });
+        Assert.IsEmpty(values);
+        await cut.Find(selector).ChangeAsync(new ChangeEventArgs { Value = "Draft" });
         CollectionAssert.AreEqual(new[] { "Draft" }, values);
-        await cut.Find("input").InputAsync(new ChangeEventArgs { Value = "Other" });
+        await cut.Find(selector).InputAsync(new ChangeEventArgs { Value = "Other" });
         cut.Render(parameters => parameters.Add(input => input.Value, "Reset"));
-        Assert.AreEqual("Reset", cut.Find("input").GetAttribute("value"));
+        Assert.AreEqual("Reset", cut.Find(selector).GetAttribute("value"));
         CollectionAssert.AreEqual(new[] { "Draft" }, values);
     }
 
