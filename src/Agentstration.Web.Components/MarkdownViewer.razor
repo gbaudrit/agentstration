@@ -34,7 +34,7 @@
                         <button type="button" aria-pressed="@raw.ToString().ToLowerInvariant()" @onclick="() => raw = true"><UiIcon Name="align-left" />@Shared["PlainText"]</button>
                     </div>
                 }
-                <CopyableValue @key="Value" Value="@Value" HideValue ButtonLabel="@Shared["Copy"]" />
+                <CopyableValue @key="Value" Value="@Value" HideValue Label="@Shared["Copy"]" ShowLabel />
                 <button class="icon-button" type="button" aria-label="@Shared[modal ? "ExitFullScreen" : "FullScreen"]"
                         title="@Shared[modal ? "ExitFullScreen" : "FullScreen"]" @onclick="() => expanded = !modal">
                     <UiIcon Name="@(modal ? "arrows-minimize" : "arrows-maximize")" />

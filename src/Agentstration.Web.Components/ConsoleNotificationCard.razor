@@ -1,0 +1,64 @@
+@using Agentstration.Web.Components.Localization
+@using Microsoft.Extensions.Localization
+@inject IStringLocalizer<MainLayoutStrings> Localizer
+@inject TimeProvider Clock
+
+<article class="console-notice @(Item.IsRead ? null : "console-notice-unread")">
+    <button class="notice-title" type="button" aria-haspopup="dialog" @onclick="() => OnOpen.InvokeAsync(Item.Id)">
+        <span data-notification-ellipsis>@Item.Title</span>
+    </button>
+    <div class="notice-tags">
+        <StatusBadge Text="@Localizer[$"NotificationTone.{Item.Status}"]" Status="@Item.Status" />
+        @if (Item.Category is { } category)
+        {
+            <span class="notice-category" data-notification-ellipsis>@ConsoleNotificationText.Category(Localizer, category)</span>
+        }
+    </div>
+    <p class="notice-preview" data-notification-ellipsis>@Item.Message</p>
+    <div class="notice-meta">
+        @if (ConsoleNotificationText.Actor(Localizer, Item.Sender) is { } sender)
+        {
+            <span class="notice-sender" data-notification-ellipsis>@Localizer["NotificationSender", sender]</span>
+        }
+        <div class="notice-controls">
+            <time datetime="@Item.Timestamp.ToString("O")">@ConsoleNotificationText.Timestamp(Localizer, Item.Timestamp, Clock)</time>
+            @if (Item.ActionUrl is { } url)
+            {
+                <a class="icon-button" href="@url" aria-label="@Localizer["NotificationOpenLink"]" title="@Localizer["NotificationOpenLink"]" @onclick="OnNavigate">
+                    <UiIcon Name="link" />
+                </a>
+            }
+            <button type="button" class="icon-button notice-toggle" aria-expanded="@(expanded ? "true" : "false")"
+                    aria-controls="@detailId" aria-label="@Localizer[expanded ? "NotificationCollapse" : "NotificationExpand"]"
+                    @onclick="ToggleDetailsAsync">
+                <UiIcon Name="@(expanded ? "chevron-up" : "chevron-down")" />
+            </button>
+        </div>
+    </div>
+    <section id="@detailId" class="notice-inline-details" hidden="@(!expanded)"
+             aria-label="@Localizer["NotificationDetails"]" tabindex="0">
+        @if (expanded)
+        {
+            <ConsoleNotificationDetails Item="Item" ShowMessage="@(Item.Description is null)" />
+            @if (Item.ExecutionUrl is { } execution)
+            {
+                <a class="notice-run-link" href="@execution" @onclick="OnNavigate">@Localizer["NotificationViewRun"]</a>
+            }
+        }
+    </section>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public NotificationItem Item { get; set; } = default!;
+    [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+    [Parameter] public EventCallback<Guid> OnExpand { get; set; }
+    [Parameter] public EventCallback OnNavigate { get; set; }
+    private bool expanded;
+    private string detailId => $"notification-details-{Item.Id:N}";
+
+    private Task ToggleDetailsAsync()
+    {
+        expanded = !expanded;
+        return expanded ? OnExpand.InvokeAsync(Item.Id) : Task.CompletedTask;
+    }
+}

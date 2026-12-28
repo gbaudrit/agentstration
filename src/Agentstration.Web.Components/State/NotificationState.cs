@@ -25,6 +25,22 @@ public sealed class NotificationState
         Changed?.Invoke();
     }
 
+    public void ClosePanel()
+    {
+        if (IsPanelOpen)
+            TogglePanel();
+    }
+
+    public void MarkRead(Guid id)
+    {
+        var index = _items.FindIndex(item => item.Id == id && !item.IsRead);
+        if (index < 0)
+            return;
+
+        _items[index] = _items[index] with { IsRead = true };
+        Changed?.Invoke();
+    }
+
     public void MarkAllRead()
     {
         for (var index = 0; index < _items.Count; index++) _items[index] = _items[index] with { IsRead = true };

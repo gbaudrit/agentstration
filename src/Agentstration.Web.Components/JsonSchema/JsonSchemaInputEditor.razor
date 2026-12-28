@@ -20,9 +20,10 @@
         <FormField Label="@Localizer["JsonValue"]" aria-invalid="@(!state.IsValid ? "true" : null)"><ChildContent><ClearableText Multiline="true" class="form-code-editor runner-json" rows="11" Value="@rawText" ReadOnly="@ReadOnly" Disabled="@Disabled" aria-invalid="@(!state.IsValid)" ValueChanged="changed => ChangeRawAsync(new ChangeEventArgs { Value = changed })"></ClearableText></ChildContent></FormField>
         @foreach (var issue in state.Issues) { <span class="field-validation-error" role="alert">@IssueText(issue)</span> }
     }
-    else if (analysis.Root is not null)
+    else if (analysis.Root is { } root)
     {
-        <JsonSchemaField Schema="@(analysis.Root with { Title = analysis.Root.Title ?? ValueLabel ?? (AllowAnyRoot ? Localizer["JsonValue"].Value : null), Description = Compact ? null : analysis.Root.Description })" Value="document" ValueChanged="ChangeDocumentAsync" Disabled="@(Disabled || ReadOnly)" LockedPaths="lockedPaths" Issues="state.Issues" PreservePresence="AllowAnyRoot" IsPresent="valuePresent" ValueRemoved="RemoveDocumentAsync" Compact="IsCompactValue" />
+        var field = PresentInput?.Invoke(root) ?? root;
+        <JsonSchemaField Schema="@(field with { Title = field.Title ?? ValueLabel ?? (AllowAnyRoot ? Localizer["JsonValue"].Value : null), Description = Compact ? null : field.Description })" Value="document" ValueChanged="ChangeDocumentAsync" Disabled="@(Disabled || ReadOnly)" LockedPaths="lockedPaths" Issues="state.Issues" PreservePresence="AllowAnyRoot" IsPresent="valuePresent" ValueRemoved="RemoveDocumentAsync" Compact="IsCompactValue" />
     }
     @if (IsCompactValue)
     {
@@ -35,6 +36,7 @@
 
 @code {
     [Parameter] public JsonElement? Schema { get; set; }
+    [Parameter] public Func<JsonSchemaInputNode, JsonSchemaInputNode>? PresentInput { get; set; }
     [Parameter] public JsonElement Value { get; set; } = JsonSerializer.SerializeToElement(new { });
     [Parameter] public EventCallback<JsonElement> ValueChanged { get; set; }
     [Parameter] public EventCallback<JsonSchemaInputValidationState> ValidationChanged { get; set; }

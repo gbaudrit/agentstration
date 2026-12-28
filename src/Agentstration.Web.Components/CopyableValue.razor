@@ -9,27 +9,32 @@
     }
     @if (!string.IsNullOrWhiteSpace(Value))
     {
-        var label = ButtonLabel ?? Shared["CopyValue", Value].Value;
-        <button type="button" class="@(ButtonLabel is null ? "icon-button copy-value" : "button-secondary")" aria-label="@label" title="@label" @onclick="CopyAsync"><UiIcon Name="copy" />@ButtonLabel</button>
+        var buttonClass = ShowLabel ? "button-secondary" : Label is null ? "icon-button copy-value" : "icon-button copy-value copy-value-visible";
+        <button type="button" class="@buttonClass" aria-label="@ButtonLabel" title="@ButtonLabel" @onclick="CopyAsync"><UiIcon Name="copy" />@(ShowLabel ? Label : null)</button>
     }
-    @if (feedback is not null) { <span class="copy-feedback" role="status">@feedback</span> }
+    @if (feedback is not null && feedbackValue == Value) { <span class="copy-feedback" role="status">@feedback</span> }
 </span>
 @code {
     [Parameter] public string? Value { get; set; }
     [Parameter] public bool PlainText { get; set; }
     [Parameter] public bool HideValue { get; set; }
-    [Parameter] public string? ButtonLabel { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public bool ShowLabel { get; set; }
+    private string ButtonLabel => Label ?? Shared["CopyValue", Value ?? string.Empty];
+    private string? feedbackValue;
     private IJSObjectReference? module;
     private string? feedback;
     private async Task CopyAsync()
     {
+        var value = Value;
         try
         {
             module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Agentstration.Web.Components/resource-ui.js");
-            await module.InvokeVoidAsync("copyText", Value);
+            await module.InvokeVoidAsync("copyText", value);
             feedback = Shared["Copied"];
         }
         catch (JSException) { feedback = Shared["CopyFailed"]; }
+        feedbackValue = value;
     }
     public async ValueTask DisposeAsync()
     {

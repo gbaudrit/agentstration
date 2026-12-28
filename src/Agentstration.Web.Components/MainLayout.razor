@@ -182,25 +182,48 @@
 
     @if (Notifications.IsPanelOpen)
     {
+        var visibleNotifications = VisibleNotifications.ToList();
+        var readerIndex = visibleNotifications.FindIndex(item => item.Id == readingNotificationId);
         <aside class="notification-panel" aria-label="@T("Notifications")" data-testid="console-notifications-panel">
-            <header><div><p class="eyebrow">@T("Activity")</p><h2>@T("Notifications")</h2></div><button class="icon-button" @onclick="Notifications.TogglePanel" aria-label="@T("CloseNotifications")" data-testid="console-notifications-close">×</button></header>
+            <header><div><p class="eyebrow">@T("Activity")</p><h2>@T("Notifications")</h2></div><button class="icon-button" @onclick="CloseNotificationPanel" aria-label="@T("CloseNotifications")" data-testid="console-notifications-close">×</button></header>
             @if (CurrentNotificationError is { } error)
             {
                 <p class="error-panel" role="alert">@T(error)</p>
             }
-            @if (CanMarkNotificationsRead)
-            {
-                <button class="text-button" disabled="@markingNotificationsRead" @onclick="MarkNotificationsReadAsync">@T("MarkAllRead")</button>
-            }
-            @foreach (var item in VisibleNotifications)
-            {
-                <article class="notification-item" @key="item.Id"><strong>@item.Title</strong><StatusBadge Text="@T($"NotificationTone.{item.Status}")" Status="@item.Status" /><p>@item.Message</p><time datetime="@item.Timestamp.ToString("O")">@item.Timestamp.LocalDateTime.ToString("g")</time></article>
-            }
-            @if (Notifications.Items.Count == 0 && CurrentInbox is not { Items.Count: > 0 } && CurrentNotificationError is null)
+            <div class="notification-toolbar">
+                @if (CurrentInbox is { Categories.Count: > 0 } currentInbox)
+                {
+                    <label class="notification-filter">
+                        <span>@T("NotificationCategory")</span>
+                        <select value="@notificationCategory" @onchange="FilterNotificationsAsync">
+                            <option value="">@T("AllNotificationCategories")</option>
+                            @foreach (var category in currentInbox.Categories.OrderBy(category => ConsoleNotificationText.Category(Localizer, category), StringComparer.CurrentCulture))
+                            {
+                                <option value="@category">@ConsoleNotificationText.Category(Localizer, category)</option>
+                            }
+                        </select>
+                    </label>
+                }
+                @if (CanMarkNotificationsRead)
+                {
+                    <button class="text-button" disabled="@markingNotificationsRead" @onclick="MarkNotificationsReadAsync">@T("MarkAllRead")</button>
+                }
+            </div>
+            <div class="notification-list" aria-busy="@(refreshingNotifications ? "true" : "false")">
+                @foreach (var item in visibleNotifications)
+                {
+                    <ConsoleNotificationCard @key="item.Id" Item="item" OnOpen="OpenNotificationReaderAsync" OnExpand="MarkNotificationReadAsync" OnNavigate="CloseNotificationPanel" />
+                }
+            </div>
+            @if (visibleNotifications.Count == 0 && CurrentNotificationError is null)
             {
                 @if (NotificationScope is not null && refreshingNotifications)
                 {
                     <p class="muted" role="status">@T("NotificationsLoading")</p>
+                }
+                else if (notificationCategory is not null)
+                {
+                    <p class="muted" role="status">@T("NoNotificationsInCategory")</p>
                 }
                 else
                 {
@@ -208,6 +231,9 @@
                 }
             }
         </aside>
+        <ConsoleNotificationReader Item="@(readerIndex >= 0 ? visibleNotifications[readerIndex] : null)"
+                                   Index="readerIndex" Count="visibleNotifications.Count"
+                                   OnMove="MoveNotificationReaderAsync" ReadError="@(CurrentNotificationError == "NotificationMarkReadFailed")" OnClose="CloseNotificationReader" OnNavigate="CloseNotificationPanel" />
     }
 
     @if (commandPaletteOpen)
