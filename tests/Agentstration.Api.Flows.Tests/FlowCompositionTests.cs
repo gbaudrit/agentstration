@@ -58,6 +58,37 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ChildFlowInheritsTheParentBeforeReplacementCaptureChoice(bool before)
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        await CreatePublishedGraphAsync(fixture, "child", ChildGraph());
+        var parent = await CreatePublishedGraphAsync(fixture, "parent", ParentGraph());
+        var runs = Service(fixture, new TestFlowRunQueue());
+        var input = JsonSerializer.SerializeToElement(new { article = "valid" });
+        var command = new EnsureRootFlowRunCommand("flowrun-capture", parent.Value.Id, "1.0.0", "local",
+            FlowRunTrigger.Manual, FlowInvocationOrigin.Api, "tester", null, null, "capture", input,
+            "work-capture", false, null, null, null, null, TestScope)
+        {
+            PersistModelInputBeforeReplacement = before,
+            PersistModelPrompt = true,
+            PersistToolResponses = false
+        };
+        var root = await runs.EnsureRootAsync(command, default);
+        var gateway = new RuntimeWorkerOperationGateway(null!, null!, null!, null!, fixture.Repository, null!, null!, null!, runs,
+            TimeProvider.System, new Agentstration.Identity.CurrentRequestContext(), NullLogger<RuntimeWorkerOperationGateway>.Instance);
+        var child = await gateway.CreateOrGetChildFlowAsync(TestScope.ScopeRef, TestScope.WorkspaceId,
+            root.Value.Id, "analyze", input, "flowCall", null, default);
+        var reloaded = await runs.GetAsync(child.RunId, TestScope, default);
+
+        Assert.IsNotNull(reloaded);
+        Assert.AreEqual(before, reloaded.Value.PersistModelInputBeforeReplacement);
+        Assert.IsTrue(reloaded.Value.PersistModelPrompt);
+        Assert.AreEqual<bool?>(false, reloaded.Value.PersistToolResponses);
+    }
+
+    [TestMethod]
     public async Task CompositionPinsOrderedCallsAndLiteralParametersWithoutRemovingFixedSteps()
     {
         await using var fixture = await FlowFixture.CreateAsync();

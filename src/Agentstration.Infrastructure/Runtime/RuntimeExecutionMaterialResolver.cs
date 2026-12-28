@@ -384,6 +384,7 @@ public sealed partial class RuntimeExecutionMaterialResolver(
             PersistToolArguments = run.PersistToolArguments,
             PersistToolResponses = run.PersistToolResponses,
             PersistModelPrompt = run.PersistModelPrompt,
+            PersistModelInputBeforeReplacement = run.PersistModelInputBeforeReplacement,
             HasSecretInputs = run.SecretInputs.Count > 0
         };
     }

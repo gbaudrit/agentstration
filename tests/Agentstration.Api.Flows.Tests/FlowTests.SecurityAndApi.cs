@@ -416,11 +416,11 @@ public sealed partial class FlowTests
         Assert.AreEqual(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/flows", definition, JsonOptions)).StatusCode);
         Assert.AreEqual(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/flows/idempotent-api-flow/versions", new CreateFlowVersionRequest("1.0.0"))).StatusCode);
 
-        static HttpRequestMessage Request(int value, bool retainToolResponses = true, bool retainModelPrompt = true)
+        static HttpRequestMessage Request(int value, bool retainToolResponses = true, bool retainModelPrompt = true, bool retainBeforeReplacement = true)
         {
             var message = new HttpRequestMessage(HttpMethod.Post, "/api/flows/idempotent-api-flow/runs")
             {
-                Content = JsonContent.Create(new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { value })) { PersistToolArguments = retainToolResponses, PersistToolResponses = retainToolResponses, PersistModelPrompt = retainModelPrompt }, options: JsonOptions)
+                Content = JsonContent.Create(new CreateFlowRunRequest(JsonSerializer.SerializeToElement(new { value })) { PersistToolArguments = retainToolResponses, PersistToolResponses = retainToolResponses, PersistModelPrompt = retainModelPrompt, PersistModelInputBeforeReplacement = retainBeforeReplacement }, options: JsonOptions)
             };
             message.Headers.Add("Idempotency-Key", "api-request-42");
             message.Headers.Add("X-Causation-Id", "external-request-42");
@@ -442,6 +442,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(true, first?.PersistToolResponses);
         Assert.AreEqual(true, second?.PersistToolResponses);
         Assert.AreEqual(true, second?.PersistModelPrompt);
+        Assert.AreEqual(true, second?.PersistModelInputBeforeReplacement);
 
         var workspace = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
         var work = factory.Services.GetRequiredService<IWorkItemRepository>();
@@ -459,6 +460,10 @@ public sealed partial class FlowTests
         using var differingPromptRetention = Request(1, retainModelPrompt: false);
         using var promptRetentionConflict = await client.SendAsync(differingPromptRetention);
         Assert.AreEqual(HttpStatusCode.Conflict, promptRetentionConflict.StatusCode);
+
+        using var differingBeforeRetention = Request(1, retainBeforeReplacement: false);
+        using var beforeRetentionConflict = await client.SendAsync(differingBeforeRetention);
+        Assert.AreEqual(HttpStatusCode.Conflict, beforeRetentionConflict.StatusCode);
     }
 
     [TestMethod]
@@ -738,7 +743,7 @@ public sealed partial class FlowTests
         Assert.AreEqual("flow-input", contractFailure.RootElement.GetProperty("contractFailure").GetProperty("boundary").GetString());
 
         using var input = JsonDocument.Parse("""{"prompt":"Review this SQL query"}""");
-        using var acceptedRun = await client.PostAsJsonAsync("/api/flows/designer-api-flow/draft/runs", new CreateFlowRunRequest(input.RootElement.Clone()) { PersistToolArguments = true, PersistToolResponses = true, PersistModelPrompt = true }, JsonOptions);
+        using var acceptedRun = await client.PostAsJsonAsync("/api/flows/designer-api-flow/draft/runs", new CreateFlowRunRequest(input.RootElement.Clone()) { PersistToolArguments = true, PersistToolResponses = true, PersistModelPrompt = true, PersistModelInputBeforeReplacement = true }, JsonOptions);
         Assert.AreEqual(HttpStatusCode.Accepted, acceptedRun.StatusCode);
         var run = await acceptedRun.Content.ReadFromJsonAsync<FlowRun>(JsonOptions);
         Assert.IsNotNull(run);
@@ -747,6 +752,7 @@ public sealed partial class FlowTests
         Assert.AreEqual(true, run.PersistToolArguments);
         Assert.AreEqual(true, run.PersistToolResponses);
         Assert.IsTrue(run.PersistModelPrompt);
+        Assert.IsTrue(run.PersistModelInputBeforeReplacement);
         Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionHash));
         Assert.IsFalse(string.IsNullOrWhiteSpace(run.DefinitionSnapshotId));
 

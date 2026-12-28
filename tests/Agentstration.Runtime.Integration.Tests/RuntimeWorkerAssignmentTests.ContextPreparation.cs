@@ -13,6 +13,44 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task BeforeReplacementRetentionRespectsSecretInputRestrictions(bool hasSecrets)
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        const string runId = "flowrun-capture-policy";
+        var tenant = Guid.NewGuid();
+        await fixture.Service.CreateAsync(Workspace, tenant, RuntimeAssignmentTargetKind.FlowRun,
+            runId, "microsoft-agent-framework", "1.0", "1.0", "material", "digest", default);
+        var worker = await fixture.ClaimRequiredAsync();
+        var empty = JsonSerializer.SerializeToElement(new { });
+        var agent = new RuntimeExecutionAgentMaterial("reviewer", "reviewer", Guid.NewGuid(), "reviewer", 1, "revision",
+            "definition", "maf", "reviewer", "", "", "test-model", ResourceNamespace.Default, []);
+        var material = new RuntimeRootFlowExecutionMaterial("material", "1.0", "digest", Workspace, tenant, Guid.NewGuid(),
+            runId, "flow", "default", "1.0.0", "hash", empty, empty, [agent])
+        {
+            ContextParticipants = new Dictionary<string, IReadOnlyList<string>> { ["review"] = ["reviewer"] },
+            HasSecretInputs = hasSecrets,
+            PersistModelInputBeforeReplacement = true,
+            PersistToolResponses = true
+        };
+        var execution = new RuntimeWorkerExecutionService(fixture.Service, new ContextFlowResolver(material),
+            fixture.Operations, new(), fixture.LeaseGuards);
+        var step = await execution.OpenStepExecutionAsync(worker.Ownership, Guid.NewGuid(), runId, material.FlowVersion,
+            material.FlowDefinitionHash, "review", default);
+        var turn = await execution.OpenTurnAsync(worker.Ownership, Guid.NewGuid(), runId, step.Id, "reviewer", default);
+        fixture.Operations.ModelResponse = request =>
+        {
+            Assert.AreEqual(!hasSecrets, request.Options.PersistModelInputBeforeReplacement);
+            Assert.AreEqual(!hasSecrets, request.AllowToolInputCapture);
+            return new RuntimeGovernedModelResponse([], null, null, null, null);
+        };
+
+        await execution.InvokeModelAsync(worker.Ownership, "reviewer", turn.Id, turn.AttemptId,
+            [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("test")])], [], default);
+    }
+
+    [TestMethod]
     public async Task RehydratedTurnMustStillBelongToItsAgentStepWithoutContextProviders()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();

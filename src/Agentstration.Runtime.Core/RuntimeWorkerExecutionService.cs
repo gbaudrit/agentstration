@@ -13,7 +13,8 @@ public sealed partial class RuntimeWorkerExecutionService(
     IRuntimeDeferredPayloadProtector? deferredPayloads = null,
     TimeProvider? clock = null,
     RuntimeDeferredToolOptions? deferredOptions = null,
-    IRuntimeExecutionStateStore? executionStates = null)
+    IRuntimeExecutionStateStore? executionStates = null,
+    RuntimeModelInputPipeline? modelInputs = null)
 {
     private const int MaximumToolArgumentsLength = 2 * 1024 * 1024;
 
@@ -209,22 +210,8 @@ public sealed partial class RuntimeWorkerExecutionService(
             && value.AttemptId == turnAttemptId && string.Equals(value.ParticipantId, participantId, StringComparison.Ordinal))
             ?? throw new RuntimeExecutionMaterialException("execution_coordinate_invalid", "The model call does not reference an authorized Turn and TurnAttempt.");
         using var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
-        var options = material is RuntimeDirectAgentExecutionMaterial direct
-            ? direct.Execution
-            : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
-        return await operations.InvokeModelAsync(new RuntimeGovernedModelRequest(
-            agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
-        {
-            ExecutionScopeRef = material.ScopeRef,
-            Delegation = material.VerifiedOrigin?.Delegation,
-            PreparedContext = await ReadPreparedContextAsync(authorization.Assignment, material, agent, turn.StepExecutionId, lease.Token),
-            RunId = material.RunId,
-            TurnId = turn.Id,
-            TurnAttemptId = turn.AttemptId,
-            StepExecutionId = turn.StepExecutionId,
-            StepName = StepName(authorization.Assignment, turn.StepExecutionId),
-            AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
-        }, lease.Token);
+        var request = await PrepareModelRequestAsync(authorization.Assignment, material, agent, turn, messages, tools, lease.Token);
+        return await operations.InvokeModelAsync(request, lease.Token);
     }
 
     public async Task<IAsyncEnumerable<RuntimeGovernedModelUpdate>> StreamModelAsync(
@@ -246,22 +233,8 @@ public sealed partial class RuntimeWorkerExecutionService(
         var lease = await CreateLeaseGuardAsync(proof, authorization, cancellationToken);
         try
         {
-            var options = material is RuntimeDirectAgentExecutionMaterial direct
-                ? direct.Execution
-                : FlowModelOptions(material as RuntimeRootFlowExecutionMaterial);
-            var stream = operations.StreamModelAsync(new RuntimeGovernedModelRequest(
-                agent, messages, tools, options, material.TenantId, material.WorkspaceId, material.PrincipalId)
-            {
-                ExecutionScopeRef = material.ScopeRef,
-                Delegation = material.VerifiedOrigin?.Delegation,
-                PreparedContext = await ReadPreparedContextAsync(authorization.Assignment, material, agent, turn.StepExecutionId, lease.Token),
-                RunId = material.RunId,
-                TurnId = turn.Id,
-                TurnAttemptId = turn.AttemptId,
-                StepExecutionId = turn.StepExecutionId,
-                StepName = StepName(authorization.Assignment, turn.StepExecutionId),
-                AllowToolInputCapture = AllowToolInputCapture(material, authorization.Assignment)
-            }, lease.Token);
+            var request = await PrepareModelRequestAsync(authorization.Assignment, material, agent, turn, messages, tools, lease.Token);
+            var stream = operations.StreamModelAsync(request, lease.Token);
             return GuardStream(stream, lease, cancellationToken);
         }
         catch
@@ -269,6 +242,48 @@ public sealed partial class RuntimeWorkerExecutionService(
             lease.Dispose();
             throw;
         }
+    }
+
+    private async Task<RuntimeGovernedModelRequest> PrepareModelRequestAsync(
+        RuntimeWorkerAssignment assignment,
+        RuntimeExecutionMaterial material,
+        RuntimeExecutionAgentMaterial agent,
+        RuntimeAssignmentTurn turn,
+        IReadOnlyList<RuntimeGovernedModelMessage> messages,
+        IReadOnlyList<RuntimeGovernedModelTool> tools,
+        CancellationToken cancellationToken)
+    {
+        var flow = material as RuntimeRootFlowExecutionMaterial;
+        var options = material is RuntimeDirectAgentExecutionMaterial direct ? direct.Execution : FlowModelOptions(flow);
+        var allowCapture = AllowToolInputCapture(material, assignment);
+        if (options.PersistModelInputBeforeReplacement
+            && (!allowCapture || (!options.PersistModelPrompt && options.PersistToolResponses is not true)))
+        {
+            options = options with { PersistModelInputBeforeReplacement = false };
+        }
+
+        var preparedContext = await ReadPreparedContextAsync(assignment, material, agent, turn.StepExecutionId, cancellationToken);
+        var input = new RuntimeModelInput(messages, preparedContext);
+        if (modelInputs is not null)
+        {
+            var context = new RuntimeModelInputContext(assignment.ExecutionScopeRef, material.PrincipalId, material.RunId,
+                assignment.TargetRunId, turn.Id, turn.AttemptId, turn.StepExecutionId, agent, assignment.TransientPayloads);
+            input = await modelInputs.ProcessAsync(input, context, cancellationToken);
+        }
+
+        return new RuntimeGovernedModelRequest(agent, input.Messages, tools, options,
+            material.TenantId, material.WorkspaceId, material.PrincipalId)
+        {
+            ExecutionScopeRef = material.ScopeRef,
+            Delegation = material.VerifiedOrigin?.Delegation,
+            PreparedContext = input.PreparedContext,
+            RunId = material.RunId,
+            TurnId = turn.Id,
+            TurnAttemptId = turn.AttemptId,
+            StepExecutionId = turn.StepExecutionId,
+            StepName = StepName(assignment, turn.StepExecutionId),
+            AllowToolInputCapture = allowCapture
+        };
     }
 
     public async Task<JsonElement?> InvokeToolAsync(
@@ -320,7 +335,8 @@ public sealed partial class RuntimeWorkerExecutionService(
     private static RuntimeExecutionOptions FlowModelOptions(RuntimeRootFlowExecutionMaterial? flow) => new()
     {
         PersistToolResponses = flow?.PersistToolResponses,
-        PersistModelPrompt = flow?.PersistModelPrompt == true
+        PersistModelPrompt = flow?.PersistModelPrompt == true,
+        PersistModelInputBeforeReplacement = flow?.PersistModelInputBeforeReplacement == true
     };
 
     private static string? StepName(RuntimeWorkerAssignment assignment, Guid? stepId) =>

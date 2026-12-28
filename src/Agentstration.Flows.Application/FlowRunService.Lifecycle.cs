@@ -145,7 +145,7 @@ public sealed partial class FlowRunService
         return stored;
     }
 
-    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null, bool? persistToolArguments = null, bool persistModelPrompt = false)
+    public async Task<StoredFlowRun> CreateDraftAsync(FlowDraft draft, FlowRunTrigger trigger, string? startedBy, string? correlationId, JsonElement input, FlowRunScope scope, CancellationToken cancellationToken, bool? persistToolResponses = null, bool? persistToolArguments = null, bool persistModelPrompt = false, bool persistModelInputBeforeReplacement = false)
     {
         var draftScopeRef = draft.ScopeRef ?? ResourceScopeRef.Workspace(draft.WorkspaceId.Value);
         if (draft.WorkspaceId != scope.WorkspaceId || draftScopeRef != scope.AccessScopeRef)
@@ -179,6 +179,7 @@ public sealed partial class FlowRunService
             PersistToolArguments = persistToolArguments,
             PersistToolResponses = persistToolResponses,
             PersistModelPrompt = persistModelPrompt,
+            PersistModelInputBeforeReplacement = persistModelInputBeforeReplacement,
             DefinitionScopeRef = snapshot.ScopeRef,
             DefinitionSnapshotId = $"snapshot-{Guid.NewGuid():N}",
             DeploymentResourceId = "designer",
