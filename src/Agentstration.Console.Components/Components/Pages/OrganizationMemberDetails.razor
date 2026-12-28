@@ -25,7 +25,7 @@
         <div hidden="@(section != "membership")">
     <FormSection Title="@T("CurrentWorkspaceMembership")"><ChildContent>
         @if (!string.IsNullOrWhiteSpace(message)) { <p class="form-alert @(hasError ? "form-alert-danger" : "form-alert-success")" role="@(hasError ? "alert" : "status")">@message</p> }
-        <FormGrid><FormField Label="@T("Role")"><ChildContent><ClearableSelect Disabled="@(busy || !CanManageMembership)" @bind-Value="selectedRole" data-testid="organization-member-role">@foreach(var role in Agentstration.Identity.Contracts.BuiltInIdentityRoleNames.All){<option value="@role">@role</option>}</ClearableSelect></ChildContent></FormField></FormGrid>
+        <FormGrid><FormField Label="@T("Role")"><ChildContent><ClearableSelect IncludeEmptyOption="true" Disabled="@(busy || !CanManageMembership)" @bind-Value="selectedRole" data-testid="organization-member-role">@foreach(var role in Agentstration.Identity.Contracts.BuiltInIdentityRoleNames.All){<option value="@role">@role</option>}</ClearableSelect></ChildContent></FormField></FormGrid>
         <FormActions><button class="button-primary" disabled="@(IsBusy || !CanManageMembership)" @onclick="SaveMembershipAsync" data-testid="organization-member-save-role">@T("SaveRole")</button>@if(workspaceMembership is not null){<button class="button-secondary" disabled="@(IsBusy || !CanManageMembership)" @onclick="RemoveMembershipAsync" data-testid="organization-member-remove-membership">@T("RemoveFromWorkspace")</button>}</FormActions>
     </ChildContent></FormSection>
         </div>

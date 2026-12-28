@@ -210,6 +210,12 @@ public sealed class VaultGrantPersistenceTests
         Assert.AreEqual("identity", wizard.CurrentStepId);
         cut.Find("[data-testid=vault-display-name]").Change("My vault");
         cut.Find("[data-testid=vault-name]").Change("my-vault");
+        var provider = cut.FindAll("select").Single(select => select.QuerySelector("option[value=local]") is not null);
+        Assert.HasCount(1, provider.QuerySelectorAll("option[value='']:not([disabled])"));
+        provider.Change(string.Empty);
+        Assert.IsNotEmpty(cut.Find($"[id='{provider.Id}-messages']").TextContent.Trim());
+        cut.Find($"select[id='{provider.Id}']").Change("local");
+        Assert.IsEmpty(cut.Find($"[id='{provider.Id}-messages']").TextContent.Trim());
         await cut.InvokeAsync(() => wizard.GoToStepAsync("grants"));
         await cut.InvokeAsync(() => wizard.GoToStepAsync("identity"));
         Assert.AreEqual("My vault", cut.Find("[data-testid=vault-display-name]").GetAttribute("value"));

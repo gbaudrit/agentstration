@@ -13,6 +13,8 @@
 
 @code {
     [Parameter] public bool AllowClear { get; set; } = true;
+    // Use only when the caller supplies no domain-specific empty option.
+    [Parameter] public bool IncludeEmptyOption { get; set; }
     public ClearableSelect() { ValueExpression = () => Value!; }
     [CascadingParameter] private FormFieldPresentation? Field { get; set; }
     private RenderFragment RenderInput => builder => base.BuildRenderTree(builder);
@@ -22,7 +24,8 @@
     {
         base.OnParametersSet();
         DisplayName = Field?.Label ?? DisplayName;
-        if (EditContext is not null && default(TValue) is not null)
+        if ((EditContext is not null && default(TValue) is not null)
+            || (IncludeEmptyOption && AllowClear && default(TValue) is null && !typeof(TValue).IsArray))
         {
             var children = ChildContent;
             ChildContent = builder =>

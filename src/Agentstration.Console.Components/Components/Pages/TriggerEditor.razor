@@ -60,7 +60,7 @@ else
     private RenderFragment ScheduleFields => @<FormSection Title="@T("Schedule")" Eyebrow="@T("When")"><Actions><button class="button-secondary" type="button" @onclick="PreviewAsync">@T("Preview")</button></Actions><ChildContent>
             <FormGrid>
                 <FormField Required="true" Label="@T("ScheduleType")"><ChildContent><ClearableSelect @bind-Value="model.ScheduleType"><option value="@TriggerScheduleType.Once">@T("ScheduleType.Once")</option><option value="@TriggerScheduleType.Interval">@T("ScheduleType.Interval")</option><option value="@TriggerScheduleType.Cron">@T("ScheduleType.Cron")</option></ClearableSelect></ChildContent><Validation><ValidationMessage For="() => model.ScheduleType" /></Validation></FormField>
-                <FormField Required="true" Label="@T("TimeZone")"><ChildContent><ClearableSelect @bind-Value="model.TimeZone">@foreach (var zone in timeZones) { <option value="@zone">@zone</option> }</ClearableSelect><small>@T("TimeZoneHelp")</small></ChildContent><Validation><ValidationMessage For="() => model.TimeZone" /></Validation></FormField>
+                <FormField Required="true" Label="@T("TimeZone")"><ChildContent><ClearableSelect IncludeEmptyOption="true" @bind-Value="model.TimeZone">@foreach (var zone in timeZones) { <option value="@zone">@zone</option> }</ClearableSelect><small>@T("TimeZoneHelp")</small></ChildContent><Validation><ValidationMessage For="() => model.TimeZone" /></Validation></FormField>
                 @if (model.ScheduleType == TriggerScheduleType.Once)
                 {
                     <FormField Required="true" Label="@T("RunAt")" Id="@($"{FormId}-run-at")" Class="form-span-2"><ChildContent><InputDate id="@($"{FormId}-run-at")" aria-describedby="@($"{FormId}-run-at-messages")" aria-required="true" @bind-Value="model.LocalAt" Type="InputDateType.DateTimeLocal" data-testid="trigger-run-at" /></ChildContent><Validation><ValidationMessage For="() => model.LocalAt" /></Validation></FormField>
@@ -68,7 +68,7 @@ else
                 else if (model.ScheduleType == TriggerScheduleType.Interval)
                 {
                     <FormField Label="@T("RepeatEvery")"><ChildContent><ClearableNumber @bind-Value="model.IntervalValue" min="1" /></ChildContent><Validation><ValidationMessage For="() => model.IntervalValue" /></Validation></FormField>
-                    <FormField Required="true" Label="@T("Unit")"><ChildContent><ClearableSelect @bind-Value="model.IntervalUnit"><option value="minutes">@T("Unit.Minutes")</option><option value="hours">@T("Unit.Hours")</option><option value="days">@T("Unit.Days")</option></ClearableSelect></ChildContent><Validation><ValidationMessage For="() => model.IntervalUnit" /></Validation></FormField>
+                    <FormField Required="true" Label="@T("Unit")"><ChildContent><ClearableSelect IncludeEmptyOption="true" @bind-Value="model.IntervalUnit"><option value="minutes">@T("Unit.Minutes")</option><option value="hours">@T("Unit.Hours")</option><option value="days">@T("Unit.Days")</option></ClearableSelect></ChildContent><Validation><ValidationMessage For="() => model.IntervalUnit" /></Validation></FormField>
                     <FormField Required="true" Label="@T("StartAt")" Class="form-span-2"><ChildContent><InputDate @bind-Value="model.LocalAt" Type="InputDateType.DateTimeLocal" /></ChildContent><Validation><ValidationMessage For="() => model.LocalAt" /></Validation></FormField>
                 }
                 else

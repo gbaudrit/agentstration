@@ -19,6 +19,41 @@ public sealed partial class SchemaConsoleTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Select a value")]
+    [DataRow("fr-FR", "Sélectionner une valeur")]
+    public void FormatAndDialectHaveOneEmptyChoiceBeforeAndAfterClearing(string culture, string prompt)
+    {
+        using var language = new TestCultureScope(culture);
+        var client = new SchemaClientStub([]);
+        using var context = Context(client);
+        var page = context.Render<SchemaEditor>();
+        var format = OpenFormatSelector(page);
+        page.Find(format).Change("demo");
+        var dialect = $"select[id='{page.Find("select[value=v1]").Id}']";
+        void AssertEmptyChoices()
+        {
+            foreach (var selector in new[] { format, dialect })
+            {
+                var empty = page.FindAll($"{selector} option[value='']").Single();
+                Assert.AreEqual(prompt, empty.TextContent);
+                Assert.IsFalse(empty.HasAttribute("disabled"));
+            }
+        }
+
+        AssertEmptyChoices();
+        page.Find(dialect).Change("v2");
+        page.Find(format).Change(string.Empty);
+        AssertEmptyChoices();
+        Assert.IsNotEmpty(page.Find(format).Closest(".form-field")!.QuerySelector(".form-field-messages")!.TextContent.Trim());
+        page.Find(format).Change("demo");
+        Assert.AreEqual("v2", page.Find(dialect).GetAttribute("value"));
+        page.Find(dialect).Change(string.Empty);
+        Assert.IsNull(page.FindComponent<SchemaDocumentEditor>().Instance.Dialect);
+        AssertEmptyChoices();
+        Assert.IsNull(client.Created);
+    }
+
+    [TestMethod]
     public async Task ReselectingTheSameFormatValidatesAndSavesTheChosenDialect()
     {
         var client = new SchemaClientStub([]);
