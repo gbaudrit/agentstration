@@ -28,6 +28,8 @@ public sealed partial class SchemaConsoleTests
         using var context = Context(client);
         var page = context.Render<SchemaEditor>();
         var format = OpenFormatSelector(page);
+        Assert.AreEqual("true", page.Find("[data-testid=schema-visual-mode]").GetAttribute("aria-selected"));
+        Assert.AreEqual("false", page.Find("[data-testid=schema-definition-source-mode]").GetAttribute("aria-selected"));
         page.Find(format).Change("demo");
         var dialect = $"select[id='{page.Find("select[value=v1]").Id}']";
         void AssertEmptyChoices()
@@ -43,6 +45,7 @@ public sealed partial class SchemaConsoleTests
         AssertEmptyChoices();
         page.Find(dialect).Change("v2");
         page.Find(format).Change(string.Empty);
+        Assert.AreEqual("true", page.Find("[data-testid=schema-definition-source-mode]").GetAttribute("aria-selected"));
         AssertEmptyChoices();
         Assert.IsNotEmpty(page.Find(format).Closest(".form-field")!.QuerySelector(".form-field-messages")!.TextContent.Trim());
         page.Find(format).Change("demo");

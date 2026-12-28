@@ -123,8 +123,13 @@ public sealed class ContextualValueCreatorTests
             var select = rendered.Find("select[data-testid='contextual-parameter-value']");
             Assert.AreEqual(testCase.First, ((AngleSharp.Html.Dom.IHtmlSelectElement)select).Value);
             CollectionAssert.AreEqual(
-                new[] { testCase.First, testCase.Second },
+                new[] { string.Empty, testCase.First, testCase.Second },
                 select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")).ToArray());
+            Assert.AreEqual("Sélectionner une valeur", select.QuerySelector("option[value='']")!.TextContent);
+            select.Change(string.Empty);
+            rendered.Find("form").Submit();
+            Assert.IsNull(client.Request);
+            Assert.AreEqual(string.Empty, ((AngleSharp.Html.Dom.IHtmlSelectElement)select).Value);
             select.Change(testCase.Second);
             rendered.Find("form").Submit();
 
@@ -135,6 +140,24 @@ public sealed class ContextualValueCreatorTests
                 Assert.AreEqual(testCase.ExpectedRawValue, ValueText(client.Request.Properties.Value));
             });
         }
+    }
+
+    [TestMethod]
+    public void ParameterCreatorKeepsOneEmptyOptionWhenSuppliedByTheCaller()
+    {
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js").Mode = JSRuntimeMode.Loose;
+        var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.Services.AddSingleton<IParametersClient>(new ParameterClient(scope));
+        JsonElement[] allowed = [JsonSerializer.SerializeToElement("first"), JsonSerializer.SerializeToElement(string.Empty)];
+        var rendered = context.Render<ContextualParameterCreator>(parameters => parameters
+            .Add(component => component.IsOpen, true)
+            .Add(component => component.Context, new(scope, "mode", "Mode", ValueType: ParameterValueType.Text, AllowedValues: allowed)));
+
+        var select = rendered.Find("select[data-testid='contextual-parameter-value']");
+        Assert.HasCount(1, select.QuerySelectorAll("option[value='']"));
+        Assert.AreEqual("first", ((AngleSharp.Html.Dom.IHtmlSelectElement)select).Value);
     }
 
     [TestMethod]

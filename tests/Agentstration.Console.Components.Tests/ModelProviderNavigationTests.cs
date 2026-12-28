@@ -371,7 +371,7 @@ public sealed partial class ModelProviderNavigationTests
 
         var select = rendered.WaitForElement("select[data-testid='contextual-parameter-value']");
         CollectionAssert.AreEqual(
-            new[] { "ApiKey", "ManagedIdentity", "WorkloadIdentity", "Development" },
+            new[] { string.Empty, "ApiKey", "ManagedIdentity", "WorkloadIdentity", "Development" },
             select.QuerySelectorAll("option").Select(option => option.GetAttribute("value")).ToArray());
         Assert.AreEqual("ApiKey", ((AngleSharp.Html.Dom.IHtmlSelectElement)select).Value);
     }
