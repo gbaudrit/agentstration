@@ -283,6 +283,8 @@ For an existing snapshot, Refreshing and Failed with `HasContent=true` keep the 
 
 Evaluate whether the definition is dirty when the refresh response arrives. A pristine form may adopt the new snapshot. A draft keeps its model, `EditContext`, parser state, baseline and original ETag; refresh is never an implicit save. If the server version changed, Agent retains the newer snapshot separately and displays a localized warning. Save still uses the draft's original ETag; explicit Discard adopts the newer snapshot. A failed refresh leaves every draft and its leave guard available for Retry. This guarantee concerns the in-app Refresh action; a full browser reload does not persist drafts.
 
+Knowledge definition refresh and retry follow the same rule, including edits made while a read is pending. The Versions panel owns a separate draft for the selected local binding or its Tool offer. Report it through `HasAdditionalDraft` so leaving the resource uses the shared guard. Switching resource sections or changing between table and cards retains the editor. Closing the editor or selecting another version or binding requires explicit confirmation before dropping edits. Saving or discarding a definition does not commit or clear a binding. A managed definition stays read-only and can still have an independently authorized local binding. Managed bindings remain read-only.
+
 ## Verification and delivery
 
 ### Localized form validation

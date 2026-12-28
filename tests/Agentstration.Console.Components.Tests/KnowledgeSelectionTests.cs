@@ -5,6 +5,7 @@ using Agentstration.Api.Contracts;
 using Agentstration.DataSources.Contracts;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.Resources;
+using Agentstration.Storage.Contracts;
 using Agentstration.Stores;
 using Agentstration.Web.Components.Pages;
 using Agentstration.Web.Console;
@@ -16,7 +17,7 @@ namespace Agentstration.Web.Tests;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class KnowledgeSelectionTests
+public sealed partial class KnowledgeSelectionTests
 {
     [TestMethod]
     [DataRow(HttpStatusCode.Forbidden)]
@@ -374,10 +375,24 @@ public sealed class KnowledgeSelectionTests
         Headers = { ETag = new($"\"{etag}\"") }
     };
 
+    private static HttpResponseMessage Failure(HttpStatusCode status) =>
+        new(status) { Content = JsonContent.Create(new { title = "Unavailable" }) };
+
     private sealed class KnowledgeApi : HttpMessageHandler
     {
         public KnowledgeResource Alpha { get; } = Definition("alpha");
         public KnowledgeResource Bravo { get; } = Definition("bravo");
+        public Task<HttpResponseMessage>? AlphaResponse { get; set; }
+        public int AlphaReads { get; private set; }
+        public HttpStatusCode? AlphaWriteFailure { get; set; }
+        public HttpResponseMessage? BindingWriteFailure { get; set; }
+        public HttpResponseMessage? ProfileVersionFailure { get; init; }
+        public string? ProfileVersionRequest { get; private set; }
+        public HttpResponseMessage? MajorFailure { get; init; }
+        public TaskCompletionSource? MajorRelease { get; init; }
+        public ResourceGovernance BindingGovernance { get; init; } = ResourceGovernance.User;
+        public bool WithSecondVersion { get; init; }
+        private readonly Guid secondVersionUid = Guid.NewGuid();
         public Task<HttpResponseMessage>? BravoResponse { get; set; }
         public List<(string Path, string ETag)> Writes { get; } = [];
         public int StatusReads { get; private set; }
@@ -439,10 +454,20 @@ public sealed class KnowledgeSelectionTests
                 { Name = "published_query", Description = "Published description" }])
             : null);
 
+        public StoreProfileDefinitionResource Profile { get; } = new()
+        {
+            ApiVersion = ResourceApiVersions.CoreV1, ScopeRef = ResourceScopeRef.Instance,
+            Kind = StoreProfileKinds.Definition, Uid = Guid.NewGuid(), Metadata = new() { Name = "articles" },
+            Definition = new("Articles",
+                new(new(ResourceScopeRef.Instance, ResourceNamespace.Default, StorageResourceKinds.Storage, "backend"), Guid.NewGuid(), 1, "digest"),
+                new("documents", "1.0.0", "version"), JsonSerializer.SerializeToElement(new { }), [])
+        };
+
         public KnowledgeBindingResource VisibleBinding => new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = KnowledgeKinds.Binding,
+            Governance = BindingGovernance,
             Uid = bindingUid,
             Metadata = new() { Name = "local" },
             ScopeRef = ResourceScopeRef.Instance,
@@ -471,21 +496,41 @@ public sealed class KnowledgeSelectionTests
             if (path == "/api/agents/knowledge-preview")
                 return Reply(new Agentstration.Agents.AgentKnowledgePreview([], [], []));
             if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
+            if (request.Method == HttpMethod.Get && path.StartsWith("/api/store-profiles/articles/versions/", StringComparison.Ordinal)
+                && ProfileVersionFailure is { } profileFailure)
+            {
+                ProfileVersionRequest = request.RequestUri!.PathAndQuery;
+                return profileFailure;
+            }
             if (path == "/api/knowledge-bindings/local" && request.Method == HttpMethod.Put)
             {
+                if (BindingWriteFailure is not null) return BindingWriteFailure;
                 SavedBinding = await request.Content!.ReadFromJsonAsync<KnowledgeBindingDefinition>(token);
                 return Reply(VisibleBinding);
             }
             if (path == "/api/knowledge/alpha/majors/1")
             {
+                if (MajorFailure is not null) return MajorFailure;
+                if (MajorRelease is not null) await MajorRelease.Task.WaitAsync(token);
                 var change = await request.Content!.ReadFromJsonAsync<SetKnowledgeMajorStateRequest>(token);
                 Assert.IsNotNull(change);
                 return Reply(Alpha with { MajorStates = new Dictionary<int, KnowledgeMajorState> { [1] = change.State } },
                     change.State.ToString());
             }
+            if (path == "/api/knowledge/alpha")
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    AlphaReads++;
+                    if (AlphaResponse is not null) return await AlphaResponse;
+                }
+                else if (AlphaWriteFailure is { } failure) return Failure(failure);
+                return Reply(Alpha, "alpha");
+            }
             if (path == "/api/knowledge/bravo" && BravoResponse is not null) return await BravoResponse;
             if (path == "/api/knowledge-bindings/local/tool-offers")
             {
+                if (BindingWriteFailure is not null) return BindingWriteFailure;
                 Review = await request.Content!.ReadFromJsonAsync<KnowledgeToolOfferReview>(token);
                 Assert.IsNotNull(Review);
                 var operations = Review.Operations.Select(choice => Operation(choice.Operation.Operation) with
@@ -500,8 +545,9 @@ public sealed class KnowledgeSelectionTests
             return path switch
             {
                 "/api/knowledge" => Reply(new PagedResponse<KnowledgeResource>([Alpha, Bravo], null)),
-                "/api/knowledge/alpha" => Reply(Alpha, "alpha"),
-                "/api/knowledge/alpha/versions" => Reply(new PagedResponse<KnowledgeVersionResource>([Publication], null)),
+                "/api/knowledge/alpha/versions" => Reply(new PagedResponse<KnowledgeVersionResource>(WithSecondVersion
+                    ? [Publication, Publication with { Uid = secondVersionUid, Metadata = new() { Name = "alpha-v2" }, Version = "2.0.0", Digest = "other" }]
+                    : [Publication], null)),
                 "/api/knowledge/alpha/versions/1.0.0" => Reply(Publication),
                 "/api/datasources" => Reply<DataSourceResource[]>(WithDiscovery ? [new()
                 {
@@ -511,7 +557,8 @@ public sealed class KnowledgeSelectionTests
                     { DisplayName = "News", Enabled = true, Profile = new("web-builtin", ResourceScopeRef.Instance) }
                 }] : []),
                 "/api/stores" => Reply(new PagedResponse<StoreResource>([], null)),
-                "/api/store-profiles" => Reply(new PagedResponse<StoreProfileDefinitionResource>([], null)),
+                "/api/store-profiles" => Reply(new PagedResponse<StoreProfileDefinitionResource>(
+                    ProfileVersionFailure is null ? [] : [Profile], null)),
                 "/api/knowledge-bindings" => Reply(new PagedResponse<KnowledgeBindingResource>([VisibleBinding], null)),
                 "/api/knowledge-bindings/local" => Reply(VisibleBinding with
                 {
