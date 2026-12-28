@@ -1,0 +1,72 @@
+name: "Stage readiness - Review Task"
+description: "Independently verify that a Stage is ready to begin execution."
+title: "Review CAPABILITY stage readiness"
+type: "Review Task"
+labels:
+  - "review:readiness"
+  - "review:readiness:stage"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace CAPABILITY with the explicit capability. This is an optional independent entry gate, not delivery validation or implementation. Relate this Review Task to its Stage; attach to the owning coordination scope only when there is a genuine decomposition. If this review is a required prerequisite, the target may depend on this Review Task, but the Review Task must not depend on the target's execution or closure. Avoid cycles, duplicate inherited prerequisites and mechanical creation. Do not waive planning approval or other required gates. Do not mark the target ready solely because the review issue is closed."
+  - type: "input"
+    id: "subject"
+    attributes:
+      label: "Stage to qualify"
+      description: "Link the exact Stage and its owning initiative."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible reviewer"
+      description: "Identify the reviewer and any independence or access limitations."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "context"
+    attributes:
+      label: "Review context and prerequisites"
+      description: "Identify the reviewed scope, exact baseline or revision, applicable delivery target, planned release if assigned, and genuine prerequisites."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve the mandatory review objectives; record non-applicability and actual evidence explicitly."
+      value: |-
+        - [ ] Verify the stage outcome, bounded scope, non-goals and observable acceptance criteria are defined and approved when required.
+        - [ ] Verify the Stage's owner, role, applicable child work, delivery target, required evidence and genuine prerequisites.
+        - [ ] Verify the required dependencies and other prerequisites are satisfied or explicitly waived; document unresolved dependencies rather than declaring readiness.
+        - [ ] Verify required tools, fixtures and access are available or record limitations, and confirm the validation and handoff plan.
+        - [ ] Record the reviewed baseline, evidence, remaining risks, exceptions and readiness conclusion. Do not claim implementation completion or bypass native status and delivery gates.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Review result"
+      description: "Document actual evidence, findings, dispositions, limitations and the independent conclusion; never infer readiness from issue status."
+      value: |-
+        ```yaml
+        review:
+          template: ".github/ISSUE_TEMPLATE/stage-readiness-review.yml"
+          reviewedRevision: pending
+          conclusion: pending # pending | ready | not-ready
+          evidence: []
+          findings: []
+          exceptions: []
+          limitations: []
+        ```
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory objectives and completion criteria."
+          required: true

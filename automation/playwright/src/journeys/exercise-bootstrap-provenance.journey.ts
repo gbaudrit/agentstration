@@ -45,8 +45,16 @@ export const exerciseBootstrapProvenance: Journey<ExerciseBootstrapProvenanceInp
   const applicationResponse = await page.request.post(`${context.consoleUrl}/api/bootstrap/applications`, {
     data: { ...selection, expectedDigest: preview.digest },
   });
-  expect(applicationResponse.status(), await applicationResponse.text()).toBe(201);
-  const application = await applicationResponse.json() as { definition: { status: string; error: string | null; profiles: string[] } };
+  expect(applicationResponse.status(), await applicationResponse.text()).toBe(202);
+  const started = await applicationResponse.json() as { metadata: { name: string } };
+  const applicationUrl = `${context.consoleUrl}/api/bootstrap/applications/${encodeURIComponent(started.metadata.name)}`;
+  const readApplication = async () => {
+    const current = await page.request.get(applicationUrl);
+    expect(current.status(), await current.text()).toBe(200);
+    return await current.json() as { definition: { status: string; error: string | null; profiles: string[] } };
+  };
+  await expect.poll(async () => (await readApplication()).definition.status, { timeout: 60_000 }).toBe('succeeded');
+  const application = await readApplication();
   expect(application.definition.status).toBe('succeeded');
   expect(application.definition.error).toBeNull();
   expect(application.definition.profiles).toEqual(profiles);

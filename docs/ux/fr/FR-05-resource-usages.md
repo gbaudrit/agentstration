@@ -50,12 +50,12 @@ None
 - [ ] No-data, no-matches and expected error states are distinguishable; both themes, mobile, keyboard and en-US/fr-FR pass.
 
 ## UX test scenario follow-up
-Scenario children [#1102](https://github.com/gbaudrit/agentstration/issues/1102) are published and natively attached. Their new reusable journeys wait for explicit maintainer UX validation and merged implementation PR. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
+Scenario children [#1102](https://github.com/gbaudrit/agentstration/issues/1102) were published under the initial hierarchy. Reconcile them as native Tasks under the independent UX coverage Feature, preserving native implementation dependencies. Their reusable Playwright journeys are separate from UX review and wait for implementation closure, completed applicable UX review with explicit maintainer acceptance (or direct acceptance for unstaged work), and implementation PR merge into the relevant delivery branch. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
 
 Routes: `/modelprofiles/{Name}` and authorized `/agents/{Name}` detail links, preserving existing usage deep links. Fixtures: deterministic Instance- and Tenant-owned profiles with enough authorized direct consumers for multiple pages (the prototype illustrates 32 usages), repeated names in distinct Workspaces, a restricted user, one unused profile and controllable API failure. Actions: open overview, search for a later-page consumer, clear filters, change page, open a permitted consumer, and return with an unsaved draft where applicable. Success: correct references/count semantics, bounded requests, stable draft behavior and recoverable no-match state. Expected failures: unauthorized consumers/counts are absent, errors retain query context and allow retry, a removed result does not leave an unusable page. No remote LLM is required.
 
 ## Additional context
-Local planning ID: FR-05. The audit found GetModelProfileUsagesAsync and Models-owned usage endpoints; no generic Agent usages endpoint was demonstrated. Type filters follow real API capability, not the broader fake data in the HTML prototype. Proposed labels: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-05. The audit found GetModelProfileUsagesAsync and Models-owned usage endpoints; no generic Agent usages endpoint was demonstrated. Type filters follow real API capability, not the broader fake data in the HTML prototype. Proposed labels: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Usage presentation prototype](../maquette-ecran-type.md), [cross-screen inventory](../analyse-des-ecrans-transverses.md).

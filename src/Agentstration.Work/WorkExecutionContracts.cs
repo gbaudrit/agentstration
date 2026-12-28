@@ -18,6 +18,7 @@ public sealed record WorkExecutionRequest(
 {
     public ToolInvocationOwner? RootToolInvocationOwner { get; init; }
     public DateTimeOffset? RootToolExecutionDeadline { get; init; }
+    public ExecutionOriginEvidence? VerifiedOrigin { get; init; }
 }
 
 public interface IWorkExecutionScopeAccessor

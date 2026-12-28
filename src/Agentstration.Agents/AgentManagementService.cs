@@ -34,7 +34,7 @@ public sealed class AgentRevisionPurgeBlockedException(AgentRevisionPurgeImpact 
     public AgentRevisionPurgeImpact Impact { get; } = impact;
 }
 
-public sealed class AgentManagementService(
+public sealed partial class AgentManagementService(
     IResourceStore store,
     IAgentResourceQueries agentQueries,
     IAgentDefinitionCompiler compiler,
@@ -52,7 +52,9 @@ public sealed class AgentManagementService(
     IAgentRevisionRunRetention revisionRunRetention,
     ISecurityAuditWriter audit,
     AgentRevisionRetentionOptions revisionRetentionOptions,
-    ISchemaBindingResolver? schemaBindingResolver = null)
+    ISchemaBindingResolver? schemaBindingResolver = null,
+    IAgentKnowledgeBindingValidator? knowledge = null,
+    Agentstration.Schemas.SchemaManagementService? schemas = null)
 {
     private const string JsonSchemaFormat = "json-schema";
 
@@ -77,6 +79,7 @@ public sealed class AgentManagementService(
         var existing = await store.GetExactAsync<AgentResource>(address, cancellationToken);
         ValidatePreconditions(existing, ifMatch, ifNoneMatch);
         ResourceScopePolicy.EnsureAllowed(resource, scopeRef);
+        resource = resource with { Uid = existing?.Value.Uid ?? Guid.Empty };
         await ValidateReferencesAsync(resource, scopeRef, cancellationToken);
         var contracts = await ResolveContractsAsync(resource.Definition, scopeRef, resource.Namespace, cancellationToken);
         resource = resource with { Definition = contracts.Definition };
@@ -202,6 +205,8 @@ public sealed class AgentManagementService(
         var resolvedAgent = agent.Value with { Definition = contracts.Definition };
         var (toolSetTools, toolSetAssignments, toolSetPins) = await ResolveToolSetAssignmentsAsync(resolvedAgent, cancellationToken);
         var directToolPins = await ResolveToolPinsAsync(resolvedAgent, ownerScopeRef, cancellationToken);
+        _ = await PreviewKnowledgeAsync(resolvedAgent, ownerScopeRef, await CallableNamesAsync(directToolPins.Concat(toolSetPins), cancellationToken),
+            cancellationToken);
         var modelProfilePin = await modelProfiles.ResolveAsync(
             resolvedAgent.Definition.ModelProfile, resolvedAgent.Namespace, ownerScopeRef, cancellationToken)
             ?? await ResolveDependencyAsync(resolvedAgent.Definition.ModelProfile, resolvedAgent.Namespace,
@@ -215,13 +220,16 @@ public sealed class AgentManagementService(
             modelProfilePin, runtimeProfilePin) with
         { SchemaBindings = contracts.Snapshots };
         var number = agent.Value.Generation;
-        var revisionName = $"{agentName}--{number:000000}";
+        var revisionName = AgentRevision.NameFor(agentName, number);
+        var suffixedName = AgentRevision.NameFor(agentName, number, agent.Value.Uid);
         var revisionAddress = ScopedResourceAddress.Create(ownerScopeRef, @namespace, AgentResourceKinds.AgentRevision, revisionName);
         var existing = await GetRevisionInternalAsync(revisionAddress, cancellationToken);
         if (existing is not null)
         {
             if (Matches(existing.Value, agent.Value, resolved)) return existing;
-            revisionName = $"{revisionName}--{agent.Value.Uid:N}";
+            if (existing.Value.AgentUid == agent.Value.Uid && AdoptionRevisionConflict(existing.Value) is { } canonicalConflict)
+                throw canonicalConflict;
+            revisionName = suffixedName;
             revisionAddress = ScopedResourceAddress.Create(ownerScopeRef, @namespace, AgentResourceKinds.AgentRevision, revisionName);
             existing = await GetRevisionInternalAsync(revisionAddress, cancellationToken);
             if (existing is not null)
@@ -229,6 +237,12 @@ public sealed class AgentManagementService(
                 if (Matches(existing.Value, agent.Value, resolved)) return existing;
                 throw new ResourceConcurrencyException($"Agent revision '{revisionName}' already belongs to a different Agent definition.");
             }
+        }
+        else if (await GetRevisionInternalAsync(revisionAddress with { Name = suffixedName }, cancellationToken) is { } suffixed
+            && suffixed.Value.AgentUid == agent.Value.Uid && AdoptionRevisionConflict(suffixed.Value) is { } suffixedConflict)
+        {
+            if (Matches(suffixed.Value, agent.Value, resolved)) return suffixed;
+            throw suffixedConflict;
         }
 
         var revision = new AgentRevision
@@ -295,6 +309,13 @@ public sealed class AgentManagementService(
             HostingMode = AgentHostingMode.DedicatedProcess
         }, cancellationToken);
     }
+
+    private static ResourceConcurrencyException? AdoptionRevisionConflict(AgentRevision revision) => revision switch
+    {
+        { ModelProfileAdoptionSource: not null } => new("This Agent generation already has a Model Profile adoption revision."),
+        { ToolSetAdoptionSource: not null } => new("This Agent generation already has a ToolSet adoption revision."),
+        _ => null
+    };
 
     private static bool Matches(AgentRevision revision, AgentResource agent, ResolvedAgentDefinition definition) =>
         revision.AgentUid == agent.Uid
@@ -480,8 +501,45 @@ public sealed class AgentManagementService(
         await modelProfiles.ValidateAsync(resource.Definition.ModelProfile, resource.Namespace, scopeRef, cancellationToken);
         _ = await ResolveDependencyAsync(resource.Definition.RuntimeProfile, resource.Namespace,
             RuntimeProfileResourceKinds.RuntimeProfile, scopeRef, cancellationToken);
-        _ = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
-        _ = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
+        var direct = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
+        var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
+        _ = await PreviewKnowledgeAsync(resource, scopeRef, await CallableNamesAsync(direct.Concat(set.ToolPins), cancellationToken), cancellationToken);
+    }
+
+    public async Task<AgentKnowledgePreview> PreviewKnowledgeAsync(AgentResource resource, ResourceScopeRef scope, CancellationToken ct)
+    {
+        var direct = await ResolveToolPinsAsync(resource, scope, ct);
+        var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scope }, ct);
+        var existing = await store.GetExactAsync<AgentResource>(new(scope, resource.Namespace, AgentResourceKinds.Agent, resource.Name), ct);
+        return await PreviewKnowledgeAsync(resource with { Uid = existing?.Value.Uid ?? Guid.Empty }, scope,
+            await CallableNamesAsync(direct.Concat(set.ToolPins), ct), ct);
+    }
+
+    private async Task<string[]> CallableNamesAsync(IEnumerable<ResolvedResourceDependency> pins, CancellationToken ct)
+    {
+        var names = new List<string>();
+        foreach (var pin in pins)
+        {
+            var tool = await store.GetExactAsync<ToolResource>(new(pin.ScopeRef, pin.Namespace, ToolResourceKinds.Tool, pin.Name), ct);
+            if (tool is null || tool.Value.Uid != pin.Uid || tool.Value.Generation != pin.Generation)
+                throw new AgentDefinitionValidationException("tool_reference_changed", "A selected Tool changed during resolution.");
+            names.Add(tool.Value.Definition.ExternalId ?? tool.Value.Name);
+        }
+        return names.ToArray();
+    }
+
+    private Task<AgentKnowledgePreview> PreviewKnowledgeAsync(AgentResource resource, ResourceScopeRef scope,
+        IReadOnlyCollection<string> independentTools, CancellationToken ct)
+    {
+        if (resource.Definition.Knowledge is not { Count: <= 16 })
+            throw new AgentDefinitionValidationException("agent_knowledge_invalid", "Choose at most sixteen Knowledge requirements.");
+        if (resource.Definition.PrivateStores is not { Count: <= 16 })
+            throw new AgentDefinitionValidationException("agent_private_store_invalid", "Choose at most sixteen private Stores.");
+        if (resource.Definition.Knowledge.Count == 0 && resource.Definition.PrivateStores.Count == 0)
+            return Task.FromResult(new AgentKnowledgePreview(independentTools, [], []));
+        if (knowledge is null)
+            throw new AgentDefinitionValidationException("agent_knowledge_unavailable", "Knowledge bindings are unavailable.");
+        return knowledge.PreviewAsync(resource, scope, independentTools, ct);
     }
 
     private async Task<ResolvedResourceDependency> ResolveDependencyAsync(ResourceReference reference,

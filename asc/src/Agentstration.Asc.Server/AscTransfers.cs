@@ -7,16 +7,16 @@ using Agentstration.Asc.Abstractions;
 namespace Agentstration.Asc.Server;
 
 /// <summary>Protocol state only: physical content remains in the provider's streams.</summary>
-internal sealed class AscTransfers : IAsyncDisposable
+internal sealed partial class AscTransfers : IAsyncDisposable
 {
     private sealed record Replay(string Fingerprint, object? Result, string? Error, DateTimeOffset Expires, int Bytes);
-    private sealed class Session(string token, string scope, string kind, DateTimeOffset expires)
+    private sealed class Session(string token, string scope, string kind, DateTimeOffset expires, bool owned)
     {
         public string Token { get; } = token;
         public string Scope { get; } = scope;
         public string Kind { get; } = kind;
         public DateTimeOffset Expires { get; } = expires;
-        public SemaphoreSlim Gate { get; } = new(1);
+        public SemaphoreSlim Gate { get; } = new(owned ? 0 : 1, 1);
         public Dictionary<long, Replay> Replies { get; } = [];
         public Dictionary<string, long> Identities { get; } = new(StringComparer.Ordinal);
         public int Reservation { get; set; }
@@ -26,6 +26,7 @@ internal sealed class AscTransfers : IAsyncDisposable
         public long Consumed { get; set; }
         public byte[] Pending { get; set; } = [];
         public string State { get; set; } = "open";
+        public byte[]? Staging { get; set; }
         public AscReadHandle? Reader { get; set; }
         public AscObject? PublishedRead { get; set; }
         public IAscWriteHandle? Writer { get; set; }
@@ -56,15 +57,21 @@ internal sealed class AscTransfers : IAsyncDisposable
         cleanup = clock.CreateTimer(_ => _ = CollectAsync(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
-    public async ValueTask<object> ExecuteAsync(AscStoreBinding binding, AscAccessContext context, string operation,
-        JsonElement arguments, Func<AscProviderObject, AscObject> publicObject, CancellationToken ct)
+    public ValueTask<object> ExecuteAsync(AscStoreBinding binding, AscAccessContext context, string operation,
+        JsonElement arguments, Func<AscProviderObject, AscObject> publicObject, CancellationToken ct) =>
+        TransferAsync(binding, context, operation, arguments, publicObject, null, ct);
+
+    private async ValueTask<object> TransferAsync(AscStoreBinding? binding, AscAccessContext context, string operation,
+        JsonElement arguments, Func<AscProviderObject, AscObject>? publicObject, long? stagingOffset, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         await CollectAsync();
         if (operation is "close_read" or "abort_write" or "write_status")
             return await ControlAsync(context, operation, AscValidation.Parse<AscSessionRequest>(arguments), ct);
         var text = operation.EndsWith("_text", StringComparison.Ordinal);
         var writing = operation.StartsWith("write_", StringComparison.Ordinal);
-        AscValidation.Require(writing ? context.Policy.CanWrite && binding.Provider is IAscObjectWriter : context.Policy.CanRead,
+        var staging = stagingOffset.HasValue;
+        AscValidation.Require(writing ? context.Policy.CanWrite && (staging || binding?.Provider is IAscObjectWriter) : context.Policy.CanRead && binding is not null,
             "forbidden", "The transfer operation is not authorized.");
         string requestId; long sequence; string? token; DateTimeOffset? expires;
         AscReadSelection? selection = null; AscWriteOptions? options = null; byte[] bytes = []; bool final = false;
@@ -93,8 +100,9 @@ internal sealed class AscTransfers : IAsyncDisposable
         }
         AscValidation.RequestId(requestId);
         AscValidation.Require(sequence >= 0 && (!writing || bytes.Length <= context.Policy.MaxWriteBytes), "limit_exceeded", "Invalid sequence or excessive chunk.");
-        var fingerprint = AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new { operation, arguments }, AscContract.JsonOptions));
+        var fingerprint = AscValidation.Digest(JsonSerializer.SerializeToUtf8Bytes(new { operation, arguments, stagingOffset }, AscContract.JsonOptions));
         var scope = Scope(context);
+        var openingUpload = false;
         Session session = null!;
         lock (gate)
         {
@@ -109,13 +117,28 @@ internal sealed class AscTransfers : IAsyncDisposable
                 else
                 {
                     AscValidation.Require(sessions.Count < limits.MaximumReceipts && sessions.Values.Count(s => s.State == "open") < limits.MaximumSessions, "capacity_exceeded", "Session capacity reached.");
-                    if (writing) ValidateWrite(options!, binding.Provider.Transfers, context);
+                    if (writing) ValidateWrite(options!, binding?.Provider.Transfers ?? new(), context);
                     else ValidateSelection(selection!, text);
                     var key = writing ? options!.Key : references.Open(selection!.Reference, "object", context).Key;
                     token = references.Seal("session", context, key);
                     // Include a random selector: identical logical keys still need independent session identities.
                     token += ":" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-                    session = new(token, scope, operation, expires.Value) { Options = options, Selection = selection };
+                    byte[]? buffer = null;
+                    if (staging)
+                    {
+                        var length = checked((int)options!.ExpectedLength!.Value);
+                        AscValidation.Require(stagingOffset == 0 && bytes.Length > 0 && bytes.Length <= length && final == (bytes.Length == length),
+                            "sequence_conflict", "The first chunk must begin at zero and respect the declared extent.");
+                        AscValidation.Require(sessions.Values.Sum(s => (long)(s.Staging?.Length ?? 0)) + length <= limits.MaximumReplayBytes,
+                            "capacity_exceeded", "The private input staging capacity was reached.");
+                        // Reserve the first acknowledgement and its buffer together before exposing the session.
+                        DemandReplayCapacity(0);
+                        buffer = new byte[length];
+                        reservedReceipts++;
+                        openingUpload = true;
+                    }
+                    session = new(token, scope, operation, expires.Value, openingUpload)
+                    { Options = options, Selection = selection, Staging = buffer, Reserved = openingUpload };
                     sessions.Add(token, session); initial.Add(identity, token);
                 }
             }
@@ -126,7 +149,7 @@ internal sealed class AscTransfers : IAsyncDisposable
             }
             AscValidation.Require(session.Scope == scope && session.Kind == operation, "invalid_reference", "Session target, representation or authority differs.");
         }
-        await session.Gate.WaitAsync(ct);
+        if (!openingUpload) await session.Gate.WaitAsync(ct);
         try
         {
             AscValidation.Require(clock.GetUtcNow() < session.Expires, "request_expired", "The session has expired.");
@@ -143,14 +166,19 @@ internal sealed class AscTransfers : IAsyncDisposable
             AscValidation.Require(sequence == session.Next && session.State == "open", "sequence_conflict", "The session is not open at the requested sequence.");
             lock (gate) AscValidation.Require(!session.Identities.TryGetValue(requestId, out var previous) || previous == sequence,
                 "idempotency_conflict", "Request identity was reused at another sequence.");
+            if (staging)
+                AscValidation.Require(session.Bytes == stagingOffset && session.Staging is { } buffer
+                    && bytes.Length > 0 && bytes.Length <= buffer.Length - session.Bytes
+                    && final == (session.Bytes + bytes.Length == buffer.Length),
+                    "sequence_conflict", "The chunk offset, extent or final flag differs from the declared input.");
             var reservation = writing ? 0 : context.Policy.MaxReadBytes;
-            lock (gate)
+            if (!openingUpload)
             {
-                PurgeReplays();
-                AscValidation.Require(sessions.Values.Sum(s => s.Replies.Count) + reservedReceipts < limits.MaximumReceipts
-                    && sessions.Values.Sum(s => s.Replies.Values.Sum(r => (long)r.Bytes)) + reservation + reservedBytes <= limits.MaximumReplayBytes,
-                    "capacity_exceeded", "Live replay receipt capacity reached; retry the unchanged call later.");
-                reservedReceipts++; reservedBytes += reservation; session.Reservation = reservation; session.Reserved = true;
+                lock (gate)
+                {
+                    DemandReplayCapacity(reservation);
+                    reservedReceipts++; reservedBytes += reservation; session.Reservation = reservation; session.Reserved = true;
+                }
             }
             using var expiry = new CancellationTokenSource(session.Expires - clock.GetUtcNow(), clock);
             using var execution = CancellationTokenSource.CreateLinkedTokenSource(ct, expiry.Token);
@@ -158,8 +186,26 @@ internal sealed class AscTransfers : IAsyncDisposable
             object result;
             try
             {
-                if (writing)
+                if (staging)
                 {
+                    ct.ThrowIfCancellationRequested();
+                    bytes.CopyTo(session.Staging!, (int)session.Bytes);
+                    session.Hash.AppendData(bytes);
+                    session.Bytes += bytes.Length;
+                    if (final)
+                    {
+                        AscValidation.Require(Convert.ToHexStringLower(session.Hash.GetHashAndReset()) == session.Options!.ExpectedSha256,
+                            "integrity_mismatch", "The completed upload differs from its declared digest.");
+                        session.State = "finalized";
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    AscValidation.Require(clock.GetUtcNow() < session.Expires, "request_expired", "The upload session expired.");
+                    result = new AscNativeChunkResult(session.Token, sequence, session.Bytes, final);
+                }
+                else if (writing)
+                {
+                    ArgumentNullException.ThrowIfNull(binding);
+                    ArgumentNullException.ThrowIfNull(publicObject);
                     if (session.Writer is null)
                     {
                         AscValidation.Require(bytes.Length > 0 || !final || binding.Provider.Transfers.EmptyWrite, "unsupported_option", "Empty writes are unavailable.");
@@ -188,6 +234,8 @@ internal sealed class AscTransfers : IAsyncDisposable
                 }
                 else
                 {
+                    ArgumentNullException.ThrowIfNull(binding);
+                    ArgumentNullException.ThrowIfNull(publicObject);
                     if (session.Reader is null)
                     {
                         var reference = references.Open(session.Selection!.Reference, "object", context);
@@ -261,7 +309,19 @@ internal sealed class AscTransfers : IAsyncDisposable
         }
         finally
         {
-            lock (gate) { if (session.Reserved) { reservedReceipts--; reservedBytes -= session.Reservation; session.Reserved = false; } }
+            lock (gate)
+            {
+                if (session.Reserved) { reservedReceipts--; reservedBytes -= session.Reservation; session.Reserved = false; }
+                if (openingUpload && (session.Next == 0 || session.State == "unknown"))
+                {
+                    // A refused first chunk never issued a usable token. Release its slot and bytes immediately.
+                    initial.Remove(scope + ":" + requestId);
+                    sessions.Remove(session.Token);
+                    session.State = "aborted";
+                    session.Staging = null;
+                    session.Hash.Dispose();
+                }
+            }
             session.Gate.Release();
         }
     }
@@ -288,6 +348,14 @@ internal sealed class AscTransfers : IAsyncDisposable
         }
         finally { session.Gate.Release(); }
     }
+    private void DemandReplayCapacity(int reservation)
+    {
+        PurgeReplays();
+        AscValidation.Require(sessions.Values.Sum(s => s.Replies.Count) + reservedReceipts < limits.MaximumReceipts
+            && sessions.Values.Sum(s => s.Replies.Values.Sum(r => (long)r.Bytes)) + reservation + reservedBytes <= limits.MaximumReplayBytes,
+            "capacity_exceeded", "Live replay receipt capacity reached; retry the unchanged call later.");
+    }
+
     private void AddReplay(Session session, long sequence, string id, Replay replay)
     {
         lock (gate)
@@ -347,7 +415,7 @@ internal sealed class AscTransfers : IAsyncDisposable
             if (session.Writer is not null) { await session.Writer.AbortAsync(CancellationToken.None); await session.Writer.DisposeAsync(); }
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or AscException) { session.State = "unknown"; }
-        finally { session.Reader = null; session.Writer = null; }
+        finally { session.Reader = null; session.Writer = null; session.Staging = null; }
     }
     private static int Utf8Prefix(ReadOnlySpan<byte> bytes, out bool incomplete)
     {

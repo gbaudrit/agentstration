@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject IPacksClient Client
 @inject ConsoleContextState Context
+@inject PackInformationTargets InformationTargets
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Localization.IStringLocalizer<PackStrings> Localizer
@@ -96,13 +97,15 @@
                             <p class="pack-muted">@T("ChooseBindingResources")</p>
                             @foreach (var binding in preview.Bindings)
                             {
+                                var selection = SelectedBinding(binding.Name);
                                 <article class="pack-binding-editor">
                                     <div class="pack-binding-copy">
                                         <span class="pack-kind">@BindingKindLabel(binding.TargetKind)</span>
                                         <div><strong>@binding.DisplayName</strong><small><code>@binding.Name</code>@(binding.Required ? T("RequiredSuffix") : T("OptionalSuffix"))</small></div>
                                     </div>
                                     @if (!string.IsNullOrWhiteSpace(binding.Description)) { <p>@binding.Description</p> }
-                                    <FormField Label="@T("WorkspaceResource")"><ChildContent><ClearableSelect TValue="string" Value="@Convert.ToString(SelectedBinding(binding.Name), System.Globalization.CultureInfo.InvariantCulture)" ValueChanged="changed => BindingChanged(binding.Name, new ChangeEventArgs { Value = changed })">
+                                    <FormField Label="@T("WorkspaceResource")">
+                                        <ChildContent><ClearableSelect TValue="string" Value="@selection" ValueChanged="changed => BindingChanged(binding.Name, new ChangeEventArgs { Value = changed })">
                                             <option value="">@T("SelectBinding", BindingKindLabel(binding.TargetKind).ToLowerInvariant())</option>
                                             @if (binding.TargetKind == PackBindingTargetKind.ModelProfile)
                                             {
@@ -139,16 +142,31 @@
                                                     <option value="@BindingValue(parameter.Name, parameter.Namespace, parameter.ScopeRef)">@parameter.Definition.DisplayName — @parameter.ScopeRef · @parameter.Namespace/@parameter.Name</option>
                                                 }
                                             }
-                                            else
+                                            else if (binding.TargetKind == PackBindingTargetKind.Secret)
                                             {
                                                 @foreach (var secret in secrets)
                                                 {
                                                     <option value="@BindingValue(secret.Resource.Name, secret.Resource.Namespace)">@secret.Resource.Definition.DisplayName — @secret.Resource.Namespace/@secret.Resource.Name (@T($"SecretStatus.{secret.ValueStatus}"))</option>
                                                 }
                                             }
-                                        </ClearableSelect>
-                                    </ChildContent></FormField>
-                                    <small>@T("UsedBySimple", string.Join(", ", binding.UsedBy.Select(resource => $"{resource.ResourceKind}/{resource.ResourceName}")))</small>
+                                            else
+                                            {
+                                                var targets = informationOptions.Choices(binding.TargetKind);
+                                                @if (targets.Count == 0) { <option disabled>@T("NoBindingTarget")</option> }
+                                                @foreach (var target in targets)
+                                                {
+                                                    <option value="@target.Key">@target.Label</option>
+                                                }
+                                            }
+                                        </ClearableSelect></ChildContent>
+                                        <HelpContent>
+                                            @if (informationOptions.Selected(binding.TargetKind, selection) is { } selectedTarget)
+                                            {
+                                                <div>@selectedTarget.Label</div>
+                                            }
+                                            @T("UsedBySimple", string.Join(", ", binding.UsedBy.Select(resource => $"{resource.ResourceKind}/{resource.ResourceName}")))
+                                        </HelpContent>
+                                    </FormField>
                                     @if (binding.Target is not null && !binding.TargetAvailable) { <p class="inline-warning">@T("PreviousResourceUnavailable")</p> }
                                 </article>
                             }

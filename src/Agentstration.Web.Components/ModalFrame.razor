@@ -3,7 +3,7 @@
 
 @if (IsOpen)
 {
-    <dialog @ref="dialog" class="dialog @Class" role="@Role" aria-modal="true" aria-labelledby="@TitleId" @onkeydown="OnKeyDown" aria-busy="@Busy.ToString().ToLowerInvariant()">
+    <dialog @ref="dialog" class="dialog @Class" role="@Role" aria-modal="true" aria-labelledby="@TitleId" aria-describedby="@DescriptionId" @onkeydown="OnKeyDown" aria-busy="@Busy.ToString().ToLowerInvariant()">
         <button type="button" hidden data-modal-close @onclick="CloseAsync"></button>
         @ChildContent
     </dialog>
@@ -13,6 +13,7 @@
     [Parameter] public bool IsOpen { get; set; }
     [Parameter] public bool Busy { get; set; }
     [Parameter, EditorRequired] public string TitleId { get; set; } = string.Empty;
+    [Parameter] public string? DescriptionId { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter] public string Role { get; set; } = "dialog";
     [Parameter] public EventCallback OnClose { get; set; }

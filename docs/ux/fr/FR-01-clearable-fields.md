@@ -49,12 +49,12 @@ None
 - [ ] Light/dark rendering, focus visibility and complete en-US/fr-FR localization pass on both pilots.
 
 ## UX test scenario follow-up
-Scenario children [#1098](https://github.com/gbaudrit/agentstration/issues/1098) are published and natively attached. Their new reusable journeys wait for explicit maintainer UX validation and merged implementation PR. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
+Scenario children [#1098](https://github.com/gbaudrit/agentstration/issues/1098) were published under the initial hierarchy. Reconcile them as native Tasks under the independent UX coverage Feature, preserving native implementation dependencies. Their reusable Playwright journeys are separate from UX review and wait for implementation closure, completed applicable UX review with explicit maintainer acceptance (or direct acceptance for unstaged work), and implementation PR merge into the relevant delivery branch. Existing regression repairs, behavior tests and required smoke checks remain in the UX PR.
 
 Routes: the four pilot routes above. Prerequisites: deterministic writable scope, disposable Parameter and Model Profile, a read-only resource, unique proposed technical names and no remote provider dependency. Actions: create with an accented display name, manually override and clear the proposed technical name, exercise required/optional fields, save/reopen and rename the display name. Success: focus retained, intended empty values persisted where allowed, identity stable after creation, adjacent fields usable on mobile. Expected failures: invalid/duplicate name and missing required value remain visible without losing other input; read-only values cannot be cleared. Compare existing #578 journey before adding coverage; only an evidenced overlap can be marked Not applicable.
 
 ## Additional context
-Local planning ID: FR-01. For future Secret adoption, clearing a replacement input means no replacement according to the existing editor contract, never deletion of the stored secret. Proposed labels: enhancement, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: FR-01. For future Secret adoption, clearing a replacement input means no replacement according to the existing editor contract, never deletion of the stored secret. Proposed labels: enhancement; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Field inventory](../unification-des-formulaires.md), [prototype guide](../maquette-ecran-type.md).

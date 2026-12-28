@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Agentstration.Agents;
+using Agentstration.Awp.Abstractions;
 using Agentstration.DataSources;
 using Agentstration.Identity.Contracts;
 using Agentstration.Knowledge;
@@ -70,7 +71,9 @@ public sealed partial class DataSourceDatasetTests
         using var probe = new DeferredKnowledgeProbe();
         await using var factory = DeferredKnowledgeFactory(probe, ollamaModel, restartDirectory);
         if (ollamaModel is not null) factory.UseKestrel(0);
-        var firstWorker = await StartDeferredKnowledgeWorkerAsync(factory, ollamaModel is not null, ct);
+        var firstOrigin = new AwpOriginProbe();
+        var resumedOrigin = new AwpOriginProbe();
+        var firstWorker = await StartDeferredKnowledgeWorkerAsync(factory, ollamaModel is not null, firstOrigin.Intercept, ct);
         var firstWorkerStopped = false;
         try
         {
@@ -212,13 +215,28 @@ public sealed partial class DataSourceDatasetTests
                 using var conflicting = await approvalsClient.PostAsJsonAsync($"{inputsUri}/{approval.Id}/response", new { value = false }, ct);
                 Assert.AreEqual(HttpStatusCode.Conflict, conflicting.StatusCode, await conflicting.Content.ReadAsStringAsync(ct));
             }
-            await using var otherWorker = await StartDeferredKnowledgeWorkerAsync(restarted ?? factory, ollamaModel is not null, ct);
+            await using var otherWorker = await StartDeferredKnowledgeWorkerAsync(restarted ?? factory, ollamaModel is not null,
+                resumedOrigin.Intercept, ct);
             var resumed = await FinishedAsync(deferred);
             Assert.AreEqual(RuntimeRunState.Succeeded, resumed.Status.State, JsonSerializer.Serialize(resumed.Status));
+            if (ollamaModel is null)
+            {
+                firstOrigin.AssertMatches(deferred.Id, resumed.Properties.VerifiedOrigin);
+                resumedOrigin.AssertMatches(deferred.Id, resumed.Properties.VerifiedOrigin);
+            }
             var completed = await AssignmentAsync(deferred);
             Assert.AreEqual(waiting.Id, completed.Id);
             Assert.HasCount(2, completed.Attempts);
             Assert.AreNotEqual(completed.Attempts[0].WorkerId, completed.Attempts[1].WorkerId);
+            Assert.AreNotEqual(completed.Attempts[0].Id, completed.Attempts[1].Id);
+            Assert.IsTrue(completed.Attempts[1].FencingGeneration > completed.Attempts[0].FencingGeneration);
+            Assert.AreEqual(waiting.ExecutionMaterialDigest, completed.ExecutionMaterialDigest);
+            Assert.AreEqual(deferred.Status.CreatedAt.AddSeconds(deferred.Properties.Execution.TimeoutSeconds), completed.RunDeadline);
+            Assert.HasCount(2, completed.Turns);
+            Assert.AreEqual(waiting.Turns.Single().Id, completed.Turns[0].Id);
+            Assert.AreNotEqual(completed.Turns[0].Id, completed.Turns[1].Id);
+            Assert.AreNotEqual(completed.Turns[0].AttemptId, completed.Turns[1].AttemptId);
+            Assert.IsTrue(waiting.DeferredBatch.Calls.Single().ReplaySafe);
             Assert.IsFalse(completed.Checkpoints.Any(value => value.CheckpointId == waiting.DeferredBatch.CheckpointId));
             Assert.IsNotNull(completed.DeferredBatch);
             Assert.AreEqual(waiting.DeferredBatch!.Calls.Single().CallId, completed.DeferredBatch!.Calls.Single().CallId);
@@ -232,6 +250,15 @@ public sealed partial class DataSourceDatasetTests
             var runEvents = await runs.ListEventsExactAsync(deferred.ExecutionScopeRef, deferred.Id, 0, ct);
             Assert.IsTrue(runEvents.Any(value => value.Kind == RuntimeRunEventKind.RunCompleted && value.State == RuntimeRunState.Succeeded));
             var deferredEvents = runEvents.Where(value => value.DeferredTool?.BatchId == waiting.DeferredBatch!.Id).ToArray();
+            var work = waiting.DeferredBatch.Calls.Single();
+            var modelToolCallId = RuntimeToolCallIdentity.FromModelCallId(work.CallId);
+            var tracedCall = runEvents.Single(entry => entry.Kind == RuntimeRunEventKind.ToolCallCompleted
+                && entry.ToolCall?.Id == work.Id.ToString("D"));
+            Assert.AreEqual(modelToolCallId, tracedCall.ToolCall!.ModelToolCallId);
+            Assert.IsTrue(runEvents.Any(entry => entry.Sequence < tracedCall.Sequence
+                && entry.ModelCall?.RequestedToolCallIds.Contains(modelToolCallId) == true));
+            Assert.IsTrue(runEvents.Any(entry => entry.Sequence > tracedCall.Sequence
+                && entry.ModelCall?.ReceivedToolCallIds.Contains(modelToolCallId) == true));
             Assert.HasCount(3, deferredEvents);
             Assert.AreEqual(RuntimeRunState.WaitingForTool, deferredEvents[0].State);
             Assert.AreEqual(1, deferredEvents[1].DeferredTool!.CallNumber);
@@ -299,7 +326,8 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static WebApplicationFactory<Program> DeferredKnowledgeFactory(DeferredKnowledgeProbe probe, string? ollamaModel,
-        string? restartDirectory, IChatClientResolver? deterministic = null) => Factory().WithWebHostBuilder(builder =>
+        string? restartDirectory, IChatClientResolver? deterministic = null,
+        RuntimeDeferredToolOptions? deferredToolOptions = null) => Factory().WithWebHostBuilder(builder =>
     {
         builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
         builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
@@ -324,7 +352,7 @@ public sealed partial class DataSourceDatasetTests
                 services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(provider =>
                     new ObservedOllamaResolver(ActivatorUtilities.CreateInstance<ChatClientResolver>(provider), probe)));
             }
-            services.Replace(ServiceDescriptor.Singleton(new RuntimeDeferredToolOptions
+            services.Replace(ServiceDescriptor.Singleton((deferredToolOptions ?? new()) with
             {
                 InitialDispatchDelay = TimeSpan.FromSeconds(restartDirectory is not null ? 15 : ollamaModel is not null ? 20 : 6)
             }));
@@ -431,11 +459,45 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<IAsyncDisposable> StartDeferredKnowledgeWorkerAsync(WebApplicationFactory<Program> factory,
-        bool separateProcess, CancellationToken ct) => separateProcess
+        bool separateProcess, Func<HttpMessageHandler, HttpMessageHandler> configureTransport, CancellationToken ct) => separateProcess
         ? await DeferredKnowledgeProcessWorker.StartAsync(factory, ct)
-        : await AwpTestWorker.StartAsync(factory);
+        : await AwpTestWorker.StartAsync(factory, configureTransport);
 
-    private static async Task<(KnowledgeSourceId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
+    private sealed class AwpOriginProbe
+    {
+        private readonly ConcurrentDictionary<string, AwpExecutionOrigin> origins = new(StringComparer.Ordinal);
+
+        public HttpMessageHandler Intercept(HttpMessageHandler inner) => new MaterialTransport(inner, origins);
+
+        public void AssertMatches(string runId, ExecutionOriginEvidence? expected)
+        {
+            Assert.IsNotNull(expected);
+            Assert.IsTrue(origins.TryGetValue(runId, out var actual), "The authenticated Worker did not receive any origin for this Run.");
+            Assert.AreEqual(expected.Identity.Kind.ToString(), actual.InitiatorIdentity.Kind.ToString());
+            Assert.AreEqual(expected.Identity.Uid, actual.InitiatorIdentity.Uid);
+            Assert.AreEqual(expected.Occurrence.Kind.ToString(), actual.InitiatorRun.Kind.ToString());
+            Assert.AreEqual(expected.Occurrence.Uid, actual.InitiatorRun.Uid);
+        }
+
+        private sealed class MaterialTransport(HttpMessageHandler inner, ConcurrentDictionary<string, AwpExecutionOrigin> origins)
+            : DelegatingHandler(inner)
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                var response = await base.SendAsync(request, ct);
+                if (response.IsSuccessStatusCode && request.RequestUri?.AbsolutePath == AwpProtocol.ExecutionMaterialPath)
+                {
+                    var json = await response.Content.ReadAsStringAsync(ct);
+                    var envelope = JsonSerializer.Deserialize<AwpEnvelope<AwpGetExecutionMaterialResponse>>(json, AwpProtocol.JsonOptions);
+                    if (envelope?.Payload.Material is { Origin: { } origin } material)
+                        origins[material.RunId] = origin;
+                }
+                return response;
+            }
+        }
+    }
+
+    private static async Task<(ProjectionId Id, string Snapshot)> CreateDeferredKnowledgeSourceAsync(IServiceProvider services,
         Fixture input, StructuredStorageFixture storage, CancellationToken ct)
     {
         var draft = Source("deferred-structured-input", input, JsonSerializer.SerializeToElement(new { dataset = "structured" }));
@@ -454,10 +516,10 @@ public sealed partial class DataSourceDatasetTests
                     }
                 }
             }));
-        var source = await services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(new()
+        var source = await services.GetRequiredService<ProjectionCompositionService>().CreateAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             ScopeRef = Owner,
             Metadata = new() { Name = "deferred-structured-knowledge" },
             Definition = new()
@@ -472,7 +534,7 @@ public sealed partial class DataSourceDatasetTests
                     } }]
             }
         }, ct);
-        var id = new KnowledgeSourceId(source.Value.Name, ScopeRef: Owner);
+        var id = new ProjectionId(source.Value.Name, ScopeRef: Owner);
         var access = services.GetRequiredService<KnowledgeAccessService>();
         var profile = (await access.DescribeDocumentsAsync(id, null, ct)).QueryProfiles.Single();
         var query = new KnowledgeDocumentQueryRequest { Profile = profile, Query = Empty, PageSize = 10 };
@@ -483,15 +545,16 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<AgentResource> CreateDeferredKnowledgeAgentAsync(IServiceProvider services,
-        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false)
+        string agentName, IReadOnlyList<ResourceReference> queryTools, CancellationToken ct, bool useOllama = false, ResourceScopeRef? owner = null)
     {
+        var scope = owner ?? Owner;
         var agents = services.GetRequiredService<AgentManagementService>();
         var agent = await agents.PutAgentAsync(new()
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = AgentResourceKinds.Agent,
             Metadata = new() { Name = agentName },
-            ScopeRef = Owner,
+            ScopeRef = scope,
             Definition = new AgentProperties
             {
                 DisplayName = "Deferred Knowledge reader",
@@ -501,7 +564,7 @@ public sealed partial class DataSourceDatasetTests
                 Tools = queryTools
             }
         }, null, true, ct);
-        await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, Owner, agent.Value.Generation, ct);
+        await agents.EnsureExecutionRevisionAsync(agent.Value.Namespace, agent.Value.Name, scope, agent.Value.Generation, ct);
         return agent.Value;
     }
 
@@ -535,6 +598,22 @@ public sealed partial class DataSourceDatasetTests
             if (testCase == "capacity")
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Capacity probe completed")) { FinishReason = ChatFinishReason.Stop };
             var toolResults = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().ToArray();
+            if (testCase == "mixed-approval")
+            {
+                string[] names = ["first-echo", "second-echo"];
+                if (toolResults.Length == 0)
+                {
+                    var tools = options!.Tools!.OfType<AIFunctionDeclaration>().ToArray();
+                    var batch = names.Select(name => (AIContent)new FunctionCallContent(name,
+                        tools.Single(tool => tool.Name.Contains(name, StringComparison.Ordinal)).Name,
+                        new Dictionary<string, object?> { ["message"] = name })).ToList();
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, batch)) { FinishReason = ChatFinishReason.ToolCalls };
+                }
+                CollectionAssert.AreEqual(names, toolResults.Select(item => item.CallId).ToArray());
+                CollectionAssert.AreEqual(names, toolResults.Select(item =>
+                    JsonSerializer.SerializeToElement(item.Result).GetProperty("message").GetString()).ToArray());
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received both approved results")) { FinishReason = ChatFinishReason.Stop };
+            }
             if (testCase == "batch")
             {
                 var batchArguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(

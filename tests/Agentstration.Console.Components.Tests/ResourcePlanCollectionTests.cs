@@ -22,7 +22,11 @@ public sealed class ResourcePlanCollectionTests
     public async Task BoundedPagesExposeNoLocalFiltersOrInventedTotalAndRetainCards(string culture)
     {
         using var locale = new TestCultureScope(culture);
-        using var handler = new Handler((_, uri) => Task.FromResult(Response(uri.Query.Contains("skip=20", StringComparison.Ordinal) ? "second" : "first", true)));
+        // A background summary render can replace the selected control mid-event. Complete reviews after the paging sequence.
+        var reviews = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new Handler(
+            (_, uri) => Task.FromResult(Response(uri.Query.Contains("skip=20", StringComparison.Ordinal) ? "second" : "first", true)),
+            async _ => { await reviews.Task; return EmptyReview(); });
         using var context = Context(handler);
         var cut = context.Render<ResourcePlans>();
         Assert.AreEqual(1, handler.Requests.Count);
@@ -37,11 +41,14 @@ public sealed class ResourcePlanCollectionTests
         StringAssert.Contains(handler.Requests[1].Query, "skip=20&take=20");
         Assert.HasCount(1, cut.FindAll(".collection-card"));
         StringAssert.Contains(cut.Find(".resource-name-link").TextContent, "second");
-        await cut.InvokeAsync(() => cut.Find(".collection-page-size select").ChangeAsync(new() { Value = "50" }));
+        await cut.Find(".collection-page-size select").ChangeAsync(new() { Value = "50" });
         StringAssert.Contains(handler.Requests[2].Query, "skip=0&take=50");
-        await cut.InvokeAsync(() => cut.Find("[data-filter-key=status] select").ChangeAsync(new() { Value = "Ready" }));
+        await cut.Find("[data-filter-key=status] select").ChangeAsync(new() { Value = "Ready" });
         StringAssert.Contains(handler.Requests[3].Query, "skip=0&take=50&status=Ready");
         Assert.IsEmpty(cut.FindAll("input[type=search], .collection-page-number, .collection-pager [role=status]"));
+        reviews.SetResult();
+        var review = context.Services.GetRequiredService<IStringLocalizer<ResourcePlansStrings>>()["NotValidated"].Value;
+        cut.WaitForAssertion(() => StringAssert.Contains(cut.Find("[data-testid=resource-plans]").TextContent, review));
     }
 
     [TestMethod]

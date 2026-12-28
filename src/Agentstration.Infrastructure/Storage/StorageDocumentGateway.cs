@@ -6,12 +6,13 @@ using Agentstration.Resources;
 using Agentstration.Security.Contracts;
 using Agentstration.Storage;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Infrastructure.Storage;
 
 /// <summary>The same governed boundary serves API, Flow, Agent Tools and Knowledge publication.</summary>
-public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRequestContext current,
-    IAuthorizationService authorization, StorageAscRemoteAdapter remote, ISecurityAuditWriter? audit = null,
+public sealed class StorageDocumentGateway(IStorageResolver resolver, StoreService stores, ICurrentRequestContext current,
+    IAuthorizationService authorization, StorageAscRemoteAdapter remote, StoreProfileManagementService profiles, ISecurityAuditWriter? audit = null,
     AscStructuredIngestionLimits? ingestionLimits = null) : IStorageDocumentGateway
 {
     private readonly AscStructuredIngestionLimits limits = ingestionLimits ?? new();
@@ -91,7 +92,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(limits.DocumentOperationTimeout);
         try
         {
-            var (context, _, policy) = await ResolveAsync(target, operation, timeout.Token);
+            var (context, collection, policy) = await ResolveAsync(target, operation, timeout.Token);
             if (target.DocumentIds is not null)
             {
                 if (context.Documents?.DocumentSelection != true || target.Publication is null || operation is not ("query" or "get" or "inspect"))
@@ -104,7 +105,7 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
                 AscDocumentValidation.Digest(JsonSerializer.SerializeToElement(new { context.Reference, target.Consumer, policy }, AscContract.JsonOptions)), policy);
             AscDocumentValidation.Policy(policy, limits);
             AscDocumentValidation.Demand(effective, operation);
-            var result = await remote.ExecuteDocumentsAsync(context, target, effective, execute, timeout.Token);
+            var result = await remote.ExecuteDocumentsAsync(context, target.Consumer, effective, execute, timeout.Token, collection);
             if (audit is not null) await audit.WriteAsync(new(SecurityAuditActions.StorageDocumentAccessed,
                 WorkspaceId: current.IsInitialized ? current.Current.WorkspaceId : null, ReasonCode: operation), timeout.Token);
             return result;
@@ -129,13 +130,23 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
         catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException)
         { throw new StorageException("storage_documents_unavailable", "The exact document provider is unavailable.", 503); }
     }
-    private async Task<(ProtectedStorageContext Context, StorageDocumentCollection Collection, AscDocumentPolicy Policy)> ResolveAsync(
+    private async Task<(ProtectedStorageContext Context, StoreDocumentCollection Collection, AscDocumentPolicy Policy)> ResolveAsync(
         StorageDocumentTarget target, string operation, CancellationToken ct)
     {
+        var binding = await stores.ResolveCollectionAsync(target.Collection, target.Consumer, ct);
+        if (binding.Store.Definition.Storage != target.Storage)
+            throw new StorageException("store_collection_storage_mismatch", "The collection does not belong to this exact Storage.", 403);
+        var exactProfile = binding.Store.Definition.ProfileVersion
+            ?? throw new StoreException("store_profile_version_unavailable", "The Store requires an exact profile publication.", 409);
+        var profile = await profiles.ResolveAsync(exactProfile, target.Consumer, ct);
+        var operations = profile.Snapshot.Implementation.Operations.Where(item => item.Profile == AscDocuments.Profile)
+            .Select(item => item.Operation).ToHashSet(StringComparer.Ordinal);
+        if (profile.Snapshot.Storage != target.Storage || !operations.Contains(operation)
+            || operation == "prepare" && (!operations.Contains("describe") || !operations.Contains("seal")))
+            throw new StoreException("store_operation_unavailable", "The adopted profile does not authorize this document operation.", 403);
         var context = await resolver.ResolveAsync(target.Storage, target.Consumer, ct);
         var capability = context.Documents ?? throw new StorageException("storage_documents_unsupported", "This Storage does not support documents.");
-        var collection = context.Collections.SingleOrDefault(c => c.Uid == target.CollectionUid && c.Enabled)
-            ?? throw new StorageException("storage_collection_unavailable", "The exact collection is unavailable.", 403);
+        var collection = binding.Collection;
         if (current.AccessMode != ControlPlaneAccessMode.System && operation != "describe")
         {
             await authorization.EnsurePermissionAsync(current.Current, AuthorizationPermissions.RunsExecute, ct);
@@ -150,11 +161,12 @@ public sealed class StorageDocumentGateway(IStorageResolver resolver, ICurrentRe
             AscDocumentValidation.Intersect(Map(collection.Policy, id), Map(target.Policy with { QueryProfiles = target.Policy.QueryProfiles ?? capability.QueryProfiles.Select(p => p.Id).ToArray() }, id)));
         policy = policy with
         {
-            Get = policy.Get && capability.Get,
-            Put = policy.Put && capability.Put,
-            Delete = policy.Delete && capability.Delete,
-            Query = policy.Query && capability.Query,
-            Publish = policy.Publish && capability.ImmutablePublications,
+            Get = policy.Get && capability.Get && operations.Contains("get"),
+            Put = policy.Put && capability.Put && operations.Contains("put"),
+            Delete = policy.Delete && capability.Delete && operations.Contains("delete"),
+            Query = policy.Query && capability.Query && operations.Contains("query"),
+            Publish = policy.Publish && capability.ImmutablePublications
+                && (operation != "describe" || operations.Contains("prepare") && operations.Contains("seal")),
             QueryProfiles = policy.QueryProfiles!.Where(p => capability.QueryProfiles.Any(c => c.Id == p)).ToArray()
         };
         if (operation != "describe") policy = policy with

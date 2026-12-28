@@ -64,7 +64,7 @@ public sealed partial class RuntimeWorkerExecutionService
         var agent = material switch
         {
             RuntimeDirectAgentExecutionMaterial materialRun => materialRun.Agent,
-            RuntimeRootFlowExecutionMaterial flow when workflow => flow.Agents.SingleOrDefault(value => value.ParticipantId == turn?.ParticipantId),
+            RuntimeRootFlowExecutionMaterial flow when workflow => RequireFlowParticipant(flow, assigned, turn?.StepExecutionId, turn?.ParticipantId),
             _ => null
         };
         if (turn is null || agent is null || turn.ParticipantId != agent.ParticipantId || turn.RunId != material.RunId
@@ -77,20 +77,17 @@ public sealed partial class RuntimeWorkerExecutionService
 
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var work = new List<RuntimeDeferredToolWork>(calls.Count);
-        var runDeadline = material switch
-        {
-            RuntimeDirectAgentExecutionMaterial directRun => directRun.RunDeadline,
-            RuntimeRootFlowExecutionMaterial flow => flow.DeferredWorkflowDeadline,
-            _ => null
-        } ?? throw new RuntimeExecutionMaterialException("deferred_tool_deadline_missing", "The Run has no absolute deadline.");
+        var runDeadline = assigned.GetRunDeadline(now)
+            ?? throw new RuntimeExecutionMaterialException("deferred_tool_deadline_missing", "The Run has no absolute deadline.");
         if (runDeadline <= now)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.RunDeadlineExpired, "The Run deadline has expired.");
-        var approvalTimeout = (deferredOptions ?? new RuntimeDeferredToolOptions()).ApprovalTimeout;
-        var approvalDeadline = approvalTimeout < runDeadline - now ? now + approvalTimeout : runDeadline;
+        var approvalDeadline = now + (deferredOptions ?? new RuntimeDeferredToolOptions()).ApprovalTimeout;
         foreach (var call in calls)
         {
             var tool = agent.Tools.SingleOrDefault(value => value.Id == call.ToolId);
             if (tool is not { Uid: { } uid, Generation: { } generation, Execution: { } policy }
+                || (policy.Deferred || tool.RequiresBoundApproval) && material is RuntimeDirectAgentExecutionMaterial directAgent
+                    && !directAgent.DeferredToolIds.Contains(call.ToolId, StringComparer.Ordinal)
                 || turn.Id != call.TurnId || turn.AttemptId != call.TurnAttemptId
                 || string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 256)
                 throw new RuntimeExecutionMaterialException("deferred_tool_not_authorized", "A Tool or Turn is not authorized for this suspension.");
@@ -103,14 +100,12 @@ public sealed partial class RuntimeWorkerExecutionService
                     checkpointId + "/" + id.ToString("N") + "/arguments", call.Arguments),
                 now, AvailableAt: now + (deferredOptions?.InitialDispatchDelay ?? TimeSpan.Zero))
             {
+                Deferred = policy.Deferred,
                 AttemptTimeout = policy.AttemptTimeout,
                 ParticipantId = workflow ? agent.ParticipantId : null,
                 StepExecutionId = turn.StepExecutionId,
                 TotalTimeout = policy.TotalTimeout,
-                DeadlineAt = tool.RequiresApproval ? null
-                    : runDeadline < now + policy.TotalTimeout ? runDeadline : now + policy.TotalTimeout,
                 Approval = tool.RequiresApproval ? new(approvalDeadline) : null,
-                ApprovalRunDeadlineAt = tool.RequiresApproval ? runDeadline : null,
                 ReplaySafe = await operations.CanReplayDeferredToolAsync(material, tool, call.Arguments, cancellationToken)
             });
         }

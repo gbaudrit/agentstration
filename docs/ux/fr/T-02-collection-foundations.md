@@ -48,7 +48,7 @@ A new grid library may eventually help advanced grid behavior but cannot supply 
 Component tests exercise state transitions, query/page events, stale responses and result-state wording with deterministic fixtures. Verify desktop/mobile and both themes. Delivery PRs add contract/isolation tests where endpoints change, browser smoke tests and the required offline lanes. New reusable UX journeys follow their delivery issue's validation gate.
 
 ## Additional context
-Local planning ID: T-02. DataGrid appears in 54 Razor files in the audit baseline; this does not establish advanced feature support. Proposed labels: technical-task, triage:agent, triage:pending-review; no priority assigned.
+Local planning ID: T-02. DataGrid appears in 54 Razor files in the audit baseline; this does not establish advanced feature support. Proposed labels: technical-task; no priority assigned. Follow native issue readiness and maintainer confirmation rules for proposed work.
 
 ## Attachments
 [Cross-screen inventory](../analyse-des-ecrans-transverses.md), [reference prototype](../maquette-ecran-type.md).

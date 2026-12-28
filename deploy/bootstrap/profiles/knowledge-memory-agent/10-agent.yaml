@@ -1,0 +1,26 @@
+apiVersion: agentstration.io/v1
+kind: Agent
+metadata: { name: investigation-assistant }
+definition:
+  displayName: Investigation assistant
+  handler: prompt-agent
+  instructions: Use the available references to answer questions about the investigation.
+  modelProfile: { name: reasoning-default, scopeRef: /instance }
+  runtimeProfile: { name: maf-builtin, scopeRef: /instance }
+  knowledgeRequirements:
+    - key: investigation
+      required: true
+      binding: { name: investigations-local }
+      version: 1.0.0
+      operations: [{ unit: documentation, name: list }]
+  privateStoreRequirements:
+    - key: notes
+      knowledgeKey: investigation
+      profile: { name: investigation-content }
+      version: 1.0.0
+      policy:
+        visibility: private
+        lifetime: contextual
+        contextScope: runtimeRun
+        isolation: perInitiatorRun
+      operations: [{ operation: list, profile: asc.content/1, profileVersion: 1.0.0 }]

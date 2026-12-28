@@ -18,27 +18,12 @@ public static class AgentFrameworkChatOptionsMapper
             TopK = execution?.TopK ?? generation.TopK,
             MaxOutputTokens = execution?.MaxOutputTokens ?? generation.MaxOutputTokens,
             Seed = execution?.Seed ?? generation.Seed,
-            StopSequences = execution?.StopSequences?.ToList() ?? generation.StopSequences?.ToList(),
-            ResponseFormat = MapOutput(model?.Output)
+            StopSequences = execution?.StopSequences?.ToList() ?? generation.StopSequences?.ToList()
         };
-        if (model?.Output is { Format: ModelOutputFormat.JsonSchema, Strict: true })
-        {
-            options.AdditionalProperties ??= [];
-            options.AdditionalProperties["json_schema_strict"] = true;
-        }
+        model?.ApplyOutputOptions(options);
         MapReasoning(options, model?.Reasoning);
         return options;
     }
-
-    private static ChatResponseFormat? MapOutput(ModelOutputOptions? output) => output?.Format switch
-    {
-        null => null,
-        ModelOutputFormat.Text => ChatResponseFormat.Text,
-        ModelOutputFormat.JsonObject => ChatResponseFormat.Json,
-        ModelOutputFormat.JsonSchema when output.JsonSchema is { } schema => ChatResponseFormat.ForJsonSchema(schema, "agentstration_output"),
-        ModelOutputFormat.JsonSchema => throw new InvalidOperationException("A JSON schema is required for JsonSchema output."),
-        _ => throw new ArgumentOutOfRangeException(nameof(output))
-    };
 
     private static void MapReasoning(ChatOptions options, ModelReasoningOptions? reasoning)
     {

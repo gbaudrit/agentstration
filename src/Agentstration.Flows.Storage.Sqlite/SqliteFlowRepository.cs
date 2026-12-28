@@ -52,7 +52,7 @@ internal sealed class FlowDocument
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contextFactory, TimeProvider timeProvider, IFlowPayloadPersistence? payloads = null) : IFlowRepository
+public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contextFactory, TimeProvider timeProvider, IFlowPayloadPersistence? payloads = null) : IFlowRepository
 {
     private const string DefinitionKind = "definition";
     private const string VersionKind = "version";
@@ -61,13 +61,14 @@ public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contex
     private const string RunEventKind = "runEvent";
     private const string InputRequestKind = "inputRequest";
     private const string ToolResponseKind = "toolResponse";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await context.Database.EnsureCreatedAsync(cancellationToken);
         await MigrateLegacyDefinitionScopesAsync(context, cancellationToken);
+        await MinimizeLegacyAgentAdoptionReceiptsAsync(context, cancellationToken);
     }
 
     public async Task<StoredFlow> CreateAsync(FlowResource definition, CancellationToken cancellationToken)
@@ -148,11 +149,9 @@ public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contex
             ?? throw new FlowNotFoundException(id);
         if (expectedETag is not null && !string.Equals(definition.ETag, expectedETag, StringComparison.Ordinal))
             throw new FlowConcurrencyException("The supplied ETag does not match the current Flow version.");
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var removable = await context.Documents.Where(value =>
-            value.Key.StartsWith(flowPrefix)
-            && (value.Kind == DefinitionKind || value.Kind == VersionKind)).ToArrayAsync(cancellationToken);
-        context.Documents.RemoveRange(removable);
+        var versions = await VersionDocuments(context, scopeRef, id).ToArrayAsync(cancellationToken);
+        context.Documents.RemoveRange(versions);
+        context.Documents.Remove(definition);
         await SaveUpdateAsync(context, cancellationToken);
     }
 
@@ -176,11 +175,26 @@ public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contex
     public async Task<IReadOnlyList<StoredFlowVersion>> ListVersionsExactAsync(ResourceScopeRef scopeRef, FlowId id, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var flowPrefix = FlowPrefix(scopeRef, id);
-        var documents = await context.Documents.AsNoTracking().Where(value => value.Key.StartsWith(flowPrefix) && value.Kind == VersionKind)
+        var documents = await VersionDocuments(context, scopeRef, id).AsNoTracking()
             .OrderBy(value => value.Version).ToArrayAsync(cancellationToken);
         return documents.Select(ToVersion).ToArray();
     }
+
+    public async Task<FlowVersionPage> ListVersionsPageExactAsync(ResourceScopeRef scopeRef, FlowId id,
+        int skip, int take, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(skip);
+        ArgumentOutOfRangeException.ThrowIfLessThan(take, 1);
+        take = Math.Min(take, 200);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await VersionDocuments(context, scopeRef, id).AsNoTracking()
+            .OrderBy(value => value.Version).Skip(skip).Take(take + 1).ToArrayAsync(cancellationToken);
+        return new(documents.Take(take).Select(ToVersion).ToArray(), documents.Length > take);
+    }
+
+    private static IQueryable<FlowDocument> VersionDocuments(FlowDbContext context, ResourceScopeRef scopeRef, FlowId id) =>
+        context.Documents.Where(value => value.ScopeRef == scopeRef.Value && value.Namespace == id.Namespace.Value
+            && value.Kind == VersionKind && value.FlowId == id.Value);
 
     public async Task<StoredFlowRun> CreateRunAsync(FlowRun run, CancellationToken cancellationToken)
     {
@@ -257,6 +271,63 @@ public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contex
             var scopeRef = ResourceScopeRef.Parse(value.ScopeRef);
             return new FlowRunKey(scopeRef, value.Key[RunKey(scopeRef, string.Empty).Length..]);
         }).ToArray();
+    }
+
+    public async Task<FlowRunPage> ListRunsByAgentBindingAsync(FlowRunAgentBindingQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.AgentUid == Guid.Empty || query.Take is < 1 or > 100)
+            throw new ArgumentException("A bounded attested Agent identity is required.", nameof(query));
+        var scope = query.Invocation;
+        var uid = query.AgentUid.ToString("D");
+        var revision = query.RevisionUid?.ToString("D") ?? "";
+        var generation = query.Generation ?? -1;
+        var hash = query.DefinitionHash ?? "";
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await context.Documents.FromSqlInterpolated($"""
+            SELECT * FROM "FlowResources"
+            WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "Kind" = 'run'
+              AND "TenantId" = {scope.TenantId} AND "PrincipalId" = {scope.PrincipalId}
+              AND COALESCE(json_extract("Payload", '$.scope.logicalScopeRef'), "ScopeRef") = {scope.AccessScopeRef.Value}
+              AND EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract("Payload", '$.runtimeBindings'), '[]')) AS binding
+                WHERE json_extract(binding.value, '$.agentUid') = {uid}
+                  AND json_extract(binding.value, '$.agentScopeRef') = {query.AgentOwner.Value}
+                  AND COALESCE(json_extract(binding.value, '$.agentNamespace'), 'default') = {query.AgentNamespace.Value}
+                  AND LENGTH(json_extract(binding.value, '$.participantId')) BETWEEN 1 AND 160
+                  AND json_extract(binding.value, '$.revisionUid') IS NOT NULL AND json_extract(binding.value, '$.revisionUid') <> '00000000-0000-0000-0000-000000000000'
+                  AND ({revision} = '' OR json_extract(binding.value, '$.revisionUid') = {revision})
+                  AND ({generation} = -1 OR json_extract(binding.value, '$.agentGeneration') = {generation})
+                  AND ({hash} = '' OR json_extract(binding.value, '$.definitionHash') = {hash}))
+              AND ("UpdatedAt" >= {query.WindowStart.UtcTicks} OR "Status" NOT IN ({(int)FlowRunStatus.Succeeded},{(int)FlowRunStatus.Failed},{(int)FlowRunStatus.Cancelled},{(int)FlowRunStatus.TimedOut}))
+            ORDER BY "UpdatedAt" DESC, "Key" DESC LIMIT {query.Take + 1}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return new(documents.Take(query.Take).Select(ToRun).ToArray(), documents.Length > query.Take);
+    }
+
+    public async Task<FlowRunPage> ListRunsByIdentityAsync(FlowRunIdentityQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.ResourceUid == Guid.Empty || query.Take is < 1 or > 200)
+            throw new ArgumentException("A bounded exact Flow identity is required.", nameof(query));
+        var scope = query.Invocation;
+        var uid = query.ResourceUid.ToString("D");
+        var version = query.Version ?? "";
+        var hash = query.DefinitionHash ?? "";
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var documents = await context.Documents.FromSqlInterpolated($"""
+            SELECT * FROM "FlowResources"
+            WHERE "ScopeRef" = {scope.ScopeRef.Value} AND "Kind" = 'run'
+              AND "TenantId" = {scope.TenantId} AND "PrincipalId" = {scope.PrincipalId}
+              AND "Namespace" = {query.Namespace.Value}
+              AND json_extract("Payload", '$.definitionSnapshot.scopeRef') = {query.DefinitionOwner.Value}
+              AND json_extract("Payload", '$.definitionSnapshot.resourceUid') = {uid}
+              AND ({version} = '' OR "Version" = {version})
+              AND COALESCE(json_extract("Payload", '$.scope.logicalScopeRef'), "ScopeRef") = {scope.AccessScopeRef.Value}
+              AND ({hash} = '' OR json_extract("Payload", '$.definitionSnapshot.definitionHash') = {hash})
+              AND ("UpdatedAt" >= {query.WindowStart.UtcTicks} OR "Status" NOT IN ({(int)FlowRunStatus.Succeeded},{(int)FlowRunStatus.Failed},{(int)FlowRunStatus.Cancelled},{(int)FlowRunStatus.TimedOut}))
+            ORDER BY "UpdatedAt" DESC, "Key" DESC LIMIT {query.Take + 1}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return new(documents.Take(query.Take).Select(ToRun).ToArray(), documents.Length > query.Take);
     }
 
     public async Task<IReadOnlyList<FlowRunKey>> ListRunKeysAsync(int skip, int take, CancellationToken cancellationToken)
@@ -401,6 +472,21 @@ public sealed class SqliteFlowRepository(IDbContextFactory<FlowDbContext> contex
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var documents = await context.Documents.AsNoTracking().Where(value => value.ScopeRef == executionScopeRef.Value && value.Kind == RunEventKind && value.FlowId == runId).OrderBy(value => value.Key).ToArrayAsync(cancellationToken);
         return documents.Select(document => Deserialize<FlowRunEvent>(document)).Where(runEvent => runEvent.Sequence > afterSequence).ToArray();
+    }
+
+    public async Task<IReadOnlyList<FlowRunEvent>> ReadRunEventPageAsync(ResourceScopeRef executionScopeRef, string runId,
+        long afterSequence, int take, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var limit = Math.Clamp(take, 1, 1000);
+        // Event versions store the sequence, including rows with legacy key prefixes.
+        var documents = await context.Documents.FromSql($"""
+            SELECT * FROM "FlowResources"
+            WHERE "ScopeRef" = {executionScopeRef.Value} AND "Kind" = {RunEventKind} AND "FlowId" = {runId}
+                AND CAST("Version" AS INTEGER) > {afterSequence}
+            ORDER BY CAST("Version" AS INTEGER) LIMIT {limit}
+            """).AsNoTracking().ToArrayAsync(cancellationToken);
+        return documents.Select(Deserialize<FlowRunEvent>).ToArray();
     }
 
     public async Task<StoredInputRequest> CreateInputRequestAsync(InputRequest request, CancellationToken cancellationToken)

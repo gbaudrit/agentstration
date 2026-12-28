@@ -54,8 +54,8 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
                 source.Value.Kind),
                 [new(tenantScope, [ResourceAccessAction.Discover, ResourceAccessAction.Use], true)]), null, default);
 
-        var knowledge = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
-        async Task<StoredResource<KnowledgeSourceResource>> CreateAsync(ResourceScopeRef scope, string name)
+        var knowledge = factory.Services.GetRequiredService<ProjectionCompositionService>();
+        async Task<StoredResource<ProjectionResource>> CreateAsync(ResourceScopeRef scope, string name)
         {
             using var ownerScope = scope.Kind switch
             {
@@ -64,10 +64,10 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
                 ResourceScopeKind.Workspace => factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context),
                 _ => throw new InvalidOperationException($"Unsupported scope '{scope}'.")
             };
-            return await knowledge.CreateAsync(new KnowledgeSourceResource
+            return await knowledge.CreateAsync(new ProjectionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = KnowledgeResourceKinds.KnowledgeSource,
+                Kind = KnowledgeResourceKinds.Projection,
                 Metadata = new() { Name = name },
                 ScopeRef = scope,
                 Definition = new()
@@ -104,8 +104,8 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
             foreach (var sourceInContext in new[] { instance.Value, tenant.Value })
             {
                 SelectConsoleContext(client, sourceInContext.ScopeRef!.Value);
-                var route = $"/api/knowledgesources/{sourceInContext.Name}";
-                foreach (var suffix in new[] { "", "/readiness", "/projections", "/snapshots" })
+                var route = $"/api/projections/{sourceInContext.Name}";
+                foreach (var suffix in new[] { "", "/readiness", "/runs", "/snapshots" })
                 {
                     using var response = await client.GetAsync(route + suffix);
                     Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, $"{route}{suffix} {await response.Content.ReadAsStringAsync()}");
@@ -118,9 +118,9 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
         }
 
         using (var client = factory.CreateClient())
-        using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/knowledgesources")
+        using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/projections")
         {
-            Content = JsonContent.Create(new CreateKnowledgeSourceRequest(
+            Content = JsonContent.Create(new CreateProjectionRequest(
                 "api-instance-knowledge", instance.Value.Definition, ScopeRef: instanceScope))
         })
         {
@@ -128,7 +128,7 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
             using var response = await client.SendAsync(request);
             Assert.AreEqual(HttpStatusCode.Created, response.StatusCode,
                 await response.Content.ReadAsStringAsync());
-            var apiCreated = await response.Content.ReadFromJsonAsync<KnowledgeSourceResource>();
+            var apiCreated = await response.Content.ReadFromJsonAsync<ProjectionResource>();
             Assert.AreEqual(instanceScope, apiCreated?.ScopeRef);
             StringAssert.Contains(response.Headers.Location?.OriginalString ?? string.Empty,
                 Uri.EscapeDataString(instanceScope.Value));
@@ -198,7 +198,7 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
             _ = await store.PutExactAsync(otherScope, Projection("projection-b", otherWorkspaceId),
                 null, true, default);
         var projections = factory.Services.GetRequiredService<KnowledgeProjectionService>();
-        var sourceId = new KnowledgeSourceId(instance.Value.Name, instance.Value.Namespace, instanceScope);
+        var sourceId = new ProjectionId(instance.Value.Name, instance.Value.Namespace, instanceScope);
         Assert.AreEqual("projection-a", (await projections.ListAsync(sourceId, default)).Single().Name);
         using (contextScopes.Push(context with { WorkspaceId = otherWorkspaceId }))
         {
@@ -340,11 +340,11 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
         Assert.IsNotNull(durable);
         Assert.AreEqual("text/html", durable.Value.Receipt.MediaType);
 
-        var knowledgeSource = await factory.Services.GetRequiredService<KnowledgeSourceManagementService>().CreateAsync(
-            new KnowledgeSourceResource
+        var knowledgeSource = await factory.Services.GetRequiredService<ProjectionCompositionService>().CreateAsync(
+            new ProjectionResource
             {
                 ApiVersion = ResourceApiVersions.CoreV1,
-                Kind = KnowledgeResourceKinds.KnowledgeSource,
+                Kind = KnowledgeResourceKinds.Projection,
                 Metadata = new() { Name = "web-knowledge" },
                 ScopeRef = scope,
                 Definition = new()
@@ -370,7 +370,7 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
 
         using var client = factory.CreateClient();
         using var projectionResponse = await client.PostAsJsonAsync(
-            $"/api/knowledgesources/{knowledgeSource.Value.Name}/projections",
+            $"/api/projections/{knowledgeSource.Value.Name}/runs",
             new StartKnowledgeProjectionRequest());
         Assert.AreEqual(HttpStatusCode.Accepted, projectionResponse.StatusCode,
             await projectionResponse.Content.ReadAsStringAsync());
@@ -385,7 +385,7 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
         Assert.IsNotNull(projection.SnapshotName);
 
         using var secondProjectionResponse = await client.PostAsJsonAsync(
-            $"/api/knowledgesources/{knowledgeSource.Value.Name}/projections",
+            $"/api/projections/{knowledgeSource.Value.Name}/runs",
             new StartKnowledgeProjectionRequest());
         Assert.AreEqual(HttpStatusCode.Accepted, secondProjectionResponse.StatusCode,
             await secondProjectionResponse.Content.ReadAsStringAsync());
@@ -402,8 +402,34 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
         var publishedSnapshots = await snapshotService.ListAsync(new(knowledgeSource.Value.Name), default);
         Assert.HasCount(2, publishedSnapshots);
 
+        var firstSnapshot = publishedSnapshots.Single(view => view.Snapshot.Name == projection.SnapshotName).Snapshot;
+        Assert.AreEqual(projection.Uid, firstSnapshot.ProjectionUid);
+        Assert.AreEqual(projection.ProjectionFlowRunId, firstSnapshot.ProjectionFlowRunId);
+        Assert.AreEqual(projection.ProjectionFlow.Version, firstSnapshot.ProjectionFlow.Version);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(firstSnapshot.ProjectionFlow.DefinitionHash));
+        Assert.AreEqual(projection.ProjectionFlow.DefinitionHash, firstSnapshot.ProjectionFlow.DefinitionHash);
+
+        var input = firstSnapshot.ProjectionInputs.Single(item => item.BindingName == "primary");
+        Assert.AreEqual(primary.Acquisition.Uid, input.AcquisitionUid);
+        Assert.AreEqual(primary.Source.Uid, input.DataSourceUid);
+        Assert.AreEqual(primary.Acquisition.FlowRunId, input.AcquisitionFlowRunId);
+        var recorded = input.AcquisitionComposition.Deserialize<ResolvedDataSourceAcquisitionComposition>();
+        Assert.IsNotNull(recorded);
+        var acquired = primary.Acquisition.Composition!;
+        Assert.AreEqual(acquired.Profile.Uid, recorded.Profile.Uid);
+        Assert.AreEqual(acquired.Profile.ScopeRef, recorded.Profile.ScopeRef);
+        Assert.AreEqual(acquired.Profile.Namespace, recorded.Profile.Namespace);
+        Assert.AreEqual(acquired.Profile.Name, recorded.Profile.Name);
+        Assert.AreEqual(acquired.Profile.Generation, recorded.Profile.Generation);
+        Assert.AreEqual(acquired.Profile.Version, recorded.Profile.Version);
+        Assert.AreEqual(acquired.Profile.DefinitionHash, recorded.Profile.DefinitionHash);
+        Assert.AreEqual(acquired.Profile.DependencyHash, recorded.Profile.DependencyHash);
+        Assert.AreEqual(acquired.Flow.Version, recorded.Flow.Version);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(recorded.Flow.DefinitionHash));
+        Assert.AreEqual(acquired.Flow.DefinitionHash, recorded.Flow.DefinitionHash);
+
         using var searchResponse = await client.PostAsJsonAsync(
-            $"/api/knowledgesources/{knowledgeSource.Value.Name}/search",
+            $"/api/projections/{knowledgeSource.Value.Name}/search",
             new SearchKnowledgeRequest { Query = "shared", Limit = 10 });
         Assert.AreEqual(HttpStatusCode.OK, searchResponse.StatusCode,
             await searchResponse.Content.ReadAsStringAsync());
@@ -434,11 +460,11 @@ public sealed class KnowledgeSourceApiTests : ModelManagementApiTestBase
                     Configuration = JsonSerializer.SerializeToElement(new { artifactIds = new[] { "artifact-1" } })
                 }
             }, default);
-        var sources = factory.Services.GetRequiredService<KnowledgeSourceManagementService>();
-        var created = await sources.CreateAsync(new KnowledgeSourceResource
+        var sources = factory.Services.GetRequiredService<ProjectionCompositionService>();
+        var created = await sources.CreateAsync(new ProjectionResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
-            Kind = KnowledgeResourceKinds.KnowledgeSource,
+            Kind = KnowledgeResourceKinds.Projection,
             Metadata = new() { Name = "projected-knowledge" },
             ScopeRef = scope,
             Definition = new()

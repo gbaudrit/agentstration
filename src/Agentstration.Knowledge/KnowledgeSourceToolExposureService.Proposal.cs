@@ -1,17 +1,17 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Agentstration.DataSpaces;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
 using Agentstration.Storage.Contracts;
+using Agentstration.Stores;
 
 namespace Agentstration.Knowledge;
 
 public sealed partial class KnowledgeSourceToolExposureService
 {
-    public async Task<KnowledgeSourceToolProposal> ProposeAsync(KnowledgeSourceId id, CancellationToken ct)
+    public async Task<KnowledgeSourceToolProposal> ProposeAsync(ProjectionId id, CancellationToken ct)
     {
         var scope = KnowledgeOperationalRead.AdministrativeScope(requestContext) ?? CurrentWorkspaceScope();
         var source = (await sources.ResolveForUseAsync(id, scope, ct)).Value;
@@ -21,6 +21,7 @@ public sealed partial class KnowledgeSourceToolExposureService
         try { if (snapshots is not null) active = await snapshots.GetActiveAsync(id, ct); }
         catch (Agentstration.Identity.Contracts.AuthorizationDeniedException) { /* Configuration remains inspectable without Snapshot metadata permission. */ }
         var currentSnapshot = active?.Snapshot.KnowledgeSourceGeneration == source.Generation ? active.Snapshot : null;
+        var canProduceSnapshot = source.CanProduceSnapshot;
         var tools = new List<KnowledgeToolProposal>();
         Add(KnowledgeSourceOperation.Describe, null, source.Definition.DisplayName, source.Definition.Description, null);
         Add(KnowledgeSourceOperation.GetStatus, null, source.Definition.DisplayName, source.Definition.Description, null);
@@ -99,7 +100,7 @@ public sealed partial class KnowledgeSourceToolExposureService
             if (structured is not null && KnowledgeAccessService.ContributionModel(source, selection) is { } model)
             {
                 try { description = await structured.DescribeModelAsync(model.Space, model.Set, new(scope, source.Address), ct); }
-                catch (DataSpaceException error) { capabilityIssue = error.Code; }
+                catch (StoreException error) { capabilityIssue = error.Code; }
             }
             Add(KnowledgeSourceOperation.Describe, selection, name, businessDescription, issue, description);
             var members = currentSnapshot?.Artifacts.Where(a => KnowledgeContributions.FromSnapshot(currentSnapshot, a) == selection).ToArray();
@@ -112,8 +113,11 @@ public sealed partial class KnowledgeSourceToolExposureService
                 || a.MediaType.Contains("yaml", StringComparison.OrdinalIgnoreCase));
             var readIssue = issue ?? (!hasText ? "knowledge_contribution_text_unsupported" : null)
                 ?? (source.Definition.Output?.Rule.Read == false ? "knowledge_read_unsupported" : null);
-            Add(KnowledgeSourceOperation.Read, selection, name, businessDescription, readIssue);
-            Add(KnowledgeSourceOperation.SearchRegex, selection, name, businessDescription, readIssue);
+            if (canProduceSnapshot)
+            {
+                Add(KnowledgeSourceOperation.Read, selection, name, businessDescription, readIssue);
+                Add(KnowledgeSourceOperation.SearchRegex, selection, name, businessDescription, readIssue);
+            }
             if (description is not null || capabilityIssue is not null)
                 Add(KnowledgeSourceOperation.StructuredQuery, selection, name, businessDescription,
                     issue ?? capabilityIssue ?? (description is not { Policy.Query: true, Capabilities.ImmutablePublications: true }

@@ -20,16 +20,19 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Runtime.Integration.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Stores.Integration.Tests" />
     <InternalsVisibleTo Include="Agentstration.Awp.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Scenarios.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Execution.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Api.Flows.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Resources.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.DataSources.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.DataSources.Rss.Tests" />
     <InternalsVisibleTo Include="Agentstration.Api.Artifacts.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Api.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Models.Api.Tests" />
+    <InternalsVisibleTo Include="Agentstration.SystemGraph.Api.Tests" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,122 @@
+name: "Security review — Stage"
+description: "Coordinate and record scoped security assurance for an implementation Feature."
+title: "CAPABILITY security review"
+type: "Stage"
+labels:
+  - "technical-task"
+body:
+  - type: "markdown"
+    attributes:
+      value: "Replace CAPABILITY with the explicit Feature capability (e.g. Store management security review). Use native Stage as a Sub-issue of the Feature, with a single native Blocked by dependency on its implementation Stage. Keep the same milestone when assigned. The Stage owner selects relevant Review Tasks directly or in justified optional native Task Groups using task-group.yml, and verifies their evidence; do not mechanically create every Review Task. Run independently of UX review when applicable. Remain In progress throughout review, correction and re-review. Coordinate confirmed defects via the Feature Remediation Stage, not by reopening completed implementation for new findings. Review only authorized repository source, documented design, configuration, approved deterministic local fixtures and existing CI evidence. Do not perform intrusive or external testing, retrieve secrets, expose sensitive data or publish exploit details. Refer sensitive findings privately through approved maintainer channels."
+  - type: "input"
+    id: "feature"
+    attributes:
+      label: "Parent Feature"
+      description: "Link the native parent Feature by issue number."
+    validations:
+      required: true
+  - type: "input"
+    id: "implementation"
+    attributes:
+      label: "Implementation Stage"
+      description: "Link the implementation Stage by issue number; set the native Blocked by relationship."
+    validations:
+      required: true
+  - type: "input"
+    id: "owner"
+    attributes:
+      label: "Responsible reviewer"
+      description: "Identify the authorized Stage owner; prefer independence from implementation and record limitations."
+    validations:
+      required: true
+  - type: "dropdown"
+    id: "area"
+    attributes:
+      label: "Area"
+      description: "The affected Agentstration component."
+      options:
+        - "Console"
+        - "API"
+        - "Runtime"
+        - "Workplace"
+        - "Providers"
+        - "Deployment"
+        - "Documentation"
+        - "Cross-cutting"
+    validations:
+      required: true
+  - type: "textarea"
+    id: "scope"
+    attributes:
+      label: "Scope"
+      description: "Define changed components, requirements, authorized repository boundaries and designated delivery branch."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "exclusions"
+    attributes:
+      label: "Out of scope"
+      description: "Record excluded areas, rationale and any review limitations. Do not assume exclusions without evidence."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "selection"
+    attributes:
+      label: "Review Task selection"
+      description: "Select relevant specialized issue forms and link their native Review Task issues once created. Record justification for every omitted area."
+      value: |-
+        - [ ] Authorization review — security-review-authorization.yml — Review Task link / applicability
+        - [ ] Isolation review — security-review-isolation.yml — Review Task link / applicability
+        - [ ] Data protection review — security-review-data-protection.yml — Review Task link / applicability
+        - [ ] Input validation review — security-review-input-validation.yml — Review Task link / applicability
+        - [ ] Trust boundary review — security-review-trust-boundary.yml — Review Task link / applicability
+        - [ ] Execution safety review — security-review-execution-safety.yml — Review Task link / applicability
+        - [ ] Dependency review — security-review-dependency.yml — Review Task link / applicability
+        - [ ] Secrets review — security-review-secrets.yml — Review Task link / applicability
+        - [ ] Auditability review — security-review-auditability.yml — Review Task link / applicability
+    validations:
+      required: true
+  - type: "textarea"
+    id: "acceptance-criteria"
+    attributes:
+      label: "Acceptance criteria"
+      description: "Preserve these mandatory conditions; add Feature-specific conditions if needed."
+      value: |-
+        - [ ] Document the scope, responsible reviewer, designated delivery branch, selected Review Task forms and exclusions.
+        - [ ] Establish the native Stage dependency and attach each selected Review Task directly or beneath its optional Task Group as a native Sub-issue.
+        - [ ] Verify all required Task Groups, Review Task outcomes and their evidence against the same reviewed revision; record explicit rationale for exclusions.
+        - [ ] Resolve blocking findings through the Feature Remediation Stage and re-review affected changes against the accepted candidate revision, or record the maintainer's explicit scoped exception and remaining risk.
+        - [ ] Record the consolidated conclusion, reviewed commit, evidence and limitations; link the final Feature delivery PR when known.
+        - [ ] Reassess and reopen affected review work if material changes invalidate the reviewed baseline.
+        - [ ] Stay within authorized repository evidence and approved deterministic local fixtures; record sanitized references only and escalate sensitive findings privately.
+    validations:
+      required: true
+  - type: "textarea"
+    id: "result"
+    attributes:
+      label: "Review result"
+      description: "Update this structured result at completion. Pending is not a successful review. Stage closure requires verified Review Task results and acceptance criteria; integration into the designated Feature delivery target is a separate Feature gate."
+      value: |-
+        ```yaml
+        review:
+          template: ".github/ISSUE_TEMPLATE/security-review-stage.yml"
+          targetCommit: pending
+          conclusion: pending # pending | passed | findings | incomplete
+          tasksReviewed: []
+          evidence: []
+          findings: []
+          limitations: []
+        ```
+
+        Pending until the review has been executed. Replace pending with the verified reviewed revision and conclusion. For findings, record abstract impact, sanitized evidence reference, remediation, disposition and follow-up issue if needed; do not include sensitive details. Required evidence missing means incomplete, not passed. Unresolved blocking findings prevent closure unless the maintainer records an explicit scoped exception and remaining risk.
+    validations:
+      required: true
+  - type: "checkboxes"
+    id: "checks"
+    attributes:
+      label: "Preliminary checks"
+      options:
+        - label: "I searched for an existing issue before creating this one."
+          required: true
+        - label: "I will preserve the template's mandatory review objectives and completion criteria."
+          required: true

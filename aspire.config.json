@@ -1,0 +1,8 @@
+{
+  "appHost": {
+    "path": "src/Agentstration.AppHost/Agentstration.AppHost.csproj"
+  },
+  "sdk": {
+    "version": "17.0.2"
+  }
+}

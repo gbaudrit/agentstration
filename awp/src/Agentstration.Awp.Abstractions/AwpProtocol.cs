@@ -5,7 +5,8 @@ namespace Agentstration.Awp.Abstractions;
 
 public static class AwpProtocol
 {
-    public const string Version = "1.0";
+    public const string ExecutionSuspendedCode = "assignment_execution_suspended";
+    public const string Version = "1.1";
     public const string BasePath = "/api/awp/v1";
     public const string RegistrationPath = BasePath + "/workers/register";
     public const string ClaimPath = BasePath + "/assignments/claim";
@@ -27,6 +28,8 @@ public static class AwpProtocol
     public const string CleanupFlowArtifactPath = BasePath + "/assignments/flow-artifacts/cleanup";
     public const string StoreArtifactPath = BasePath + "/assignments/artifacts";
     public const string GetArtifactPath = BasePath + "/assignments/artifacts/get";
+    public const string ReadCollectionPagePath = BasePath + "/assignments/process/page";
+    public const string ReviewAgentConstraintsPath = BasePath + "/assignments/agent-constraints/review";
     public const string CloseProcessPath = BasePath + "/assignments/process/close";
     public const string CreateChildFlowPath = BasePath + "/assignments/child-flows";
 

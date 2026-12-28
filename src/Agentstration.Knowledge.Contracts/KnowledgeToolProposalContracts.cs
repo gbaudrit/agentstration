@@ -71,7 +71,7 @@ public sealed record KnowledgeContributionDescription(KnowledgeContributionSelec
     public IReadOnlyList<JsonElement> RecordSchemas { get; init; } = [];
     public IReadOnlyList<KnowledgeQueryablePublication> Publications { get; init; } = [];
 }
-public sealed record KnowledgeQueryablePublication(Guid DataSpaceUid, Guid ModelRevisionUid, Guid EntitySetUid,
+public sealed record KnowledgeQueryablePublication(Guid StoreUid, Guid ModelRevisionUid, Guid EntitySetUid,
     string? PublicationId, string? PublicationDigest, string? MappingDigest, int? MemberCount,
     StorageDocumentDescription Contract)
 {

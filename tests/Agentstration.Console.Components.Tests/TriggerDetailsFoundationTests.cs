@@ -105,7 +105,7 @@ public sealed class TriggerDetailsFoundationTests
         Assert.IsNull(page.FindComponent<ResourceDetailsTemplate>().Instance.DefinitionReadOnlyReason, "Logical Instance context must not lock its physical operational Workspace resource.");
         Assert.AreEqual(ResourceScopeRef.Workspace(Workspace), frame.Resource!.ScopeRef);
         StringAssert.Contains(page.Find("[data-testid=trigger-identity-summary]").TextContent, "reviewed");
-        CollectionAssert.AreEqual(new[] { "overview", "definition/identity", "definition/configuration", "history", "execution", "access", "yaml" }, page.FindAll("[data-resource-section]").Select(value => value.GetAttribute("data-resource-section")).ToArray());
+        CollectionAssert.AreEqual(new[] { "overview", "definition/identity", "definition/configuration", "history", "execution", "relations", "access", "yaml" }, page.FindAll("[data-resource-section]").Select(value => value.GetAttribute("data-resource-section")).ToArray());
         Assert.IsTrue(page.Markup.IndexOf("resource-overview-metrics", StringComparison.Ordinal) < page.Markup.IndexOf("trigger-identity-summary", StringComparison.Ordinal));
         await Select(page, "definition/identity"); page.WaitForElement("[data-testid=trigger-display-name]");
         var form = page.FindComponent<ResourceDefinitionForm>().Instance;

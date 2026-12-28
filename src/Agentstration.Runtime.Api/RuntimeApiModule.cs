@@ -12,6 +12,7 @@ public static class RuntimeApiModule
     public static IEndpointRouteBuilder MapRuntimeApi(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapAgentstrationRuntimeApi();
+        Agentstration.Web.Api.Runtime.RuntimeToolInputsEndpoint.MapFlow(endpoints);
         endpoints.MapAwpRuntimeWorkerEndpoints();
         RuntimeObservabilityEndpoints.Map(endpoints);
         RuntimeProfileEndpoints.Map(endpoints.MapGroup("/api/runtimeprofiles"));

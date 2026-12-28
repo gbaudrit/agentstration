@@ -1,0 +1,8 @@
+apiVersion: agentstration.io/v1
+kind: BootstrapProfile
+metadata:
+  name: knowledge-memory-offline
+definition:
+  displayName: Offline Knowledge and Store example
+  description: Publishes a local Store profile, a Knowledge contract and its local binding.
+  targetScope: instance

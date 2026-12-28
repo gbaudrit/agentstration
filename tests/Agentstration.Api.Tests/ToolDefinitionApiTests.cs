@@ -306,6 +306,51 @@ public sealed class ToolDefinitionApiTests : ModelManagementApiTestBase
     }
 
     [TestMethod]
+    public async Task RejectedPolicyLeavesThePublishedVersionAndDraftAvailableForCorrection()
+    {
+        await using var factory = Factory();
+        var context = await GetBootstrapContextAsync(factory);
+        using var requestScope = factory.Services.GetRequiredService<IRequestContextScopeFactory>().Push(context);
+        var contract = await CreatePublishedFlowAsync(factory.Services, context, "policy-flow");
+        var original = Properties("Send notification", "policy-flow", contract.Input, contract.Output);
+        using var client = factory.CreateClient();
+        using var created = await client.PostAsJsonAsync("/api/tooldefinitions", new CreateToolDefinitionRequest("policy.send", original));
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
+        const string path = "/api/tooldefinitions/policy.send";
+        var policy = new ToolExecutionPolicy
+        {
+            Mode = ToolExecutionMode.Deferred,
+            AttemptTimeout = TimeSpan.FromSeconds(75),
+            TotalTimeout = TimeSpan.FromSeconds(600)
+        };
+        using var rejected = await PublishAsync(policy with { TotalTimeout = TimeSpan.FromSeconds(10) });
+        Assert.AreEqual(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
+        var problem = await rejected.Content.ReadFromJsonAsync<JsonElement>();
+        StringAssert.EndsWith(problem.GetProperty("type").GetString(), "tool_definition_timeout_invalid");
+        var retained = await client.GetFromJsonAsync<ValueResponse<ToolDefinitionVersionResource>>(path + "/versions");
+        Assert.AreEqual(original.Execution, retained!.Value.Single().Definition.Execution);
+
+        using var accepted = await PublishAsync(policy);
+        Assert.AreEqual(HttpStatusCode.OK, accepted.StatusCode, await accepted.Content.ReadAsStringAsync());
+        var draft = await client.GetFromJsonAsync<ToolDefinitionResource>(path);
+        Assert.AreEqual(policy, draft!.Definition.Execution);
+        var versions = await client.GetFromJsonAsync<ValueResponse<ToolDefinitionVersionResource>>(path + "/versions");
+        Assert.HasCount(2, versions!.Value);
+        Assert.AreEqual(original.Execution, versions.Value.Single(v => v.Definition.Version == "1.0.0").Definition.Execution);
+        Assert.AreEqual(policy, versions.Value.Single(v => v.Definition.Version == "1.1.0").Definition.Execution);
+
+        async Task<HttpResponseMessage> PublishAsync(ToolExecutionPolicy execution)
+        {
+            using var update = new HttpRequestMessage(HttpMethod.Put, path)
+            {
+                Content = JsonContent.Create(new PutToolDefinitionRequest(original with { Version = "1.1.0", Execution = execution }))
+            };
+            update.Headers.IfMatch.Add(created.Headers.ETag!);
+            return await client.SendAsync(update);
+        }
+    }
+
+    [TestMethod]
     public async Task ToolDefinitionCrudMaterializesInternalProviderAndGovernedTool()
     {
         await using var factory = Factory();

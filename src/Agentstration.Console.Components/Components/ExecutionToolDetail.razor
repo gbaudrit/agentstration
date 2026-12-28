@@ -30,6 +30,12 @@
         </div>
     </header>
     <div class="tool-attempt-body">
+        @if (Call.AcquisitionFlowRunId is { } acquisitionFlow && Call.AcquisitionId is { } acquisition)
+        {
+            <p class="tool-attempt-line"><UiIcon Name="database" />
+                <a class="resource-name-link" href="@AcquisitionUrl(acquisitionFlow)">@T("AcquisitionFlow", acquisition)</a>
+            </p>
+        }
         @if (Call.Error is not null)
         {
             <p class="tool-attempt-line tool-attempt-error"><TablerIcon Name="alert-circle" /><span>@Call.Error</span></p>
@@ -115,6 +121,8 @@
 
     private string GovernanceUrl => ResourceOwnershipContext.PreserveNavigation(
         $"/tool-governance/{(Owner == ToolExecutionOwnerKind.FlowRun ? "flow" : "runtime")}/{Uri.EscapeDataString(RunId)}?scopeRef={Uri.EscapeDataString(Scope.Value)}&toolCallId={Uri.EscapeDataString(Call.CallId)}&invocationId={Uri.EscapeDataString(Call.InvocationId)}", Services);
+    private string AcquisitionUrl(string flowRunId) => ResourceOwnershipContext.PreserveNavigation(
+        $"/flow-runs/{Uri.EscapeDataString(flowRunId)}?scopeRef={Uri.EscapeDataString(Scope.Value)}", Services);
     private static string Preview(string value) => value.Length > 8192 ? value[..8192] + "…" : value;
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
 }

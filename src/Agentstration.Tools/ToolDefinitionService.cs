@@ -383,50 +383,56 @@ public sealed partial class ToolDefinitionService(
         }, null, true, cancellationToken);
     }
 
-    private async Task MaterializeAsync(ToolDefinitionResource definition, CancellationToken cancellationToken, Guid? definitionUid = null, int relayDepth = 0)
+    private async Task MaterializeAsync(ToolDefinitionVersionResource publication, CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
-        var name = AgentstrationToolProvider.ToolResourceName(definition.Name);
-        var key = new ResourceKey(ToolResourceKinds.Tool, name, definition.Namespace);
-        var scopeRef = definition.ScopeRef!.Value;
+        var key = new ResourceKey(ToolResourceKinds.Tool, AgentstrationToolProvider.ToolResourceName(publication.Name), publication.Namespace);
+        var scopeRef = publication.ScopeRef!.Value;
         var existing = await store.GetExactAsync<ToolResource>(key.AtScope(scopeRef), cancellationToken);
+        var resource = BuildMaterializedTool(publication, now, existing);
+        await store.PutExactAsync(scopeRef, resource, existing?.ETag, existing is null, cancellationToken);
+    }
+
+    private static ToolResource BuildMaterializedTool(ToolDefinitionVersionResource publication, DateTimeOffset now,
+        StoredResource<ToolResource>? existing = null)
+    {
+        var definition = publication.Definition;
         var firstSeen = existing?.Value.Definition.Discovery?.FirstSeenAt ?? now;
-        var resource = new ToolResource
+        return new ToolResource
         {
             ApiVersion = ResourceApiVersions.CoreV1,
             Kind = ToolResourceKinds.Tool,
             Metadata = new ResourceMetadata
             {
-                Name = name,
-                Namespace = definition.Namespace,
-                Annotations = definition.Metadata.Annotations.Where(pair => pair.Key is ResourceAccessPolicyLink.SourceUid
+                Name = AgentstrationToolProvider.ToolResourceName(publication.Name),
+                Namespace = publication.Namespace,
+                Annotations = publication.Metadata.Annotations.Where(pair => pair.Key is ResourceAccessPolicyLink.SourceUid
                     or ResourceAccessPolicyLink.SourceKind).ToDictionary(StringComparer.Ordinal)
             },
-            ScopeRef = definition.ScopeRef,
+            ScopeRef = publication.ScopeRef,
             Uid = existing?.Value.Uid ?? Guid.Empty,
             Generation = existing is null ? 1 : checked(existing.Value.Generation + 1),
             Status = new ResourceStatus { ProvisioningState = ProvisioningState.Succeeded },
             Definition = new ToolResourceProperties
             {
-                Version = definition.Definition.Version,
-                DisplayName = definition.Definition.DisplayName,
-                Description = definition.Definition.Description,
-                Enabled = definition.Definition.Enabled,
-                RequiresApproval = definition.Definition.RequiresApproval,
-                Execution = definition.Definition.Execution,
-                Provider = new ResourceReference(AgentstrationToolProvider.Name, definition.ScopeRef, definition.Namespace),
-                ExternalId = definition.Name,
+                Version = definition.Version,
+                DisplayName = definition.DisplayName,
+                Description = definition.Description,
+                Enabled = definition.Enabled,
+                RequiresApproval = definition.RequiresApproval,
+                Execution = definition.Execution,
+                Provider = new ResourceReference(AgentstrationToolProvider.Name, publication.ScopeRef, publication.Namespace),
+                ExternalId = publication.Name,
                 Discovery = new ToolDiscoveryState { Available = true, FirstSeenAt = firstSeen, LastSeenAt = now },
-                Schema = new ToolSchema { Input = definition.Definition.InputSchema.Clone(), Output = definition.Definition.OutputSchema?.Clone() },
+                Schema = new ToolSchema { Input = definition.InputSchema.Clone(), Output = definition.OutputSchema?.Clone() },
                 Metadata = new Dictionary<string, JsonElement>
                 {
-                    ["agentstration.toolDefinitionUid"] = JsonSerializer.SerializeToElement(definitionUid ?? definition.Uid),
-                    ["agentstration.toolPublicationUid"] = JsonSerializer.SerializeToElement(definition.Uid),
-                    ["agentstration.relayDepth"] = JsonSerializer.SerializeToElement(relayDepth),
-                    ["agentstration.toolDefinitionGeneration"] = JsonSerializer.SerializeToElement(definition.Generation)
+                    ["agentstration.toolDefinitionUid"] = JsonSerializer.SerializeToElement(publication.DefinitionUid),
+                    ["agentstration.toolPublicationUid"] = JsonSerializer.SerializeToElement(publication.Uid),
+                    ["agentstration.relayDepth"] = JsonSerializer.SerializeToElement(publication.RelayDepth),
+                    ["agentstration.toolDefinitionGeneration"] = JsonSerializer.SerializeToElement(1)
                 }
             }
         };
-        await store.PutExactAsync(scopeRef, resource, existing?.ETag, existing is null, cancellationToken);
     }
 }

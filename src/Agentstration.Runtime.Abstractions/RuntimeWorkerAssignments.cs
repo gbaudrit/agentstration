@@ -53,6 +53,8 @@ public sealed record RuntimeWorkerAssignment
     public required DateTimeOffset UpdatedAt { get; init; }
     public DateTimeOffset? CancellationRequestedAt { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
+    public DateTimeOffset? ApprovalWaitStartedAt { get; init; }
+    public TimeSpan ApprovalWaitDuration { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public string? TerminationErrorCode { get; init; }
     public IReadOnlyList<RuntimeAssignmentAttempt> Attempts { get; init; } = [];
@@ -63,6 +65,30 @@ public sealed record RuntimeWorkerAssignment
     public RuntimeDeferredToolBatch? DeferredBatch { get; init; }
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];
     public RuntimeAssignmentAttempt? CurrentAttempt => Attempts.LastOrDefault();
+
+    public TimeSpan GetApprovalWaitDuration(DateTimeOffset observedAt)
+    {
+        if (ApprovalWaitStartedAt is not { } startedAt || DeferredBatch?.Next?.Approval is not { } approval)
+            return ApprovalWaitDuration;
+        var endedAt = observedAt < approval.ExpiresAt ? observedAt : approval.ExpiresAt;
+        return endedAt > startedAt ? ApprovalWaitDuration + (endedAt - startedAt) : ApprovalWaitDuration;
+    }
+
+    public DateTimeOffset? GetRunDeadline(DateTimeOffset observedAt) => RunDeadline + GetApprovalWaitDuration(observedAt);
+
+    // Advance the clock only when the ordered head changes its approval gate.
+    public RuntimeWorkerAssignment WithDeferredToolBatch(RuntimeDeferredToolBatch batch, DateTimeOffset observedAt)
+    {
+        if (DeferredBatch?.Next?.Id == batch.Next?.Id && DeferredBatch?.Next?.Approval == batch.Next?.Approval)
+            return this with { DeferredBatch = batch };
+        return this with
+        {
+            DeferredBatch = batch,
+            ApprovalWaitDuration = GetApprovalWaitDuration(observedAt),
+            ApprovalWaitStartedAt = InvocationOwner is null && batch.Next is { ApprovalRunDeadlineAt: null, Approval: { } approval }
+                && approval.CanAnswer(observedAt) ? observedAt : null
+        };
+    }
 
     public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
     {
@@ -75,31 +101,22 @@ public sealed record RuntimeWorkerAssignment
         return this with
         {
             Checkpoints = Checkpoints.Where(value => value.CheckpointId != batch.CheckpointId).ToArray(),
+            ApprovalWaitDuration = GetApprovalWaitDuration(CancellationRequestedAt ?? UpdatedAt),
+            ApprovalWaitStartedAt = null,
             DeferredBatch = batch.ClearPayloads()
         };
     }
 
-    public AgentExecutionUsage? GetRuntimeRunUsage()
+    public AgentExecutionUsage? GetRuntimeRunUsage(IEnumerable<RuntimeModelCall>? calls = null)
     {
-        var diagnostics = ExecutionEvents.Where(value => value.Kind == "Diagnostic"
-                && value.RunId == TargetRunId && value.StepExecutionId is null && value.TurnId is not null
-                && value.Payload is { ValueKind: JsonValueKind.Object })
-            .GroupBy(value => value.TurnId).Select(group => group.Last().Payload!.Value).ToArray();
-        var input = SumTokenCounts(diagnostics, "inputTokens");
-        var output = SumTokenCounts(diagnostics, "outputTokens");
-        var total = SumTokenCounts(diagnostics, "totalTokens");
+        var metrics = RuntimeRunUsageMetrics.Project(calls ?? [], this);
+        var input = ToStatusTokenCount(metrics.Input.Value);
+        var output = ToStatusTokenCount(metrics.Output.Value);
+        var total = ToStatusTokenCount(metrics.Total.Value);
         return input is null && output is null && total is null ? null : new(input, output, total);
     }
 
-    private static int? SumTokenCounts(JsonElement[] diagnostics, string name)
-    {
-        var counts = diagnostics.Select(payload => ReadTokenCount(payload, name)).Where(value => value.HasValue).ToArray();
-        return counts.Length == 0 ? null : (int)Math.Min(int.MaxValue, counts.Sum(value => (long)value!.Value));
-    }
-
-    private static int? ReadTokenCount(JsonElement payload, string name) =>
-        payload.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.Number
-            && property.TryGetInt32(out var count) && count >= 0 ? count : null;
+    private static int? ToStatusTokenCount(long? count) => count is { } value ? (int)Math.Min(int.MaxValue, value) : null;
 }
 
 public sealed record StoredRuntimeWorkerAssignment(RuntimeWorkerAssignment Value, string ETag);
@@ -238,6 +255,7 @@ public static class RuntimeAssignmentErrorCodes
     public const string ReplayConflict = "assignment_replay_conflict";
     public const string LimitExceeded = "assignment_limit_exceeded";
     public const string LeaseTooShort = "assignment_lease_too_short";
+    public const string CancellationRequested = "assignment_cancelled";
 }
 
 public interface IRuntimeWorkerAssignmentStore

@@ -6,6 +6,7 @@ using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Storage.Abstractions;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure.Runtime;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ResourceManagement;
 using Agentstration.Resources;
@@ -21,16 +22,24 @@ public sealed class WorkspaceFlowRunExecutionScope(
     IIdentityStore identities,
     Agentstration.Identity.Contracts.IAuthorizationService authorization,
     IPlatformAuthorizationService platformAuthorization,
-    IRequestContextScopeFactory scopeFactory) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
+    IRequestContextScopeFactory scopeFactory, ExecutionDelegationPolicy? delegations = null) : IFlowRunExecutionScope, IWorkExecutionScopeAccessor
 {
     private readonly AsyncLocal<FlowRunScope?> current = new();
 
     public FlowRunScope? Current => current.Value;
 
-    public async ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken)
+    public ValueTask ValidateAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
+        ValidateAsync(scope, AuthorizationPermissions.RunsExecute, cancellationToken);
+
+    public ValueTask ValidateReadAsync(FlowRunScope scope, CancellationToken cancellationToken) =>
+        ValidateAsync(scope, AuthorizationPermissions.RunsRead, cancellationToken);
+
+    private async ValueTask ValidateAsync(FlowRunScope scope, string permission, CancellationToken cancellationToken)
     {
         var principal = await identities.GetPrincipalAsync(scope.PrincipalId, cancellationToken);
         if (principal?.Status != PrincipalStatus.Active) throw Denied();
+        if (scope.Delegation is not null && (scope.AccessScopeRef.Kind != ResourceScopeKind.Workspace || delegations is null
+            || !await delegations.IsCurrentAsync(scope.Delegation, scope.PrincipalId, scope.WorkspaceId, cancellationToken))) throw Denied();
         if (scope.AccessScopeRef.Kind == ResourceScopeKind.Instance)
         {
             if (!await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) throw Denied();
@@ -43,12 +52,16 @@ public sealed class WorkspaceFlowRunExecutionScope(
         {
             if (await platformAuthorization.IsPlatformAdministratorAsync(scope.PrincipalId, cancellationToken)) return;
             var membership = await identities.FindMembershipAsync(scope.TenantId, scope.PrincipalId, cancellationToken);
-            if (membership?.Status != MembershipStatus.Active || !await HasTenantPermissionAsync(scope, cancellationToken)) throw Denied();
+            if (membership?.Status != MembershipStatus.Active || !await HasTenantPermissionAsync(scope, permission, cancellationToken)) throw Denied();
             return;
         }
         var workspace = await identities.GetWorkspaceAsync(scope.TenantId, scope.WorkspaceId.Value, cancellationToken);
         if (workspace?.Status != WorkspaceStatus.Active || scope.AccessScopeRef != ResourceScopeRef.Workspace(scope.WorkspaceId.Value)) throw Denied();
-        try { await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value), AuthorizationPermissions.RunsExecute, cancellationToken); }
+        try
+        {
+            await authorization.EnsurePermissionAsync(new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation)), permission, cancellationToken);
+        }
         catch (AuthorizationDeniedException) { throw Denied(); }
     }
 
@@ -56,7 +69,8 @@ public sealed class WorkspaceFlowRunExecutionScope(
     {
         var previous = current.Value;
         current.Value = scope;
-        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value);
+        var operational = new RequestContext(scope.PrincipalId, scope.TenantId, scope.WorkspaceId.Value,
+            ExecutionDelegationPolicy.Restriction(scope.Delegation));
         var requestScope = scope.AccessScopeRef.Kind switch
         {
             ResourceScopeKind.Instance => scopeFactory.PushInstance(operational),
@@ -67,19 +81,19 @@ public sealed class WorkspaceFlowRunExecutionScope(
         return new ExecutionScopeLease(requestScope, () => current.Value = previous);
     }
 
-    private async Task<bool> HasTenantPermissionAsync(FlowRunScope scope, CancellationToken cancellationToken)
+    private async Task<bool> HasTenantPermissionAsync(FlowRunScope scope, string permission, CancellationToken cancellationToken)
     {
         var assignments = await identities.ListRoleAssignmentsAsync(scope.TenantId, scope.PrincipalId, cancellationToken);
         foreach (var assignment in assignments.Where(value => string.Equals(value.Scope, AuthorizationScopes.Tenant(scope.TenantId), StringComparison.Ordinal)))
         {
             var role = await identities.GetRoleDefinitionAsync(assignment.RoleDefinitionId, cancellationToken);
-            if (role?.Permissions.Contains(AuthorizationPermissions.RunsExecute) == true) return true;
+            if (role?.Permissions.Contains(permission) == true) return true;
         }
         return false;
     }
 
     private static FlowValidationException Denied() =>
-        new("flow_run_authorization_denied", "The Principal is no longer authorized to execute this Flow Run in its exact scope.");
+        new("flow_run_authorization_denied", "The Principal is not authorized for this Flow Run operation in its exact scope.");
 
     private sealed class ExecutionScopeLease(IDisposable requestScope, Action restore) : IDisposable
     {
@@ -102,6 +116,7 @@ public sealed class CurrentWorkExecutionScopeAccessor(ICurrentRequestContext req
         or ControlPlaneAccessMode.TenantAdministration
         ? new FlowRunScope(requestContext.Current.TenantId, new WorkspaceId(requestContext.Current.WorkspaceId), requestContext.Current.PrincipalId)
         {
+            Delegation = requestContext.Current.Restriction?.ToExecutionEvidence(),
             LogicalScopeRef = requestContext.AccessMode switch
             {
                 ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
@@ -613,6 +628,7 @@ public sealed class ManagedFlowToolExecutor(
                 CorrelationId = request.CorrelationId,
                 SecretInputs = request.SecretInputs,
                 TransientPayloads = request.TransientPayloads,
+                VerifiedOrigin = request.VerifiedOrigin,
                 HasSensitiveArguments = request.TransientPayloads || request.SecretInputs.Count > 0,
                 PersistArguments = request.TransientPayloads || request.SecretInputs.Count > 0 ? false : request.PersistToolArguments,
                 Arguments = effectiveArguments.Clone()

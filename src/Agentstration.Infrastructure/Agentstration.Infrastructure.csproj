@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../Agentstration.Api.Contracts/Agentstration.Api.Contracts.csproj" />
+    <ProjectReference Include="../Agentstration.SystemOperations/Agentstration.SystemOperations.csproj" />
+    <ProjectReference Include="../Agentstration.Reconciliation/Agentstration.Reconciliation.csproj" />
+
+    <ProjectReference Include="../Agentstration.Systems/Agentstration.Systems.csproj" />
+    <ProjectReference Include="../Agentstration.SystemGraph/Agentstration.SystemGraph.csproj" />
     <ProjectReference Include="../Agentstration.Functions/Agentstration.Functions.csproj" />
     <ProjectReference Include="../Agentstration.Functions.Builtins/Agentstration.Functions.Builtins.csproj" />
 
@@ -7,7 +13,7 @@
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Abstractions/Agentstration.Asc.Abstractions.csproj" />
     <ProjectReference Include="../../asc/src/Agentstration.Asc.Client/Agentstration.Asc.Client.csproj" />
     <ProjectReference Include="../Agentstration.Storage/Agentstration.Storage.csproj" />
-    <ProjectReference Include="../Agentstration.DataSpaces/Agentstration.DataSpaces.csproj" />
+    <ProjectReference Include="../Agentstration.Stores/Agentstration.Stores.csproj" />
     <ProjectReference Include="../Agentstration.ConnectedServices/Agentstration.ConnectedServices.csproj" />
     <ProjectReference Include="../Agentstration.ConnectedServices.Contracts/Agentstration.ConnectedServices.Contracts.csproj" />
     <ProjectReference Include="../Agentstration.DataSources/Agentstration.DataSources.csproj" />
@@ -53,6 +59,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Agentstration.Management.Api.Tests" />
+    <InternalsVisibleTo Include="Agentstration.Api.Flows.Tests" />
     <InternalsVisibleTo Include="Agentstration.Infrastructure.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Tests" />
     <InternalsVisibleTo Include="Agentstration.Management.Bootstrap.Startup.Tests" />

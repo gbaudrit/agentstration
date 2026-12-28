@@ -1,0 +1,107 @@
+apiVersion: agentstration.io/v1
+kind: Flow
+metadata: { name: nantes-classification }
+definition:
+  displayName: Nantes — Classification des actualités et alertes
+  version: 1.0.0
+  publish: true
+  activate: true
+  spec: { flowKind: workflow, entryNodeId: input, nodes: [{ id: input, kind: input }], edges: [] }
+  graph:
+    entryStep: input
+    inputSchema: { type: object }
+    steps:
+      - { type: input, name: input }
+      - type: foreach
+        name: read-actualites
+        source:
+          kind: knowledge
+          resource: { name: nantes-metropole-knowledge-local, scopeRef: /instance }
+          output: actualites
+          operation: query
+          arguments: { request: { pageSize: 5 } }
+          arrayPath: [result, page, documents]
+          pageContext:
+            acquisitionId: [result, acquisitionId]
+            acquisitionUid: [result, acquisitionUid]
+            publicationId: [result, publicationId]
+          mode: paged
+        maximumItems: 128
+      - type: agent
+        name: classify-actualite
+        agent: { resourceId: nantes-item-classifier, scopeRef: /instance, version: 1 }
+        constraints:
+          - { type: outputContract, id: classification-output, retries: 5, correction: Reprends la classification de cet item et renvoie uniquement les champs categorie et attentionImmediate. }
+        inputMapping: { source: actualites, item: '${input.item.value}' }
+      - type: transform
+        name: enrich-actualite
+        mapping:
+          source: actualites
+          provenance:
+            acquisitionId: '${input.context.acquisitionId}'
+            acquisitionUid: '${input.context.acquisitionUid}'
+            publicationId: '${input.context.publicationId}'
+            documentId: '${input.item.id}'
+            revision: '${input.item.revision}'
+            classifierRunId: '${execution.flowRunId}'
+          original: '${input.item.value}'
+          classification: '${transition.output}'
+      - type: foreach
+        name: read-alertes
+        source:
+          kind: knowledge
+          resource: { name: nantes-metropole-knowledge-local, scopeRef: /instance }
+          output: alertes
+          operation: query
+          arguments: { request: { pageSize: 5 } }
+          arrayPath: [result, page, documents]
+          pageContext:
+            acquisitionId: [result, acquisitionId]
+            acquisitionUid: [result, acquisitionUid]
+            publicationId: [result, publicationId]
+          mode: paged
+        maximumItems: 128
+      - type: agent
+        name: classify-alerte
+        agent: { resourceId: nantes-item-classifier, scopeRef: /instance, version: 1 }
+        constraints:
+          - { type: outputContract, id: classification-output, retries: 5, correction: Reprends la classification de cet item et renvoie uniquement les champs categorie et attentionImmediate. }
+        inputMapping: { source: alertes, item: '${input.item.value}' }
+      - type: transform
+        name: enrich-alerte
+        mapping:
+          source: alertes
+          provenance:
+            acquisitionId: '${input.context.acquisitionId}'
+            acquisitionUid: '${input.context.acquisitionUid}'
+            publicationId: '${input.context.publicationId}'
+            documentId: '${input.item.id}'
+            revision: '${input.item.revision}'
+            classifierRunId: '${execution.flowRunId}'
+          original: '${input.item.value}'
+          classification: '${transition.output}'
+      - type: output
+        name: completed
+        outcome: success
+        outputMapping:
+          actualites: '${steps.read-actualites.output}'
+          alertes: '${transition.output}'
+      - type: output
+        name: failed
+        outcome: error
+        code: classification_failed
+        detailsExpression: '${transition.output}'
+    transitions:
+      - { id: start, fromStep: input, event: completed, toStep: read-actualites, targetInput: input }
+      - { id: dispatch-actualite, fromStep: read-actualites, event: process, toStep: classify-actualite, targetInput: input }
+      - { id: actualite-classified, fromStep: classify-actualite, event: success, toStep: enrich-actualite, targetInput: input }
+      - { id: return-actualite, fromStep: enrich-actualite, event: completed, toStep: read-actualites, targetInput: result }
+      - { id: actualite-failed, fromStep: classify-actualite, event: error, toStep: failed, targetInput: input }
+      - { id: query-actualites-failed, fromStep: read-actualites, event: error, toStep: failed, targetInput: input }
+      - { id: read-alertes, fromStep: read-actualites, event: completed, toStep: read-alertes, targetInput: input }
+      - { id: dispatch-alerte, fromStep: read-alertes, event: process, toStep: classify-alerte, targetInput: input }
+      - { id: alerte-classified, fromStep: classify-alerte, event: success, toStep: enrich-alerte, targetInput: input }
+      - { id: return-alerte, fromStep: enrich-alerte, event: completed, toStep: read-alertes, targetInput: result }
+      - { id: alerte-failed, fromStep: classify-alerte, event: error, toStep: failed, targetInput: input }
+      - { id: query-alertes-failed, fromStep: read-alertes, event: error, toStep: failed, targetInput: input }
+      - { id: finish, fromStep: read-alertes, event: completed, toStep: completed, targetInput: input }

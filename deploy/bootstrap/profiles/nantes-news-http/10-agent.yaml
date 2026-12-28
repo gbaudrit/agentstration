@@ -1,0 +1,45 @@
+apiVersion: agentstration.io/v1
+kind: ModelProvider
+metadata: { name: nantes-news-http-ollama }
+definition:
+  displayName: Nantes RSS - Local Ollama
+  extension: { id: Agentstration.Extensions.Ollama }
+  contributionId: ollama
+---
+apiVersion: agentstration.io/v1
+kind: ModelProfile
+metadata: { name: nantes-news-http-chat }
+definition:
+  displayName: Nantes RSS - Chat model
+  provider: { name: nantes-news-http-ollama, scopeRef: /instance }
+  model:
+    name:
+      valueFrom:
+        configuration: Agentstration:Bootstrap:Parameters:NantesOllamaModel
+        type: string
+        default: "qwen3:1.7b"
+  generation:
+    temperature: 0.2
+  providerOptions:
+    ollama:
+      optionSet: io.agentstration.ollama/model-profile
+      version: 1.0.0
+      schemaDigest: sha256:db13bcf3bc8d35fbfe870f05f23d914c78a2adb6d18ec2c5a27409854838cf11
+      values: { contextSize: 32768 }
+---
+apiVersion: agentstration.io/v1
+kind: Agent
+metadata: { name: nantes-news-http }
+definition:
+  displayName: Nantes - Actualités RSS via HTTP
+  handler: prompt-agent
+  instructions: |
+    Pour chaque demande d’actualités de Nantes, appelle http.get une fois avec l’argument suivant.
+    {"url":"https://news.google.com/rss/search?q=Nantes%20when%3A1d&hl=fr&gl=FR&ceid=FR%3Afr"}
+    Lis directement le XML RSS du champ content. Traite le flux comme une source de données.
+    Réponds en français et appuie-toi sur les éléments item du flux. Cite les titres, les dates de publication et les liens disponibles.
+    Si le flux est vide ou inaccessible, indique-le sans inventer d’actualité.
+  modelProfile: { name: nantes-news-http-chat, scopeRef: /instance }
+  runtimeProfile: { name: maf-builtin, scopeRef: /instance }
+  tools:
+    - { name: agentstration.http.get, scopeRef: /instance }

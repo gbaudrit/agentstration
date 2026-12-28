@@ -14,7 +14,7 @@ const routes = [
   '/agents', '/modelprofiles', '/runtimeprofiles', '/data-source-profiles', '/flows',
   '/entries', '/modelproviders', '/parameters', '/secrets', '/vaults', '/schemas',
   '/tools', '/tools/providers', '/tools/definitions', '/tools/sets', '/tools/categories',
-  '/triggers', '/data-sources', '/knowledge-sources', '/sourceproviders',
+  '/triggers', '/data-sources', '/data-projections', '/sourceproviders',
   '/settings/source-registries', '/settings/source-registries/discovery', '/settings/sources',
   '/packs', '/extensions?tab=catalog', '/extensions?tab=enrollments',
   '/agent-runs', '/agent-instances', '/deployments', '/flow-runs', '/run-events', '/tasks', '/work', '/conversations',

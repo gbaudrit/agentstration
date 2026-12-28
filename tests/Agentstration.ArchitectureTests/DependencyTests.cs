@@ -100,25 +100,27 @@ public sealed class DependencyTests
     public void PostgreSqlDocumentImplementationRemainsOutsideProductFamilies()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         var references = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.PostgreSql.csproj", StringComparison.Ordinal)).ToArray();
-        CollectionAssert.AreEqual(new[] { appHostProject }, references);
+        Assert.IsEmpty(references);
+        Assert.Contains("../extensions/Agentstration.Extensions.PostgreSql/Agentstration.Extensions.PostgreSql.csproj", appHost, StringComparison.Ordinal);
         var generic = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "asc", "src", "Agentstration.Asc.Abstractions", "Agentstration.Asc.Abstractions.csproj"));
         Assert.DoesNotContain("OData", generic, StringComparison.Ordinal);
         Assert.DoesNotContain("Npgsql", generic, StringComparison.Ordinal);
     }
 
     [TestMethod]
-    public void OnlyAppHostReferencesTheAutonomousOpenDalExtension()
+    public void OpenDalRunsAsAnAutonomousAspireResource()
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         var referencingProjects = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.OpenDal.csproj", StringComparison.Ordinal))
             .ToArray();
 
-        CollectionAssert.AreEqual(new[] { appHostProject }, referencingProjects);
+        Assert.IsEmpty(referencingProjects);
+        Assert.Contains("../extensions/Agentstration.Extensions.OpenDal/Agentstration.Extensions.OpenDal.csproj", appHost, StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -126,20 +128,17 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.OpenApi", "Agentstration.Extensions.OpenApi.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
         Assert.IsTrue(File.Exists(extensionProject));
         var project = File.ReadAllText(extensionProject);
         Assert.Contains("<PackageReference Include=\"Microsoft.OpenApi\"", project);
         Assert.Contains("<PackageReference Include=\"YamlDotNet\"", project);
-        Assert.Contains("../extensions/Agentstration.Extensions.OpenApi/Agentstration.Extensions.OpenApi.csproj", File.ReadAllText(appHostProject));
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
             .Select(value => value.Name).ToArray(), "Agentstration.DataSources.Contracts");
         CollectionAssert.DoesNotContain(typeof(OpenApiContractParser).Assembly.GetReferencedAssemblies()
             .Select(value => value.Name).ToArray(), "Agentstration.Knowledge.Contracts");
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
-            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase))
+            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase))
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.OpenApi", StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(sourceRoot, path))
             .ToArray();
@@ -170,15 +169,14 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var extensionProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Crawl4AI", "Agentstration.Extensions.Crawl4AI.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         Assert.IsTrue(File.Exists(extensionProject));
-        Assert.Contains("../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Crawl4AI/Agentstration.Extensions.Crawl4AI.csproj", appHost, StringComparison.Ordinal);
         Assert.IsFalse(typeof(Crawl4AiClient).Assembly.GetReferencedAssemblies().Any(reference =>
             reference.Name is "Agentstration.Knowledge" or "Agentstration.Knowledge.Contracts"));
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
-            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase))
+            .Where(path => !string.Equals(path, extensionProject, StringComparison.OrdinalIgnoreCase))
             .Where(path => File.ReadAllText(path).Contains("Agentstration.Extensions.Crawl4AI", StringComparison.Ordinal))
             .Select(path => Path.GetRelativePath(sourceRoot, path))
             .ToArray();
@@ -217,18 +215,17 @@ public sealed class DependencyTests
     {
         var sourceRoot = Path.Combine(FindRepositoryRoot(), "src");
         var foundryProject = Path.Combine(sourceRoot, "extensions", "Agentstration.Extensions.Foundry", "Agentstration.Extensions.Foundry.csproj");
-        var appHostProject = Path.Combine(sourceRoot, "Agentstration.AppHost", "Agentstration.AppHost.csproj");
+        var appHost = File.ReadAllText(Path.Combine(sourceRoot, "Agentstration.AppHost", "Program.cs"));
         Assert.IsTrue(File.Exists(foundryProject));
         Assert.Contains("<PackageReference Include=\"Azure.Identity\"", File.ReadAllText(foundryProject));
-        Assert.Contains("../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", File.ReadAllText(appHostProject));
+        Assert.Contains("../extensions/Agentstration.Extensions.Foundry/Agentstration.Extensions.Foundry.csproj", appHost, StringComparison.Ordinal);
 
         var violations = Directory.EnumerateFiles(sourceRoot, "*.csproj", SearchOption.AllDirectories)
             .Where(path => !string.Equals(path, foundryProject, StringComparison.OrdinalIgnoreCase))
             .Where(path =>
             {
                 var project = File.ReadAllText(path);
-                return (!string.Equals(path, appHostProject, StringComparison.OrdinalIgnoreCase)
-                        && project.Contains("Agentstration.Extensions.Foundry", StringComparison.Ordinal))
+                return project.Contains("Agentstration.Extensions.Foundry", StringComparison.Ordinal)
                     || project.Contains("<PackageReference Include=\"Azure.Identity\"", StringComparison.Ordinal)
                     || project.Contains("<PackageReference Include=\"Azure.AI.", StringComparison.Ordinal);
             })
@@ -569,7 +566,8 @@ public sealed class DependencyTests
 
         Assert.AreEqual(1, CountOccurrences(apiTransport, "AddSignalR("));
         Assert.AreEqual(1, CountOccurrences(apiTransport, "AddMcpServer("));
-        Assert.AreEqual(2, CountOccurrences(apiTransport, "MapHub<"));
+        Assert.AreEqual(3, CountOccurrences(apiTransport, "MapHub<"));
+        Assert.AreEqual(1, CountOccurrences(apiTransport, "MapHub<SystemOperationsHub>"));
         Assert.AreEqual(1, CountOccurrences(apiTransport, "MapMcp("));
 
         string RegistrationMethod(string method)
@@ -1054,7 +1052,7 @@ public sealed class DependencyTests
             typeof(AepEnrollmentService).Assembly,
             typeof(ExternalIdentityAdministrationService).Assembly,
             typeof(ModelProviderManagementService).Assembly,
-            typeof(KnowledgeSourceManagementService).Assembly,
+            typeof(ProjectionCompositionService).Assembly,
             typeof(PackManagementService).Assembly,
             typeof(SourceManagementService).Assembly,
             typeof(RuntimeProfileManagementService).Assembly,
@@ -1146,13 +1144,13 @@ public sealed class DependencyTests
     {
         var expected = new[]
         {
-            "Agent", "AgentRevision", "AgentDeployment", "Flow", "Entry", "KnowledgeSource", "KnowledgeSourceToolExposure", "ModelProvider", "ModelProfile", "RuntimeProfile", "Parameter", "ConnectedServiceType", "ConnectedService", "StorageType", "Storage",
+            "Agent", "AgentRevision", "AgentDeployment", "Flow", "Entry", "Projection", "KnowledgeSourceToolExposure", "ModelProvider", "ModelProfile", "RuntimeProfile", "Parameter", "ConnectedServiceType", "ConnectedService", "StorageType", "Storage",
             "Secret", "Vault", "Tool", "ToolDefinition", "ToolProvider", "ToolExecutionHook", "ToolSet", "ToolSetVersion", "Trigger", "Source", "SourceVersion", "SourceProvider"
         };
         var actual = new[]
         {
             AgentResourceKinds.Agent, AgentResourceKinds.AgentRevision, AgentResourceKinds.AgentDeployment, FlowResourceKinds.Flow,
-            EntryResourceKinds.Entry, KnowledgeResourceKinds.KnowledgeSource, KnowledgeResourceKinds.KnowledgeSourceToolExposure, ModelResourceKinds.ModelProvider, ModelResourceKinds.ModelProfile, RuntimeProfileResourceKinds.RuntimeProfile, ParameterResourceKinds.Parameter, ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServiceResourceKinds.ConnectedService, StorageResourceKinds.StorageType, StorageResourceKinds.Storage,
+            EntryResourceKinds.Entry, KnowledgeResourceKinds.Projection, KnowledgeResourceKinds.KnowledgeSourceToolExposure, ModelResourceKinds.ModelProvider, ModelResourceKinds.ModelProfile, RuntimeProfileResourceKinds.RuntimeProfile, ParameterResourceKinds.Parameter, ConnectedServiceResourceKinds.ConnectedServiceType, ConnectedServiceResourceKinds.ConnectedService, StorageResourceKinds.StorageType, StorageResourceKinds.Storage,
             SecretResourceKinds.Secret, SecretResourceKinds.Vault, ToolResourceKinds.Tool, ToolResourceKinds.ToolDefinition,
             ToolResourceKinds.ToolProvider, ToolResourceKinds.ToolExecutionHook, ToolResourceKinds.ToolSet, ToolResourceKinds.ToolSetVersion, TriggerResourceKinds.Trigger, SourceResourceKinds.Source,
             SourceResourceKinds.SourceVersion, SourceResourceKinds.SourceProvider
@@ -1171,7 +1169,7 @@ public sealed class DependencyTests
             typeof(Agentstration.Bootstrap.Contracts.BootstrapApplicationResource).Assembly,
             typeof(Agentstration.Extensions.Contracts.ExtensionResponse).Assembly,
             typeof(Agentstration.Identity.Contracts.IdentityConsoleContextResponse).Assembly,
-            typeof(KnowledgeSourceResource).Assembly,
+            typeof(ProjectionResource).Assembly,
             typeof(Agentstration.Models.Contracts.ModelProviderResponse).Assembly,
             typeof(Agentstration.Parameters.Contracts.CreateParameterRequest).Assembly,
             typeof(CreateConnectedServiceRequest).Assembly,
@@ -1553,7 +1551,9 @@ public sealed class DependencyTests
                 // This opt-in instrumentation is owned by the test root, not another module.
                 if (include.Replace('\\', '/') == "../TestHostMetrics.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Api.Tests" or "Agentstration.Management.Api.Tests"
-                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests") continue;
+                        or "Agentstration.Management.Models.Api.Tests" or "Agentstration.Management.Security.Tests"
+                        or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
+                        or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
 
                 if (include.Replace('\\', '/') == "../AepEnrollmentTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Aep.Tests"
@@ -1567,12 +1567,15 @@ public sealed class DependencyTests
                 // Declarative fixtures are shared only by these bounded Bootstrap modules.
                 if (include.Replace('\\', '/') == "../BootstrapDeclarativeTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
-                        or "Agentstration.Management.Bootstrap.Startup.Tests") continue;
+                        or "Agentstration.Management.Bootstrap.Startup.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
+                        or "Agentstration.Management.Bootstrap.Scenarios.Tests") continue;
 
                 // This fixture belongs to the test root and is compiled into
                 // independently bounded Bootstrap test processes.
                 if (include.Replace('\\', '/') == "../BootstrapApiOnlyWebApplicationFactory.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Scenarios.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Startup.Tests"
@@ -1580,6 +1583,7 @@ public sealed class DependencyTests
 
                 if (include.Replace('\\', '/') == "../BootstrapApplicationTestFixture.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Bootstrap.Scenarios.Tests"
+                        or "Agentstration.Management.Bootstrap.Composition.Integration.Tests"
                         or "Agentstration.Management.Bootstrap.Plans.Tests"
                         or "Agentstration.Management.Bootstrap.Progress.Tests") continue;
 
@@ -1605,11 +1609,14 @@ public sealed class DependencyTests
                         or "Agentstration.Api.DataSources.Rss.Tests") continue;
 
                 // These test-root fixtures are compiled into the independently
-                // bounded Management API and Model API test processes.
+                // bounded management and resource-family integration test processes.
                 if (include.Replace('\\', '/') is "../ManagementApiTestFixtures/ModelManagementApiTestBase.cs"
                         or "../ManagementApiTestFixtures/AwpTestWorker.cs"
+                        or "../ManagementApiTestFixtures/AwpTestHostConfiguration.cs"
                     && Path.GetFileName(projectDirectory) is "Agentstration.Management.Api.Tests"
-                        or "Agentstration.Management.Models.Api.Tests") continue;
+                        or "Agentstration.Management.Models.Api.Tests"
+                        or "Agentstration.Knowledge.Integration.Tests" or "Agentstration.Stores.Integration.Tests"
+                        or "Agentstration.SystemGraph.Api.Tests" or "Agentstration.Tools.Integration.Tests") continue;
 
                 var normalized = include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
                 var sourcePath = Path.GetFullPath(Path.Combine(projectDirectory, normalized));
@@ -1634,6 +1641,8 @@ public sealed class DependencyTests
 
         return Path.GetRelativePath(repositoryRoot, sourcePath).Replace('\\', '/') switch
         {
+            "tests/ApiResourceTestFixtures/AwpTestWorker.cs" =>
+                project is "Agentstration.Api.Flows.Tests",
             "tests/FlowAuthoringGraphFixtures/FlowAuthoringGraphFixtures.cs" =>
                 project is "Agentstration.Flows.Tests" or "Agentstration.Api.Flows.Tests",
             "tests/PackArchiveFixtures/PackArchiveFixtures.cs" =>
@@ -1646,6 +1655,7 @@ public sealed class DependencyTests
             "tests/RuntimeTestFixtures/RuntimeExecutionScopePersistenceTests.Fixture.cs" or
             "tests/RuntimeTestFixtures/ToolExecutionLifecycleTests.Fixture.cs" =>
                 project is "Agentstration.Runtime.Tests" or "Agentstration.Runtime.Integration.Tests",
+            "tests/RuntimeTestFixtures/AwpAssignmentExecutorTests.Fixture.cs" or
             "tests/RuntimeTestFixtures/AwpWorkerClientTests.Fixture.cs" =>
                 project is "Agentstration.Awp.Tests" or "Agentstration.Runtime.Integration.Tests",
             "tests/ExtensionTestFixtures/GitSourceConfigurationFixture.cs" =>
@@ -1791,6 +1801,26 @@ public sealed class DependencyTests
     }
 
     [TestMethod]
+    public void AspireCliUsesThePackageBasedAppHost()
+    {
+        var root = FindRepositoryRoot();
+        using var settings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "aspire.config.json")));
+        var appHostPath = settings.RootElement.GetProperty("appHost").GetProperty("path").GetString();
+        Assert.AreEqual("src/Agentstration.AppHost/Agentstration.AppHost.csproj", appHostPath);
+
+        var project = XDocument.Load(Path.Combine(root, appHostPath!));
+        Assert.IsEmpty(project.Descendants("IsAspireHost"));
+        Assert.IsTrue(project.Descendants("PackageReference").Any(reference =>
+            (string?)reference.Attribute("Include") == "Aspire.Hosting.AppHost"));
+
+        var package = XDocument.Load(Path.Combine(root, "Directory.Packages.props"))
+            .Descendants("PackageVersion").Single(version =>
+                (string?)version.Attribute("Include") == "Aspire.Hosting.AppHost");
+        Assert.AreEqual((string?)package.Attribute("Version"),
+            settings.RootElement.GetProperty("sdk").GetProperty("version").GetString());
+    }
+
+    [TestMethod]
     public void AspireDashboardProductReportingIsOptIn()
     {
         var repositoryRoot = FindRepositoryRoot();
@@ -1818,8 +1848,10 @@ public sealed class DependencyTests
             var enabled = variables.TryGetProperty("Agentstration__Lan__Enabled", out var lan)
                 && bool.Parse(lan.GetString()!);
             Assert.AreEqual(profile.Name is "https-LAN" or "https-LAN-NoBootstrap", enabled);
-            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama",
+            Assert.AreEqual(profile.Name is "https" or "https-LAN" or "https-BootstrapExtensions" or "https-BootstrapOllama" or "https-Hindsight" or "https-Nantes",
                 bool.Parse(variables.GetProperty("Agentstration__Bootstrap__InitialBootstrapEnabled").GetString()!));
+            Assert.AreEqual(profile.Name is "https-Hindsight" or "https-Nantes",
+                variables.TryGetProperty("Hindsight__Enabled", out var hindsight) && bool.Parse(hindsight.GetString()!));
 
             foreach (var key in new[] { "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL", "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL" })
             {
@@ -1829,6 +1861,14 @@ public sealed class DependencyTests
 
         Assert.IsTrue(profiles.TryGetProperty("https-LAN", out _));
         Assert.IsTrue(profiles.TryGetProperty("https-LAN-NoBootstrap", out _));
+        var nantes = profiles.GetProperty("https-Nantes").GetProperty("environmentVariables");
+        Assert.AreEqual("development", nantes.GetProperty("Agentstration__Bootstrap__InitialProfiles__0").GetString());
+        Assert.IsFalse(nantes.TryGetProperty("Agentstration__Bootstrap__InitialProfiles__1", out _));
+        Assert.AreEqual("SharedKeyFile", nantes.GetProperty("Agentstration__Aep__EnrollmentMode").GetString());
+        Assert.AreEqual("true", nantes.GetProperty("OpenApi__Enabled").GetString());
+        Assert.AreEqual("data.nantesmetropole.fr", nantes.GetProperty("OpenApi__AllowedDomains__0").GetString());
+        Assert.AreEqual("true", nantes.GetProperty("PostgreSqlDocuments__Enabled").GetString());
+
         using var webSettings = System.Text.Json.JsonDocument.Parse(File.ReadAllText(
             Path.Combine(repositoryRoot, "src", "Agentstration.Web", "Properties", "launchSettings.json")));
         foreach (var profile in webSettings.RootElement.GetProperty("profiles").EnumerateObject())

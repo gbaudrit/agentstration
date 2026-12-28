@@ -1,0 +1,10 @@
+apiVersion: agentstration.io/v1
+kind: Store
+metadata: { name: nantes-classified-records }
+definition:
+  displayName: Contenus Nantes classés
+  storeType: { id: postgresql-jsonb-store, version: 1.0.0 }
+  storage: { name: rss-2-0-postgresql }
+  materialization: { name: nantes-classified-records-mapping, version: 1.0.0 }
+  pinMaterializationModel: true
+  modelVersion: 1.0.0

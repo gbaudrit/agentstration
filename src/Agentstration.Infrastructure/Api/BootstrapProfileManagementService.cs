@@ -93,7 +93,7 @@ public sealed partial class BootstrapProfileManagementService(
         if (selection.Applications is { Count: > 0 }) return await PreviewPlanAsync(selection, actorPrincipalId, cancellationToken);
         var targetContext = await ResolveTargetContextAsync(selection.Target, actorPrincipalId, cancellationToken);
         using var operationScope = PushTargetScope(targetContext);
-        return await bootstrap.PreviewAsync(selection, cancellationToken);
+        return await bootstrap.PreviewAsync(selection, cancellationToken, actorPrincipalId);
     }
 
     public async Task<BootstrapProfileSummary> GetSourceProfileAsync(

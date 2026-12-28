@@ -86,7 +86,7 @@ public sealed partial class DataSourceDatasetEditorTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
-        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));
@@ -357,7 +357,7 @@ public sealed partial class DataSourceDatasetEditorTests
     [TestMethod]
     [DataRow("en-US")]
     [DataRow("fr-FR")]
-    public async Task DataSpaceMappingIsTheOnlyStructuredDestination(string cultureName)
+    public async Task StoreMappingIsTheOnlyStructuredDestination(string cultureName)
     {
         using var culture = new TestCultureScope(cultureName);
         using var documents = new StructuredStorageUiFixture(collection: true);
@@ -366,7 +366,7 @@ public sealed partial class DataSourceDatasetEditorTests
         using var destination = new DataSourceStructuredDestinationTests.DestinationApi();
         using var destinationHttp = new HttpClient(destination, disposeHandler: false) { BaseAddress = new("https://agentstration.test/") };
         using var context = await SetupAsync(http);
-        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(destinationHttp));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(destinationHttp));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(destinationHttp));
         context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(destinationHttp));
         context.ComponentFactories.AddStub<ReusableSchemaBindingEditor>();
@@ -559,7 +559,7 @@ public sealed partial class DataSourceDatasetEditorTests
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         context.Services.AddSingleton<ISchemasClient>(new SchemasApiClient(http));
-        context.Services.AddSingleton<IDataSpacesClient>(new DataSpacesApiClient(http));
+        context.Services.AddSingleton<IStoresClient>(new StoresApiClient(http));
         context.Services.AddSingleton<IStructuredModelsClient>(new StructuredModelsApiClient(http));
         context.Services.AddSingleton<IDataMaterializationsClient>(new DataMaterializationsApiClient(http));
         context.Services.AddSingleton<IDataSourcesClient>(new DataSourcesApiClient(http));

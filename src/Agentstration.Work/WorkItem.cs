@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Agentstration.Flows;
 using Agentstration.Resources;
 
@@ -28,6 +29,7 @@ public sealed class WorkItem
         RequesterIdentity = snapshot.RequesterIdentity;
         CorrelationId = snapshot.CorrelationId;
         Metadata = snapshot.Metadata;
+        VerifiedOrigin = snapshot.VerifiedOrigin;
         RequestedAgentId = snapshot.RequestedAgentId;
         Flow = snapshot.Flow;
         SelectedAgentId = snapshot.SelectedAgentId;
@@ -57,6 +59,7 @@ public sealed class WorkItem
     public string? RequesterIdentity { get; }
     public WorkCorrelationId CorrelationId { get; }
     public IReadOnlyDictionary<string, string> Metadata { get; }
+    [JsonIgnore] public ExecutionOriginEvidence? VerifiedOrigin { get; private set; }
     public string? RequestedAgentId { get; }
     public FlowReference? Flow { get; }
     public string? SelectedAgentId { get; private set; }
@@ -169,7 +172,15 @@ public sealed class WorkItem
     public WorkItemSnapshot ToSnapshot() => new(
         Id, WorkspaceId, OwnerPrincipalId, Type, Title, Instruction, Description, Status, CreatedAt, UpdatedAt, RequesterIdentity, CorrelationId,
         Metadata, RequestedAgentId, Flow, SelectedAgentId, CurrentExecutionId, [.. _inputs], [.. _attachments], [.. _messages],
-        [.. _interactions], [.. _history], Result, Error, Version, ExecutionScopeRef);
+        [.. _interactions], [.. _history], Result, Error, Version, ExecutionScopeRef)
+    { VerifiedOrigin = VerifiedOrigin };
+
+    public void AdmitOrigin(ExecutionOriginEvidence origin)
+    {
+        if (VerifiedOrigin is not null || !origin.IsValid || Status != WorkItemStatus.Pending)
+            throw new WorkValidationException("work_origin_invalid", "The WorkItem origin must be verified before admission.");
+        VerifiedOrigin = origin;
+    }
 
     public bool ApplyRuntimeEvent(WorkExecutionEvent executionEvent)
     {

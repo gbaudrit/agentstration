@@ -77,57 +77,58 @@ public sealed class ResourceAccessPolicyService(
         await AuditAsync(SecurityAuditActions.ResourceAccessPolicyDeleted, current.ScopeRef, null, cancellationToken);
     }
 
-    public async Task<ResourceAccessDecision> EvaluateAsync(ResourceAccessIdentity resource,
-        ResourceScopeRef consumerScopeRef, ResourceAccessAction action, CancellationToken cancellationToken)
+    public Task<ResourceAccessDecision> EvaluateAsync(ResourceAccessIdentity resource,
+        ResourceScopeRef consumerScopeRef, ResourceAccessAction action, CancellationToken cancellationToken) =>
+        EvaluateCoreAsync(resource, consumerScopeRef, action, auditDecision: true, cancellationToken);
+
+    public Task<ResourceAccessDecision> EvaluateReadOnlyAsync(ResourceAccessIdentity resource,
+        ResourceScopeRef consumerScopeRef, ResourceAccessAction action, CancellationToken cancellationToken) =>
+        EvaluateCoreAsync(resource, consumerScopeRef, action, auditDecision: false, cancellationToken);
+
+    private async Task<ResourceAccessDecision> EvaluateCoreAsync(ResourceAccessIdentity resource,
+        ResourceScopeRef consumerScopeRef, ResourceAccessAction action, bool auditDecision, CancellationToken cancellationToken)
     {
+        Task<ResourceAccessDecision> Decide(bool allowed, string reason, ResourceScopeRef scope) => auditDecision
+            ? DecisionAsync(allowed, reason, scope, cancellationToken)
+            : Task.FromResult(new ResourceAccessDecision(allowed, reason));
+
         if (!IsValidIdentity(resource) || consumerScopeRef == default || !Enum.IsDefined(action))
-            return await DecisionAsync(false, ResourceAccessDecisionReasons.RequestInvalid,
-                resource.OwnerScopeRef, cancellationToken);
+            return await Decide(false, ResourceAccessDecisionReasons.RequestInvalid, resource.OwnerScopeRef);
         var current = await resources.GetIdentityByUidAsync(resource.Uid, cancellationToken);
         if (current is null)
-            return await DecisionAsync(false, ResourceAccessDecisionReasons.ResourceNotFound,
-                resource.OwnerScopeRef, cancellationToken);
+            return await Decide(false, ResourceAccessDecisionReasons.ResourceNotFound, resource.OwnerScopeRef);
         if (!Matches(resource, current))
-            return await DecisionAsync(false, ResourceAccessDecisionReasons.ResourceIdentityStale,
-                current.ScopeRef, cancellationToken);
+            return await Decide(false, ResourceAccessDecisionReasons.ResourceIdentityStale, current.ScopeRef);
         if (consumerScopeRef == current.ScopeRef)
-            return await DecisionAsync(true, ResourceAccessDecisionReasons.SameScope,
-                current.ScopeRef, cancellationToken);
+            return await Decide(true, ResourceAccessDecisionReasons.SameScope, current.ScopeRef);
 
         var owner = await scopes.ResolveAsync(current.ScopeRef, cancellationToken);
         var consumer = await scopes.ResolveAsync(consumerScopeRef, cancellationToken);
         if (owner is null || consumer is null || !consumer.Ancestors.Any(value => value.Id == owner.Scope.Id))
-            return await DecisionAsync(false, ResourceAccessDecisionReasons.ConsumerOutsideOwnerTree,
-                current.ScopeRef, cancellationToken);
+            return await Decide(false, ResourceAccessDecisionReasons.ConsumerOutsideOwnerTree, current.ScopeRef);
 
         if (current.AccessPolicySource is { } source)
         {
             if (source.Uid == current.Uid || source.OwnerScopeRef != current.ScopeRef)
-                return await DecisionAsync(false, ResourceAccessDecisionReasons.RequestInvalid,
-                    current.ScopeRef, cancellationToken);
-            return await EvaluateAsync(source, consumerScopeRef, action, cancellationToken);
+                return await Decide(false, ResourceAccessDecisionReasons.RequestInvalid, current.ScopeRef);
+            return await EvaluateCoreAsync(source, consumerScopeRef, action, auditDecision, cancellationToken);
         }
 
         var stored = await policies.GetAsync(resource.Uid, current.ScopeRef, cancellationToken);
         if (stored is null)
-            return await DecisionAsync(false, ResourceAccessDecisionReasons.PolicyMissing,
-                current.ScopeRef, cancellationToken);
+            return await Decide(false, ResourceAccessDecisionReasons.PolicyMissing, current.ScopeRef);
         if (!Matches(stored.Policy.Resource, current))
-            return await DecisionAsync(false, ResourceAccessDecisionReasons.PolicyIdentityStale,
-                current.ScopeRef, cancellationToken);
+            return await Decide(false, ResourceAccessDecisionReasons.PolicyIdentityStale, current.ScopeRef);
 
         foreach (var grant in stored.Policy.Grants.Where(value => value.Actions.Contains(action)))
         {
             if (grant.TargetScopeRef == consumerScopeRef)
-                return await DecisionAsync(true, ResourceAccessDecisionReasons.ExactGrant,
-                    current.ScopeRef, cancellationToken);
+                return await Decide(true, ResourceAccessDecisionReasons.ExactGrant, current.ScopeRef);
             if (grant.IncludeDescendants
                 && consumer.Ancestors.Any(value => value.Ref == grant.TargetScopeRef))
-                return await DecisionAsync(true, ResourceAccessDecisionReasons.PropagatedGrant,
-                    current.ScopeRef, cancellationToken);
+                return await Decide(true, ResourceAccessDecisionReasons.PropagatedGrant, current.ScopeRef);
         }
-        return await DecisionAsync(false, ResourceAccessDecisionReasons.GrantMissing,
-            current.ScopeRef, cancellationToken);
+        return await Decide(false, ResourceAccessDecisionReasons.GrantMissing, current.ScopeRef);
     }
 
     private async Task<ResourceIdentitySnapshot> RequireCurrentIdentityAsync(ResourceAccessIdentity identity,

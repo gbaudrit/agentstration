@@ -154,12 +154,101 @@ public sealed class SourceDetailsFoundationTests
         Assert.IsTrue(value.ValidatePolicies().Any(value => value.MessageKey == "RefreshBackoffOrder")); Assert.IsTrue(value.ValidatePolicies().Any(value => value.MessageKey == "RefreshJitterBound"));
     }
 
+    [TestMethod]
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task PinnedPackPreviewDistinguishesSelectedStorageTargets(string culture)
+    {
+        using var locale = new TestCultureScope(culture);
+        var api = new Client();
+        api.View = api.View with { Channels = [PackChannel(api.View.SelectedVersion)] };
+        using var context = Context(api);
+        var page = Render(context);
+        page.WaitForElement("[data-testid=source-identity-summary]");
+        await Select(page, "content");
+        await page.Find(".catalog-entry-actions button").ClickAsync(new());
+        var select = page.WaitForElement(".source-pack-bindings select");
+        Assert.IsTrue(page.Find(".source-pack-dialog .button-primary").HasAttribute("disabled"));
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.BackupSelection });
+        Assert.IsFalse(page.Find(".source-pack-dialog .button-primary").HasAttribute("disabled"));
+        var descriptionId = select.GetAttribute("aria-describedby");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(descriptionId));
+        Assert.AreEqual("Shared documentation — /instance · catalog/docs-backup", page.Find($"#{descriptionId}").TextContent);
+        await select.ChangeAsync(new() { Value = PackCatalogHandler.Selection });
+        Assert.AreEqual("Shared documentation — /instance · catalog/docs", page.Find($"#{descriptionId}").TextContent);
+        await select.ChangeAsync(new() { Value = string.Empty });
+        Assert.IsTrue(page.Find(".source-pack-dialog .button-primary").HasAttribute("disabled"));
+        Assert.IsEmpty(page.FindAll($"#{descriptionId}"));
+    }
+
+    private static SourceConsoleChannelView PackChannel(SourceVersionResource version)
+    {
+        var source = version.Definition.SourceUid;
+        var snapshotUid = Guid.NewGuid();
+        var channel = new SourceChannelDefinition
+        {
+            Name = "stable",
+            Provider = new() { Binding = "main" },
+            Configuration = new() { OptionSet = "fixture", Version = "1.0.0", SchemaDigest = "schema" }
+        };
+        var snapshot = new SourceChannelSnapshotResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SourceResourceKinds.SourceChannelSnapshot,
+            ScopeRef = ResourceScopeRef.Instance,
+            Uid = snapshotUid,
+            Metadata = new() { Name = "stable" },
+            Definition = new()
+            {
+                SourceUid = source,
+                SourceVersionUid = version.Uid,
+                SourceVersion = version.Definition.Version,
+                Channel = channel.Name,
+                RequestedConfiguration = channel.Configuration,
+                ResolvedRevision = "revision",
+                ResolvedIntegrity = new("sha256", "snapshot"),
+                Artifact = new("local", "application/zip", "snapshot", 1, 1, 1),
+                MaterializedAt = DateTimeOffset.UnixEpoch,
+                Provider = new()
+                {
+                    Uid = Guid.NewGuid(),
+                    ScopeRef = ResourceScopeRef.Instance,
+                    Namespace = new("providers"),
+                    Name = "provider",
+                    Generation = 1,
+                    ContributionId = "fixture"
+                }
+            }
+        };
+        var refresh = new SourceChannelObservedResource
+        {
+            ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = SourceResourceKinds.SourceChannelObservedState,
+            ScopeRef = ResourceScopeRef.Instance,
+            Metadata = new() { Name = "stable" },
+            Definition = new()
+            {
+                SourceUid = source,
+                SourceVersionUid = version.Uid,
+                Channel = channel.Name,
+                LastAttemptAt = DateTimeOffset.UnixEpoch,
+                LastOutcome = SourceChannelRefreshOutcome.Created,
+                CurrentSnapshotUid = snapshotUid
+            }
+        };
+        var catalog = new SourceCatalogView(new(source, version.Uid, version.Definition.Version, channel.Name, snapshotUid,
+            "snapshot", PackCatalogKinds.Pack, "packs", "packs.yaml"), "Packs", null, [], [new("docs", null, null, "docs.zip")]);
+        var status = new SourceChannelStatusView(channel.Name, new(SourceChannelCompatibilityStatus.Compatible, null, null, null, null), refresh);
+        return new(channel, status, [snapshot], snapshot, null, [catalog], null);
+    }
+
     private static IRenderedComponent<SourcesPage> Render(BunitContext context) => context.Render<SourcesPage>(p => p.Add(value => value.Publisher, "public").Add(value => value.Name, "source"));
     private static Task Select(IRenderedComponent<SourcesPage> page, string path) => page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection(path));
     private static Task Refresh(IRenderedComponent<SourcesPage> page) => page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRefresh.InvokeAsync());
     private static BunitContext Context(Client api, bool collection = false)
     {
         var context = new BunitContext().WithCollectionPresentation().WithResourceListContext(); context.JSInterop.Mode = JSRuntimeMode.Loose;
+        PackCatalogHandler.Register(context);
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources"); context.Services.AddSingleton<ISourceConsoleApiClient>(api); context.Services.AddSingleton(new NotificationState()); context.Services.AddSingleton(TimeProvider.System);
         var packs = new PackHandler(); context.Services.AddSingleton(packs); context.Services.AddSingleton<IPacksClient>(new PacksApiClient(new HttpClient(packs) { BaseAddress = new("http://localhost/") })); context.Services.AddSingleton<IResourceScopeInventoryClient>(new ScopeClient());
         var navigation = context.Services.GetRequiredService<NavigationManager>(); var url = "http://localhost/settings/sources" + (collection ? "" : "/public/source?scopeRef=%2Finstance"); navigation.NavigateTo(url);
@@ -216,7 +305,13 @@ public sealed class SourceDetailsFoundationTests
         public Task ConfigureBindingsAsync(ResourceScopeRef scope, string publisher, string name, Guid versionUid, IReadOnlyList<SourceConsoleBindingSelection> selections, string etag, CancellationToken token) => throw new NotSupportedException();
         public Task RefreshChannelAsync(ResourceScopeRef scope, string publisher, string name, Guid versionUid, string channel, CancellationToken token) => throw new NotSupportedException();
         public Task<SourceImportResult> RefreshSourceAsync(ResourceScopeRef scope, string publisher, string name, CancellationToken token) => throw new NotSupportedException();
-        public Task<SourcePackInstallationPreview> PreviewPackAsync(SourcePackSelection selection, IReadOnlyList<PackBindingSelection> bindings, bool replaceExisting, CancellationToken token) => throw new NotSupportedException();
+        public Task<SourcePackInstallationPreview> PreviewPackAsync(SourcePackSelection selection, IReadOnlyList<PackBindingSelection> bindings, bool replaceExisting, CancellationToken token)
+        {
+            var pack = new PackInstallationPreview(new() { Publisher = "public", Name = selection.EntryName, Version = "1.0.0" }, [], false)
+            { TargetScope = ResourceScopeKind.Instance, Bindings = [PackCatalogHandler.StorageBinding] };
+            return Task.FromResult(new SourcePackInstallationPreview(pack, new(selection.SourceVersionUid, "1.0.0", "public-digest",
+                selection.Channel, selection.SnapshotUid, "snapshot", selection.CatalogName, "packs.yaml", selection.EntryName, "docs.zip", "archive"), "preview"));
+        }
         public Task<ResourceSnapshot<InstalledPackResource>> InstallPackAsync(SourcePackSelection selection, string digest, bool replaceExisting, IReadOnlyList<PackBindingSelection> bindings, CancellationToken token) => throw new NotSupportedException();
     }
 }

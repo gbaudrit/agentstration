@@ -265,7 +265,7 @@ internal sealed class WorkItemDocument
 
 public sealed class PostgreSqlWorkItemRepository(IDbContextFactory<WorkDbContext> contextFactory) : IWorkItemRepository
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = ExecutionOriginPersistence.Options();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {

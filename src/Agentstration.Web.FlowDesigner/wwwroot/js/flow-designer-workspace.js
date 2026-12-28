@@ -14,3 +14,8 @@ export function registerKeyboardShortcuts(dotNetReference) {
         }
     };
 }
+
+export function restoreStepSettingsFocus(shell, triggerAttribute, stepName) {
+    if (document.activeElement !== document.body) return;
+    shell.querySelector(`button[${triggerAttribute}="${CSS.escape(stepName)}"]`)?.focus();
+}

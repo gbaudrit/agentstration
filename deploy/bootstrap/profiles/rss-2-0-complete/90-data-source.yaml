@@ -8,7 +8,7 @@ definition:
     materialization:
       name: rss-items-mapping
       version: 1.0.0
-    dataSpace:
+    store:
       name: rss-2-0-articles
     modelVersion: 1.0.0
     technicalAdaptation:
@@ -22,7 +22,7 @@ definition:
           valueFrom:
             configuration: Agentstration:Bootstrap:Parameters:RssNewsQuery
             type: string
-            default: Nantes when:1d
+            default: Nantes when:1h
         hl: fr
         gl: FR
         ceid: FR:fr
