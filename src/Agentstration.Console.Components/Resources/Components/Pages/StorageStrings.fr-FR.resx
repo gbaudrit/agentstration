@@ -341,6 +341,7 @@
   <data name="Store.Binding.ProvisionPreview" xml:space="preserve"><value>Un Store sera provisionné à partir de la version sélectionnée.</value></data>
   <data name="Store.Binding.Apply" xml:space="preserve"><value>Provisionner le Store</value></data>
   <data name="Store.Binding.Pending" xml:space="preserve"><value>Le Store est réservé. Relancez le provisionnement pour vérifier son état.</value></data>
+  <data name="Store.Binding.ReadOnly" xml:space="preserve"><value>Vous devez disposer des droits d’écriture pour provisionner ou lier un Store.</value></data>
   <data name="Store.Binding.Forbidden" xml:space="preserve"><value>Vous ne disposez pas des droits requis pour provisionner ce Store.</value></data>
   <data name="Store.Binding.Conflict" xml:space="preserve"><value>Le Store sélectionné est incompatible avec la configuration actuelle. Vérifiez votre sélection et réessayez.</value></data>
   <data name="Store.Retirement.Title" xml:space="preserve"><value>Cycle de vie du Store</value></data>

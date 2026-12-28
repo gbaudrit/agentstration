@@ -56,6 +56,22 @@ public sealed class StoreDetailsTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "You need write permission to provision or bind a Store.")]
+    [DataRow("fr-FR", "Vous devez disposer des droits d’écriture pour provisionner ou lier un Store.")]
+    public void BindingWizardExplainsReadOnlyAccessWithoutRequestingStoresOrProfiles(string culture, string explanation)
+    {
+        using var locale = new TestCultureScope(culture);
+        using var api = new StoreApi();
+        using var context = Console(api, canWrite: false);
+        var page = context.Render<StoreBindingPage>();
+
+        Assert.IsEmpty(page.FindAll("#store-provision-form"));
+        Assert.AreEqual("/stores", page.Find("a[href='/stores']").GetAttribute("href"));
+        Assert.AreEqual(0, api.RequestCount);
+        Assert.AreEqual(explanation, page.Find("[role=status]").TextContent.Trim());
+    }
+
+    [TestMethod]
     public void BindingPreviewDoesNotApplyAndKeepsTheReviewedSelection()
     {
         using var culture = new TestCultureScope("en-US");
@@ -495,6 +511,7 @@ public sealed class StoreDetailsTests
     {
         private static readonly JsonElement Empty = JsonSerializer.SerializeToElement(new { });
         public bool RejectCatalog { get; init; }
+        public int RequestCount { get; private set; }
         public int ReadCount { get; private set; }
         public int CatalogReads { get; private set; }
         public AdoptStoreModelRequest? Previewed { get; private set; }
@@ -583,6 +600,7 @@ public sealed class StoreDetailsTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            RequestCount++;
             if (request.RequestUri!.AbsolutePath.EndsWith("/refresh", StringComparison.Ordinal))
             {
                 RefreshCalls++;

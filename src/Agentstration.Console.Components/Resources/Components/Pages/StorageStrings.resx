@@ -341,6 +341,7 @@
   <data name="Store.Binding.ProvisionPreview" xml:space="preserve"><value>A Store will be provisioned from the selected version.</value></data>
   <data name="Store.Binding.Apply" xml:space="preserve"><value>Provision Store</value></data>
   <data name="Store.Binding.Pending" xml:space="preserve"><value>The Store is reserved. Retry provisioning to check its state.</value></data>
+  <data name="Store.Binding.ReadOnly" xml:space="preserve"><value>You need write permission to provision or bind a Store.</value></data>
   <data name="Store.Binding.Forbidden" xml:space="preserve"><value>You do not have permission to provision this Store.</value></data>
   <data name="Store.Binding.Conflict" xml:space="preserve"><value>The Store selection conflicts with the current configuration. Check your selection and retry.</value></data>
   <data name="Store.Retirement.Title" xml:space="preserve"><value>Store lifecycle</value></data>
