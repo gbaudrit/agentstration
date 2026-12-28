@@ -166,8 +166,9 @@ public partial class FlowDesigner
     private ResourceScopeRef OwnerScope => Editor.State.Resource?.ScopeRef ?? ScopeRef
         ?? throw new InvalidOperationException("The Flow owner scope is unavailable.");
     private bool ReadOnly => disposed || loadingTarget || IsReadOnly || Editor.State.IsReadOnly;
-    private bool CanRunDraft => !inspectorDrafts.HasInvalidFields && !disposed && !loadingTarget && !loadingResources && Editor.State.Resource is not null && !Editor.State.IsReadOnly
-        && (ExecutionAllowed ?? !IsReadOnly) && (!ReadOnly || !Editor.State.IsDirty && !Editor.State.HasSourceChanges);
+    private bool CanRunDraft => !disposed && !loadingTarget && !loadingResources && Editor.State.Resource is not null && !Editor.State.IsReadOnly
+        && (ExecutionAllowed ?? !IsReadOnly)
+        && (ReadOnly ? !Editor.State.IsDirty && !Editor.State.HasSourceChanges : !inspectorDrafts.HasInvalidFields);
     private string FlowListUrl => PreserveNavigationContext("/flows", Navigation.Uri);
     private string DraftUrl => Navigation.GetUriWithQueryParameter("version", (string?)null);
 
@@ -508,7 +509,7 @@ public partial class FlowDesigner
     }
     private Task ApplySourceAsync(string source)
     {
-        if (ReadOnly) return Task.CompletedTask;
+        if (ReadOnly || inspectorDrafts.HasInvalidFields) return Task.CompletedTask;
         Editor.SetSource(source, null);
         return WithSavedDraftAsync();
     }

@@ -310,7 +310,7 @@ else
         @if (Editor.State.Mode is FlowEditorMode.Definition or FlowEditorMode.Split)
         {
             <FlowSourceEditor Value="@Editor.State.SourceText" ValueChanged="SourceChanged" Error="@Editor.State.SourceError"
-                              IsReadOnly="ReadOnly" ApplyRequested="ApplySourceAsync" />
+                              IsReadOnly="ReadOnly" ApplyDisabled="inspectorDrafts.HasInvalidFields" ApplyRequested="ApplySourceAsync" />
         }
     </section>
 
@@ -319,7 +319,7 @@ else
             <button type="button" class="validation-summary" aria-expanded="@validationExpanded" @onclick="ToggleValidation"><strong>@T("Validation")</strong></button>
             @if (!ReadOnly)
             {
-                <button type="button" class="button-secondary validation-run" data-testid="flow-designer-validation-run" @onclick="ValidateAsync"><UiIcon Name="check" /><span>@T("RunValidation")</span></button>
+                <button type="button" class="button-secondary validation-run" data-testid="flow-designer-validation-run" disabled="@inspectorDrafts.HasInvalidFields" @onclick="ValidateAsync"><UiIcon Name="check" /><span>@T("RunValidation")</span></button>
             }
             <span class="validation-count">@T(Editor.State.Issues.Count + ConnectionWarnings().Count == 1 ? "IssueCount.One" : "IssueCount.Many", Editor.State.Issues.Count + ConnectionWarnings().Count)</span>
             <button type="button" class="validation-toggle" aria-label="@T(validationExpanded ? "HideValidationDetails" : "ShowValidationDetails")" aria-expanded="@validationExpanded" @onclick="ToggleValidation"><UiIcon Name="chevron-down" /></button>

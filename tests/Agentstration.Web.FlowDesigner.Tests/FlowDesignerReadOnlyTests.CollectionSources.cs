@@ -131,6 +131,11 @@ public sealed partial class FlowDesignerReadOnlyTests
         var saveCount = backend.SaveCount;
         designer.Find("[data-testid='foreach-source-arguments']").Change("{ unfinished");
         Assert.IsTrue(designer.Find("[data-testid=flow-designer-save]").HasAttribute("disabled"));
+        await designer.InvokeAsync(() => editor.SetMode(FlowEditorMode.Split));
+        Assert.IsTrue(designer.Find("[data-testid=flow-designer-validation-run]").HasAttribute("disabled"));
+        Assert.IsTrue(designer.Find(".source-editor header button").HasAttribute("disabled"));
+        Assert.IsFalse(designer.FindComponent<FlowSourceEditor>().Instance.IsReadOnly);
+        await designer.InvokeAsync(() => editor.SetMode(FlowEditorMode.Designer));
 
         await designer.Find("[data-testid=step-settings-tab-configuration]").ClickAsync();
         designer.Find("[data-testid=foreach-maximum-items]").Change("129");
@@ -155,6 +160,10 @@ public sealed partial class FlowDesignerReadOnlyTests
         Assert.AreEqual("129", designer.Find("[data-testid=foreach-maximum-items]").GetAttribute("value"));
         designer.Find("[data-testid=foreach-maximum-items]").Change("8");
         Assert.IsFalse(designer.Find("[data-testid=flow-designer-save]").HasAttribute("disabled"));
+        await designer.InvokeAsync(() => editor.SetMode(FlowEditorMode.Split));
+        Assert.IsFalse(designer.Find("[data-testid=flow-designer-validation-run]").HasAttribute("disabled"));
+        Assert.IsFalse(designer.Find(".source-editor header button").HasAttribute("disabled"));
+        await designer.InvokeAsync(() => editor.SetMode(FlowEditorMode.Designer));
 
         await designer.Find("[data-testid=step-settings-tab-input]").ClickAsync();
         var step = editor.State.Resource!.Definition.Steps.OfType<ForeachFlowStepDefinition>().Single();
