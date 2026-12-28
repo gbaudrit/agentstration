@@ -107,8 +107,9 @@ public sealed partial class ExecutionComparisonComponentTests
             var child = run with { RunId = $"child-{step}-{query.Page}" };
             var counts = new ComparedTokenMetric(0, "Complete", [], 0);
             var item = new ComparedDependency(run, child, "ChildFlow", new(counts, counts, counts, 0, "Complete")) { ParentStep = step };
+            var nested = item with { Parent = child, Child = child with { RunId = "nested-child" }, ParentStep = "classify" };
             return Task.FromResult(new ExecutionLinkPage("agentstration.io/v1", query.Page, query.PageSize, true, false,
-                82, 23, ["read-actualites", "read-alertes"], [item]));
+                82, 23, ["read-actualites", "read-alertes"], query.ParentStep is null ? [item, nested] : [item]));
         };
         cut.FindAll(".run-toggle")[0].Click();
         cut.FindAll(".run-toggle")[2].Click();
@@ -120,6 +121,11 @@ public sealed partial class ExecutionComparisonComponentTests
         cut.FindAll(".run-toggle")[1].Click();
         cut.FindAll(".path-toggle")[1].Click();
         Assert.AreEqual("two", client.LinkQueries.Single().Run.RunId);
+        Assert.HasCount(1, cut.FindAll(".link-group thead"));
+        Assert.HasCount(5, cut.FindAll(".link-group thead th"));
+        Assert.HasCount(2, cut.FindAll(".link-group tbody tr"));
+        Assert.AreEqual("child-read-actualites-1", cut.Find(".link-group tbody tr:last-child td:first-child a").TextContent);
+        Assert.AreEqual("nested-child", cut.Find(".link-group tbody tr:last-child th a").TextContent);
         StringAssert.Contains(cut.Find(".link-group thead").TextContent, stepTitle);
         Assert.IsNotNull(cut.Find(".link-group .data-grid-wrap[tabindex='0']"));
         Assert.IsEmpty(cut.FindAll(".collection-view-switch"));
@@ -127,6 +133,7 @@ public sealed partial class ExecutionComparisonComponentTests
         Assert.AreEqual(2, client.LinkQueries[^1].Page);
         cut.Find(".link-filters select").Change("read-alertes");
         Assert.AreEqual(1, client.LinkQueries[^1].Page);
+        Assert.HasCount(4, cut.FindAll(".link-group thead th"));
         StringAssert.Contains(cut.Find(".link-group tbody").TextContent, "child-read-alertes-1");
         cut.FindAll(".link-filters select")[1].Change("ToolFlow");
         Assert.IsEmpty(cut.FindAll(".link-group"));
