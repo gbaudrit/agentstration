@@ -303,7 +303,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         {
             InvocationRequestId = invocationRequestId,
             TransientPayloads = authorization.Assignment.TransientPayloads,
-            RunDeadline = authorization.Assignment.RunDeadline,
+            RunDeadline = authorization.Assignment.GetRunDeadline((clock ?? TimeProvider.System).GetUtcNow()),
             PersistResponse = capture.PersistResponse,
             HasSecretInputs = capture.HasSecretInputs,
             StepName = StepName(authorization.Assignment, turn.StepExecutionId),
@@ -547,7 +547,7 @@ public sealed partial class RuntimeWorkerExecutionService(
         var attempt = authorization.Assignment.CurrentAttempt
             ?? throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.NotOwned,
                 "The assignment has no active attempt.");
-        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken, authorization.Assignment.RunDeadline);
+        var guard = leaseGuards.Register(proof, attempt.LeaseExpiresAt, cancellationToken, authorization.Assignment.GetRunDeadline((clock ?? TimeProvider.System).GetUtcNow()));
         try
         {
             var refreshed = await AuthorizeSideEffectAsync(proof, cancellationToken);

@@ -61,6 +61,11 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual("deferred_flow_execution_unsupported", refused.Code, name);
         }
 
+        var (_, history) = await SubmitAsync("history", new OrchestrationFlowDefinition(
+            [other, target], new SequentialOrchestrationPattern(true)), null, optIn: true);
+        var deniedHistory = await Assert.ThrowsExactlyAsync<RuntimeExecutionMaterialException>(() => materials.ResolveAsync(history, ct));
+        Assert.AreEqual("deferred_workflow_shape_unsupported", deniedHistory.Code);
+
         var childGraph = new FlowGraphDefinition
         {
             EntryStep = "input",
@@ -85,18 +90,30 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual("deferred_flow_execution_unsupported", childRefusal.Code);
         Assert.IsEmpty(probe.Results);
 
-        async Task<(FlowRun Run, RuntimeWorkerAssignment Assignment)> SubmitAsync(string name, FlowDefinition definition, FlowGraphDefinition? steps)
+        async Task<(FlowRun Run, RuntimeWorkerAssignment Assignment)> SubmitAsync(string name, FlowDefinition definition, FlowGraphDefinition? steps, bool optIn = false)
         {
             var flow = await flows.CreateExactAsync(Owner, new($"no-deferred-{name}", null, "1.0.0", true, definition,
+                optIn ? new Dictionary<string, string> { [FlowMetadataKeys.DeferredTools] = "true" } : null,
                 Graph: steps), ResourceNamespace.Default, ct);
             var publication = await flows.PublishVersionExactAsync(Owner, flow.Value.Id, "1.0.0", true, ct);
             using var started = await client.PostAsJsonAsync($"/api/flows/{flow.Value.Id.Value}/runs", new CreateFlowRunRequest(
                 JsonSerializer.SerializeToElement(new { message = "Use the Tool" }), publication.Value.Version), ct);
             Assert.AreEqual(HttpStatusCode.Accepted, started.StatusCode, $"{name}: {await started.Content.ReadAsStringAsync(ct)}");
             var run = (await started.Content.ReadFromJsonAsync<FlowRun>(ct))!;
-            var assignment = await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct);
-            Assert.IsNotNull(assignment, name);
-            return (run, assignment.Value);
+            return (run, await WaitForFlowAssignmentAsync(assignments, run, ct));
+        }
+    }
+
+    private static async Task<RuntimeWorkerAssignment> WaitForFlowAssignmentAsync(
+        IRuntimeWorkerAssignmentStore assignments, FlowRun run, CancellationToken cancellationToken)
+    {
+        // HTTP 202 can observe an existing root before the hosted submitter finishes queuing its assignment.
+        while (true)
+        {
+            var stored = await assignments.GetByTargetExactAsync(
+                run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, cancellationToken);
+            if (stored is not null) return stored.Value;
+            await Task.Delay(TimeSpan.FromMilliseconds(50), cancellationToken);
         }
     }
 }

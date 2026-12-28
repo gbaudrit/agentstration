@@ -53,6 +53,8 @@ public sealed record RuntimeWorkerAssignment
     public required DateTimeOffset UpdatedAt { get; init; }
     public DateTimeOffset? CancellationRequestedAt { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
+    public DateTimeOffset? ApprovalWaitStartedAt { get; init; }
+    public TimeSpan ApprovalWaitDuration { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public string? TerminationErrorCode { get; init; }
     public IReadOnlyList<RuntimeAssignmentAttempt> Attempts { get; init; } = [];
@@ -63,6 +65,30 @@ public sealed record RuntimeWorkerAssignment
     public RuntimeDeferredToolBatch? DeferredBatch { get; init; }
     public IReadOnlyList<string> ChildFlowRunIds { get; init; } = [];
     public RuntimeAssignmentAttempt? CurrentAttempt => Attempts.LastOrDefault();
+
+    public TimeSpan GetApprovalWaitDuration(DateTimeOffset observedAt)
+    {
+        if (ApprovalWaitStartedAt is not { } startedAt || DeferredBatch?.Next?.Approval is not { } approval)
+            return ApprovalWaitDuration;
+        var endedAt = observedAt < approval.ExpiresAt ? observedAt : approval.ExpiresAt;
+        return endedAt > startedAt ? ApprovalWaitDuration + (endedAt - startedAt) : ApprovalWaitDuration;
+    }
+
+    public DateTimeOffset? GetRunDeadline(DateTimeOffset observedAt) => RunDeadline + GetApprovalWaitDuration(observedAt);
+
+    // Advance the clock only when the ordered head changes its approval gate.
+    public RuntimeWorkerAssignment WithDeferredToolBatch(RuntimeDeferredToolBatch batch, DateTimeOffset observedAt)
+    {
+        if (DeferredBatch?.Next?.Id == batch.Next?.Id && DeferredBatch?.Next?.Approval == batch.Next?.Approval)
+            return this with { DeferredBatch = batch };
+        return this with
+        {
+            DeferredBatch = batch,
+            ApprovalWaitDuration = GetApprovalWaitDuration(observedAt),
+            ApprovalWaitStartedAt = InvocationOwner is null && batch.Next is { ApprovalRunDeadlineAt: null, Approval: { } approval }
+                && approval.CanAnswer(observedAt) ? observedAt : null
+        };
+    }
 
     public RuntimeWorkerAssignment WithoutTerminalDeferredToolPayloads()
     {
@@ -75,6 +101,8 @@ public sealed record RuntimeWorkerAssignment
         return this with
         {
             Checkpoints = Checkpoints.Where(value => value.CheckpointId != batch.CheckpointId).ToArray(),
+            ApprovalWaitDuration = GetApprovalWaitDuration(CancellationRequestedAt ?? UpdatedAt),
+            ApprovalWaitStartedAt = null,
             DeferredBatch = batch.ClearPayloads()
         };
     }

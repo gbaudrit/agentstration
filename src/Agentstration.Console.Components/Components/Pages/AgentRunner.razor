@@ -16,7 +16,7 @@
 
 <UnsavedNavigationGuard IsDirty="@HasRunDraft" HasUnsavedChanges="@(() => HasRunDraft)" />
 <PageTitle>@T("PageTitle")</PageTitle>
-<div data-testid="flow-observability-agent-runner" data-interactive="@(interactive ? "true" : "false")">
+<div @ref="runner" data-testid="flow-observability-agent-runner" data-interactive="@(interactive ? "true" : "false")">
     <ResourceDetailsTemplate Name="@(state.Run?.Name ?? agent?.Definition.DisplayName ?? T("PageTitle"))" TechnicalName="@(state.Run?.Id ?? agent?.Name)" Namespace="@(state.Run is null ? agent?.Namespace.Value : null)"
                              ScopeRef="@(state.Run?.Scope.AccessScopeRef ?? agent?.ScopeRef)" ResourceType="@(state.Run is null ? T("Agent") : I("Run"))" Domain="agent" IconName="robot" CollectionHref="@(agent is null ? BackUrl : null)" CollectionLabel="@AgentLabels["Agents"]"
                              Description="@(state.Run is null ? agent?.Definition.Description : state.Run.Id)"
@@ -55,7 +55,9 @@
         <div hidden="@(section != "overview")">
             @if (state.Run is { } saved)
             {
-                <section class="metric-grid runner-metrics"><MetricCard Label="@I("Status")" Value="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /><MetricCard Label="@I("Duration")" Value="@Duration(saved)" Status="UiStatus.Neutral" /></section>
+                <section class="metric-grid runner-metrics"><MetricCard Label="@I("Status")" Value="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /><RunDurationMetric Label="@I("Duration")" Kind="RuntimeAssignmentTargetKind.RuntimeRun"
+                                                          RunId="@saved.Id" ScopeRef="@saved.ExecutionScopeRef" CreatedAt="@saved.Status.CreatedAt"
+                                                          CompletedAt="@saved.Status.CompletedAt" RunSnapshot="@saved" /></section>
                 <ResourceIdentitySummary DisplayName="@saved.Name" TechnicalName="@saved.Id"><AdditionalDetails><dt>@T("RecordedAgent")</dt><dd><a href="@BackUrl"><code>@saved.Properties.Agent.Namespace.Value/@saved.Properties.Agent.ResourceId</code></a></dd><dt>@T("DefinitionScope")</dt><dd>@(saved.Properties.Agent.ScopeRef?.Value ?? T("NotRecorded"))</dd><dt>@T("ExecutionScope")</dt><dd><ResourceScopeBadge ScopeRef="saved.Scope.AccessScopeRef" /></dd></AdditionalDetails></ResourceIdentitySummary>
             }
             else
@@ -97,7 +99,7 @@
                 {
                     @if (string.IsNullOrWhiteSpace(state.Response))
                     {
-                        <div class="runner-response">@I("WaitingResponse")</div>
+                        <div class="runner-response"><pre>@EmptyResponseText</pre></div>
                     }
                     else
                     {
@@ -110,7 +112,10 @@
                         <dt>@I("RunId")</dt><dd><code>@state.Run.Id</code></dd>
                         <dt>@I("DefinitionScope")</dt><dd data-testid="agent-run-definition-scope">@if (state.Run.Properties.Agent.ScopeRef is { } definitionOwner) { <ResourceScopeBadge ScopeRef="definitionOwner" /> } else { <span>@T("NotRecorded")</span> }</dd>
                         <dt>@I("Status")</dt><dd><StatusBadge Text="@I($"RunState.{state.State}")" Status="@PlatformDashboardService.ToStatus(state.State.ToString())" /></dd>
-                        <dt>@I("Duration")</dt><dd>@Duration(state.Run)</dd>
+                        <dt>@I("Duration")</dt>
+                        <dd><RunDurationMetric Kind="RuntimeAssignmentTargetKind.RuntimeRun" RunId="@state.Run.Id"
+                                               ScopeRef="@state.Run.ExecutionScopeRef" CreatedAt="@state.Run.Status.CreatedAt"
+                                               CompletedAt="@state.Run.Status.CompletedAt" RunSnapshot="@state.Run" Inline="true" /></dd>
                         <dt>@T("GenerationLabel")</dt><dd>@state.Run.Properties.Agent.Version</dd>
                         <dt>@I("ModelProfile")</dt><dd>@(state.Run.Status.ModelProfile ?? I("NotResolved"))</dd>
                         <dt>@I("ResolvedModel")</dt><dd>@(state.Run.Status.ResolvedModel ?? I("ModelNotReported"))</dd>
@@ -134,6 +139,7 @@
                 else if (tab == "Tools")
                 {
                     <ExecutionToolCalls @key="state.Run.Id" Calls="@ExecutionInspectionProjection.RuntimeTools(state.Run, state.Events)"
+                        EmptyMessage="@(state.State == RuntimeRunState.WaitingForTool ? I("WaitingToolCalls") : null)"
                         Owner="ToolExecutionOwnerKind.RuntimeRun" Scope="state.Run.ExecutionScopeRef" RunId="@state.Run.Id" />
                 }
                 else if (tab == "Tokens")
@@ -272,6 +278,10 @@
     private bool connectionLost;
     private bool preparing;
     private bool interactive;
+    private ElementReference runner;
+    private bool focusAfterStop;
+    private string EmptyResponseText => state.State.IsTerminal()
+        ? I("EmptyTerminalResponse", I($"RunState.{state.State}")) : I("WaitingResponse");
     private bool IsBusy => state.Run is not null && !state.State.IsTerminal();
     private bool CanRun => !disposed && !loading && ContextState.HasPermission("runs/execute") && modelResolution is not null
         && modelResolution.Status is not ("providerUnavailable" or "modelUnavailable" or "invalidConfiguration");
@@ -290,6 +300,14 @@
     private string RawResponse => JsonSerializer.Serialize(new { run = state.Run, events = state.Events }, PrettyJson);
 
     protected override void OnAfterRender(bool firstRender) { if (!firstRender) return; interactive = true; StateHasChanged(); }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!focusAfterStop) return;
+        focusAfterStop = false;
+        if (!disposed && state.State.IsTerminal())
+            await JavaScript.InvokeVoidAsync("agentstrationRuns.focusStatusAfterStop", cancellation.Token, runner);
+    }
 
     protected override Task OnParametersSetAsync() => LoadAsync(false);
     private Task RetryLoadAsync() => agent is null ? LoadAsync(true) : RefreshAsync();
@@ -426,7 +444,7 @@
         { if (revision == loadVersion) errorMessage = exception.Message; }
         finally { if (revision == loadVersion) creating = false; }
     }
-    private async Task CancelAsync()
+    private async Task CancelAsync(MouseEventArgs activation)
     {
         if (state.Run is not { } current || !CanCancel) return;
         var revision = loadVersion;
@@ -436,6 +454,8 @@
             if (revision != loadVersion) return;
             ValidateRun(cancelled, current.Properties.Agent, current.ExecutionScopeRef, current.Id);
             state.Refresh(cancelled);
+            // Keyboard and assistive activation have no pointer click count.
+            focusAfterStop = activation.Detail == 0 && state.State.IsTerminal();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception) when (exception is AgentstrationApiException or InvalidOperationException) { if (revision == loadVersion) errorMessage = exception.Message; }
@@ -564,7 +584,7 @@
     private string ScopeLabel(ResourceScopeRef scopeRef) => $"{T($"Scope.{scopeRef.Kind}")} · {scopeRef.Value}";
     private static string ShortId(string id) => id.Length > 13 ? id[..13] : id;
     private static string PromptPreview(RuntimeRun run) { var value = run.Properties.Input.Messages.LastOrDefault(message => message.Role == RuntimeMessageRole.User)?.Content ?? "—"; return value.Length > 60 ? $"{value[..60]}…" : value; }
-    private string Duration(RuntimeRun run) { var start = run.Status.StartedAt ?? run.Status.CreatedAt; var end = run.Status.CompletedAt; return end is null ? I("Live") : (end.Value - start).ToString("g"); }
+    private string Duration(RuntimeRun run) { var start = run.Status.CreatedAt; var end = run.Status.CompletedAt; return end is null ? I("Live") : (end.Value - start).ToString("g"); }
     private bool retainToolArguments
     {
         get => model.ToolArgumentRetention == ToolArgumentRetentionMode.Retain;

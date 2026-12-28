@@ -158,6 +158,48 @@ public sealed class AgentRunnerScreenTests
     }
 
     [TestMethod]
+    [DataRow("en-US", RuntimeRunState.Failed, null, "Failed — no response from the agent.")]
+    [DataRow("fr-FR", RuntimeRunState.Failed, null, "Échec — aucune réponse de l’agent.")]
+    [DataRow("en-US", RuntimeRunState.Cancelled, "", "Cancelled — no response from the agent.")]
+    [DataRow("fr-FR", RuntimeRunState.Cancelled, "", "Annulée — aucune réponse de l’agent.")]
+    [DataRow("en-US", RuntimeRunState.TimedOut, " ", "Timed out — no response from the agent.")]
+    [DataRow("fr-FR", RuntimeRunState.Succeeded, null, "Réussie — aucune réponse de l’agent.")]
+    [DataRow("fr-FR", RuntimeRunState.Cancelled, "Partial reply", "Partial reply")]
+    public void ReopenedRunPreservesAnAnswerOrExplainsItsAbsence(string locale, RuntimeRunState state, string? response, string expected)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new Handler { RecordedState = state, RecordedResponse = response };
+        using var context = Context(handler);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/response");
+        var page = context.Render<AgentRunner>(parameters => parameters.Add(value => value.RunId, "recorded"));
+        var selector = string.IsNullOrWhiteSpace(response) ? ".runner-response pre" : ".markdown-body p";
+        Assert.AreEqual(expected, page.WaitForElement(selector).TextContent);
+        Assert.IsFalse(context.JSInterop.Invocations.Any(call => call.Identifier == "agentstrationRuns.focusStatusAfterStop"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", 0, "Waiting for the agent response…", "Some calls may require approval.", "Cancelled — no response from the agent.")]
+    [DataRow("fr-FR", 1, "En attente de la réponse de l’agent…", "Certains appels peuvent nécessiter une approbation.", "Annulée — aucune réponse de l’agent.")]
+    public async Task StopEndsTheWaitAndReturnsKeyboardFocusToTheRunStatus(string locale, int detail, string waiting, string pending, string stopped)
+    {
+        using var culture = new TestCultureScope(locale);
+        using var handler = new Handler { RecordedState = RuntimeRunState.WaitingForTool, RecordedResponse = null };
+        using var context = Context(handler);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/response");
+        var page = context.Render<AgentRunner>(parameters => parameters.Add(value => value.RunId, "recorded"));
+        Assert.AreEqual(waiting, page.WaitForElement(".runner-response pre").TextContent);
+        Select(context, "execution/tools");
+        Assert.Contains(pending, page.Find(".execution-tool-calls").TextContent);
+        await page.Find(".resource-header .resource-action-bar button.button-danger").ClickAsync(new() { Detail = detail });
+        page.WaitForElement("[data-run-state=Cancelled]");
+        Assert.IsEmpty(page.FindAll(".resource-header .resource-action-bar button.button-danger"));
+        Assert.DoesNotContain(pending, page.Find(".execution-tool-calls").TextContent);
+        Assert.AreEqual(detail == 0 ? 1 : 0, context.JSInterop.Invocations.Count(call => call.Identifier == "agentstrationRuns.focusStatusAfterStop"));
+        Select(context, "execution/response");
+        Assert.AreEqual(stopped, page.Find(".runner-response pre").TextContent);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Waiting for Tools", true)]
     [DataRow("fr-FR", "En attente des outils", false)]
     public void WaitingRunExposesCancellationAccordingToTheScopedPermission(string locale, string waiting, bool canExecute)
@@ -170,6 +212,33 @@ public sealed class AgentRunnerScreenTests
         rendered.WaitForElement("[data-run-state=WaitingForTool]");
         Assert.AreEqual(waiting, rendered.FindComponent<ResourceDetailsTemplate>().Instance.StatusText);
         Assert.AreEqual(!canExecute, rendered.Find(".resource-header .resource-action-bar button.button-danger").HasAttribute("disabled"));
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "including {0} waiting for approval")]
+    [DataRow("fr-FR", "dont {0} d’attente d’approbation")]
+    public void ExecutionDetailsShowWallClockAndApprovalWait(string locale, string approvalDetail)
+    {
+        using var culture = new TestCultureScope(locale);
+        var createdAt = DateTimeOffset.UnixEpoch;
+        using var handler = new Handler
+        {
+            CompletedAt = createdAt.AddDays(1).AddMinutes(2),
+            Placement = new(Guid.NewGuid(), "RuntimeRun", "recorded", "Succeeded", "fixture", "1.0", "1.4",
+                createdAt, createdAt.AddDays(1).AddMinutes(2), [], Execution)
+            {
+                ApprovalWaitDuration = TimeSpan.FromDays(1)
+            }
+        };
+        using var context = Context(handler);
+        context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef="
+            + Uri.EscapeDataString(Execution.Value) + "#execution/details");
+        var rendered = context.Render<AgentRunner>(parameters => parameters.Add(page => page.RunId, "recorded"));
+
+        var wait = rendered.WaitForElement("[data-testid=run-approval-wait]");
+        var formatting = System.Globalization.CultureInfo.CurrentCulture;
+        Assert.Contains(string.Format(formatting, approvalDetail, TimeSpan.FromDays(1).ToString("g", formatting)), wait.TextContent);
+        Assert.Contains((TimeSpan.FromDays(1) + TimeSpan.FromMinutes(2)).ToString("g", formatting), wait.ParentElement!.TextContent);
     }
 
     [TestMethod]
@@ -307,7 +376,9 @@ public sealed class AgentRunnerScreenTests
         var http = new HttpClient(handler) { BaseAddress = new("http://localhost/") };
         if (navigationContext is not null) context.Services.AddSingleton<IConsoleNavigationContext>(navigationContext);
         context.Services.AddSingleton<IAgentRunnerManagementClient>(new ManagementApiClient(http));
-        context.Services.AddSingleton<IAgentRunnerRuntimeClient>(new RuntimeApiClient(http));
+        var runtime = new RuntimeApiClient(http);
+        context.Services.AddSingleton<IAgentRunnerRuntimeClient>(runtime);
+        if (handler.Placement is not null) context.Services.AddSingleton<IRuntimeApiClient>(runtime);
         context.Services.AddSingleton<IAgentsModelClient>(new AgentsModelApiClient(http));
         context.Services.AddSingleton<IConsoleContextProvider>(new ContextProvider(canWrite, canExecute ?? canWrite)); context.Services.AddScoped<ConsoleContextState>();
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/agents/runner/run?namespace=team&scopeRef=" + Uri.EscapeDataString(Owner.Value) + "#run");
@@ -336,7 +407,10 @@ public sealed class AgentRunnerScreenTests
             Generation = 7,
             Definition = new() { DisplayName = "Fixture Agent", Description = "Current definition", Instructions = "Respond deterministically", ModelProfile = new("current-profile", Owner), RuntimeProfile = new("maf-builtin", Owner) }
         };
-        public RuntimeRunState RecordedState { get; init; } = RuntimeRunState.Succeeded;
+        public RuntimeRunState RecordedState { get; set; } = RuntimeRunState.Succeeded;
+        public string? RecordedResponse { get; init; } = "Recorded response";
+        public DateTimeOffset? CompletedAt { get; init; }
+        public RuntimeAssignmentPlacementResponse? Placement { get; init; }
         public ResourceScopeRef? RecordedLogicalScope { get; init; }
         public Agentstration.Schemas.DataContractFailure? ContractFailure { get; init; }
         public RuntimeRun Stored
@@ -347,7 +421,7 @@ public sealed class AgentRunnerScreenTests
                 return run with
                 {
                     Scope = run.Scope with { LogicalScopeRef = RecordedLogicalScope },
-                    Status = run.Status with { State = RecordedState, ContractFailure = ContractFailure }
+                    Status = run.Status with { State = RecordedState, Response = RecordedResponse, ContractFailure = ContractFailure, CompletedAt = CompletedAt }
                 };
             }
         }
@@ -375,6 +449,12 @@ public sealed class AgentRunnerScreenTests
             };
             if (path == "/api/runtime/runs" && request.Method == HttpMethod.Post) { Created = await request.Content!.ReadFromJsonAsync<CreateRuntimeRunRequest>(Json, cancellationToken); var created = Run("created", Created!.Agent); return Reply(DenyObservation ? created with { Status = created.Status with { State = RuntimeRunState.Running } } : created); }
             if (path == "/api/runtime/runs") return Reply(new RuntimeRunPageResponse([Stored]));
+            if (path == "/api/runtime/runs/recorded/cancel" && request.Method == HttpMethod.Post)
+            {
+                RecordedState = RuntimeRunState.Cancelled;
+                return Reply(Stored);
+            }
+            if (path == "/api/runtime/placements/RuntimeRun/recorded" && Placement is not null) return Reply(Placement);
             if (path == "/api/runtime/runs/recorded") { RunReads++; return Reply(Stored); }
             if (path.Contains("/agents/", StringComparison.Ordinal)) { AgentReads++; var name = path.Split('/').Last(); return AgentLoader is not null ? await AgentLoader(name) : Reply(Agent with { Metadata = Agent.Metadata with { Name = name } }); }
             throw new InvalidOperationException("Unexpected fixture request: " + request.Method + " " + request.RequestUri);

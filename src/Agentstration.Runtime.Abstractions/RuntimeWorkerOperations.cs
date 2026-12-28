@@ -106,6 +106,7 @@ public sealed record RuntimeGovernedToolRequest(
     public RuntimeContextPreparationMaterial? ContextPreparation { get; init; }
     public Guid? InvocationRequestId { get; init; }
     public Guid? DeferredInvocationId { get; init; }
+    public Guid? ModelToolCallId { get; init; }
     public ToolInvocationOwner? InvocationOwner { get; init; }
     public DateTimeOffset? RunDeadline { get; init; }
     public string? StepName { get; init; }

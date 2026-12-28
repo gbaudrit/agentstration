@@ -77,16 +77,11 @@ public sealed partial class RuntimeWorkerExecutionService
 
         var now = (clock ?? TimeProvider.System).GetUtcNow();
         var work = new List<RuntimeDeferredToolWork>(calls.Count);
-        var runDeadline = material switch
-        {
-            RuntimeDirectAgentExecutionMaterial directRun => directRun.RunDeadline,
-            RuntimeRootFlowExecutionMaterial flow => flow.DeferredWorkflowDeadline,
-            _ => null
-        } ?? throw new RuntimeExecutionMaterialException("deferred_tool_deadline_missing", "The Run has no absolute deadline.");
+        var runDeadline = assigned.GetRunDeadline(now)
+            ?? throw new RuntimeExecutionMaterialException("deferred_tool_deadline_missing", "The Run has no absolute deadline.");
         if (runDeadline <= now)
             throw new RuntimeAssignmentException(RuntimeAssignmentErrorCodes.RunDeadlineExpired, "The Run deadline has expired.");
-        var approvalTimeout = (deferredOptions ?? new RuntimeDeferredToolOptions()).ApprovalTimeout;
-        var approvalDeadline = approvalTimeout < runDeadline - now ? now + approvalTimeout : runDeadline;
+        var approvalDeadline = now + (deferredOptions ?? new RuntimeDeferredToolOptions()).ApprovalTimeout;
         foreach (var call in calls)
         {
             var tool = agent.Tools.SingleOrDefault(value => value.Id == call.ToolId);
@@ -110,10 +105,7 @@ public sealed partial class RuntimeWorkerExecutionService
                 ParticipantId = workflow ? agent.ParticipantId : null,
                 StepExecutionId = turn.StepExecutionId,
                 TotalTimeout = policy.TotalTimeout,
-                DeadlineAt = tool.RequiresApproval ? null
-                    : runDeadline < now + policy.TotalTimeout ? runDeadline : now + policy.TotalTimeout,
                 Approval = tool.RequiresApproval ? new(approvalDeadline) : null,
-                ApprovalRunDeadlineAt = tool.RequiresApproval ? runDeadline : null,
                 ReplaySafe = await operations.CanReplayDeferredToolAsync(material, tool, call.Arguments, cancellationToken)
             });
         }

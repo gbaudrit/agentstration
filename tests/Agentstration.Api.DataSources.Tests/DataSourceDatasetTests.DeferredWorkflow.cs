@@ -13,6 +13,7 @@ using Agentstration.Tools;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Agentstration.Management.Tests;
 
@@ -23,7 +24,14 @@ public sealed partial class DataSourceDatasetTests
     [DataRow("immediate")]
     [DataRow("approved")]
     [DataRow("denied")]
-    public async Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart(string scenario)
+    public Task SequentialWorkflowRestoresItsParticipantCheckpointAfterAuthorityRestart(string scenario) =>
+        RunSequentialWorkflowAsync(scenario, cancel: false);
+
+    [TestMethod]
+    public Task CancelledSequentialWorkflowDiscardsTheCheckpointAndCannotResumeAfterRestart() =>
+        RunSequentialWorkflowAsync("unprotected", cancel: true);
+
+    private async Task RunSequentialWorkflowAsync(string scenario, bool cancel)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var ct = limit.Token;
@@ -40,6 +48,7 @@ public sealed partial class DataSourceDatasetTests
         {
             var flowId = new FlowId("deferred-sequence");
             FlowRun run;
+            string capacityRunId;
             RuntimeWorkerAssignment waiting;
             await using (var factory = DeferredFlowFactory(probe, directory.FullName, model))
             {
@@ -76,7 +85,7 @@ public sealed partial class DataSourceDatasetTests
                 do
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
-                    waiting = (await assignments.GetByTargetExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value;
+                    waiting = await WaitForFlowAssignmentAsync(assignments, run, ct);
                 } while (waiting.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
                 if (immediate)
                 {
@@ -103,6 +112,30 @@ public sealed partial class DataSourceDatasetTests
                         .ListAsync(childId, null, 0, 10, run.Scope, ct)).Items);
                 }
                 Assert.AreEqual(JsonValueKind.String, waiting.Checkpoints.Single().Payload.ValueKind);
+                var timeout = factory.Services.GetRequiredService<IOptions<FlowRunExecutionOptions>>().Value.OrchestrationTimeout;
+                Assert.AreEqual(run.CreatedAt + timeout, waiting.RunDeadline);
+
+                // The worker has a single slot. Prove it can run unrelated work while the workflow remains parked.
+                using var capacity = await client.PostAsJsonAsync("/api/flows/workflow-deferred-echo/runs", new CreateFlowRunRequest(
+                    JsonSerializer.SerializeToElement(new { message = "capacity" }), "1.0.0"), ct);
+                Assert.AreEqual(HttpStatusCode.Accepted, capacity.StatusCode, await capacity.Content.ReadAsStringAsync(ct));
+                var other = (await capacity.Content.ReadFromJsonAsync<FlowRun>(ct))!;
+                capacityRunId = other.Id;
+                RuntimeWorkerAssignment placement;
+                do
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                    placement = await WaitForFlowAssignmentAsync(assignments, other, ct);
+                } while (placement.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
+                Assert.AreEqual(RuntimeAssignmentState.Succeeded, placement.State);
+                Assert.AreEqual(waiting.CurrentAttempt!.WorkerId, placement.Attempts.Single().WorkerId);
+                Assert.AreEqual(RuntimeAssignmentState.WaitingForTool, (await assignments.GetByTargetExactAsync(
+                    run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun, run.Id, ct))!.Value.State);
+                if (cancel)
+                {
+                    using var cancelled = await client.PostAsync($"/api/flows/{flowId.Value}/runs/{run.Id}/cancel", null, ct);
+                    Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode, await cancelled.Content.ReadAsStringAsync(ct));
+                }
             }
 
             await using var restarted = DeferredFlowFactory(probe, directory.FullName, model);
@@ -127,9 +160,6 @@ public sealed partial class DataSourceDatasetTests
                 await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
                 run = (await runs.GetExactAsync(run.ExecutionScopeRef, run.Id, ct))!.Value;
             }
-            Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
-            firstOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
-            resumedOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
             var assignmentsAfter = restarted.Services.GetRequiredService<IRuntimeWorkerAssignmentStore>();
             RuntimeWorkerAssignment completed;
             do
@@ -139,6 +169,25 @@ public sealed partial class DataSourceDatasetTests
                 if (completed.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned)
                     await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
             } while (completed.State is RuntimeAssignmentState.Pending or RuntimeAssignmentState.Assigned);
+            Assert.AreEqual(waiting.Id, completed.Id);
+            Assert.AreEqual(waiting.RunDeadline, completed.RunDeadline);
+            Assert.AreEqual(waiting.DeferredBatch!.CheckpointId, completed.DeferredBatch!.CheckpointId);
+            if (cancel)
+            {
+                Assert.AreEqual(FlowRunStatus.Cancelled, run.Status);
+                Assert.AreEqual(RuntimeAssignmentState.Cancelled, completed.State);
+                Assert.HasCount(1, completed.Attempts);
+                Assert.IsEmpty(completed.Checkpoints);
+                Assert.IsNull(completed.DeferredBatch.Calls.Single().ProtectedArguments);
+                Assert.IsNull(completed.DeferredBatch.Calls.Single().ProtectedResult);
+                Assert.AreEqual(1, model.FirstParticipantCalls);
+                Assert.AreEqual(1, model.DecisionsToUseTool);
+                Assert.IsNull(model.ToolOutput);
+                return;
+            }
+            Assert.AreEqual(FlowRunStatus.Succeeded, run.Status, JsonSerializer.Serialize(run.Error));
+            firstOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
+            resumedOrigin.AssertMatches(run.Id, run.VerifiedOrigin);
             Assert.AreEqual(RuntimeAssignmentState.Succeeded, completed.State, completed.CurrentAttempt?.ErrorMessage);
             var recorded = completed.DeferredBatch!.Calls.Single();
             var denied = requiresApproval && !approved;
@@ -146,7 +195,6 @@ public sealed partial class DataSourceDatasetTests
             if (requiresApproval) Assert.AreEqual(approved, recorded.Approval!.Decision!.Approved);
             Assert.AreEqual(denied ? 0 : 1, recorded.AttemptNumber);
             Assert.AreEqual(denied ? "deferred_tool_approval_denied" : null, recorded.OutcomeCode);
-            Assert.AreEqual(waiting.Id, completed.Id);
             Assert.HasCount(2, completed.Attempts);
             Assert.AreNotEqual(waiting.CurrentAttempt!.WorkerId, completed.CurrentAttempt!.WorkerId);
             Assert.IsEmpty(completed.Checkpoints);
@@ -155,7 +203,8 @@ public sealed partial class DataSourceDatasetTests
             Assert.AreEqual(1, model.Results);
             Assert.AreEqual(denied ? "deferred_tool_approval_denied" : "retained draft", model.ToolOutput);
             Assert.AreEqual(denied ? "Handled declined tool" : "Verified retained draft", run.Output?.GetString());
-            var children = (await runs.ListAsync(childId, null, 0, 10, run.Scope, ct)).Items;
+            var children = (await runs.ListAsync(childId, null, 0, 10, run.Scope, ct)).Items
+                .Where(child => child.Value.Id != capacityRunId).ToArray();
             Assert.HasCount(denied ? 0 : 1, children);
             if (denied) return;
             var child = children.Single().Value;
