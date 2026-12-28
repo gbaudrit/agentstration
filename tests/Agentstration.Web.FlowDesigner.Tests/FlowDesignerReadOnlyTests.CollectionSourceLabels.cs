@@ -26,7 +26,7 @@ public sealed partial class FlowDesignerReadOnlyTests
         context.ComponentFactories.AddStub<FlowPortRenderer>();
 
         var local = new ResourceReference("news", TestScope, new("pack.news"));
-        var remoteScope = ResourceScopeRef.Workspace(Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var remoteScope = ResourceScopeRef.Workspace(Guid.Parse("11111111-1111-1111-1111-111111111112"));
         ResourceReference[] resources = [local, local with { Namespace = new("other") }, local with { ScopeRef = remoteScope }];
         var schema = JsonSerializer.SerializeToElement(new { type = "array", items = new { type = "object" } });
         var args = JsonSerializer.SerializeToElement(new { type = "object" });
@@ -61,6 +61,12 @@ public sealed partial class FlowDesignerReadOnlyTests
         CollectionAssert.AreEqual(names, units.Select(unit => unit.GetAttribute("aria-label")).ToArray());
         CollectionAssert.AreEqual(names, units.Select(unit => unit.GetAttribute("title")).ToArray());
 
+        const string captionLabel = "[data-testid=flow-collection-port] > span";
+        CollectionAssert.AreEqual(labels, canvas.FindAll(captionLabel).Select(label => label.TextContent).ToArray());
+        var handles = canvas.FindAll("button[data-collection-step]").ToArray();
+        for (var index = 0; index < handles.Length; index++)
+            StringAssert.Contains(handles[index].GetAttribute("aria-label"), labels[index]);
+
         for (var index = 0; index < resources.Length; index++)
         {
             await snapshot.Find("[data-testid=foreach-source-unit]").ChangeAsync(index.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -71,5 +77,9 @@ public sealed partial class FlowDesignerReadOnlyTests
             await canvas.FindAll("[data-testid=flow-collection-unit-port]")[index].ClickAsync();
             Assert.AreEqual(new CollectionSourceDrop("loop-0", resources[index], "alerts"), drops[^1]);
         }
+
+        canvas.Render(p => p.Add(c => c.IsReadOnly, true));
+        Assert.IsEmpty(canvas.FindAll("button[data-collection-step]"));
+        CollectionAssert.AreEqual(labels, canvas.FindAll(captionLabel).Select(label => label.TextContent).ToArray());
     }
 }

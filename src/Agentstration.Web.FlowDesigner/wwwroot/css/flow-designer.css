@@ -336,9 +336,10 @@ dialog.flow-draft-run-dialog .dialog-actions { flex-wrap: wrap; }
 .flow-diagram-canvas .flow-node.foreach .flow-node-copy strong{display:block;white-space:nowrap}
 .flow-node.foreach .flow-port-inspect.processing-start{left:-16px;top:2px}
 .flow-node.foreach .flow-port-inspect.processing-result{left:32px;top:2px}
-.flow-collection-handle,.flow-diagram-canvas .flow-node>code.flow-collection-caption{position:absolute;left:12px;bottom:12px;width:144px;height:40px}
-.flow-collection-handle{display:flex;align-items:center;justify-content:center;gap:6px;padding:3px 6px;touch-action:none}
+.flow-collection-handle,.flow-diagram-canvas .flow-node>code.flow-collection-caption{position:absolute;left:12px;bottom:12px}
+.flow-collection-handle{display:flex;align-items:center;justify-content:center;gap:6px;width:144px;height:40px;padding:3px 6px;touch-action:none}
 .flow-collection-handle svg{flex:none;width:16px;height:16px}
-.flow-diagram-canvas .flow-node code.flow-collection-caption{display:grid;align-content:center;gap:2px;margin:0;text-align:left}
-.flow-collection-caption span,.flow-collection-caption strong{overflow:hidden;text-overflow:ellipsis}
+.flow-collection-handle:has(.flow-collection-caption),.flow-diagram-canvas .flow-node>code.flow-collection-caption{right:12px;width:auto;height:auto;min-height:40px}
+.flow-collection-handle:has(.flow-collection-caption){justify-content:start;touch-action:pan-y}
+.flow-diagram-canvas .flow-node code.flow-collection-caption{display:grid;gap:2px;margin:0;max-height:64px;overflow:auto;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .flow-collection-caption strong{font-size:.77rem;color:var(--primary)}

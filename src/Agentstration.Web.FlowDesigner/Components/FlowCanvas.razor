@@ -73,6 +73,7 @@
     private string? renderedSelectedStepName;
     private string? renderedSelectedErrorTransitionId;
     private bool renderedShowAllErrorTransitions;
+    private bool renderedReadOnly;
     private bool rebuilding;
     private bool interactive;
     private bool synchronizingSelection, disposed;
@@ -147,13 +148,15 @@
             ResolvedOutputsRevision != renderedResolvedOutputsRevision ||
             renderedSelectedStepName != SelectedStepName ||
             renderedSelectedErrorTransitionId != selectedErrorTransitionId ||
-            renderedShowAllErrorTransitions != ShowAllErrorTransitions)
+            renderedShowAllErrorTransitions != ShowAllErrorTransitions ||
+            renderedReadOnly != IsReadOnly)
         {
             renderedRevision = Revision;
             renderedResolvedOutputsRevision = ResolvedOutputsRevision;
             renderedSelectedStepName = SelectedStepName;
             renderedSelectedErrorTransitionId = selectedErrorTransitionId;
             renderedShowAllErrorTransitions = ShowAllErrorTransitions;
+            renderedReadOnly = IsReadOnly;
             Rebuild();
         }
         if (FitRevision != renderedFitRevision)
