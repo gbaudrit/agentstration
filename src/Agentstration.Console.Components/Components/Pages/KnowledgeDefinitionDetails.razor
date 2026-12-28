@@ -29,7 +29,7 @@ else
         Name="@(saved?.Value.Definition.DisplayName ?? Name)" ResourceType="@T("Identity")" IconName="brain"
         Description="@saved?.Value.Definition.Description" LoadState="load" OnRetry="RefreshAsync" OnRefresh="RefreshAsync" ShowRefreshAction
         SectionState="sections" SectionPresentations="Presentations" SectionTestIdPrefix="knowledge" TestId="knowledge-details"
-        AdditionalSections="AdditionalSections" RelationshipSelector="PublishedVersionSelector" SelectedRelationshipRoot="@PublicationRoot"
+        DefinitionSections="DefinitionSections" AdditionalSections="AdditionalSections" RelationshipSelector="PublishedVersionSelector" SelectedRelationshipRoot="@PublicationRoot"
         Busy="busy" HasDraft="@(CanEdit && dirty)" HasAdditionalDraft="bindingDraft" Feedback="@Feedback" Yaml="@ResourceYaml">
         <OverviewContent>
             @if (saved is { Value: var knowledge })
@@ -60,15 +60,17 @@ else
             {
                 <ResourceDefinitionForm Id="knowledge-definition-form" EditContext="editContext" FieldLabels="FieldLabels" OnValidSubmit="SaveAsync"
                     Busy="busy" ReadOnly="@(!CanEdit)" Sections="Presentations" SectionState="sections" SectionContent="DefinitionContent" />
+                @* A local binding may be writable even when the portable definition is inherited or managed. *@
+                @if (sections.Is(OfferPath) || !CanEdit && sections.Is(ConfigurationPath))
+                {
+                    @BindingPanel(sections.CurrentPath)
+                }
             }
         </DefinitionContent>
         <AdditionalContent Context="section">
             @if (section == "versions" && saved is not null)
             {
-                <KnowledgeVersionsPanel @key="(saved.Value.Uid, BindingOwner)" Definition="saved" MajorStateRequested="SetMajorStateAsync" BindingOwner="BindingOwner"
-                    CanPublish="@(CanEdit && !dirty && !Refreshing && !busy)" CanEditBindings="CanEditBindings"
-                    Versions="versions" VersionsLoading="versionsLoading" VersionsError="versionsError" SelectedVersion="@SelectedVersion?.Uid"
-                    VersionSelected="ChooseVersion" ReloadVersions="LoadVersionsAsync" EditorStateChanged="BindingEditorChanged" />
+                @BindingPanel("versions")
             }
         </AdditionalContent>
         <DraftActions>
@@ -197,27 +199,47 @@ else
     {
         if (pendingRelationshipVersion is not { } version || bindingWriting) return;
         pendingRelationshipVersion = null;
+        selection = new();
+        bindingDraft = false;
         ChooseVersion(version);
     }
 
     private void BindingEditorChanged((bool HasDraft, bool Writing) state)
         => (bindingDraft, bindingWriting) = state;
 
+    private const string OfferPath = "definition/tool-offer";
+    private const string ConfigurationPath = "definition/configuration";
+    private KnowledgeVersionsPanel.Selection selection = new();
+    private UnitDraft? selectedUnit;
+    private IReadOnlyList<ResourceNavigationItem> DefinitionSections => [new(OfferPath, Localizer["Bindings.ToolOffer"], "tool")];
     private IReadOnlyList<ResourceNavigationItem> AdditionalSections => [new("versions", T("Versions"), "code")];
     private IReadOnlyDictionary<string, ResourceSectionPresentation> Presentations => new Dictionary<string, ResourceSectionPresentation>
     {
         ["definition/identity"] = new() { ReadOnly = !CanEdit },
-        ["definition/configuration"] = new() { ReadOnly = !CanEdit },
+        [ConfigurationPath] = new() { ReadOnly = !CanEdit },
+        [OfferPath] = new() { ReadOnly = !CanEditBindings },
         ["yaml"] = new() { ReadOnly = true }
     };
     private IReadOnlyList<CreationWizardStep> CreationSteps =>
     [
         new("identity", Forms["Identity"], Identity) { IsComplete = !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(displayName) },
-        new("units", T("Units"), UnitFields) { IsComplete = Complete },
+        new("units", T("Units"), UnitFields(null)) { IsComplete = Complete },
         new("review", T("Review"), Review) { IsComplete = Complete }
     ];
 
-    private RenderFragment DefinitionContent(string path) => path == "definition/identity" ? Identity : UnitFields;
+    private RenderFragment DefinitionContent(string path) => path == "definition/identity" ? Identity
+        : path == ConfigurationPath && CanEdit ? BindingPanel(path) : _ => { };
+
+    private RenderFragment BindingPanel(string path) => @<div class="knowledge-views">
+        @if (saved is not null && sections.Is(path))
+        {
+            <KnowledgeVersionsPanel @key="(saved.Value.Uid, BindingOwner)" Definition="saved" MajorStateRequested="SetMajorStateAsync" BindingOwner="BindingOwner"
+                    CanPublish="@(CanEdit && !dirty && !Refreshing && !busy)" CanEditBindings="CanEditBindings"
+                    Versions="versions" VersionsLoading="versionsLoading" VersionsError="versionsError" SelectedVersion="@SelectedVersion?.Uid"
+                    VersionSelected="ChooseVersion" ReloadVersions="LoadVersionsAsync" EditorStateChanged="BindingEditorChanged"
+                    Current="selection" Configuration="@(path == ConfigurationPath ? UnitFields : null)" OfferMode="@(path == OfferPath)" />
+        }
+    </div>;
     private RenderFragment Identity => @<ResourceIdentityEditor ResourceKind="@KnowledgeKinds.Knowledge"
         @bind-DisplayName="displayName" @bind-DisplayName:after="Changed" @bind-TechnicalName="name" @bind-TechnicalName:after="Changed"
         @bind-Namespace="resourceNamespace" @bind-Namespace:after="Changed" NamespaceEditable @bind-Description="description" @bind-Description:after="Changed"
@@ -231,23 +253,84 @@ else
         </ResourceIdentitySummary>
     </FormSection>;
 
-    private RenderFragment UnitFields => @<text>
-        @foreach (var unit in units)
+    private RenderFragment UnitFields(KnowledgeLocalBindings? binding) => @<div class="knowledge-views">
+        <FormSection Title="@T(Name is null ? "Units" : "UnitsAndBindings")" Class="knowledge-mappings">
+            <Actions>
+                @if (CanEdit)
+                {
+                    <button type="button" class="button-primary" disabled="@busy" @onclick="Add" data-testid="knowledge-add-unit"><UiIcon Name="plus" /> @T("AddUnit")</button>
+                }
+            </Actions>
+            <ChildContent>
+                @if (binding is not null) { @binding.BindingSettings }
+                @if (Name is not null)
+                {
+                    <div class="knowledge-pair knowledge-labels">
+                        <strong>@T("KnowledgeUnits")</strong><span></span><strong>@Localizer["Bindings.Targets"]</strong>
+                    </div>
+                }
+                @foreach (var entry in units)
+                {
+                    var title = string.IsNullOrWhiteSpace(entry.Key) ? T("Unit") : entry.Key;
+                    <div class="knowledge-pair" @key="entry" data-selected="@(entry == selectedUnit ? "true" : "false")">
+                        <div class="knowledge-card knowledge-unit-card">
+                            <div class="knowledge-line">
+                                <strong>@title</strong>
+                                <StatusBadge Text="@T(entry.Required ? "Required" : "Optional")" Status="@(entry.Required ? UiStatus.Info : UiStatus.Neutral)" />
+                                <div class="knowledge-actions">
+                                    <button type="button" class="icon-button knowledge-open-unit" aria-label="@Localizer[CanEdit ? "Definitions.EditUnit" : "Definitions.ViewUnit", title]"
+                                        aria-expanded="@(entry == selectedUnit ? "true" : "false")"
+                                        disabled="@busy" @onclick="() => selectedUnit = entry" data-testid="knowledge-edit-unit"><UiIcon Name="@(CanEdit ? "pencil" : "eye")" /></button>
+                                    @if (CanEdit)
+                                    {
+                                        <button type="button" class="icon-button danger-text" aria-label="@Localizer["Definitions.DeleteUnit", title]"
+                                            disabled="@(busy || units.Count == 1)" @onclick="() => Remove(entry)" data-testid="knowledge-delete-unit"><UiIcon Name="trash" /></button>
+                                    }
+                                </div>
+                            </div>
+                            <span class="knowledge-description">@entry.Description</span>
+                            <div class="knowledge-line">
+                                @foreach (var operation in entry.Operations)
+                                {
+                                    <code>@FormatOperation(operation)</code>
+                                }
+                            </div>
+                        </div>
+                        @if (Name is not null)
+                        {
+                            <span class="knowledge-connector" aria-hidden="true"><UiIcon Name="link" /></span>
+                            <div class="knowledge-card">
+                                @if (binding is not null && entry.Existing) { @binding.TargetSummary(entry.Key) }
+                                else { <span>@Localizer["Bindings.Unbound"]</span> }
+                            </div>
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </FormSection>
+        @if (selectedUnit is { } unit)
         {
-            <FormSection @key="unit" Title="@(string.IsNullOrWhiteSpace(unit.Key) ? T("Unit") : unit.Key)">
-                <FormGrid>
+            var linked = unit.Existing ? binding : null;
+            <FormSection @key="unit" Class="knowledge-editor" Title="@(string.IsNullOrWhiteSpace(unit.Key) ? T("Unit") : Localizer[CanEdit ? "Definitions.EditUnit" : "Definitions.ViewUnit", unit.Key].Value)">
+                <Actions>
+                    <button type="button" class="icon-button" aria-label="@T("CloseDetails")" @onclick="() => selectedUnit = null"><UiIcon Name="x" /></button>
+                </Actions>
+                <ChildContent>
+                <div class="knowledge-unit-fields">
                     <FormField Label="@T("UnitKey")" Required>
                         <ClearableText data-testid="knowledge-unit-key" @bind-Value="unit.Key" @bind-Value:after="Changed" Disabled="@(!CanEdit || busy || unit.Existing)" />
                     </FormField>
-                    <FormField Label="@T("UnitDescription")" Required>
-                        <ClearableText data-testid="knowledge-unit-description" @bind-Value="unit.Description" @bind-Value:after="Changed" Disabled="@(!CanEdit || busy)" />
-                    </FormField>
+                    @if (linked is not null) { @linked.TargetPicker(unit.Key) }
+                    else if (Name is not null) { <span>@T("PublishToBind")</span> }
                     <ResourceActivationToggle Label="@T("UnitRequired")" @bind-Enabled="unit.Required" @bind-Enabled:after="Changed" Disabled="@(!CanEdit || busy)" />
-                </FormGrid>
-                <FormField Label="@T("Operations")">
+                </div>
+                <FormField Label="@T("UnitDescription")" Required>
+                    <ClearableText Multiline rows="4" data-testid="knowledge-unit-description" @bind-Value="unit.Description" @bind-Value:after="Changed" Disabled="@(!CanEdit || busy)" />
+                </FormField>
+                <FormField Label="@T("Operations")" Class="knowledge-operation-picker">
                     <ClearableSelect TValue="string" Value="@unit.OperationChoice" ValueChanged="choice => ChooseOperation(unit, choice)"
                         data-testid="knowledge-unit-operations" Disabled="@(!CanEdit || busy)">
-                        <option value="">@T("ChooseOperation")</option>
+                        <option value="">＋ @T("AddOperation")</option>
                         @foreach (var operation in StandardOperations.Where(operation => !unit.Operations.Contains(operation)))
                         {
                             <option value="@FormatOperation(operation)">@OperationLabel(operation)</option>
@@ -269,28 +352,35 @@ else
                 }
                 @if (unit.Operations.Count > 0)
                 {
-                    <CollectionView TItem="StoreOperationRequirement" Items="unit.Operations" Compact ShowViewSwitch="false" IdentityLabel="@T("Operations")" InformationLabels="@(Array.Empty<string>())">
-                        <Identity Context="operation"><code>@FormatOperation(operation)</code></Identity>
-                        <Information Context="operation">@string.Empty</Information>
-                        <Actions Context="operation">
-                            @if (CanEdit)
-                            {
-                                <button type="button" class="button-secondary" disabled="@busy" @onclick="() => RemoveOperation(unit, operation)">@T("RemoveOperation")</button>
-                            }
-                        </Actions>
-                    </CollectionView>
+                    <div class="knowledge-operation-table">
+                        <CollectionView TItem="StoreOperationRequirement" Items="unit.Operations" Compact ShowViewSwitch="false"
+                            IdentityLabel="@T("Operation")" InformationLabels="@(new[] { Localizer["Bindings.AssociatedTool"].Value })">
+                            <Identity Context="operation">
+                                <div class="knowledge-line">
+                                    @if (linked is not null) { @linked.OperationToggle(unit.Key, operation) }
+                                    <strong>@FormatOperation(operation)</strong>
+                                </div>
+                            </Identity>
+                            <Information Context="operation">
+                                <CollectionValue Label="@Localizer["Bindings.AssociatedTool"]">
+                                    @if (linked is not null) { @linked.OperationDetails(unit.Key, operation) }
+                                    else { <span>@Localizer["Bindings.Unbound"]</span> }
+                                </CollectionValue>
+                            </Information>
+                            <Actions Context="operation">
+                                @if (CanEdit)
+                                {
+                                    <button type="button" class="icon-button danger-text" disabled="@busy" @onclick="() => RemoveOperation(unit, operation)"
+                                        aria-label="@($"{T("RemoveOperation")} · {FormatOperation(operation)}")" title="@T("RemoveOperation")"><UiIcon Name="trash" /></button>
+                                }
+                            </Actions>
+                        </CollectionView>
+                    </div>
                 }
-                @if (CanEdit)
-                {
-                    <FormActions><button type="button" class="button-secondary" disabled="@(busy || units.Count == 1)" @onclick="() => Remove(unit)">@T("RemoveUnit")</button></FormActions>
-                }
+                </ChildContent>
             </FormSection>
         }
-        @if (CanEdit)
-        {
-            <FormActions><button type="button" class="button-secondary" disabled="@busy" @onclick="Add"><UiIcon Name="plus" /> @T("AddUnit")</button></FormActions>
-        }
-        <FormSection Title="@T("ReleaseManifest")">
+        <FormSection Title="@T("ReleaseManifest")" Collapsible InitiallyCollapsed>
             <FormField Label="@T("ReleaseManifest")" Help="@T("ReleaseHelp")">
                 <ChildContent>
                     <ClearableText Multiline @bind-Value="manifest" @bind-Value:after="ManifestChanged" Disabled="@(!CanEdit || busy)"
@@ -303,9 +393,9 @@ else
                     }
                 </Validation>
             </FormField>
-            <details><summary>@T("ReleaseExample")</summary><pre><code>@ExampleManifest</code></pre></details>
+            <details class="knowledge-disclosure"><summary><UiIcon Name="chevron-right" />@T("ReleaseExample")</summary><pre><code>@ExampleManifest</code></pre></details>
         </FormSection>
-    </text>;
+    </div>;
 
     private void ManifestChanged()
     {
@@ -360,6 +450,7 @@ else
         versionsLoading = false;
         if (Name is null)
         {
+            selectedUnit ??= units.FirstOrDefault();
             creationScope = Owner;
             return;
         }
@@ -416,6 +507,7 @@ else
         pendingRelationshipVersion = null;
         versionsRevision++;
         versionsLoading = versionsError = versionsUnavailable = false;
+        selection = new();
         bindingDraft = bindingWriting = false;
         Discard();
     }
@@ -494,6 +586,7 @@ else
             Existing = true, Requirements = unit.Requirements,
             Operations = unit.Requirements.Operations.ToList()
         }).ToList() ?? [new()];
+        selectedUnit = units.FirstOrDefault();
         dirty = false;
     }
 
@@ -528,7 +621,7 @@ else
             Navigation.NavigateTo(ResourceOwnershipContext.Resource(Services, "/knowledge/definitions", result.Value.Name, result.Value.Namespace, result.Value.ScopeRef) + "#overview");
     });
 
-    private static string FormatOperation(StoreOperationRequirement operation) =>
+    internal static string FormatOperation(StoreOperationRequirement operation) =>
         operation.Profile is null ? operation.Operation : $"{operation.Profile}@{operation.ProfileVersion}:{operation.Operation}";
 
     private static readonly StoreOperationRequirement[] StandardOperations =
@@ -603,8 +696,20 @@ else
     }
 
     private void Changed() => dirty = true;
-    private void Add() { units.Add(new()); Changed(); }
-    private void Remove(UnitDraft unit) { units.Remove(unit); Changed(); }
+    private void Add()
+    {
+        if (!CanEdit || busy) return;
+        selectedUnit = new();
+        units.Add(selectedUnit);
+        Changed();
+    }
+
+    private void Remove(UnitDraft unit)
+    {
+        if (!CanEdit || busy || units.Count == 1 || !units.Remove(unit)) return;
+        if (unit == selectedUnit) selectedUnit = null;
+        Changed();
+    }
     private static ScopedResourceAddress Address(KnowledgeResource resource) =>
         new(resource.ScopeRef!.Value, resource.Namespace, resource.Kind, resource.Name);
     public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }

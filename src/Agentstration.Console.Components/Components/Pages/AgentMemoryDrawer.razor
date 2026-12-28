@@ -1,0 +1,142 @@
+@using Agentstration.Agents
+@using Agentstration.Knowledge.Contracts
+@using Agentstration.Stores
+@implements IDisposable
+@inject IStoresClient Stores
+@inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
+@inject Microsoft.Extensions.Localization.IStringLocalizer<KnowledgeSourcesStrings> Sources
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<EditingDrawer IsOpen Title="@Localizer["Memory.Edit"]" Subtitle="@Memory.Key" Busy="@saving" OnClose="OnClose">
+    <ChildContent>
+        <FormSection Title="@Localizer["Memory.Identity"]">
+            <FormField Label="@Localizer["Memory.Key"]" Required><ClearableText @bind-Value="key" @bind-Value:after="ClearError" /></FormField>
+            <FormField Label="@Localizer["Memory.Association"]">
+                <ClearableSelect TValue="string" @bind-Value="association" @bind-Value:after="ClearError">
+                    <option value="">@Localizer["Memory.Independent"]</option>
+                    @foreach (var entry in Model.Knowledge.Where(item => item.Binding is not null))
+                    {
+                        <option value="@entry.Key">@entry.Key · @entry.Binding!.Address.Name</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+        </FormSection>
+        <FormSection Title="@Localizer["Memory.Privacy"]">
+            @if (Memory.Target.Profile is { } retained)
+            {
+                <FormField Label="@B("Profile")" Required>
+                    <ClearableSelect TValue="Guid" @bind-Value="target" @bind-Value:after="ClearError" AllowClear="false">
+                        <option value="@retained.Uid">@retained.Address.Name · @B("RetainedProfile")</option>
+                        @foreach (var profile in profiles)
+                        {
+                            <option value="@profile.Uid">@profile.Definition.DisplayName · @profile.Namespace/@profile.Name</option>
+                        }
+                    </ClearableSelect>
+                </FormField>
+                @if (target != retained.Uid)
+                {
+                    <FormField Label="@B("Version")" Required><ClearableText @bind-Value="version" @bind-Value:after="ClearError" /></FormField>
+                }
+                @if (loadFailed) { <p role="alert">@Localizer["Memory.ProfilesError"]</p> }
+            }
+            else { <strong>@Memory.Target.Existing!.Address.Name</strong> }
+            <FormField Label="@B("Isolation")">
+                <ClearableSelect TValue="InitiatorIsolationMode" @bind-Value="isolation" Disabled="@(Memory.Target.Existing is not null)" AllowClear="false">
+                    @foreach (var value in Enum.GetValues<InitiatorIsolationMode>())
+                    {
+                        <option value="@value">@B(value.ToString())</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+            <FormField Label="@B("Context")">
+                <ClearableSelect TValue="LogicalContextKind?" @bind-Value="context" Disabled="@(Memory.Target.Existing is not null)">
+                    <option value="">@B("Durable")</option>
+                    @foreach (var value in Enum.GetValues<LogicalContextKind>())
+                    {
+                        <option value="@value">@B(value.ToString())</option>
+                    }
+                </ClearableSelect>
+            </FormField>
+        </FormSection>
+        @if (error is not null) { <p class="field-error" role="alert">@error</p> }
+    </ChildContent>
+    <Actions>
+        <button type="button" class="button-secondary" @onclick="OnClose">@Shared["Cancel"]</button>
+        <button type="button" class="button-primary" @onclick="ApplyAsync">@Localizer["Knowledge.Apply"]</button>
+    </Actions>
+</EditingDrawer>
+
+@code {
+    [Parameter, EditorRequired] public AgentPrivateStoreRequirement Memory { get; set; } = null!;
+    [Parameter, EditorRequired] public AgentEditorModel Model { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<AgentPrivateStoreRequirement> OnApply { get; set; }
+
+    private readonly CancellationTokenSource cancellation = new();
+    private readonly List<StoreProfileDefinitionResource> profiles = [];
+    private string? key, association, version, error;
+    private Guid target;
+    private InitiatorIsolationMode isolation;
+    private LogicalContextKind? context;
+    private bool saving, loadFailed;
+    private string B(string key) => Sources["Bindings." + key].Value;
+    private void ClearError() => error = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        key = Memory.Key;
+        association = Memory.KnowledgeKey;
+        isolation = Memory.Target.Policy.Isolation;
+        context = Memory.Target.Policy.ContextScope;
+        if (Memory.Target.Profile is not { } retained) return;
+        target = retained.Uid;
+        var ct = cancellation.Token;
+        try
+        {
+            for (var skip = 0; ; skip += 100)
+            {
+                var page = await Stores.ListProfilesAsync(skip, 100, ct);
+                profiles.AddRange(page.Value.Where(item => item.Definition.Enabled && item.ScopeRef is not null));
+                if (page.NextLink is null || page.Value.Count == 0) break;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+        { loadFailed = true; }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (saving) return;
+        if (string.IsNullOrEmpty(key) || !KnowledgeToolNames.ValidName(key) || Model.PrivateStores.Any(other =>
+            other.BindingUid != Memory.BindingUid && string.Equals(other.Key, key, StringComparison.OrdinalIgnoreCase)))
+        { error = Localizer["Knowledge.InvalidKey"]; return; }
+        var associationKey = string.IsNullOrEmpty(association) ? null : association;
+        if (associationKey is not null && !Model.Knowledge.Any(item => item.Key == associationKey && item.Binding is not null))
+        { error = Localizer["Knowledge.BindingRequired"]; return; }
+
+        var profile = Memory.Target.Profile;
+        if (profile is not null && target != profile.Uid)
+        {
+            var selected = profiles.SingleOrDefault(item => item.Uid == target);
+            if (selected is null || string.IsNullOrWhiteSpace(version)) { error = Localizer["Memory.VersionError"]; return; }
+            saving = true;
+            var ct = cancellation.Token;
+            try
+            {
+                var exact = await Stores.GetProfileVersionAsync(new(selected.ScopeRef!.Value, selected.Namespace, selected.Kind, selected.Name), version.Trim(), ct);
+                if (ct.IsCancellationRequested) return;
+                profile = new(new(exact.ScopeRef!.Value, exact.Namespace, exact.Kind, exact.Name), exact.Uid, exact.Digest);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) when (ex is HttpRequestException or AgentstrationApiException or OperationCanceledException)
+            { error = Localizer["Memory.VersionError"]; return; }
+            finally { saving = false; }
+        }
+        var policy = Memory.Target.Policy with { Isolation = isolation, ContextScope = context,
+            Lifetime = context is null ? StoreLifetime.Durable : StoreLifetime.Contextual };
+        await OnApply.InvokeAsync(Memory with { Key = key, KnowledgeKey = associationKey, Target = Memory.Target with { Profile = profile, Policy = policy } });
+    }
+
+    public void Dispose() { cancellation.Cancel(); cancellation.Dispose(); }
+}

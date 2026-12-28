@@ -1,0 +1,73 @@
+.markdown-viewer, .markdown-frame { min-width: 0; }
+.markdown-header, .markdown-actions, .markdown-modes, .markdown-modes button, .markdown-actions ::deep .button-secondary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+.markdown-header, .markdown-actions { flex-wrap: wrap; }
+.markdown-header {
+    justify-content: space-between;
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border);
+}
+.markdown-header h2 { margin: 0; font-size: 1.0625rem; }
+.markdown-modes {
+    padding: 3px;
+    gap: 2px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+}
+.markdown-actions ::deep svg { width: 1.1rem; height: 1.1rem; }
+.markdown-modes button, .markdown-actions ::deep .button-secondary {
+    font-size: .875rem;
+    min-height: 2.4rem;
+    padding: 0 var(--space-3);
+}
+.markdown-modes button {
+    min-height: 2rem;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+.markdown-modes button:hover { color: var(--text); }
+.markdown-modes button[aria-pressed=true] {
+    background: var(--primary-soft);
+    color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+    font-weight: 600;
+}
+.markdown-body {
+    max-width: 74rem;
+    padding: var(--space-6) clamp(0px, 1.2vw, 1.5rem) var(--space-2);
+    line-height: 1.65;
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+.markdown-body ::deep :is(h3, h4, h5, h6) { margin: 1.25rem 0 .45rem; line-height: 1.35; font-size: 1.0625rem; }
+.markdown-body ::deep h3 { margin-top: 1.5rem; font-size: 1.3125rem; letter-spacing: -.015em; }
+.markdown-body ::deep p { margin: 0 0 .75rem; }
+.markdown-body ::deep :is(ul, ol) { margin: .5rem 0; padding-inline-start: 1.5rem; }
+.markdown-body ::deep li { margin: .3rem 0; padding-inline-start: .2rem; }
+.markdown-body ::deep li::marker { color: var(--primary); }
+.markdown-body ::deep a { color: var(--primary); text-decoration: underline; text-underline-offset: .2em; }
+.markdown-body ::deep blockquote { margin-inline: 0; padding-inline-start: 1rem; border-inline-start: 3px solid var(--primary); color: var(--muted); }
+.markdown-body ::deep code { font-size: .9em; border-radius: var(--radius-sm); background: var(--surface-2); padding: .15em .35em; }
+.markdown-body ::deep pre:not(.markdown-source) { overflow: auto; padding: 1rem; background: var(--surface-2); border-radius: var(--radius-md); white-space: pre; }
+.markdown-body ::deep pre code { padding: 0; }
+.markdown-source { font: .9375rem/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.markdown-body ::deep table { display: block; max-width: 100%; width: fit-content; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); border-spacing: 0; font-size: .9375rem; margin-block: 1rem; }
+.markdown-body ::deep :is(th, td) { padding: .65rem 1rem; text-align: start; vertical-align: top; min-width: 7rem; }
+.markdown-body ::deep th { background: var(--surface-2); }
+.markdown-body ::deep td { border-top: 1px solid var(--border); }
+.markdown-body ::deep > :first-child { margin-top: 0; }
+.markdown-body ::deep > :last-child { margin-bottom: 0; }
+.markdown-viewer ::deep dialog.markdown-dialog { width: 96vw; height: 94dvh; max-width: none; max-height: none; padding: var(--space-4); overflow: auto; }
+.markdown-viewer ::deep .markdown-dialog .markdown-header { position: sticky; top: 0; background: var(--surface); }
+.markdown-viewer ::deep .markdown-dialog .markdown-body { margin-inline: auto; }
+@media (max-width: 520px) {
+    .markdown-modes button { padding-inline: var(--space-2); }
+    .markdown-body { padding-inline: 0; }
+}

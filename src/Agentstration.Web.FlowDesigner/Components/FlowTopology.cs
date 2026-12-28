@@ -1,4 +1,5 @@
 using Agentstration.Flows;
+using Agentstration.Resources;
 using Agentstration.Web.FlowDesigner.State;
 
 namespace Agentstration.Web.FlowDesigner.Components;
@@ -32,7 +33,10 @@ public sealed record FlowTopologyNode(
     TimeSpan? Duration = null,
     int TurnCount = 0,
     bool IsCoordinator = false,
-    bool IsInitial = false);
+    bool IsInitial = false)
+{
+    internal ResourceReference? CollectionResource { get; init; }
+}
 
 public sealed record FlowTopologyEdge(
     string Id,
@@ -41,7 +45,10 @@ public sealed record FlowTopologyEdge(
     string? Label = null,
     FlowTopologyEdgeKind Kind = FlowTopologyEdgeKind.Standard,
     FlowTopologyEdgeState State = FlowTopologyEdgeState.Declared,
-    bool Bidirectional = false);
+    bool Bidirectional = false)
+{
+    internal bool IsProcessReturn { get; init; }
+}
 
 public sealed record FlowTopologyTransfer(int Order, string From, string To, long Sequence);
 
@@ -69,36 +76,21 @@ public static class FlowTopologyProjector
     {
         if (graph is null) return Project(definition);
 
-        var (arranged, vertical) = ArrangePreview(graph);
-        return ProjectWorkflowGraph(arranged, null) with { Layout = vertical ? "vertical" : "horizontal" };
+        var vertical = string.Equals(graph.Designer.PreferredLayout, "Vertical", StringComparison.OrdinalIgnoreCase);
+        return ProjectWorkflowPreview(graph, null, vertical);
     }
 
     public static FlowTopologyGraph ProjectPreview(FlowRun run, IReadOnlyList<FlowRunEvent>? events = null)
     {
         var graph = run.DefinitionSnapshot.Graph;
-        if (graph is null) return Project(run, events);
-
-        var arranged = graph with
-        {
-            Designer = graph.Designer with
-            {
-                NodePositions = FlowGraphAutoLayout.Arrange(graph, vertical: false)
-            }
-        };
-        return ProjectWorkflowGraph(arranged, run) with { Layout = "horizontal" };
+        return graph is null ? Project(run, events) : ProjectWorkflowPreview(graph, run, vertical: false);
     }
 
-    private static (FlowGraphDefinition Graph, bool Vertical) ArrangePreview(FlowGraphDefinition graph)
+    private static FlowTopologyGraph ProjectWorkflowPreview(FlowGraphDefinition graph, FlowRun? run, bool vertical)
     {
-        var vertical = string.Equals(graph.Designer.PreferredLayout, "Vertical", StringComparison.OrdinalIgnoreCase);
-        var arranged = graph with
-        {
-            Designer = graph.Designer with
-            {
-                NodePositions = FlowGraphAutoLayout.Arrange(graph, vertical)
-            }
-        };
-        return (arranged, vertical);
+        var positions = FlowGraphAutoLayout.ArrangePreview(graph, vertical, out var returns);
+        var arranged = graph with { Designer = graph.Designer with { NodePositions = positions } };
+        return ProjectWorkflowGraph(arranged, run, returns) with { Layout = vertical ? "vertical" : "horizontal" };
     }
 
     public static FlowTopologyGraph Project(FlowRun run, IReadOnlyList<FlowRunEvent>? events = null) =>
@@ -166,14 +158,17 @@ public static class FlowTopologyProjector
         return new(nodes, edges, "branching", "Routing Flow with candidate branches");
     }
 
-    private static FlowTopologyGraph ProjectWorkflowGraph(FlowGraphDefinition graph, FlowRun? run)
+    private static FlowTopologyGraph ProjectWorkflowGraph(FlowGraphDefinition graph, FlowRun? run, IReadOnlySet<string>? returns = null)
     {
         var positions = graph.Steps.Select((step, index) =>
         {
             var position = graph.Designer.NodePositions.TryGetValue(step.Name, out var stored)
                 ? stored
                 : new FlowNodePosition(index * HorizontalGap, 0);
-            return Node(step.Name, step.DisplayName ?? step.Name, step.Type(), position.X, position.Y, run, StepSubtitle(step));
+            var node = Node(step.Name, step.DisplayName ?? step.Name, step.Type(), position.X, position.Y, run, StepSubtitle(step));
+            return step is ForeachFlowStepDefinition { Source: { } source }
+                ? node with { CollectionResource = source.Resource, Subtitle = source.Output }
+                : node;
         }).ToArray();
         var selectedTransitions = run?.Steps
             .Where(step => step.SelectedTransition is not null)
@@ -199,7 +194,10 @@ public static class FlowTopologyProjector
                         ? FlowTopologyEdgeState.Failed
                         : FlowTopologyEdgeState.Observed
                 : executedSources.Contains(transition.FromStep) ? FlowTopologyEdgeState.Inactive
-                : FlowTopologyEdgeState.Declared)).ToArray();
+                : FlowTopologyEdgeState.Declared)
+        {
+            IsProcessReturn = returns?.Contains(transition.Id) == true
+        }).ToArray();
         return new(positions, edges, graph.Designer.PreferredLayout ?? "custom", "Workflow graph with declared transitions");
     }
 

@@ -138,11 +138,12 @@ public sealed partial class KnowledgeSelectionTests
         using var locale = new TestCultureScope("en-US");
         using var api = new KnowledgeApi();
         using var context = Console(api);
-        var component = RenderBindings(context, api);
-        await component.FindAll("button").Single(item => item.TextContent == "Review Tool offer").ClickAsync(new());
+        var component = RenderVersions(context, api);
+        DataSourceScreenTestSupport.Select(component, OfferPath);
         Assert.Contains("Publish Tool offer", component.Markup);
+        DataSourceScreenTestSupport.Select(component, "versions");
         api.OtherPreview = true;
-        await component.FindAll("button").Single(item => item.TextContent == "Review Tool offer").ClickAsync(new());
+        DataSourceScreenTestSupport.Select(component, OfferPath);
         Assert.IsNotEmpty(component.FindAll("[role=alert]"));
         Assert.DoesNotContain("Publish Tool offer", component.Markup);
         Assert.IsEmpty(api.Writes);
@@ -154,16 +155,17 @@ public sealed partial class KnowledgeSelectionTests
         using var locale = new TestCultureScope("en-US");
         using var api = new KnowledgeApi();
         using var context = Console(api);
-        var component = RenderBindings(context, api);
-        await component.FindAll("button").Single(item => item.TextContent == "Review Tool offer").ClickAsync(new());
+        var component = RenderVersions(context, api);
+        DataSourceScreenTestSupport.Select(component, OfferPath);
         await component.FindAll("button").Single(item => item.TextContent == "Publish Tool offer").ClickAsync(new());
         Assert.AreEqual(("/api/knowledge-bindings/local/tool-offers", "\"binding\""), api.Writes.Single());
 
-        await component.FindAll("button").Single(item => item.TextContent == "Review Tool offer").ClickAsync(new());
-        await component.Find("select").ChangeAsync(new() { Value = nameof(InitiatorIsolationMode.PerInitiatorIdentity) });
+        DataSourceScreenTestSupport.Select(component, "definition/configuration");
+        await BindingEditor(component).Find("select:not([data-testid=knowledge-binding-select])").ChangeAsync(new() { Value = nameof(InitiatorIsolationMode.PerInitiatorIdentity) });
+        DataSourceScreenTestSupport.Select(component, OfferPath);
         Assert.DoesNotContain("Publish Tool offer", component.Markup);
-        Assert.DoesNotContain("Review Tool offer", component.Markup);
-        Assert.IsEmpty(component.FindAll("[role=status]"));
+        Assert.Contains("Save or discard binding changes", component.Markup);
+        Assert.HasCount(1, api.Writes);
     }
 
     [TestMethod]
@@ -172,23 +174,26 @@ public sealed partial class KnowledgeSelectionTests
         using var locale = new TestCultureScope("en-US");
         using var api = new KnowledgeApi { WithOfferOperations = true };
         using var context = Console(api);
-        var component = RenderBindings(context, api);
-
-        await component.FindAll("button").Single(button => button.TextContent == "Review Tool offer").ClickAsync(new());
-        Assert.Contains("Draft offer.", component.Markup);
-        Assert.DoesNotContain("Tool offer published.", component.Markup);
-        var switches = component.FindAll("input[role=switch][aria-label='Include in offer']");
+        var component = RenderVersions(context, api);
+        DataSourceScreenTestSupport.Select(component, OfferPath);
+        Assert.Contains("Tool offer published.", component.Markup);
+        var switches = component.FindAll("input[role=switch][aria-label^='Include in offer · ']");
         Assert.HasCount(2, switches);
+        Assert.AreEqual("Include in offer · alpha_published_query", switches[0].GetAttribute("aria-label"));
+        Assert.AreEqual("Include in offer · alpha_recall", switches[1].GetAttribute("aria-label"));
         Assert.IsTrue(switches[0].HasAttribute("checked"));
         Assert.IsFalse(switches[0].HasAttribute("disabled"));
         Assert.IsFalse(switches[1].HasAttribute("checked"));
         Assert.Contains("published_query", component.Markup);
+        await component.Find(EditOffer).ClickAsync();
         Assert.Contains("Published description", component.Markup);
+        await component.Find("[data-testid=knowledge-close-offer]").ClickAsync();
         Assert.Contains("alpha_published_query", component.Markup);
         Assert.Contains("alpha_recall", component.Markup);
 
-        await switches[0].ChangeAsync(false);
-        await component.FindAll("input[role=switch][aria-label='Include in offer']")[1].ChangeAsync(true);
+        await component.FindAll("input[role=switch][aria-label^='Include in offer · ']")[0].ChangeAsync(false);
+        Assert.Contains("Draft offer.", component.Markup);
+        await component.FindAll("input[role=switch][aria-label^='Include in offer · ']")[1].ChangeAsync(true);
         await component.FindAll("button").Single(button => button.TextContent == "Publish Tool offer").ClickAsync(new());
         Assert.Contains("Tool offer published.", component.Markup);
         Assert.DoesNotContain("Draft offer.", component.Markup);
@@ -197,8 +202,7 @@ public sealed partial class KnowledgeSelectionTests
         Assert.AreEqual("recall", selected.Operation.Operation);
         Assert.AreEqual("recall", selected.Name);
 
-        await component.FindAll("button").Single(button => button.TextContent == "Review Tool offer").ClickAsync(new());
-        switches = component.FindAll("input[role=switch][aria-label='Include in offer']");
+        switches = component.FindAll("input[role=switch][aria-label^='Include in offer · ']");
         Assert.IsFalse(switches[0].HasAttribute("checked"));
         Assert.IsTrue(switches[1].HasAttribute("checked"));
     }
@@ -228,7 +232,7 @@ public sealed partial class KnowledgeSelectionTests
         StringAssert.Contains(page.Find("[data-testid=knowledge-snapshot-offer]").TextContent, "Use Knowledge 1.0.0 only");
         Assert.IsTrue(operation.Contract.Snapshot!.FollowMajor);
         Assert.IsEmpty(api.Writes);
-        await page.FindAll("button").Single(button => button.TextContent.Trim() == "Remove operation").ClickAsync(new());
+        await page.Find(".selection input[role=switch]").ChangeAsync(false);
         Assert.IsEmpty(model.Knowledge.Single().Operations!);
         Assert.IsEmpty(page.FindAll(toggle));
     }
@@ -246,13 +250,18 @@ public sealed partial class KnowledgeSelectionTests
         var page = context.Render<AgentKnowledgeConfiguration>(p => p.Add(c => c.Model, model)
             .Add(c => c.Scope, ResourceScopeRef.Instance));
         StringAssert.Contains(page.Find("[role=alert]").TextContent, required);
-        Assert.IsTrue(page.FindAll("button").Single(button => button.TextContent == action).HasAttribute("disabled"));
-        await page.Find("input[role=switch]").ChangeAsync(false);
+        Assert.IsFalse(page.FindAll("button").Any(button => button.TextContent == action));
+        await page.Find(".assignment-actions .button-secondary").ClickAsync(new());
+        await page.Find("dialog input[role=switch]").ChangeAsync(false);
+        Assert.IsTrue(model.Knowledge.Single().Required);
+        await page.Find("dialog .button-primary").ClickAsync(new());
         Assert.IsEmpty(page.FindAll("[role=alert]"));
-        await page.FindAll("button").Single(button => button.TextContent == action).ClickAsync(new());
         StringAssert.Contains(page.Find("[role=status]").TextContent, empty);
-        await page.Find("input[role=switch]").ChangeAsync(true);
-        Assert.IsEmpty(page.FindAll("[role=status]"));
+        await page.Find(".assignment-actions .button-secondary").ClickAsync(new());
+        await page.Find("dialog input[role=switch]").ChangeAsync(true);
+        await page.Find("dialog .button-primary").ClickAsync(new());
+        StringAssert.Contains(page.Find("dialog [role=alert]").TextContent, required);
+        Assert.IsFalse(model.Knowledge.Single().Required);
     }
 
     [TestMethod]
@@ -268,11 +277,12 @@ public sealed partial class KnowledgeSelectionTests
         var discovery = "input[role=switch][aria-label='List Snapshots by publication date']";
         Assert.IsFalse(page.Find(discovery).HasAttribute("checked"));
         Assert.IsEmpty(page.FindAll("[data-testid=binding-discovery-tool]"));
-        Assert.AreEqual("read-titles", page.Find("[data-testid=binding-query-tool]").GetAttribute("value"));
+        Assert.Contains("default/read-titles", page.Find("[data-testid=binding-query-tool]").TextContent);
+        Assert.IsEmpty(page.FindAll("input[value=read-titles]"));
         await page.Find(discovery).ChangeAsync(true);
         var save = page.FindAll("button").Single(button => button.TextContent == "Save binding");
-        Assert.IsTrue(save.HasAttribute("disabled"));
-        page.Find("[data-testid=binding-discovery-tool]").Change("list-news");
+        Assert.IsFalse(save.HasAttribute("disabled"));
+        Assert.IsEmpty(page.FindAll("[data-testid=binding-discovery-tool]"));
         await page.FindAll("button").Single(button => button.TextContent == "Save binding").ClickAsync(new());
         var unit = api.SavedBinding!.Units.Single();
         Assert.AreEqual("list-news", unit.PublishedDiscoveryTool?.Name);
@@ -380,6 +390,7 @@ public sealed partial class KnowledgeSelectionTests
 
     private sealed class KnowledgeApi : HttpMessageHandler
     {
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Preview { get; set; }
         public KnowledgeResource Alpha { get; } = Definition("alpha");
         public KnowledgeResource Bravo { get; } = Definition("bravo");
         public Task<HttpResponseMessage>? AlphaResponse { get; set; }
@@ -495,7 +506,10 @@ public sealed partial class KnowledgeSelectionTests
         {
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/agents/knowledge-preview")
+            {
+                if (Preview is not null) return await Preview(request, token);
                 return Reply(new Agentstration.Agents.AgentKnowledgePreview([], [], []));
+            }
             if (request.Method != HttpMethod.Get) Writes.Add((path, request.Headers.IfMatch.Single().Tag));
             if (request.Method == HttpMethod.Get && path.StartsWith("/api/store-profiles/articles/versions/", StringComparison.Ordinal)
                 && ProfileVersionFailure is { } profileFailure)
@@ -558,6 +572,14 @@ public sealed partial class KnowledgeSelectionTests
                     Metadata = new() { Name = "news" }, Definition = new()
                     { DisplayName = "News", Enabled = true, Profile = new("web-builtin", ResourceScopeRef.Instance) }
                 }] : []),
+                "/api/datasourcequeries/tools" => Reply<DataSourceQueryToolPublication[]>([
+                    new(new("read-titles", ResourceScopeRef.Instance, ResourceNamespace.Default), Guid.NewGuid(), "titles", "1.0.0", null, null),
+                    new(new("another-query", ResourceScopeRef.Instance, ResourceNamespace.Default), Guid.NewGuid(), "another", "1.0.0", null, null),
+                    new(new("list-news", ResourceScopeRef.Instance, ResourceNamespace.Default), Guid.NewGuid(), "titles", "1.0.0", null, null)
+                    {
+                        Snapshot = new("list-news", "1.0.0", "1.0.0", ["news"], false, false) { Discovery = true }
+                    }
+                ]),
                 "/api/stores" => Reply(new PagedResponse<StoreResource>([], null)),
                 "/api/store-profiles" => Reply(new PagedResponse<StoreProfileDefinitionResource>(
                     ProfileVersionFailure is null ? [] : [Profile], null)),

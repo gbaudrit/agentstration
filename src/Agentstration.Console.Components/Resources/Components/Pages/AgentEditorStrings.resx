@@ -164,4 +164,32 @@
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Remove operation</value></data>
   <data name="Knowledge.BindingRequired" xml:space="preserve"><value>Select a local binding for this required Knowledge need.</value></data>
   <data name="Knowledge.NoTools" xml:space="preserve"><value>No Tools are exposed by this configuration.</value></data>
+  <data name="Memory.Title" xml:space="preserve"><value>Memory</value></data>
+  <data name="Memory.Edit" xml:space="preserve"><value>Edit memory</value></data>
+  <data name="Memory.Empty" xml:space="preserve"><value>This agent has no private memory.</value></data>
+  <data name="Memory.Private" xml:space="preserve"><value>Private</value></data>
+  <data name="Memory.Identity" xml:space="preserve"><value>Identification</value></data>
+  <data name="Memory.Key" xml:space="preserve"><value>Memory key</value></data>
+  <data name="Memory.Association" xml:space="preserve"><value>Associated Knowledge</value></data>
+  <data name="Memory.Independent" xml:space="preserve"><value>Independent memory</value></data>
+  <data name="Memory.Privacy" xml:space="preserve"><value>Storage and privacy</value></data>
+  <data name="Memory.ProfilesError" xml:space="preserve"><value>Other profiles are unavailable. The current profile is retained.</value></data>
+  <data name="Memory.VersionError" xml:space="preserve"><value>Select a profile and enter an available published version.</value></data>
+  <data name="Memory.Preview" xml:space="preserve"><value>Memory Tool preview</value></data>
+  <data name="Knowledge.Optional" xml:space="preserve"><value>Optional</value></data>
+  <data name="Knowledge.Excluded" xml:space="preserve"><value>Not exposed to the agent</value></data>
+  <data name="Knowledge.Offer" xml:space="preserve"><value>Knowledge Tool preview</value></data>
+  <data name="Knowledge.AgentTool" xml:space="preserve"><value>Tool name for the agent</value></data>
+  <data name="Knowledge.EditBinding" xml:space="preserve"><value>Edit binding</value></data>
+  <data name="Knowledge.Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="Knowledge.PrefixPreview" xml:space="preserve"><value>Preview with this prefix</value></data>
+  <data name="Knowledge.Count" xml:space="preserve"><value>{0} Tools</value></data>
+  <data name="Knowledge.OneTool" xml:space="preserve"><value>{0} Tool</value></data>
+  <data name="Knowledge.Current" xml:space="preserve"><value>Up to date</value></data>
+  <data name="Memory.Operations" xml:space="preserve"><value>Memory operations</value></data>
+  <data name="Memory.Linked" xml:space="preserve"><value>Linked to {0}</value></data>
+  <data name="Knowledge.Updating" xml:space="preserve"><value>Updating Tool preview…</value></data>
+  <data name="Knowledge.InvalidKey" xml:space="preserve"><value>Use a unique key of up to 64 characters starting with a letter. Use letters, digits, hyphens or underscores.</value></data>
+  <data name="Knowledge.MemoryDependency" xml:space="preserve"><value>Reassign the linked private memory before changing this prefix or clearing the binding.</value></data>
+  <data name="Knowledge.Modify" xml:space="preserve"><value>Edit</value></data>
 </root>

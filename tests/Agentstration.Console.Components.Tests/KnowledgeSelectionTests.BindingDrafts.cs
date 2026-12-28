@@ -16,8 +16,10 @@ namespace Agentstration.Web.Tests;
 public sealed partial class KnowledgeSelectionTests
 {
     private const string BindingDiscard = "[data-testid=knowledge-binding-discard]";
-    private const string BindingRow = "[data-testid=knowledge-binding-row] button[aria-expanded]";
-    private const string VersionRow = "[data-testid=knowledge-version-row]";
+    private const string BindingRow = "[data-testid=knowledge-binding-edit]";
+    private const string VersionSelect = "[data-testid=knowledge-version-select]";
+    private const string OfferPath = "definition/tool-offer";
+    private const string EditOffer = "[data-testid=knowledge-edit-offer]";
 
     [TestMethod]
     [DataRow("en-US", true, false)]
@@ -43,14 +45,14 @@ public sealed partial class KnowledgeSelectionTests
         else
             await BindingEditor(page).Find("select").ChangeAsync(nameof(InitiatorIsolationMode.PerInitiatorIdentity));
 
-        IElement Transition() => switchVersion
-            ? page.Find($"{VersionRow} button[aria-expanded=false]")
-            : create ? BindingAction(page, french ? "Fermer les détails" : "Close details", "button:not([aria-expanded])")
-            : page.Find(BindingRow);
+        Task Transition() => switchVersion
+            ? page.Find(VersionSelect).ChangeAsync(api.SecondVersionUid.ToString())
+            : (create ? BindingAction(page, french ? "Fermer les détails" : "Close details", "button:not([aria-expanded])")
+            : page.Find(BindingRow)).ClickAsync(new());
 
         Assert.IsTrue(HasUnsavedBinding(page));
         Assert.IsEmpty(page.FindAll(".unsaved-changes-bar"));
-        await Transition().ClickAsync(new());
+        await Transition();
         Assert.AreEqual(french ? "Abandonner les modifications ?" : "Discard unsaved changes?", page.Find($"{BindingDiscard} h2").TextContent);
         Assert.AreEqual(french ? "Abandonner" : "Discard", page.Find($"{BindingDiscard} .button-danger").TextContent);
         await page.Find($"{BindingDiscard} .button-secondary").ClickAsync(new());
@@ -66,13 +68,13 @@ public sealed partial class KnowledgeSelectionTests
             Assert.AreEqual(InitiatorIsolationMode.PerInitiatorIdentity, Isolation(page));
         }
 
-        await Transition().ClickAsync(new());
+        await Transition();
         await page.Find($"{BindingDiscard} .button-danger").ClickAsync(new());
         Assert.IsEmpty(page.FindAll(BindingDiscard));
         Assert.IsEmpty(page.FindComponents<KnowledgeLocalBindings>());
         Assert.IsFalse(HasUnsavedBinding(page));
-        var expanded = page.Find($"{VersionRow} button[aria-expanded=true]").Closest(VersionRow)!;
-        Assert.AreEqual(switchVersion ? "2.0.0" : "1.0.0", expanded.QuerySelector("code")!.TextContent);
+        Assert.AreEqual(switchVersion ? api.SecondVersionUid : api.Publication.Uid,
+            page.FindComponent<KnowledgeVersionsPanel>().Instance.SelectedVersion);
         Assert.IsEmpty(api.Writes);
     }
 
@@ -105,7 +107,9 @@ public sealed partial class KnowledgeSelectionTests
         Assert.AreEqual(SystemGraphIds.Definition(api.Publication.Uid), Root());
         await page.Find($"{discard} .button-secondary").ClickAsync();
         Assert.IsEmpty(page.FindAll(discard));
+        DataSourceScreenTestSupport.Select(page, "versions");
         Assert.AreEqual("pending-local-binding", BindingEditor(page).Find("input[type=text]").GetAttribute("value"));
+        DataSourceScreenTestSupport.Select(page, "relations");
 
         await ChooseOtherVersion();
         await page.Find($"{discard} .button-danger").ClickAsync();
@@ -265,8 +269,8 @@ public sealed partial class KnowledgeSelectionTests
         };
         using var context = Console(api);
         var page = RenderVersions(context, api);
-        await page.Find(BindingRow).ClickAsync(new());
-        await BindingAction(page, "Review Tool offer").ClickAsync(new());
+        DataSourceScreenTestSupport.Select(page, OfferPath);
+        await page.Find(EditOffer).ClickAsync();
         await page.Find("input[value=published_query]").InputAsync("local_query");
         Assert.IsTrue(HasUnsavedBinding(page));
         await BindingAction(page, "Publish Tool offer").ClickAsync(new());
@@ -323,7 +327,7 @@ public sealed partial class KnowledgeSelectionTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public async Task ChangingCollectionLayoutRetainsBindingDraftAndItsPublication(bool create)
+    public async Task SwitchingSectionsRetainsBindingDraftAndItsPublication(bool create)
     {
         using var locale = new TestCultureScope("en-US");
         using var api = new KnowledgeApi();
@@ -333,10 +337,10 @@ public sealed partial class KnowledgeSelectionTests
         if (create) await BindingEditor(page).Find("input[type=text]").InputAsync("new-local");
         await BindingEditor(page).Find("select").ChangeAsync(nameof(InitiatorIsolationMode.PerInitiatorIdentity));
 
-        foreach (var narrow in new[] { true, false })
+        foreach (var section in new[] { "overview", "definition/configuration" })
         {
-            await page.InvokeAsync(() => page.FindComponent<CollectionView<KnowledgeVersionResource>>().Instance.SetNarrow(narrow));
-            await page.InvokeAsync(() => page.FindComponent<CollectionView<KnowledgeBindingResource>>().Instance.SetNarrow(narrow));
+            DataSourceScreenTestSupport.Select(page, section);
+            DataSourceScreenTestSupport.Select(page, "versions");
             Assert.IsTrue(HasUnsavedBinding(page));
             Assert.AreEqual(api.Publication.Uid, BindingEditor(page).Instance.Publication.Uid);
             Assert.AreEqual(InitiatorIsolationMode.PerInitiatorIdentity, Isolation(page));
@@ -353,30 +357,31 @@ public sealed partial class KnowledgeSelectionTests
         using var api = new KnowledgeApi { WithOfferOperations = true };
         using var context = Console(api);
         var page = RenderVersions(context, api);
-        await page.Find(BindingRow).ClickAsync(new());
-        await BindingAction(page, "Review Tool offer").ClickAsync(new());
+        DataSourceScreenTestSupport.Select(page, OfferPath);
         Assert.IsFalse(HasUnsavedBinding(page));
+        await page.Find(EditOffer).ClickAsync();
         await page.Find("input[value=published_query]").InputAsync("local_query");
-        Assert.IsTrue(BindingAction(page, "Save binding").HasAttribute("disabled"));
-        Assert.IsTrue(BindingAction(page, "Review Tool offer").HasAttribute("disabled"));
-        Assert.IsTrue(HasUnsavedBinding(page));
-        await page.Find("input[value='Published description']").InputAsync("Edited description");
-        const string include = "input[role=switch][aria-label='Include in offer']";
+        await page.Find("[data-testid=knowledge-tool-description]").InputAsync("Edited description");
+        const string include = "input[role=switch][aria-label^='Include in offer · ']";
         await page.FindAll(include)[1].ChangeAsync(true);
+        Assert.IsTrue(HasUnsavedBinding(page));
+        DataSourceScreenTestSupport.Select(page, "versions");
+        Assert.Contains("alpha_published_query", page.Find("[data-testid=knowledge-published-offer]").TextContent);
+        Assert.DoesNotContain("alpha_local_query", page.Markup);
         await BindingAction(page, "Add binding").ClickAsync(new());
         await page.Find($"{BindingDiscard} .button-secondary").ClickAsync(new());
+        DataSourceScreenTestSupport.Select(page, OfferPath);
+        await page.Find(EditOffer).ClickAsync();
         Assert.IsNotNull(page.Find("input[value=local_query]"));
-        Assert.IsNotNull(page.Find("input[value='Edited description']"));
+        Assert.Contains("Edited description", page.Find("[data-testid=knowledge-tool-description]").GetAttribute("value")!);
         Assert.IsTrue(page.FindAll(include)[1].HasAttribute("checked"));
         Assert.IsTrue(HasUnsavedBinding(page));
         await page.Find("[data-testid=knowledge-offer-discard]").ClickAsync(new());
         Assert.IsFalse(HasUnsavedBinding(page));
-        Assert.IsEmpty(page.FindAll(include));
-        Assert.IsFalse(BindingAction(page, "Review Tool offer").HasAttribute("disabled"));
-
-        await BindingAction(page, "Review Tool offer").ClickAsync(new());
+        Assert.IsFalse(page.FindAll(include)[1].HasAttribute("checked"));
         await page.FindAll(include)[1].ChangeAsync(true);
         Assert.IsTrue(HasUnsavedBinding(page));
+        DataSourceScreenTestSupport.Select(page, "versions");
         await BindingAction(page, "Add binding").ClickAsync(new());
         await page.Find($"{BindingDiscard} .button-danger").ClickAsync(new());
         Assert.IsNull(BindingEditor(page).Instance.Existing);

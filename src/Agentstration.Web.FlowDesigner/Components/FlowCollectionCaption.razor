@@ -1,0 +1,12 @@
+<span class="flow-collection-caption @(Compact ? "compact" : null)" data-testid="flow-collection-port" title="@Title">
+    <UiIcon Name="database" />
+    <strong>@Unit</strong>
+    <span>@ResourceLabel</span>
+</span>
+
+@code {
+    [Parameter, EditorRequired] public string ResourceLabel { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Unit { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public bool Compact { get; set; }
+}

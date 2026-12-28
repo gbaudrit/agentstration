@@ -154,6 +154,7 @@ public sealed class AgentRunnerScreenTests
         context.Services.GetRequiredService<NavigationManager>().NavigateTo("/runs/recorded?scopeRef=" + Uri.EscapeDataString(Execution.Value) + "#execution/response");
         var page = context.Render<AgentRunner>(parameters => parameters.Add(value => value.RunId, "recorded"));
         Assert.AreEqual(expected, page.WaitForElement(".contract-failure-summary").TextContent.Trim());
+        Assert.AreEqual("Recorded response", page.WaitForElement(".markdown-body p").TextContent);
     }
 
     [TestMethod]

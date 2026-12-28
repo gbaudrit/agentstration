@@ -328,4 +328,6 @@
   <data name="Validation.ProcessInput" xml:space="preserve"><value>Use result to return from the process and input to start the step.</value></data>
   <data name="Validation.PublishRefused" xml:space="preserve"><value>Run validation and correct the draft errors before publishing.</value></data>
   <data name="Foreach.ConnectSourceNamed" xml:space="preserve"><value>Connect a collection source for {0}</value></data>
+  <data name="TopologyAutoFit" xml:space="preserve"><value>Auto</value></data>
+  <data name="TopologyActualSize" xml:space="preserve"><value>Show at actual size</value></data>
 </root>

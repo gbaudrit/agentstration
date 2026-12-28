@@ -22,6 +22,7 @@ public partial class ExecutionComparisonPage
     private (Guid User, string Scope)? activeContext;
     private (string? Agent, string? Flow)? lastEntry;
     private ExecutionComparison? result;
+    private readonly HashSet<ExecutionComparisonReference> expandedRuns = [];
     private string? comparisonError;
     private string? pickerError;
     private string? entryError;
@@ -46,6 +47,13 @@ public partial class ExecutionComparisonPage
     [SupplyParameterFromQuery] public string? AddFlowRun { get; set; }
 
     private enum UsageView { Direct, Inclusive, Preparation }
+
+    private IReadOnlyList<ExecutionComparison> Matrix => result is null ? [] : [result];
+
+    private void ToggleRun(ExecutionComparisonReference reference)
+    {
+        if (!expandedRuns.Remove(reference)) expandedRuns.Add(reference);
+    }
 
     private bool CanRead => !Context.IsLoading && Context.Error is null
         && Context.HasPermission(AuthorizationPermissions.RunsRead)
@@ -93,6 +101,7 @@ public partial class ExecutionComparisonPage
         var changed = activeContext != next;
         if (changed)
         {
+            expandedRuns.Clear();
             activeContext = next;
             lastEntry = null;
             Selection.SetContext(snapshot);
@@ -163,6 +172,7 @@ public partial class ExecutionComparisonPage
             if (comparisonError is "Forbidden" or "RunUnavailable")
             {
                 // A failed batch does not identify which reference is no longer visible.
+                expandedRuns.Clear();
                 Selection.Clear();
                 CancelLabel();
                 pickerRequest?.Cancel();
@@ -259,6 +269,7 @@ public partial class ExecutionComparisonPage
     private async Task RemoveAsync(ExecutionComparisonReference reference)
     {
         if (!CanRead) return;
+        expandedRuns.Remove(reference);
         Selection.Remove(reference);
         if (editingLabel == reference) CancelLabel();
         entryError = null;
@@ -267,6 +278,7 @@ public partial class ExecutionComparisonPage
 
     private async Task ClearAsync()
     {
+        expandedRuns.Clear();
         Selection.Clear();
         CancelLabel();
         entryError = null;
@@ -385,10 +397,11 @@ public partial class ExecutionComparisonPage
     private string DetailsHref(ExecutionComparisonReference reference) => NavigationContext.AddToUri(
         $"/{(reference.Kind == "AgentRun" ? "runs" : "flow-runs")}/{Uri.EscapeDataString(reference.RunId)}?scopeRef={Uri.EscapeDataString(reference.ScopeRef)}");
 
-    private string FormatDelta(ExecutionMetricDelta delta, bool duration = false)
+    private string FormatDelta(ExecutionMetricDelta delta, bool duration = false, bool compact = false)
     {
         if (delta.Absolute is not { } amount) return T("Unavailable");
-        var absolute = (duration ? amount / 1000 : amount).ToString("+#,0.#######;-#,0.#######;0", CultureInfo.CurrentCulture);
+        var format = duration && compact && Math.Abs(amount) >= 10 ? "+#,0.##;-#,0.##;0" : "+#,0.#######;-#,0.#######;0";
+        var absolute = (duration ? amount / 1000 : amount).ToString(format, CultureInfo.CurrentCulture);
         var value = duration ? T("Seconds", absolute) : absolute;
         return delta.RelativePercent is { } percent ? T("DeltaWithPercent", value, (percent / 100).ToString("+0.#%;-0.#%;0%", CultureInfo.CurrentCulture)) : value;
     }

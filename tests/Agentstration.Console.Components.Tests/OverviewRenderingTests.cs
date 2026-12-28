@@ -72,6 +72,54 @@ public sealed class OverviewRenderingTests
     }
 
     [TestMethod]
+    public void LatestEventsKeepFiveOrderedEntriesWithDirectLinksAndAccessibleIdentifiers()
+    {
+        using var culture = new TestCultureScope("fr-FR");
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var stream = new ControlledEventStream();
+        context.Services.AddSingleton<IAgentstrationEventStream>(stream);
+        const string runId = "run-0123456789abcdef0123456789abcdef";
+        var time = new DateTimeOffset(2026, 12, 28, 15, 35, 41, TimeSpan.Zero);
+        stream.Complete([
+            new(time, "Information", "Runtime", "RunCompleted", "Run completed with status Succeeded", runId, Url: $"/runs/{runId}"),
+            new(time, "Info", "Runtime", "StepCompleted", "Runtime step completed", runId, Url: $"/runs/{runId}"),
+            new(time.AddSeconds(-1), "Warning", "Flow", "Cancelled", "Flow cancelled", "flowrun-01", Url: "/flow-runs/flowrun-01"),
+            new(time.AddSeconds(-2), "Error", "Runtime", "Error", "Model call failed"),
+            new(time.AddSeconds(-3), "Information", "Runtime", "StepStarted", "Runtime step started", runId, Url: $"/runs/{runId}"),
+            new(time.AddSeconds(-4), "Information", "Runtime", "RunStarted", "Older event")
+        ]);
+
+        var rendered = context.Render<Agentstration.Web.Components.LatestRunEvents>();
+        rendered.WaitForAssertion(() => Assert.HasCount(5, rendered.FindAll(".event-list-compact > li")));
+        var rows = rendered.FindAll(".event-list-compact > li");
+        Assert.AreEqual("Run completed with status Succeeded", rows[0].QuerySelector("a strong")!.TextContent);
+        Assert.AreEqual($"/runs/{runId}", rows[0].QuerySelector("a")!.GetAttribute("href"));
+        Assert.AreEqual(runId, rows[0].QuerySelector(".disclosure-trigger")!.GetAttribute("title"));
+        Assert.AreEqual(time.ToString("O"), rows[0].QuerySelector("time")!.GetAttribute("datetime"));
+        Assert.AreEqual("/flow-runs/flowrun-01", rows[2].QuerySelector("a")!.GetAttribute("href"));
+        Assert.AreEqual("Avertissement", rows[2].QuerySelector(".status-warning")!.TextContent.Trim());
+        Assert.AreEqual("Erreur", rows[3].QuerySelector(".status-danger")!.TextContent.Trim());
+        Assert.IsNull(rows[3].QuerySelector("a, code"));
+        Assert.IsEmpty(rendered.FindAll(".collection-actions-menu"));
+        Assert.HasCount(1, rendered.FindAll("a[href='/run-events']"));
+    }
+
+    [TestMethod]
+    public void FullRunActivityKeepsItsResourceActions()
+    {
+        using var culture = new TestCultureScope("en-US");
+        using var context = new BunitContext().WithCollectionPresentation();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        EventListItem[] events = [new(DateTimeOffset.UnixEpoch, "Info", "Runtime", "Completed", "Run completed", "run-1", Url: "/runs/run-1")];
+        var rendered = context.Render<Agentstration.Web.Components.EventList>(parameters => parameters
+            .Add(c => c.Items, events).Add(c => c.EmptyTitle, "").Add(c => c.EmptyMessage, ""));
+        Assert.IsEmpty(rendered.FindAll(".event-list-compact"));
+        Assert.AreEqual("run-1", rendered.Find(".event-list-resource code").TextContent);
+        Assert.AreEqual("/runs/run-1", rendered.Find(".collection-actions-menu a").GetAttribute("href"));
+    }
+
+    [TestMethod]
     public void RunEventFailureRemainsConfinedToItsPanel()
     {
         using var culture = new TestCultureScope("en-US");

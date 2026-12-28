@@ -33,9 +33,9 @@ else
     <ConsoleResourceDetailsTemplate CollectionHref="/stores" CollectionLabel="@T("Stores")" Resource="@(space?.Value)"
         ResourceIdentity="@($"{ScopeQuery}|{NamespaceQuery}|{Name}|{space?.Value.Uid}")"
         Name="@(space?.Value.Definition.DisplayName ?? Name)" ResourceType="@T("Store")" Domain="store" IconName="database"
-        SectionState="sections" SectionPresentations="presentations" AdditionalSections="ModelSections"
+        SectionState="sections" SectionPresentations="presentations" DefinitionSections="ModelSections" AdditionalSections="Operations"
         LoadState="load" OnRetry="LoadAsync" OnRefresh="LoadAsync" Busy="busy" Yaml="@ResourceYaml"
-        Description="@space?.Value.Definition.Description" HasAdditionalDraft="HasAdoptionDraft"
+        Description="@space?.Value.Definition.Description" HasAdditionalDraft="@(HasAdoptionDraft || editingBinding)"
         Feedback="@Feedback" RequestedAddress="@requestedAddress" SectionTestIdPrefix="store" TestId="store-details">
         <OverviewContent>
             @if (space is { Value: var saved })
@@ -43,10 +43,24 @@ else
                 @ModelOverview(saved)
                 @if (saved.Provisioning is not null)
                 {
-                    <StoreLifecyclePanel @key="saved.Uid" Store="space" OnChanged="LoadAsync" CanRetire="@(Context.HasPermission(AuthorizationPermissions.ResourcesDelete)
-                        && ResourceOwnershipContext.CanManage(saved.ScopeRef, Services))" />
-                    <StoreProducersPanel @key="(saved.Uid, nameof(StoreProducersPanel))" Store="space" OnChanged="LoadAsync" CanConfigure="CanWrite"
-                        CanRefresh="@(Context.HasPermission(AuthorizationPermissions.RunsExecute))" />
+                    <div class="store-summaries">
+                        <section class="panel form-section" data-testid="store-lifecycle-summary">
+                            <h2 class="store-heading"><span class="store-icon lifecycle"><TablerIcon Name="activity" /></span>
+                                <a class="resource-name-link" href="@SectionUrl("lifecycle")">@T("Store.Lifecycle")</a>
+                            </h2>
+                            <StoreLifecycleFacts Resource="saved" />
+                        </section>
+                        <section class="panel form-section" data-testid="store-producers-summary">
+                            <h2 class="store-heading"><span class="store-icon"><TablerIcon Name="database-import" /></span>
+                                <a class="resource-name-link" href="@SectionUrl("producers")">@T("Store.Producers")</a>
+                            </h2>
+                            <div>
+                                <StatusBadge Text="@T(observation.LabelKey)" Status="@observation.Tone" />
+                                @if (observation.Count is { } count) { <span class="muted">@Localizer["Store.Producer.Count", count]</span> }
+                                else if (!observation.Loading) { <p class="form-field-help">@T("Store.Producer.CheckHelp")</p> }
+                            </div>
+                        </section>
+                    </div>
                 }
             }
         </OverviewContent>
@@ -54,12 +68,35 @@ else
         <DefinitionContent Context="section">
             @if (space is { Value: var saved })
             {
-                <ResourceDefinitionForm @key="saved.Uid" Id="store-definition-form" EditContext="DefinitionContext"
-                    FieldLabels="DefinitionLabels" Sections="presentations" SectionState="sections" SectionContent="path => DefinitionFields(path, saved)" ReadOnly="true" />
+                @if (sections.HasVisited("definition/identity") || sections.HasVisited("definition/configuration"))
+                {
+                    <div hidden="@(section == "definition/model")">
+                        <ResourceDefinitionForm @key="saved.Uid" Id="store-definition-form" EditContext="DefinitionContext"
+                            FieldLabels="DefinitionLabels" Sections="presentations" SectionState="sections" SectionContent="path => DefinitionFields(path, saved)" ReadOnly="true" />
+                    </div>
+                }
+                @if (sections.HasVisited("definition/model"))
+                {
+                    @* Adoption has its own form and permissions, outside the read-only identity fieldset. *@
+                    <div class="resource-editor-view store-model-view" hidden="@(section != "definition/model")">@ModelContent(saved)</div>
+                }
             }
         </DefinitionContent>
         <AdditionalContent Context="section">
-            @if (section == "model" && space is { Value: var saved }) { @ModelContent(saved) }
+            @if (space is { Value.Provisioning: not null } snapshot)
+            {
+                @if (section == "lifecycle")
+                {
+                    <StoreLifecyclePanel @key="snapshot.Value.Uid" Store="snapshot" OnChanged="LoadAsync"
+                        CanRetire="@(Context.HasPermission(AuthorizationPermissions.ResourcesDelete) && ResourceOwnershipContext.CanManage(snapshot.Value.ScopeRef, Services))" />
+                }
+                else if (section == "producers")
+                {
+                    <StoreProducersPanel @key="snapshot.Value.Uid" Store="snapshot" OnChanged="LoadAsync" CanConfigure="CanWrite"
+                        CanRefresh="@(Context.HasPermission(AuthorizationPermissions.RunsExecute))"
+                        Observed="value => observation = value" EditingChanged="value => editingBinding = value" />
+                }
+            }
         </AdditionalContent>
     </ConsoleResourceDetailsTemplate>
 }
@@ -96,6 +133,7 @@ else
     private ResourceScopeRef Scope => ResourceScopeRef.Parse(ScopeQuery ?? Context.Current?.SelectedScopeRef ?? "/instance");
     private bool CanWrite => Context.HasPermission(AuthorizationPermissions.ResourcesWrite)
         && (Name is null || space is not null && ResourceOwnershipContext.CanManage(space.Value.ScopeRef, Services));
+    private bool CanEditModel => CanWrite && space?.Value.Governance.IsManaged == false;
     private IReadOnlyList<CreationWizardStep> CreationSteps => [new("definition", T("Store"), CreationForm) { IsComplete = ReadyToCreate }];
     private bool ReadyToCreate => !string.IsNullOrWhiteSpace(creation.Name) && !string.IsNullOrWhiteSpace(creation.DisplayName) && creation.StorageUid is not null;
     private IReadOnlyDictionary<string, string> CreationLabels => new Dictionary<string, string>
@@ -112,7 +150,7 @@ else
     {
         ["definition/identity"] = new() { ReadOnly = true },
         ["definition/configuration"] = new() { ReadOnly = true },
-        ["model"] = new() { ReadOnly = !CanWrite || !adoptionOpen, HasRequiredFields = CanWrite && adoptionOpen && models.Count > 0 },
+        ["definition/model"] = new() { ReadOnly = !CanEditModel, HasRequiredFields = CanEditModel && adoptionOpen && models.Count > 0 },
         ["yaml"] = new() { ReadOnly = true }
     };
     private string T(string key) => Localizer[key].Value;
@@ -120,11 +158,16 @@ else
     private string ResourceYaml => space is { Value: var saved }
         ? ResourceManifestSerializer.ToYaml(new { saved.ApiVersion, saved.Kind, saved.Metadata, saved.ScopeRef, saved.Definition })
         : string.Empty;
-    private IReadOnlyList<ResourceNavigationItem> ModelSections => [new("model", T("Store.Model"), "file-text")];
-    private string ModelUrl => Navigation.Uri.Split('#')[0] + "#model";
+    private IReadOnlyList<ResourceNavigationItem> ModelSections => [new("definition/model", T("Store.Model"), "file-text")];
+    private IReadOnlyList<ResourceNavigationItem> Operations => space?.Value.Provisioning is null ? [] :
+        [new("lifecycle", T("Store.Lifecycle"), "activity"), new("producers", T("Store.Producers"), "database-import")];
+    private StoreProducersPanel.Observation observation = new();
+    private bool editingBinding;
+    private string SectionUrl(string path) => Navigation.Uri.Split('#')[0] + "#" + path;
+    private string ModelUrl => SectionUrl("definition/model");
     private SchemaVersionResource? Candidate => versions.SingleOrDefault(version => version.Version == adoption.SchemaVersion);
     private bool ModelVersionExists => space?.Value.ModelRevisions.Any(revision => revision.Version == adoption.ModelVersion.Trim()) == true;
-    private bool CanPreview => CanWrite && adoptionOpen && !busy && !catalogLoading && !versionsLoading && Candidate is not null
+    private bool CanPreview => CanEditModel && adoptionOpen && !busy && !catalogLoading && !versionsLoading && Candidate is not null
         && !string.IsNullOrWhiteSpace(adoption.ModelVersion) && !ModelVersionExists;
     private bool CanAdopt => CanPreview && impact is not null && impact.Version == adoption.ModelVersion.Trim()
         && impact.DefinitionHash == Candidate?.DefinitionHash;
@@ -147,50 +190,67 @@ else
     private string SchemaLabel(StoreModelRevision revision) => revision.Model.Source is { } source
         ? $"{source.Namespace ?? ResourceNamespace.Default}/{source.Name} · {source.Version}" : T("Store.InlineSchema");
 
-    private RenderFragment ModelOverview(StoreResource saved) => @<FormSection Title="@T("Store.CurrentModel")">
-        @if (saved.ModelRevisions.LastOrDefault() is { } current)
-        {
-            <dl class="store-model-facts">
-                <div><dt>@T("Store.ModelVersion")</dt><dd><code>@current.Version</code></dd></div>
+    private string StorageUrl(StoreResource saved)
+    {
+        var storage = saved.Definition.Storage.Storage;
+        return ResourceOwnershipContext.Resource(Services, "/storages", storage.Name, storage.Namespace, storage.ScopeRef);
+    }
+
+    private RenderFragment ModelOverview(StoreResource saved) => @<section class="panel form-section" data-testid="store-current-model">
+        @{ var current = saved.ModelRevisions.LastOrDefault(); }
+        <div class="panel-header">
+            <h2 class="store-heading">
+                <span class="store-icon"><TablerIcon Name="schema" /></span>@T("Store.CurrentModel")
+                @if (current is not null) { <CollectionVersion Label="@T("Store.ModelVersion")" Value="@current.Version" Compact /> }
+            </h2>
+            @if (current is not null || CanEditModel)
+            {
+                <a class="button-secondary" href="@ModelUrl" @onclick="() => inspectedRevisionUid = null">@T(current is null ? "Store.OpenModel" : "Store.ViewSchema")</a>
+            }
+        </div>
+        <dl class="store-model-facts">
+            @if (current is not null)
+            {
                 <div><dt>@T("Store.Schema")</dt><dd>@SchemaLabel(current)</dd></div>
-                <div><dt>@T("Storage")</dt><dd>@StorageLabel(saved)</dd></div>
-            </dl>
+                <div><dt>@T("Store.ModelFormat")</dt><dd>CSDL JSON <code>@current.Model.Dialect</code></dd></div>
+            }
+            <div><dt>@T("Storage")</dt><dd><a class="resource-name-link" href="@StorageUrl(saved)">@StorageLabel(saved)</a></dd></div>
+        </dl>
+        @if (current is not null)
+        {
             <div class="store-overview-sets">
-                <strong>@T("Store.EntitySets")</strong>
+                <strong>@T("Store.EntitySets")</strong> <StatusBadge Text="@(current.EntitySets.Count.ToString())" Status="UiStatus.Neutral" />
                 <ul>
-                    @foreach (var set in current.EntitySets) { <li><code>@set.Name</code></li> }
+                    @foreach (var set in current.EntitySets)
+                    {
+                        <li><TablerIcon Name="table" /><code>@set.Name</code></li>
+                    }
                 </ul>
             </div>
-            <FormActions><a class="button-secondary" href="@ModelUrl" @onclick="() => inspectedRevisionUid = null">@T("Store.ViewSchema")</a></FormActions>
         }
-        else
-        {
-            <p>@T("Store.NoAdoptedModel")</p>
-            @if (CanWrite)
-            {
-                <FormActions><a class="button-secondary" href="@ModelUrl">@T("Store.OpenModel")</a></FormActions>
-            }
-        }
-    </FormSection>;
+        else { <p class="muted">@T("Store.NoAdoptedModel")</p> }
+    </section>;
 
     private RenderFragment ModelContent(StoreResource saved) => @<text>
         @if (saved.ModelRevisions.LastOrDefault() is { } current)
         {
             var selected = saved.ModelRevisions.FirstOrDefault(revision => revision.Uid == inspectedRevisionUid) ?? current;
             <FormSection Title="@T("Store.AdoptedModels")">
-                <FormField Label="@T("Store.ModelVersion")">
-                    <ClearableSelect TValue="Guid" Value="@selected.Uid" ValueChanged="@((Guid uid) => inspectedRevisionUid = uid)"
-                        ValueExpression="@(() => selected.Uid)" data-testid="store-model-revision" AllowClear="false" aria-label="@T("Store.ModelVersion")">
-                        @foreach (var revision in saved.ModelRevisions.Reverse())
-                        {
-                            <option value="@revision.Uid">@(revision.Uid == current.Uid ? Localizer["Store.CurrentVersion", revision.Version].Value : revision.Version)</option>
-                        }
-                    </ClearableSelect>
-                </FormField>
-                <dl class="store-model-facts">
-                    <div><dt>@T("Store.Schema")</dt><dd>@SchemaLabel(selected)</dd></div>
-                    <div><dt>@T("Store.ModelFormat")</dt><dd>CSDL JSON <code>@selected.Model.Dialect</code></dd></div>
-                </dl>
+                <div class="store-model-picker">
+                    <FormField Label="@T("Store.ModelVersion")">
+                        <ClearableSelect TValue="Guid" Value="@selected.Uid" ValueChanged="@((Guid uid) => inspectedRevisionUid = uid)"
+                            ValueExpression="@(() => selected.Uid)" data-testid="store-model-revision" AllowClear="false" aria-label="@T("Store.ModelVersion")">
+                            @foreach (var revision in saved.ModelRevisions.Reverse())
+                            {
+                                <option value="@revision.Uid">@(revision.Uid == current.Uid ? Localizer["Store.CurrentVersion", revision.Version].Value : revision.Version)</option>
+                            }
+                        </ClearableSelect>
+                    </FormField>
+                    <dl class="store-model-facts">
+                        <div><dt>@T("Store.Schema")</dt><dd>@SchemaLabel(selected)</dd></div>
+                        <div><dt>@T("Store.ModelFormat")</dt><dd>CSDL JSON <code>@selected.Model.Dialect</code></dd></div>
+                    </dl>
+                </div>
             </FormSection>
             <StoreModelSchema @key="selected.Uid" Content="selected.Model.Content" Dialect="@selected.Model.Dialect" />
         }
@@ -198,41 +258,43 @@ else
         {
             <FormSection Title="@T("Store.AdoptedModels")"><p>@T("Store.NoAdoptedModel")</p></FormSection>
         }
-        @if (CanWrite)
+        @if (CanEditModel)
         {
-            <FormSection Title="@T("Store.AdoptNew")">
-                @if (adoptedVersion is { } version)
-                {
-                    <p role="status">@Localizer["Store.Adopted", version]</p>
-                }
-                @if (adoptionOpen)
-                {
-                    <p class="form-field-help">@T("Store.AdoptionHelp")</p>
-                    @if (adoptionError is not null) { <p role="alert" class="field-error">@adoptionError</p> }
-                    @if (catalogLoading) { <LoadingState Message="@T("Store.LoadingSchemas")" /> }
-                    else if (models.Count == 0 && adoptionError is null) { <p>@T("Store.NoSchemas")</p> }
-                    @if (models.Count > 0) { @AdoptionForm }
-                    else
+            <FormSection Title="@T("Store.AdoptNew")" Class="store-model-adoption">
+                <Actions>
+                    @if (!adoptionOpen)
                     {
-                        <FormActions>
-                            <button class="button-secondary" type="button" @onclick="CloseAdoption">@Forms["Cancel"]</button>
-                            @if (adoptionError is not null)
-                            { <button class="button-secondary" type="button" @onclick="OpenAdoptionAsync">@T("Store.RetrySchemas")</button> }
-                        </FormActions>
-                    }
-                }
-                else
-                {
-                    <FormActions>
                         <button class="button-primary" type="button" @onclick="OpenAdoptionAsync" data-testid="store-open-adoption">@T("Store.StartAdoption")</button>
-                    </FormActions>
-                }
+                    }
+                </Actions>
+                <ChildContent>
+                    @if (adoptedVersion is { } version)
+                    {
+                        <p role="status">@Localizer["Store.Adopted", version]</p>
+                    }
+                    @if (adoptionOpen)
+                    {
+                        <p class="form-field-help">@T("Store.AdoptionHelp")</p>
+                        @if (adoptionError is not null) { <p role="alert" class="field-error">@adoptionError</p> }
+                        @if (catalogLoading) { <LoadingState Message="@T("Store.LoadingSchemas")" /> }
+                        else if (models.Count == 0 && adoptionError is null) { <p>@T("Store.NoSchemas")</p> }
+                        @if (models.Count > 0) { @AdoptionForm }
+                        else
+                        {
+                            <FormActions>
+                                <button class="button-secondary" type="button" @onclick="CloseAdoption">@Forms["Cancel"]</button>
+                                @if (adoptionError is not null)
+                                { <button class="button-secondary" type="button" @onclick="OpenAdoptionAsync">@T("Store.RetrySchemas")</button> }
+                            </FormActions>
+                        }
+                    }
+                </ChildContent>
             </FormSection>
         }
     </text>;
 
     private RenderFragment AdoptionForm => @<ResourceDefinitionForm @key="adoption" Id="store-adoption-form" EditContext="AdoptionContext"
-        FieldLabels="AdoptionLabels" OnValidSubmit="_ => AdoptAsync()" Busy="busy" ReadOnly="@(!CanWrite)">
+        FieldLabels="AdoptionLabels" OnValidSubmit="_ => AdoptAsync()" Busy="busy" ReadOnly="@(!CanEditModel)">
         <FormGrid>
             <FormField Label="@T("Store.Schema")" Required="true">
                 <ChildContent><ClearableSelect TValue="Guid?" @bind-Value="adoption.SchemaUid" @bind-Value:after="ReadVersionsAsync" disabled="@busy" data-testid="store-adoption-schema">
@@ -359,6 +421,8 @@ else
 
     protected override Task OnParametersSetAsync()
     {
+        if (Name is not null && Navigation.Uri.EndsWith("#model", StringComparison.Ordinal))
+            Navigation.NavigateTo(ModelUrl, replace: true);
         var route = (Name, NamespaceQuery, ScopeQuery, ContextQuery);
         if (loadedRoute == route) return Task.CompletedTask;
         loadedRoute = route;
@@ -411,6 +475,11 @@ else
                     ClearImpact();
                     adoptionError = T("Store.AdoptionConflict");
                 }
+                if (space?.Value.Uid != saved.Value.Uid || saved.Value.Provisioning is null)
+                {
+                    observation = new();
+                    editingBinding = false;
+                }
                 space = saved;
             }
             load = new(ResourceLoadStatus.Ready) { HasContent = space is not null };
@@ -432,7 +501,7 @@ else
 
     private async Task OpenAdoptionAsync()
     {
-        if (!CanWrite || catalogLoading) return;
+        if (!CanEditModel || catalogLoading) return;
         CloseAdoption();
         adoptionOpen = true;
         adoptedVersion = null;

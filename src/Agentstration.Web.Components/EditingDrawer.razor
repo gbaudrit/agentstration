@@ -1,0 +1,32 @@
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<div class="editing-drawer-host">
+    <ModalFrame IsOpen="IsOpen" Busy="Busy" TitleId="@titleId" DescriptionId="@(HasSubtitle ? subtitleId : null)"
+                Class="editing-drawer" OnClose="CloseAsync" OnClosed="OnClosed">
+        <header class="drawer-header">
+            <div>
+                <h2 id="@titleId">@Title</h2>
+                @if (HasSubtitle) { <p id="@subtitleId">@Subtitle</p> }
+            </div>
+            <button type="button" class="icon-button" disabled="@Busy" aria-label="@Shared["CloseEditor"]" @onclick="CloseAsync"><UiIcon Name="x" /></button>
+        </header>
+        <fieldset class="drawer-body" disabled="@Busy">@ChildContent</fieldset>
+        <fieldset class="drawer-actions" disabled="@Busy">@Actions</fieldset>
+    </ModalFrame>
+</div>
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnClosed { get; set; }
+    [Parameter, EditorRequired] public RenderFragment? ChildContent { get; set; }
+    [Parameter, EditorRequired] public RenderFragment? Actions { get; set; }
+
+    private readonly string titleId = $"editor-{Guid.NewGuid():N}";
+    private string subtitleId => titleId + "-description";
+    private bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
+    private Task CloseAsync() => Busy ? Task.CompletedTask : OnClose.InvokeAsync();
+}

@@ -2,12 +2,139 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Resources;
 using Agentstration.Web.FlowDesigner.Components;
+using Bunit;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Agentstration.Web.FlowDesigner.Tests;
 
 [TestClass]
 public sealed class FlowTopologyProjectorTests
 {
+    internal static FlowGraphDefinition ClassificationGraph(bool vertical, bool explicitResult)
+    {
+        // Same topology as rss-2-0-complete/zz-20-classification-flow.yaml.
+        return new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Designer = new FlowDesignerMetadata { PreferredLayout = vertical ? "Vertical" : "Horizontal" },
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ForeachFlowStepDefinition { Name = "read-actualites", Source = ClassificationSource("actualites") },
+                new AgentFlowStepDefinition { Name = "classify-actualite", Agent = new("nantes-item-classifier") },
+                new TransformFlowStepDefinition { Name = "enrich-actualite" },
+                new ForeachFlowStepDefinition { Name = "read-alertes", Source = ClassificationSource("alertes") },
+                new AgentFlowStepDefinition { Name = "classify-alerte", Agent = new("nantes-item-classifier") },
+                new TransformFlowStepDefinition { Name = "enrich-alerte" },
+                new OutputFlowStepDefinition { Name = "completed" },
+                new OutputFlowStepDefinition { Name = "failed", Outcome = FlowOutputOutcome.Error }
+            ],
+            Transitions =
+            [
+                new("start", "input", "completed", "read-actualites"),
+                new("dispatch-actualite", "read-actualites", "process", "classify-actualite"),
+                new("actualite-classified", "classify-actualite", "success", "enrich-actualite"),
+                new("return-actualite", "enrich-actualite", "completed", "read-actualites") { TargetInput = explicitResult ? "result" : null },
+                new("actualite-failed", "classify-actualite", "error", "failed"),
+                new("query-actualites-failed", "read-actualites", "error", "failed"),
+                new("read-alertes", "read-actualites", "completed", "read-alertes"),
+                new("dispatch-alerte", "read-alertes", "process", "classify-alerte"),
+                new("alerte-classified", "classify-alerte", "success", "enrich-alerte"),
+                new("return-alerte", "enrich-alerte", "completed", "read-alertes") { TargetInput = explicitResult ? "result" : null },
+                new("alerte-failed", "classify-alerte", "error", "failed"),
+                new("query-alertes-failed", "read-alertes", "error", "failed"),
+                new("finish", "read-alertes", "completed", "completed")
+            ]
+        };
+
+        static FlowCollectionSource ClassificationSource(string unit) => new()
+        {
+            Kind = "knowledge",
+            Resource = new("nantes-metropole-knowledge-local", ResourceScopeRef.Instance, ResourceNamespace.Default),
+            Output = unit,
+            Operation = "query",
+            Arguments = JsonSerializer.SerializeToElement(new { filter = "not-for-display" })
+        };
+    }
+
+    [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public void ProcessReturnsStayBesideTheirOwnChainAndPreserveSharedFailurePaths(bool vertical, bool explicitResult)
+    {
+        var graph = ClassificationGraph(vertical, explicitResult);
+        var preview = FlowTopologyProjector.ProjectPreview(WorkflowDefinition(), graph);
+        double Axis(string key) => vertical ? preview.FindBySelection(key)!.Y : preview.FindBySelection(key)!.X;
+        double Depth(string key) => vertical ? preview.FindBySelection(key)!.X : preview.FindBySelection(key)!.Y;
+        Assert.IsTrue(Axis("input") < Axis("read-actualites") && Axis("read-actualites") < Axis("failed"));
+        Assert.IsTrue(Axis("failed") < Axis("read-alertes") && Axis("read-alertes") < Axis("completed"));
+        Assert.AreEqual(Depth("input"), Depth("completed"));
+        foreach (var item in new[] { "actualite", "alerte" })
+        {
+            Assert.AreEqual(Axis($"read-{item}s"), Axis($"classify-{item}"));
+            Assert.AreEqual(Axis($"read-{item}s"), Axis($"enrich-{item}"));
+            Assert.IsTrue(Depth("failed") < Depth($"classify-{item}") && Depth($"classify-{item}") < Depth($"enrich-{item}"));
+        }
+        Assert.IsEmpty(graph.Designer.NodePositions);
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var cut = context.Render<FlowTopologyViewer>(p => p.Add(c => c.Graph, preview).Add(c => c.InitiallyFit, true));
+        Assert.HasCount(graph.Steps.Count, cut.FindAll(".topology-node"));
+        Assert.HasCount(graph.Transitions.Count, cut.FindAll("path[data-edge-id]"));
+        Assert.HasCount(graph.Transitions.Count, cut.FindAll(".edge-label-wrap"));
+        Assert.HasCount(2, cut.FindAll(".topology-node.foreach .flow-collection-caption"));
+        foreach (var unit in new[] { "actualites", "alertes" })
+        {
+            var card = cut.FindAll(".topology-node.foreach").Single(element => element.QuerySelector(".node-copy strong")!.TextContent == $"read-{unit}");
+            Assert.AreEqual(unit, card.QuerySelector(".flow-collection-caption strong")!.TextContent);
+            Assert.AreEqual("nantes-metropole-knowledge-local", card.QuerySelector(".flow-collection-caption > span")!.TextContent);
+            StringAssert.Contains(card.GetAttribute("aria-label"), $"Source default/nantes-metropole-knowledge-local · Instance / {unit}");
+        }
+        Assert.DoesNotContain("not-for-display", cut.Markup);
+        var run = Run(WorkflowDefinition(), graph) with
+        {
+            Steps = [new FlowStepRun { StepName = "classify-alerte", StepType = "agent", Status = FlowStepRunStatus.Failed, SelectedTransition = "alerte-failed" }]
+        };
+        var observed = FlowTopologyProjector.ProjectPreview(run);
+        Assert.AreEqual("alertes", observed.FindBySelection("read-alertes")!.Subtitle);
+        Assert.AreEqual(FlowTopologyEdgeState.Failed, observed.Edges.Single(edge => edge.Id == "alerte-failed").State);
+        Assert.AreEqual(FlowTopologyEdgeState.Inactive, observed.Edges.Single(edge => edge.Id == "alerte-classified").State);
+    }
+
+    [TestMethod]
+    public void BranchingProcessFallsBackToForwardRanksWithoutDroppingReturns()
+    {
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ForeachFlowStepDefinition { Name = "items" },
+                new ConditionFlowStepDefinition { Name = "choose", Mode = "Simple" },
+                new TransformFlowStepDefinition { Name = "first" },
+                new TransformFlowStepDefinition { Name = "second" },
+                new OutputFlowStepDefinition { Name = "end" }
+            ],
+            Transitions =
+            [
+                new("start", "input", "completed", "items"),
+                new("dispatch", "items", "process", "choose"),
+                new("yes", "choose", "true", "first"),
+                new("no", "choose", "false", "second"),
+                new("return-first", "first", "completed", "items") { TargetInput = "result" },
+                new("return-second", "second", "completed", "items") { TargetInput = "result" },
+                new("finish", "items", "completed", "end")
+            ]
+        };
+        var preview = FlowTopologyProjector.ProjectPreview(WorkflowDefinition(), graph);
+        Assert.HasCount(graph.Transitions.Count, preview.Edges);
+        Assert.IsNull(preview.FindBySelection("items")!.Subtitle);
+        Assert.IsTrue(preview.FindBySelection("items")!.X < preview.FindBySelection("choose")!.X);
+        Assert.IsTrue(preview.FindBySelection("choose")!.X < preview.FindBySelection("first")!.X);
+        Assert.AreNotEqual(preview.FindBySelection("first")!.Y, preview.FindBySelection("second")!.Y);
+    }
+
     [TestMethod]
     public void PreviewArrangesOverlappingDesignerNodesWithoutChangingSavedPositions()
     {

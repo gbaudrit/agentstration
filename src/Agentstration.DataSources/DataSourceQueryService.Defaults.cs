@@ -9,7 +9,7 @@ namespace Agentstration.DataSources;
 public sealed partial class DataSourceQueryService
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> defaultGates = new();
-    public static string DefaultName(Guid sourceUid) => $"get-{sourceUid:N}";
+    public static string DefaultName(Guid sourceUid) => DataSourceQueryResource.DefaultName(sourceUid);
 
     public async Task<DataSourceQueryResource?> EnsureDefaultAsync(ResourceScopeRef scope, ResourceReference source, Guid sourceUid,
         CancellationToken ct)

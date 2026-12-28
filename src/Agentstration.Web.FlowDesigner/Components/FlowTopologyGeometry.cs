@@ -15,6 +15,8 @@ internal sealed record FlowTopologyGeometry(
     private const double PortGap = 14;
     private const double BypassLaneGap = 16;
     private const double BypassLaneDistance = 52;
+    private const double ReturnControlX = 156;
+    private const double ReturnControlY = 96;
     private const double TransferBadgeOffset = 18;
     private const double TransferBadgeProgress = 0.72;
 
@@ -22,17 +24,23 @@ internal sealed record FlowTopologyGeometry(
     {
         if (graph.Nodes.Count == 0) return new([], [], 600, 260);
 
+        var sourceNodes = graph.Nodes.ToDictionary(node => node.Id, StringComparer.Ordinal);
         var validEdges = graph.Edges
-            .Where(edge => graph.Nodes.Any(node => node.Id == edge.From) && graph.Nodes.Any(node => node.Id == edge.To))
+            .Where(edge => sourceNodes.ContainsKey(edge.From) && sourceNodes.ContainsKey(edge.To))
             .ToArray();
         var minimumX = graph.Nodes.Min(node => node.X);
         var minimumY = graph.Nodes.Min(node => node.Y);
+        var owners = validEdges.Where(edge => edge.IsProcessReturn).Select(edge => sourceNodes[edge.To]).ToArray();
+        // Leave space for an outer arc even when a process is the first or last step.
+        var horizontal = graph.Layout == "horizontal";
+        var paddingX = horizontal && owners.Any(node => node.X == minimumX) ? ReturnControlX + OuterPadding : OuterPadding;
+        var paddingY = !horizontal && owners.Any(node => node.Y == minimumY) ? ReturnControlY + OuterPadding : OuterPadding;
         var nodes = graph.Nodes
-            .Select(node => new FlowTopologyPositionedNode(node, node.X - minimumX + OuterPadding, node.Y - minimumY + OuterPadding))
+            .Select(node => new FlowTopologyPositionedNode(node, node.X - minimumX + paddingX, node.Y - minimumY + paddingY))
             .ToArray();
         var byId = nodes.ToDictionary(node => node.Node.Id, StringComparer.Ordinal);
         var bypasses = validEdges
-            .ToDictionary(edge => edge.Id, edge => Bypass(edge, byId), StringComparer.Ordinal);
+            .ToDictionary(edge => edge.Id, edge => Bypass(edge, byId, owners), StringComparer.Ordinal);
         var endpointSides = validEdges
             .Select(edge => Sides(edge, byId[edge.From], byId[edge.To], bypasses[edge.Id]))
             .ToDictionary(item => item.Edge.Id, StringComparer.Ordinal);
@@ -48,6 +56,11 @@ internal sealed record FlowTopologyGeometry(
 
         var canvasWidth = Math.Max(600, nodes.Max(node => node.X) + NodeWidth + OuterPadding);
         var canvasHeight = Math.Max(240, nodes.Max(node => node.Y) + NodeHeight + OuterPadding);
+        foreach (var edge in routedEdges.Where(edge => edge.Edge.IsProcessReturn))
+        {
+            canvasWidth = Math.Max(canvasWidth, edge.LabelX + edge.LabelWidth / 2 + 12);
+            canvasHeight = Math.Max(canvasHeight, edge.LabelY + 24);
+        }
         var edges = routedEdges.Select(edge => IsTransferBadge(edge.Edge)
             ? edge with
             {
@@ -60,7 +73,8 @@ internal sealed record FlowTopologyGeometry(
 
     private static BypassDirection Bypass(
         FlowTopologyEdge edge,
-        IReadOnlyDictionary<string, FlowTopologyPositionedNode> nodes)
+        IReadOnlyDictionary<string, FlowTopologyPositionedNode> nodes,
+        FlowTopologyNode[] owners)
     {
         var from = nodes[edge.From];
         var to = nodes[edge.To];
@@ -68,6 +82,15 @@ internal sealed record FlowTopologyGeometry(
         var fromY = CenterY(from);
         var toX = CenterX(to);
         var toY = CenterY(to);
+        // Route process returns outside the body, away from the shared failure exit.
+        if (edge.IsProcessReturn && fromX == toX && fromY > toY)
+        {
+            return from.Node.X <= owners.Average(node => node.X) ? BypassDirection.Left : BypassDirection.Right;
+        }
+        if (edge.IsProcessReturn && fromY == toY && fromX > toX)
+        {
+            return from.Node.Y <= owners.Average(node => node.Y) ? BypassDirection.Above : BypassDirection.Below;
+        }
         var horizontal = Math.Abs(toX - fromX) >= Math.Abs(toY - fromY);
         var obstructed = nodes.Values.Any(node =>
         {
@@ -98,6 +121,8 @@ internal sealed record FlowTopologyGeometry(
         BypassDirection bypass)
     {
         if (edge.From == edge.To) return new(edge, PortSide.Right, PortSide.Top);
+        if (bypass == BypassDirection.Left) return new(edge, PortSide.Left, PortSide.Left);
+        if (bypass == BypassDirection.Above) return new(edge, PortSide.Top, PortSide.Top);
         if (bypass == BypassDirection.Right) return new(edge, PortSide.Right, PortSide.Right);
         if (bypass == BypassDirection.Below) return new(edge, PortSide.Bottom, PortSide.Bottom);
 
@@ -187,15 +212,17 @@ internal sealed record FlowTopologyGeometry(
         if (start == end) return new(edge, Svg($"M {start.X} {start.Y}"), start.X, start.Y, LabelWidth(edge));
 
         var laneOffset = hasReverse && string.CompareOrdinal(edge.From, edge.To) > 0 ? BypassLaneGap : 0;
-        if (bypass == BypassDirection.Right)
+        if (bypass is BypassDirection.Right or BypassDirection.Left)
         {
-            var laneX = Math.Max(start.X, end.X) + BypassLaneDistance + laneOffset;
+            var distance = edge.IsProcessReturn ? ReturnControlX : BypassLaneDistance + laneOffset;
+            var laneX = bypass == BypassDirection.Left ? Math.Min(start.X, end.X) - distance : Math.Max(start.X, end.X) + distance;
             return Positioned(edge, start, new(laneX, start.Y), new(laneX, end.Y), end);
         }
 
-        if (bypass == BypassDirection.Below)
+        if (bypass is BypassDirection.Below or BypassDirection.Above)
         {
-            var laneY = Math.Max(start.Y, end.Y) + BypassLaneDistance + laneOffset;
+            var distance = edge.IsProcessReturn ? ReturnControlY : BypassLaneDistance + laneOffset;
+            var laneY = bypass == BypassDirection.Above ? Math.Min(start.Y, end.Y) - distance : Math.Max(start.Y, end.Y) + distance;
             return Positioned(edge, start, new(start.X, laneY), new(end.X, laneY), end);
         }
 
@@ -217,7 +244,8 @@ internal sealed record FlowTopologyGeometry(
         var path = Svg($"M {start.X} {start.Y} C {firstControl.X} {firstControl.Y}, {secondControl.X} {secondControl.Y}, {end.X} {end.Y}");
         if (!IsTransferBadge(edge))
         {
-            return new(edge, path, (start.X + end.X) / 2, ((start.Y + end.Y) / 2) - 12, LabelWidth(edge));
+            var middle = CubicPoint(start, firstControl, secondControl, end, .5);
+            return new(edge, path, middle.X, middle.Y - (edge.IsProcessReturn ? 0 : 12), LabelWidth(edge));
         }
 
         var point = CubicPoint(start, firstControl, secondControl, end, TransferBadgeProgress);
@@ -295,6 +323,8 @@ internal sealed record FlowTopologyGeometry(
     private enum BypassDirection
     {
         None,
+        Left,
+        Above,
         Right,
         Below
     }

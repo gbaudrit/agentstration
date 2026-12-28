@@ -1,0 +1,55 @@
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SharedFormStrings> Shared
+
+<div class="markdown-viewer">
+    @Viewer(false)
+    <ModalFrame IsOpen="@expanded" Class="markdown-dialog" TitleId="@dialogTitle" OnClose="() => expanded = false">
+        @Viewer(true)
+    </ModalFrame>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Value { get; set; } = string.Empty;
+    private readonly string dialogTitle = $"markdown-title-{Guid.NewGuid():N}";
+    private bool expanded;
+    private bool raw;
+    private string? source;
+    private string? formatted;
+
+    protected override void OnParametersSet()
+    {
+        if (source == Value) return;
+        source = Value;
+        formatted = MarkdownPresentation.Format(Value);
+    }
+
+    private RenderFragment Viewer(bool modal) => @<div class="markdown-frame">
+        <div class="markdown-header">
+            <h2 id="@(modal ? dialogTitle : null)">@Title</h2>
+            <div class="markdown-actions">
+                @if (formatted is not null)
+                {
+                    <div class="markdown-modes">
+                        <button type="button" aria-pressed="@((!raw).ToString().ToLowerInvariant())" @onclick="() => raw = false"><UiIcon Name="markdown" />@Shared["Markdown"]</button>
+                        <button type="button" aria-pressed="@raw.ToString().ToLowerInvariant()" @onclick="() => raw = true"><UiIcon Name="align-left" />@Shared["PlainText"]</button>
+                    </div>
+                }
+                <CopyableValue @key="Value" Value="@Value" HideValue ButtonLabel="@Shared["Copy"]" />
+                <button class="icon-button" type="button" aria-label="@Shared[modal ? "ExitFullScreen" : "FullScreen"]"
+                        title="@Shared[modal ? "ExitFullScreen" : "FullScreen"]" @onclick="() => expanded = !modal">
+                    <UiIcon Name="@(modal ? "arrows-minimize" : "arrows-maximize")" />
+                </button>
+            </div>
+        </div>
+        <div class="markdown-body">
+            @if (raw || formatted is null)
+            {
+                <pre class="markdown-source">@Value</pre>
+            }
+            else
+            {
+                @((MarkupString)formatted)
+            }
+        </div>
+    </div>;
+}

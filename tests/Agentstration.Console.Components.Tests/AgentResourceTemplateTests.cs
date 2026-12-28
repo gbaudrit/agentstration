@@ -771,7 +771,7 @@ public sealed class AgentResourceTemplateTests
         if (graph) context.Services.AddSingleton<ISystemGraphStreamClient>(new SystemExplorerApiClient(http));
         context.JSInterop.Mode = JSRuntimeMode.Loose;
         var module = context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/resource-navigation.js");
-        foreach (var section in new[] { "overview", "definition/identity", "definition/configuration", "definition/model-execution", "definition/tools", "definition/knowledge", "definition/contracts", "yaml", "access" })
+        foreach (var section in new[] { "overview", "definition/identity", "definition/configuration", "definition/model-execution", "definition/tools", "definition/knowledge", "definition/memory", "definition/contracts", "yaml", "access" })
         {
             var target = "http://localhost/agents/welcome#" + section;
             module.Setup<string>("navigate", invocation => Equals(invocation.Arguments[0], target)).SetResult(target);

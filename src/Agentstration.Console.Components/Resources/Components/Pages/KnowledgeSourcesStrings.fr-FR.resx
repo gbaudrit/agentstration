@@ -217,6 +217,7 @@
   <data name="Preview.PrepareAggregate" xml:space="preserve"><value>Préparer l’entrée agrégée de l’aperçu</value></data>
   <data name="Preview.AggregateUnavailable" xml:space="preserve"><value>Aperçu agrégé indisponible. Les entrées compatibles obligatoires doivent être préparées. Les projections et points de composition personnalisés sans frontière d’aperçu gouvernée sont indisponibles.</value></data>
   <data name="Tab.Storage" xml:space="preserve"><value>Stockage</value></data>
+  <data name="Tab.Freshness" xml:space="preserve"><value>Fraîcheur et historique</value></data>
   <data name="SnapshotDestination" xml:space="preserve"><value>Destination des snapshots</value></data>
   <data name="KnowledgeComposition" xml:space="preserve"><value>Chaîne de projection</value></data>
   <data name="InputCount" xml:space="preserve"><value>{0} sources de données</value></data>
@@ -300,13 +301,13 @@
   <data name="Bindings.ToolOffer" xml:space="preserve"><value>Offre de Tools</value></data>
   <data name="Bindings.OperationUnavailable" xml:space="preserve"><value>Opération indisponible</value></data>
   <data name="Bindings.IncludeTool" xml:space="preserve"><value>Inclure dans l’offre</value></data>
-  <data name="Bindings.QualifiedName" xml:space="preserve"><value>Nom qualifié par unité</value></data>
+  <data name="Bindings.QualifiedName" xml:space="preserve"><value>Nom qualifié du Tool</value></data>
   <data name="Bindings.InvalidNames" xml:space="preserve"><value>Choisissez des noms distincts pour les opérations sélectionnées. Chaque nom doit commencer par une lettre et tenir en 62 caractères, préfixe de l’unité compris.</value></data>
-  <data name="Bindings.ToolName" xml:space="preserve"><value>Nom d’appel</value></data>
+  <data name="Bindings.ToolName" xml:space="preserve"><value>Nom du Tool</value></data>
   <data name="Bindings.ToolDescription" xml:space="preserve"><value>Description du Tool</value></data>
   <data name="Bindings.RequiresApproval" xml:space="preserve"><value>Approbation requise.</value></data>
   <data name="Bindings.CallerSchema" xml:space="preserve"><value>Schéma des entrées de l’appelant</value></data>
-  <data name="Bindings.PublishTools" xml:space="preserve"><value>Publier l’offre de Tools</value></data>
+  <data name="Bindings.PublishTools" xml:space="preserve"><value>Publier l’offre</value></data>
   <data name="Bindings.OfferPublished" xml:space="preserve"><value>Offre de Tools publiée.</value></data>
   <data name="Definitions.OperationFormat" xml:space="preserve"><value>Saisissez le nom natif ou profil@version:opération, par exemple asc.content/1@1.0.0:read_text.</value></data>
   <data name="Definitions.InvalidOperation" xml:space="preserve"><value>Saisissez un nom natif ou un profil, une version et une opération.</value></data>
@@ -369,4 +370,42 @@
   <data name="Bindings.PinRelease" xml:space="preserve"><value>Épingler cette opération sur Knowledge {0}</value></data>
   <data name="Bindings.ExactRelease" xml:space="preserve"><value>Utiliser uniquement Knowledge {0}</value></data>
   <data name="Bindings.OfferDraft" xml:space="preserve"><value>Offre en brouillon. Les modifications prendront effet après publication.</value></data>
+  <data name="Definitions.EditUnit" xml:space="preserve"><value>Modifier l’unité {0}</value></data>
+  <data name="Definitions.ViewUnit" xml:space="preserve"><value>Consulter l’unité {0}</value></data>
+  <data name="Definitions.DeleteUnit" xml:space="preserve"><value>Supprimer l’unité {0}</value></data>
+  <data name="Definitions.PublishToBind" xml:space="preserve"><value>Publiez cette unité avant de lui associer une cible.</value></data>
+  <data name="Definitions.PendingBinding" xml:space="preserve"><value>Terminez la création de la liaison dans Versions et liaisons.</value></data>
+  <data name="Bindings.Active" xml:space="preserve"><value>Active dans la liaison</value></data>
+  <data name="Bindings.Settings" xml:space="preserve"><value>Paramètres de la liaison</value></data>
+  <data name="Bindings.EditEntry" xml:space="preserve"><value>Modifier l’offre pour {0} · {1}</value></data>
+  <data name="Bindings.ViewEntry" xml:space="preserve"><value>Consulter l’offre pour {0} · {1}</value></data>
+  <data name="Bindings.EditOffer" xml:space="preserve"><value>Modifier l’offre</value></data>
+  <data name="Bindings.OpenOffer" xml:space="preserve"><value>Consulter l’offre de Tools</value></data>
+  <data name="Bindings.EmptyOffer" xml:space="preserve"><value>Cette offre ne contient aucun Tool.</value></data>
+  <data name="Bindings.UnpublishedOffer" xml:space="preserve"><value>Aucune offre publiée pour cette liaison.</value></data>
+  <data name="Bindings.OutdatedOffer" xml:space="preserve"><value>L’offre publiée ne correspond plus à cette liaison.</value></data>
+  <data name="Bindings.PendingChanges" xml:space="preserve"><value>Enregistrez ou abandonnez les modifications de la liaison avant de consulter l’offre.</value></data>
+  <data name="Bindings.PendingOffer" xml:space="preserve"><value>Publiez ou abandonnez le brouillon de l’offre de Tools avant de modifier la liaison.</value></data>
+  <data name="Bindings.NoApproval" xml:space="preserve"><value>Approbation non requise.</value></data>
+  <data name="Bindings.RetryOffer" xml:space="preserve"><value>Recharger l’offre</value></data>
+  <data name="Bindings.Ambiguous" xml:space="preserve"><value>Plusieurs Tools correspondent à cette opération. Aucune association par défaut disponible.</value></data>
+  <data name="Bindings.TargetUnavailable" xml:space="preserve"><value>Cible indisponible</value></data>
+  <data name="Bindings.SelectedTools" xml:space="preserve"><value>Tools inclus · {0}</value></data>
+  <data name="Bindings.UnitOperation" xml:space="preserve"><value>Unité et opération</value></data>
+  <data name="Definitions.UnitsAndBindings" xml:space="preserve"><value>Unités et liaisons</value></data>
+  <data name="Definitions.KnowledgeUnits" xml:space="preserve"><value>Unités de connaissance</value></data>
+  <data name="Bindings.Targets" xml:space="preserve"><value>Cibles de la liaison</value></data>
+  <data name="Definitions.Operation" xml:space="preserve"><value>Opération</value></data>
+  <data name="Bindings.AssociatedTool" xml:space="preserve"><value>Tool associé</value></data>
+  <data name="Bindings.ManageBindings" xml:space="preserve"><value>Gérer les liaisons</value></data>
+  <data name="Definitions.PublishedVersion" xml:space="preserve"><value>Version publiée</value></data>
+  <data name="Definitions.ViewDigest" xml:space="preserve"><value>Voir l’empreinte</value></data>
+  <data name="Bindings.Local" xml:space="preserve"><value>Liaison locale</value></data>
+  <data name="Definitions.UnitsAndTargets" xml:space="preserve"><value>Unités et cibles</value></data>
+  <data name="Bindings.ConfigureBindings" xml:space="preserve"><value>Configurer les liaisons</value></data>
+  <data name="Bindings.NoneActive" xml:space="preserve"><value>Aucune</value></data>
+  <data name="Bindings.Published" xml:space="preserve"><value>Publiée</value></data>
+  <data name="Bindings.Draft" xml:space="preserve"><value>Brouillon</value></data>
+  <data name="Bindings.ViewPublished" xml:space="preserve"><value>Voir l’offre publiée</value></data>
+  <data name="Bindings.OfferHelp" xml:space="preserve"><value>Choisissez les opérations à proposer aux agents et personnalisez les noms des Tools.</value></data>
 </root>

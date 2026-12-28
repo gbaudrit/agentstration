@@ -95,7 +95,14 @@
             <div class="@(tab is "Activity" or "Causality" ? null : "runner-tab-content")" hidden="@(section != RunSection(tab))">
                 @if (tab == "Response")
                 {
-                    <div class="runner-response"><pre>@(string.IsNullOrWhiteSpace(state.Response) ? I("WaitingResponse") : state.Response)</pre></div>
+                    @if (string.IsNullOrWhiteSpace(state.Response))
+                    {
+                        <div class="runner-response">@I("WaitingResponse")</div>
+                    }
+                    else
+                    {
+                        <MarkdownViewer @key="state.Run.Id" Title="@T("AgentResponse")" Value="@state.Response" />
+                    }
                 }
                 else if (tab == "Execution")
                 {

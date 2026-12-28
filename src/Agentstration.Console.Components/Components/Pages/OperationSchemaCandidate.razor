@@ -7,7 +7,7 @@
 @if (Operation.Definition.Definition.TryGetProperty("responseShape", out var shape) && shape.TryGetProperty("x-agentstration-response", out var candidate))
 {
     <details class="schema-candidate" data-testid="operation-schema-candidate">
-        <summary>@Localizer["SchemaCandidate.Title"]</summary>
+        <summary><UiIcon Name="chevron-right" />@Localizer["SchemaCandidate.Title"]</summary>
         <p>@Localizer["SchemaCandidate.Help"]</p>
         <pre>@JsonSerializer.Serialize(candidate, Pretty)</pre>
         @if (Operation.Definition.Definition.TryGetProperty("outputSchema", out var effective))
