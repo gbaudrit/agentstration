@@ -140,6 +140,30 @@ public sealed partial class KnowledgeSelectionTests
         Assert.IsEmpty(api.Writes);
     }
 
+    [TestMethod]
+    public async Task RetryingAfterDefinitionAccessLossRestoresTheRequestedPublication()
+    {
+        using var api = new KnowledgeApi { WithSecondVersion = true };
+        using var context = Console(api);
+        context.Services.AddSingleton<IConsoleNavigationContext>(new KnowledgeNavigation());
+        context.ComponentFactories.AddStub<ConsoleResourceRelations>();
+        context.Services.GetRequiredService<NavigationManager>()
+            .NavigateTo($"/knowledge/definitions/{api.Alpha.Name}?uid={api.Alpha.Uid:D}&version=2.0.0#relations");
+        var page = context.Render<KnowledgeDefinitionDetails>(parameters => parameters.Add(c => c.Name, api.Alpha.Name));
+        string? Root() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.SelectedRelationshipRoot;
+        Assert.AreEqual(SystemGraphIds.Definition(api.SecondVersionUid), Root());
+
+        api.AlphaResponse = Task.FromResult(Failure(HttpStatusCode.Forbidden));
+        await page.Find(RefreshDefinition).ClickAsync();
+        Assert.IsNull(Root());
+        Assert.IsEmpty(page.FindAll("[data-testid=knowledge-relationship-version]"));
+
+        api.AlphaResponse = null;
+        await page.InvokeAsync(() => page.FindComponent<ConsoleResourceDetailsTemplate>().Instance.OnRetry.InvokeAsync());
+        Assert.AreEqual(SystemGraphIds.Definition(api.SecondVersionUid), Root());
+        Assert.IsEmpty(api.Writes);
+    }
+
     private sealed class KnowledgeNavigation : IConsoleNavigationContext
     {
         public string ScopeRef => ResourceScopeRef.Instance.Value;
