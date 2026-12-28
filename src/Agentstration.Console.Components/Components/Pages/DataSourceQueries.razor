@@ -216,12 +216,12 @@
             });
         }
     }
-    private async Task LoadAsync()
+    private async Task LoadAsync(bool ensureDefault = true)
     {
         var source = Source;
         var owner = Owner;
         var sourceKey = loadedSourceKey;
-        if (!ShowTools && CanWrite && UsesQueryAuthoring && source.Definition.Enabled)
+        if (ensureDefault && !ShowTools && CanWrite && UsesQueryAuthoring && source.Definition.Enabled)
         {
             try { await Client.EnsureDefaultQueryAsync(source, owner, cancellation.Token); }
             catch (AgentstrationApiException exception) { error = exception; }
@@ -264,7 +264,7 @@
             if (sourceKey == loadedSourceKey) toolSet = set;
         }
     }
-    private Task RefreshAsync() => PerformAsync(LoadAsync);
+    private Task RefreshAsync() => PerformAsync(() => LoadAsync());
     private async Task<bool> HasOrdinaryPublicationAsync(DataSourceQueryResource query, CancellationToken ct)
     {
         var publications = await Client.GetQueryVersionsAsync(query.ScopeRef!.Value, query.Namespace, query.Name, ct);
@@ -286,7 +286,7 @@
             if (!CanManageExposure(query) || query.Definition.Selection.SourceUid != Source.Uid) return;
         }
         await Client.SetQueryExposureAsync(query, enabled, cancellation.Token);
-        await LoadAsync();
+        await LoadAsync(ensureDefault: false);
         notice = true;
     });
     private async Task SelectQueryAsync(ChangeEventArgs args)

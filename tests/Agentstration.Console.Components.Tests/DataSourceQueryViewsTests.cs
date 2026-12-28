@@ -279,12 +279,12 @@ public sealed partial class DataSourceQueryViewsTests
         Assert.IsEmpty(page.FindAll(".unsaved-changes-bar"));
     }
 
-    private static async Task<BunitContext> AuthoringContextAsync(QueryHandler handler)
+    private static async Task<BunitContext> AuthoringContextAsync(QueryHandler handler, ContextProvider? provider = null)
     {
         var context = new BunitContext();
         context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
         context.Services.AddSingleton<IDataSourcesClient>(_ => new DataSourcesApiClient(new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") }));
-        var state = new ConsoleContextState(new ContextProvider());
+        var state = new ConsoleContextState(provider ?? new ContextProvider());
         await state.EnsureLoadedAsync(default);
         context.Services.AddSingleton(state);
         DataSourceScreenTestSupport.Configure(context);
@@ -338,9 +338,20 @@ public sealed partial class DataSourceQueryViewsTests
 
     private sealed class ContextProvider(bool canWrite = true) : IConsoleContextProvider
     {
-        public Task<ConsoleContextSnapshot> GetAsync(CancellationToken ct) => Task.FromResult(new ConsoleContextSnapshot(
-            Guid.NewGuid(), "Operator", "/instance", ConsoleContextKind.Instance, Guid.NewGuid(), "tenant", "Tenant", Guid.NewGuid(), "workspace", "Workspace",
-            new HashSet<string>(canWrite ? ["resources/read", "resources/write", "runs/read", "runs/execute"] : ["resources/read", "runs/read"]), [], []));
+        private readonly Guid user = Guid.NewGuid();
+        private readonly Guid tenant = Guid.NewGuid();
+        private readonly Guid workspace = Guid.NewGuid();
+        public bool CanReadRuns { get; set; } = true;
+
+        public Task<ConsoleContextSnapshot> GetAsync(CancellationToken ct)
+        {
+            var permissions = new HashSet<string> { "resources/read" };
+            if (canWrite) permissions.UnionWith(["resources/write", "runs/execute"]);
+            if (CanReadRuns) permissions.Add("runs/read");
+            return Task.FromResult(new ConsoleContextSnapshot(
+                user, "Operator", "/instance", ConsoleContextKind.Instance, tenant, "tenant", "Tenant", workspace, "workspace", "Workspace",
+                permissions, [], []));
+        }
     }
     private sealed class QueryHandler : HttpMessageHandler
     {
@@ -367,9 +378,12 @@ public sealed partial class DataSourceQueryViewsTests
         public List<DataSourceQueryExposureRequest> ExposureWrites { get; } = [];
         public List<string?> HistoryCursors { get; } = [];
         public HttpStatusCode? ContinuationFailure { get; set; }
+        public string? ContinuationFailureCode { get; init; }
         public bool PaginateSnapshots { get; init; }
         public bool? PublishedSnapshot { get; set; }
         public bool ExposeFromCollection { get; init; }
+        public Guid? PublicationOwner { get; init; }
+        public int DefaultQueriesEnsured { get; private set; }
         private DataSourceSnapshotPolicy? initialSnapshot;
         private readonly Guid publicationUid = Guid.NewGuid();
 
@@ -499,8 +513,7 @@ public sealed partial class DataSourceQueryViewsTests
                 if (criteria.Cursor is not null && ContinuationFailure is { } failure)
                     return new HttpResponseMessage(failure)
                     {
-                        Content = JsonContent.Create(new { title = "Discovery unavailable", code = failure == HttpStatusCode.UnprocessableEntity
-                            ? "data_source_query_discovery_denied" : null })
+                        Content = JsonContent.Create(new { title = "Discovery unavailable", code = ContinuationFailureCode })
                     };
                 body = new
                 {
@@ -567,7 +580,7 @@ public sealed partial class DataSourceQueryViewsTests
                     Metadata = new() { Name = "query-version" },
                     ScopeRef = Query.ScopeRef,
                     Uid = publicationUid,
-                    QueryUid = Query.Uid,
+                    QueryUid = PublicationOwner ?? Query.Uid,
                     QueryName = Query.Name,
                     QueryGeneration = 1,
                     Version = PublishedVersion,
@@ -579,6 +592,11 @@ public sealed partial class DataSourceQueryViewsTests
                 };
                 body = request.Method == HttpMethod.Post ? version : new[] { version, version with { Version = "A" },
                     version with { Version = "1.0.1", Uid = Guid.Empty, Definition = publishedDefinition with { Snapshot = PublishedSnapshot == true ? null : publishedDefinition.Snapshot } } };
+            }
+            else if (path == "/api/datasourcequeries/default")
+            {
+                DefaultQueriesEnsured++;
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
             else if (path == "/api/datasourcequeries" && request.Method == HttpMethod.Post)
             {

@@ -40,10 +40,10 @@ else
             {
                 <a class="button-secondary" href="@toolUrl"><UiIcon Name="arrow-up-right" />@L("Queries.OpenTool")</a>
             }
-            @if (CanManageExposure && (LatestVersion?.Definition.Snapshot is null || Exposed))
+            @if (CanManageExposure && (CanEnableExposure || Exposed))
             {
                 <ResourceActivationToggle Enabled="Exposed" EnabledChanged="ChangeExposureAsync"
-                    Disabled="@(busy || !Exposed && !CanEnableExposure)"
+                    Disabled="@busy"
                     Label="@L("Queries.Expose")" TestId="query-expose" />
                 @if (CanUpdateTool)
                 {
@@ -130,7 +130,8 @@ else
     private bool CanEdit => CanManage && !IsDefault && saved?.Value.Governance.IsManaged == false;
     private bool CanManageExposure => CanManage && saved is { } resource
         && resource.Value.Governance.Origin.Kind is not (ResourceOriginKind.Pack or ResourceOriginKind.Extension);
-    private bool CanEnableExposure => saved?.Value.Definition.Enabled == true && LatestVersion is { Definition.Snapshot: null };
+    private bool CanEnableExposure => saved is { Value.Definition.Enabled: true } item
+        && LatestVersion is { Definition.Snapshot: null } latest && latest.QueryUid == item.Value.Uid;
     private bool CanUpdateTool => CanManageExposure && Exposed && exposure?.ContractDigest is { } contract
         && LatestVersion is { Definition.Snapshot: null } latest && latest.ContractDigest != contract;
     private bool CanUpdateToolOnPublish => CanManageExposure && Exposed && draft is { Snapshot: null };
@@ -272,7 +273,8 @@ else
     private (Guid? User, string? Scope, bool CanDiscover) historyContext;
     private (Guid? User, string? Scope, bool CanDiscover) CurrentHistoryContext =>
         (Context.Current?.UserId, Context.Current?.SelectedScopeRef,
-            CanRun && Context.HasPermission(AuthorizationPermissions.ResourcesRead));
+            CanRun && Context.HasPermission(AuthorizationPermissions.ResourcesRead)
+                && Context.HasPermission(AuthorizationPermissions.RunsRead));
     private string S(string key) => L("Queries.Snapshot." + key);
     private bool NeedsAcquisition => Policy is null && PreviewSelection is { Direct: false, StorePublication: null };
 
@@ -551,7 +553,10 @@ else
         }
         catch (AgentstrationApiException exception) when (exception.StatusCode is System.Net.HttpStatusCode.Unauthorized
             or System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.NotFound
-            || exception.ProblemCode is "data_source_query_discovery_denied" or "data_source_query_contract_mismatch")
+            || exception.ProblemCode is "data_source_query_discovery_denied" or "data_source_query_contract_mismatch"
+                or "knowledge_snapshot_cursor_invalid" or "knowledge_snapshot_member_unavailable"
+                or "data_source_query_snapshot_unavailable" or "data_source_query_unavailable" or "data_source_query_version_unavailable"
+                or "data_source_document_source_unavailable" or "data_source_document_selection_forbidden")
         {
             ResetTarget();
             throw;
@@ -610,7 +615,7 @@ else
         if (value)
         {
             await LoadVersionsAsync(resetPublishVersion: false);
-            if (!CanEnableExposure) return;
+            if (!CanManageExposure || !CanEnableExposure) return;
         }
         exposure = await Client.SetQueryExposureAsync(saved!.Value, value, cancellation.Token);
         notice = L("Queries.Done");
