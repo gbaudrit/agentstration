@@ -21,8 +21,11 @@
                     <FormField Label="@T("Value")" Class="form-span-2">
                         @if (creationContext.AllowedValues is { Count: > 0 } allowedValues)
                         {
-                            <ClearableSelect IncludeEmptyOption="@(!allowedValues.Any(value => string.IsNullOrEmpty(EditorValue(value))))" @bind-Value="model.Value" data-testid="contextual-parameter-value">
-                                @foreach (var value in allowedValues) { <option value="@EditorValue(value)">@EditorValue(value)</option> }
+                            <ClearableSelect IncludeEmptyOption="true" @bind-Value="model.Value" data-testid="contextual-parameter-value">
+                                @foreach (var value in allowedValues.Select(EditorValue))
+                                {
+                                    @if (value.Length > 0) { <option value="@value">@value</option> }
+                                }
                             </ClearableSelect>
                         }
                         else

@@ -143,8 +143,11 @@ public sealed class ContextualValueCreatorTests
     }
 
     [TestMethod]
-    public void ParameterCreatorKeepsOneEmptyOptionWhenSuppliedByTheCaller()
+    [DataRow("en-US", "Select a value")]
+    [DataRow("fr-FR", "Sélectionner une valeur")]
+    public void ParameterCreatorKeepsOneEmptyOptionWhenSuppliedByTheCaller(string culture, string prompt)
     {
+        using var language = new TestCultureScope(culture);
         using var context = new BunitContext().WithCollectionPresentation();
         context.JSInterop.SetupModule("./_content/Agentstration.Web.Components/dialog.js").Mode = JSRuntimeMode.Loose;
         var scope = ResourceScopeRef.Workspace(Guid.NewGuid());
@@ -156,7 +159,8 @@ public sealed class ContextualValueCreatorTests
             .Add(component => component.Context, new(scope, "mode", "Mode", ValueType: ParameterValueType.Text, AllowedValues: allowed)));
 
         var select = rendered.Find("select[data-testid='contextual-parameter-value']");
-        Assert.HasCount(1, select.QuerySelectorAll("option[value='']"));
+        Assert.AreEqual(prompt, select.QuerySelectorAll("option[value='']").Single().TextContent);
+        Assert.AreEqual(string.Empty, select.QuerySelector("option")!.GetAttribute("value"));
         Assert.AreEqual("first", ((AngleSharp.Html.Dom.IHtmlSelectElement)select).Value);
     }
 
