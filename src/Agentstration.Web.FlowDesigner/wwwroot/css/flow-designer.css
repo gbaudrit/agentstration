@@ -341,5 +341,6 @@ dialog.flow-draft-run-dialog .dialog-actions { flex-wrap: wrap; }
 .flow-collection-handle svg{flex:none;width:16px;height:16px}
 .flow-collection-handle:has(.flow-collection-caption),.flow-diagram-canvas .flow-node>code.flow-collection-caption{right:12px;width:auto;height:auto;min-height:40px}
 .flow-collection-handle:has(.flow-collection-caption){justify-content:start}
+.flow-collection-handle>.flow-collection-caption{touch-action:none}
 .flow-diagram-canvas .flow-node code.flow-collection-caption{display:grid;gap:2px;margin:0;max-height:64px;overflow:auto;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .flow-collection-caption strong{font-size:.77rem;color:var(--primary)}
