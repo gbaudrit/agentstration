@@ -19,7 +19,8 @@
     [CascadingParameter] private FormFieldPresentation? Field { get; set; }
     private RenderFragment RenderInput => builder => base.BuildRenderTree(builder);
     private bool CanClear => AllowClear && (EditContext is not null || default(TValue) is null) && !typeof(TValue).IsArray && !string.IsNullOrEmpty(CurrentValueAsString)
-        && !(AdditionalAttributes?.TryGetValue("disabled", out var value) == true && value is not false);
+        && AdditionalAttributes?.Any(attribute => attribute.Key.Equals("disabled", StringComparison.OrdinalIgnoreCase)
+            && attribute.Value is not (null or false)) != true;
     protected override void OnParametersSet()
     {
         base.OnParametersSet();

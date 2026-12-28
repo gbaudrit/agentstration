@@ -185,6 +185,9 @@ public sealed class VaultGrantPersistenceTests
         ConfigureVaultNavigation(context);
         var editor = context.Render<VaultEditor>(parameters => parameters.Add(component => component.Name, "shared"));
         await editor.InvokeAsync(() => editor.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/identity"));
+        var provider = editor.FindAll("select").Single(select => select.QuerySelector("option[value=local]") is not null);
+        Assert.IsTrue(provider.HasAttribute("disabled"));
+        Assert.IsNull(provider.Closest(".clearable-field")!.QuerySelector(".field-clear"));
         editor.WaitForElement("[data-testid='vault-display-name']").Closest(".form-field")!.QuerySelector(".field-clear")!.Click();
         Assert.HasCount(1, editor.FindAll(".unsaved-changes-bar"));
         editor.Find("form").Submit();

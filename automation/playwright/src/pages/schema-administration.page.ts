@@ -22,6 +22,8 @@ export class SchemaAdministrationPage {
   private async verifyKeyboardClearing(): Promise<void> {
     const format = this.page.getByRole('combobox', { name: 'Format', exact: true });
     const dialectSelect = this.page.getByRole('combobox', { name: 'Dialect', exact: true });
+    const visual = this.page.getByRole('tab', { name: 'Visual', exact: true });
+    await expect(visual).toHaveAttribute('aria-selected', 'true');
     const originalFormat = await format.inputValue();
     expect(originalFormat).not.toBe('');
     await expect(dialectSelect).toHaveValue(dialect);
@@ -39,6 +41,9 @@ export class SchemaAdministrationPage {
     await expect(dialectSelect).toHaveValue('');
     await dialectSelect.selectOption(dialect);
     await expect(dialectSelect).toHaveValue(dialect);
+    // An empty format switches the editor to Source until the user returns to Visual.
+    await visual.click();
+    await expect(visual).toHaveAttribute('aria-selected', 'true');
   }
 
   public async exercise(consoleUrl: string): Promise<SchemaAdministrationFixture> {
