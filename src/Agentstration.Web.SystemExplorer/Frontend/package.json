@@ -5,16 +5,16 @@
   "dependencies": {
     "@likec4/core": "1.59.4",
     "@likec4/layouts": "1.59.4",
-    "@likec4/diagram": "1.59.4",
+    "@likec4/diagram": "1.62.0",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
   "devDependencies": {
-    "vite": "7.3.1",
+    "vite": "7.3.8",
     "typescript": "5.9.3",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
-    "tsx": "4.21.0"
+    "tsx": "4.23.16"
   },
   "scripts": {
     "build": "tsc --noEmit && vite build",
