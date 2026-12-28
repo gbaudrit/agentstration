@@ -17,6 +17,10 @@
 <data name="LoadingAccess"><value>Loading access assignments…</value></data>
 <data name="Principal"><value>Principal</value></data>
 <data name="Role"><value>Role</value></data>
+<data name="BuiltInRole.Owner"><value>Owner</value></data>
+<data name="BuiltInRole.Admin"><value>Admin</value></data>
+<data name="BuiltInRole.Member"><value>Member</value></data>
+<data name="BuiltInRole.Viewer"><value>Viewer</value></data>
 <data name="Scope"><value>Scope</value></data>
 <data name="Inheritance"><value>Inheritance</value></data>
 <data name="Inherited"><value>Inherited</value></data>

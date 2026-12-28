@@ -25,7 +25,7 @@
         <div hidden="@(section != "membership")">
     <FormSection Title="@T("CurrentWorkspaceMembership")"><ChildContent>
         @if (!string.IsNullOrWhiteSpace(message)) { <p class="form-alert @(hasError ? "form-alert-danger" : "form-alert-success")" role="@(hasError ? "alert" : "status")">@message</p> }
-        <FormGrid><FormField Label="@T("Role")"><ChildContent><ClearableSelect Disabled="@(busy || !CanManageMembership)" @bind-Value="selectedRole" data-testid="organization-member-role">@foreach(var role in Agentstration.Identity.Contracts.BuiltInIdentityRoleNames.All){<option value="@role">@role</option>}</ClearableSelect></ChildContent></FormField></FormGrid>
+        <FormGrid><FormField Label="@T("Role")"><ChildContent><ClearableSelect Disabled="@(busy || !CanManageMembership)" @bind-Value="selectedRole" data-testid="organization-member-role">@foreach(var role in Agentstration.Identity.Contracts.BuiltInIdentityRoleNames.All){<option value="@role">@OrganizationStrings.RoleCaption(Localizer, role)</option>}</ClearableSelect></ChildContent></FormField></FormGrid>
         <FormActions><button class="button-primary" disabled="@(IsBusy || !CanManageMembership)" @onclick="SaveMembershipAsync" data-testid="organization-member-save-role">@T("SaveRole")</button>@if(workspaceMembership is not null){<button class="button-secondary" disabled="@(IsBusy || !CanManageMembership)" @onclick="RemoveMembershipAsync" data-testid="organization-member-remove-membership">@T("RemoveFromWorkspace")</button>}</FormActions>
     </ChildContent></FormSection>
         </div>
@@ -76,7 +76,7 @@
 
 @code {
     private sealed record ConfigurationRow(string Name, string Value);
-    private IReadOnlyList<ConfigurationRow> ConfigurationRows => [new(T("Workspace"), $"{ContextState.Current?.WorkspaceDisplayName} · {loadedWorkspace:D}"), new(T("CurrentWorkspaceMembership"), workspaceMembership?.Role ?? "—"), new(T("InstanceRole"), targetIsPlatformAdministrator ? T("PlatformAdministrator") : "—")];
+    private IReadOnlyList<ConfigurationRow> ConfigurationRows => [new(T("Workspace"), $"{ContextState.Current?.WorkspaceDisplayName} · {loadedWorkspace:D}"), new(T("CurrentWorkspaceMembership"), workspaceMembership?.Role is { } role ? OrganizationStrings.RoleCaption(Localizer, role) : "—"), new(T("InstanceRole"), targetIsPlatformAdministrator ? T("PlatformAdministrator") : "—")];
     private RenderFragment ConfigurationSummary => @<CollectionView TItem="ConfigurationRow" Items="ConfigurationRows" IdentityLabel="@Shared["Configuration"]" InformationLabels="@(new[] { T("Member.Value") })"><Identity Context="row"><strong class="configuration-key">@row.Name</strong></Identity><Information Context="row"><CollectionValue Label="@T("Member.Value")"><span class="configuration-value">@row.Value</span></CollectionValue></Information></CollectionView>;
     private readonly ResourceSectionState sectionState = new();
     private readonly CancellationToken lifetimeToken;

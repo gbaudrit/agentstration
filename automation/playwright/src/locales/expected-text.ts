@@ -363,6 +363,11 @@ export const CollectionVersionTextByLocale = {
 } as const;
 
 /** Independent field expectations; do not import product resource files. */
+export const BuiltInRoleTextByLocale = {
+  'en-US': ['Owner', 'Admin', 'Member', 'Viewer'],
+  'fr-FR': ['Propriétaire (Owner)', 'Administrateur (Admin)', 'Membre (Member)', 'Lecteur (Viewer)'],
+} as const;
+
 export const SharedFormTextByLocale = {
   'en-US': { clear: 'Clear', selectionRequired: 'Select a value' },
   'fr-FR': { clear: 'Vider', selectionRequired: 'Sélectionnez une valeur' },

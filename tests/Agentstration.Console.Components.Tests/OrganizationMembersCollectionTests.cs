@@ -93,12 +93,21 @@ public sealed class OrganizationMembersCollectionTests
     }
 
     [TestMethod]
-    public async Task LocalAccountSectionRetainsItsCreateAndEnableCommandsAndClearsDraftsOnContextNotification()
+    [DataRow("en-US")]
+    [DataRow("fr-FR")]
+    public async Task LocalAccountSectionRetainsItsCreateAndEnableCommandsAndClearsDraftsOnContextNotification(string culture)
     {
+        using var locale = new TestCultureScope(culture);
         var provider = new Provider();
         using var handler = new Handler(_ => Task.FromResult(Response(1))) { Administrator = true };
         using var context = Context(handler, provider);
         var cut = context.Render<OrganizationMembers>();
+        var options = cut.FindAll("[data-testid=organization-account-role] option");
+        CollectionAssert.AreEqual(BuiltInIdentityRoleNames.All.ToArray(), options.Select(option => option.GetAttribute("value")).ToArray());
+        string[] labels = culture == "fr-FR"
+            ? ["Propriétaire (Owner)", "Administrateur (Admin)", "Membre (Member)", "Lecteur (Viewer)"]
+            : ["Owner", "Admin", "Member", "Viewer"];
+        CollectionAssert.AreEqual(labels, options.Select(option => option.TextContent).ToArray());
         Assert.HasCount(1, cut.FindAll("#organization-local-accounts .collection-actions"));
         await cut.Find("#organization-local-accounts .collection-actions button").ClickAsync(new());
         Assert.AreEqual(1, handler.StatusWrites);
