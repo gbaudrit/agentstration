@@ -19,6 +19,28 @@ export class SharedFormsPage {
     expect(response?.ok()).toBe(true);
     await this.assertConsoleAppearance(locale, theme);
     await expect(this.editableText().first()).toBeVisible();
+    await this.assertSelectorSpacing();
+  }
+
+  private async assertSelectorSpacing(): Promise<void> {
+    const selects = this.page.locator('.workspace .clearable-field > select:visible');
+    const failures = await selects.evaluateAll(controls => controls.flatMap(select => {
+      const style = getComputedStyle(select);
+      const padding = parseFloat(style.paddingRight);
+      const clear = select.parentElement!.querySelector('.field-clear');
+      const name = select.id || select.getAttribute('data-testid') || 'select';
+      const problems: string[] = [];
+      if (style.textOverflow !== 'ellipsis') problems.push(`Missing ellipsis: ${name}`);
+      if (clear?.getClientRects().length) {
+        const reserved = select.getBoundingClientRect().right - clear.getBoundingClientRect().left;
+        if (padding < reserved - 1) problems.push(`Clear action overlaps the label: ${name}`);
+      } else if (padding > parseFloat(style.fontSize)) {
+        // The native arrow consumes its own space even without an explicit end padding.
+        problems.push(`Space reserved for an absent clear action: ${name}`);
+      }
+      return problems;
+    }));
+    expect(failures).toEqual([]);
   }
 
   public async assertConsoleAppearance(locale: SupportedTestLocale, theme: FormAppearance): Promise<void> {
