@@ -7,6 +7,7 @@
     <Project Path="tests/Agentstration.Application.Tests/Agentstration.Application.Tests.csproj" />
     <Project Path="tests/Agentstration.Knowledge.Integration.Tests/Agentstration.Knowledge.Integration.Tests.csproj" />
     <Project Path="tests/Agentstration.Stores.Integration.Tests/Agentstration.Stores.Integration.Tests.csproj" />
+    <Project Path="tests/Agentstration.SystemGraph.Api.Tests/Agentstration.SystemGraph.Api.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Models.Api.Tests/Agentstration.Management.Models.Api.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Bootstrap.Tests/Agentstration.Management.Bootstrap.Tests.csproj" />
     <Project Path="tests/Agentstration.Management.Bootstrap.Startup.Tests/Agentstration.Management.Bootstrap.Startup.Tests.csproj" />

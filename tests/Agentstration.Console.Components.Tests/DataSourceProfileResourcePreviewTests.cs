@@ -166,6 +166,33 @@ public sealed class DataSourceProfileResourcePreviewTests
         Assert.IsEmpty(cut.FindComponents<DataSourceProfileResourceSummary>());
     }
 
+    [TestMethod]
+    [DataRow("match")]
+    [DataRow("uid")]
+    [DataRow("generation")]
+    [DataRow("etag")]
+    [DataRow("actor")]
+    public async Task PreviewHonorsTheConsumersSavedIdentityAndActor(string change)
+    {
+        var saved = Resource("observed-resource");
+        using var handler = new Handler((_, _) => Task.FromResult(Response(saved)));
+        using var context = await ContextAsync(handler);
+        var cut = context.Render<ConsoleResourcePreview>(p => p.Add(c => c.Address, Target("observed-resource"))
+            .Add(c => c.Expectation, new ResourcePreviewExpectation(change == "actor" ? ResourceScopeRef.Workspace(Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001")) : Scope,
+                change == "uid" ? Guid.NewGuid() : saved.Uid,
+                change == "generation" ? saved.Generation + 1 : saved.Generation,
+                change == "etag" ? "stale" : "\"preview\""))
+            .Add(c => c.OverviewHref, "/overview").Add(c => c.DefinitionHref, "/definition"));
+        Assert.AreEqual(change == "actor" ? 0 : 1, handler.Reads);
+        if (change == "match") Assert.HasCount(1, cut.FindComponents<DataSourceProfileResourceSummary>());
+        else
+        {
+            Assert.IsEmpty(cut.FindComponents<DataSourceProfileResourceSummary>());
+            Assert.AreEqual(change == "actor" ? ResourceLoadStatus.Forbidden : ResourceLoadStatus.NotFound,
+                cut.FindComponent<ResourceLoadFeedback>().Instance.State.Status);
+        }
+    }
+
     private static ScopedResourceAddress Target(string name) => ScopedResourceAddress.Create(Scope, ResourceNamespace.Default, DataSourceResourceKinds.DataSourceProfile, name);
     private static DataSourceProfileResource Resource(string name) => new()
     {

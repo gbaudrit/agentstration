@@ -1,0 +1,113 @@
+@page "/system-explorer/reconciliation"
+@using Agentstration.Reconciliation.Contracts
+@using Agentstration.SystemGraph.Contracts
+@implements IDisposable
+@inject ISystemExplorerClient Inventory
+@inject IReconciliationClient Client
+@inject IConsoleContextProvider ContextProvider
+@inject IConsoleNavigationContext NavigationContext
+@inject NavigationManager Navigation
+@inject Microsoft.Extensions.Localization.IStringLocalizer<SystemExplorerStrings> Localizer
+
+<PageTitle>@T("ReconTitle") · Agentstration</PageTitle>
+<PageHeader Title="@T("ReconTitle")" Description="@T("ReconDescription")" TestId="system-reconciliation" />
+<a href="@ExplorerUrl">@T("ReconBack")</a>
+@if (loading) { <LoadingState Message="@T("Loading")" /> }
+else if (error is not null) { <ErrorState Message="@error" /> }
+else
+{
+    <p><code>@actor.Value</code> · <code>@resourceNamespace.Value</code></p>
+    <p class="muted">@T("ReconPreviewHelp")</p>
+    <form @onsubmit="CompareAsync" @onsubmit:preventDefault>
+        <FormField Label="@T("ReconFrom")"><ClearableSelect TValue="string" aria-label="@T("ReconFrom")" disabled="@ReviewLocked" @bind-Value="from" @bind-Value:after="ClearReview"><option value="">@T("ReconChoose")</option>@foreach (var node in candidates) { <option value="@node.Id">@NodeLabel(node)</option> }</ClearableSelect></FormField>
+        <FormField Label="@T("ReconTo")"><ClearableSelect TValue="string" aria-label="@T("ReconTo")" disabled="@ReviewLocked" @bind-Value="to" @bind-Value:after="ClearReview"><option value="">@T("ReconChoose")</option>@foreach (var node in candidates) { <option value="@node.Id">@NodeLabel(node)</option> }</ClearableSelect></FormField>
+        <button @ref="inspectButton" type="submit" class="button-secondary" disabled="@(busy || ReviewLocked || string.IsNullOrEmpty(from) || string.IsNullOrEmpty(to))">@T("ReconInspect")</button>
+    </form>
+    @if (reviewStale)
+    {
+        <ErrorState Title="@T("ReconStaleExecution")" Message="@T("ReconReviewAgain")" />
+    }
+    else if (actionError is not null) { <ErrorState Message="@actionError" /> }
+    @if (comparison is not null)
+    {
+        <section class="panel"><h2>@T("ReconConsumers")</h2><p>@T("ReconConsumerHelp")</p>
+        @if (consumers.Count == 0) { <p role="status">@T("ReconNoConsumers")</p> }
+        @if (comparison.Assessment == "generation-drift" && consumers.Any(node => node.Identity.Kind == "AgentRevision") && consumers.Any(node => node.Identity.Kind == "Flow"))
+        {
+            <p>@T("ReconAdoptionSelectionHelp")</p>
+        }
+        @if (ComparingToolSetPublications && consumers.Any(node => node.Identity.Kind == "AgentRevision"))
+        {
+            <p>@T("ReconAgentToolSetSelectionHelp")</p>
+            @if (consumers.Any(node => node.Identity.Kind == "Flow"))
+            {
+                <p>@T("ReconAgentToolSetFlowSelectionHelp")</p>
+            }
+        }
+        @foreach (var node in consumers)
+        {
+            <div class="recon-consumer" @key="node.Id"><label><input type="checkbox" checked="@selected.Contains(node.Id)" disabled="@ReviewLocked" @onchange="args => Select(node.Id, args.Value is true)" /> @NodeLabel(node)</label>
+            @if (selected.Contains(node.Id) && node.Identity.Kind is "Flow" or "ToolSet" or "ToolDefinition") { <FormField Label="@T("ReconProposedVersion")"><ClearableText UpdateOnInput="false" Disabled="@ReviewLocked" maxlength="128" Value="@Version(node.Id)" ValueChanged="value => ChangeVersion(node.Id, value)" /></FormField> }</div>
+        }
+        <button type="button" class="button-primary" disabled="@(busy || ReviewLocked || selected.Count == 0)" @onclick="PreviewAsync">@T("ReconPreview")</button>
+        </section>
+    }
+    @if (review is not null)
+    {
+        <section class="panel" aria-label="@T("ReconReview")" data-testid="reconciliation-review"><h2>@T("ReconReview")</h2>
+        <p role="status">@T(revalidated ? "ReconCurrent" : review.CanExecute ? "ReconExecutable" : "ReconPartial")</p><p>@T("ReconDigest") <code>@review.Digest</code></p>
+        @if (review.Blockers.Count > 0) { <ul>@foreach (var reason in review.Blockers) { <li>@Reason(reason)</li> }</ul> }
+        <ol>@foreach (var step in review.Steps)
+        {
+            <li @key="step.Consumer"><strong>@step.Identity.Kind · @step.Identity.Namespace/@step.Identity.Name</strong> <code>@step.Identity.OwnerScope.Value</code><p>@Action(step.Action) · @Status(step.Status) — @Reason(step.Reason)</p>
+            @if (step.ProposedVersion is not null) { <p>@T(step.Reason == "agent-tool-set-adoption-reviewed" ? "ReconPreparedAgentGeneration" : "ReconProposedVersion") <code>@step.ProposedVersion</code></p> }
+            @if (step.AuthoringSource is { } source) { <p>@T("ReconAuthoringSource") <code>@source.Identity.Namespace/@source.Identity.Name</code> · <code>@source.Evidence?.ETag</code></p> }
+            <details><summary>@T("ReconBindings")</summary><h3>@T("ReconBefore")</h3><pre>@JsonSerializer.Serialize(step.BeforeBindings, JsonOptions)</pre><h3>@T("ReconAfter")</h3><pre>@JsonSerializer.Serialize(step.AfterBindings, JsonOptions)</pre></details></li>
+        }</ol>
+        <FormActions>
+            <button type="button" class="button-secondary" @onclick="RevalidateAsync" disabled="@(busy || ReviewLocked)">@T("ReconRevalidate")</button>
+            @if (review.CanExecute && canWrite)
+            {
+                <button type="button" class="button-primary" @onclick="() => confirmExecution = true" disabled="@(!CanConfirm)" data-testid="reconciliation-execute">@T("ReconExecute")</button>
+            }
+        </FormActions>
+        </section>
+    }
+}
+@if (operationId is not null || executionError is not null)
+{
+    <section class="panel" aria-labelledby="reconciliation-outcomes-title" data-testid="reconciliation-outcomes">
+        <h2 @ref="outcomesTitle" id="reconciliation-outcomes-title" tabindex="-1" aria-describedby="reconciliation-outcomes-status">@T("ReconOutcomes")</h2>
+        <p id="reconciliation-outcomes-status" role="status" aria-live="polite" aria-atomic="true">@ExecutionStatus</p>
+        @if (executionError is not null) { <ErrorState Message="@executionError" /> }
+        @if (execution is { } result)
+        {
+            @if (result.Actions.Count > 0)
+            {
+                <ol>
+                    @foreach (var action in result.Actions)
+                    {
+                        <li @key="action.Consumer">
+                            <strong>@ExecutionConsumer(action.Consumer)</strong>
+                            <p>@Action(action.Action) · @Status(action.Status)</p>
+                            @if (action.Reason is { } reason) { <p>@Reason(reason)</p> }
+                            @if (action.Publication is { } publication) { <p>@T("Publication") <code>@publication</code></p> }
+                        </li>
+                    }
+                </ol>
+            }
+        }
+        @if (operationId is not null)
+        {
+            <FormActions>
+                <button type="button" class="button-secondary" @onclick="RefreshExecutionAsync" disabled="@readingOperation" data-testid="reconciliation-refresh">@T("ReconRefreshExecution")</button>
+                @if (CanRetry) { <button type="button" class="button-secondary" @onclick="RetryExecutionAsync" data-testid="reconciliation-retry">@T("ReconRetryExecution")</button> }
+                @if (canWrite && ExecutionActive && execution?.Status != "cancelling") { <button type="button" class="button-secondary" @onclick="CancelExecutionAsync" disabled="@readingOperation" data-testid="reconciliation-cancel">@T("ReconCancelExecution")</button> }
+                <a href="@OperationUrl" data-testid="reconciliation-operation-link">@T("ReconOperationLink")</a>
+            </FormActions>
+        }
+    </section>
+}
+<ConfirmationDialog IsOpen="@confirmExecution" Title="@T("ReconExecute")" Message="@ExecutionConfirmationMessage"
+                    ConfirmLabel="@T("ReconConfirmExecution")" OnConfirm="ConfirmExecutionAsync" OnCancel="() => confirmExecution = false"
+                    TestId="reconciliation-confirmation" />
