@@ -121,12 +121,12 @@ export class GovernedKnowledgePage {
     await editor.fillIdentity({ name: agentName, displayName: agentName, description: 'Offline governed Knowledge reader' });
     await editor.configureBehavior({ instructions: 'Use only the granted Knowledge search tool.',
       modelProfile: `${scope}|default|${profileName}`, runtimeProfile: '/instance|default|maf-builtin' });
-    await editor.openTools();
+    await editor.openToolSets();
     const card = this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration)
       .locator('article[data-toolset]').filter({ has: this.page.getByRole('heading', { name: exposure.toolSet.name, exact: true }) });
     await expect(card).toHaveCount(1);
+    await card.getByRole('switch').check();
     await expect(card).toContainText(text.pinnedHelp);
-    await card.getByRole('checkbox').check();
     for (const member of excluded) await card.getByRole('checkbox', { name: member, exact: false }).uncheck();
     await expect(card.getByRole('checkbox', { name: selected, exact: false })).toBeChecked();
     await editor.createAndDeploy(agentName);
@@ -149,21 +149,22 @@ export class GovernedKnowledgePage {
     await status(responseRevision, 200);
     const revision = await responseRevision.json() as { definition: { effectiveToolNames: string[] } };
     expect(revision.definition.effectiveToolNames).toEqual([selected]);
-    await editor.openTools();
-    await expect(this.page.getByTestId(TestIds.agentEditor.toolConfiguration).locator('input[type="checkbox"]:checked')).toHaveCount(1);
+    await editor.openToolSets();
+    await editor.showIndividualTools();
+    await this.expectInheritedTool(selected);
     return { toolSetName: exposure.toolSet.name, excluded, revisionUrl, revision, agentUrl: this.page.url(), selected, definitionName: search!.proposal.definitionName };
   }
 
   public async broadenDraft(evidence: AgentPinEvidence, text: ExpectedText['governedKnowledge']): Promise<void> {
     const editor = new AgentEditorPage(this.page);
-    await editor.openTools();
+    await editor.openToolSets();
     const card = this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration)
       .locator('article[data-toolset][data-version="1.0.0"]').filter({ has: this.page.getByRole('heading', { name: evidence.toolSetName, exact: true }) });
     for (const member of evidence.excluded) await card.getByRole('checkbox', { name: member, exact: false }).check();
     await editor.saveDraft();
     await expect(this.page.getByRole('status').filter({ hasText: text.draftSaved })).toBeVisible();
     await this.page.reload();
-    await editor.openTools();
+    await editor.openToolSets();
     for (const member of evidence.excluded) await expect(card.getByRole('checkbox', { name: member, exact: false })).toBeChecked();
     const revision = await this.page.request.get(evidence.revisionUrl);
     await status(revision, 200);
@@ -219,11 +220,12 @@ export class GovernedKnowledgePage {
     await expect(this.pinnedAssignment).toContainText(evidence.selected);
     await expect(this.pinnedAssignment).not.toContainText(additionalTool);
     expect(await (await this.get(consoleUrl, new URL(evidence.revisionUrl).pathname, scope)).json()).toEqual(evidence.revision);
-    await editor.openTools();
+    await editor.openToolSets();
     const laterCard = this.page.getByTestId(TestIds.agentEditor.toolSetConfiguration)
       .locator('article[data-version="2.0.0"]').filter({ has: this.page.getByRole('heading', { name: evidence.toolSetName, exact: true }) });
-    await expect(laterCard.getByRole('checkbox')).not.toBeChecked();
-    await expect(this.page.getByTestId(TestIds.agentEditor.toolConfiguration).locator('input[type="checkbox"]:checked')).toHaveCount(1);
+    await expect(laterCard.getByRole('switch')).not.toBeChecked();
+    await editor.showIndividualTools();
+    await this.expectInheritedTool(evidence.selected);
   }
 
   public async exerciseExposureFailures(consoleUrl: string, knowledge: string, scope: string,
@@ -315,6 +317,14 @@ export class GovernedKnowledgePage {
     await expect(this.publishedTools).toBeVisible();
     await selectResourceSection(this.page, 'versions');
   }
+  private async expectInheritedTool(name: string): Promise<void> {
+    const catalog = this.page.getByTestId(TestIds.agentEditor.toolConfiguration);
+    const granted = catalog.locator('.agent-tool-option').filter({ hasText: name }).getByRole('checkbox').first();
+    await expect(granted).toBeChecked();
+    await expect(granted).toBeDisabled();
+    await expect(catalog.locator('input[type="checkbox"]:checked:enabled')).toHaveCount(0);
+  }
+
   private async openTools(consoleUrl: string, knowledge: string, scope: string): Promise<void> {
     await this.page.goto(this.toolsUrl(consoleUrl, knowledge, scope));
     await selectResourceSection(this.page, 'tools');

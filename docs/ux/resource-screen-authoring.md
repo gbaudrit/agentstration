@@ -117,6 +117,8 @@ ToolSet Overview lists the latest immutable publication above Identity and Confi
 
 ### Agent assignments and editing drawers
 
+Within `#definition/tools`, use local `ResourcePageTabs` for accessible Tools, published ToolSets and individual Tools. Keep selections on the Agent draft across tab changes. Combine the current Knowledge and private Store preview with direct references and pinned members, showing every source for a shared Tool. Category actions apply only to visible, assignable individual Tools. Inherited selections remain checked and locked until their last granting ToolSet is removed. Preserve any pre-existing direct selection. Categories never become grants. See [ADR-0150](../decisions/0150-toolsets-compose-governed-tools.md).
+
 Keep published operations with their Knowledge binding under `#definition/knowledge`. Show the Agent's private Stores separately under `#definition/memory`, even when a Store uses a Knowledge prefix. Read both previews from the current Agent draft and scope. Discard superseded responses. A change to a binding or memory is part of the Agent draft until the Agent is saved.
 
 Use `EditingDrawer` for local edits to a selected item. Supply a localized `Title`, optional `Subtitle`, scrollable `ChildContent` and persistent `Actions`. The caller owns a separate draft, handles `OnClose` as cancellation and validates before applying. Use explicit button types inside an existing form. Pass `Busy` during writes and guard the caller's handlers against reentry. Keep the opener mounted for focus restoration. The underlying `ModalFrame` handles keyboard navigation, Escape and backdrop dismissal. Continue to use `ResourcePreviewPanel` for collection previews.

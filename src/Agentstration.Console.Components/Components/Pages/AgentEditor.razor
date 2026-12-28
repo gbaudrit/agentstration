@@ -84,7 +84,7 @@ else
     }
     else
     {
-        <ConsoleResourceDetailsTemplate CollectionHref="/agents" CollectionLabel="@T("BackToAgents")" Resource="savedResource" RequestedAddress="@ResourceAddress.Create(AgentResourceNamespace, AgentResourceKinds.Agent, Name!)" Name="@(savedResource?.Definition.DisplayName ?? Name!)" ResourceType="@T("Agent")" Domain="agent" Icon="◎"
+        <ConsoleResourceDetailsTemplate CollectionHref="/agents" CollectionLabel="@T("BackToAgents")" Resource="savedResource" RequestedAddress="@ResourceAddress.Create(AgentResourceNamespace, AgentResourceKinds.Agent, Name!)" Name="@(savedResource?.Definition.DisplayName ?? Name!)" ResourceType="@T("Agent")" Domain="agent" IconName="agent"
                                  Description="@(savedResource?.Definition.Description)" StatusText="@(savedResource is null ? null : HeaderStatus)" Status="HeaderStatusTone"
                                  Feedback="@feedback" LoadState="loadState" OnRetry="RetryLoadAsync" OnRefresh="RefreshAsync" ShowRefreshAction HasDraft="@isDirty" TestId="agent-resource-details"
                                  DefinitionSections="AgentDefinitionSections" SectionState="sectionState" ResourceIdentity="@($"{loadedKey}|{selectedScope}|{ContextScopeRef}")" NavigationLabel="@T("AgentSections")"
@@ -175,16 +175,13 @@ else
                 <FormField Required="true" Label="@T("RuntimeProfile")" Class="form-span-2"><ChildContent><ClearableSelect TValue="string" Value="@RuntimeProfileValue" ValueChanged="value => RuntimeProfileChanged(new ChangeEventArgs { Value = value })" ValueExpression="() => model.RuntimeProfileName" data-testid="agent-runtime-profile"><option value="">@Shared["NoSelection"]</option>@foreach (var profile in runtimeProfiles) { <option value="@RuntimeProfileValueFor(profile)">@profile.Properties.DisplayName — @(profile.ScopeRef?.Value ?? "?") · @profile.Namespace/@profile.Name</option> }</ClearableSelect><small>@T("RuntimeProfileHelp")</small></ChildContent><Validation><ValidationMessage For="() => model.RuntimeProfileName" /></Validation></FormField>
         </FormSection></div>; } }
     private RenderFragment ToolsFields => @<div class="resource-editor-view">
-        @if (savedResource is { ScopeRef: { } owner } saved
-            && (saved.Definition.Knowledge.Any(requirement => requirement.Operations is { Count: > 0 })
-                || saved.Definition.PrivateStores.Any(requirement => requirement.Operations.Count > 0)))
+        @if (model is { } draft)
         {
-            <AgentBoundTools @key="saved" Request="SavedRequest()" Scope="owner"
-                KnowledgeHref="@(Navigation.Uri.Split('#')[0] + "#definition/knowledge")" />
+            <AgentBoundTools @key="(draft, selectedScope)" Model="draft" Scope="@(selectedScope ?? ResourceScopeRef.Instance)"
+                Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" Versions="VisibleToolSetVersions"
+                ReadOnly="@(!CanManage)" IsNew="IsNew" SectionUrl="@Navigation.Uri.Split('#')[0]"
+                ToolsChanged="UpdateSelectedTools" ToolSetsChanged="UpdateSelectedToolSets" />
         }
-        <AgentToolSetConfiguration Versions="VisibleToolSetVersions" Selected="SelectedToolSets" SelectedChanged="UpdateSelectedToolSets" />
-        <AgentToolConfiguration Tools="VisibleTools" Providers="VisibleProviders" Categories="VisibleCategories" SelectedToolIds="SelectedToolIds"
-            ToolSetGrantedTools="ToolSetGrantedTools" SelectedToolIdsChanged="UpdateSelectedTools" />
     </div>;
     private RenderFragment KnowledgeFields => @<text>
         @if (model is { } draft)
@@ -749,8 +746,7 @@ else
         await SaveAsync(applyRuntime: false);
         if (!IsNew) ShowSource();
     }
-    private IReadOnlyList<string> SelectedToolIds => model?.ToolNames.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
-    private IReadOnlyList<AgentToolSetSelection> SelectedToolSets => model?.ToolSets ?? [];
+    private IEnumerable<string> SelectedToolIds => model?.Tools.Select(tool => tool.Name) ?? [];
     private IReadOnlyList<ToolResource> VisibleTools => VisibleFromAgentScope(catalogTools);
     private IReadOnlyList<ToolProviderResource> VisibleProviders => VisibleFromAgentScope(catalogProviders);
     private IReadOnlyList<ToolCategoryResource> VisibleCategories => VisibleFromAgentScope(catalogCategories);
@@ -761,63 +757,20 @@ else
         return resources.Where(resource => resource.ScopeRef is { } ownerScope
             && (ownerScope == consumerScope || ownerScope.Kind < consumerScope.Kind)).ToArray();
     }
-    private IReadOnlyDictionary<string, IReadOnlyList<string>> ToolSetGrantedTools
+    private void UpdateSelectedTools(IReadOnlyList<ResourceReference> values)
     {
-        get
-        {
-            var grants = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var selection in SelectedToolSets)
-            {
-                var selectedNamespace = selection.ToolSet.Namespace ?? ResourceNamespace.Default;
-                var matchingVersions = catalogToolSetVersions.Where(value =>
-                    value.Namespace == selectedNamespace
-                    && string.Equals(value.ToolSetName, selection.ToolSet.Name, StringComparison.Ordinal)
-                    && (selection.ToolSet.ScopeRef is null || value.ScopeRef == selection.ToolSet.ScopeRef)
-                    && string.Equals(value.Version, selection.Version, StringComparison.Ordinal)).ToArray();
-                var version = matchingVersions.FirstOrDefault(value => value.ScopeRef == selection.ToolSet.ScopeRef)
-                    ?? matchingVersions.FirstOrDefault(value => value.ScopeRef == selectedScope)
-                    ?? matchingVersions.FirstOrDefault();
-                if (version is null) continue;
-
-                var selectedMembers = selection.Members.Count == 0
-                    ? version.Members
-                    : version.Members.Where(value => selection.Members.Contains(value.ToolName, StringComparer.Ordinal)).ToArray();
-                var source = $"{version.ToolSetName}@{version.Version}";
-                foreach (var member in selectedMembers)
-                {
-                    if (!grants.TryGetValue(member.ToolName, out var sources))
-                    {
-                        sources = [];
-                        grants.Add(member.ToolName, sources);
-                    }
-                    if (!sources.Contains(source, StringComparer.Ordinal)) sources.Add(source);
-                }
-            }
-
-            return grants.ToDictionary(
-                pair => pair.Key,
-                pair => (IReadOnlyList<string>)pair.Value,
-                StringComparer.Ordinal);
-        }
+        if (model is null || !CanManage) return;
+        model.Tools = values;
+        FormContext.NotifyFieldChanged(new(model, nameof(AgentEditorModel.ToolNames)));
     }
-    private Task UpdateSelectedTools(IReadOnlyList<string> values)
+
+    private void UpdateSelectedToolSets(IReadOnlyList<AgentToolSetSelection> values)
     {
-        if (model is not null)
-        {
-            model.ToolNames = string.Join(Environment.NewLine, values);
-
-        }
-        return Task.CompletedTask;
+        if (model is null || !CanManage) return;
+        model.ToolSets = values;
+        FormContext.NotifyFieldChanged(new(model, nameof(AgentEditorModel.ToolSets)));
     }
-    private Task UpdateSelectedToolSets(IReadOnlyList<AgentToolSetSelection> values)
-    {
-        if (model is not null)
-        {
-            model.ToolSets = values;
 
-        }
-        return Task.CompletedTask;
-    }
     private Task UpdateAgentInputSchemaAsync(SchemaBindingEditorValue value)
     {
         if (model is not null)
@@ -853,7 +806,9 @@ else
     private async Task<IReadOnlyList<ToolSetVersionResource>> LoadToolSetVersionsAsync()
     {
         var toolSets = await ToolSetsClient.GetToolSetsAsync(cancellation.Token);
-        var tasks = toolSets.Select(value => ToolSetsClient.GetVersionsAsync(value.Namespace, value.Name, cancellation.Token)).ToArray();
+        var tasks = toolSets.Select(value => value.ScopeRef is { } scope
+            ? ToolSetsClient.GetVersionsAsync(scope, value.Namespace, value.Name, cancellation.Token)
+            : ToolSetsClient.GetVersionsAsync(value.Namespace, value.Name, cancellation.Token)).ToArray();
         await Task.WhenAll(tasks);
         return tasks.SelectMany(task => task.Result).ToArray();
     }

@@ -1,157 +1,168 @@
 @inject IServiceProvider Services
 @inject Microsoft.Extensions.Localization.IStringLocalizer<AgentEditorStrings> Localizer
 
-<section class="panel form-section agent-tools-panel" data-testid="agent-tool-configuration">
-    <div class="panel-header">
-        <div>
-            <p class="eyebrow">@T("ToolConfiguration")</p>
-            <h2>@T("GovernedTools")</h2>
-            <p>@T("ToolConfigurationHelp")</p>
-        </div>
-        <a class="button-secondary agent-tools-manage" href="/tools" data-testid="manage-mcp-tools"><UiIcon Name="wrench" />@T("ManageMcpTools")</a>
+<div data-testid="agent-tool-configuration">
+    <div class="catalog-bar">
+        <SearchBox @bind-Value="query" Placeholder="@T("Access.ToolSearch")" />
+        <ClearableSelect TValue="string" AllowClear="false" aria-label="@T("ToolCategories")" @bind-Value="filter">
+            <option value="">@T("Access.AllCategories")</option>
+            @foreach (var category in groups) { <option value="@category.Uid">@category.DisplayName</option> }
+            @if (others.Count > 0) { <option value="other">@T("Access.Other")</option> }
+        </ClearableSelect>
+        <small aria-live="polite" data-testid="agent-tool-access-summary">
+            @T("Access.Summary", access.Count, access.Values.Count(a => a.Sources.Count > 0), Direct.Count)
+        </small>
     </div>
-
-    @if (Groups.Count == 0)
-    {
-        <div class="agent-tools-empty">
-            <p>@T("NoDiscoveredTools")</p>
-            <a class="text-button" href="/tools">@T("OpenToolCatalog") →</a>
-        </div>
+    <div class="catalog-hint"><UiIcon Name="lock" />@T("Access.LockHint")</div>
+    @{
+        var visible = groups.Where(g => filter.Length == 0 || filter == g.Uid.ToString())
+            .Select(g => (Group: g, Items: g.Tools.Where(t => Matches(g.DisplayName) || MatchesTool(t)).ToArray()))
+            .Where(item => item.Items.Length > 0).ToArray();
+        var remaining = others.Where(t => (filter is "" or "other") && MatchesTool(t)).ToArray();
     }
-    else
+    @foreach (var (group, items) in visible)
     {
-        <div class="agent-tool-access-summary" aria-label="@T("EffectiveToolAccess")" data-testid="agent-tool-access-summary">
-            <span><strong>@EffectiveToolCount</strong>@T("EffectiveTools")</span>
-            <span><strong>@InheritedToolCount</strong>@T("ViaToolSets")</span>
-            <span><strong>@IndividualToolCount</strong>@T("IndividualTools")</span>
-        </div>
-        @if (CategoryGroups.Count > 0)
-        {
-            <section class="agent-tool-categories" aria-labelledby="agent-tool-categories-title">
-                <header><div><span class="agent-tool-provider-type">@T("FunctionalSelection")</span><h3 id="agent-tool-categories-title">@T("ToolCategories")</h3><p>@T("ToolCategoriesHelp")</p></div><a class="text-button" href="/tools/categories">@T("ManageCategories") →</a></header>
-                <div class="agent-tool-category-list">
-                    @foreach (var category in CategoryGroups)
-                    {
-                        var state = CategoryState(category);
-                        <button type="button" class="agent-tool-category @(state == "true" ? "selected" : state == "mixed" ? "partial" : null)" role="checkbox" aria-checked="@state" @onclick="() => ToggleCategoryAsync(category)" data-category="@category.Name">
-                            <span class="agent-tool-category-check" aria-hidden="true">@(state == "true" ? "✓" : state == "mixed" ? "−" : "")</span>
-                            <span><strong>@category.DisplayName</strong><small>@T("CategorySelection", CategorySelectedCount(category), category.AssignableTools.Count)</small><small>@ProviderSummary(category)</small></span>
-                        </button>
-                    }
-                </div>
-            </section>
-        }
-        <div class="agent-tool-groups">
-            @foreach (var group in Groups)
-            {
-                <article class="agent-tool-group" data-provider="@group.ProviderName" data-scope="@group.ProviderScopeRef?.Value">
-                    <header>
-                        <div class="agent-tool-provider-identity">
-                            <div><CollectionIdentity DisplayName="@group.DisplayName" HeadingLevel="3" Namespace="@group.ProviderNamespace.Value" Name="@group.ProviderName" Href="@(group.HasProvider ? ProviderUrl(group) : null)" IconName="server" ><IconBadges><ResourceScopeBadge ScopeRef="group.ProviderScopeRef" IconOnly /><ManagedResourceBadge IsReadOnly="@(!ResourceOwnershipContext.CanManage(group.ProviderScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity><small>@T("McpProvider")</small></div>
-                        </div>
-                        <div class="agent-tool-group-actions">
-                            <div class="agent-tool-group-summary">
-                                <strong>@T("EffectiveSelectedTools", SelectedCount(group))</strong>
-                                <span>@T("ToolCount", group.Tools.Count)</span>
-                            </div>
-                            @if (group.HasProvider)
-                            {
-                                <CollectionActions ResourceName="@($"{group.ProviderNamespace}/{group.ProviderName}, {group.ProviderScopeRef}")"><a href="@ProviderUrl(group)">@T("OpenMcp")</a></CollectionActions>
-                            }
-                        </div>
-                    </header>
-                    <div class="agent-tool-list">
-                        @foreach (var tool in group.Tools)
-                        {
-                            var assigned = IsAssigned(tool.Metadata.Name);
-                            var inherited = IsInherited(tool.Metadata.Name);
-                            var effective = assigned || inherited;
-                            var usable = tool.Definition.Enabled && tool.Definition.Discovery?.Available == true;
-                            var inputId = ToolInputId(tool);
-                            <div class="agent-tool-option @(inherited ? "inherited" : null)">
-                                <FormCheckbox id="@inputId" aria-label="@tool.Definition.DisplayName" Value="@effective" disabled="@(inherited || (!usable && !assigned))" ValueChanged="changed => ToggleAsync(tool.Metadata.Name, (bool)(new ChangeEventArgs { Value = changed }).Value!)" />
-                                <div class="agent-tool-copy">
-                                    <CollectionIdentity DisplayName="@tool.Definition.DisplayName" Namespace="@tool.Namespace.Value" Name="@tool.Name" Href="@ToolUrl(tool)" IconName="wrench" class="resource-name-link agent-tool-name"><IconBadges><ResourceScopeBadge ScopeRef="tool.ScopeRef" IconOnly /><ManagedResourceBadge IsManaged="@tool.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" IconOnly /></IconBadges></CollectionIdentity>
-                                    @if (!string.IsNullOrWhiteSpace(tool.Definition.Description)) { <HelpTooltip Text="@tool.Definition.Description" /> }
-                                    @if (inherited)
-                                    {
-                                        <span class="tool-status inherited"><i></i>@T("GrantedViaToolSet", ToolSetSources(tool.Metadata.Name))</span>
-                                    }
-                                    else
-                                    {
-                                        <StatusBadge Text="@(usable ? T("Available") : assigned ? T("AssignedUnavailable") : T("NotUsable"))" Status="@(usable ? UiStatus.Success : UiStatus.Warning)" />
-                                    }
-                                </div>
-                                <CollectionActions ResourceName="@($"{tool.Definition.DisplayName} ({tool.Namespace}/{tool.Name}, {tool.ScopeRef})")"><a href="@ToolUrl(tool)">@T("InspectTool")</a></CollectionActions>
-                            </div>
-                        }
-                    </div>
-                </article>
-            }
-        </div>
+        @Category(group.Uid, group.Name, group.DisplayName, items)
     }
-</section>
+    @if (remaining.Length > 0)
+    {
+        @Category(Guid.Empty, "other", T("Access.Other"), remaining)
+    }
+    @if (visible.Length == 0 && remaining.Length == 0)
+    {
+        <p class="muted">@T(Tools.Count == 0 ? "NoDiscoveredTools" : "Access.NoResults")</p>
+    }
+    <div class="manage">
+        <a class="text-button" href="/tools/categories">@T("ManageCategories")</a>
+        <a class="text-button" href="/tools" data-testid="manage-mcp-tools"><UiIcon Name="wrench" />@T("ManageMcpTools")</a>
+    </div>
+</div>
 
 @code {
     [Parameter] public IReadOnlyList<ToolResource> Tools { get; set; } = [];
     [Parameter] public IReadOnlyList<ToolProviderResource> Providers { get; set; } = [];
     [Parameter] public IReadOnlyList<ToolCategoryResource> Categories { get; set; } = [];
-    [Parameter] public IReadOnlyList<string> SelectedToolIds { get; set; } = [];
-    [Parameter] public IReadOnlyDictionary<string, IReadOnlyList<string>> ToolSetGrantedTools { get; set; } = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-    [Parameter] public EventCallback<IReadOnlyList<string>> SelectedToolIdsChanged { get; set; }
+    [Parameter] public IReadOnlyList<ResourceReference> Direct { get; set; } = [];
+    [Parameter] public IReadOnlyList<ToolSetVersionResource> Versions { get; set; } = [];
+    [Parameter] public IReadOnlyList<AgentToolSetSelection> Selected { get; set; } = [];
+    [Parameter] public string OwnerNamespace { get; set; } = ResourceNamespace.DefaultValue;
+    [Parameter] public string InitialSearch { get; set; } = "";
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<ResourceReference>> DirectChanged { get; set; }
+    [Parameter] public EventCallback<ToolSetVersionResource> OpenVersion { get; set; }
 
     private string T(string key, params object[] arguments) => Localizer[key, arguments];
-    private IReadOnlyList<AgentToolProviderGroup> Groups => AgentToolProviderGroup.Create(Tools, Providers, T("UnknownMcp"));
-    private IReadOnlyList<AgentToolCategoryGroup> CategoryGroups => AgentToolCategoryGroup.Create(Categories, Tools);
-    private bool IsAssigned(string id) => SelectedToolIds.Contains(id, StringComparer.Ordinal);
-    private bool IsInherited(string id) => ToolSetGrantedTools.ContainsKey(id);
-    private bool IsEffective(string id) => IsAssigned(id) || IsInherited(id);
-    private int EffectiveToolCount => Tools.Count(tool => IsEffective(tool.Metadata.Name));
-    private int InheritedToolCount => Tools.Count(tool => IsInherited(tool.Metadata.Name));
-    private int IndividualToolCount => Tools.Count(tool => IsAssigned(tool.Metadata.Name) && !IsInherited(tool.Metadata.Name));
-    private int SelectedCount(AgentToolProviderGroup group) => group.Tools.Count(tool => IsEffective(tool.Metadata.Name));
-    private string ToolSetSources(string id) => string.Join(", ", ToolSetGrantedTools[id]);
-    private static string ToolStatusClass(bool usable, bool assigned) => usable ? "tool-status available" : assigned ? "tool-status warning" : "tool-status unavailable";
-    private int CategorySelectedCount(AgentToolCategoryGroup category) => category.AssignableTools.Count(tool => IsEffective(tool.Name));
-    private string CategoryState(AgentToolCategoryGroup category)
-    {
-        var selected = CategorySelectedCount(category);
-        return selected == 0 ? "false" : selected == category.AssignableTools.Count ? "true" : "mixed";
-    }
-    private string ProviderSummary(AgentToolCategoryGroup category) => string.Join(" · ", category.Tools
-        .Select(tool => Providers.FirstOrDefault(provider => provider.Name == tool.Definition.Provider?.Name)?.Definition.DisplayName ?? tool.Definition.Provider?.Name ?? T("UnknownMcp"))
-        .Distinct(StringComparer.CurrentCultureIgnoreCase));
+    private IReadOnlyList<AgentToolCategoryGroup> groups = [];
+    private IReadOnlyList<ToolResource> others = [];
+    private Dictionary<ResourceReference, AgentToolAccess> access = [];
+    private Dictionary<ResourceReference, AgentToolProviderGroup> providers = [];
+    private readonly HashSet<Guid> closed = [];
+    private string query = "", filter = "";
 
-    private async Task ToggleAsync(string id, bool selected)
+    protected override void OnInitialized() => query = InitialSearch;
+
+    protected override void OnParametersSet()
     {
-        if (IsInherited(id)) return;
-        var values = SelectedToolIds.Distinct(StringComparer.Ordinal).ToList();
-        if (selected && !values.Contains(id, StringComparer.Ordinal)) values.Add(id);
-        else if (!selected) values.RemoveAll(value => string.Equals(value, id, StringComparison.Ordinal));
-        await SelectedToolIdsChanged.InvokeAsync(values);
+        groups = AgentToolCategoryGroup.Create(Categories, Tools);
+        var grouped = groups.SelectMany(g => g.Tools).Select(AgentToolAccess.Identity).ToHashSet();
+        others = Tools.Where(tool => !grouped.Contains(AgentToolAccess.Identity(tool)))
+            .OrderBy(t => t.Definition.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        providers = AgentToolProviderGroup.Create(Tools, Providers, T("UnknownMcp"))
+            .SelectMany(g => g.Tools.Select(t => (Key: AgentToolAccess.Identity(t), Group: g)))
+            .DistinctBy(x => x.Key).ToDictionary(x => x.Key, x => x.Group);
+        access = AgentToolAccess.Create(Tools, Direct, Versions, Selected, OwnerNamespace);
     }
 
-    private async Task ToggleCategoryAsync(AgentToolCategoryGroup category)
+    private bool Matches(string? value) => value?.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase) == true;
+    private bool MatchesTool(ToolResource tool) => Matches(tool.Name) || Matches(tool.Definition.DisplayName)
+        || Matches(tool.Definition.ExternalId) || Matches(providers[AgentToolAccess.Identity(tool)].DisplayName);
+    private AgentToolAccess? Grant(ToolResource tool) => access.GetValueOrDefault(AgentToolAccess.Identity(tool));
+    private bool Conflicts(ToolResource tool) => Grant(tool) is null && Direct.Any(r => string.Equals(r.Name, tool.Name, StringComparison.OrdinalIgnoreCase));
+    private static bool Available(ToolResource tool) => tool.Definition is { Enabled: true, Discovery.Available: true };
+
+    private RenderFragment Category(Guid uid, string name, string title, ToolResource[] items) => @<section class="agent-tool-group" @key="uid">
+        @{
+            var eligible = items.Where(t => Available(t) && !Conflicts(t)).ToArray();
+            var count = eligible.Count(tool => Grant(tool) is not null);
+            var all = eligible.Length > 0 && count == eligible.Length;
+            var mutable = eligible.Where(t => Grant(t) is not { Sources.Count: > 0 }).ToArray();
+            var open = !closed.Contains(uid);
+        }
+        <header>
+            @if (uid != Guid.Empty)
+            {
+                <button type="button" class="bulk" role="checkbox" aria-label="@title" aria-checked="@(all ? "true" : count == 0 ? "false" : "mixed")"
+                    data-category="@name" disabled="@(ReadOnly || mutable.Length == 0)" @onclick="() => ChangeAsync(mutable, !all)">
+                    <i aria-hidden="true">@if (count > 0) { <UiIcon Name="@(all ? "check" : "minus")" /> }</i>
+                </button>
+            }
+            <button type="button" class="category-title" aria-expanded="@(open ? "true" : "false")" @onclick="() => ToggleGroup(uid)">
+                <strong>@title</strong><small>@T("Access.CategoryCount", count, eligible.Length)</small>
+                <UiIcon Name="@(open ? "chevron-down" : "chevron-right")" />
+            </button>
+        </header>
+        @if (open)
+        {
+            @foreach (var tool in items)
+            {
+                var grant = Grant(tool);
+                var inherited = grant is { Sources.Count: > 0 };
+                var provider = providers[AgentToolAccess.Identity(tool)];
+                <div @key="tool.Uid" class="agent-tool-option" data-provider="@provider.ProviderName" data-scope="@tool.ScopeRef?.Value">
+                    <FormCheckbox aria-label="@tool.Definition.DisplayName" Value="@(grant is not null)" disabled="@(ReadOnly || inherited || Conflicts(tool) || !Available(tool) && grant is null)"
+                        ValueChanged="value => ChangeAsync([tool], value)" />
+                    <div class="identity">
+                        <CollectionIdentity DisplayName="@tool.Definition.DisplayName" Namespace="@tool.Namespace.Value" Name="@tool.Name"
+                            Href="@ToolUrl(tool)" IconName="wrench" class="resource-name-link agent-tool-name">
+                            <IconBadges><ResourceScopeBadge ScopeRef="tool.ScopeRef" IconOnly /><ManagedResourceBadge IsManaged="@tool.Governance.IsManaged" IsReadOnly="@(!ResourceOwnershipContext.CanManage(tool.ScopeRef, Services))" IconOnly /></IconBadges>
+                            <NameSuffix>@if (!string.IsNullOrWhiteSpace(tool.Definition.Description)) { <HelpTooltip Text="@tool.Definition.Description" /> }</NameSuffix>
+                        </CollectionIdentity>
+                    </div>
+                    <div class="origins">
+                        @if (inherited)
+                        {
+                            <span class="chip inherited"><UiIcon Name="lock" />@T("Access.ViaSet")</span>
+                            @foreach (var source in grant!.Sources)
+                            {
+                                <button type="button" class="text-button" @onclick="() => OpenVersion.InvokeAsync(source)">@source.ToolSetName · @source.Version</button>
+                            }
+                        }
+                        @if (grant?.Direct is not null) { <span class="chip direct">@T("Access.Direct")</span> }
+                        @if (Conflicts(tool)) { <small>@T("Access.Conflict")</small> }
+                        else if (!Available(tool)) { <StatusBadge Status="UiStatus.Warning" Text="@(grant is not null ? T("AssignedUnavailable") : T("NotUsable"))" /> }
+                        else if (grant is null) { <small>@T("Access.Unselected")</small> }
+                    </div>
+                    <div class="provider"><UiIcon Name="server" />
+                        @if (provider.HasProvider) { <a href="@ProviderUrl(provider)">@provider.DisplayName</a> }
+                        else { @provider.DisplayName }
+                    </div>
+                </div>
+            }
+        }
+    </section>;
+
+    private void ToggleGroup(Guid uid)
     {
-        var values = SelectedToolIds.Distinct(StringComparer.Ordinal).ToList();
-        var mutableTools = category.AssignableTools.Where(tool => !IsInherited(tool.Name)).ToArray();
-        var select = mutableTools.Any(tool => !values.Contains(tool.Name, StringComparer.Ordinal));
-        if (select)
+        if (!closed.Add(uid)) closed.Remove(uid);
+    }
+
+    private Task ChangeAsync(IEnumerable<ToolResource> items, bool selected)
+    {
+        if (ReadOnly) return Task.CompletedTask;
+        var values = Direct.ToList();
+        foreach (var tool in items)
         {
-            foreach (var tool in mutableTools)
-                if (!values.Contains(tool.Name, StringComparer.Ordinal)) values.Add(tool.Name);
+            var grant = Grant(tool);
+            if (grant is { Sources.Count: > 0 }) continue;
+            if (selected && Available(tool) && !values.Any(r => string.Equals(r.Name, tool.Name, StringComparison.OrdinalIgnoreCase)))
+                values.Add(AgentToolAccess.Identity(tool));
+            else if (!selected && grant?.Direct is { } direct) values.Remove(direct);
         }
-        else
-        {
-            var members = mutableTools.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal);
-            values.RemoveAll(members.Contains);
-        }
-        await SelectedToolIdsChanged.InvokeAsync(values);
+        return DirectChanged.InvokeAsync(values);
     }
 
     private static string ProviderUrl(AgentToolProviderGroup group) => ScopedUrl($"/tools/providers/{Uri.EscapeDataString(group.ProviderName)}", group.ProviderNamespace, group.ProviderScopeRef);
     private static string ToolUrl(ToolResource tool) => ScopedUrl($"/tools/{Uri.EscapeDataString(tool.Name)}", tool.Namespace, tool.ScopeRef);
-    private static string ToolInputId(ToolResource tool) => $"agent-tool-{tool.Uid:N}-{Uri.EscapeDataString(tool.Name)}";
     private static string ScopedUrl(string path, ResourceNamespace @namespace, ResourceScopeRef? scopeRef)
     {
         var query = new List<string>();
