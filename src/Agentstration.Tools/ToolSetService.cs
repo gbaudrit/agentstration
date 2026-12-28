@@ -8,7 +8,7 @@ using Agentstration.Security.Contracts;
 
 namespace Agentstration.Tools;
 
-public sealed class ToolSetService(
+public sealed partial class ToolSetService(
     IResourceStore store,
     IResourceReferenceResolver references,
     IResourceScopeOperations scopeOperations,

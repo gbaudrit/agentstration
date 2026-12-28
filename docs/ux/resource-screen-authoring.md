@@ -77,6 +77,23 @@ The [Agents Summary POC](agents-summary-poc.md) supplies `OverviewSummary` inste
 
 Definition, additional sections, Access and YAML mount on first visit and remain mounted while hidden. Definition uses one retained fragment for its child sections so a family can keep a single validated form and `EditContext`. The Console adapter supplies `ResourceAccessPanel` from the saved `Resource` identity and existing ownership permissions. It combines access drafts with definition drafts in one leave guard, preserves policy edits across generation refreshes and rejects callbacks from replaced resource identities. The shared Web component has no dependency on Console clients or permission models. The adapter also supplies `ResourceYamlEditor` inside the shared YAML panel; parsing, authorization and save semantics remain family-owned.
 
+The Console adapter automatically adds **Relations** (`#relations`) for saved
+resource kinds independently inventoried by the graph, with an exact UID/owner
+and a known Console actor context. This includes Data Sources, Projections,
+Flows, model/runtime profiles, Tools and ToolSets, connections, Storage,
+Schemas, functions and Triggers. The complete canonical-kind list is documented
+in the embedding contract below. The adapter owns the entry, lazy graph mounting
+and saved-generation/ETag invalidation; resource screens add no section or
+fragment. Do not declare another `relations` primary entry. New family activation
+also belongs in the adapter after its graph coverage exists. Other additional sections and form drafts remain unchanged. The
+shared Web template stays neutral and owns no graph client. The Console layout
+composes the generic graph slot with the common resource Preview host; family
+Preview/Summary components remain independent of graph types and keep their own
+clients and authorization. Add future preview dispatch in `ConsoleResourcePreview`,
+not in the graph or individual resource editor. See the
+[resource relations contract](../reference/resource-relations.md) for authorized
+context, identity, coverage and deferred UX scenario details.
+
 Pass one `ResourceSectionState` instance to the adapter and read its `CurrentPath`, `DefinitionPath` and visited destinations in the family screen. The shared template updates that same instance after accepted navigation. Derive display predicates from it; do not maintain mutable per-section mode flags or a second visited-section registry. Request persisted section changes through navigation and let the accepted destination update the state. Creation may use the state directly for its form/YAML switch and record visited wizard editors.
 
 Declare section presentation in `SectionPresentations`, keyed by an exact navigable section path. Each `ResourceSectionPresentation` declares `HasRequiredFields`, `ReadOnly`, optional `ReadOnlyReason`/localized `ReadOnlyMessage`, its root model `Fields` and authorized `Actions`/`ReadOnlyActions`. Pass the same declaration to the retained `ResourceDefinitionForm`. The template adds one localized required-fields legend on a discreet guidance row above both body columns, outside header metadata, only for an editable section declaring required fields. Content and navigation keep the same starting position. State/loading views suppress the legend. Agent declares required fields for Identity, Configuration and Model/execution; Overview, Tools, Contracts, Access and YAML have no page-level legend. Creation keeps its existing form-start guidance.
@@ -124,7 +141,8 @@ Preserve the unified Extensions collection with its row enrollment editor and po
 | `LoadState`, `OnRetry`, `OnRefresh` | Typed resource presentation state, recoverable retry and optional family refresh command (explicit overflow opt-in). Blocking states suppress commands, editors and navigation; refresh states retain mounted content and drafts. Family code owns requests and response classification. |
 | `State` | Legacy optional custom state fragment for existing adopters. When supplied, replaces section content and suppresses draft actions. Prefer typed `LoadState` for loading/errors. |
 | `OverviewMetrics`, `IdentityDetails`, `IdentityContent`, `OverviewConfiguration`, `OverviewContent` | Optional cards, additional identity facts, optional content within Identity, required saved configuration content and optional family panels. Family panels come first after metrics, then Identity and Configuration, both collapsed by default. The template owns their placement. |
-| `OverviewSummary` | Optional family composition receiving the shared Identity as its context. Renders family panels and saved Configuration as an alternative to `OverviewContent`/`OverviewConfiguration`; used by the Agents POC. |
+| `OverviewSummary` | Optional family composition receiving the shared Identity as its context. Renders family panels and saved Configuration as an alternative to `OverviewContent`/`OverviewConfiguration`. Summaries can also provide quick actions. |
+| `OverviewSupplement` | Shared content rendered only while Overview is visible. The standard composition inserts it after metrics. Typed summaries can place it after quick actions via the named `ResourceOverviewAfterQuickActions` cascade, which is cleared inside the supplement so nested previews remain independent. The Console layout chooses whether the saved resource and actor context support a relationship map. |
 | `IdentityLabels` (shared template) | Saved labels rendered inside the Identity summary. The Console adapter supplies them directly from the saved resource metadata. |
 | `DefinitionContent` | Required retained editor fragment, receiving the current/last Definition child path. Configuration is mandatory; specialized editors remain family-owned. |
 | `AdditionalContent` | Required when additional primary sections exist; receives their path. Each visited section retains its own mounted content. |

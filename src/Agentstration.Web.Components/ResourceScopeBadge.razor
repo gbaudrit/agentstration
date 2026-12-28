@@ -15,7 +15,7 @@
         <span class="resource-owner-scope @(IconOnly ? "resource-owner-icon" : null) @(JoinedName ? "resource-owner-joined" : null)" data-scope-ref="@ScopeRef?.Value">
             @if (IconOnly)
             {
-                <ValueDisclosure Value="@(ReadableName is { } name ? $"{Localizer[$"ResourceScope.{kind}"].Value} — {name}" : Localizer[$"ResourceScope.{kind}"].Value)" Marker="@(kind switch { ResourceScopeKind.Instance => "I", ResourceScopeKind.Tenant => "T", _ => "W" })" />
+                <ValueDisclosure Value="@(ReadableName is { } name ? $"{Localizer[$"ResourceScope.{kind}"].Value} — {name}" : Localizer[$"ResourceScope.{kind}"].Value)" Marker="@Marker(kind)" />
             }
             else
             {
@@ -42,6 +42,7 @@
     private ConsoleContextState? context;
     private WorkplaceContextState? workplaceContext;
     private ResourceScopeKind? EffectiveKind => ScopeRef?.Kind ?? Kind;
+    public static string Marker(ResourceScopeKind kind) => kind switch { ResourceScopeKind.Instance => "I", ResourceScopeKind.Tenant => "T", _ => "W" };
     private string? ReadableName => ResourceScopeDisplayName.Resolve(ScopeRef, DisplayName, context?.Current, workplaceContext?.Current);
     private string TextLabel(ResourceScopeKind kind)
     {
