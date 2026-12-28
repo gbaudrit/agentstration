@@ -30,7 +30,7 @@ public sealed class RuntimeDeferredToolExecutor(
     {
         var now = clock.GetUtcNow();
         if (candidate.Value.DeferredBatch?.Next is not { ProtectedResult: null, ProtectedArguments: { } arguments } work
-            || work.GetDispatchAt() > now)
+            || work.GetDispatchAt() > now || candidate.Value.GetRunDeadline(now) <= now)
             return;
 
         if (!work.IsEligibleForAttempt(now))
@@ -42,12 +42,13 @@ public sealed class RuntimeDeferredToolExecutor(
             return;
         }
 
-        var budget = work.AttemptTimeout;
-        var deadlineAt = work.GetAttemptDeadline(now);
-        if (deadlineAt is { } deadline && deadline - now < budget)
-            budget = deadline - now;
+        var deadlineAt = work.GetToolDeadline(now);
+        var attemptDeadline = now + work.AttemptTimeout;
+        if (deadlineAt < attemptDeadline) attemptDeadline = deadlineAt;
+        if (candidate.Value.GetRunDeadline(now) is { } runDeadline && runDeadline < attemptDeadline)
+            attemptDeadline = runDeadline;
         var executionId = Guid.NewGuid();
-        var leaseExpiresAt = now + budget + TimeSpan.FromSeconds(15);
+        var leaseExpiresAt = attemptDeadline + TimeSpan.FromSeconds(15);
         var claim = work with
         {
             ExecutionId = executionId,
@@ -65,12 +66,11 @@ public sealed class RuntimeDeferredToolExecutor(
         using var guard = leases.RegisterDeferred(assignment.WorkspaceId, assignment.Id, executionId, leaseExpiresAt, cancellationToken);
         var owned = await store.GetExactAsync(assignment.ExecutionScopeRef, assignment.Id, cancellationToken);
         if (owned?.Value is not { State: RuntimeAssignmentState.WaitingForTool, CancellationRequestedAt: null } current
-            || current.DeferredBatch?.Next?.ExecutionId != claim.ExecutionId || current.RunDeadline <= clock.GetUtcNow()
+            || current.DeferredBatch?.Next?.ExecutionId != claim.ExecutionId || current.GetRunDeadline(clock.GetUtcNow()) <= clock.GetUtcNow()
             || claim.LeaseExpiresAt <= clock.GetUtcNow()
             || claim.DeadlineAt <= clock.GetUtcNow())
             return;
 
-        var attemptDeadline = now + budget;
         var remaining = attemptDeadline - clock.GetUtcNow();
         if (remaining <= TimeSpan.Zero) return;
         using var limit = new CancellationTokenSource(remaining, clock);
@@ -143,11 +143,10 @@ public sealed class RuntimeDeferredToolExecutor(
                 await executionScopes.ValidateAsync(scope with { PrincipalId = decision.PrincipalId, Delegation = null }, executionToken);
             }
             var arguments = payloads.Unprotect(assignment.ExecutionScopeRef, assignment.Id, claim.CheckpointId + "/" + claim.Id.ToString("N") + "/arguments", protectedArguments);
-            if (claim.AttemptNumber > 1 && !await operations.CanReplayDeferredToolAsync(material, tool, arguments, executionToken))
-                return (Error("deferred_tool_outcome_uncertain"), "deferred_tool_outcome_uncertain");
             var capture = RuntimeToolCapturePolicy.Resolve(material, assignment.TransientPayloads);
             var toolCallId = tool.KnowledgeDataSource is null ? claim.Id : RuntimeToolCallIdentity.FromModelCallId(claim.CallId);
             exposeQueryDiagnostic = provider is null && (tool.UsesDataSourceQueryCursor || tool.KnowledgeDataSource is not null);
+            EnsureAttemptActive();
             var result = await operations.InvokeToolAsync(new RuntimeGovernedToolRequest(
                 agent, tool, toolCallId, claim.TurnId, claim.TurnAttemptId, claim.StepExecutionId, material.TenantId,
                 material.WorkspaceId, material.PrincipalId, material.RunId, arguments, capture.PersistArguments)
@@ -162,8 +161,11 @@ public sealed class RuntimeDeferredToolExecutor(
                 TransientPayloads = assignment.TransientPayloads,
                 StepName = claim.StepExecutionId is { } stepId ? assignment.StepExecutions.Single(step => step.Id == stepId).StepDefinitionId : null,
                 DeferredInvocationId = claim.ExecutionId,
+                // The durable work ID owns effects and retries. The model may reuse its call ID in a later round.
+                ModelToolCallId = RuntimeToolCallIdentity.FromModelCallId(claim.CallId),
                 InvocationOwner = new(assignment.ExecutionScopeRef, assignment.Id.Value, claim.Id, claim.ExecutionId!.Value, attemptDeadline)
             }, executionToken);
+            EnsureAttemptActive();
             return (result ?? JsonSerializer.SerializeToElement<object?>(null), null);
         }
         catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
@@ -182,6 +184,13 @@ public sealed class RuntimeDeferredToolExecutor(
                 logger.LogWarning("Deferred Tool execution returned {Code} for Run {RunId}, assignment {AssignmentId}, Turn {TurnId}, CallId {CallId}",
                     code, assignment.TargetRunId, assignment.Id.Value, claim.TurnId, claim.CallId);
             return (Error(code), code);
+        }
+
+        void EnsureAttemptActive()
+        {
+            // Reserve lease grace for publication. The timer may fire after the absolute deadline.
+            executionToken.ThrowIfCancellationRequested();
+            if (clock.GetUtcNow() >= attemptDeadline) throw new OperationCanceledException(executionToken);
         }
     }
 
