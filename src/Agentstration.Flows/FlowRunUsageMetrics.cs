@@ -219,7 +219,9 @@ public static class FlowRunUsageMetrics
 
         if (units.Count == 0 && journalFullyRead && (IsDeterministic(run) || IsNonModelCoordinator(run, verifiedNonModelToolSteps)))
             units.Add(new([], null, CallsComplete: true));
-        else if (units.All(unit => unit.Calls.Count == 0 && unit.Aggregate is null) && run.TokenUsage.State == FlowRunTokenUsageState.Final)
+        else if (units.All(unit => unit.Calls.Count == 0 && unit.Aggregate is null) && run.TokenUsage.State == FlowRunTokenUsageState.Final
+            // A saved zero is a previous conclusion and cannot replace missing evidence.
+            && run.TokenUsage.Direct != FlowRunTokenUsageTotal.NoModelCalls)
         {
             var recorded = run.TokenUsage.Direct;
             units.Clear();
@@ -237,7 +239,8 @@ public static class FlowRunUsageMetrics
     private static bool IsNonModelCoordinator(FlowRun run, IReadOnlySet<string>? verifiedNonModelToolSteps)
     {
         if (!run.Status.IsTerminal() || run.Steps.Count == 0 || run.DefinitionSnapshot.Graph is not { } graph
-            || run.TokenUsage.Direct is not { InvocationCount: 0, InputTokens: null, OutputTokens: null, TotalTokens: null })
+            || run.TokenUsage.Direct is not { InvocationCount: 0, InputTokens: null, OutputTokens: null, TotalTokens: null }
+                && run.TokenUsage.Direct != FlowRunTokenUsageTotal.NoModelCalls)
             return false;
         var mappings = graph.Steps.OfType<TransformFlowStepDefinition>().Where(step => step.Function is null)
             .Select(step => step.Name).ToHashSet(StringComparer.Ordinal);

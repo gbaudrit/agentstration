@@ -3,7 +3,12 @@ using Agentstration.Resources;
 
 namespace Agentstration.Flows.Application;
 
-public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
+public interface IFlowRunModelEvidence
+{
+    Task<bool> ProvesNoCallsAsync(FlowRun run, IReadOnlyList<FlowRunEvent> events, CancellationToken cancellationToken);
+}
+
+public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository, IFlowRunModelEvidence? evidence = null)
 {
     public async Task<FlowRunTokenUsage> FinalizeAsync(FlowRun run, CancellationToken cancellationToken)
     {
@@ -22,8 +27,13 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
                     ? step with { Usage = reported } : step).ToArray()),
             .. callsByStep.Select(group => AggregateCalls(group.Select(item => item.Call.Usage).ToArray()))]);
         var normalized = FlowRunUsageMetrics.Project(run, events, observations, complete && consistent);
-        var direct = normalized.ModelCallCoverage == ExecutionMetricCoverage.Complete
-            && normalized.ObservedModelCalls == 0 ? legacy : legacy with
+        var provenZero = legacy.InvocationCount == 0 && observations.Length == 0 && complete && consistent
+            && run.Status.IsTerminal() && (evidence is null
+                ? normalized.ModelCallCoverage == ExecutionMetricCoverage.Complete
+                : await evidence.ProvesNoCallsAsync(run, events, cancellationToken));
+        var direct = provenZero ? FlowRunTokenUsageTotal.NoModelCalls : legacy;
+        if (legacy.InvocationCount > 0)
+            direct = legacy with
             {
                 InputTokens = normalized.Input.Value,
                 OutputTokens = normalized.Output.Value,
@@ -57,7 +67,11 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
                 childTotals.Add(child.Value.TokenUsage.Inclusive);
             }
 
-        var inclusive = Combine([direct, .. childTotals]);
+        // A proven empty contribution cannot supply missing provider fields for
+        // another Run. Only publish an inclusive zero when every part proves it.
+        var parts = childTotals.Prepend(direct).Where(part => part != FlowRunTokenUsageTotal.NoModelCalls).ToArray();
+        var inclusive = parts.Length == 0 && state == FlowRunTokenUsageState.Final
+            ? FlowRunTokenUsageTotal.NoModelCalls : Combine(parts);
         if (state == FlowRunTokenUsageState.Collecting && inclusive.Coverage == FlowRunTokenUsageCoverage.Complete)
             inclusive = inclusive with { Coverage = FlowRunTokenUsageCoverage.Partial };
         return new(state, direct, inclusive);

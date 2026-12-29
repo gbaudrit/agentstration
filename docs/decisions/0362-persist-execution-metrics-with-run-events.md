@@ -66,8 +66,14 @@ still requires its own evidence of completeness.
   step requires its own Flow and step identity and numbered attempts. A relay
   or a deferred call to the same Tool cannot substitute for the direct call.
   Match both relay IDs to one parent attempt on the same physical step.
-  A publication step can prove zero model calls only when its Tool evidence
-  reconciles with the pinned operation, including its namespace and retries.
+  The built-in Connected Service acquisition and publication operations can
+  prove zero platform model calls when their Tool evidence matches the pinned
+  Instance operation, including namespace, retries and the successful outcome.
+  An unexpected relay invalidates this proof. Provider activity outside the
+  platform remains separate. Flow finalization uses the same worker and Tool
+  checks as comparison. Preserve a proven zero in the direct summary and
+  require the proof for every child before recording an inclusive zero.
+  On subsequent comparison reads, a saved zero cannot replace missing evidence.
 - When a skipped or unstarted step has recorded activity, keep measured usage
   with partial coverage. Neither the step status nor the journal cursor proves
   that the number of calls was zero. Keep a step aggregate without an execution

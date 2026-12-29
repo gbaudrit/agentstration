@@ -102,7 +102,9 @@ public sealed partial class FlowTests
     }
 
     [TestMethod]
-    public async Task PublicationRequiresBothPinnedDefinitionAndCompletedToolToProveZeroDirectModelCalls()
+    [DataRow("agentstration.data-source.publication.seal")]
+    [DataRow("agentstration.connected-service.operations.acquire")]
+    public async Task NonModelToolRequiresBothPinnedDefinitionAndCompletedToolToProveZeroDirectModelCalls(string operation)
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.UseEnvironment("Testing"));
         using var client = factory.CreateClient();
@@ -112,14 +114,15 @@ public sealed partial class FlowTests
         var scope = ResourceScopeRef.Workspace(workspace.Value);
         var repository = factory.Services.GetRequiredService<IFlowRepository>();
         var reader = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
-        const string operation = "agentstration.data-source.publication.seal";
-        foreach (var scenario in new[] { "instance", "workspace", "foreign", "namespace", "missingRetry", "wrongFirst" })
+        var consolidator = factory.Services.GetRequiredService<FlowRunTokenUsageConsolidator>();
+        foreach (var scenario in new[] { "instance", "workspace", "foreign", "namespace", "missingRetry", "wrongFirst", "opaque", "relay" })
         {
             var owner = scenario == "workspace" ? scope : ResourceScopeRef.Instance;
+            var target = scenario == "opaque" ? "custom.tool" : operation;
             var graph = new FlowGraphDefinition
             {
                 EntryStep = "seal",
-                Steps = [new ToolFlowStepDefinition { Name = "seal", Tool = new(operation, ScopeRef: owner) }]
+                Steps = [new ToolFlowStepDefinition { Name = "seal", Tool = new(target, ScopeRef: owner) }]
             };
             var saved = UsageRun($"publication-{scenario}", [new()
             {
@@ -140,27 +143,55 @@ public sealed partial class FlowTests
             Assert.AreEqual(ExecutionMetricCoverage.Unavailable, missing.Tools.Coverage);
 
             var direct = $"flow:{run.Id}:step:seal";
-            async Task RecordAsync(int number, string tool)
+            async Task RecordAsync(int number, string tool, string suffix = "")
             {
                 var payload = JsonSerializer.SerializeToElement(new
                 {
                     ToolId = tool,
-                    ToolCallId = direct,
+                    ToolCallId = direct + suffix,
                     ToolNamespace = scenario == "namespace" ? "foreign" : ResourceNamespace.DefaultValue,
-                    InvocationId = scenario == "foreign" ? $"awp-deferred:{Guid.NewGuid():D}" : $"{direct}:attempt:{number}"
+                    InvocationId = scenario == "foreign" ? $"awp-deferred:{Guid.NewGuid():D}" : $"{direct}:attempt:{number}{suffix}"
                 });
                 foreach (var type in new[] { FlowRunEventType.ToolCallStarted, FlowRunEventType.ToolCallCompleted })
                     await repository.AppendRunEventAsync(new(scope, run.Id, 0, type, "seal", payload, Now), default);
             }
             if (scenario == "wrongFirst") await RecordAsync(1, "other");
-            await RecordAsync(saved.Steps[0].Attempt, operation);
+            await RecordAsync(saved.Steps[0].Attempt, target);
+            if (scenario == "relay") await RecordAsync(1, "custom.tool", ":relay:other");
             var observed = await reader.GetAsync(reference, default);
             Assert.IsNotNull(observed);
-            Assert.AreEqual(scenario == "wrongFirst" ? 2 : 1, observed.Tools.ObservedAttempts);
+            Assert.AreEqual(scenario is "wrongFirst" or "relay" ? 2 : 1, observed.Tools.ObservedAttempts);
+            var summary = await consolidator.FinalizeAsync(run, default);
+            Assert.AreEqual(observed.Tokens.Total.Value, summary.Direct.TotalTokens);
+            Assert.AreEqual(summary.Direct, summary.Inclusive);
+            Assert.AreEqual(summary, await consolidator.FinalizeAsync(run with { TokenUsage = summary }, default));
             if (scenario != "instance") Assert.IsNull(observed.Tokens.Total.Value);
             else Assert.AreEqual(new ExecutionTokenMetric(0, ExecutionMetricCoverage.Complete, ExecutionTokenEvidence.NoModelCalls, 0),
                 observed.Tokens.Total);
         }
+    }
+
+    [TestMethod]
+    public async Task FinalTokenUsageKeepsUnmeasuredChildrenDistinctFromProvenZero()
+    {
+        await using var fixture = await FlowFixture.CreateAsync();
+        var parent = UsageRun("zero-parent", [new()
+        {
+            StepName = "child", StepType = "flow", Status = FlowStepRunStatus.Succeeded, ChildFlowRunId = "unknown-child"
+        }]) with { AuthorityCoordinated = true };
+        var child = UsageRun("unknown-child", [new() { StepName = "unknown", StepType = "tool", Status = FlowStepRunStatus.Succeeded }])
+            with { ParentFlowRunId = parent.Id, RootFlowRunId = parent.Id, NestingDepth = 1 };
+        var consolidator = new FlowRunTokenUsageConsolidator(fixture.Repository);
+        await fixture.Repository.CreateRunAsync(parent, default);
+        await fixture.Repository.CreateRunAsync(child with { TokenUsage = FlowRunTokenUsage.Initial with { State = FlowRunTokenUsageState.Final } }, default);
+        var summary = await consolidator.FinalizeAsync(parent, default);
+        Assert.AreEqual(0L, summary.Direct.TotalTokens);
+        Assert.AreEqual(FlowRunTokenUsageCoverage.Complete, summary.Direct.Coverage);
+        Assert.IsNull(summary.Inclusive.TotalTokens);
+        Assert.AreEqual(FlowRunTokenUsageCoverage.Unavailable, summary.Inclusive.Coverage);
+        var damaged = FlowRunUsageMetrics.Project(parent with { TokenUsage = summary }, [], [], journalFullyRead: false);
+        Assert.IsNull(damaged.Total.Value);
+        Assert.AreEqual(ExecutionMetricCoverage.Unavailable, damaged.ModelCallCoverage);
     }
 
     [TestMethod]

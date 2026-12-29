@@ -13,7 +13,7 @@ namespace Agentstration.Infrastructure.Runtime;
 
 public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlowRepository flows,
     IRuntimeWorkerAssignmentStore assignments, IRuntimeRunExecutionScope runtimeScopes, IFlowRunExecutionScope flowScopes,
-    ICurrentRequestContext requestContext)
+    ICurrentRequestContext requestContext) : IFlowRunModelEvidence
 {
     public async Task<ExecutionDirectMetrics?> GetAsync(ExecutionRunReference reference, CancellationToken cancellationToken) =>
         (await ReadAsync(reference, cancellationToken))?.Direct;
@@ -110,6 +110,32 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var latest = await flows.GetRunExactAsync(reference.Scope, reference.RunId, token);
         if (latest is null) return null;
         var stable = latest.ETag == stored.ETag;
+        var projection = await ProjectFlowAsync(run, events, fullyRead && stable, token);
+        var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
+            run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
+        var metrics = Build(reference, scope, definition, run.Status.ToString(), stable && run.Status.IsTerminal(), run.CreatedAt,
+            run.StartedAt, run.CompletedAt, fullyRead && stable, projection.Direct, projection.Observations, projection.Tools);
+        var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
+            .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
+        return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
+            run, projection.Facts, legacyAcquisitions, projection.Attempts.Select(tool => tool.InvocationId)) with
+        { DeferredToolRuns = DeferredToolRuns(projection.Assignment, run.Id) };
+    }
+
+    // Finalization has a terminal snapshot before it is saved. Use the same scoped
+    // worker and Tool evidence as a later comparison, without re-reading the Run.
+    async Task<bool> IFlowRunModelEvidence.ProvesNoCallsAsync(FlowRun run, IReadOnlyList<FlowRunEvent> events, CancellationToken token)
+    {
+        var direct = (await ProjectFlowAsync(run, events, true, token)).Direct;
+        return direct.ModelCallCoverage == ExecutionMetricCoverage.Complete && direct.ObservedModelCalls == 0;
+    }
+
+    private sealed record FlowProjection(ExecutionTokenMetrics Direct, ExecutionToolMetrics Tools, ExecutionCausalEvidence[] Facts,
+        RuntimeAssignmentMetrics? Assignment, ExecutionModelObservation[] Observations, ExecutionToolAttempt[] Attempts);
+
+    private async Task<FlowProjection> ProjectFlowAsync(FlowRun run, IReadOnlyList<FlowRunEvent> events, bool complete,
+        CancellationToken token)
+    {
         var calls = FlowRunUsageMetrics.ReadModelCalls(events, out var consistent);
         var observations = calls.Select(item =>
         {
@@ -119,29 +145,21 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                 call.StartedAt, item.CompletedAt, call.Succeeded, call.Usage.ToTokenCounts())
             { Sequence = item.Sequence, ReceivedToolCallIds = call.ReceivedToolCallIds };
         }).ToArray();
-        var assignment = await assignments.ReadAssignmentMetricsExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
+        var assignment = await assignments.ReadAssignmentMetricsExactAsync(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun,
             run.RootFlowRunId ?? run.Id, token);
         var steps = assignment?.StepExecutions.Where(step => step.FlowRunId == run.Id).ToArray() ?? [];
         events = FlowRunUsageMetrics.ResolveRelaySteps(events, steps.Select(step => (step.Id, step.StepDefinitionId)));
         var toolEvents = events.Where(entry => FlowRunUsageMetrics.IsToolActivity(entry.Type)).ToArray();
         var tools = toolEvents.Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
         var workerConsistent = ConsistentFlowActivity(run, assignment, steps, tools, observations);
-        var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
-            run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
         var facts = events.Where(entry => entry.Type == FlowRunEventType.ExecutionDependencyObserved)
             .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>().ToArray();
         var toolMetrics = ExecutionToolEvidence.Project(tools, observations, assignment, run.Id,
-            fullyRead && stable && run.Status.IsTerminal() && tools.Length == toolEvents.Length
+            complete && run.Status.IsTerminal() && tools.Length == toolEvents.Length
             && workerConsistent && FlowRunUsageMetrics.ConsistentStepJournal(run, events), run, facts);
-        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent && workerConsistent,
-            calls.Length == 0 ? VerifiedPublicationSteps(run, toolMetrics) : null);
-        var metrics = Build(reference, scope, definition, run.Status.ToString(), stable && run.Status.IsTerminal(), run.CreatedAt,
-            run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations, toolMetrics);
-        var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
-            .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
-        return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
-            run, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
-        { DeferredToolRuns = DeferredToolRuns(assignment, run.Id) };
+        var direct = FlowRunUsageMetrics.Project(run, events, calls, complete && consistent && workerConsistent,
+            calls.Length == 0 ? VerifiedNonModelSteps(run, toolMetrics) : null);
+        return new(direct, toolMetrics, facts, assignment, observations, tools);
     }
 
     // A worker can persist step and Turn coordinates before their Flow events.
@@ -255,20 +273,22 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         return assignment is null || assignment.Suspensions <= known;
     }
 
-    private static HashSet<string>? VerifiedPublicationSteps(FlowRun run, ExecutionToolMetrics tools)
+    private static HashSet<string>? VerifiedNonModelSteps(FlowRun run, ExecutionToolMetrics tools)
     {
         // Reuse the reconciled direct attempts. A successful last event alone
         // does not establish the namespace, earlier retries or relay ownership.
         if (run.DefinitionSnapshot.Graph is not { } graph || tools.Coverage != ExecutionMetricCoverage.Complete) return null;
-        var completed = tools.Attempts.Where(tool => tool.Outcome == "succeeded"
-                && tool.CallId == $"flow:{run.Id}:step:{tool.StepName}")
-            .Select(tool => (tool.StepName, tool.ToolId)).ToHashSet();
+        // These platform operations do not dispatch models or relay other Tools.
+        // Provider-internal consumption remains a separate unknown (ADR-0327).
+        var attempts = tools.Attempts.ToLookup(tool => tool.StepName);
         return graph.Steps.OfType<ToolFlowStepDefinition>()
             .Where(step => step.Tool.ScopeRef == ResourceScopeRef.Instance
                 && step.Tool.ResolveNamespace(run.FlowId.Namespace) == ResourceNamespace.Default
                 && step.Tool.ResourceId is "agentstration.data-source.publication.prepare"
                     or "agentstration.data-source.publication.seal" or "agentstration.data-source.publication.register"
-                && completed.Contains((step.Name, step.Tool.ResourceId)))
+                    or "agentstration.connected-service.operations.acquire"
+                && attempts[step.Name].LastOrDefault()?.Outcome == "succeeded"
+                && attempts[step.Name].All(tool => tool.CallId == $"flow:{run.Id}:step:{step.Name}" && tool.ToolId == step.Tool.ResourceId))
             .Select(step => step.Name).ToHashSet(StringComparer.Ordinal);
     }
 

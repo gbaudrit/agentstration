@@ -13,8 +13,9 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
-using Agentstration.Functions.Builtins;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
@@ -32,7 +33,7 @@ public sealed partial class DataSourceDatasetTests
 {
     private const string NantesQuestion = "Which Nantes article was published on 2026-11-17 UTC? Give the title, description, UTC date and link.";
     private const string NantesAnswer = "Nantes tram | Line 2 reopens | 2026-11-17T10:30:00Z | https://example.test/tram";
-    private const string NantesUrl = "https://news.google.com/rss/search?q=Nantes%20when%3A1d&hl=fr&gl=FR&ceid=FR%3Afr";
+    private const string NantesUrl = "https://news.google.com/rss/search?ceid=FR%3Afr&gl=FR&hl=fr&q=Nantes%20when%3A1h";
     private const string NantesFeed = """
         <rss version="2.0"><channel>
           <title>Nantes</title><link>https://example.test/</link><description>Frozen fixture v1</description>
@@ -64,16 +65,15 @@ public sealed partial class DataSourceDatasetTests
         });
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var services = factory.Services;
-        var schema = NantesManifest("02-rss-2-0-json.yaml");
-        var rules = NantesManifest("03-rss-2-0-mapping.yaml").Definition.GetProperty("content").GetProperty("rules");
-        var mapped = await new XmlToJsonFunction().ExecuteAsync(JsonSerializer.SerializeToElement(new { value = NantesFeed, rules }), ct);
-        var fixture = await PrepareAsync(services, emptyInput: true, operationResult: mapped, discoverOperation: false,
-            operationOutputSchema: schema.Definition.GetProperty("content"));
-        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        var bootstrap = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        await services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(ct);
+        var workspace = await services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(ct);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(
+            new(bootstrap.PrincipalId, workspace.TenantId, workspace.Id));
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres: false, legacyCollections: false);
-        var (query, context) = await PublishNantesNewsAsync(services, fixture, storage, schema, ct);
+        var (query, context) = await PublishNantesNewsAsync(services, bootstrap.PrincipalId, storage, ct);
         var directAgent = await NantesAgentAsync(services, "rss-http", ct, http: true);
         var queryAgent = await NantesAgentAsync(services, "rss-query", ct, knowledge: query);
         var contextAgent = await NantesAgentAsync(services, "rss-context", ct, knowledge: context);
@@ -106,7 +106,7 @@ public sealed partial class DataSourceDatasetTests
         var httpFlow = await RunFlowAsync("rss-direct", new DirectFlowDefinition(Target(directAgent)), false);
         var queryFlow = await RunFlowAsync("rss-sequence", new OrchestrationFlowDefinition(
             [Target(relay), Target(queryAgent)], new SequentialOrchestrationPattern(IncludeFullHistory: false)), true);
-        Assert.AreEqual(2, feed.Calls);
+        Assert.AreEqual(3, feed.Calls);
         Assert.AreEqual(acquired.Uid, (await AcquisitionsAsync()).Single().Uid);
         var acquisition = (await services.GetRequiredService<FlowRunService>().GetExactAsync(
             cold.ExecutionScopeRef, acquired.FlowRunId, ct))!.Value;
@@ -150,32 +150,29 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<(RuntimeKnowledgeRequirement Query, RuntimeKnowledgeRequirement Context)> PublishNantesNewsAsync(
-        IServiceProvider services, Fixture fixture, StructuredStorageFixture storage, BootstrapResourceDocument schema, CancellationToken ct)
+        IServiceProvider services, Guid actor, StructuredStorageFixture storage, CancellationToken ct)
     {
         Assert.AreEqual("1.1.0", NantesManifest("profile.yaml").Definition.GetProperty("version").GetString());
         var handlers = services.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
-        var operation = RssTransformationTestData.Operation(Owner) with { ActorPrincipalId = fixture.Context.PrincipalId };
-        await ApplyAsync(schema);
+        var operation = RssTransformationTestData.Operation(Owner) with { ActorPrincipalId = actor };
+        await ApplyAsync(NantesManifest("01-rss-2-0-xml.yaml"));
+        await ApplyAsync(NantesManifest("02-rss-2-0-json.yaml"));
+        await ApplyAsync(NantesManifest("03-rss-2-0-mapping.yaml"));
         await ApplyAsync(NantesManifest("50-materialization.yaml"));
         var store = NantesManifest("60-store.yaml");
         var configuration = JsonNode.Parse(store.Definition.GetRawText())!;
         configuration["storage"]!["name"] = storage.Storage.Name;
         await ApplyAsync(store with { Definition = JsonSerializer.SerializeToElement(configuration) });
 
-        // The sandboxed acquisition Flow returns the already transformed feed. Preserve the published mapping and Store.
-        var source = NantesManifest("90-data-source.yaml");
-        var binding = JsonNode.Parse(source.Definition.GetProperty("materializationBinding").GetRawText())!.AsObject();
-        Assert.IsTrue(binding.Remove("technicalAdaptation"));
-        var desired = Source(source.Metadata.Name, fixture, Empty);
-        await ApplyAsync(source with
+        // Run the same acquisition child and XML adaptation as the profile. Only the HTTP response is frozen.
+        var preparation = services.GetRequiredService<BootstrapResourcePreparation>();
+        var planning = new BootstrapPlanningContext();
+        foreach (var file in new[] { "70-rss-service.yaml", "80-rss-discovery.yaml", "90-data-source.yaml" })
         {
-            Definition = JsonSerializer.SerializeToElement(new
-            {
-                desired.Definition.DisplayName,
-                materializationBinding = binding,
-                dataset = desired.Definition.Dataset! with { Storage = null }
-            }, JsonSerializerOptions.Web)
-        });
+            var (resource, _) = await preparation.PrepareAsync(NantesManifest(file), operation, planning, true, [], [], ct);
+            planning.Register(resource.Kind, resource.Metadata.Name, resource.Metadata.Namespace.Value, resource);
+            await ApplyAsync(resource);
+        }
         await ApplyAsync(NantesManifest("96-query-exposures.yaml"));
         await ApplyAsync(NantesManifest("97-rss-producer.yaml"));
 
@@ -341,21 +338,29 @@ public sealed partial class DataSourceDatasetTests
             }
         }
         var triggered = mixed.Runs[1];
+        Assert.AreEqual("Complete", triggered.Inclusive.ModelCallCoverage);
         Assert.AreEqual("Complete", triggered.Preparation.EvidenceCoverage);
+        Assert.AreEqual("Complete", triggered.Preparation.Attributed.ProviderTotal.Coverage);
         Assert.IsFalse(triggered.Preparation.ObservedReusedPublication);
         Assert.AreEqual(0L, triggered.Preparation.Attributed.ProviderTotal.Value);
         Assert.Contains(new ExecutionOverlap(1, 6, 2, 0), mixed.Overlaps);
         var orchestration = mixed.Runs[6];
         Assert.AreEqual("data-source-orchestration-builtin", orchestration.Definition.Id);
-        var sandbox = orchestration.Dependencies.Items.Single();
-        Assert.AreEqual("ChildFlow", sandbox.Kind);
-        Assert.AreEqual(0, sandbox.Direct.ObservedModelCalls);
-        Assert.AreEqual(0L, sandbox.Direct.ProviderTotal.Value);
-        Assert.AreEqual("Complete", sandbox.Direct.ProviderTotal.Coverage);
-        Assert.Contains("NoModelCalls", sandbox.Direct.ProviderTotal.Provenance);
+        var child = orchestration.Dependencies.Items.Single();
+        Assert.AreEqual("ChildFlow", child.Kind);
+        var detail = await client.GetFromJsonAsync<FlowRun>($"/api/flowRuns/{child.Child.RunId}", ct);
+        Assert.IsNotNull(detail);
+        Assert.AreEqual("http-operation-acquisition-builtin", detail.FlowId.ToString());
+        var zero = new FlowRunTokenUsageTotal(0, 0, 0, FlowRunTokenUsageCoverage.Complete, 0, 0);
+        Assert.AreEqual(new FlowRunTokenUsage(FlowRunTokenUsageState.Final, zero, zero), detail.TokenUsage);
+        Assert.AreEqual(detail.TokenUsage, acquisition.TokenUsage);
+        Assert.AreEqual(0, child.Direct.ObservedModelCalls);
+        Assert.AreEqual(0L, child.Direct.ProviderTotal.Value);
+        Assert.AreEqual("Complete", child.Direct.ProviderTotal.Coverage);
+        Assert.Contains("NoModelCalls", child.Direct.ProviderTotal.Provenance);
         var edge = triggered.Dependencies.Items.Single(item => item.Kind == "KnowledgePreparation");
         Assert.AreEqual(references[6], edge.Child);
-        Assert.AreEqual(sandbox.Child, triggered.Dependencies.Items.Single(item => item.Kind == "ChildFlow").Child);
+        Assert.AreEqual(child.Child, triggered.Dependencies.Items.Single(item => item.Kind == "ChildFlow").Child);
         Assert.IsEmpty(triggered.Preparation.PriorObservations);
         var reused = mixed.Runs[2].Preparation;
         Assert.IsTrue(reused.ObservedReusedPublication);
@@ -389,7 +394,7 @@ public sealed partial class DataSourceDatasetTests
         public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
         {
             next(builder);
-            if (builder.Name == "agentstration-tool-http-get") builder.PrimaryHandler = new FeedHandler(this);
+            if (builder.Name is "agentstration-tool-http-get" or "IHttpContentFetcher") builder.PrimaryHandler = new FeedHandler(this);
         };
 
         private sealed class FeedHandler(FrozenRssTransport transport) : HttpMessageHandler

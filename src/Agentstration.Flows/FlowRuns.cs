@@ -116,7 +116,10 @@ public sealed record FlowRunTokenUsageTotal(
     long? TotalTokens,
     FlowRunTokenUsageCoverage Coverage,
     int ReportedInvocationCount,
-    int InvocationCount);
+    int InvocationCount)
+{
+    public static FlowRunTokenUsageTotal NoModelCalls { get; } = new(0, 0, 0, FlowRunTokenUsageCoverage.Complete, 0, 0);
+}
 public sealed record FlowRunTokenUsage(
     FlowRunTokenUsageState State,
     FlowRunTokenUsageTotal Direct,
