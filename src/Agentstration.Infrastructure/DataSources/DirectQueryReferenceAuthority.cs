@@ -22,7 +22,7 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
         using var lifetime = services.CreateScope();
         var provider = lifetime.ServiceProvider;
         var current = provider.GetRequiredService<ICurrentRequestContext>();
-        if (!current.IsInitialized ||
+        if (current.AccessMode is not (ControlPlaneAccessMode.Instance or ControlPlaneAccessMode.TenantAdministration or ControlPlaneAccessMode.Workspace) ||
             current.Current.PrincipalId != evidence.Principal || current.Current.WorkspaceId != evidence.Workspace ||
             current.Current.TenantId != evidence.Tenant) return null;
         var consumer = evidence.Consumer;
