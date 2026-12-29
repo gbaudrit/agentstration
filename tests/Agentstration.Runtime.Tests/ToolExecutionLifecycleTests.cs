@@ -740,12 +740,20 @@ public sealed partial class ToolExecutionLifecycleTests
             Current = new StoredRuntimeRun(value, (++etag).ToString(System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.UtcNow);
             return Task.FromResult(Current);
         }
+        public async Task UpdateWithEventAsync(RuntimeRun value, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken)
+        {
+            await UpdateAsync(value, expectedETag, cancellationToken);
+            await AppendEventAsync(runEvent, cancellationToken);
+        }
         public Task<RuntimeRunEvent> AppendEventAsync(RuntimeRunEvent runEvent, CancellationToken cancellationToken)
         {
             var stored = runEvent with { Sequence = Events.Count + 1 };
             Events.Add(stored);
             return Task.FromResult(stored);
         }
+        public Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef, string runId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new ExecutionMetricProjection<RuntimeRunEvent>(Events.ToArray(), true));
         public Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RuntimeRunEvent>>(Events.Where(runEvent => runEvent.Sequence > afterSequence).ToArray());
     }

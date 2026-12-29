@@ -141,18 +141,22 @@ public sealed class RuntimeRunStateManager
                 .ToArray();
             try
             {
-                await runs.UpdateAsync(
+                // A competing append must roll back the attempt counter as well as the event.
+                await runs.UpdateWithEventAsync(
                     current.Value with { Status = current.Value.Status with { ToolCalls = calls } },
                     current.ETag,
+                    new RuntimeRunEvent
+                    {
+                        ScopeRef = scopeRef,
+                        RunId = runId,
+                        EventId = Guid.NewGuid(),
+                        Kind = EventKind(executionEvent),
+                        Timestamp = timeProvider.GetUtcNow(),
+                        Message = EventMessage(executionEvent),
+                        State = projected.State,
+                        ToolCall = projected
+                    },
                     cancellationToken);
-                await AppendEventAsync(
-                    scopeRef,
-                    runId,
-                    EventKind(executionEvent),
-                    EventMessage(executionEvent),
-                    state: projected.State,
-                    toolCall: projected,
-                    cancellationToken: cancellationToken);
                 return projected;
             }
             catch (RuntimeRunConcurrencyException) when (retry < 2)

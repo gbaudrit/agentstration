@@ -101,6 +101,7 @@ public interface IFlowRepository
     Task<System.Text.Json.JsonElement?> GetToolResponseAsync(ResourceScopeRef scopeRef, string runId,
         string captureId, CancellationToken cancellationToken) => Task.FromResult<System.Text.Json.JsonElement?>(null);
 
+    Task<ExecutionMetricProjection<FlowRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken);
     Task<FlowRunEvent> AppendRunEventAsync(FlowRunEvent runEvent, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRunEvent>> ListRunEventsExactAsync(ResourceScopeRef executionScopeRef, string runId, long afterSequence, CancellationToken cancellationToken);
     Task<IReadOnlyList<FlowRunEvent>> ReadRunEventPageAsync(ResourceScopeRef executionScopeRef, string runId,

@@ -45,9 +45,30 @@ public sealed class PostgreSqlFlowRecoveryTests
             WHERE "ScopeRef" = {scope.Value} AND "FlowId" = {id} AND "Version" = '1'
             """);
 
+        var owner = FlowRunScope.Workspace(Guid.NewGuid(), new(scope.TargetId!.Value), Guid.NewGuid());
+        var run = new FlowRun
+        {
+            Id = id,
+            Scope = owner,
+            WorkspaceId = owner.WorkspaceId,
+            FlowId = new("recovery"),
+            FlowVersion = "1.0.0",
+            DefinitionSnapshot = new(scope, new("recovery"), "1.0.0", null,
+                new DirectFlowDefinition(new(FlowTargetKind.Agent, "assistant")), new Dictionary<string, string>(), start.Timestamp),
+            Status = FlowRunStatus.Pending,
+            CreatedAt = start.Timestamp,
+            Input = JsonSerializer.SerializeToElement(new { })
+        };
+        await repository.CreateRunAsync(run, default);
+        Assert.AreEqual(3L, (await repository.AppendRunEventAsync(start, default)).Sequence);
+        await Assert.ThrowsExactlyAsync<FlowConcurrencyException>(() => repository.CreateRunAsync(run, default));
         Assert.AreEqual(first, (await repository.ReadRunEventPageAsync(scope, id, 0, 1, default)).Single());
         var observed = (await repository.ReadRunEventPageAsync(scope, id, first.Sequence, 1, default)).Single();
         Assert.AreEqual(second, observed);
+        var metrics = await repository.ReadMetricsExactAsync(scope, id, default);
+        Assert.IsTrue(metrics.IsComplete);
+        Assert.AreEqual(second, metrics.Observations.Single());
+        Assert.IsEmpty((await repository.ReadMetricsExactAsync(other, id, default)).Observations);
         Assert.DoesNotContain("attributed-flow", JsonSerializer.Serialize(observed), StringComparison.Ordinal);
         Assert.IsEmpty(await repository.ReadRunEventPageAsync(other, id, first.Sequence, 1, default));
     });
