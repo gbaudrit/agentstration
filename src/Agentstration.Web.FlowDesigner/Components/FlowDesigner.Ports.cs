@@ -62,7 +62,7 @@ public partial class FlowDesigner
             TransformFlowStepDefinition transform => transform.FunctionInputSchema,
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Input,
             AgentFlowStepDefinition agent => agent.Agent.InputSchema ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.InputSchema),
-            ToolFlowStepDefinition tool => ReadOnly ? tool.Tool.InputSchema : ResolveTool(tool.Tool)?.InputSchema,
+            ToolFlowStepDefinition tool => tool.Tool.InputSchema ?? (ReadOnly ? null : ResolveTool(tool.Tool)?.InputSchema),
             FlowCallStepDefinition call => call.Flow.InputSchema ?? FlowVersion(call)?.InputSchema,
             OutputFlowStepDefinition output => output.Schema,
             _ => null

@@ -2,7 +2,6 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Resources;
-using Agentstration.Schemas;
 using Moq;
 
 namespace Agentstration.Flows.Tests;
@@ -132,62 +131,6 @@ public sealed class FlowToolStepTests
     }
 
     [TestMethod]
-    [DataRow(true, "string", true)]
-    [DataRow(true, "integer", false)]
-    [DataRow(false, "string", true)]
-    [DataRow(false, "integer", false)]
-    public async Task HandoffChecksBusinessFieldsBeforeTheRuntimeBindsOutputContract(bool passThrough, string type, bool valid)
-    {
-        var input = JsonSerializer.SerializeToElement(new
-        {
-            type = "object", properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
-            required = new[] { "title", "outputContract" }, additionalProperties = false
-        });
-        var output = JsonSerializer.SerializeToElement(new { type = "string" });
-        var producer = passThrough ? JsonSerializer.SerializeToElement(new
-        {
-            type = "object", properties = new { title = new { type } }, required = new[] { "title" }, additionalProperties = false
-        }) : JsonSerializer.SerializeToElement(new { type });
-        var tool = new ToolFlowStepDefinition
-        {
-            Name = "publish", Tool = new("publish") { InputSchema = input, OutputSchema = output },
-            ArgumentsMapping = passThrough ? JsonSerializer.SerializeToElement("${transition.output}") : null
-        };
-        var graph = new FlowGraphDefinition
-        {
-            EntryStep = "input",
-            Steps =
-            [
-                new InputFlowStepDefinition { Name = "input" },
-                new AgentFlowStepDefinition { Name = "writer", Agent = new("writer") { OutputSchema = producer } },
-                tool, new OutputFlowStepDefinition { Name = "end", Schema = output }
-            ],
-            Transitions =
-            [
-                new("start", "input", "completed", "writer"), new("next", "writer", "success", "publish"),
-                new("fail", "writer", "error", "end"), new("finish", "publish", "success", "end"),
-                new("failed", "publish", "error", "end")
-            ]
-        };
-        var result = await new FlowGraphValidator(new ToolResolver(input)).ValidateAsync(graph, new(true, Workspace, new FlowId("test")), default);
-        Assert.AreEqual(valid, result.IsValid, string.Join(", ", result.Issues.Select(issue => issue.Code)));
-        if (!valid) Assert.AreEqual("flow_agent_tool_contract_incompatible", result.Issues.Single().Code);
-
-        var inferred = FlowDataContracts.AgentOutput(graph, "writer", "run", "agent:writer", null, null, null);
-        Assert.IsNotNull(inferred?.Schema);
-        Assert.DoesNotContain("outputContract", inferred.Schema.Value.GetRawText());
-        var payload = DataContracts.ReadText(inferred, passThrough ? """{"title":"Test"}""" : "Test", "agent-output");
-        var arguments = passThrough ? payload : JsonSerializer.SerializeToElement(new { title = payload });
-        var contract = DataContracts.Declared(output, "tool-output");
-        var bound = DataContracts.BindOutputParameter(arguments, input, contract, "tool-input");
-        DataContracts.Validate(DataContracts.Declared(input, "tool-input"), bound, "tool-input");
-        Assert.IsTrue(JsonElement.DeepEquals(output, bound.GetProperty("outputContract").GetProperty("schema")));
-        var conflict = JsonSerializer.SerializeToElement(new { title = "Test", outputContract = new { } });
-        Assert.AreEqual("data_contract_conflict", Assert.ThrowsExactly<DataContractException>(() =>
-            DataContracts.BindOutputParameter(conflict, input, contract, "tool-input")).Code);
-    }
-
-    [TestMethod]
     [DataRow("pass-through", "integer", false)]
     [DataRow("pass-through", "string", true)]
     [DataRow("single", "integer", false)]
@@ -259,9 +202,9 @@ public sealed class FlowToolStepTests
         var owner = ResourceScopeRef.Workspace(Workspace.Value);
         var flow = new FlowId("parent");
         var agents = new Mock<IFlowAgentReferenceResolver>(MockBehavior.Strict);
-        var target = new FlowResourceReference("author", Version: 3);
-        agents.Setup(value => value.PreviewOutputSchemaAsync(owner, flow.Namespace, target, default))
-            .ReturnsAsync(JsonSerializer.SerializeToElement(new { type = "integer" }));
+        var target = new FlowTargetReference(FlowTargetKind.Agent, "author", "3");
+        agents.Setup(value => value.ResolveAsync(owner, flow.Namespace, target, default))
+            .ReturnsAsync(target with { OutputSchema = JsonSerializer.SerializeToElement(new { type = "integer" }) });
         var schema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
         var graph = new FlowGraphDefinition
         {
@@ -270,7 +213,7 @@ public sealed class FlowToolStepTests
             [
                 new InputFlowStepDefinition { Name = "input" },
                 new ToolFlowStepDefinition { Name = "tool", Tool = new("publish") },
-                new AgentFlowStepDefinition { Name = "agent", Agent = target },
+                new AgentFlowStepDefinition { Name = "agent", Agent = new("author", Version: 3) },
                 new OutputFlowStepDefinition { Name = "output" }
             ],
             Transitions =

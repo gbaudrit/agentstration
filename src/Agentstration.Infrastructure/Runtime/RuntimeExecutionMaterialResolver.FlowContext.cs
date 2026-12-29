@@ -75,18 +75,18 @@ public sealed partial class RuntimeExecutionMaterialResolver
         {
             foreach (var step in graph.Steps.OfType<AgentFlowStepDefinition>())
             {
-                var routed = step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal);
-                var target = routed ? RoutedTarget(run, graph, step.Agent.ResourceId) : step.Agent;
+                var target = step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal)
+                    ? RoutedTarget(run, graph, step.Agent.ResourceId) : step.Agent;
                 if (target is null) continue;
-                var participantId = routed ? $"Agent:{target.ResourceId}" : step.Name;
-                var selected = agents.SingleOrDefault(agent => agent.ParticipantId == participantId
-                    && agent.AgentName == target.ResourceId
+                var matching = agents.Where(agent => agent.AgentName == target.ResourceId
                     && agent.AgentNamespace == (target.Namespace ?? run.FlowId.Namespace)
                     && (target.ScopeRef is null || agent.AgentScopeRef == target.ScopeRef)
                     && (target.Version is null || agent.Generation == target.Version)
                     && (target.ResourceUid is null || agent.AgentId == target.ResourceUid)
                     && (target.RevisionUid is null || agent.RevisionUid == target.RevisionUid)
-                    && (target.DefinitionHash is null || agent.DefinitionHash == target.DefinitionHash));
+                    && (target.DefinitionHash is null || agent.DefinitionHash == target.DefinitionHash)).ToArray();
+                var selected = matching.SingleOrDefault(agent => agent.ParticipantId == step.Name)
+                    ?? (matching.Length == 1 ? matching[0] : null);
                 if (selected is not null) result[step.Name] = [selected.ParticipantId];
             }
         }

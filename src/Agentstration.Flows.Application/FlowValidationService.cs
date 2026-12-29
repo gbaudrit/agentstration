@@ -514,7 +514,10 @@ public sealed partial class FlowGraphValidator(IFlowResourceReferenceResolver re
             {
                 try
                 {
-                    output = await constraintAgents.PreviewOutputSchemaAsync(owner, flow.Namespace, reference, token);
+                    var resolved = await constraintAgents.ResolveAsync(owner, flow.Namespace, new(FlowTargetKind.Agent,
+                        reference.ResourceId, reference.Version?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        reference.Namespace, reference.ScopeRef), token);
+                    output = resolved.OutputSchema ?? resolved.OutputContract?.Schema;
                 }
                 catch (FlowValidationException error)
                 {
