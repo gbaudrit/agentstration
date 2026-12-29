@@ -14,9 +14,6 @@ internal static class ExecutionToolEvidence
         var deferred = DeferredCalls(assignment, runId, turns);
         var deferredCallIds = deferred.Where(call => call.PreparationRunId is null && turns.Contains(call.TurnId))
             .ToLookup(call => (call.Id.ToString("D"), $"awp-deferred:{call.ExecutionId:D}"));
-        // Relays can carry the physical step ID in place of its name. Resolve it
-        // within this Run before counting logical calls across step retries.
-        var steps = flow is null ? null : assignment?.StepExecutions.Where(step => step.FlowRunId == flow.Id).ToLookup(step => step.Id);
         // Retain the original sequence for replayed results. A replay after the
         // consuming model call must not move its result past that call.
         var groups = events.DistinctBy(entry => entry with { Sequence = 0 })
@@ -34,8 +31,6 @@ internal static class ExecutionToolEvidence
                 && !string.IsNullOrWhiteSpace(entry.InvocationId))
             .Select(attempt => attempt with
             {
-                LogicalStepName = flow is not null && attempt.StepExecutionId is { } id && attempt.StepName == id.ToString("D")
-                    ? steps?[id].FirstOrDefault()?.StepDefinitionId : attempt.StepName,
                 ModelToolCallId = attempt.ModelToolCallId
                     ?? deferredCallIds[(attempt.CallId, attempt.InvocationId)].FirstOrDefault()?.ModelToolCallId
                     ?? RuntimeToolCallIdentity.FromModelCallId(attempt.CallId)
@@ -62,7 +57,7 @@ internal static class ExecutionToolEvidence
         var invocations = results.ToLookup(attempt => attempt.InvocationId, StringComparer.Ordinal);
         var complete = finalJournal && attempts.Length == groups.Length && groups.All(Reconciled)
             && calls.All(call => call.Select(entry => (entry.ToolId, entry.ToolNamespace)).Distinct().Count() == 1)
-            && attempts.DistinctBy(attempt => (attempt.LogicalStepName, attempt.InvocationId)).Count() == attempts.Length
+            && attempts.DistinctBy(attempt => (attempt.StepName, attempt.InvocationId)).Count() == attempts.Length
             && dependencies.All(fact => invocations[fact.OperationId].Count() == 1)
             && DispatchesAccountedFor(assignment, runId, deferred, invocations)
             && (flow is null ? MatchesStatus(events, calls) : MatchesFlow(flow, attempts, models));
@@ -129,7 +124,7 @@ internal static class ExecutionToolEvidence
                         || step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
                         || run.AuthorityCoordinated && step.StepType is not ("tool" or "toolRoute" or "agent")));
 
-        var byStep = attempts.ToLookup(entry => entry.LogicalStepName);
+        var byStep = attempts.ToLookup(entry => entry.StepName);
         var pinned = run.DefinitionSnapshot.Graph?.Steps.OfType<ToolFlowStepDefinition>().ToLookup(step => step.Name);
         var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped)).ToArray();
         var names = reached.Where(step => step.StepType is "agent" or "tool" or "toolRoute")

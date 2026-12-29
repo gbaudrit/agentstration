@@ -119,13 +119,13 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                 call.StartedAt, item.CompletedAt, call.Succeeded, call.Usage.ToTokenCounts())
             { Sequence = item.Sequence, ReceivedToolCallIds = call.ReceivedToolCallIds };
         }).ToArray();
-        var toolEvents = events.Where(entry => entry.Type is FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallCompleted
-            or FlowRunEventType.ToolCallFailed or FlowRunEventType.ToolCallGovernanceEvaluated or FlowRunEventType.ToolCallAcquisitionStarted).ToArray();
+        var assignment = await assignments.ReadAssignmentMetricsExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
+            run.RootFlowRunId ?? run.Id, token);
+        events = ResolveRelaySteps(events, assignment, run.Id);
+        var toolEvents = events.Where(entry => FlowRunUsageMetrics.IsToolActivity(entry.Type)).ToArray();
         var tools = toolEvents.Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
         var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent,
             calls.Length == 0 ? VerifiedPublicationSteps(run, tools) : null);
-        var assignment = await assignments.ReadAssignmentMetricsExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
-            run.RootFlowRunId ?? run.Id, token);
         var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
             run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
         var facts = events.Where(entry => entry.Type == FlowRunEventType.ExecutionDependencyObserved)
@@ -142,6 +142,25 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         { DeferredToolRuns = DeferredToolRuns(assignment, run.Id) };
     }
 
+    // Relays can carry a physical step ID in place of its name. Resolve it
+    // within this Run before either the model or Tool coverage checks.
+    private static IReadOnlyList<FlowRunEvent> ResolveRelaySteps(IReadOnlyList<FlowRunEvent> events,
+        RuntimeAssignmentMetrics? assignment, string runId)
+    {
+        if (assignment is null || assignment.StepExecutions.Count == 0) return events;
+        var steps = assignment.StepExecutions.Where(step => step.FlowRunId == runId).ToLookup(step => step.Id);
+        FlowRunEvent[]? resolved = null;
+        for (var index = 0; index < events.Count; index++)
+        {
+            var entry = events[index];
+            if (!FlowRunUsageMetrics.IsToolActivity(entry.Type) || !Guid.TryParse(entry.StepId, out var id)
+                || ReadFlowTool(entry)?.StepExecutionId != id || steps[id].Count() != 1) continue;
+            resolved ??= events.ToArray();
+            resolved[index] = entry with { StepId = steps[id].Single().StepDefinitionId };
+        }
+        return resolved ?? events;
+    }
+
     private static bool ConsistentDeferredResults(IReadOnlyList<RuntimeRunEvent> events, RuntimeAssignmentMetrics? assignment,
         IReadOnlyList<ExecutionToolAttempt> tools)
     {
@@ -151,6 +170,10 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var recorded = tools.Where(tool => tool.Fact == ToolFact.Started
                 && tool.InvocationId?.StartsWith("awp-deferred:", StringComparison.Ordinal) == true)
             .ToLookup(tool => tool.InvocationId, StringComparer.Ordinal);
+        // A work ID is unique to its dispatch. Provider call IDs can be reused across batches.
+        var byWork = recorded.SelectMany(group => group).ToLookup(tool => tool.CallId, StringComparer.Ordinal);
+        if (current is not null && current.Calls.Any(work => byWork[work.Id.ToString("D")].Any(start =>
+            work.ExecutionId is null || start.InvocationId != $"awp-deferred:{work.ExecutionId:D}"))) return false;
         var batches = events.Where(entry => entry.DeferredTool is not null)
             .Select(entry => (entry.EventId, Result: entry.DeferredTool!)).Distinct().ToLookup(entry => entry.Result.BatchId);
         if (current is not null && !batches.Contains(current.Id) && current.Calls.Any(call => call.ExecutionId is not null))
@@ -160,12 +183,21 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             var retained = current?.Id == batch.Key ? current : null;
             var expected = retained?.Calls.Count ?? batch.First().Result.CallCount;
             if (expected is < 1 or > RuntimeDeferredToolProtocol.MaximumCalls) return false;
+            // The suspension marker uses the batch ID. A later resumption marker
+            // has a different event ID and assignment attempt.
+            var suspension = batch.FirstOrDefault(entry => entry.EventId == batch.Key).Result;
             var positions = new HashSet<int>();
             var workIds = new HashSet<Guid>();
             foreach (var (workId, result) in batch)
             {
                 if (result.CallCount != expected || result.ErrorCode == "deferred_tool_outcome_uncertain") return false;
-                if (result.CallNumber is not { } position) continue;
+                if (result.CallNumber is not { } position)
+                {
+                    if (result.ExecutionId is not null || result.ModelToolCallId is not null
+                        || result.ToolId is not null || result.ErrorCode is not null) return false;
+                    continue;
+                }
+                if (suspension is not null && suspension.AssignmentAttempt != result.AssignmentAttempt) return false;
                 if (position < 1 || position > expected || !positions.Add(position) || !workIds.Add(workId)) return false;
                 var work = retained?.Calls[position - 1];
                 if (work is not null && (work.Id != workId || work.ToolId != result.ToolId
@@ -175,7 +207,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                 if (result.ErrorCode is "deferred_tool_approval_denied" or "deferred_tool_approval_expired"
                     or "deferred_tool_run_timeout" or "deferred_tool_total_timeout")
                 {
-                    if (result.ExecutionId is not null) return false;
+                    if (result.ExecutionId is not null || byWork.Contains(workId.ToString("D"))) return false;
                     continue;
                 }
                 if (result.ToolId is null) return false;
@@ -184,7 +216,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                     if (!recorded[$"awp-deferred:{execution:D}"].Any(entry =>
                         ExecutionToolEvidence.MatchesIdentity(workId, result.ToolId, result.ModelToolCallId, entry))) return false;
                 }
-                else if (!recorded.SelectMany(group => group).Any(entry => entry.CallId == workId.ToString("D") && entry.ToolId == result.ToolId))
+                else if (work is not null || !byWork[workId.ToString("D")].Any(entry => entry.ToolId == result.ToolId))
                     return false;
             }
             // Only a retained batch can still distinguish undispatched work from missing results.

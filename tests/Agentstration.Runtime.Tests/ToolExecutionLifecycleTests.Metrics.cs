@@ -20,6 +20,10 @@ public sealed partial class ToolExecutionLifecycleTests
     [DataRow("model", ExecutionMetricCoverage.Partial)]
     [DataRow("denied", ExecutionMetricCoverage.Partial)]
     [DataRow("missing", ExecutionMetricCoverage.Partial)]
+    [DataRow("undispatched", ExecutionMetricCoverage.Partial)]
+    [DataRow("deniedButStarted", ExecutionMetricCoverage.Partial)]
+    [DataRow("malformedMarker", ExecutionMetricCoverage.Partial)]
+    [DataRow("wrongSuspension", ExecutionMetricCoverage.Partial)]
     public async Task CurrentDeferredBatchRequiresMatchingResultEvidence(string scenario, ExecutionMetricCoverage expected)
     {
         var run = Run();
@@ -40,6 +44,17 @@ public sealed partial class ToolExecutionLifecycleTests
         await manager.ProjectToolCallAsync(run.Scope.ScopeRef, run.Id, new ToolExecutionStarted(context, now), default);
         await manager.ProjectToolCallAsync(run.Scope.ScopeRef, run.Id, new ToolExecutionCompleted(context, now, TimeSpan.Zero), default);
         await manager.TransitionAsync(store.Current, RuntimeRunState.Succeeded, null, null, default);
+        var dispatched = scenario is not ("undispatched" or "deniedButStarted");
+        var denied = scenario is "denied" or "deniedButStarted" ? "deferred_tool_approval_denied" : null;
+        await store.AppendEventAsync(new()
+        {
+            ScopeRef = run.Scope.ScopeRef,
+            RunId = run.Id,
+            EventId = batch,
+            Kind = RuntimeRunEventKind.StatusChanged,
+            Timestamp = now,
+            DeferredTool = new(batch, 1, 1) { ExecutionId = scenario == "malformedMarker" ? execution : null }
+        }, default);
         if (scenario != "missing")
             await store.AppendEventAsync(new()
             {
@@ -48,17 +63,17 @@ public sealed partial class ToolExecutionLifecycleTests
                 EventId = work,
                 Kind = RuntimeRunEventKind.StatusChanged,
                 Timestamp = now,
-                DeferredTool = new(batch, 1, 1, 1, context.ToolId, scenario == "denied" ? "deferred_tool_approval_denied" : null)
+                DeferredTool = new(batch, scenario == "wrongSuspension" ? 2 : 1, 1, 1, context.ToolId, denied)
                 {
-                    ExecutionId = scenario == "execution" ? Guid.NewGuid() : execution,
+                    ExecutionId = scenario == "execution" ? Guid.NewGuid() : dispatched ? execution : null,
                     ModelToolCallId = scenario == "model" ? Guid.NewGuid() : model
                 }
             }, default);
         var assignments = new Mock<IRuntimeWorkerAssignmentStore>();
         var assignment = new RuntimeAssignmentMetrics(new(Guid.NewGuid()), RuntimeAssignmentTargetKind.RuntimeRun,
             run.Id, RuntimeAssignmentState.Succeeded, false, 1, [new(turn, run.Id, null)], [],
-            new Dictionary<Guid, ExecutionTokenCounts>(), new(batch, [new(work, turn, execution, null, null,
-                context.ToolId, model, 1, false, null)]));
+            new Dictionary<Guid, ExecutionTokenCounts>(), new(batch, [new(work, turn, dispatched ? execution : null, null, null,
+                context.ToolId, model, dispatched ? 1 : 0, false, dispatched ? null : denied)]));
         assignments.Setup(value => value.ReadAssignmentMetricsExactAsync(run.Scope.ScopeRef, assignment.TargetKind, run.Id, default))
             .ReturnsAsync(assignment);
         var metrics = await Reader(store, run.Scope, assignments: assignments.Object)
@@ -381,10 +396,55 @@ public sealed partial class ToolExecutionLifecycleTests
 
     [TestMethod]
     [TestCategory("Component")]
-    [DataRow(15, true, ExecutionMetricCoverage.Complete)]
-    [DataRow(17, true, ExecutionMetricCoverage.Partial)]
-    [DataRow(17, false, ExecutionMetricCoverage.Partial)]
-    public async Task ReplayedStepUsageMustAgreeWithinOneExecution(int replay, bool snapshot, ExecutionMetricCoverage expected)
+    [DataRow(FlowStepRunStatus.Skipped, ExecutionMetricCoverage.Partial)]
+    [DataRow(FlowStepRunStatus.Succeeded, ExecutionMetricCoverage.Complete)]
+    public async Task RelayActivityResolvesPhysicalStepBeforeCheckingCoverage(FlowStepRunStatus status, ExecutionMetricCoverage expected)
+    {
+        var scope = Run().Scope;
+        var id = Guid.NewGuid();
+        var agent = new FlowStepRun { StepName = "collect", StepType = "agent", Status = status };
+        var flow = ToolFlow(scope, agent) with
+        {
+            Steps = [new() { StepName = "input", StepType = "input", Status = FlowStepRunStatus.Succeeded }, agent]
+        };
+        var assignments = new Mock<IRuntimeWorkerAssignmentStore>();
+        assignments.Setup(value => value.ReadAssignmentMetricsExactAsync(scope.ScopeRef, RuntimeAssignmentTargetKind.FlowRun,
+            flow.Id, default)).ReturnsAsync(new RuntimeAssignmentMetrics(new(Guid.NewGuid()), RuntimeAssignmentTargetKind.FlowRun,
+                flow.Id, RuntimeAssignmentState.Succeeded, false, 0, [], [new(id, flow.Id, agent.StepName)],
+                new Dictionary<Guid, ExecutionTokenCounts>(), null));
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            ToolCallId = "call:relay:1",
+            InvocationId = "inv:relay:1",
+            ToolId = "search",
+            FlowStepId = id
+        });
+        FlowRunEvent[] events =
+        [
+            new(scope.ScopeRef, flow.Id, 1, FlowRunEventType.ToolCallStarted, id.ToString("D"), payload, flow.CreatedAt),
+            new(scope.ScopeRef, flow.Id, 2, FlowRunEventType.ToolCallCompleted, id.ToString("D"), payload, flow.CreatedAt)
+        ];
+        var flows = new Mock<IFlowRepository>();
+        flows.Setup(value => value.GetRunExactAsync(scope.ScopeRef, flow.Id, default)).ReturnsAsync(new StoredFlowRun(flow, "v1", flow.CreatedAt));
+        flows.Setup(value => value.ReadMetricsExactAsync(scope.ScopeRef, flow.Id, default))
+            .ReturnsAsync(new ExecutionMetricProjection<FlowRunEvent>(events, true));
+        var metrics = await Reader(Mock.Of<IRuntimeRunStore>(), scope, flows.Object, assignments.Object)
+            .GetAsync(new(ExecutionRunKind.FlowRun, scope.ScopeRef, flow.Id), default);
+        Assert.IsNotNull(metrics);
+        Assert.AreEqual(expected, metrics.Tools.Coverage);
+        Assert.AreEqual(ExecutionMetricCoverage.Unavailable, metrics.Tokens.ModelCallCoverage);
+        Assert.IsNull(metrics.Tokens.Total.Value);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(15, "identified", 15L, ExecutionMetricCoverage.Complete)]
+    [DataRow(15, "absent", 15L, ExecutionMetricCoverage.Complete)]
+    [DataRow(17, "identified", 15L, ExecutionMetricCoverage.Partial)]
+    [DataRow(17, "absent", 15L, ExecutionMetricCoverage.Partial)]
+    [DataRow(17, "unidentified", 15L, ExecutionMetricCoverage.Partial)]
+    [DataRow(17, "distinct", 32L, ExecutionMetricCoverage.Partial)]
+    public async Task ReplayedStepUsageMustAgreeWithinOneExecution(int replay, string snapshot, long totalTokens, ExecutionMetricCoverage expected)
     {
         var scope = Run().Scope;
         var id = Guid.NewGuid();
@@ -393,8 +453,8 @@ public sealed partial class ToolExecutionLifecycleTests
             StepName = "collect",
             StepType = "agent",
             Status = FlowStepRunStatus.Succeeded,
-            UsageStepExecutionId = snapshot ? id : null,
-            Usage = snapshot ? new(1, 14, 15) : null
+            UsageStepExecutionId = snapshot == "identified" ? id : null,
+            Usage = snapshot == "absent" ? null : new(1, 14, 15)
         });
         FlowRunEvent Completion(int sequence, int total) => new(scope.ScopeRef, flow.Id, sequence,
             FlowRunEventType.StepRunCompleted, "collect", JsonSerializer.SerializeToElement(new
@@ -402,10 +462,10 @@ public sealed partial class ToolExecutionLifecycleTests
                 usage = new { inputTokens = 1, outputTokens = 14, totalTokens = total }
             }), flow.CreatedAt)
         { StepExecutionId = id };
-        FlowRunEvent[] events = [Completion(1, 15), Completion(2, replay)];
+        FlowRunEvent[] events = [Completion(1, 15), Completion(2, replay) with { StepExecutionId = snapshot == "distinct" ? Guid.NewGuid() : id }];
         var metrics = FlowRunUsageMetrics.Project(flow, events, []);
         Assert.AreEqual(expected, metrics.Total.Coverage);
-        Assert.AreEqual(15L, metrics.Total.Value);
+        Assert.AreEqual(totalTokens, metrics.Total.Value);
         var flows = new Mock<IFlowRepository>();
         flows.Setup(value => value.ReadMetricsExactAsync(scope.ScopeRef, flow.Id, default))
             .ReturnsAsync(new ExecutionMetricProjection<FlowRunEvent>(events, true));
@@ -413,7 +473,8 @@ public sealed partial class ToolExecutionLifecycleTests
         var coverage = replay == 15 ? FlowRunTokenUsageCoverage.Complete : FlowRunTokenUsageCoverage.Partial;
         Assert.AreEqual(coverage, finalized.Direct.Coverage);
         Assert.AreEqual(coverage, finalized.Inclusive.Coverage);
-        Assert.AreEqual(15L, finalized.Inclusive.TotalTokens);
+        Assert.AreEqual(totalTokens, finalized.Inclusive.TotalTokens);
+        Assert.AreEqual(1, finalized.Direct.ReportedInvocationCount);
     }
 
     [TestMethod]

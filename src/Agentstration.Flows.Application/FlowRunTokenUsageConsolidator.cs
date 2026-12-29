@@ -11,9 +11,14 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
         var observations = FlowRunUsageMetrics.ReadModelCalls(events, out var consistent);
         var callsByStep = observations.GroupBy(item => item.StepName ?? string.Empty, StringComparer.Ordinal).ToArray();
         var recordedSteps = callsByStep.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
-        // Keep the existing logical step counters for callers of the legacy summary.
+        // Preserve the logical step counters even when only the journal retained usage.
+        // Project below accounts for distinct physical executions and conflicting replays.
+        var completions = events.Where(entry => entry.Type is FlowRunEventType.StepRunCompleted or FlowRunEventType.StepRunFailed)
+            .ToLookup(entry => entry.StepId, entry => FlowStepRunUsage.ReadFromStepPayload(entry.Payload));
         var legacy = Combine([
-            AggregateSteps(run.Steps.Where(step => !recordedSteps.Contains(step.StepName)).ToArray()),
+            AggregateSteps(run.Steps.Where(step => !recordedSteps.Contains(step.StepName))
+                .Select(step => step.Usage is null && completions[step.StepName].FirstOrDefault(usage => usage is not null) is { } reported
+                    ? step with { Usage = reported } : step).ToArray()),
             .. callsByStep.Select(group => AggregateCalls(group.Select(item => item.Call.Usage).ToArray()))]);
         var normalized = FlowRunUsageMetrics.Project(run, events, observations, complete && consistent);
         var direct = normalized.ModelCallCoverage == ExecutionMetricCoverage.Complete

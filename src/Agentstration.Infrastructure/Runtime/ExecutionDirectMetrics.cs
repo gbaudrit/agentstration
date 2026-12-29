@@ -31,8 +31,7 @@ internal enum ToolFact { Snapshot, Started, Intermediate, Finished, Invalid }
 internal sealed record ExecutionToolAttempt(string ToolId, string? ToolNamespace, string Name, string CallId, string InvocationId,
     string? StepName, DateTimeOffset ObservedAt, bool Terminal, long Sequence, string? Outcome, int? EstimatedResultTokens)
 {
-    internal string? LogicalStepName { get; init; } = StepName;
-    internal (string? Step, string CallId) LogicalCall => (LogicalStepName, CallId);
+    internal (string? Step, string CallId) LogicalCall => (StepName, CallId);
     internal ToolFact Fact { get; init; }
     internal int? AttemptNumber { get; init; }
     internal DateTimeOffset? StartedAt { get; init; }

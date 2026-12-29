@@ -99,21 +99,17 @@ public static class FlowRunUsageMetrics
 
     public static bool ConsistentStepJournal(FlowRun run, IReadOnlyList<FlowRunEvent> events)
     {
-        var inactive = run.Steps.Where(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped).ToArray();
-        if (inactive.Any(step => step.StartedAt is not null || step.Attempt > 0 || step.Usage is not null)) return false;
-        // A relay may identify its physical step by GUID. Leave resolution to
-        // the Tool reader unless the snapshot contradicts activity outright.
-        var inactiveNames = inactive.Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
-        var reached = run.Steps.Select(step => step.StepName).Except(inactiveNames, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
-        if (events.Any(entry => IsToolActivity(entry.Type)
-            && (reached.Count == 0 || entry.StepId is { } name && inactiveNames.Contains(name)))) return false;
-        return events.Where(entry => entry.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted
+        if (run.Steps.Any(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
+            && (step.StartedAt is not null || step.Attempt > 0 || step.Usage is not null))) return false;
+        var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped))
+            .Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
+        return events.Where(entry => IsToolActivity(entry.Type) || entry.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted
             or FlowRunEventType.StepRunFailed or FlowRunEventType.StepProgressChanged or FlowRunEventType.StepOutputDelta
             or FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted
             or FlowRunEventType.ModelCallCompleted).All(entry => entry.StepId is not null && reached.Contains(entry.StepId));
     }
 
-    private static bool IsToolActivity(FlowRunEventType type) => type is FlowRunEventType.ToolCallStarted
+    public static bool IsToolActivity(FlowRunEventType type) => type is FlowRunEventType.ToolCallStarted
         or FlowRunEventType.ToolCallGovernanceEvaluated or FlowRunEventType.ToolCallAcquisitionStarted
         or FlowRunEventType.ToolCallCompleted or FlowRunEventType.ToolCallFailed;
 
@@ -142,29 +138,15 @@ public static class FlowRunUsageMetrics
             var step = name is not null && reachedAgentSteps.TryGetValue(name, out var saved) ? saved : null;
             var calls = callsByStep[name].Select(item => item.Call).ToLookup(call => call.StepExecutionId);
             var evidence = evidenceByStep[name].ToLookup(entry => entry.StepExecutionId);
-            var unscoped = evidence[null].Select(entry => entry.Usage).FirstOrDefault(usage => usage is not null);
-            // Without a physical step ID this may overlap every attempt. Use it
-            // only as a fallback and never sum it with identified measurements.
-            if (unscoped is not null)
+            if (callsByStep.Contains(null) || calls.Contains(null))
             {
-                if (calls.Count == 0 && !callsByStep.Contains(null) && step?.Usage is null
-                    && !evidence.Any(group => group.Key is not null && group.Any(entry => entry.Usage is not null)))
-                {
-                    units.Add(new([], unscoped.ToTokenCounts(), CallsComplete: false));
-                    continue;
-                }
-                units.Add(new([], null, CallsComplete: false));
-            }
-            if (callsByStep.Contains(null) || calls.Contains(null) || step is { Usage: not null, UsageStepExecutionId: null })
-            {
+                // A model observation without coordinates can overlap any aggregate.
                 var measured = calls.SelectMany(group => group).Select(call => call.Usage.ToTokenCounts()).ToArray();
-                // Without coordinates, the step snapshot and the journal can overlap.
-                var fallback = measured.Length == 0 && !callsByStep.Contains(null) ? step?.Usage?.ToTokenCounts() : null;
-                units.Add(new(measured, fallback, CallsComplete: false,
-                    AggregateComplete: step is { Status: FlowStepRunStatus.Succeeded, Attempt: <= 1 }));
+                units.Add(new(measured, null, CallsComplete: false));
                 continue;
             }
 
+            var firstUnit = units.Count;
             var ids = evidence.Select(group => group.Key).Where(id => id is not null).Concat(calls.Select(group => group.Key));
             if (step?.UsageStepExecutionId is { } snapshotId) ids = ids.Append(snapshotId);
             var attempts = ids.Distinct().ToArray();
@@ -185,7 +167,21 @@ public static class FlowRunUsageMetrics
                 units.Add(new(measured, aggregate?.ToTokenCounts(),
                     CallsComplete: journalFullyRead && finished && consistent && measured.Length > 0, AggregateComplete: finished && consistent));
             }
-            if (attempts.Length == 0)
+            // Unidentified snapshots and events may describe the same work as
+            // any of the physical executions. Fill only completely absent fields.
+            var reported = evidence[null].Select(entry => entry.Usage).FirstOrDefault(usage => usage is not null);
+            var fallback = step?.UsageStepExecutionId is null ? step?.Usage : null;
+            if (reported is not null || fallback is not null)
+            {
+                var known = ExecutionTokenMetrics.FromUnits(units.GetRange(firstUnit, units.Count - firstUnit));
+                var additional = new ExecutionTokenCounts(
+                    known.Input.Value is null ? reported?.InputTokens ?? fallback?.InputTokens : null,
+                    known.Output.Value is null ? reported?.OutputTokens ?? fallback?.OutputTokens : null,
+                    known.Total.Value is null ? reported?.TotalTokens ?? fallback?.TotalTokens : null);
+                units.Add(new([], additional, CallsComplete: false, AggregateComplete: reported is null && attempts.Length == 0
+                    && step is { Status: FlowStepRunStatus.Succeeded, Attempt: <= 1 }));
+            }
+            else if (attempts.Length == 0)
                 units.Add(new([], null, CallsComplete: false));
         }
 

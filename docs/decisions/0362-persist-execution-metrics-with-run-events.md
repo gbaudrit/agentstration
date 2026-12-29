@@ -64,7 +64,8 @@ still requires its own evidence of completeness.
 - When a skipped or unstarted step has recorded activity, keep measured usage
   with partial coverage. Neither the step status nor the journal cursor proves
   that the number of calls was zero. Keep a step aggregate without an execution
-  ID as partial evidence when no identified measurement covers that step.
+  ID as partial evidence only for fields without identified measurements.
+  Resolve relay step IDs within their own Flow before checking activity.
   Count identical completions once. Conflicting completions for one execution
   retain the first reported counters with partial coverage.
 - Count a physical model call once by its durable ID. Conflicting observations
