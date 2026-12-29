@@ -412,3 +412,7 @@ that version and put `aspire` on PATH before building the complete solution. Lin
 x64 CI uses `scripts/ci/install-aspire-cli-linux.sh` with a pinned archive SHA-512;
 Windows/macOS installations can use the same version's official release asset.
 The Web executable and isolated protocol tests do not require the AppHost to run.
+
+## Experimental MockServer lane
+
+The [MockServer LLM POC](mockserver-llm-testing-poc.md) has its own solution and requires a local Docker daemon. Its test cases exercise the Ollama, LocalAI and Foundry network protocols with synthetic responses. The dedicated workflow and the opt-in Playwright journey run outside the required functional and coverage inventories.

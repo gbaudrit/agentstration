@@ -1,0 +1,51 @@
+name: MockServer LLM POC
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - poc/mockserver-llm-testing
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mockserver-llm-poc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Pull pinned image
+        run: |
+          mkdir -p artifacts/mockserver-poc
+          { time docker pull mockserver/mockserver:9.4.1@sha256:26fbb78c1b86815981867bcf202f5c9d35ab4b6aa8102e7a786f8ba21b6799f2; } 2>&1 | tee artifacts/mockserver-poc/image-pull.log
+        shell: bash
+      - name: Build POC
+        run: dotnet build tests/Agentstration.ModelProviders.MockServer.slnx --configuration Release -m:2
+      - name: Exercise model endpoints and the Worker
+        run: |
+          dotnet test --solution tests/Agentstration.ModelProviders.MockServer.slnx --configuration Release --no-build \
+            --minimum-expected-tests 19 --report-trx --results-directory "$PWD/artifacts/mockserver-poc" --output Detailed \
+            2>&1 | tee artifacts/mockserver-poc/test-output.log
+        shell: bash
+      - name: Retain POC results and synthetic diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mockserver-llm-poc
+          path: |
+            artifacts/mockserver-poc/
+            tests/Agentstration.ModelProviders.MockServer.Integration.Tests/bin/Release/net10.0/mockserver-*.log
+            tests/Agentstration.ModelProviders.MockServer.Integration.Tests/bin/Release/net10.0/mockserver-*.requests.json
+          retention-days: 7
