@@ -89,6 +89,13 @@ public sealed partial class ExecutionComparisonComponentTests
         Assert.AreEqual("false", cut.Find(".comparison-tool-toggle").GetAttribute("aria-expanded"));
         Assert.HasCount(0, cut.FindAll(".comparison-tool-row"));
         cut.Find(".comparison-tool-toggle").Click();
+        foreach (var selector in new[] { "tr:has(.comparison-tool-toggle)", "#comparison-tool-breakdown tr:first-child" })
+        {
+            var cells = cut.FindAll($"{selector} td");
+            Assert.AreEqual("1", cells[0].QuerySelector(".comparison-number")!.TextContent);
+            Assert.AreEqual("Partial", cells[0].QuerySelector(".comparison-quality")!.TextContent);
+            Assert.AreEqual("Not measured", cells[1].TextContent.Trim());
+        }
         var row = cut.Find(".comparison-tool-row");
         StringAssert.Contains(row.QuerySelector("th span")!.TextContent, "Search");
         Assert.AreEqual("search", row.QuerySelector("th code")!.TextContent);
@@ -331,6 +338,11 @@ public sealed partial class ExecutionComparisonComponentTests
         StringAssert.Contains(series[2].QuerySelector(".causal-path")!.TextContent, "Earlier preparation");
         Assert.AreEqual("45", series[2].QuerySelector(".call-table tbody tr:last-child td:last-child")!.TextContent.Trim());
         cut.Find(".comparison-tool-toggle").Click();
+        foreach (var selector in new[] { "tr:has(.comparison-tool-toggle)", "#comparison-tool-breakdown tr:first-child" })
+        {
+            Assert.HasCount(3, cut.FindAll($"{selector} .comparison-number"));
+            Assert.IsEmpty(cut.FindAll($"{selector} .comparison-quality"));
+        }
         StringAssert.Contains(cut.Find(".comparison-tool-row").TextContent, "Tool response estimate");
         cut.FindAll(".comparison-view-group button")[2].Click();
         Assert.IsTrue(cut.FindAll(".comparison-total .comparison-number").All(cell => cell.TextContent == "0"));
@@ -607,7 +619,7 @@ public sealed partial class ExecutionComparisonComponentTests
                     Tools = new(1, [new("search", null, "Search", 1, 8,
                         new(1, [new("succeeded", 5, new(7, 1, 8), true)])) { TechnicalId = "search", InclusiveShare = 0.471m, DirectShare = 0.471m }])
                 }
-                : new ComparedTools(0, 0, "Unavailable", null, 0);
+                : new ComparedTools(null, null, "Unavailable", null, 0);
             ExecutionComparisonDeltas? deltas = null;
             if (zeroBaseline)
             {

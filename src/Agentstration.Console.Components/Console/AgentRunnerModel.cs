@@ -111,7 +111,8 @@ public sealed class AgentRunnerState
     {
         if (!AddEvent(runEvent)) return;
         if (runEvent.Kind == RuntimeRunEventKind.ResponseDelta && runEvent.Content is not null) Response += runEvent.Content;
-        if (runEvent.State is { } state) State = state;
+        // Tool events report the attempt's outcome. The Run can still be waiting for another model call.
+        if (runEvent.ToolCall is null && runEvent.State is { } state) State = state;
     }
 
     public void Restore(RuntimeRunEvent runEvent) => AddEvent(runEvent);

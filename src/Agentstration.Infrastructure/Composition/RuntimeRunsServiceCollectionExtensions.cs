@@ -41,6 +41,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<RuntimeWorkerDispatchService>();
         services.AddSingleton<IRuntimeObservabilityQueryService, Runtime.RuntimeObservabilityQueryService>();
         services.AddSingleton<ExecutionMetricsQueryService>();
+        services.AddSingleton<IFlowRunModelEvidence>(provider => provider.GetRequiredService<ExecutionMetricsQueryService>());
         services.AddSingleton<ExecutionComparisonService>();
         services.AddSingleton<ExecutionCausalEvidenceRecorder>();
         return services;
