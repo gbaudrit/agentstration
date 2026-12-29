@@ -38,7 +38,10 @@ public sealed partial class ReferencePolicyEvaluator
     {
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(replacement);
-        return ResolveCore(current.Scope, current.Revision, replacement, current.Ancestors, current.Local);
+        var next = ResolveCore(current.Scope, current.Revision, replacement, current.Ancestors, current.Local);
+        if (replacement.Rules.Any(r => current.DescendantIds.Contains(r.Id)))
+            throw new ReferencePolicyException("duplicate_id");
+        return next with { DescendantIds = current.DescendantIds };
     }
 
     private ReferencePolicySnapshot ResolveCore(ResourceScopeRef scope, string revision, ReferencePolicyLayer local,

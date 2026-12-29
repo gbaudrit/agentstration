@@ -51,10 +51,6 @@ public sealed class RuntimeReferencePolicies(IResourceStore store, IResourceScop
             var (snapshot, parents) = await SnapshotAsync(catalog.Entries, scope, ct);
             if (revision != snapshot.Revision) throw new ReferencePolicyException("revision_conflict");
             _ = Validate(snapshot, replacement);
-            // Reject a new ancestor definition that would shadow an existing descendant or tombstone.
-            var occupied = catalog.Entries.Where(x => x.Parents.Contains(scope)).SelectMany(x => x.Layer.Rules)
-                .Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
-            if (replacement.Rules.Any(r => occupied.Contains(r.Id))) throw new ReferencePolicyException("duplicate_id");
             Entry[] entries = [.. catalog.Entries.Where(e => e.Scope != scope),
                 new(scope, parents, Guid.NewGuid(), replacement)];
             try
@@ -83,6 +79,10 @@ public sealed class RuntimeReferencePolicies(IResourceStore store, IResourceScop
         var revision = string.Join('.', parents.Append(scope).Select(key =>
             $"{key.Value}={lineage.GetValueOrDefault(key)?.Revision.ToString("N") ?? "initial"}"));
         return (evaluator.Resolve(scope, revision, Layer(scope),
-            parents.Select(p => new ScopedReferencePolicy(p, Layer(p))).ToArray()), parents);
+            parents.Select(p => new ScopedReferencePolicy(p, Layer(p))).ToArray()) with
+        {
+            DescendantIds = entries.Where(x => x.Parents.Contains(scope)).SelectMany(x => x.Layer.Rules)
+                .Select(r => r.Id).ToHashSet(StringComparer.Ordinal)
+        }, parents);
     }
 }

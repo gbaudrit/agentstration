@@ -44,6 +44,7 @@ public sealed record ReferencePolicySnapshot(ResourceScopeRef Scope, string Revi
     bool IssuanceEnabled, IReadOnlyList<EffectiveReferenceRule> Rules, IReadOnlyList<EffectiveReferenceProcessor> Processors)
 {
     // Private to trusted in-process callers preparing multi-document changes.
+    [JsonIgnore] public IReadOnlySet<string> DescendantIds { get; init; } = new HashSet<string>(StringComparer.Ordinal);
     [JsonIgnore] public IReadOnlyList<ScopedReferencePolicy> Ancestors { get; init; } = [];
 }
 
