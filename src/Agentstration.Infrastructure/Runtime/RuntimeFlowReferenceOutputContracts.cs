@@ -25,7 +25,7 @@ internal sealed class RuntimeFlowReferenceOutputContracts(IFlowRepository flows)
 
     public static bool RequiresBuffering(FlowRun run) =>
         run.ContractContext?.ExpectedOutput is { Schema: not null }
-        || DataContracts.IsJsonMediaType(run.ContractContext?.ExpectedOutput?.MediaType)
+        || run.ContractContext?.ExpectedOutput?.MediaType is { } mediaType && DataContracts.IsJsonMediaType(mediaType)
         || run.DefinitionSnapshot.Graph is { } graph && (graph.OutputSchema is not null
             || graph.GetOutputs().Any(output => output.Schema is not null && output.Outcome != FlowOutputOutcome.Error));
 }
