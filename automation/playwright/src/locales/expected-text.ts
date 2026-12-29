@@ -90,6 +90,8 @@ export interface ExpectedText {
     realExecution: string;
     runTool: string;
     input: string;
+    severity: string;
+    severityOptions: readonly string[];
   };
   acquisitionFailure: { errorLegend: string; showErrorDetails: string };
   governedKnowledge: {
@@ -188,6 +190,8 @@ export const ExpectedTextByLocale = {
       realExecution: 'Real execution',
       runTool: 'Run this tool',
       input: 'Input',
+      severity: 'Severity',
+      severityOptions: ['Information', 'Success', 'Warning', 'Error'],
     },
     acquisitionFailure: { errorLegend: 'Error', showErrorDetails: 'Show error details' },
     governedKnowledge: { accessDenied: 'Access denied', resourceForbidden: 'You do not have permission to view this resource in the selected context.', notReadyHelp: 'The source requires a compatible published projection Flow and valid input dependencies before its Tools can be exposed.', deleteToolSet: 'Delete', confirmToolSetDelete: 'Delete ToolSet', draftSaved: 'saved without changing the active deployment.', publishExposure: 'Publish Tool exposure', publishedTools: 'Published Tools (6)', openToolSet: 'Open ToolSet', pinnedHelp: 'Version 1.0.0 will be pinned; later additions do not extend a published Agent revision.', activeHelp: 'This immutable evidence controls the Tools available to the active Agent revision.', newExpiration: 'New expiration', extendRetention: 'Extend retention', cancel: 'Cancel', confirmDelete: 'Delete permanently' },
@@ -274,6 +278,8 @@ export const ExpectedTextByLocale = {
       realExecution: 'Exécution réelle',
       runTool: 'Exécuter cet outil',
       input: 'Entrées',
+      severity: 'Gravité',
+      severityOptions: ['Information', 'Succès', 'Avertissement', 'Erreur'],
     },
     acquisitionFailure: { errorLegend: 'Erreur', showErrorDetails: 'Afficher les détails de l’erreur' },
     governedKnowledge: { accessDenied: 'Accès refusé', resourceForbidden: 'Vous n’avez pas l’autorisation de consulter cette ressource dans le contexte sélectionné.', notReadyHelp: 'La source doit disposer d’un Flow de projection publié compatible et de dépendances d’entrée valides avant la publication de ses Tools.', deleteToolSet: 'Supprimer', confirmToolSetDelete: 'Supprimer le ToolSet', draftSaved: 'enregistrée sans modifier le déploiement actif.', publishExposure: 'Publier l’exposition des Tools', publishedTools: 'Tools publiés (6)', openToolSet: 'Ouvrir le ToolSet', pinnedHelp: 'La version 1.0.0 sera figée ; les ajouts ultérieurs n’étendent pas une révision d’Agent déjà publiée.', activeHelp: 'Cette preuve immuable contrôle les outils disponibles pour la révision active de l’Agent.', newExpiration: 'Nouvelle expiration', extendRetention: 'Prolonger la rétention', cancel: 'Annuler', confirmDelete: 'Supprimer définitivement' },

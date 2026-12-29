@@ -97,4 +97,10 @@
   <data name="RunStatus.empty"><value>No matches</value></data>
   <data name="RunStatus.failed"><value>Consultation failed</value></data>
   <data name="RunPreparingHelp"><value>Retry after the stated delay with the original query and the returned preparationId.</value></data>
+  <data name="NotificationSeverity" xml:space="preserve"><value>Severity</value></data>
+  <data name="NotificationSeverityHelp" xml:space="preserve"><value>Optional. Defaults to Information.</value></data>
+  <data name="NotificationSeverity.info" xml:space="preserve"><value>Information</value></data>
+  <data name="NotificationSeverity.success" xml:space="preserve"><value>Success</value></data>
+  <data name="NotificationSeverity.warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="NotificationSeverity.error" xml:space="preserve"><value>Error</value></data>
 </root>
