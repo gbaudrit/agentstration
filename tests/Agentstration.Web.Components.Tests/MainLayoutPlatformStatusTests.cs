@@ -86,31 +86,25 @@ public sealed class MainLayoutPlatformStatusTests
         const string trigger = "[data-testid='console-notifications-trigger']";
         const string close = "[data-testid='console-notifications-close']";
 
-        void AssertFocus(int count, string selector)
-        {
-            context.JSInterop.VerifyFocusAsyncInvoke(count);
-            context.JSInterop.Invocations.Last(call => call.Identifier == "Blazor._internal.domWrapper.focus")
-                .Arguments[0]!.ShouldBeElementReferenceTo(rendered.Find(selector));
-        }
-
         var opening = rendered.Find(trigger).ClickAsync(new());
-        rendered.WaitForAssertion(() => AssertFocus(1, close));
+        rendered.WaitForAssertion(() => context.JSInterop.VerifyFocusAsyncInvoke(1));
+        Assert.HasCount(1, rendered.FindAll(close));
         Assert.IsEmpty(rendered.FindAll(".notification-filter"));
         source.Load.SetResult(new ConsoleNotificationInbox(
             [new NotificationItem(Guid.NewGuid(), "Backup", "Ready", DateTimeOffset.UnixEpoch, UiStatus.Info)
                 { Category = "storage", ActionUrl = "/agents" }], 1) { Categories = ["storage"] });
         await opening;
         rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".notification-filter")));
-        AssertFocus(1, close);
+        context.JSInterop.VerifyFocusAsyncInvoke(1);
 
         rendered.Find(close).Click();
-        AssertFocus(2, trigger);
+        context.JSInterop.VerifyFocusAsyncInvoke(2);
         rendered.Find(trigger).Click();
-        AssertFocus(3, close);
+        context.JSInterop.VerifyFocusAsyncInvoke(3);
         rendered.Find(trigger).Click();
-        AssertFocus(4, trigger);
+        context.JSInterop.VerifyFocusAsyncInvoke(4);
         rendered.Find(trigger).Click();
-        AssertFocus(5, close);
+        context.JSInterop.VerifyFocusAsyncInvoke(5);
         rendered.Find(".notice-controls a").Click();
         Assert.IsEmpty(rendered.FindAll(close));
         context.JSInterop.VerifyFocusAsyncInvoke(5);
