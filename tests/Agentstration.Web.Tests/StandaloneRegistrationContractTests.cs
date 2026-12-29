@@ -116,6 +116,10 @@ public sealed class StandaloneRegistrationContractTests
             foreach (var contributor in contributors)
                 Assert.AreEqual(contributor.Family, contributor.Coverage.Family);
             using var scope = provider.CreateScope();
+            var bootstrapHandlers = scope.ServiceProvider.GetServices<IBootstrapResourceHandler>().ToArray();
+            AssertBootstrapScopes("RuntimeReferenceDefaults", [BootstrapProfileScope.Instance]);
+            AssertBootstrapScopes("RuntimeReferenceRule", Enum.GetValues<BootstrapProfileScope>());
+            AssertBootstrapScopes("RuntimeReferencePolicy", Enum.GetValues<BootstrapProfileScope>());
             Assert.AreSame<object>(scope.ServiceProvider.GetRequiredService<ISystemExplorerClient>(), scope.ServiceProvider.GetRequiredService<ISystemGraphStreamClient>());
             var identity = scope.ServiceProvider.GetRequiredService<LocalIdentityDbContext>();
             Assert.AreEqual(storageProvider == "PostgreSql" ? "Npgsql.EntityFrameworkCore.PostgreSQL" : "Microsoft.EntityFrameworkCore.Sqlite",
@@ -125,6 +129,13 @@ public sealed class StandaloneRegistrationContractTests
             Assert.IsFalse(Directory.EnumerateFiles(directory, "*.db", SearchOption.AllDirectories).Any());
             if (testingDirectory is not null)
                 Assert.IsFalse(Directory.EnumerateFiles(testingDirectory, "*.db", SearchOption.AllDirectories).Any());
+
+            void AssertBootstrapScopes(string kind, BootstrapProfileScope[] expected)
+            {
+                var handler = bootstrapHandlers.Single(item => item.Kind == kind);
+                var actual = Enum.GetValues<BootstrapProfileScope>().Where(handler.SupportsProfileScope).ToArray();
+                CollectionAssert.AreEquivalent(expected, actual, kind);
+            }
 
             void AssertStorageProvider<TContract>() where TContract : notnull
             {
@@ -153,7 +164,7 @@ public sealed class StandaloneRegistrationContractTests
             [typeof(Agentstration.Storage.Contracts.IStorageDefinitionValidator)] = 1,
             [typeof(Agentstration.Stores.IStoreCollectionSchemaValidator)] = 1,
             [typeof(IBootstrapContributionResourceResolver)] = 4,
-            [typeof(IBootstrapResourceHandler)] = 39,
+            [typeof(IBootstrapResourceHandler)] = 42,
             [typeof(NativeFunctionCatalogEntry)] = 7,
             [typeof(Agentstration.Functions.Contracts.INativeTransformationFunction)] = 7,
             [typeof(Agentstration.Schemas.ISchemaFormatHandler)] = 4,
