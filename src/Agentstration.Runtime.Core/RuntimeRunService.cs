@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 
@@ -46,12 +47,38 @@ public sealed class RuntimeRunService(
         CancellationToken cancellationToken)
     {
         var run = stored.Value;
-        if (referenceDelivery is null || run.Status.Response is not { } response || !response.Contains("[[", StringComparison.Ordinal))
+        if (referenceDelivery is null || run.Status.Response is not { } response || !RuntimeReferenceDelivery.MayContainMarker(response))
             return stored;
-        var output = referenceDelivery.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
-            run.Id, run.Scope.PrincipalId, reader.PrincipalId, token => AuthorizeReadAsync(reader, token));
-        var visible = await output.ReadAsync(response, final: true, cancellationToken);
+        if (run.Properties.BufferReferenceResponse && run.Scope.PrincipalId != reader.PrincipalId)
+            return stored with { Value = run with { Status = run.Status with { Response = null } } };
+        string visible;
+        if (run.Properties.BufferReferenceResponse && ReadStructuredResponse(response) is { } candidate)
+        {
+            var json = await referenceDelivery.RenderJsonAsync(candidate, run.ExecutionScopeRef,
+                RuntimeAssignmentTargetKind.RuntimeRun, run.Id, run.Scope.PrincipalId, reader.PrincipalId,
+                token => AuthorizeReadAsync(reader, token), cancellationToken);
+            visible = json.GetRawText();
+        }
+        else
+        {
+            var output = referenceDelivery.Open(run.ExecutionScopeRef, RuntimeAssignmentTargetKind.RuntimeRun,
+                run.Id, run.Scope.PrincipalId, reader.PrincipalId, token => AuthorizeReadAsync(reader, token));
+            visible = await output.ReadAsync(response, final: true, cancellationToken);
+        }
         return stored with { Value = run with { Status = run.Status with { Response = visible } } };
+    }
+
+    private static JsonElement? ReadStructuredResponse(string response)
+    {
+        try
+        {
+            var value = JsonSerializer.Deserialize<JsonElement>(response);
+            return value.ValueKind is JsonValueKind.Array or JsonValueKind.Object ? value : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public async IAsyncEnumerable<RuntimeRunEvent> ObserveResponseAsync(StoredRuntimeRun stored, RuntimeRunScope reader,
@@ -64,7 +91,18 @@ public sealed class RuntimeRunService(
         // Sequence numbers belong to the durable events, including empty deltas.
         await foreach (var item in ObserveExactAsync(run.ExecutionScopeRef, run.Id, output is null ? afterSequence : 0, cancellationToken))
         {
-            if (output is not null && item.Kind == RuntimeRunEventKind.ResponseDelta && item.Content is { } content)
+            if (run.Properties.BufferReferenceResponse && item.Kind == RuntimeRunEventKind.ResponseDelta)
+            {
+                if (item.Sequence > afterSequence) yield return item with { Content = null };
+            }
+            else if (run.Properties.BufferReferenceResponse && item.Sequence > afterSequence
+                && item.Kind == RuntimeRunEventKind.RunCompleted && item.State == RuntimeRunState.Succeeded)
+            {
+                var final = await GetExactAsync(run.ExecutionScopeRef, run.Id, cancellationToken);
+                var visible = final is null ? null : await PresentResponseAsync(final, reader, cancellationToken);
+                yield return item with { ResponseTail = visible?.Value.Status.Response };
+            }
+            else if (output is not null && item.Kind == RuntimeRunEventKind.ResponseDelta && item.Content is { } content)
             {
                 var delivered = await output.ReadAsync(content, final: false, cancellationToken);
                 if (item.Sequence > afterSequence)
@@ -151,6 +189,7 @@ public sealed class RuntimeRunService(
                 Agent = admittedAgent,
                 Input = input,
                 Execution = execution,
+                BufferReferenceResponse = resolved.Definition.OutputSchema is not null || resolved.Definition.OutputContract is not null,
                 DeferredTools = deferredTools,
                 Origin = origin,
                 Initiator = initiator,

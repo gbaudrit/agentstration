@@ -240,7 +240,11 @@ public sealed record RuntimeAssignmentTerminalCommand(
     string? Response = null,
     string? Error = null,
     string? ErrorCode = null,
-    string? ErrorDetails = null);
+    string? ErrorDetails = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public System.Text.Json.JsonElement? Candidate { get; init; }
+}
 
 public static class RuntimeAssignmentErrorCodes
 {

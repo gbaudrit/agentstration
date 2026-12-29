@@ -4,7 +4,7 @@ using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Abstractions;
 
-/// <summary>Only declared string leaves participate. Paths are JSON jsonPointers with * at array positions.</summary>
+/// <summary>Only declared string leaves participate. Paths are JSON Pointers with * at array positions.</summary>
 public static class ReferencePresentationSchema
 {
     public static (string Field, string Binding) Resolve(RuntimeExecutionToolMaterial tool, string jsonPointer)
@@ -49,27 +49,40 @@ public static class ReferencePresentationSchema
     public static string Escape(string name) =>
         name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
 
+    public static bool AcceptsReference(JsonElement? schema, bool includePresentation = false) =>
+        schema is { ValueKind: JsonValueKind.Object } leaf && StringPresentation.Eligible(leaf)
+        && (includePresentation && StringPresentation.Read(leaf) == "reference"
+            || leaf.TryGetProperty(StringPresentation.AcceptReference, out var flag) && flag.ValueKind == JsonValueKind.True);
+
+    public static bool HasReferenceFields(JsonElement? schema, bool includePresentation = false)
+    {
+        if (schema is not { ValueKind: JsonValueKind.Object } node) return false;
+        if (AcceptsReference(node, includePresentation)) return true;
+        if (node.TryGetProperty("items", out var item) && HasReferenceFields(item, includePresentation)) return true;
+        return node.TryGetProperty("properties", out var fields) && fields.ValueKind == JsonValueKind.Object
+            && fields.EnumerateObject().Any(field => HasReferenceFields(field.Value, includePresentation));
+    }
+
     /// <summary>Produce a client-only copy for an explicitly accepting destination.
     /// Always validate the resolved value against the unmodified business schema.</summary>
-    public static JsonElement Intermediate(JsonElement schema)
+    public static JsonElement Intermediate(JsonElement schema, bool includePresentation = false)
     {
         if (schema.ValueKind != JsonValueKind.Object) return schema;
         var copy = JsonNode.Parse(schema.GetRawText())!.AsObject();
-        Relax(copy);
+        Relax(copy, includePresentation);
         return JsonSerializer.SerializeToElement(copy);
     }
 
-    private static void Relax(JsonObject schema)
+    private static void Relax(JsonObject schema, bool includePresentation)
     {
-        if (schema[StringPresentation.AcceptReference] is JsonValue flag
-            && flag.TryGetValue<bool>(out var accepted) && accepted && StringPresentation.Eligible(JsonSerializer.SerializeToElement(schema)))
+        if (AcceptsReference(JsonSerializer.SerializeToElement(schema), includePresentation))
         {
             foreach (var keyword in new[] { "format", "pattern", "minLength", "maxLength", "enum" }) schema.Remove(keyword);
             return;
         }
         if (schema["properties"] is JsonObject properties)
             foreach (var field in properties)
-                if (field.Value is JsonObject child) Relax(child);
-        if (schema["items"] is JsonObject items) Relax(items);
+                if (field.Value is JsonObject child) Relax(child, includePresentation);
+        if (schema["items"] is JsonObject items) Relax(items, includePresentation);
     }
 }

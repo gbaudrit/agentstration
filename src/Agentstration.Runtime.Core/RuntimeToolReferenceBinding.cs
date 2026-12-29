@@ -6,7 +6,7 @@ namespace Agentstration.Runtime.Core;
 public static class RuntimeToolReferenceBinding
 {
     public static bool IsDeferredPlaceholder(JsonElement schema, JsonElement value) =>
-        value.ValueKind == JsonValueKind.String && TryGetAlias(value.GetString()!, out _) && AcceptsReference(schema);
+        value.ValueKind == JsonValueKind.String && TryGetAlias(value.GetString()!, out _) && ReferencePresentationSchema.AcceptsReference(schema);
 
     public static async Task<RuntimeToolResolvedInput> ResolveAsync(
         RuntimeReferenceRegistry? registry, RuntimeReferenceRun run, RuntimeExecutionToolMaterial tool,
@@ -20,7 +20,7 @@ public static class RuntimeToolReferenceBinding
             async (text, schema, _, token) =>
             {
                 if (!HasReferenceSyntax(text)) return text;
-                if (registry is null || !TryGetAlias(text, out var alias) || !AcceptsReference(schema))
+                if (registry is null || !TryGetAlias(text, out var alias) || !ReferencePresentationSchema.AcceptsReference(schema))
                     throw Unavailable();
 
                 if (!resolved.TryGetValue(alias, out var value))
@@ -34,12 +34,6 @@ public static class RuntimeToolReferenceBinding
             throw new RuntimeGovernedOperationException("reference_input_limit", "The resolved Tool input exceeds the allowed size.");
         return new(output, resolved.Values.Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray());
     }
-
-    private static bool AcceptsReference(JsonElement? schema) =>
-        RuntimeReferenceJson.Property(schema, "x-agentstration.acceptReference") is { ValueKind: JsonValueKind.True }
-        && (RuntimeReferenceJson.ReadString(schema, "type") == "string"
-            || RuntimeReferenceJson.Property(schema, "type") is { ValueKind: JsonValueKind.Array } types
-                && types.EnumerateArray().Any(type => type.ValueKind == JsonValueKind.String && type.GetString() == "string"));
 
     private static bool TryGetAlias(string text, out string alias)
     {

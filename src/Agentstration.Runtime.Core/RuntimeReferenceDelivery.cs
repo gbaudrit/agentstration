@@ -11,6 +11,9 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
 {
     public const string UnavailableValue = "[unavailable]";
 
+    public static bool MayContainMarker(string serialized) => serialized.Contains("[[", StringComparison.Ordinal)
+        || serialized.Contains("\\u005B", StringComparison.OrdinalIgnoreCase);
+
     public RuntimeReferenceOutputReader Open(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
         Guid issuer, Guid recipient, Func<CancellationToken, ValueTask> authorizeRead)
     {
@@ -36,7 +39,7 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         RuntimeAssignmentTargetKind targetKind, string rootRunId, Guid issuer, Guid recipient,
         Func<CancellationToken, ValueTask> authorizeRead, CancellationToken cancellationToken)
     {
-        if (!input.GetRawText().Contains("[[", StringComparison.Ordinal)) return input;
+        if (!MayContainMarker(input.GetRawText())) return input;
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
         await WriteAsync(input);
@@ -77,7 +80,8 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
     }
 }
 
-public sealed class RuntimeReferenceOutputReader(Func<string, CancellationToken, Task<string?>> resolve)
+public sealed class RuntimeReferenceOutputReader(Func<string, CancellationToken, Task<string?>> resolve,
+    bool strictSyntax = false, bool requireResolution = false, bool acceptReferences = true)
 {
     private readonly RuntimeReferenceStream stream = new();
     private bool failed;
@@ -93,13 +97,17 @@ public sealed class RuntimeReferenceOutputReader(Func<string, CancellationToken,
                 cancellationToken.ThrowIfCancellationRequested();
                 if (item.Kind is null)
                     rendered.Append(item.Text);
-                else if (item.Kind == RuntimeReferenceKind.Value)
-                    rendered.Append(await resolve(item.Text, cancellationToken) ?? RuntimeReferenceDelivery.UnavailableValue);
                 else
-                    rendered.Append(RuntimeReferenceDelivery.UnavailableValue);
+                {
+                    var value = acceptReferences && item.Kind == RuntimeReferenceKind.Value
+                        ? await resolve(item.Text, cancellationToken) : null;
+                    if (value is null && requireResolution)
+                        throw new RuntimeGovernedOperationException("reference_output_unavailable", "A result reference cannot be delivered.");
+                    rendered.Append(value ?? RuntimeReferenceDelivery.UnavailableValue);
+                }
             }
         }
-        catch (RuntimeGovernedOperationException exception) when (exception.Code == "invalid_reference_marker")
+        catch (RuntimeGovernedOperationException exception) when (!strictSyntax && exception.Code == "invalid_reference_marker")
         {
             failed = true;
             rendered.Append(RuntimeReferenceDelivery.UnavailableValue);

@@ -33,7 +33,8 @@ public sealed partial class RuntimeWorkerAssignmentService(
     RuntimeAssignmentAvailabilitySignal availability,
     RuntimeAssignmentLeaseGuardRegistry leaseGuards,
     IRuntimeAssignmentProjection? configuredProjection = null,
-    IRuntimeAssignmentAdmission? admission = null)
+    IRuntimeAssignmentAdmission? admission = null,
+    RuntimeReferenceFinalizer? referenceFinalizer = null)
 {
     private const int MaximumEventPayloadLength = 2 * 1024 * 1024;
 
@@ -417,6 +418,15 @@ public sealed partial class RuntimeWorkerAssignmentService(
         CancellationToken cancellationToken)
     {
         EnsureAdmitted(proof);
+        if (referenceFinalizer is not null && command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded
+            && (await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken))?.Value is { } pending
+            && pending.CurrentAttempt?.TerminalEventId is null && pending.CancellationRequestedAt is null
+            && pending.State == RuntimeAssignmentState.Assigned
+            && await referenceFinalizer.RequiresValidationAsync(pending, command, cancellationToken))
+        {
+            var authorized = await AuthorizeAsync(proof, cancellationToken);
+            command = await referenceFinalizer.ValidateAsync(authorized.Assignment, command, cancellationToken);
+        }
         var result = await RetryAssignmentMutationAsync(() => assignments.CompleteAsync(proof, Digest(proof.OwnershipToken), command, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
         leaseGuards.Revoke(proof.WorkspaceId, proof.AssignmentId);
         await projection.ProjectTerminalAsync(result, cancellationToken);

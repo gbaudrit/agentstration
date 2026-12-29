@@ -275,7 +275,8 @@ public sealed partial class RuntimeWorkerExecutionService(
             {
                 Comparison = comparison,
                 ReferenceRun = flow is not ({ HasSecretInputs: true } or { HasProtectedPayloads: true })
-                    && agent.OutputSchema is null && agent.OutputContract is null
+                    && (agent.OutputSchema is null && agent.OutputContract is null
+                        || flow is null && ReferencePresentationSchema.HasReferenceFields(agent.OutputSchema, includePresentation: true))
                     ? new(assignment.ExecutionScopeRef, assignment.TargetRunId, assignment.Id, material.PrincipalId, assignment.TransientPayloads)
                     : null,
                 UserMessageOrigin = flow is null ? ReferenceOrigin.UserMessages : ReferenceOrigin.FlowInputs

@@ -97,6 +97,8 @@ public sealed record RuntimeRunProperties : IExecutionOriginRecord
     public required RuntimeAgentReference Agent { get; init; }
     public required RuntimeRunInput Input { get; init; }
     public required RuntimeExecutionOptions Execution { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BufferReferenceResponse { get; init; }
     public IReadOnlyList<RuntimeToolReference> DeferredTools { get; init; } = [];
     public RuntimeRunOrigin Origin { get; init; } = RuntimeRunOrigin.Api;
     public string Initiator { get; init; } = "local-user";
