@@ -206,6 +206,11 @@ assistant history, ordinary Tool results and eligible Context Provider text.
 Prepared context stays out of retained prompts and comparisons. A simulator
 setting for an origin cannot make an excluded source eligible.
 
+A governed Query can reference returned text fields from a retained direct
+acquisition or an eligible native member of a structured Snapshot. Resolution
+rechecks the exact page and current access. Standalone Store queries and
+materialized acquisition pages fall outside this path.
+
 A protected Projection can produce a relative marker such as `[[d:/NAME_1]]`.
 The server qualifies an observed native occurrence as `[[d:alias/NAME_1]]`
 only for the matching document, Snapshot, Tool call and excerpt range.
