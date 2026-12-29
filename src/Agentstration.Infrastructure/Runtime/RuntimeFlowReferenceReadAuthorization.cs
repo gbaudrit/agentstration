@@ -9,20 +9,22 @@ namespace Agentstration.Infrastructure.Runtime;
 internal sealed class RuntimeFlowReferenceReadAuthorization(IFlowRepository flows, IFlowRunExecutionScope executionScopes,
     FlowRunService flowService) : IRuntimeFlowReferenceReadAuthorization
 {
-    public async Task<bool> CanReadAsync(ResourceScopeRef scope, string runId, Guid recipient, CancellationToken cancellationToken)
+    public async Task<Func<IDisposable>?> AuthorizeAsync(ResourceScopeRef scope, string runId, Guid recipient, CancellationToken cancellationToken)
     {
         var candidate = await flows.GetRunExactAsync(scope, runId, cancellationToken);
-        if (candidate?.Value is not { } flow || flow.Scope.PrincipalId != recipient || flow.Status == FlowRunStatus.Cancelled)
-            return false;
+        if (candidate?.Value is not { } flow || flow.ExecutionScopeRef != scope
+            || flow.Scope.PrincipalId != recipient || flow.Status == FlowRunStatus.Cancelled)
+            return null;
         var reader = flow.Scope with { Delegation = flow.VerifiedOrigin?.Delegation };
         try
         {
             await executionScopes.ValidateReadAsync(reader, cancellationToken);
-            return await flowService.CanPresentPayloadAsync(flow, reader, cancellationToken);
+            return await flowService.CanPresentPayloadAsync(flow, reader, cancellationToken)
+                ? () => executionScopes.Enter(reader) : null;
         }
         catch (FlowValidationException)
         {
-            return false;
+            return null;
         }
     }
 }

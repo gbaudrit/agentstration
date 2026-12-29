@@ -63,13 +63,20 @@ internal static class RuntimeReferenceEndpoints
             var values = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var item in request.References)
             {
-                var value = (string?)null;
-                if (item.Handle.Length == 38 && item.Handle.StartsWith("[[v:", StringComparison.Ordinal)
-                    && item.Handle.EndsWith("]]", StringComparison.Ordinal) && await IsAuthorizedAsync())
+                token.ThrowIfCancellationRequested();
+                string? value = null;
+                if (ParseLookup(item.Handle) is { } reference && await AuthorizeReadAsync() is { } enter)
                 {
-                    if (!values.TryGetValue(item.Handle, out value))
+                    if (reference.Kind == RuntimeReferenceKind.Document)
                     {
-                        value = await registry.ResolveAsync(run, item.Handle[4..^2], token);
+                        // Each document disclosure reopens its exact publication under the
+                        // recipient's current grants. A repeat cannot reuse a previous disclosure.
+                        using var recipient = enter();
+                        value = await registry.ResolveDocumentAsync(run, reference.Text, request.RecipientId, null, token);
+                    }
+                    else if (!values.TryGetValue(item.Handle, out value))
+                    {
+                        value = await registry.ResolveAsync(run, reference.Text, token);
                         values.Add(item.Handle, value);
                     }
                 }
@@ -78,18 +85,17 @@ internal static class RuntimeReferenceEndpoints
 
             return Results.Ok(new RuntimeReferenceResolutionResponse(results));
 
-            async Task<bool> IsAuthorizedAsync()
+            async Task<Func<IDisposable>?> AuthorizeReadAsync()
             {
-                if (request.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun)
-                {
-                    var stored = await runs.GetExactAsync(request.Scope, request.RootRunId, token);
-                    if (stored?.Value.Scope is not { } scope || scope.PrincipalId != request.RecipientId
-                        || stored.Value.Status.State == RuntimeRunState.Cancelled) return false;
-                    await runtimeScopes.ValidateReadAsync(scope with { Delegation = stored.Value.Properties.VerifiedOrigin?.Delegation }, token);
-                    return true;
-                }
-
-                return await flowReads.CanReadAsync(request.Scope, request.RootRunId, request.RecipientId, token);
+                if (request.TargetKind == RuntimeAssignmentTargetKind.FlowRun)
+                    return await flowReads.AuthorizeAsync(request.Scope, request.RootRunId, request.RecipientId, token);
+                var stored = await runs.GetExactAsync(request.Scope, request.RootRunId, token);
+                if (stored?.Value.Scope is not { } scope || scope.ScopeRef != request.Scope
+                    || scope.PrincipalId != request.RecipientId || stored.Value.Status.State == RuntimeRunState.Cancelled)
+                    return null;
+                var reader = scope with { Delegation = stored.Value.Properties.VerifiedOrigin?.Delegation };
+                await runtimeScopes.ValidateReadAsync(reader, token);
+                return () => runtimeScopes.Enter(reader);
             }
         }
         catch (Exception exception) when (exception is RuntimeRunValidationException or RuntimeGovernedOperationException)
@@ -103,6 +109,20 @@ internal static class RuntimeReferenceEndpoints
         catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return Problem(StatusCodes.Status504GatewayTimeout, "reference_deadline_exceeded");
+        }
+    }
+
+    private static RuntimeReferenceFragment? ParseLookup(string handle)
+    {
+        if (!handle.StartsWith("[[", StringComparison.Ordinal)) return null;
+        try
+        {
+            return new RuntimeReferenceStream().Read(handle, final: true) is
+                [{ Kind: RuntimeReferenceKind.Document or RuntimeReferenceKind.Value } marker] ? marker : null;
+        }
+        catch (RuntimeGovernedOperationException exception) when (exception.Code == "invalid_reference_marker")
+        {
+            return null;
         }
     }
 

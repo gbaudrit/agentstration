@@ -44,10 +44,10 @@ internal sealed class RuntimeReferenceResolutionTransport(RuntimeReferenceHttpCl
 {
     public bool IsConfigured => options.CurrentValue.ParseOrigin() is not null;
 
-    public async Task<string?> ResolveValueAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
-        Guid recipient, string alias, CancellationToken cancellationToken)
+    public async Task<string?> ResolveAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
+        Guid recipient, string handle, CancellationToken cancellationToken)
     {
-        var request = new RuntimeReferenceResolutionRequest(scope, rootRunId, recipient, [new($"[[v:{alias}]]", "")])
+        var request = new RuntimeReferenceResolutionRequest(scope, rootRunId, recipient, [new(handle, "")])
         { TargetKind = targetKind };
         try
         {

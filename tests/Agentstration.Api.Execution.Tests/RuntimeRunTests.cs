@@ -454,6 +454,7 @@ public sealed class RuntimeRunTests
     [TestMethod]
     public async Task RuntimeReferenceHttpRegistrationFencesWorkersAndReplaysOrderedHandles()
     {
+        HttpMessageInvoker? localAuthority = null;
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -461,10 +462,17 @@ public sealed class RuntimeRunTests
             builder.UseSetting("Agentstration:RuntimeReferences:Transport:Origin", "https://localhost:5103");
             builder.UseSetting("Agentstration:RuntimeReferences:Transport:InternalPort", "5103");
             builder.ConfigureTestServices(services =>
-                services.AddSingleton<IStartupFilter, RuntimeReferenceTestListener>());
+            {
+                services.AddSingleton<IStartupFilter, RuntimeReferenceTestListener>();
+                services.Replace(ServiceDescriptor.Singleton<IRuntimeDocumentDisclosure, RecipientDocumentDisclosure>());
+                services.AddHttpClient<RuntimeReferenceHttpClient>()
+                    .ConfigurePrimaryHttpMessageHandler(() => new ReferenceTestLoopback(() => localAuthority!));
+            });
             AwpTestWorker.Configure(builder);
         });
         using var user = factory.CreateClient();
+        using var loopback = new HttpMessageInvoker(factory.Server.CreateHandler());
+        localAuthority = loopback;
         var agent = await user.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert");
         Assert.IsNotNull(agent);
         var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
@@ -520,23 +528,36 @@ public sealed class RuntimeRunTests
 
         var policies = factory.Services.GetRequiredService<IRuntimeReferencePolicies>();
         var policy = await policies.ReadAsync(ResourceScopeRef.Instance, default);
-        await policies.WriteAsync(ResourceScopeRef.Instance, policy.Revision, policy.Local with { IssuanceEnabled = false }, default);
-        Assert.AreEqual("reference_issuance_disabled", (await RejectedAsync(request)).Code);
         var registry = factory.Services.GetRequiredService<RuntimeReferenceRegistry>();
         var bag = new RuntimeReferenceRun(proof.ExecutionScopeRef, run.Value.Id, proof.AssignmentId, current.PrincipalId, false);
+        var documentHandle = await IssueDocumentAsync(registry, bag, current, policy);
+        await policies.WriteAsync(ResourceScopeRef.Instance, policy.Revision, policy.Local with { IssuanceEnabled = false }, default);
+        Assert.AreEqual("reference_issuance_disabled", (await RejectedAsync(request)).Code);
         Assert.AreEqual(first.Value, await registry.ResolveAsync(bag, registered[0].Handles[0][4..^2], default));
 
         var resolution = new RuntimeReferenceResolutionRequest(proof.ExecutionScopeRef, run.Value.Id, current.PrincipalId,
-            [new(registered[0].Handles[0], "/first"), new(registered[0].Handles[2], "/second"), new("[[s:prohibited]]", "/third")])
+        [
+            new(registered[0].Handles[0], "/first"),
+            new(documentHandle, "/document"),
+            new(registered[0].Handles[2], "/second"),
+            new(documentHandle, "/relocated"),
+            new("[[s:prohibited]]", "/third")
+        ])
         { TargetKind = RuntimeAssignmentTargetKind.RuntimeRun };
         using var unsignedResolution = await user.PostAsJsonAsync(new Uri("https://localhost:5103" + RuntimeReferenceTransport.ResolvePath), resolution);
         Assert.AreEqual(HttpStatusCode.Unauthorized, unsignedResolution.StatusCode);
         var response = await client.ResolveAsync(resolution, SignResolution(resolution), default);
-        Assert.HasCount(3, response.Results);
+        Assert.HasCount(5, response.Results);
         Assert.AreEqual(first.Value, response.Results[0].Value);
-        Assert.AreEqual(first.Value, response.Results[1].Value);
-        Assert.IsNull(response.Results[2].Value);
-        Assert.AreEqual("reference_unavailable", response.Results[2].ErrorCode);
+        Assert.AreEqual(RecipientDocumentDisclosure.Value, response.Results[1].Value);
+        Assert.AreEqual(first.Value, response.Results[2].Value);
+        foreach (var unavailable in response.Results.Skip(3))
+        {
+            Assert.IsNull(unavailable.Value);
+            Assert.AreEqual("reference_unavailable", unavailable.ErrorCode);
+        }
+        var disclosure = (RecipientDocumentDisclosure)factory.Services.GetRequiredService<IRuntimeDocumentDisclosure>();
+        Assert.AreEqual(2, disclosure.Reads); // The document grant changes after its first disclosure.
         var foreignRecipient = resolution with { RecipientId = Guid.NewGuid() };
         var denied = await client.ResolveAsync(foreignRecipient, SignResolution(foreignRecipient), default);
         Assert.IsTrue(denied.Results.All(item => item.Value is null && item.ErrorCode == "reference_unavailable"));
@@ -545,6 +566,13 @@ public sealed class RuntimeRunTests
         Assert.AreEqual(HttpStatusCode.Unauthorized, changed.StatusCode);
         using var resolveIngress = await user.PostAsJsonAsync(RuntimeReferenceTransport.ResolvePath, resolution);
         Assert.AreEqual(HttpStatusCode.NotFound, resolveIngress.StatusCode);
+        Assert.AreEqual(2, disclosure.Reads);
+        disclosure.AvailableReads = 3;
+        var delivery = factory.Services.GetRequiredService<RuntimeReferenceDelivery>();
+        var reader = delivery.Open(bag.Scope, RuntimeAssignmentTargetKind.RuntimeRun, bag.RootRunId,
+            bag.PrincipalId, bag.PrincipalId, _ => ValueTask.CompletedTask);
+        Assert.AreEqual(RecipientDocumentDisclosure.Value, await reader.ReadAsync(documentHandle, final: true, default));
+        Assert.AreEqual(3, disclosure.Reads);
 
         RuntimeReferenceHttpAuthentication SignResolution(RuntimeReferenceResolutionRequest value) => (message, _, token) =>
         {
@@ -568,10 +596,67 @@ public sealed class RuntimeRunTests
             app.Use(async (context, proceed) =>
             {
                 context.Connection.LocalPort = context.Request.Host.Port ?? 0;
+                if (context.Request.Path == RuntimeReferenceTransport.ResolvePath)
+                    context.Request.Headers["X-Agentstration-Workspace"] = Guid.Empty.ToString("D");
                 await proceed(context);
             });
             next(app);
         };
+    }
+
+    private sealed class ReferenceTestLoopback(Func<HttpMessageInvoker> target) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            target().SendAsync(request, cancellationToken);
+    }
+
+    private sealed class RecipientDocumentDisclosure(ICurrentRequestContext current) : IRuntimeDocumentDisclosure
+    {
+        public const string Value = "https://example.test/authorized-document";
+        public int Reads { get; private set; }
+        public int AvailableReads { get; set; } = 1;
+
+        public Task<string?> ResolveAsync(RuntimeDocumentRead read, string fragment, Guid recipient,
+            Guid? destinationTool, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Assert.IsTrue(current.IsInitialized);
+            Assert.AreEqual(read.Tenant, current.Current.TenantId);
+            Assert.AreEqual(read.Workspace, current.Current.WorkspaceId);
+            Assert.AreEqual(recipient, current.Current.PrincipalId);
+            Assert.IsNull(destinationTool);
+            return Task.FromResult<string?>(++Reads <= AvailableReads ? Value : null);
+        }
+    }
+
+    private static async Task<string> IssueDocumentAsync(RuntimeReferenceRegistry registry, RuntimeReferenceRun run,
+        RequestContext recipient, ReferencePolicySnapshot policy)
+    {
+        const string unqualified = "[[d:/URL_1]]";
+        const string callId = "synthetic-document-call";
+        var tool = new RuntimeExecutionToolMaterial("native", ResourceNamespace.Default, "native", null,
+            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null) { Uid = Guid.NewGuid() };
+        var agent = new RuntimeExecutionAgentMaterial("id", "participant", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
+        var result = JsonSerializer.SerializeToElement(new { excerpt = unqualified });
+        using (var capture = RuntimeDocumentReadCapture.Begin())
+        {
+            RuntimeDocumentReadCapture.Observe(result,
+                [new(recipient.TenantId, recipient.WorkspaceId, recipient.PrincipalId, run.Scope.Value,
+                    ResourceNamespace.Default.Value, "projection", Guid.NewGuid(), "publication", Guid.NewGuid(), "artifact",
+                    "digest", "mapping", "builtin.url", "/excerpt", 0, unqualified.Length, [new(0, "URL_1")], true)]);
+            await capture.CompleteAsync(registry, run, agent, tool, null, RuntimeToolCallIdentity.FromModelCallId(callId), result, default);
+        }
+        var input = new RuntimeModelInput([
+            new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall(callId, tool.Name, tool.InputSchema)]),
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult(callId, result)])], []);
+        var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, run.RootRunId, run.RootRunId, Guid.NewGuid(),
+            Guid.NewGuid(), null, agent, false) { ReferenceRun = run, Policy = policy };
+        var transformed = await new RuntimeReferenceInputProcessor(registry).ProcessAsync(input, context, default);
+        var handle = ((RuntimeGovernedModelToolResult)transformed.Messages[1].Contents[0]).Result.GetProperty("excerpt").GetString()!;
+        Assert.AreNotEqual(unqualified, handle);
+        Assert.AreEqual(RuntimeReferenceKind.Document, new RuntimeReferenceStream().Read(handle, final: true).Single().Kind);
+        return handle;
     }
 
     [TestMethod]

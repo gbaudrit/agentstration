@@ -8,15 +8,16 @@ namespace Agentstration.Runtime.Core;
 
 public interface IRuntimeFlowReferenceReadAuthorization
 {
-    Task<bool> CanReadAsync(ResourceScopeRef scope, string runId, Guid recipient, CancellationToken cancellationToken);
+    // Execute the returned scope opener in the caller's async context after authorizing the persisted Run.
+    Task<Func<IDisposable>?> AuthorizeAsync(ResourceScopeRef scope, string runId, Guid recipient, CancellationToken cancellationToken);
 }
 
 public interface IRuntimeReferenceReadTransport
 {
     bool IsConfigured { get; }
 
-    Task<string?> ResolveValueAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
-        Guid recipient, string alias, CancellationToken cancellationToken);
+    Task<string?> ResolveAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
+        Guid recipient, string handle, CancellationToken cancellationToken);
 }
 
 /// <summary>Renders ordinary references into a recipient-specific response copy.</summary>
@@ -38,8 +39,11 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         {
             if (issuer != recipient) return null;
             await authorizeRead(cancellationToken);
-            if (!document && transport?.IsConfigured == true)
-                return await transport.ResolveValueAsync(scope, targetKind, rootRunId, recipient, alias, cancellationToken);
+            if (transport?.IsConfigured == true)
+            {
+                var handle = document ? $"[[d:{alias}]]" : $"[[v:{alias}]]";
+                return await transport.ResolveAsync(scope, targetKind, rootRunId, recipient, handle, cancellationToken);
+            }
             var stored = await assignments.GetByTargetExactAsync(scope, targetKind, rootRunId, cancellationToken);
             if (stored is null) return null;
             try
