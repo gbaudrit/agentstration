@@ -195,6 +195,10 @@ namespace Agentstration.Runtime.Storage.PostgreSql.Migrations
                     b.Property<Guid?>("ActiveWorkerSessionId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("MetricsPayload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<string>("OwnershipTokenDigest")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");

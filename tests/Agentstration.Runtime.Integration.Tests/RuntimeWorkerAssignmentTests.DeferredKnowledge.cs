@@ -1,12 +1,99 @@
 using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 
 namespace Agentstration.Runtime.Tests;
 
 public sealed partial class RuntimeWorkerAssignmentTests
 {
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ToolStartSequenceCollisionCommitsExactlyOneAttempt(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        var collision = new ConcurrentEventWriter();
+        await using var fixture = await database.OpenAsync(collision);
+        await fixture.CreateAssignmentAsync();
+        var scope = ResourceScopeRef.Workspace(Workspace.Value);
+        var manager = new RuntimeRunStateManager(fixture.Runs, fixture.Clock);
+        var context = new ToolExecutionContext
+        {
+            OwnerKind = ToolExecutionOwnerKind.RuntimeRun,
+            WorkspaceId = Workspace,
+            RunId = fixture.RunId,
+            ToolId = "search",
+            ToolName = "Search",
+            ToolCallId = "call",
+            InvocationId = "invocation"
+        };
+        var now = fixture.Clock.GetUtcNow();
+        var competitor = Guid.NewGuid();
+        collision.Append = () => fixture.Runs.AppendEventAsync(new()
+        {
+            ScopeRef = scope,
+            RunId = fixture.RunId,
+            EventId = competitor,
+            Kind = RuntimeRunEventKind.ModelCallCompleted,
+            ModelCall = new(competitor, "agent", null, now, true, false, false, new(1, 2, 3)),
+            Timestamp = now
+        }, default);
+        await manager.ProjectToolCallAsync(scope, fixture.RunId, new ToolExecutionStarted(context, now), default);
+        await manager.ProjectToolCallAsync(scope, fixture.RunId, new ToolExecutionCompleted(context, now, TimeSpan.Zero), default);
+
+        var stored = await fixture.Runs.GetExactAsync(scope, fixture.RunId, default);
+        Assert.AreEqual(1, stored!.Value.Status.ToolCalls.Single().Attempt);
+        var metrics = await fixture.Runs.ReadMetricsExactAsync(scope, fixture.RunId, default);
+        Assert.IsTrue(metrics.IsComplete);
+        var winningSequence = metrics.Observations.Single(entry => entry.EventId == competitor).Sequence;
+        var started = metrics.Observations.Single(entry => entry.Kind == RuntimeRunEventKind.ToolCallStarted);
+        Assert.AreEqual(winningSequence + 1, started.Sequence);
+        Assert.AreEqual(1, started.ToolCall!.Attempt);
+        Assert.AreEqual(1, metrics.Observations.Single(entry => entry.Kind == RuntimeRunEventKind.ToolCallCompleted).ToolCall!.Attempt);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DeletingAgentRunKeepsSameNamedFlowAssignmentAndMetrics(bool postgres)
+    {
+        await using var database = await DeferredTestDatabase.CreateAsync(postgres);
+        await using var fixture = await database.OpenAsync();
+        await fixture.CreateAssignmentAsync();
+        var scope = ResourceScopeRef.Workspace(Workspace.Value);
+        var claim = await fixture.ClaimRequiredAsync();
+        await fixture.Service.CompleteAsync(claim.Ownership, new(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid()), default);
+        var flow = await fixture.Service.CreateExactAsync(scope, null, RuntimeAssignmentTargetKind.FlowRun,
+            fixture.RunId, "microsoft-agent-framework", "1.0", "1.0", "flow-material", "sha256:flow", default);
+        var agent = await fixture.Runs.GetExactAsync(scope, fixture.RunId, default);
+        Assert.IsNotNull(agent);
+        var otherScope = agent.Value.Scope with { WorkspaceId = new(Guid.NewGuid()) };
+        var other = otherScope.ScopeRef;
+        await fixture.Runs.CreateAsync(agent.Value with { WorkspaceId = otherScope.WorkspaceId, Scope = otherScope }, default);
+        var foreign = await fixture.Service.CreateExactAsync(other, null, RuntimeAssignmentTargetKind.RuntimeRun,
+            fixture.RunId, "microsoft-agent-framework", "1.0", "1.0", "other-material", "sha256:other", default);
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => fixture.Runs.UpdateWithEventAsync(agent.Value, agent.ETag,
+            new()
+            {
+                ScopeRef = other,
+                RunId = fixture.RunId,
+                EventId = Guid.NewGuid(),
+                Kind = RuntimeRunEventKind.StatusChanged,
+                Timestamp = fixture.Clock.GetUtcNow()
+            }, default));
+        await fixture.Runs.DeleteExactAsync(scope, fixture.RunId, agent.ETag, default);
+        Assert.IsNull(await fixture.Assignments.GetExactAsync(scope, fixture.AssignmentId, default));
+        Assert.IsNull(await fixture.Assignments.ReadAssignmentMetricsExactAsync(scope, RuntimeAssignmentTargetKind.RuntimeRun, fixture.RunId, default));
+        Assert.IsNotNull(await fixture.Assignments.GetExactAsync(scope, flow.Value.Id, default));
+        var retained = await fixture.Assignments.ReadAssignmentMetricsExactAsync(scope, RuntimeAssignmentTargetKind.FlowRun, fixture.RunId, default);
+        Assert.AreEqual(flow.Value.Id, retained!.Id);
+        Assert.IsNotNull(await fixture.Assignments.GetExactAsync(other, foreign.Value.Id, default));
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -65,7 +152,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             Assert.IsNull(await first.ClaimAsync(initial.Ownership.WorkerId.Value, initial.Ownership.WorkerSessionId.Value));
         }
 
-        await using var restarted = await database.OpenAsync();
+        var collision = new ConcurrentEventWriter();
+        await using var restarted = await database.OpenAsync(collision);
         var stored = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
         Assert.AreEqual(work.CallId, stored.Value.DeferredBatch!.Calls.Single().CallId);
         Assert.IsTrue(stored.Value.Checkpoints.Any(value => value.CheckpointId == work.CheckpointId));
@@ -77,6 +165,20 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var completed = claimed with { ProtectedResult = "protected-result", LeaseExpiresAt = null };
         Assert.IsFalse(await restarted.Assignments.TryUpdateDeferredToolAsync(locked, completed with { ExecutionId = Guid.NewGuid() },
             RuntimeAssignmentState.Pending, now, default));
+        // Win the same journal sequence between staging the deferred result and committing it.
+        // Test a conflict on both the journal and the sparse measurement key.
+        var competingId = Guid.NewGuid();
+        collision.Append = () => restarted.Runs.AppendEventAsync(new()
+        {
+            RunId = runId,
+            ScopeRef = initial.Assignment.ExecutionScopeRef,
+            EventId = competingId,
+            Timestamp = now,
+            Kind = outcome == RuntimeAssignmentTerminalOutcome.Succeeded
+                ? RuntimeRunEventKind.ResponseDelta : RuntimeRunEventKind.ModelCallCompleted,
+            ModelCall = outcome == RuntimeAssignmentTerminalOutcome.Succeeded ? null
+                : new(competingId, "agent", null, now, true, false, false, new(1, 2, 3))
+        }, default);
         Assert.IsTrue(await restarted.Assignments.TryUpdateDeferredToolAsync(locked, completed, RuntimeAssignmentState.Pending, now, default));
         Assert.IsFalse(await restarted.Assignments.TryUpdateDeferredToolAsync(locked, completed, RuntimeAssignmentState.Pending, now, default));
         var resumed = await restarted.ClaimRequiredAsync();
@@ -121,6 +223,25 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(expectedRunState, run.Status.State);
         Assert.AreEqual(command.Response, run.Status.Response);
         var events = await restarted.Runs.ListEventsAsync(Workspace, runId, 0, default);
+        var metrics = await restarted.Runs.ReadMetricsExactAsync(run.ExecutionScopeRef, runId, default);
+        Assert.IsTrue(metrics.IsComplete);
+        var competing = events.Single(entry => entry.EventId == competingId);
+        var publication = metrics.Observations.Single(entry => entry.DeferredTool?.CallNumber == 1);
+        Assert.AreEqual(competing.Sequence + 1, publication.Sequence);
+        Assert.AreEqual(work.Id, publication.EventId);
+        Assert.AreEqual(claimed.ExecutionId, publication.DeferredTool!.ExecutionId);
+        Assert.AreEqual(RuntimeToolCallIdentity.FromModelCallId(work.CallId), publication.DeferredTool.ModelToolCallId);
+        var summary = await restarted.Assignments.ReadAssignmentMetricsExactAsync(run.ExecutionScopeRef,
+            RuntimeAssignmentTargetKind.RuntimeRun, runId, default);
+        Assert.IsNotNull(summary);
+        Assert.AreEqual(1, summary.Suspensions);
+        Assert.AreEqual(claimed.ExecutionId, summary.DeferredBatch!.Calls.Single().ExecutionId);
+        Assert.DoesNotContain("protected-", JsonSerializer.Serialize(summary));
+        var deferred = metrics.Observations.Where(entry => entry.DeferredTool is not null).ToArray();
+        Assert.HasCount(3, deferred); // Suspension, publication and resumption.
+        CollectionAssert.AreEqual(events.Where(entry => entry.DeferredTool is not null).Select(entry => entry.DeferredTool).ToArray(),
+            deferred.Select(entry => entry.DeferredTool).ToArray());
+        Assert.DoesNotContain("protected-", JsonSerializer.Serialize(metrics));
         Assert.IsTrue(events.Any(value => value.EventId == command.EventId && value.Kind == RuntimeRunEventKind.RunCompleted));
     }
 
@@ -488,6 +609,24 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(RuntimeRunState.Cancelled, cancelled.RunState);
     }
 
+    private sealed class ConcurrentEventWriter : SaveChangesInterceptor
+    {
+        public Func<Task>? Append { get; set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Append is { } append && eventData.Context!.ChangeTracker.Entries()
+                .Any(entry => entry.State == EntityState.Added && entry.Metadata.GetTableName() == "RuntimeRunEvents"))
+            {
+                Append = null;
+                await append();
+            }
+
+            return result;
+        }
+    }
+
     private sealed class DeferredTestDatabase(string address, string? server = null) : IAsyncDisposable
     {
         public static async Task<DeferredTestDatabase> CreateAsync(bool postgres)
@@ -505,10 +644,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
             return new(databaseName, connectionString);
         }
 
-        public Task<AssignmentFixture> OpenAsync() => server is null
-            ? AssignmentFixture.CreateAsync(address)
+        public Task<AssignmentFixture> OpenAsync(IInterceptor? interceptor = null) => server is null
+            ? AssignmentFixture.CreateAsync(address, interceptor: interceptor)
             : AssignmentFixture.CreateAsync(postgresConnectionString: new NpgsqlConnectionStringBuilder(server)
-            { Database = address, Pooling = false }.ConnectionString);
+            { Database = address, Pooling = false }.ConnectionString, interceptor: interceptor);
 
         public async ValueTask DisposeAsync()
         {
