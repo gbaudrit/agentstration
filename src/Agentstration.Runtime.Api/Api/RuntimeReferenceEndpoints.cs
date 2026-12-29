@@ -45,7 +45,7 @@ internal static class RuntimeReferenceEndpoints
         try
         {
             var request = await context.Request.ReadFromJsonAsync<RuntimeReferenceResolutionRequest>(token);
-            if (request is null || request.RecipientId == Guid.Empty || !Enum.IsDefined(request.TargetKind)
+            if (request is null || request.Scope == default || request.RecipientId == Guid.Empty || !Enum.IsDefined(request.TargetKind)
                 || string.IsNullOrWhiteSpace(request.RootRunId) || request.RootRunId.Length > 256
                 || request.References is not { Count: > 0 and <= RuntimeReferenceTransport.MaximumBatchSize }
                 || request.References.Any(item => item is null || item.Handle is null || item.Handle.Length > 512
