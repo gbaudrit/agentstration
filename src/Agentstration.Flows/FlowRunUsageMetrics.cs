@@ -97,6 +97,38 @@ public static class FlowRunUsageMetrics
         return calls.Values.ToArray();
     }
 
+    // AWP relays can carry a physical ID instead of the step name. Finalization
+    // has only this Run's projected events. The live reader can also verify
+    // the assignment. Never guess when the two sources disagree.
+    public static IReadOnlyList<FlowRunEvent> ResolveRelaySteps(IReadOnlyList<FlowRunEvent> events,
+        IEnumerable<(Guid Id, string Name)>? assignedSteps = null)
+    {
+        ILookup<Guid, string>? steps = null;
+        FlowRunEvent[]? resolved = null;
+        for (var index = 0; index < events.Count; index++)
+        {
+            var entry = events[index];
+            if (!IsToolActivity(entry.Type) || !Guid.TryParse(entry.StepId, out var id) || id == Guid.Empty) continue;
+            var physical = entry.StepExecutionId;
+            if (entry.Payload is { ValueKind: JsonValueKind.Object } payload
+                && payload.TryGetProperty("FlowStepId", out var value) && value.ValueKind == JsonValueKind.String)
+            {
+                if (!Guid.TryParse(value.GetString(), out var reported) || reported != id) continue;
+                physical ??= reported;
+            }
+            if (physical != id) continue;
+
+            steps ??= events.Where(item => item.StepExecutionId is not null && item.StepId is not null
+                    && item.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted or FlowRunEventType.StepRunFailed)
+                .Select(item => (Id: item.StepExecutionId!.Value, Name: item.StepId!))
+                .Concat(assignedSteps ?? []).Distinct().ToLookup(step => step.Id, step => step.Name);
+            if (steps[id].Count() != 1) continue;
+            resolved ??= events.ToArray();
+            resolved[index] = entry with { StepId = steps[id].Single() };
+        }
+        return resolved ?? events;
+    }
+
     public static bool ConsistentStepJournal(FlowRun run, IReadOnlyList<FlowRunEvent> events)
     {
         if (run.Steps.Any(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped

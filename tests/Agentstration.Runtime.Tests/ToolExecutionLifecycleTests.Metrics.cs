@@ -438,6 +438,68 @@ public sealed partial class ToolExecutionLifecycleTests
 
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow("named", FlowRunTokenUsageCoverage.Complete)]
+    [DataRow("physical", FlowRunTokenUsageCoverage.Complete)]
+    [DataRow("unknown", FlowRunTokenUsageCoverage.Partial)]
+    [DataRow("ambiguous", FlowRunTokenUsageCoverage.Partial)]
+    public async Task RelayCoverageAgreesWithFinalizedUsage(string scenario, FlowRunTokenUsageCoverage expected)
+    {
+        var scope = Run().Scope;
+        var id = Guid.NewGuid();
+        var usage = new FlowStepRunUsage(1, 14, 15);
+        var flow = ToolFlow(scope, new()
+        {
+            StepName = "collect",
+            StepType = "agent",
+            Status = FlowStepRunStatus.Succeeded,
+            UsageStepExecutionId = id,
+            Usage = usage
+        });
+        var relay = scenario == "unknown" ? Guid.NewGuid() : id;
+        var name = scenario == "named" ? "collect" : relay.ToString("D");
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            ToolCallId = "call:relay:1",
+            InvocationId = "inv:relay:1",
+            ToolId = "search",
+            FlowStepId = relay
+        });
+        var call = new FlowModelCall(Guid.NewGuid(), "agent", Guid.NewGuid(), flow.CreatedAt, true, true, false, usage)
+        { StepExecutionId = id };
+        List<FlowRunEvent> events =
+        [
+            new(scope.ScopeRef, flow.Id, 1, FlowRunEventType.StepRunStarted, "collect", null, flow.CreatedAt) { StepExecutionId = id },
+            new(scope.ScopeRef, flow.Id, 2, FlowRunEventType.ModelCallCompleted, "collect",
+                JsonSerializer.SerializeToElement(call, JsonSerializerOptions.Web), flow.CreatedAt) { StepExecutionId = id },
+            new(scope.ScopeRef, flow.Id, 3, FlowRunEventType.ToolCallStarted, name, payload, flow.CreatedAt),
+            new(scope.ScopeRef, flow.Id, 4, FlowRunEventType.ToolCallCompleted, name, payload, flow.CreatedAt),
+            new(scope.ScopeRef, flow.Id, 5, FlowRunEventType.StepRunCompleted, "collect",
+                JsonSerializer.SerializeToElement(new { usage }, JsonSerializerOptions.Web), flow.CreatedAt) { StepExecutionId = id }
+        ];
+        if (scenario == "ambiguous")
+        {
+            flow = flow with { Steps = [.. flow.Steps, new() { StepName = "input", StepType = "input", Status = FlowStepRunStatus.Succeeded }] };
+            events.Add(events[0] with { Sequence = 6, StepId = "input" });
+        }
+        var flows = new Mock<IFlowRepository>();
+        flows.Setup(value => value.GetRunExactAsync(scope.ScopeRef, flow.Id, default)).ReturnsAsync(new StoredFlowRun(flow, "v1", flow.CreatedAt));
+        flows.Setup(value => value.ReadMetricsExactAsync(scope.ScopeRef, flow.Id, default))
+            .ReturnsAsync(new ExecutionMetricProjection<FlowRunEvent>(events, true));
+        var finalized = await new FlowRunTokenUsageConsolidator(flows.Object).FinalizeAsync(flow, default);
+        Assert.AreEqual(expected, finalized.Direct.Coverage);
+        Assert.AreEqual(expected, finalized.Inclusive.Coverage);
+        Assert.AreEqual(15L, finalized.Direct.TotalTokens);
+        Assert.AreEqual(15L, finalized.Inclusive.TotalTokens);
+        var metrics = await Reader(Mock.Of<IRuntimeRunStore>(), scope, flows.Object)
+            .GetAsync(new(ExecutionRunKind.FlowRun, scope.ScopeRef, flow.Id), default);
+        Assert.IsNotNull(metrics);
+        Assert.AreEqual(15L, metrics.Tokens.Total.Value);
+        Assert.AreEqual(expected == FlowRunTokenUsageCoverage.Complete ? ExecutionMetricCoverage.Complete
+            : ExecutionMetricCoverage.Partial, metrics.Tokens.Total.Coverage);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     [DataRow(15, "identified", 15L, ExecutionMetricCoverage.Complete)]
     [DataRow(15, "absent", 15L, ExecutionMetricCoverage.Complete)]
     [DataRow(17, "identified", 15L, ExecutionMetricCoverage.Partial)]

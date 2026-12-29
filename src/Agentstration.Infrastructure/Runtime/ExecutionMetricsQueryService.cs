@@ -121,7 +121,8 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         }).ToArray();
         var assignment = await assignments.ReadAssignmentMetricsExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
             run.RootFlowRunId ?? run.Id, token);
-        events = ResolveRelaySteps(events, assignment, run.Id);
+        events = FlowRunUsageMetrics.ResolveRelaySteps(events, assignment?.StepExecutions
+            .Where(step => step.FlowRunId == run.Id).Select(step => (step.Id, step.StepDefinitionId)));
         var toolEvents = events.Where(entry => FlowRunUsageMetrics.IsToolActivity(entry.Type)).ToArray();
         var tools = toolEvents.Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
         var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent,
@@ -140,25 +141,6 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
             run, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
         { DeferredToolRuns = DeferredToolRuns(assignment, run.Id) };
-    }
-
-    // Relays can carry a physical step ID in place of its name. Resolve it
-    // within this Run before either the model or Tool coverage checks.
-    private static IReadOnlyList<FlowRunEvent> ResolveRelaySteps(IReadOnlyList<FlowRunEvent> events,
-        RuntimeAssignmentMetrics? assignment, string runId)
-    {
-        if (assignment is null || assignment.StepExecutions.Count == 0) return events;
-        var steps = assignment.StepExecutions.Where(step => step.FlowRunId == runId).ToLookup(step => step.Id);
-        FlowRunEvent[]? resolved = null;
-        for (var index = 0; index < events.Count; index++)
-        {
-            var entry = events[index];
-            if (!FlowRunUsageMetrics.IsToolActivity(entry.Type) || !Guid.TryParse(entry.StepId, out var id)
-                || ReadFlowTool(entry)?.StepExecutionId != id || steps[id].Count() != 1) continue;
-            resolved ??= events.ToArray();
-            resolved[index] = entry with { StepId = steps[id].Single().StepDefinitionId };
-        }
-        return resolved ?? events;
     }
 
     private static bool ConsistentDeferredResults(IReadOnlyList<RuntimeRunEvent> events, RuntimeAssignmentMetrics? assignment,

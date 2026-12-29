@@ -8,6 +8,7 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
     public async Task<FlowRunTokenUsage> FinalizeAsync(FlowRun run, CancellationToken cancellationToken)
     {
         var (events, complete) = await repository.ReadMetricsExactAsync(run.ExecutionScopeRef, run.Id, cancellationToken);
+        events = FlowRunUsageMetrics.ResolveRelaySteps(events);
         var observations = FlowRunUsageMetrics.ReadModelCalls(events, out var consistent);
         var callsByStep = observations.GroupBy(item => item.StepName ?? string.Empty, StringComparer.Ordinal).ToArray();
         var recordedSteps = callsByStep.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
