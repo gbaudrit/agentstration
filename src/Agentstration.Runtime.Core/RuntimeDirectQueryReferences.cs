@@ -17,7 +17,10 @@ public sealed record RuntimeDirectQueryRead(Guid Tenant, Guid Workspace, Guid Pr
 
 public sealed record RuntimeQuerySourceTool(ResourceScopeRef Scope, ResourceNamespace Namespace, string Name, Guid Uid, long Generation,
     Guid ProviderUid, long ProviderGeneration);
-public sealed record RuntimeAuthorizedQueryPage(JsonElement Documents, JsonElement? RowSchema);
+public sealed record RuntimeAuthorizedQueryPage(JsonElement Documents, JsonElement? RowSchema)
+{
+    public override string ToString() => "[authorized query page]";
+}
 
 public interface IRuntimeDirectQueryAuthority
 {

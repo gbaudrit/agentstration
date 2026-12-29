@@ -371,6 +371,7 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(tool.Definition.DisplayName, exposure.ToolDisplayName);
         Assert.IsNotNull(first.Result.DirectPageEvidence);
         Assert.DoesNotContain(first.Result.DirectPageEvidence, JsonSerializer.Serialize(first));
+        Assert.DoesNotContain(first.Result.DirectPageEvidence, first.ToString());
         var authority = factory.Services.GetRequiredService<IRuntimeDirectQueryAuthority>();
         var provider = tool.Definition.Provider;
         Assert.IsNotNull(provider);
@@ -384,6 +385,7 @@ public sealed partial class DataSourceDatasetTests
             first.Result.AcquisitionUid, first.Result.PublicationId, first.Result.DirectPageEvidence);
         var authorized = await authority.ReadAsync(evidence, sourceTool, default);
         Assert.IsNotNull(authorized);
+        Assert.DoesNotContain("Second", authorized.ToString());
         Assert.AreEqual("Second", authorized.Documents[0].GetProperty("value").GetProperty("title").GetString());
         Assert.IsFalse(authorized.Documents[0].GetProperty("value").TryGetProperty("privateNote", out _));
         Assert.IsNull(await authority.ReadAsync(evidence with { AcquisitionUid = Guid.NewGuid() }, sourceTool, default));
