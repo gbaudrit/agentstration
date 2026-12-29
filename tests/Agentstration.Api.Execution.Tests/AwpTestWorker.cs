@@ -4,6 +4,7 @@ using System.Text;
 using Agentstration.Awp.Abstractions;
 using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
+using Agentstration.Runtime.Api;
 using Agentstration.Secrets.Abstractions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -84,6 +85,10 @@ internal sealed class AwpTestWorker : IAsyncDisposable
                 [new(AwpRuntimeKinds.MicrosoftAgentFramework, "1.0", ["1.0", "1.1", "1.2", "1.4", "1.6", "1.7", "1.8"])])), default);
         return new AwpTestWorker(credential, client, processAssignments);
     }
+
+    public RuntimeReferenceHttpAuthentication ReferenceRegistrationAuthentication() =>
+        RuntimeReferenceAwpRegistrationAuthentication.Create(client.WorkerId.Value, client.SessionId.Value,
+            credential.CredentialId, credential.InstanceId, credential.Secret, TimeProvider.System);
 
     public Task<AwpClaimResponse> ClaimAsync(int maximumWaitSeconds = 5, CancellationToken cancellationToken = default) =>
         client.ClaimAsync(new(client.WorkerId, client.SessionId, 1, maximumWaitSeconds), cancellationToken);

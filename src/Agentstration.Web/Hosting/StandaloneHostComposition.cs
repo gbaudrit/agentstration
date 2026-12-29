@@ -11,6 +11,7 @@ using Agentstration.Models;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourcePlanning;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Api;
 using Agentstration.Runtime.Core;
 using Agentstration.Security.AspNetCoreIdentity;
 using Agentstration.Sources;
@@ -196,6 +197,7 @@ internal static class StandaloneHostCompositionExtensions
                 composition.GenAiObservability.HttpPayloadCapture.MaximumBodyLength);
         }
 
+        app.UseRuntimeReferenceInternalListener();
         app.UseRequestLocalization();
         if (!composition.ApiOnlyTesting) app.UseMiddleware<BootstrapStartupPageMiddleware>();
         app.Use(async (context, next) =>

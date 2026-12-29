@@ -75,6 +75,27 @@ A Worker can announce itself at `/api/awp/enrollment/announce`. A Platform admin
 
 Aspire and Compose may instead provision credentials as configuration entries under `Agentstration:AwpWorkerTrust:Credentials`. Each entry contains `WorkerId`, `CredentialId`, and `SharedKeyFile`, with optional `NotBefore`, `ExpiresAt`, and `Revoked`. The key file contains the opaque secret as a single line, must be at least 32 bytes, and must be mounted read-only with access limited to the server identity. A configured credential and a paired credential have identical AWP authority; neither grants Management CRUD, Workspace membership, generic Run enumeration, or Secret retrieval.
 
+#### Runtime reference registration transport
+
+The Runtime reference registration endpoint uses the same signed AWP Worker
+session and requires an active assignment attempt for the exact Run and scope.
+It accepts up to 64 values in a JSON body of up to 64 KiB. Replaying a logical
+registration reuses its handles and preserves occurrence order.
+
+Set `Agentstration:RuntimeReferences:Transport:InternalPort` to a dedicated Kestrel
+listener port to enable the reference routes. Bind that listener to a private
+interface and publish only the public listener through ingress. The server
+accepts reference calls only when the connection reached the configured local
+port. Without it the routes return 404. The routes are omitted from public
+OpenAPI and their bodies are excluded from HTTP diagnostic capture.
+
+Configure the typed Runtime client with
+`Agentstration:RuntimeReferences:Transport:Origin` set to the absolute HTTPS
+origin of the private listener. The client and server use
+`Agentstration:RuntimeReferences:Transport:TimeoutSeconds`, which defaults to 10
+and accepts values from 1 through 30. A deployment that explicitly allows an
+internal HTTP origin can set `AllowInsecureHttp` in the same section.
+
 Platform administrators link an existing Principal to an external identity through `/api/identity/principals/{principalId}/external-identities` or Console **Organization > Members > Member details**. Enter the exact case-sensitive `iss` and `sub` values emitted by the configured provider. The pair is instance-unique; the same subject from another issuer remains distinct. Agentstration rejects removal of the final authentication method and does not auto-link by email or auto-provision unknown logins. See [ADR-0047](../decisions/0047-external-identities-are-explicitly-linked-to-principals.md).
 
 Each Console API endpoint supports `ForwardSessionCookie`. It is `false` unless explicitly configured; the shipped standalone profile enables it because Management, Runtime, Work, and Flow APIs are routes of the same process. The handler forwards only the Agentstration application cookie to the exact configured origin, disables redirects, and transmits the resolved Workspace selection without bypassing membership or policy checks. Leave this option disabled for a remote API unless it is deliberately part of the same Web session boundary. Independently deployed APIs should use audience-bound Bearer access tokens instead. See [ADR-0043](../decisions/0043-console-api-session-propagation.md).

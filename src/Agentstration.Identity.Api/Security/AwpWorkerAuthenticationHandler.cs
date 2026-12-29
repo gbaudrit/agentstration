@@ -5,6 +5,7 @@ using Agentstration.Identity;
 using Agentstration.Identity.Contracts;
 using Agentstration.Security.Contracts;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.Extensions.Options;
 
 namespace Agentstration.Identity.Api.Security;
@@ -52,7 +53,8 @@ public sealed class AwpWorkerAuthenticationHandler(
 
         byte[] body;
         try { body = await ReadBodyAsync(options.MaximumBodyBytes, Context.RequestAborted); }
-        catch (InvalidOperationException) { return await FailAsync("body-too-large", workerId); }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException)
+        { return await FailAsync("body-too-large", workerId); }
         var actualHash = AwpWorkerAuthentication.HashContent(body);
         if (!CryptographicEquals(actualHash, suppliedHash)) return await FailAsync("content-hash-mismatch", workerId);
 
@@ -131,6 +133,8 @@ public sealed class AwpWorkerAuthenticationHandler(
 
     private async Task<byte[]> ReadBodyAsync(int maximumBodyBytes, CancellationToken cancellationToken)
     {
+        if (Context.GetEndpoint()?.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize is { } routeLimit)
+            maximumBodyBytes = (int)Math.Min(maximumBodyBytes, routeLimit);
         if (Request.ContentLength > maximumBodyBytes) throw new InvalidOperationException("The request body is too large.");
         Request.EnableBuffering(bufferThreshold: Math.Min(maximumBodyBytes, 65_536), bufferLimit: maximumBodyBytes);
         await using var buffer = new MemoryStream();

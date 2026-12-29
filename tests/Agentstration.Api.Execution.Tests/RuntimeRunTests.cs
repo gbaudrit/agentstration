@@ -15,11 +15,13 @@ using Agentstration.ResourceManagement.Contracts;
 using Agentstration.ResourceManagement.Storage.Sqlite;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Api;
 using Agentstration.Runtime.Contracts;
 using Agentstration.Runtime.Core;
 using Agentstration.Runtime.Local;
 using Agentstration.Runtime.Storage.Sqlite;
 using Agentstration.Work.Contracts;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -27,6 +29,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using AwpWorker = awpworker::Agentstration.Runtime.Worker.MicrosoftAgentFramework;
 
 namespace Agentstration.Runtime.Tests;
@@ -444,6 +447,99 @@ public sealed class RuntimeRunTests
             Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
             Assert.AreEqual("runtime_run_authorization_denied", denied.Code);
         }
+    }
+
+    [TestMethod]
+    public async Task RuntimeReferenceHttpRegistrationFencesWorkersAndReplaysOrderedHandles()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+            builder.UseSetting("Agentstration:RuntimeReferences:Transport:Origin", "https://localhost:5103");
+            builder.UseSetting("Agentstration:RuntimeReferences:Transport:InternalPort", "5103");
+            builder.ConfigureTestServices(services =>
+                services.AddSingleton<IStartupFilter, RuntimeReferenceTestListener>());
+            AwpTestWorker.Configure(builder);
+        });
+        using var user = factory.CreateClient();
+        var agent = await user.GetFromJsonAsync<AgentResource>("/api/agents/sql-expert");
+        Assert.IsNotNull(agent);
+        var current = await factory.Services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(default);
+        var scope = new RuntimeRunScope(current.TenantId, new(current.WorkspaceId), current.PrincipalId);
+        var run = await factory.Services.GetRequiredService<RuntimeRunService>().CreateAsync(scope,
+            new(agent.Name, agent.Generation), Input("test"), new(), RuntimeRunOrigin.Api, current.PrincipalId.ToString("D"), default);
+        await using var worker = await AwpTestWorker.StartAsync(factory, processAssignments: false);
+        var claim = await worker.ClaimAsync();
+        Assert.IsNotNull(claim.Assignment);
+        var session = worker.OpenSession(claim.Assignment, claim.ServerTime);
+        var context = session.Context;
+        var proof = new RuntimeAssignmentOwnershipProof
+        {
+            ScopeRef = ResourceScopeRef.Workspace(current.WorkspaceId),
+            WorkspaceId = new(current.WorkspaceId),
+            AssignmentId = new(context.AssignmentId.Value),
+            AttemptId = new(context.AttemptId.Value),
+            WorkerId = new(context.WorkerId.Value),
+            WorkerSessionId = new(context.SessionId.Value),
+            FencingGeneration = context.FencingGeneration,
+            OwnershipToken = context.OwnershipToken
+        };
+        var first = new RuntimeReferenceRegistrationItem(ReferenceOrigin.UserMessages, "messages/0", "https://example.test/one");
+        var second = first with { Location = "messages/1" };
+        var request = new RuntimeReferenceRegistrationRequest(proof, current.TenantId, run.Value.Id, [first, second, first]);
+
+        using var ingress = await user.PostAsJsonAsync(RuntimeReferenceTransport.RegisterPath, request);
+        Assert.AreEqual(HttpStatusCode.NotFound, ingress.StatusCode);
+        using var unauthenticated = await user.PostAsJsonAsync(new Uri("https://localhost:5103" + RuntimeReferenceTransport.RegisterPath), request);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+        using var http = new HttpClient(factory.Server.CreateHandler());
+        var client = new RuntimeReferenceHttpClient(http,
+            factory.Services.GetRequiredService<IOptionsMonitor<RuntimeReferenceTransportOptions>>(), TimeProvider.System);
+        var authenticate = worker.ReferenceRegistrationAuthentication();
+        var registered = await Task.WhenAll(client.RegisterAsync(request, authenticate, default),
+            client.RegisterAsync(request, authenticate, default));
+        CollectionAssert.AreEqual(registered[0].Handles.ToArray(), registered[1].Handles.ToArray());
+        Assert.HasCount(3, registered[0].Handles);
+        Assert.AreNotEqual(registered[0].Handles[0], registered[0].Handles[1]);
+        Assert.AreEqual(registered[0].Handles[0], registered[0].Handles[2]);
+
+        var foreignRun = await RejectedAsync(request with { RunId = "foreign" });
+        Assert.AreEqual(HttpStatusCode.Forbidden, foreignRun.StatusCode);
+        var workspace = Guid.NewGuid();
+        var foreignWorkspace = await RejectedAsync(request with
+        {
+            Ownership = proof with { WorkspaceId = new(workspace), ScopeRef = ResourceScopeRef.Workspace(workspace) }
+        });
+        Assert.AreEqual(HttpStatusCode.Forbidden, foreignWorkspace.StatusCode);
+        var stale = await RejectedAsync(request with { Ownership = proof with { FencingGeneration = proof.FencingGeneration + 1 } });
+        Assert.AreEqual("assignment_fencing_rejected", stale.Code);
+
+        var policies = factory.Services.GetRequiredService<IRuntimeReferencePolicies>();
+        var policy = await policies.ReadAsync(ResourceScopeRef.Instance, default);
+        await policies.WriteAsync(ResourceScopeRef.Instance, policy.Revision, policy.Local with { IssuanceEnabled = false }, default);
+        Assert.AreEqual("reference_issuance_disabled", (await RejectedAsync(request)).Code);
+        var registry = factory.Services.GetRequiredService<RuntimeReferenceRegistry>();
+        var bag = new RuntimeReferenceRun(proof.ExecutionScopeRef, run.Value.Id, proof.AssignmentId, current.PrincipalId, false);
+        Assert.AreEqual(first.Value, await registry.ResolveAsync(bag, registered[0].Handles[0][4..^2], default));
+
+        Task<RuntimeReferenceHttpException> RejectedAsync(RuntimeReferenceRegistrationRequest value) =>
+            Assert.ThrowsExactlyAsync<RuntimeReferenceHttpException>(() => client.RegisterAsync(value, authenticate, default));
+    }
+
+    private sealed class RuntimeReferenceTestListener : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            // TestServer has one in-memory listener. Model the local port of the connection before routing.
+            app.Use(async (context, proceed) =>
+            {
+                context.Connection.LocalPort = context.Request.Host.Port ?? 0;
+                await proceed(context);
+            });
+            next(app);
+        };
     }
 
     [TestMethod]
