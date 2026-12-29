@@ -529,6 +529,8 @@ public sealed class RuntimeRunTests
         var resolution = new RuntimeReferenceResolutionRequest(proof.ExecutionScopeRef, run.Value.Id, current.PrincipalId,
             [new(registered[0].Handles[0], "/first"), new(registered[0].Handles[2], "/second"), new("[[s:prohibited]]", "/third")])
         { TargetKind = RuntimeAssignmentTargetKind.RuntimeRun };
+        using var unsignedResolution = await user.PostAsJsonAsync(new Uri("https://localhost:5103" + RuntimeReferenceTransport.ResolvePath), resolution);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unsignedResolution.StatusCode);
         var response = await client.ResolveAsync(resolution, SignResolution(resolution), default);
         Assert.HasCount(3, response.Results);
         Assert.AreEqual(first.Value, response.Results[0].Value);
