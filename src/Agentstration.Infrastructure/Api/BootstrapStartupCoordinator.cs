@@ -4,6 +4,7 @@ using Agentstration.Extensions.Aep;
 using Agentstration.Extensions.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
@@ -29,7 +30,8 @@ public sealed class BootstrapStartupCoordinator(
     BootstrapStartupState startup,
     ILogger<BootstrapStartupCoordinator> logger,
     AdditionalSettingsSnapshot? additionalSettings = null,
-    BootstrapVersionHistory? versionHistory = null)
+    BootstrapVersionHistory? versionHistory = null,
+    RuntimeReferenceBootstrapInitialization? referenceInitialization = null)
 {
     private sealed record InitialApplication(
         IReadOnlyList<string> Profiles, string TargetLevel, IReadOnlyList<LoadedBootstrapProfile> Snapshot,
@@ -52,6 +54,8 @@ public sealed class BootstrapStartupCoordinator(
         var options = configuration.GetSection("Agentstration:Bootstrap").Get<DeclarativeBootstrapOptions>() ?? new();
         if (!options.InitialBootstrapEnabled)
         {
+            if (referenceInitialization is not null)
+                await referenceInitialization.BeginAsync(null, cancellationToken);
             await automaticEnrollment.ActivateAsync(cancellationToken);
             startup.MoveTo("finalization");
             return;
@@ -80,6 +84,16 @@ public sealed class BootstrapStartupCoordinator(
         }
         // Stable ordering preserves Core/file order inside each scope and phase.
         applications = applications.OrderBy(value => value.Snapshot[0].Summary.Scope).ToList();
+        if (referenceInitialization is not null)
+        {
+            var directives = applications.SelectMany(application => application.Snapshot)
+                .SelectMany(profile => profile.Resources)
+                .Where(source => source.Resource.Kind == RuntimeReferenceBootstrapManifest.DefaultsKind).Take(2).ToArray();
+            if (directives.Length > 1)
+                throw new BootstrapReferenceException("bootstrap_reference_duplicate", owner: ResourceScopeRef.Instance);
+            var defaults = directives.Length == 0 ? null : RuntimeReferenceBootstrapManifest.Defaults(directives[0].Resource);
+            await referenceInitialization.BeginAsync(defaults, cancellationToken);
+        }
 
         foreach (var application in applications)
             foreach (var profile in application.Snapshot)

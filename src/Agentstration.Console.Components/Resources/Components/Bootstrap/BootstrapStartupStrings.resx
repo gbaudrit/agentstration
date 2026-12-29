@@ -244,4 +244,14 @@
   <data name="DiscoveryFlowRun" xml:space="preserve"><value>Open the discovery Flow Run</value></data>
   <data name="FailureDiscoveryActorRequired" xml:space="preserve"><value>Operation discovery requires an authorized execution identity. Initial Bootstrap must create or retain a Platform administrator in its structure phase.</value></data>
   <data name="FailureDiscoveryTimeout" xml:space="preserve"><value>The discovery deadline expired. Check that a compatible Worker is connected and that the discovery provider is reachable, then retry Bootstrap. Dependent resources have not been applied.</value></data>
+  <data name="Diagnostic.bootstrap_reference_initial_only" xml:space="preserve"><value>Only the first Instance initialization can configure built-in reference rules.</value></data>
+  <data name="Diagnostic.bootstrap_reference_manifest_invalid" xml:space="preserve"><value>Check the structure and fields of the runtime reference declaration.</value></data>
+  <data name="Diagnostic.bootstrap_reference_policy_invalid" xml:space="preserve"><value>The declared detector or policy is invalid.</value></data>
+  <data name="Diagnostic.bootstrap_reference_reserved_id" xml:space="preserve"><value>This rule identifier is reserved for built-ins.</value></data>
+  <data name="Diagnostic.bootstrap_reference_duplicate" xml:space="preserve"><value>A declaration conflicts with an existing or planned identifier.</value></data>
+  <data name="Diagnostic.bootstrap_reference_conflict" xml:space="preserve"><value>An imposed reference policy prevents this change.</value></data>
+  <data name="Diagnostic.bootstrap_reference_preserved" xml:space="preserve"><value>The profile preserves the existing local setting.</value></data>
+  <data name="Diagnostic.bootstrap_reference_rule_unknown" xml:space="preserve"><value>The referenced rule is unavailable at the selected scope.</value></data>
+  <data name="Diagnostic.bootstrap_reference_target_invalid" xml:space="preserve"><value>The selected reference policy scope is unavailable.</value></data>
+  <data name="Diagnostic.bootstrap_reference_revision_changed" xml:space="preserve"><value>The reference policy changed during application. Preview it again.</value></data>
 </root>

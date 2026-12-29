@@ -244,4 +244,14 @@
   <data name="DiscoveryFlowRun" xml:space="preserve"><value>Ouvrir le Flow Run de découverte</value></data>
   <data name="FailureDiscoveryActorRequired" xml:space="preserve"><value>La découverte d’opérations nécessite une identité d’exécution autorisée. Le bootstrap initial doit créer ou conserver un administrateur de plateforme dans sa phase de structure.</value></data>
   <data name="FailureDiscoveryTimeout" xml:space="preserve"><value>Le délai de découverte est dépassé. Vérifiez qu’un Worker compatible est connecté et que le fournisseur de découverte est accessible, puis relancez le bootstrap. Les ressources dépendantes n’ont pas été appliquées.</value></data>
+  <data name="Diagnostic.bootstrap_reference_initial_only" xml:space="preserve"><value>Seule la première initialisation de l’instance peut configurer les règles de référence intégrées.</value></data>
+  <data name="Diagnostic.bootstrap_reference_manifest_invalid" xml:space="preserve"><value>Vérifiez la structure et les champs de la déclaration de référence d’exécution.</value></data>
+  <data name="Diagnostic.bootstrap_reference_policy_invalid" xml:space="preserve"><value>Le détecteur ou la politique déclarée est invalide.</value></data>
+  <data name="Diagnostic.bootstrap_reference_reserved_id" xml:space="preserve"><value>Cet identifiant de règle est réservé aux règles intégrées.</value></data>
+  <data name="Diagnostic.bootstrap_reference_duplicate" xml:space="preserve"><value>Une déclaration entre en conflit avec un identifiant existant ou planifié.</value></data>
+  <data name="Diagnostic.bootstrap_reference_conflict" xml:space="preserve"><value>Une politique de référence imposée empêche cette modification.</value></data>
+  <data name="Diagnostic.bootstrap_reference_preserved" xml:space="preserve"><value>Le profil préserve le réglage local existant.</value></data>
+  <data name="Diagnostic.bootstrap_reference_rule_unknown" xml:space="preserve"><value>La règle référencée est indisponible dans le périmètre sélectionné.</value></data>
+  <data name="Diagnostic.bootstrap_reference_target_invalid" xml:space="preserve"><value>Le périmètre de la politique de référence sélectionné est indisponible.</value></data>
+  <data name="Diagnostic.bootstrap_reference_revision_changed" xml:space="preserve"><value>La politique de référence a changé pendant l’application. Prévisualisez-la de nouveau.</value></data>
 </root>

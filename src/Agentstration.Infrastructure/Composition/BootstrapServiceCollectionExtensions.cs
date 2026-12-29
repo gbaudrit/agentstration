@@ -25,6 +25,11 @@ internal static class BootstrapServiceCollectionExtensions
         services.AddScoped<IBootstrapResourceHandler, ExtensionEnrollmentPolicyBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, ExtensionConfigurationBootstrapHandler>();
         services.AddScoped<IBootstrapResourceHandler, ResourceAccessPolicyBootstrapHandler>();
+        services.AddSingleton<RuntimeReferenceBootstrapInitialization>();
+        services.AddScoped<BootstrapRuntimeReferenceCatalog>();
+        services.AddScoped<IBootstrapResourceHandler, RuntimeReferenceDefaultsBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, RuntimeReferenceRuleBootstrapResourceHandler>();
+        services.AddScoped<IBootstrapResourceHandler, RuntimeReferencePolicyBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, TenantBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, WorkspaceBootstrapResourceHandler>();
         services.AddScoped<IBootstrapResourceHandler, PrincipalDefaultContextBootstrapResourceHandler>();

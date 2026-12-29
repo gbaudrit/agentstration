@@ -89,7 +89,7 @@ public sealed partial class DeclarativeBootstrapService(
         foreach (var profile in profiles)
         {
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target)
-            { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId };
+            { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId, FromStartup = startupTargetLevel is not null };
             foreach (var source in profile.Resources)
             {
                 BootstrapResourceDocument resource;
@@ -120,6 +120,8 @@ public sealed partial class DeclarativeBootstrapService(
                 }
                 try
                 {
+                    if (await handler.GetValidationFingerprintAsync(resource, operation, cancellationToken) is { } fingerprint)
+                        fingerprints.Add(fingerprint);
                     var original = resource;
                     var deferred = false;
                     if (resourcePreparation is not null)
@@ -220,13 +222,15 @@ public sealed partial class DeclarativeBootstrapService(
         foreach (var profile in loaded)
         {
             var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target)
-            { Inputs = selection.Inputs ?? [] };
+            { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId, FromStartup = startupTargetLevel is not null };
             foreach (var source in profile.Resources)
             {
                 var resource = ResolveResource(source, profile, bindings);
                 var resolved = await extensionPreparation.ResolveDocumentAsync(resource,
                     handlers[resource.Kind].ExtensionReferencePaths,
                     BootstrapExtensionReferencePreparation.ConsumerScope(operation), fingerprints, cancellationToken);
+                if (await handlers[resolved.Kind].GetValidationFingerprintAsync(resolved, operation, cancellationToken) is { } fingerprint)
+                    fingerprints.Add(fingerprint);
                 prepared.Add(source.Location, resolved);
                 if (resourcePreparation is not null)
                     _ = await resourcePreparation.PrepareAsync(resolved, operation, preparationPlanning, false, [], fingerprints, cancellationToken);
@@ -257,7 +261,7 @@ public sealed partial class DeclarativeBootstrapService(
             foreach (var (profile, index) in (archivedProfiles?.Profiles ?? loaded).Select((profile, index) => (profile, index)))
             {
                 var operation = new BootstrapResourceOperationContext(profile.Summary.Name, profile.DirectoryPath, profile.Summary.Scope, selection.Target, WaitForDependencies: phase == BootstrapStartupPhase.Resources || waitForDependencies)
-                { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId };
+                { Inputs = selection.Inputs ?? [], ActorPrincipalId = actorPrincipalId, FromStartup = startupTargetLevel is not null };
                 foreach (var source in profile.Resources)
                 {
                     cancellationToken.ThrowIfCancellationRequested();

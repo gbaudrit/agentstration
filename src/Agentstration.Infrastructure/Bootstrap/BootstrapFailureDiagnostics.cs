@@ -26,6 +26,7 @@ internal static class BootstrapFailureDiagnostics
             FlowValidationException value => ("validation", value.Code),
             ResourceGovernanceViolationException value => ("access", value.Code),
             AuthorizationDeniedException => ("access", "bootstrap_access_denied"),
+            BootstrapReferenceException value => ("validation", value.Code),
             KeyNotFoundException => ("dependency", "bootstrap_dependency_missing"),
             AepProtocolException { Code: "aep_discovery_timeout" } value => ("timeout", value.Code),
             TimeoutException value when value.Message == "bootstrap_discovery_timeout" => ("timeout", "bootstrap_discovery_timeout"),
