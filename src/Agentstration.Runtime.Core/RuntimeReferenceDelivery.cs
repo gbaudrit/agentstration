@@ -31,7 +31,10 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
     public RuntimeReferenceOutputReader Open(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
         Guid issuer, Guid recipient, Func<CancellationToken, ValueTask> authorizeRead)
     {
-        return new RuntimeReferenceOutputReader(async (alias, cancellationToken) =>
+        return new RuntimeReferenceOutputReader((alias, token) => ResolveAsync(alias, false, token),
+            resolveDocument: (alias, token) => ResolveAsync(alias, true, token));
+
+        async Task<string?> ResolveAsync(string alias, bool document, CancellationToken cancellationToken)
         {
             if (issuer != recipient) return null;
             await authorizeRead(cancellationToken);
@@ -41,14 +44,16 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
             if (stored is null) return null;
             try
             {
-                return await registry.ResolveAsync(new(scope, rootRunId, stored.Value.Id, issuer,
-                    stored.Value.TransientPayloads), alias, cancellationToken);
+                var run = new RuntimeReferenceRun(scope, rootRunId, stored.Value.Id, issuer, stored.Value.TransientPayloads);
+                return document
+                    ? await registry.ResolveDocumentAsync(run, alias, recipient, null, cancellationToken)
+                    : await registry.ResolveAsync(run, alias, cancellationToken);
             }
             catch (RuntimeGovernedOperationException failure) when (failure.Code == "reference_unavailable")
             {
                 return null;
             }
-        });
+        }
     }
 
     public async Task<JsonElement> RenderJsonAsync(JsonElement input, ResourceScopeRef scope,
@@ -97,7 +102,8 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
 }
 
 public sealed class RuntimeReferenceOutputReader(Func<string, CancellationToken, Task<string?>> resolve,
-    bool strictSyntax = false, bool requireResolution = false, bool acceptReferences = true)
+    bool strictSyntax = false, bool requireResolution = false, bool acceptReferences = true,
+    Func<string, CancellationToken, Task<string?>>? resolveDocument = null)
 {
     private readonly RuntimeReferenceStream stream = new();
     private bool failed;
@@ -115,8 +121,13 @@ public sealed class RuntimeReferenceOutputReader(Func<string, CancellationToken,
                     rendered.Append(item.Text);
                 else
                 {
-                    var value = acceptReferences && item.Kind == RuntimeReferenceKind.Value
-                        ? await resolve(item.Text, cancellationToken) : null;
+                    var resolver = item.Kind switch
+                    {
+                        RuntimeReferenceKind.Value => resolve,
+                        RuntimeReferenceKind.Document => resolveDocument,
+                        _ => null
+                    };
+                    var value = acceptReferences && resolver is not null ? await resolver(item.Text, cancellationToken) : null;
                     if (value is null && requireResolution)
                         throw new RuntimeGovernedOperationException("reference_output_unavailable", "A result reference cannot be delivered.");
                     rendered.Append(value ?? RuntimeReferenceDelivery.UnavailableValue);

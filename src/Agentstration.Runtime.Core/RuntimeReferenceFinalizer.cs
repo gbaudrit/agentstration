@@ -46,7 +46,9 @@ public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExe
                     if (!text.Contains("[[", StringComparison.Ordinal)) return text;
                     var output = new RuntimeReferenceOutputReader((alias, resolveToken) => registry.ResolveAsync(run, alias, resolveToken),
                         strictSyntax: true, requireResolution: validateContract, acceptReferences: !validateContract
-                            || ReferencePresentationSchema.AcceptsReference(field, includePresentation: true));
+                            || ReferencePresentationSchema.AcceptsReference(field, includePresentation: true),
+                        resolveDocument: (alias, resolveToken) => registry.ResolveDocumentAsync(run, alias,
+                            run.PrincipalId, null, resolveToken));
                     return await output.ReadAsync(text, final: true, ct);
                 }, token);
             if (rendered.GetRawText().Length > 2 * 1024 * 1024)

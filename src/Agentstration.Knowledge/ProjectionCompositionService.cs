@@ -361,6 +361,14 @@ public sealed class ProjectionCompositionService(
         if (resource.Definition.ProjectionParameters.ValueKind != JsonValueKind.Object
             || Encoding.UTF8.GetByteCount(resource.Definition.ProjectionParameters.GetRawText()) > KnowledgeProjectionService.MaximumParametersBytes)
             throw new KnowledgeSourceValidationException("knowledge_projection_parameters_invalid", "Automatic projection parameters must be a bounded JSON object.");
+        if (resource.Definition.ProtectedFragments is { } protection &&
+            (resource.Definition.Output is null || resource.Definition.StructuredOutput is not null ||
+                string.IsNullOrWhiteSpace(protection.Dictionary?.Name) || string.IsNullOrWhiteSpace(protection.RuleId) ||
+                protection.RuleId.Length > 63 || protection.Fields is not { Count: >= 1 and <= 32 } ||
+                protection.Fields.Any(string.IsNullOrWhiteSpace) ||
+                protection.Fields.Distinct(StringComparer.Ordinal).Count() != protection.Fields.Count))
+            throw new KnowledgeSourceValidationException("knowledge_protection_invalid",
+                "Protected fields require a dictionary, a rule and an owned JSON output.");
         if (resource.Definition.Lifecycle is { } lifecycle)
         {
             if (lifecycle.TimeToLive is { } ttl && (ttl <= TimeSpan.Zero || ttl > TimeSpan.FromDays(3650))

@@ -20,7 +20,7 @@ namespace Agentstration.Infrastructure.Knowledge;
 public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentRequestContext current,
     IRequestContextScopeFactory scopes, IAuthorizationService authorization, IResourceAccessPolicyService access,
     IStorageContentGateway content, IStoragePublicationGateway publications, TimeProvider clock, IFlowRepository flowRuns,
-    IStoreExecutionLeaseReader? executionLeases = null)
+    IStoreExecutionLeaseReader? executionLeases = null, KnowledgeProtectedFragments? fragments = null)
     : IDataSourceHistoryMaintenance, IKnowledgeHistoryMaintenance, IArtifactMaterializationAdmission
 {
     private long sweep = -1;
@@ -243,6 +243,11 @@ public sealed class SourceHistoryMaintenance(IResourceStore resources, ICurrentR
             var validationTarget = reference.Target with { Consumer = reference.Target.Consumer with { ConsumerScopeRef = Consumer() } };
             if (reference.Store is null) await content.ValidateAsync(validationTarget, ct);
             success &= await publications.RetireAsync(reference, ct);
+        }
+        if (success && snapshot.Artifacts.Any(a => a.ProtectedFragments is not null))
+        {
+            if (fragments is null) success = false;
+            else await fragments.RetireAsync(snapshot, ct);
         }
         var latest = await InWorkspaceAsync(() => resources.GetExactAsync<KnowledgeSnapshotObservedResource>(key, ct));
         if (latest is null || IsDesignated(latest.Value, snapshot.Uid)) return;

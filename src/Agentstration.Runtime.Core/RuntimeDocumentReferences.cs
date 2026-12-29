@@ -12,7 +12,7 @@ public sealed record RuntimeDocumentOccurrence(int Offset, string Name);
 public sealed record RuntimeDocumentRead(
     Guid Tenant, Guid Workspace, Guid Principal, string SourceScope, string Namespace, string Source, Guid SourceUid,
     string Snapshot, Guid SnapshotUid, string ArtifactId, string Sha256, string MappingId, string RuleId,
-    string Pointer, long Start, long End, RuntimeDocumentOccurrence[] Occurrences, bool CanDisclose);
+    string JsonPointer, long Start, long End, RuntimeDocumentOccurrence[] Occurrences, bool CanDisclose);
 
 public interface IRuntimeDocumentDisclosure
 {
@@ -92,7 +92,7 @@ public sealed partial class RuntimeReferenceRegistry
         var enabled = policy?.IssuanceEnabled == true && processor?.Activation.Enabled == true && processor.Contexts[origin].Enabled;
         return await RuntimeReferenceJson.MapStringsAsync(result.Result, tool.OutputSchema, async (text, _, pointer, token) =>
         {
-            var matches = reads.Where(read => read.Pointer == pointer).ToArray();
+            var matches = reads.Where(read => read.JsonPointer == pointer).ToArray();
             if (matches.Length != 1) return RuntimeReferenceStream.EscapeLiteral(text);
             var read = matches[0];
             var rule = policy?.Rules.SingleOrDefault(r => r.Rule.Id == read.RuleId);
@@ -114,7 +114,7 @@ public sealed partial class RuntimeReferenceRegistry
                             [new(Document, location, JsonSerializer.Serialize(read))], token);
                         alias = id[0][4..^2];
                     }
-                    rendered.Append($"[[d:{alias}/{occurrence.Name}]]");
+                    rendered.Append(System.Globalization.CultureInfo.InvariantCulture, $"[[d:{alias}/{occurrence.Name}]]");
                 }
                 else rendered.Append(RuntimeReferenceDelivery.UnavailableValue);
                 position = occurrence.Offset + literal.Length;

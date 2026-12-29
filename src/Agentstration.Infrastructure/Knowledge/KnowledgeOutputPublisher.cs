@@ -20,7 +20,8 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
     IArtifactDurableStore durable, IAuthorizationService authorization, ICurrentRequestContext current, IRequestContextScopeFactory scopes,
     IStoredArtifactRegistrar artifacts, IRuntimeExecutionStateStore executionStates, TimeProvider? clock = null, StorageContentOptions? options = null,
     IStructuredIngestion? ingestion = null, IStorePublicationQuery? queries = null, AscStructuredIngestionLimits? ingestionLimits = null,
-    ArtifactStorageReferenceLimits? referenceLimits = null, KnowledgeAccessOptions? knowledgeOptions = null) : IKnowledgeOutputPublisher
+    ArtifactStorageReferenceLimits? referenceLimits = null, KnowledgeAccessOptions? knowledgeOptions = null,
+    KnowledgeProtectedFragments? fragments = null) : IKnowledgeOutputPublisher
 {
     private const string PublicationStateType = "knowledge-projection-publication";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -40,6 +41,8 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
         var plan = projection.StructuredOutput;
         if (output is null && (plan is null || ingestion is null || queries is null))
             throw new KnowledgeProjectionException("knowledge_output_required", "An admitted output destination is required.");
+        if (source.Definition.ProtectedFragments is not null && (plan is not null || output is null))
+            throw new KnowledgeProjectionException("knowledge_protection_unsupported", "Protected output requires owned JSON records.");
         var consumer = current.AccessMode switch
         {
             ControlPlaneAccessMode.Instance => ResourceScopeRef.Instance,
@@ -134,6 +137,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 continue;
             }
 
+            KnowledgeFragmentReceipt? receiptEvidence = null;
             JsonElement[]? records = null;
             if (recordContract is null && mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
             {
@@ -150,6 +154,13 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 var selected = document.RootElement;
                 if (selected.ValueKind == JsonValueKind.Array && selected.GetArrayLength() > maximumRecords)
                     throw DocumentLimit(selected.GetArrayLength(), maximumRecords);
+                if (source.Definition.ProtectedFragments is not null)
+                {
+                    if (fragments is null || !mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
+                        throw new KnowledgeProjectionException("knowledge_protection_unsupported", "Protected output requires JSON records.");
+                    (selected, receiptEvidence) = await fragments.ProtectAsync(source, projection.WorkspaceId,
+                        projection.Uid, item.ArtifactId, selected, cancellationToken);
+                }
                 var projectionRecords = new JsonRecordProjection { Value = selected, RecordContract = recordContract, SelectionPath = "" };
                 projectionRecords.Validate(maximumRecords, cancellationToken);
                 records = selected.EnumerateArray().Select(value => value.Clone()).ToArray();
@@ -164,6 +175,8 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 _ = DataContracts.ReadText(concrete, Encoding.UTF8.GetString(bytes.Span), "snapshot-output", projection.ProjectionFlowRunId);
                 contract = concrete with { DeclaredMode = contract.DeclaredMode, Validated = true, SchemaEvidence = contract.SchemaEvidence };
             }
+            if (source.Definition.ProtectedFragments is not null && receiptEvidence is null)
+                throw new KnowledgeProjectionException("knowledge_protection_incomplete", "The protected publication is incomplete.");
             var reference = records is not null
                 ? await publications.PrepareRecordsAsync(target!, projection.Name + ":" + item.ArtifactId, records, cancellationToken)
                 : await publications.PrepareAsync(target!, projection.Name + ":" + item.ArtifactId, bytes, cancellationToken);
@@ -172,6 +185,7 @@ public sealed class KnowledgeOutputPublisher(IStoragePublicationGateway publicat
                 Contribution = KnowledgeContributions.ForPublication(source.Uid, projection, item),
                 ArtifactId = item.ArtifactId,
                 Content = reference,
+                ProtectedFragments = receiptEvidence,
                 DataContract = contract,
                 RecordContract = recordContract,
                 Length = bytes.Length,
