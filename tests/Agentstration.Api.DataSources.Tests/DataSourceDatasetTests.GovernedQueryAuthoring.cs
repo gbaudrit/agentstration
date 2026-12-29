@@ -34,8 +34,15 @@ public sealed partial class DataSourceDatasetTests
     [DataRow(true, true, QueryArgumentsShape.Wrapped)]
     [DataRow(true, false, QueryArgumentsShape.DoubleWrapped)]
     [DataRow(true, false, QueryArgumentsShape.Flat)]
-    public async Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails,
-        QueryArgumentsShape argumentsShape)
+    public Task InstanceBootstrapPublishesAndRunsKnowledgeQueryOfferThroughAwp(bool retained, bool acquisitionFails,
+        QueryArgumentsShape argumentsShape) => RunQueryOfferThroughAwpAsync(retained, acquisitionFails, argumentsShape, invokeDirect: false);
+
+    [TestMethod]
+    public Task DirectQueryPresentsOnlyBusinessReferencesToTheModelAndRevalidatesAtDelivery() =>
+        RunQueryOfferThroughAwpAsync(false, false, QueryArgumentsShape.Wrapped, invokeDirect: true);
+
+    private static async Task RunQueryOfferThroughAwpAsync(bool retained, bool acquisitionFails,
+        QueryArgumentsShape argumentsShape, bool invokeDirect)
     {
         var catalog = Directory.CreateTempSubdirectory("agentstration-knowledge-query-bootstrap-");
         try
@@ -95,21 +102,26 @@ public sealed partial class DataSourceDatasetTests
                       version: 1.0.0
                       operations: [{ unit: feed, name: query }]
                 """);
-            var model = new QueryOfferProbeModel(retained, argumentsShape);
+            var model = new QueryOfferProbeModel(retained || invokeDirect, argumentsShape, invokeDirect);
             await using var factory = Factory().WithWebHostBuilder(builder =>
             {
                 builder.UseSetting("Agentstration:Bootstrap:Path", catalog.FullName);
                 builder.UseSetting("Agentstration:Aep:SecretAccess:PublicBaseUrl", "http://localhost");
-                if (retained) builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
+                if (retained || invokeDirect) builder.UseSetting("Agentstration:Testing:HostedServicesEnabled", "true");
                 builder.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IChatClientResolver>(model)));
             });
             await using var worker = await AwpTestWorker.StartAsync(factory);
+            await using var acquisitionWorker = invokeDirect ? await AwpTestWorker.StartAsync(factory) : null;
             var services = factory.Services;
-            var schema = StructuredStorageFixture.Json("""
+            var schema = invokeDirect ? StructuredStorageFixture.Json("""
+                {"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}}
+                """) : StructuredStorageFixture.Json("""
                 {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"}}}}}}
                 """);
-            var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: false,
-                operationResult: retained ? StructuredStorageFixture.Json("""{"items":[{"title":"Fresh news"},{"title":"Next news"}]}""") : null,
+            var fixture = await PrepareAsync(services, emptyInput: true, discoverOperation: invokeDirect,
+                declareAcquisitionOutput: !invokeDirect,
+                operationResult: invokeDirect ? StructuredStorageFixture.Json("""[{"title":"https://example.test/news"}]""")
+                    : retained ? StructuredStorageFixture.Json("""{"items":[{"title":"Fresh news"},{"title":"Next news"}]}""") : null,
                 operationOutputSchema: schema);
             var desired = Source("bootstrap-query-source", fixture, Empty);
             using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
@@ -192,13 +204,32 @@ public sealed partial class DataSourceDatasetTests
                 }
                 return;
             }
-            Assert.AreEqual("news_feed_query", run.Status.Response);
+            if (invokeDirect)
+            {
+                var page = model.Pages.Single().GetProperty("result").GetProperty("page");
+                var document = page.GetProperty("documents")[0];
+                var handle = document.GetProperty("value").GetProperty("title").GetString()!;
+                Assert.StartsWith("[[d:", handle);
+                Assert.EndsWith("/title]]", handle);
+                Assert.AreEqual(handle, run.Status.Response);
+                Assert.DoesNotContain("https://example.test/news", page.GetRawText());
+                Assert.DoesNotContain("[[", document.GetProperty("id").GetString()!);
+                var delivered = await storageClient.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{run.Id}?scopeRef=/instance");
+                Assert.AreEqual("https://example.test/news", delivered!.Status.Response);
+            }
+            else Assert.AreEqual("news_feed_query", run.Status.Response);
 
             var query = await services.GetRequiredService<DataSourceQueryService>()
                 .EnsureDefaultAsync(Owner, new(source.Name, Owner, source.Namespace), source.Uid, default);
             Assert.IsNotNull(query);
             var exposure = await services.GetRequiredService<DataSourceQueryToolService>().SetExposureAsync(query, false, null, default);
             Assert.IsFalse(exposure.Enabled);
+            if (invokeDirect)
+            {
+                var revoked = await storageClient.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{run.Id}?scopeRef=/instance");
+                Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, revoked!.Status.Response);
+                return;
+            }
             var failed = await RunKnowledgeAgentAsync(factory, agent.Value, "Read the feed", Owner, RuntimeRunState.Failed);
             Assert.AreEqual("knowledge_tool_changed", failed.Status.ErrorCode);
             Assert.AreEqual("A reviewed Knowledge Tool contract has changed.", failed.Status.Error);
@@ -208,7 +239,7 @@ public sealed partial class DataSourceDatasetTests
 
     public enum QueryArgumentsShape { Wrapped, DoubleWrapped, Flat }
 
-    private sealed class QueryOfferProbeModel(bool invokeTool, QueryArgumentsShape argumentsShape) : IChatClientResolver, IChatClient
+    private sealed class QueryOfferProbeModel(bool invokeTool, QueryArgumentsShape argumentsShape, bool echoReference = false) : IChatClientResolver, IChatClient
     {
         public IReadOnlyList<JsonElement> Pages { get; private set; } = [];
 
@@ -232,7 +263,9 @@ public sealed partial class DataSourceDatasetTests
                     return Call("read-next", new { cursor = next.GetString() });
 
                 Pages = results;
-                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Received the Knowledge Tool result"))
+                var answer = echoReference ? results.Single().GetProperty("result").GetProperty("page").GetProperty("documents")[0]
+                    .GetProperty("value").GetProperty("title").GetString()! : "Received the Knowledge Tool result";
+                return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, answer))
                 { FinishReason = ChatFinishReason.Stop });
             }
             return Call("read-feed", new { pageSize = 1 });
