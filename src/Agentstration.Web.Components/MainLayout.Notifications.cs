@@ -14,6 +14,9 @@ public partial class MainLayout
     private string? notificationError;
     private string? notificationCategory;
     private Guid? readingNotificationId;
+    private ElementReference notificationTrigger;
+    private ElementReference notificationClose;
+    private bool focusNotificationClose;
     private readonly HashSet<(string Scope, Guid Id)> markingNotifications = [];
 
     private string? NotificationScope => !ContextState.IsLoading && ContextState.Error is null
@@ -39,10 +42,9 @@ public partial class MainLayout
     private Task ToggleNotificationsAsync()
     {
         if (Notifications.IsPanelOpen)
-        {
-            CloseNotificationPanel();
-            return Task.CompletedTask;
-        }
+            return DismissNotificationPanelAsync();
+
+        focusNotificationClose = true;
         Notifications.TogglePanel();
         return RefreshNotificationsAsync();
     }
@@ -55,8 +57,15 @@ public partial class MainLayout
 
     private void CloseNotificationReader() => readingNotificationId = null;
 
+    private async Task DismissNotificationPanelAsync()
+    {
+        CloseNotificationPanel();
+        await notificationTrigger.FocusAsync(preventScroll: true);
+    }
+
     private void CloseNotificationPanel()
     {
+        focusNotificationClose = false;
         CloseNotificationReader();
         Notifications.ClosePanel();
     }

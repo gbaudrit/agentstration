@@ -76,6 +76,41 @@ public sealed class MainLayoutPlatformStatusTests
     }
 
     [TestMethod]
+    public async Task NotificationFocusFollowsOpeningAndDismissalButNotRefreshOrNavigation()
+    {
+        using var context = CreateContext(out _);
+        context.Services.AddSingleton<IConsoleContextProvider, NotificationTestContext>();
+        var source = new DelayedNotificationSource();
+        context.Services.AddSingleton<IConsoleNotificationSource>(source);
+        var rendered = RenderAgentsRoute(context);
+        const string trigger = "[data-testid='console-notifications-trigger']";
+        const string close = "[data-testid='console-notifications-close']";
+
+        var opening = rendered.Find(trigger).ClickAsync(new());
+        rendered.WaitForAssertion(() => context.JSInterop.VerifyFocusAsyncInvoke(1));
+        Assert.HasCount(1, rendered.FindAll(close));
+        Assert.IsEmpty(rendered.FindAll(".notification-filter"));
+        source.Load.SetResult(new ConsoleNotificationInbox(
+            [new NotificationItem(Guid.NewGuid(), "Backup", "Ready", DateTimeOffset.UnixEpoch, UiStatus.Info)
+                { Category = "storage", ActionUrl = "/agents" }], 1) { Categories = ["storage"] });
+        await opening;
+        rendered.WaitForAssertion(() => Assert.HasCount(1, rendered.FindAll(".notification-filter")));
+        context.JSInterop.VerifyFocusAsyncInvoke(1);
+
+        rendered.Find(close).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(2);
+        rendered.Find(trigger).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(3);
+        rendered.Find(trigger).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(4);
+        rendered.Find(trigger).Click();
+        context.JSInterop.VerifyFocusAsyncInvoke(5);
+        rendered.Find(".notice-controls a").Click();
+        Assert.IsEmpty(rendered.FindAll(close));
+        context.JSInterop.VerifyFocusAsyncInvoke(5);
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Category", "Storage", "Sent by Daily backup", "Started by Alice", "View run")]
     [DataRow("fr-FR", "Catégorie", "Stockage", "Émis par Daily backup", "Lancé par Alice", "Voir l’exécution")]
     public void CategorizedNotificationsHaveACompactSummaryAndOrderedDetails(
@@ -316,6 +351,15 @@ public sealed class MainLayoutPlatformStatusTests
                 Categories = ["storage"]
             });
 
+        public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class DelayedNotificationSource : IConsoleNotificationSource
+    {
+        public TaskCompletionSource<ConsoleNotificationInbox> Load { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<ConsoleNotificationInbox> GetAsync(string scopeRef, string? category, CancellationToken cancellationToken) =>
+            Load.Task.WaitAsync(cancellationToken);
+        public Task MarkReadAsync(string scopeRef, Guid id, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task MarkAllReadAsync(string scopeRef, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 

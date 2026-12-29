@@ -55,6 +55,10 @@ For example, an application-owned stylesheet can override these values without c
 
 This is an override example, not a shipped theme selector or a new persisted preference. Named-theme authoring, distribution and selection remain future work. Validate contrast, keyboard focus, both appearances and mobile layout for each real theme; changing a primary color alone is not sufficient evidence.
 
+## Console notification panel
+
+Opening the panel from the bell focuses Close once, without waiting for categories. Tab moves to the category filter when available or to the next available control. Refreshing the list must not redirect focus. Dismissing the panel restores focus to the bell. Following a notification link leaves focus management to the destination.
+
 ## Return to the owning collection
 
 `CollectionHref` and a localized `CollectionLabel` are optional on `ConsoleResourceDetailsTemplate`, `ResourceDetailsTemplate`, `ResourceHeader` and creation `PageHeader`. Families declare a real destination; the header places one icon-only `ResourceCollectionLink` last, after other actions and overflow. Remove duplicate Back/All links to that same collection, while keeping distinct parent/source links and commands that cancel or discard a draft.
