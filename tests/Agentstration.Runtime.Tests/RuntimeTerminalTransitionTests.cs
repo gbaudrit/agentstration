@@ -64,6 +64,8 @@ public sealed class RuntimeTerminalTransitionTests
             throw new RuntimeRunConcurrencyException("Concurrent terminal transition won.");
         }
 
+        public Task UpdateWithEventAsync(RuntimeRun value, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
         public Task<RuntimeRunEvent> AppendEventAsync(RuntimeRunEvent runEvent, CancellationToken cancellationToken)
         {
             Events.Add(runEvent);

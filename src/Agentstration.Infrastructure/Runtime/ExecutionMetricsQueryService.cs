@@ -153,6 +153,8 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             .ToLookup(tool => tool.InvocationId, StringComparer.Ordinal);
         var batches = events.Where(entry => entry.DeferredTool is not null)
             .Select(entry => (entry.EventId, Result: entry.DeferredTool!)).Distinct().ToLookup(entry => entry.Result.BatchId);
+        if (current is not null && !batches.Contains(current.Id) && current.Calls.Any(call => call.ExecutionId is not null))
+            return false;
         foreach (var batch in batches)
         {
             var retained = current?.Id == batch.Key ? current : null;
@@ -166,10 +168,16 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                 if (result.CallNumber is not { } position) continue;
                 if (position < 1 || position > expected || !positions.Add(position) || !workIds.Add(workId)) return false;
                 var work = retained?.Calls[position - 1];
-                if (work is not null && (work.Id != workId || work.ToolId != result.ToolId)) return false;
+                if (work is not null && (work.Id != workId || work.ToolId != result.ToolId
+                    || work.ExecutionId != result.ExecutionId || work.OutcomeCode != result.ErrorCode
+                    || (work.ExecutionId is not null || result.ModelToolCallId is not null)
+                        && work.ModelToolCallId != result.ModelToolCallId)) return false;
                 if (result.ErrorCode is "deferred_tool_approval_denied" or "deferred_tool_approval_expired"
-                    or "deferred_tool_run_timeout" or "deferred_tool_total_timeout") continue;
-                if (work?.ExecutionId is not null) continue;
+                    or "deferred_tool_run_timeout" or "deferred_tool_total_timeout")
+                {
+                    if (result.ExecutionId is not null) return false;
+                    continue;
+                }
                 if (result.ToolId is null) return false;
                 if (result.ExecutionId is { } execution)
                 {
@@ -180,7 +188,8 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                     return false;
             }
             // Only a retained batch can still distinguish undispatched work from missing results.
-            if (retained is null && positions.Count != expected) return false;
+            if (positions.Count != expected && (retained is null
+                || retained.Calls.Any(call => call.ExecutionId is not null && !workIds.Contains(call.Id)))) return false;
         }
         var known = batches.Count + (current is not null && !batches.Contains(current.Id) ? 1 : 0);
         return assignment is null || assignment.Suspensions <= known;

@@ -3,6 +3,7 @@ using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Agentstration.Runtime.Storage.PostgreSql;
 
@@ -179,7 +180,19 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         return values.Select(value => new RuntimeRunKey(ResourceScopeRef.Parse(value.ScopeRef), value.RunId)).ToArray();
     }
 
-    public async Task<StoredRuntimeRun> UpdateAsync(RuntimeRun run, string expectedETag, CancellationToken cancellationToken)
+    public Task<StoredRuntimeRun> UpdateAsync(RuntimeRun run, string expectedETag, CancellationToken cancellationToken) =>
+        UpdateCoreAsync(run, expectedETag, null, cancellationToken);
+
+    public Task UpdateWithEventAsync(RuntimeRun run, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runEvent);
+        if (runEvent.ScopeRef != run.ExecutionScopeRef || runEvent.RunId != run.Id)
+            throw new ArgumentException("The event must belong to the updated Runtime Run.", nameof(runEvent));
+        return UpdateCoreAsync(run, expectedETag, runEvent, cancellationToken);
+    }
+
+    private async Task<StoredRuntimeRun> UpdateCoreAsync(RuntimeRun run, string expectedETag, RuntimeRunEvent? runEvent,
+        CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await context.Runs.SingleOrDefaultAsync(value => value.ScopeRef == run.ExecutionScopeRef.Value && value.RunId == run.Id, cancellationToken);
@@ -201,8 +214,11 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         document.Payload = JsonSerializer.Serialize(versioned, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = now.UtcTicks;
+        if (runEvent is not null) await StageEventAsync(context, runEvent, cancellationToken);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException exception) { throw new RuntimeRunConcurrencyException(exception.Message); }
+        catch (DbUpdateException exception) when (runEvent is not null && IsEventCollision(exception))
+        { throw new RuntimeRunConcurrencyException(exception.Message); }
         return new StoredRuntimeRun(versioned, etag, now);
     }
 
@@ -218,8 +234,9 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
             throw new RuntimeRunConcurrencyException("The supplied ETag does not match the current Runtime Run version.");
         context.Events.RemoveRange(await context.Events.Where(value => value.ScopeRef == scopeRef.Value && value.RunId == runId).ToArrayAsync(cancellationToken));
         context.ExecutionStates.RemoveRange(await context.ExecutionStates.Where(value => value.ScopeRef == scopeRef.Value && value.RunId == runId).ToArrayAsync(cancellationToken));
-        if (scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId)
-            context.WorkerAssignments.RemoveRange(await context.WorkerAssignments.Where(value => value.WorkspaceId == workspaceId && value.TargetRunId == runId).ToArrayAsync(cancellationToken));
+        context.WorkerAssignments.RemoveRange(await context.WorkerAssignments.Where(value =>
+            value.ScopeRef == scopeRef.Value && value.TargetKind == nameof(RuntimeAssignmentTargetKind.RuntimeRun)
+            && value.TargetRunId == runId).ToArrayAsync(cancellationToken));
         context.Runs.Remove(run);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException exception) { throw new RuntimeRunConcurrencyException(exception.Message); }
@@ -234,6 +251,10 @@ public sealed class PostgreSqlRuntimeRunStore(IDbContextFactory<RuntimeRunDbCont
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return sequenced;
     }
+
+    internal static bool IsEventCollision(DbUpdateException exception) =>
+        exception.InnerException is PostgresException
+        { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "RuntimeRunEvents" or "RuntimeExecutionStates" };
 
     // Both the public append path and worker state transitions commit the
     // cursor, metric observation and uniquely sequenced event in one SaveChanges.

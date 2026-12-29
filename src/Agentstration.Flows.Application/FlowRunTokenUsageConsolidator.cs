@@ -1,4 +1,5 @@
 using Agentstration.Flows.Storage.Abstractions;
+using Agentstration.Resources;
 
 namespace Agentstration.Flows.Application;
 
@@ -15,15 +16,16 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
             AggregateSteps(run.Steps.Where(step => !recordedSteps.Contains(step.StepName)).ToArray()),
             .. callsByStep.Select(group => AggregateCalls(group.Select(item => item.Call.Usage).ToArray()))]);
         var normalized = FlowRunUsageMetrics.Project(run, events, observations, complete && consistent);
-        var direct = normalized.ModelCallCoverage == Agentstration.Resources.ExecutionMetricCoverage.Complete
+        var direct = normalized.ModelCallCoverage == ExecutionMetricCoverage.Complete
             && normalized.ObservedModelCalls == 0 ? legacy : legacy with
             {
                 InputTokens = normalized.Input.Value,
                 OutputTokens = normalized.Output.Value,
                 TotalTokens = normalized.Total.Value
             };
-        if ((!complete || !consistent || !FlowRunUsageMetrics.ConsistentStepJournal(run, events))
-            && direct is { InputTokens: not null } or { OutputTokens: not null } or { TotalTokens: not null })
+        if (normalized.Input.Coverage == ExecutionMetricCoverage.Partial
+            || normalized.Output.Coverage == ExecutionMetricCoverage.Partial
+            || normalized.Total.Coverage == ExecutionMetricCoverage.Partial)
             direct = direct with { Coverage = FlowRunTokenUsageCoverage.Partial };
         var childTotals = new List<FlowRunTokenUsageTotal>();
         var state = FlowRunTokenUsageState.Final;

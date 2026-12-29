@@ -505,8 +505,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             try { await SaveAsync(context, cancellationToken); }
             // The public event writer can win the journal sequence between staging and
             // SaveChanges. The transaction rolled back, so retry publication with a fresh cursor.
-            catch (DbUpdateException exception) when (publishingResult && exception.InnerException is PostgresException
-            { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "RuntimeRunEvents" or "RuntimeExecutionStates" })
+            catch (DbUpdateException exception) when (publishingResult && PostgreSqlRuntimeRunStore.IsEventCollision(exception))
             { continue; }
             catch (RuntimeRunConcurrencyException) when (publishingResult) { continue; }
             catch (RuntimeRunConcurrencyException) { return false; }

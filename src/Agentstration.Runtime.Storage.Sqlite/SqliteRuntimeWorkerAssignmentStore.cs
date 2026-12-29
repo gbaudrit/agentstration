@@ -547,9 +547,7 @@ public sealed class SqliteRuntimeWorkerAssignmentStore(
             try { await SaveAsync(context, cancellationToken); }
             // The public event writer can win the journal sequence between staging and
             // SaveChanges. The transaction rolled back, so retry publication with a fresh cursor.
-            catch (DbUpdateException exception) when (publishingResult && exception.InnerException is Microsoft.Data.Sqlite.SqliteException
-            { SqliteExtendedErrorCode: 1555 or 2067 } && exception.Entries.Any(entry =>
-                entry.Entity is RuntimeRunEventDocument or RuntimeExecutionStateDocument))
+            catch (DbUpdateException exception) when (publishingResult && SqliteRuntimeRunStore.IsEventCollision(exception))
             { continue; }
             catch (RuntimeRunConcurrencyException) when (publishingResult) { continue; }
             catch (RuntimeRunConcurrencyException) { return false; }

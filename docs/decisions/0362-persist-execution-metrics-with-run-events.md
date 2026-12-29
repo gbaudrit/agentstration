@@ -19,13 +19,16 @@ Runtime and Flow each own an indexed partition named `execution-metrics-v1`
 in their existing stores. The Runtime execution state key and the Flow resource
 key isolate each execution scope and Run ID. Run kind is implicit in the store.
 The partition is private to the Run. Ordinary Runtime state cleanup preserves it.
-Deleting the Run removes it.
+Deleting the Run removes it. Assignment cleanup matches execution scope,
+target kind and Run ID so a Flow and an Agent can safely share an ID.
 
 Create an empty cursor with the Run unless an earlier Flow event already
 initialized it. Preserve that cursor and its observations when the Run arrives.
-Every writer, including the Runtime worker
-assignment store, allocates the next journal sequence from that cursor. Commit
-the journal entry, updated cursor and any measurement row in the same transaction.
+Every writer, including the Runtime worker assignment store, allocates the
+next journal sequence from that cursor. Commit the journal entry, updated
+cursor and any measurement row in the same transaction. For Agent Tool events
+this transaction also updates the versioned Run status and attempt counter.
+A retry after a collision therefore increments the counter only once.
 Concurrent writers contend on the same unique journal key. A failed transaction
 leaves its own changes uncommitted. If a concurrent append wins the sequence
 during deferred result publication, the worker reloads the assignment and
@@ -54,11 +57,16 @@ still requires its own evidence of completeness.
   they preserve the link to the first model call that received the result.
 - Record the model's Tool call identity on the lifecycle events. Preserve the
   dispatch identity on deferred Agent results so earlier batches remain
-  verifiable after replacement. A Flow with multiple suspensions lacks this
-  batch result history and cannot prove complete Tool coverage.
+  verifiable after replacement. Check the current dispatch against its result,
+  including the work, execution and model call IDs and the recorded outcome.
+  A Flow with multiple suspensions lacks this batch result history and cannot
+  prove complete Tool coverage.
 - When a skipped or unstarted step has recorded activity, keep measured usage
   with partial coverage. Neither the step status nor the journal cursor proves
-  that the number of calls was zero.
+  that the number of calls was zero. Keep a step aggregate without an execution
+  ID as partial evidence when no identified measurement covers that step.
+  Count identical completions once. Conflicting completions for one execution
+  retain the first reported counters with partial coverage.
 - Count a physical model call once by its durable ID. Conflicting observations
   for that ID prevent exact model coverage. Preserve provider counters and
   recorded aggregates independently of Tool estimates.

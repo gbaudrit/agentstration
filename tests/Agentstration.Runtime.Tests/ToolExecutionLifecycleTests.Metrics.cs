@@ -15,6 +15,62 @@ public sealed partial class ToolExecutionLifecycleTests
 {
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow("consistent", ExecutionMetricCoverage.Complete)]
+    [DataRow("execution", ExecutionMetricCoverage.Partial)]
+    [DataRow("model", ExecutionMetricCoverage.Partial)]
+    [DataRow("denied", ExecutionMetricCoverage.Partial)]
+    [DataRow("missing", ExecutionMetricCoverage.Partial)]
+    public async Task CurrentDeferredBatchRequiresMatchingResultEvidence(string scenario, ExecutionMetricCoverage expected)
+    {
+        var run = Run();
+        var store = new ProjectionRuntimeRunStore(run);
+        var manager = new RuntimeRunStateManager(store, TimeProvider.System);
+        var work = Guid.NewGuid();
+        var execution = Guid.NewGuid();
+        var model = Guid.NewGuid();
+        var turn = Guid.NewGuid();
+        var batch = Guid.NewGuid();
+        var context = Context() with
+        {
+            ToolCallId = work.ToString("D"),
+            InvocationId = $"awp-deferred:{execution:D}",
+            ModelToolCallId = model
+        };
+        var now = run.Status.CreatedAt;
+        await manager.ProjectToolCallAsync(run.Scope.ScopeRef, run.Id, new ToolExecutionStarted(context, now), default);
+        await manager.ProjectToolCallAsync(run.Scope.ScopeRef, run.Id, new ToolExecutionCompleted(context, now, TimeSpan.Zero), default);
+        await manager.TransitionAsync(store.Current, RuntimeRunState.Succeeded, null, null, default);
+        if (scenario != "missing")
+            await store.AppendEventAsync(new()
+            {
+                ScopeRef = run.Scope.ScopeRef,
+                RunId = run.Id,
+                EventId = work,
+                Kind = RuntimeRunEventKind.StatusChanged,
+                Timestamp = now,
+                DeferredTool = new(batch, 1, 1, 1, context.ToolId, scenario == "denied" ? "deferred_tool_approval_denied" : null)
+                {
+                    ExecutionId = scenario == "execution" ? Guid.NewGuid() : execution,
+                    ModelToolCallId = scenario == "model" ? Guid.NewGuid() : model
+                }
+            }, default);
+        var assignments = new Mock<IRuntimeWorkerAssignmentStore>();
+        var assignment = new RuntimeAssignmentMetrics(new(Guid.NewGuid()), RuntimeAssignmentTargetKind.RuntimeRun,
+            run.Id, RuntimeAssignmentState.Succeeded, false, 1, [new(turn, run.Id, null)], [],
+            new Dictionary<Guid, ExecutionTokenCounts>(), new(batch, [new(work, turn, execution, null, null,
+                context.ToolId, model, 1, false, null)]));
+        assignments.Setup(value => value.ReadAssignmentMetricsExactAsync(run.Scope.ScopeRef, assignment.TargetKind, run.Id, default))
+            .ReturnsAsync(assignment);
+        var metrics = await Reader(store, run.Scope, assignments: assignments.Object)
+            .GetAsync(new(ExecutionRunKind.AgentRun, run.Scope.ScopeRef, run.Id), default);
+        Assert.IsNotNull(metrics);
+        Assert.AreEqual(expected, metrics.Tools.Coverage);
+        Assert.AreEqual(1, metrics.Tools.ObservedCalls);
+        Assert.AreEqual(1, metrics.Tools.ObservedAttempts);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task MetricsReconcileFailureCancellationAndRetryAgainstTheRuntimeStatus()
     {
         var store = new ProjectionRuntimeRunStore(Run());
@@ -304,13 +360,75 @@ public sealed partial class ToolExecutionLifecycleTests
     [TestCategory("Component")]
     [DataRow(FlowStepRunStatus.Skipped)]
     [DataRow(FlowStepRunStatus.NotStarted)]
-    public async Task InactiveAgentStepCannotHideReportedModelUsage(FlowStepRunStatus status)
+    public async Task ToolActivityOnInactiveAgentStepCannotProveZeroModelCalls(FlowStepRunStatus status)
+    {
+        var scope = Run().Scope;
+        var flow = ToolFlow(scope, new() { StepName = "collect", StepType = "agent", Status = status });
+        var payload = JsonSerializer.SerializeToElement(new { ToolCallId = "call", InvocationId = "invocation", ToolId = "search" });
+        FlowRunEvent[] events =
+        [
+            new(scope.ScopeRef, flow.Id, 1, FlowRunEventType.ToolCallStarted, "collect", payload, flow.CreatedAt),
+            new(scope.ScopeRef, flow.Id, 2, FlowRunEventType.ToolCallCompleted, "collect", payload, flow.CreatedAt)
+        ];
+        var tools = await ReadFlowTools(scope, flow, events);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, tools.Coverage);
+        Assert.AreEqual(1, tools.ObservedAttempts);
+        var tokens = FlowRunUsageMetrics.Project(flow, events, []);
+        Assert.AreEqual(ExecutionMetricCoverage.Unavailable, tokens.ModelCallCoverage);
+        Assert.AreEqual(ExecutionMetricCoverage.Unavailable, tokens.Total.Coverage);
+        Assert.IsNull(tokens.Total.Value);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(15, true, ExecutionMetricCoverage.Complete)]
+    [DataRow(17, true, ExecutionMetricCoverage.Partial)]
+    [DataRow(17, false, ExecutionMetricCoverage.Partial)]
+    public async Task ReplayedStepUsageMustAgreeWithinOneExecution(int replay, bool snapshot, ExecutionMetricCoverage expected)
+    {
+        var scope = Run().Scope;
+        var id = Guid.NewGuid();
+        var flow = ToolFlow(scope, new()
+        {
+            StepName = "collect",
+            StepType = "agent",
+            Status = FlowStepRunStatus.Succeeded,
+            UsageStepExecutionId = snapshot ? id : null,
+            Usage = snapshot ? new(1, 14, 15) : null
+        });
+        FlowRunEvent Completion(int sequence, int total) => new(scope.ScopeRef, flow.Id, sequence,
+            FlowRunEventType.StepRunCompleted, "collect", JsonSerializer.SerializeToElement(new
+            {
+                usage = new { inputTokens = 1, outputTokens = 14, totalTokens = total }
+            }), flow.CreatedAt)
+        { StepExecutionId = id };
+        FlowRunEvent[] events = [Completion(1, 15), Completion(2, replay)];
+        var metrics = FlowRunUsageMetrics.Project(flow, events, []);
+        Assert.AreEqual(expected, metrics.Total.Coverage);
+        Assert.AreEqual(15L, metrics.Total.Value);
+        var flows = new Mock<IFlowRepository>();
+        flows.Setup(value => value.ReadMetricsExactAsync(scope.ScopeRef, flow.Id, default))
+            .ReturnsAsync(new ExecutionMetricProjection<FlowRunEvent>(events, true));
+        var finalized = await new FlowRunTokenUsageConsolidator(flows.Object).FinalizeAsync(flow, default);
+        var coverage = replay == 15 ? FlowRunTokenUsageCoverage.Complete : FlowRunTokenUsageCoverage.Partial;
+        Assert.AreEqual(coverage, finalized.Direct.Coverage);
+        Assert.AreEqual(coverage, finalized.Inclusive.Coverage);
+        Assert.AreEqual(15L, finalized.Inclusive.TotalTokens);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow(FlowStepRunStatus.Skipped, true)]
+    [DataRow(FlowStepRunStatus.NotStarted, true)]
+    [DataRow(FlowStepRunStatus.Skipped, false)]
+    [DataRow(FlowStepRunStatus.NotStarted, false)]
+    public async Task InactiveAgentStepCannotHideReportedModelUsage(FlowStepRunStatus status, bool identified)
     {
         var scope = Run().Scope;
         var flow = ToolFlow(scope, new() { StepName = "collect", StepType = "agent", Status = status });
         var completed = new FlowRunEvent(scope.ScopeRef, flow.Id, 1, FlowRunEventType.StepRunCompleted, "collect",
             JsonSerializer.SerializeToElement(new { usage = new { totalTokens = 15 } }), flow.CreatedAt)
-        { StepExecutionId = Guid.NewGuid() };
+        { StepExecutionId = identified ? Guid.NewGuid() : null };
         var flows = new Mock<IFlowRepository>();
         flows.Setup(value => value.GetRunExactAsync(scope.ScopeRef, flow.Id, default)).ReturnsAsync(new StoredFlowRun(flow, "v1", flow.CreatedAt));
         flows.Setup(value => value.ReadMetricsExactAsync(scope.ScopeRef, flow.Id, default))
