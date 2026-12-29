@@ -26,11 +26,11 @@
                 <summary>@ProcessorName(processor.Id) · @T("Order") @processor.Order · @Decision(processor.Activation)</summary>
                 <fieldset disabled="@(!MayWrite || busy)">
                     @Choice(processor.Id, null, processor.Activation, true)
-                    <label>@T("Order")
-                        <input type="number" min="0" max="10000" disabled="@Locked(processor.OrderOwner)"
-                               value="@LocalProcessor(processor.Id).Order" placeholder="@processor.Order.ToString()"
-                               @onchange="e => SetOrder(processor.Id, e.Value?.ToString())" />
-                    </label>
+                    <FormField Label="@T("Order")">
+                        <ClearableNumber TValue="int?" min="0" max="10000" disabled="@(!MayWrite || busy || Locked(processor.OrderOwner))"
+                                         Value="@LocalProcessor(processor.Id).Order" ValueExpression="@(() => LocalProcessor(processor.Id).Order)"
+                                         ValueChanged="value => SetOrder(processor.Id, value)" placeholder="@processor.Order.ToString()" />
+                    </FormField>
                     @foreach (var pair in processor.Contexts)
                     {
                         @Choice(processor.Id, pair.Key, pair.Value, true)
@@ -85,11 +85,19 @@
         <fieldset disabled="@(busy || !MayWrite || selected?.Rule.Retired == true)">
             <legend>@T("Definition")</legend>
             <div class="fields">
-                <label>@T("RuleId")<input value="@id" @onchange="e => id = e.Value?.ToString() ?? string.Empty" disabled="@(selected != null)" maxlength="63" /></label>
-                <label>@T("Name")<input @bind="name" disabled="@(!CanChangeDefinition)" maxlength="120" /></label>
-                <label>@T("Priority")<input type="number" @bind="priority" min="0" max="10000" disabled="@(!CanChangeDefinition)" /></label>
+                <FormField Label="@T("RuleId")">
+                    <ClearableText @bind-Value="id" UpdateOnInput="false" Disabled="@(selected != null)" maxlength="63" />
+                </FormField>
+                <FormField Label="@T("Name")">
+                    <ClearableText @bind-Value="name" UpdateOnInput="false" Disabled="@(!CanChangeDefinition)" maxlength="120" />
+                </FormField>
+                <FormField Label="@T("Priority")">
+                    <ClearableNumber TValue="int" @bind-Value="priority" min="0" max="10000" disabled="@(!CanChangeDefinition)" />
+                </FormField>
             </div>
-            <label>@T("Pattern")<input @bind="pattern" maxlength="256" disabled="@(!CanChangeDefinition)" spellcheck="false" /></label>
+            <FormField Label="@T("Pattern")">
+                <ClearableText @bind-Value="pattern" UpdateOnInput="false" maxlength="256" Disabled="@(!CanChangeDefinition)" spellcheck="false" />
+            </FormField>
             @if (CanChangeDefinition)
             {
                 <p class="muted">@T("PatternHelp")</p>
@@ -122,42 +130,48 @@
         <fieldset disabled="@busy">
             <legend>@T("Mode")</legend>
             <div class="fields">
-                <label>@T("Mode")
-                    <select @bind="testId" @bind:after="ClearResult">
+                <FormField Label="@T("Mode")">
+                    <ClearableSelect TValue="string" @bind-Value="testId" @bind-Value:after="ClearResult">
                         <option value="">@T("Effective")</option>
                         @if (draftTest != null) { <option value="@DraftKey">@T("DraftTest") · @draftTest.Id</option> }
                         @foreach (var r in snapshot.Rules) { <option value="@r.Rule.Id">@r.Rule.DisplayName</option> }
-                    </select>
-                </label>
-                <label>@T("Origin")
-                    <select @bind="origin" @bind:after="ClearResult">
+                    </ClearableSelect>
+                </FormField>
+                <FormField Label="@T("Origin")">
+                    <ClearableSelect TValue="ReferenceOrigin" AllowClear="false" @bind-Value="origin" @bind-Value:after="ClearResult">
                         @foreach (var value in Enum.GetValues<ReferenceOrigin>())
                         { <option value="@value">@T(value.ToString())</option> }
-                    </select>
-                </label>
-                <label><input type="checkbox" @bind="json" @bind:after="ClearResult" /> @T("Json")</label>
+                    </ClearableSelect>
+                </FormField>
+                <FormField Label="@T("Json")">
+                    <FormCheckbox @bind-Value="json" @bind-Value:after="ClearResult" />
+                </FormField>
             </div>
             @if (testId.Length == 0)
             {
                 <div class="fields">
-                    <label>@T("Field")
-                        <select @bind="field" @bind:after="ClearResult">
+                    <FormField Label="@T("Field")">
+                        <ClearableSelect TValue="ReferencePresentation" AllowClear="false" @bind-Value="field" @bind-Value:after="ClearResult">
                             @foreach (var value in Enum.GetValues<ReferencePresentation>())
                             { <option value="@value">@T(value.ToString())</option> }
-                        </select>
-                    </label>
-                    <label>@T("Binding")
-                        <select @bind="binding" @bind:after="ClearResult">
+                        </ClearableSelect>
+                    </FormField>
+                    <FormField Label="@T("Binding")">
+                        <ClearableSelect TValue="ReferencePresentation" AllowClear="false" @bind-Value="binding" @bind-Value:after="ClearResult">
                             @foreach (var value in Enum.GetValues<ReferencePresentation>())
                             { <option value="@value">@T(value.ToString())</option> }
-                        </select>
-                    </label>
+                        </ClearableSelect>
+                    </FormField>
                 </div>
             }
             else { <strong>@T("Hypothetical")</strong> }
             <div class="fields">
-                <label>@T("Before")<textarea rows="7" maxlength="65536" @bind="sample" @bind:event="oninput" @bind:after="ClearResult" spellcheck="false"></textarea></label>
-                <label>@T("After")<textarea readonly rows="7" value="@result?.Output"></textarea></label>
+                <FormField Label="@T("Before")">
+                    <ClearableText Multiline rows="7" maxlength="65536" @bind-Value="sample" @bind-Value:after="ClearResult" spellcheck="false" />
+                </FormField>
+                <FormField Label="@T("After")">
+                    <ClearableText Multiline ReadOnly rows="7" Value="@result?.Output" />
+                </FormField>
             </div>
             <button type="button" class="button-primary" @onclick="SimulateAsync">@T("RunTest")</button>
         </fieldset>
@@ -189,15 +203,15 @@
 
     private RenderFragment Choice(string target, ReferenceOrigin? source, ReferenceDecision effective, bool processor) =>
         @<div class="choice">
-            <label>@(source.HasValue ? T(source.ToString()!) : T("Activation"))
-                <select disabled="@(Locked(effective.Owner) || effective.Reason == "group")"
-                        value="@LocalChoice(target, source, processor)"
-                        @onchange="e => ChangeChoice(target, source, processor, e.Value?.ToString())">
+            <FormField Label="@(source.HasValue ? T(source.ToString()!) : T("Activation"))">
+                <ClearableSelect TValue="string" disabled="@(!MayWrite || busy || Locked(effective.Owner) || effective.Reason == "group")"
+                                 Value="@LocalChoice(target, source, processor)"
+                                 ValueChanged="value => ChangeChoice(target, source, processor, value)">
                     <option value="">@T("Inherit")</option>
                     <option value="true">@T(source == null ? "Enable" : "Require")</option>
                     <option value="false">@T(source == null ? "Disable" : "Exclude")</option>
-                </select>
-            </label>
-            <span>@Decision(effective)</span>
+                </ClearableSelect>
+            </FormField>
+            <span class="decision">@Decision(effective)</span>
         </div>;
 }

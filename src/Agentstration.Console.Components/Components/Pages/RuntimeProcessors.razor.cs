@@ -155,9 +155,9 @@ public partial class RuntimeProcessors
         return choice == null ? "" : choice == true ? "true" : "false";
     }
 
-    private void SetOrder(string key, string? value)
+    private void SetOrder(string key, int? order)
     {
-        var edit = LocalProcessor(key) with { Order = int.TryParse(value, out var order) ? order : null };
+        var edit = LocalProcessor(key) with { Order = order };
         local = local with { Processors = [.. local.Processors.Where(p => p.Id != key), edit] };
         dirty = true;
     }
