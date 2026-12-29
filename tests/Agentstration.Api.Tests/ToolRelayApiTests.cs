@@ -461,7 +461,7 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             """{"choice":"[[s:guessed]]"}""",
             """{"other":"[[s:protected]]"}""",
             """{"choice":"prefix [[s:protected]]"}""",
-            """{"choice":"\[[s:protected]]"}"""
+            """{"choice":"\\[[s:protected]]"}"""
         })
             await Assert.ThrowsExactlyAsync<RuntimeGovernedOperationException>(() =>
                 RuntimeToolReferenceBinding.ResolveAsync(null, run, tool, Json(arguments), default));
@@ -469,10 +469,10 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             RuntimeToolReferenceBinding.ResolveAsync(null, run, tool with { SupportsSymbolicToolBindings = false },
                 Json("""{"choice":"[[p:standard]]"}"""), default));
 
-        var reader = new RuntimeReferenceStream();
-        Assert.HasCount(0, reader.Read("[[s:"));
-        var fragment = reader.Read("protected]]", final: true).Single();
-        Assert.AreEqual(RuntimeReferenceKind.Secret, fragment.Kind);
+        var reader = new RuntimeReferenceOutputReader((_, _) =>
+            throw new AssertFailedException("Protected aliases must not reach value resolution."));
+        Assert.AreEqual("", await reader.ReadAsync("[[s:", final: false, default));
+        Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, await reader.ReadAsync("protected]]", final: true, default));
     }
 
     [TestMethod]
@@ -543,7 +543,7 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         var executor = factory.Services.GetRequiredService<IToolDefinitionExecutor>();
         var invocation = new ToolDefinitionInvocation(context.TenantId, new(context.WorkspaceId), context.PrincipalId,
             default, "selectable-relay.v1.0.0", "first", null,
-            Json("""{"count":"[[p:standard]]","accessCode":"[[s:approved]]","query":"approved"}"""), ToolDefinitionCallerKind.Agent);
+            Json("""{"count":"[[p:standard]]","accessCode":"[[s:approved]]","query":"approved"}"""), ToolDefinitionCallerKind.Console);
         var first = await executor.ExecuteAsync(invocation, default);
         Assert.AreEqual(5, first.Output!.Value.GetProperty("count").GetInt32());
         Assert.AreEqual("synthetic-original-value", handler.LastSecret);
@@ -571,6 +571,10 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         })
             await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() =>
                 executor.ExecuteAsync(invocation with { CallId = "bad", Arguments = Json(bad) }, default));
+        await secrets.DeleteValueExactAsync(scope, secret.Value.Name, default);
+        var revoked = await Assert.ThrowsExactlyAsync<ToolDefinitionInvocationException>(() =>
+            executor.ExecuteAsync(invocation with { CallId = "revoked" }, default));
+        Assert.AreEqual("tool_definition_binding_unavailable", revoked.Code);
         Assert.AreEqual(2, handler.Calls);
 
         async Task<ParameterReference> ParameterAsync(string name, int count)
