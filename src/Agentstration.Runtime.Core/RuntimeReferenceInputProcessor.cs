@@ -81,7 +81,7 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                         continue;
                     }
                     if (content is not RuntimeGovernedModelToolResult result
-                        || !calls.TryGetValue(result.CallId, out var tool) || !HasOrdinaryOutput(tool))
+                        || !calls.TryGetValue(result.CallId, out var tool) || !HasOrdinaryOutput(tool, result.Result))
                     {
                         observation?.Exclude(messageIndex, contentIndex);
                         continue;
@@ -192,9 +192,19 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
         }
     }
 
-    private static bool HasOrdinaryOutput(RuntimeExecutionToolMaterial? tool) => tool is
+    private static bool HasOrdinaryOutput(RuntimeExecutionToolMaterial? tool, JsonElement? result = null) => tool is
         { KnowledgeDataSource: null, BoundExposure: null, UsesDataSourceQueryCursor: false }
-        && tool.ProviderId != RuntimeArtifactProcessingTools.Provider;
+        && tool.ProviderId != RuntimeArtifactProcessingTools.Provider
+        && !IsKnowledgeAccess(RuntimeReferenceJson.Property(tool.OutputSchema, "properties"))
+        && !IsKnowledgeAccess(result);
+
+    // Published Knowledge relays can be ordinary Tool bindings, including after a checkpoint.
+    // Recognizing their envelope only excludes it from generic matching. The explicit read paths
+    // above are the sole authority to qualify a document field or an excerpt.
+    private static bool IsKnowledgeAccess(JsonElement? envelope) =>
+        RuntimeReferenceJson.Property(envelope, "sourceUid") is not null &&
+        RuntimeReferenceJson.Property(envelope, "state") is not null &&
+        RuntimeReferenceJson.Property(envelope, "documentPage") is not null;
 
     private static ReferencePresentation ReadPresentation(string? value) => value switch
     {

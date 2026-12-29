@@ -8,6 +8,43 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class RuntimeWorkerAssignmentTests
 {
     [TestMethod]
+    public async Task UnqualifiedKnowledgePageNeverFallsBackToOrdinaryToolMatching()
+    {
+        await using var fixture = await AssignmentFixture.CreateAsync();
+        await fixture.CreateAssignmentAsync();
+        var run = new RuntimeReferenceRun(ResourceScopeRef.Workspace(Workspace.Value), fixture.RunId, fixture.AssignmentId, Guid.NewGuid(), true);
+        var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, new ReferenceTestProtector(), fixture.Clock);
+        var processor = new RuntimeReferenceInputProcessor(registry);
+        var tool = new RuntimeExecutionToolMaterial("query", ResourceNamespace.Default, "query", null,
+            JsonSerializer.SerializeToElement(new { }), null, false, null, null, null);
+        var agent = new RuntimeExecutionAgentMaterial("id", "main", Guid.NewGuid(), "agent", 1, "revision", "digest",
+            "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
+        var context = new RuntimeModelInputContext(run.Scope, run.PrincipalId, run.RootRunId, run.RootRunId,
+            Guid.NewGuid(), Guid.NewGuid(), null, agent, true)
+        {
+            ReferenceRun = run,
+            Policy = new ReferencePolicyEvaluator().Resolve(ResourceScopeRef.Instance, "revision", new(), [])
+        };
+        const string url = "https://example.test/article";
+        var id = Guid.NewGuid();
+        var page = JsonSerializer.SerializeToElement(new
+        {
+            sourceUid = id, state = "ready", snapshotId = id, nextCursor = url,
+            documentPage = new { documents = new[] { new { id, revision = id, value = new { url } } } }
+        });
+        var ordinary = JsonSerializer.SerializeToElement(new { url });
+        var input = new RuntimeModelInput([
+            new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall("page", tool.Name, tool.InputSchema)]),
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("page", page)]),
+            new(RuntimeMessageRole.Assistant, [new RuntimeGovernedModelToolCall("other", tool.Name, tool.InputSchema)]),
+            new(RuntimeMessageRole.Tool, [new RuntimeGovernedModelToolResult("other", ordinary)])], []);
+        var presented = await processor.ProcessAsync(input, context, default);
+        Assert.IsTrue(JsonElement.DeepEquals(page, ((RuntimeGovernedModelToolResult)presented.Messages[1].Contents[0]).Result));
+        var replaced = ((RuntimeGovernedModelToolResult)presented.Messages[3].Contents[0]).Result;
+        Assert.StartsWith("[[v:", replaced.GetProperty("url").GetString()!);
+    }
+
+    [TestMethod]
     public async Task DirectQueryReferencesRequireAnObservedToolPageAndRecheckItsSourceOnEachDisclosure()
     {
         await using var fixture = await AssignmentFixture.CreateAsync();
