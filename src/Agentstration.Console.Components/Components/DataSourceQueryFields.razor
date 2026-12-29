@@ -12,6 +12,7 @@
                     <th scope="col">@L("Queries.Return")</th>
                     <th scope="col">@L("Queries.Filter")</th>
                     <th scope="col">@L("Queries.Sort")</th>
+                    <th scope="col">@L("Queries.Presentation")</th>
                 </tr>
             </Header>
             <Row Context="field">
@@ -21,7 +22,7 @@
                         <code>@field.Name</code>
                         <small class="muted">@TypeLabel(field.Schema)</small>
                     </th>
-                    <td>@Operation(setting.Return, "Queries.Return", field, value => ChangeAsync(setting with { Return = value }), setting.Return && ReturnedCount == 1)</td>
+                    <td>@Operation(setting.Return, "Queries.Return", field, value => ChangeAsync(setting with { Return = value, Presentation = value ? setting.Presentation : null }), setting.Return && ReturnedCount == 1)</td>
                     <td>
                         @if (field.FilterOperators.Count > 0)
                         {
@@ -33,6 +34,15 @@
                         @if (field.CanSort)
                         {
                             @Operation(setting.Sort, "Queries.Sort", field, value => ChangeAsync(setting with { Sort = value }))
+                        }
+                        else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
+                    </td>
+                    <td>
+                        @if (setting.Return && StringPresentation.Eligible(field.Schema))
+                        {
+                            <PresentationSelect Name="@field.Name" ReadOnly="ReadOnly"
+                                Value="@(setting.Presentation ?? StringPresentation.Read(field.Schema))"
+                                ValueChanged="value => ChangeAsync(setting with { Presentation = value })" />
                         }
                         else { <span class="muted" title="@L("Queries.UnsupportedOperation")">—</span> }
                     </td>

@@ -23,4 +23,10 @@
   <data name="Issue.json_schema_instance_required"><value>Cette propriété est obligatoire.</value></data>
   <data name="Issue.json_schema_instance_enum"><value>Sélectionnez une valeur autorisée.</value></data>
   <data name="Issue.json_schema_instance_oneof"><value>La valeur doit correspondre à une seule variante.</value></data>
+  <data name="Presentation" xml:space="preserve"><value>Présentation au modèle</value></data>
+  <data name="PresentationAuto" xml:space="preserve"><value>Automatique</value></data>
+  <data name="PresentationReference" xml:space="preserve"><value>Par référence</value></data>
+  <data name="PresentationValue" xml:space="preserve"><value>Valeur directe</value></data>
+  <data name="PresentationInherited" xml:space="preserve"><value>Hériter · {0}</value></data>
+  <data name="PresentationHelp" xml:space="preserve"><value>Les règles du Runtime et les protections du champ priment.</value></data>
 </root>

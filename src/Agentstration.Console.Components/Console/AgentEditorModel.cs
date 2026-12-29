@@ -4,6 +4,7 @@ using Agentstration.Agents;
 using Agentstration.Agents.Contracts;
 using Agentstration.Models.Contracts;
 using Agentstration.Resources;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas.Contracts;
 
 namespace Agentstration.Web.Console;
@@ -24,6 +25,7 @@ public sealed class AgentEditorModel
     [Required] public string RuntimeProfileNamespace { get; set; } = ResourceNamespace.Default.Value;
     public ResourceScopeRef? RuntimeProfileScopeRef { get; set; }
     public string ToolNames { get; set; } = string.Empty;
+    public IReadOnlyList<RuntimeToolFieldPresentation> ToolPresentations { get; set; } = [];
     public IReadOnlyList<AgentToolSetSelection> ToolSets { get; set; } = [];
     public IReadOnlyList<Agentstration.Runtime.Abstractions.RuntimeKnowledgeRequirement> Knowledge { get; set; } = [];
     public string Tags { get; set; } = string.Empty;
@@ -72,6 +74,7 @@ public sealed class AgentEditorModel
                 ModelProfile = new ResourceReference(ModelProfileName.Trim(), ModelProfileScopeRef, ResourceNamespace.Parse(ModelProfileNamespace)),
                 RuntimeProfile = new ResourceReference(RuntimeProfileName.Trim(), RuntimeProfileScopeRef, ResourceNamespace.Parse(RuntimeProfileNamespace)),
                 Tools = tools,
+                ToolPresentations = ToolPresentations,
                 ToolSets = ToolSets,
                 Knowledge = Knowledge,
                 InputSchema = InputSchema?.Clone(),
@@ -99,6 +102,7 @@ public sealed class AgentEditorModel
         RuntimeProfileScopeRef = resource.Definition.RuntimeProfile.ScopeRef,
         ToolNames = string.Join(Environment.NewLine, resource.Definition.Tools.Select(tool => tool.Name)),
         ToolSets = resource.Definition.ToolSets,
+        ToolPresentations = resource.Definition.ToolPresentations,
         Knowledge = resource.Definition.Knowledge,
         InputSchema = resource.Definition.InputSchema?.Clone(),
         InputSchemaBinding = resource.Definition.InputSchemaBinding,

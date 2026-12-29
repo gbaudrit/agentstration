@@ -192,12 +192,14 @@ public sealed partial class SchemaConsoleTests
 
         DataSourceScreenTestSupport.Select(rendered, "definition/configuration");
         rendered.Find("[data-testid='schema-property-name']").Change("customerName");
+        rendered.Find("[data-testid='field-presentation']").Change("reference");
         rendered.Find("form").Submit();
 
         rendered.WaitForAssertion(() =>
         {
             var updated = client.UpdatedProperties!.Content;
-            Assert.IsTrue(updated.GetProperty("properties").TryGetProperty("customerName", out _));
+            Assert.IsTrue(updated.GetProperty("properties").TryGetProperty("customerName", out var customer));
+            Assert.AreEqual("reference", customer.GetProperty("x-agentstration.presentation").GetString());
             Assert.IsFalse(updated.GetProperty("properties").TryGetProperty("field1", out _));
             CollectionAssert.AreEqual(new[] { "customerName" }, updated.GetProperty("required")
                 .EnumerateArray().Select(value => value.GetString()).ToArray());

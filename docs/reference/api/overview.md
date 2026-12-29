@@ -27,6 +27,53 @@ Problem Details, ETags/conditional writes, pagination, and `202 Accepted` are us
 
 Individual cleanup operations are exposed through `DELETE /api/flowRuns/{runId}`, `DELETE /api/runtime/runs/{runId}`, and the default or namespaced Entry routes. Run deletion is limited to terminal Runs, requires the current ETag through `If-Match`, and atomically removes the history owned by the corresponding Flow or Runtime module. Entry deletion retains its existing draft and dependency safeguards; callers must explicitly opt in when Dashboard references need to be removed or eligible durable Interactions need to be closed.
 
+## Field presentation in model input
+
+A JSON Schema string leaf can request `"x-agentstration.presentation": "reference"`
+for an opaque identifier, `"value"` for an inline preference or `"auto"` for
+normal detection. The extension also accepts a nullable string. An omitted
+hint defaults to automatic detection. A direct Data Source Query can set
+`presentation` on each returned string field, alongside `return`, `filter`
+and `sort`. Duplicate a generated Query to edit it. A Projection is optional.
+Edit inherited Tool contracts at the source that owns the output schema.
+
+For a specific Agent, set `definition.toolPresentations` on its revision source.
+Paths use JSON Pointer escaping and a wildcard at each array index.
+
+```json
+[
+  { "toolId": "lookup", "path": "/rows/*/customerId", "preference": "value" }
+]
+```
+
+The binding takes precedence over the field unless the binding is omitted or
+set to `auto`. Required replacements and disclosure restrictions still apply.
+Field presentation grants no access. A destination that accepts a reference
+declares `"x-agentstration.acceptReference": true` on its own string field.
+The original constraints apply to resolved values.
+
+## Compare one model call
+
+`persistModelInputBeforeReplacement` defaults to false. Set it on the Agent
+execution options or on a draft or published Flow Run request. This additional
+option only covers categories already selected by `persistModelPrompt` or
+`persistToolResponses`. Tool arguments and prepared context are excluded.
+
+The model call's nullable `retainedReplacementCount` indicates whether a
+comparison was recorded. A count of zero can include incomplete evidence.
+Use the Run's exact scope and call ID for the on-demand read.
+
+```text
+GET /api/tool-governance/{ownerKind}/{runId}/model-calls/{modelCallId}/comparison?scopeRef={scopeRef}
+```
+
+Use `runtime` or `flow` as the owner. The server rechecks current Run access
+and returns `Cache-Control: no-store`. Each retained part pairs the input
+immediately before replacement with the permitted content passed to the model
+client. The provider may encode it differently. Check `partial`, `truncated`
+and `interrupted` before interpreting unchanged content. Missing parts cannot
+be reconstructed. Raw Tool output and the Agent reply remain separate.
+
 ## Compare executions
 
 `POST /api/execution-comparisons/query?api-version=agentstration.io/v1` compares two to eight distinct terminal Runs in the order supplied. Use `AgentRun` or `FlowRun` for `kind`, an exact canonical execution scope for `scopeRef`, and a zero-based `baselineIndex`.

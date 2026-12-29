@@ -21,8 +21,15 @@
             <FormField Label="@Localizer["Minimum"]"><ChildContent><ClearableText UpdateOnInput="false" Type="number" Value="@(Raw(Schema, "minimum"))" Disabled="@Disabled" ValueChanged="@(changed => SetNumberAsync("minimum", (new ChangeEventArgs { Value = changed }).Value?.ToString()))" /></ChildContent></FormField>
             <FormField Label="@Localizer["Maximum"]"><ChildContent><ClearableText UpdateOnInput="false" Type="number" Value="@(Raw(Schema, "maximum"))" Disabled="@Disabled" ValueChanged="@(changed => SetNumberAsync("maximum", (new ChangeEventArgs { Value = changed }).Value?.ToString()))" /></ChildContent></FormField>
         }
-        @if (Text(Schema, "type") == "string")
+        @if (Text(Schema, "type") == "string" || IsNullableString)
         {
+            <FormField Label="@Localizer["Presentation"]">
+                <ChildContent>
+                    <PresentationSelect Name="@Name" Value="@(Text(Schema, PresentationKeyword))" ReadOnly="Disabled"
+                                        ValueChanged="SetPresentationAsync" />
+                    <small>@Localizer["PresentationHelp"]</small>
+                </ChildContent>
+            </FormField>
             <FormField Label="@Localizer["MinimumLength"]"><ChildContent><ClearableText UpdateOnInput="false" Type="number" min="0" Value="@(Raw(Schema, "minLength"))" Disabled="@Disabled" ValueChanged="@(changed => SetIntegerAsync("minLength", (new ChangeEventArgs { Value = changed }).Value?.ToString()))" /></ChildContent></FormField>
             <FormField Label="@Localizer["MaximumLength"]"><ChildContent><ClearableText UpdateOnInput="false" Type="number" min="0" Value="@(Raw(Schema, "maxLength"))" Disabled="@Disabled" ValueChanged="@(changed => SetIntegerAsync("maxLength", (new ChangeEventArgs { Value = changed }).Value?.ToString()))" /></ChildContent></FormField>
         }
@@ -46,6 +53,12 @@
     [Parameter] public EventCallback Changed { get; set; }
     [Parameter] public EventCallback<string> Error { get; set; }
     [Parameter] public EventCallback<SchemaPropertySelection?> SelectionChanged { get; set; }
+
+    private bool IsNullableString => Schema["type"] is JsonArray { Count: 2 } types
+        && types.Any(item => item is JsonValue entry && entry.TryGetValue<string>(out var name) && name == "string")
+        && types.Any(item => item is JsonValue entry && entry.TryGetValue<string>(out var name) && name == "null");
+    private const string PresentationKeyword = "x-agentstration.presentation";
+    private Task SetPresentationAsync(string value) => SetTextAsync(PresentationKeyword, value == "auto" ? null : value);
 
     private static readonly string[] Types = ["string", "integer", "number", "boolean", "object", "array"];
     private bool AdditionalProperties => Schema["additionalProperties"]?.GetValue<bool>() ?? true;
@@ -86,6 +99,11 @@
         var type = args.Value?.ToString();
         if (!Types.Contains(type, StringComparer.Ordinal)) return;
         Schema["type"] = type;
+        if (type != "string")
+        {
+            Schema.Remove(PresentationKeyword);
+            Schema.Remove("x-agentstration.acceptReference");
+        }
         if (type == "object") Schema["properties"] ??= new JsonObject();
         if (type == "array") Schema["items"] ??= new JsonObject { ["type"] = "string" };
         await NotifyChangedAsync();

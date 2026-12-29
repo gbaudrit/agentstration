@@ -538,4 +538,5 @@
   <data name="Queries.Snapshot.Omit" xml:space="preserve"><value>Laissez vide pour le Snapshot courant.</value></data>
   <data name="Queries.Snapshot.None" xml:space="preserve"><value>Aucun Snapshot autorisé trouvé.</value></data>
   <data name="Queries.Snapshot.Rights" xml:space="preserve"><value>Autoriser ces options pour la version courante et les mises à jour compatibles.</value></data>
+  <data name="Queries.Presentation" xml:space="preserve"><value>Présentation au modèle</value></data>
 </root>

@@ -183,6 +183,7 @@ public sealed class DataSourceQueryViewsTests
         Assert.AreEqual(toolLink.GetAttribute("href"), page.Find(".resource-header a[href^='/tools/agentstration.fixture-query.v1.0.0']").GetAttribute("href"));
         DataSourceScreenTestSupport.Select(page, "definition/configuration");
         Assert.IsEmpty(page.FindAll("[data-testid=query-fields] [role=switch]"));
+        Assert.IsEmpty(page.FindAll("[data-testid=query-fields] [data-testid=field-presentation]"));
         var odata = page.Find(".resource-details-section:not([hidden]) .panel-disclosure");
         Assert.IsNull(odata.Closest("fieldset[disabled]"));
         await odata.ClickAsync();
@@ -266,10 +267,13 @@ public sealed class DataSourceQueryViewsTests
         var page = RenderQuery(context, handler);
         DataSourceScreenTestSupport.Select(page, "definition/configuration");
         Assert.AreEqual("1.0.2", page.Find("[data-testid=query-publish-version]").GetAttribute("value"));
+        await page.Find("[data-testid=query-fields] tbody tr:nth-child(2) [data-testid=field-presentation]").ChangeAsync("reference");
         await page.Find("[data-testid=query-fields] tbody tr:first-child td:first-of-type input").ChangeAsync(false);
+        Assert.IsEmpty(page.FindAll("[data-testid=query-fields] tbody tr:first-child [data-testid=field-presentation]"));
         await page.Find(".unsaved-changes-bar [data-testid=query-publish]").ClickAsync();
         Assert.AreEqual("1.0.2", handler.PublishedVersion);
         Assert.IsFalse(handler.Query.Definition.Fields!.First().Return);
+        Assert.AreEqual("reference", handler.Query.Definition.Fields![1].Presentation);
         Assert.AreEqual("1.0.3", page.Find("[data-testid=query-publish-version]").GetAttribute("value"));
         Assert.Contains("1.0.2", page.Find("[data-testid=page-notification]").TextContent);
         Assert.IsEmpty(page.FindAll(".unsaved-changes-bar"));

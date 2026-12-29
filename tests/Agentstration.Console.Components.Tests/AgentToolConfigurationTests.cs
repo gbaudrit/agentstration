@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Agentstration.Runtime.Abstractions;
 using Agentstration.Resources;
 using Agentstration.Tools;
 using Agentstration.Web.Components.Pages;
@@ -9,6 +11,31 @@ namespace Agentstration.Web.Tests;
 [TestClass]
 public sealed class AgentToolConfigurationTests
 {
+    [TestMethod]
+    public void BindingUsesOnlyOutputStringLeavesAndKeepsOtherToolsIntact()
+    {
+        using var context = new BunitContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        var schema = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"id":{"type":"string","x-agentstration.presentation":"reference"},
+                "count":{"type":"integer"}}}
+            """);
+        IReadOnlyList<RuntimeToolFieldPresentation> assigned = [new("other", "/id", "reference")];
+        var rendered = context.Render<AgentToolPresentations>(parameters => parameters
+            .Add(component => component.ToolId, "lookup")
+            .Add(component => component.Schema, schema)
+            .Add(component => component.Value, assigned)
+            .Add(component => component.ValueChanged, values => assigned = values));
+        var select = rendered.FindAll("[data-testid='field-presentation']").Single();
+        select.Change("value");
+        Assert.HasCount(2, assigned);
+        Assert.AreEqual(new RuntimeToolFieldPresentation("lookup", "/id", "value"), assigned[1]);
+        var readOnly = context.Render<AgentToolPresentations>(parameters => parameters
+            .Add(component => component.ToolId, "lookup").Add(component => component.Schema, schema)
+            .Add(component => component.Value, assigned).Add(component => component.ReadOnly, true));
+        Assert.IsEmpty(readOnly.FindAll("select"));
+    }
+
     [TestMethod]
     public void ScopedProviderAndToolNamesRenderWithoutCatalogCollision()
     {

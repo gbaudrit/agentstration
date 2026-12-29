@@ -164,4 +164,11 @@
   <data name="Knowledge.RemoveOperation" xml:space="preserve"><value>Retirer l’opération</value></data>
   <data name="Knowledge.BindingRequired" xml:space="preserve"><value>Sélectionnez une liaison locale pour ce besoin de connaissances obligatoire.</value></data>
   <data name="Knowledge.NoTools" xml:space="preserve"><value>Cette configuration n’expose aucun Tool.</value></data>
+  <data name="PresentationTitle" xml:space="preserve"><value>Présentation au modèle pour {0}</value></data>
+  <data name="PresentationScope" xml:space="preserve"><value>Ces préférences concernent cet Agent uniquement. Les règles affichées pour {0} priment et sont vérifiées à chaque exécution.</value></data>
+  <data name="PresentationUnknown" xml:space="preserve"><value>Les règles ne sont pas consultables. Le Runtime vérifie les préférences à chaque exécution.</value></data>
+  <data name="PresentationSuspended" xml:space="preserve"><value>L’Instance a suspendu les nouveaux remplacements.</value></data>
+  <data name="PresentationDisabled" xml:space="preserve"><value>Le processeur est désactivé pour les résultats de Tool par {0}.</value></data>
+  <data name="PresentationRequired" xml:space="preserve"><value>La règle {0} est imposée par {1}. Elle remplace toute correspondance, même si vous choisissez la valeur directe.</value></data>
+  <data name="PresentationExcluded" xml:space="preserve"><value>La règle {0} est exclue par {1}.</value></data>
 </root>

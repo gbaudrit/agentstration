@@ -1,0 +1,5 @@
+.tool-presentation { min-width: 0; padding: var(--space-3); overflow-wrap: anywhere; }
+.tool-presentation summary { cursor: pointer; font-weight: 600; }
+.tool-presentation p { font-size: .85rem; margin-block: var(--space-2); }
+.presentation-field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block: var(--space-2); }
+.presentation-field code { flex: 1 1 12rem; min-width: 0; }
