@@ -27,26 +27,47 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
     public async Task<AepChatResponse> ChatAsync(AepChatRequest request, CancellationToken cancellationToken)
     {
         Validate(request);
+        await using var trace = (chatClient as OllamaInferenceApiClient)?.BeginTrace(request, streaming: false);
         using var deadline = CreateDeadline(cancellationToken);
         try
         {
             var response = await chatClient.GetResponseAsync(MapMessages(request.Messages), MapOptions(request), deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
-            return new AepChatResponse(
+            var result = new AepChatResponse(
                 response.Messages.Select(MapMessage).ToArray(),
                 response.ModelId ?? request.Model,
                 MapFinishReason(response.FinishReason),
                 response.Usage is null ? null : new AepUsage(response.Usage.InputTokenCount, response.Usage.OutputTokenCount, response.Usage.TotalTokenCount));
+            trace?.Mapped(response.Messages.SelectMany(message => message.Contents),
+                result.Messages.SelectMany(message => message.Contents), result.FinishReason);
+            return result;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (OperationCanceledException exception) { throw TimedOut(exception); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            trace?.Status = "cancelled";
+            throw;
+        }
+        catch (OperationCanceledException exception)
+        {
+            trace?.Status = "provider_timeout";
+            throw TimedOut(exception);
+        }
         catch (Exception exception) when (deadline.IsCancellationRequested)
         {
+            trace?.Status = cancellationToken.IsCancellationRequested ? "cancelled" : "provider_timeout";
             cancellationToken.ThrowIfCancellationRequested();
             throw TimedOut(exception);
         }
-        catch (HttpRequestException exception) { throw new AepServerException("provider_unavailable", "Ollama is unreachable.", innerException: exception); }
-        catch (Exception exception) { throw new AepServerException("request_failed", "Ollama rejected the chat request.", innerException: exception); }
+        catch (HttpRequestException exception)
+        {
+            trace?.Status = "provider_unavailable";
+            throw new AepServerException("provider_unavailable", "Ollama is unreachable.", innerException: exception);
+        }
+        catch (Exception exception)
+        {
+            trace?.Status = "request_failed";
+            throw new AepServerException("request_failed", "Ollama rejected the chat request.", innerException: exception);
+        }
     }
 
     public async IAsyncEnumerable<AepChatUpdate> ChatStreamingAsync(
@@ -54,6 +75,7 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Validate(request);
+        await using var trace = (chatClient as OllamaInferenceApiClient)?.BeginTrace(request, streaming: true);
         using var deadline = CreateDeadline(cancellationToken);
         await using var updates = chatClient.GetStreamingResponseAsync(MapMessages(request.Messages), MapOptions(request), deadline.Token)
             .GetAsyncEnumerator(deadline.Token);
@@ -65,25 +87,40 @@ public sealed class OllamaAepModelProvider(IChatClient chatClient, OllamaApiClie
                 hasNext = await updates.MoveNextAsync();
                 deadline.Token.ThrowIfCancellationRequested();
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (OperationCanceledException exception) { throw TimedOut(exception); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                trace?.Status = "cancelled";
+                throw;
+            }
+            catch (OperationCanceledException exception)
+            {
+                trace?.Status = "provider_timeout";
+                throw TimedOut(exception);
+            }
             catch (Exception exception) when (deadline.IsCancellationRequested)
             {
+                trace?.Status = cancellationToken.IsCancellationRequested ? "cancelled" : "provider_timeout";
                 cancellationToken.ThrowIfCancellationRequested();
                 throw TimedOut(exception);
             }
-            catch (Exception exception) { throw new AepServerException("request_failed", "Ollama rejected the streaming request.", innerException: exception); }
+            catch (Exception exception)
+            {
+                trace?.Status = "request_failed";
+                throw new AepServerException("request_failed", "Ollama rejected the streaming request.", innerException: exception);
+            }
             if (!hasNext) yield break;
             var update = updates.Current;
             UsageDetails? usage = null;
             foreach (var content in update.Contents.OfType<UsageContent>())
                 (usage ??= new UsageDetails()).Add(content.Details);
-            yield return new AepChatUpdate(
+            var result = new AepChatUpdate(
                 MapContents(update.Contents),
                 MapRole(update.Role),
                 update.ModelId ?? request.Model,
                 MapFinishReason(update.FinishReason),
                 usage is null ? null : new AepUsage(usage.InputTokenCount, usage.OutputTokenCount, usage.TotalTokenCount));
+            trace?.Mapped(update.Contents, result.Contents, result.FinishReason);
+            yield return result;
         }
     }
 
