@@ -178,9 +178,11 @@ public sealed partial class FlowTests
         var parent = UsageRun("zero-parent", [new()
         {
             StepName = "child", StepType = "flow", Status = FlowStepRunStatus.Succeeded, ChildFlowRunId = "unknown-child"
-        }]) with { AuthorityCoordinated = true };
+        }]) with
+        { AuthorityCoordinated = true };
         var child = UsageRun("unknown-child", [new() { StepName = "unknown", StepType = "tool", Status = FlowStepRunStatus.Succeeded }])
-            with { ParentFlowRunId = parent.Id, RootFlowRunId = parent.Id, NestingDepth = 1 };
+            with
+        { ParentFlowRunId = parent.Id, RootFlowRunId = parent.Id, NestingDepth = 1 };
         var consolidator = new FlowRunTokenUsageConsolidator(fixture.Repository);
         await fixture.Repository.CreateRunAsync(parent, default);
         await fixture.Repository.CreateRunAsync(child with { TokenUsage = FlowRunTokenUsage.Initial with { State = FlowRunTokenUsageState.Final } }, default);

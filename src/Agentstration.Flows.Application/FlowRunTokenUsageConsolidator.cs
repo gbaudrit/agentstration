@@ -31,15 +31,17 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository, IF
             && run.Status.IsTerminal() && (evidence is null
                 ? normalized.ModelCallCoverage == ExecutionMetricCoverage.Complete
                 : await evidence.ProvesNoCallsAsync(run, events, cancellationToken));
-        var direct = provenZero ? FlowRunTokenUsageTotal.NoModelCalls : legacy;
-        if (legacy.InvocationCount > 0)
-            direct = legacy with
+        // An inactive step can still have a reported aggregate. Preserve that
+        // evidence even when the logical invocation counter is zero.
+        var direct = normalized.ModelCallCoverage == ExecutionMetricCoverage.Complete
+            && normalized.ObservedModelCalls == 0 ? legacy : legacy with
             {
                 InputTokens = normalized.Input.Value,
                 OutputTokens = normalized.Output.Value,
                 TotalTokens = normalized.Total.Value
             };
-        if (normalized.Input.Coverage == ExecutionMetricCoverage.Partial
+        if (provenZero) direct = FlowRunTokenUsageTotal.NoModelCalls;
+        else if (normalized.Input.Coverage == ExecutionMetricCoverage.Partial
             || normalized.Output.Coverage == ExecutionMetricCoverage.Partial
             || normalized.Total.Coverage == ExecutionMetricCoverage.Partial)
             direct = direct with { Coverage = FlowRunTokenUsageCoverage.Partial };
