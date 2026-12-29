@@ -73,6 +73,7 @@ public sealed record RuntimeExecutionAgentMaterial(
     public DataContractDefinition? OutputContract { get; init; }
     public string RuntimeProfileName { get; init; } = string.Empty;
     public ResourceNamespace RuntimeProfileNamespace { get; init; } = ResourceNamespace.Default;
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyDictionary<string, string>? RoutedStepInstructions { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public bool HasInformationBindings { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<RuntimeContextPreparationMaterial> ContextPreparations { get; init; } = [];
 }

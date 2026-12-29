@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Resources;
+using Moq;
 
 namespace Agentstration.Flows.Tests;
 
@@ -127,6 +128,106 @@ public sealed class FlowToolStepTests
 
         Assert.IsFalse(result.Issues.Any(issue => issue.Code.StartsWith("tool_argument_", StringComparison.Ordinal)),
             string.Join(Environment.NewLine, result.Issues.Select(issue => issue.Message)));
+    }
+
+    [TestMethod]
+    [DataRow("pass-through", "integer", false)]
+    [DataRow("pass-through", "string", true)]
+    [DataRow("single", "integer", false)]
+    [DataRow("single", "string", true)]
+    [DataRow("custom", "integer", true)]
+    [DataRow("conditional", "integer", true)]
+    [DataRow("multiple", "integer", true)]
+    public async Task DraftChecksOnlyUnambiguousAgentToolHandoffs(string route, string type, bool valid)
+    {
+        static JsonElement Title(string type) => JsonSerializer.SerializeToElement(new
+        {
+            type = "object", properties = new { title = new { type } }, required = new[] { "title" }
+        });
+        var schema = Title("string");
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition
+                {
+                    Name = "agent",
+                    Agent = route == "single"
+                        ? new("author") { OutputContract = new() { Schema = JsonSerializer.SerializeToElement(new { type }) } }
+                        : new("author") { OutputSchema = Title(type) }
+                },
+                new ToolFlowStepDefinition
+                {
+                    Name = "tool", Tool = new("publish") { InputSchema = schema },
+                    ArgumentsMapping = route switch
+                    {
+                        "single" => null,
+                        "custom" => JsonSerializer.SerializeToElement(new { title = "custom" }),
+                        _ => JsonSerializer.SerializeToElement("${transition.output}")
+                    }
+                },
+                new OutputFlowStepDefinition { Name = "output", Schema = schema },
+                new OutputFlowStepDefinition { Name = "failure", Outcome = FlowOutputOutcome.Error }
+            ],
+            Transitions =
+            [
+                new("start", "input", "completed", "agent"),
+                new("handoff", "agent", "success", "tool", route == "conditional" ? "${transition.output.accepted}" : null),
+                new("agent-error", "agent", "error", "failure"),
+                new("finish", "tool", "success", "output"),
+                new("tool-error", "tool", "error", "failure")
+            ]
+        };
+        if (route == "multiple")
+            graph = graph with { Transitions = [.. graph.Transitions, new("alternate", "agent", "success", "output")] };
+
+        var validator = new FlowGraphValidator(new ToolResolver(schema));
+        foreach (var resolve in new[] { true, false })
+        {
+            var result = await validator.ValidateAsync(graph, new(resolve, Workspace, new FlowId("parent")), default);
+            Assert.AreEqual(valid, result.IsValid, string.Join(Environment.NewLine, result.Issues.Select(issue => issue.Message)));
+            if (!valid)
+            {
+                var issue = result.Issues.Single(issue => issue.Code == "flow_agent_tool_contract_incompatible");
+                Assert.AreEqual("agent", issue.StepId);
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task DraftResolvesAgentAndToolContractsWhenTheReferencesHaveNoSchemas()
+    {
+        var owner = ResourceScopeRef.Workspace(Workspace.Value);
+        var flow = new FlowId("parent");
+        var agents = new Mock<IFlowAgentReferenceResolver>(MockBehavior.Strict);
+        var target = new FlowTargetReference(FlowTargetKind.Agent, "author", "3");
+        agents.Setup(value => value.ResolveAsync(owner, flow.Namespace, target, default))
+            .ReturnsAsync(target with { OutputSchema = JsonSerializer.SerializeToElement(new { type = "integer" }) });
+        var schema = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new ToolFlowStepDefinition { Name = "tool", Tool = new("publish") },
+                new AgentFlowStepDefinition { Name = "agent", Agent = new("author", Version: 3) },
+                new OutputFlowStepDefinition { Name = "output" }
+            ],
+            Transitions =
+            [
+                new("start", "input", "completed", "agent"),
+                new("handoff", "agent", "success", "tool"),
+                new("agent-error", "agent", "error", "output"),
+                new("finish", "tool", "success", "output"),
+                new("tool-error", "tool", "error", "output")
+            ]
+        };
+        var validator = new FlowGraphValidator(new ToolResolver(schema), constraintAgents: agents.Object);
+        var result = await validator.ValidateAsync(graph, new(true, Workspace, flow) { OwnerScopeRef = owner }, default);
+        Assert.AreEqual("flow_agent_tool_contract_incompatible", result.Issues.Single().Code);
     }
 
     [TestMethod]

@@ -77,7 +77,10 @@ Publishing the Flow snapshots the Tool default and any step override. A unique
 unconditional Agent success transition to the Tool makes the effective text part
 of that Agent invocation. An unchanged handoff can also infer the Tool's input
 contract as the Agent's response contract. The Designer identifies the source,
-and publication checks assignability when both declared contracts are supported.
+and both draft validation and publication check assignability when both declared
+contracts are supported. A routed Agent keeps its participant identity. Each
+invocation uses the executing graph step to infer its response contract and
+select the downstream Tool guidance.
 
 Reusable browser coverage is tracked separately by native child
 [#1147](https://github.com/gbaudrit/agentstration/issues/1147), pending maintainer

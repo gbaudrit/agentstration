@@ -855,7 +855,8 @@ public sealed partial class RuntimeWorkerOperationGateway(
             .Where(tool => names.Add(tool.Name))
             .Select(tool => (AITool)AIFunctionFactory.CreateDeclaration(
                 tool.Name, tool.Description, tool.Parameters)));
-        var instructions = request.Agent.Instructions;
+        var instructions = request.StepName is { } step && request.Agent.RoutedStepInstructions?.TryGetValue(step, out var routed) == true
+            ? routed : request.Agent.Instructions;
         if (!string.IsNullOrWhiteSpace(request.UpstreamAgentInstructions))
             instructions += "\n\nInstructions for preparing the next Flow Tool's input:\n" + request.UpstreamAgentInstructions;
         var options = new ChatOptions

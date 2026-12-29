@@ -399,9 +399,8 @@ public sealed partial class FlowService(
             if ((agent.Agent.OutputSchema ?? agent.Agent.OutputContract?.Schema) is { } output
                 && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool
                 && FlowDataContracts.ToolHandoffInput(tool, agent.Name, tool.Tool.InputSchema) is { } input
-                && FlowDataContracts.ToolHandoffIsIncompatible(output, input))
-                throw new FlowValidationException("flow_agent_tool_contract_incompatible",
-                    $"The declared output contract for Agent step '{agent.Name}' does not guarantee the input contract for Tool step '{tool.Name}'.");
+                && FlowGraphValidator.ToolHandoffIssue(agent, tool, output, input) is { } issue)
+                throw new FlowValidationException(issue.Code, issue.Message);
 
         var content = graph.Steps.OfType<TransformFlowStepDefinition>().Any(step => step.Mode == "Content")
             ? await new FlowContentContractService(this, schemaBindingResolver).AnalyzeAsync(new(scopeRef, id.Namespace, graph), cancellationToken)
