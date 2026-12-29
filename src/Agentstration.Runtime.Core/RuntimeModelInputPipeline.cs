@@ -16,7 +16,10 @@ public sealed partial record RuntimeModelInputContext(
     Guid TurnAttemptId,
     Guid? StepExecutionId,
     RuntimeExecutionAgentMaterial Agent,
-    bool TransientPayloads);
+    bool TransientPayloads)
+{
+    public ReferencePolicySnapshot? Policy { get; init; }
+}
 
 public interface IRuntimeModelInputProcessor
 {
@@ -32,8 +35,11 @@ public sealed class RuntimeModelInputPipeline
 {
     private readonly IRuntimeModelInputProcessor[] processors;
 
-    public RuntimeModelInputPipeline(IEnumerable<IRuntimeModelInputProcessor> processors)
+    private readonly IRuntimeReferencePolicies? policies;
+
+    public RuntimeModelInputPipeline(IEnumerable<IRuntimeModelInputProcessor> processors, IRuntimeReferencePolicies? policies = null)
     {
+        this.policies = policies;
         this.processors = processors.OrderBy(processor => processor.Order)
             .ThenBy(processor => processor.Id, StringComparer.Ordinal).ToArray();
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -48,8 +54,13 @@ public sealed class RuntimeModelInputPipeline
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        foreach (var processor in processors)
+        var policy = policies == null ? null : await policies.ReadAsync(context.Scope, cancellationToken);
+        var order = policy?.Processors.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        if (policy != null) context = context with { Policy = policy };
+        foreach (var processor in processors.OrderBy(p => order?.GetValueOrDefault(p.Id)?.Order ?? p.Order)
+            .ThenBy(p => p.Id, StringComparer.Ordinal))
         {
+            if (order?.GetValueOrDefault(processor.Id) is { Activation.Enabled: false }) continue;
             input = await processor.ProcessAsync(input, context, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
         }
