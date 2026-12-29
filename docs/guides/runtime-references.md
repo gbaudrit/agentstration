@@ -182,6 +182,10 @@ See the [comparison API](../reference/api/overview.md#compare-one-model-call).
 | `BufferedStreaming` | A safe text or Markdown prefix can appear while a possible marker suffix waits for more deltas |
 | `FullResponse` | The complete structured response must pass validation before delivery |
 
+Server modules can register full-response processors. Their order is pinned at
+the start of the Run. They update string fields of the symbolic candidate
+before resolution and business contract validation.
+
 Input comparison concerns what was sent to the client. Output buffering changes
 when recipients can see the reply. A late failure cannot retract an already
 visible safe prefix. Check the terminal Run state. Reconnecting to an Agent

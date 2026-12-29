@@ -62,6 +62,8 @@ Ouvrez la comparaison depuis l’activité, la causalité, les logs d’exécuti
 | `BufferedStreaming` | Le préfixe sûr est visible pendant que le serveur attend la fin d’un marqueur |
 | `FullResponse` | L’intégralité de la réponse structurée est validée avant sa restitution |
 
+Un module serveur peut fournir un processeur qui exige la réponse complète. Le Run fixe l’ordre des processeurs au démarrage. Ils traitent les champs texte du résultat symbolique avant la résolution des références et la validation métier.
+
 Un résultat peut échouer après l’affichage d’un préfixe sûr. Vérifiez le statut terminal du Run. Le rejeu d’événements symboliques permet de retrouver une frontière de marqueur après reconnexion.
 
 Une valeur ordinaire `[[v:…]]` se résout dans le Run exact. Les fragments `[[d:…]]` reposent sur une occurrence relue sous autorité dans une publication immuable ou une acquisition directe retenue. Une copie de texte ne crée aucun droit de lecture. En cas d’expiration ou de révocation, la restitution masque la valeur ou échoue selon le contrat. Les références ordinaires durables expirent après deux jours et les références transitoires restent en mémoire au plus quinze minutes.
