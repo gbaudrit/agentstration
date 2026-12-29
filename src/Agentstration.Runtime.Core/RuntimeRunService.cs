@@ -348,18 +348,31 @@ public sealed class RuntimeRunService(
         long afterSequence,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        _ = await GetRequiredAsync(scopeRef, runId, cancellationToken);
         var cursor = afterSequence;
+        var sawCompletion = false;
+        // Cancellation and failure publish the status before the final journal entries.
+        // Bound retries for old runs and for cursors already past RunCompleted.
+        const int maxEmptyRetries = 5;
+        var emptyRetries = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
+            // Only an empty page read after observing completion can finish the stream.
+            // A model or Tool event may be committed between two store reads.
+            var current = await GetRequiredAsync(scopeRef, runId, cancellationToken);
             var events = await runs.ListEventsExactAsync(scopeRef, runId, cursor, cancellationToken);
             foreach (var runEvent in events)
             {
                 cursor = runEvent.Sequence;
+                sawCompletion |= runEvent.Kind == RuntimeRunEventKind.RunCompleted;
                 yield return runEvent;
             }
-            var current = await GetRequiredAsync(scopeRef, runId, cancellationToken);
-            if (current.Value.Status.State.IsTerminal() && events.Count == 0) yield break;
+            if (current.Value.Status.State.IsTerminal())
+            {
+                if (events.Count > 0) continue;
+                if (sawCompletion || current.Value.Status.State == RuntimeRunState.Succeeded || emptyRetries >= maxEmptyRetries)
+                    yield break;
+                emptyRetries++;
+            }
             await Task.Delay(TimeSpan.FromMilliseconds(200), timeProvider, cancellationToken);
         }
     }

@@ -68,6 +68,7 @@ public sealed class FlowToolExecutionEventSink : IToolExecutionEventSink
         return JsonSerializer.SerializeToElement(new
         {
             context.ToolCallId,
+            context.ModelToolCallId,
             context.InvocationId,
             context.ToolId,
             ToolNamespace = context.ToolNamespace?.Value,

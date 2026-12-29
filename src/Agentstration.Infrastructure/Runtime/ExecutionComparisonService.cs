@@ -76,7 +76,7 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
 
     private async Task<ExecutionUsageNode?> ReadVisibleAsync(ExecutionRunReference reference, CancellationToken token)
     {
-        try { return await reader.ReadAsync(reference, includeCausality: true, token); }
+        try { return await reader.ReadAsync(reference, token); }
         catch (Exception exception) when (exception is UnauthorizedAccessException or RuntimeRunValidationException
             or RuntimeRunNotFoundException or FlowValidationException or FlowRunNotFoundException)
         { return null; }
@@ -148,7 +148,7 @@ public sealed class ExecutionComparisonService(ExecutionMetricsQueryService read
                     });
                 return new ComparedTool(group.Key.Id, group.Key.Namespace,
                     group.Select(attempt => attempt.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? group.Key.Id,
-                    group.Select(attempt => attempt.CallId).Distinct(StringComparer.Ordinal).Count(),
+                    group.Select(attempt => attempt.LogicalCall).Distinct().Count(),
                     following, Bounded(attempts))
                 {
                     TechnicalId = group.Select(attempt => attempt.ToolId).FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)),

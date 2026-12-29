@@ -505,3 +505,5 @@ Use **Proposed** when implementation or repository evidence does not establish a
 360. [ADR-0360 — Reconciliation publishes prepared Agent ToolSet adoptions](0360-reconciliation-publishes-prepared-agent-toolset-adoptions.md)
 
 361. [ADR-0361 — Runtime references and selective streaming](0361-runtime-references-and-selective-streaming.md)
+
+362. [ADR-0362 — Persist execution metrics with Run events](0362-persist-execution-metrics-with-run-events.md)

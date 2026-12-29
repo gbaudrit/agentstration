@@ -279,6 +279,8 @@ public interface IRuntimeWorkerAssignmentStore
         RuntimeAssignmentTargetKind targetKind,
         string targetRunId,
         CancellationToken cancellationToken) => Task.FromResult<StoredRuntimeWorkerAssignment?>(null);
+    Task<RuntimeAssignmentMetrics?> ReadAssignmentMetricsExactAsync(ResourceScopeRef scopeRef,
+        RuntimeAssignmentTargetKind targetKind, string targetRunId, CancellationToken cancellationToken);
     Task<StoredRuntimeWorkerAssignment?> GetByTargetExactAsync(
         ResourceScopeRef scopeRef,
         RuntimeAssignmentTargetKind targetKind,

@@ -121,6 +121,7 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
                 LeaseExpiresAt INTEGER NULL,
                 OwnershipTokenDigest TEXT NULL,
                 Payload TEXT NOT NULL,
+                MetricsPayload TEXT NOT NULL,
                 ETag TEXT NOT NULL,
                 CreatedAt INTEGER NOT NULL,
                 UpdatedAt INTEGER NOT NULL,
@@ -142,6 +143,8 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
         var now = timeProvider.GetUtcNow();
         var versioned = run with { ETag = etag };
         context.Runs.Add(ToDocument(versioned, etag, now));
+        context.ExecutionStates.Add(MetricDocument(run.ExecutionScopeRef, run.Id, now,
+            new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize())));
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return new StoredRuntimeRun(versioned, etag, now);
@@ -217,7 +220,19 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
         return values.Select(value => new RuntimeRunKey(ResourceScopeRef.Parse(value.ScopeRef), value.RunId)).ToArray();
     }
 
-    public async Task<StoredRuntimeRun> UpdateAsync(RuntimeRun run, string expectedETag, CancellationToken cancellationToken)
+    public Task<StoredRuntimeRun> UpdateAsync(RuntimeRun run, string expectedETag, CancellationToken cancellationToken) =>
+        UpdateCoreAsync(run, expectedETag, null, cancellationToken);
+
+    public Task UpdateWithEventAsync(RuntimeRun run, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(runEvent);
+        if (runEvent.ScopeRef != run.ExecutionScopeRef || runEvent.RunId != run.Id)
+            throw new ArgumentException("The event must belong to the updated Runtime Run.", nameof(runEvent));
+        return UpdateCoreAsync(run, expectedETag, runEvent, cancellationToken);
+    }
+
+    private async Task<StoredRuntimeRun> UpdateCoreAsync(RuntimeRun run, string expectedETag, RuntimeRunEvent? runEvent,
+        CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var document = await context.Runs.SingleOrDefaultAsync(value => value.ScopeRef == run.ExecutionScopeRef.Value && value.RunId == run.Id, cancellationToken);
@@ -239,8 +254,11 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
         document.Payload = JsonSerializer.Serialize(versioned, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = now.UtcTicks;
+        if (runEvent is not null) await StageEventAsync(context, runEvent, cancellationToken);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException exception) { throw new RuntimeRunConcurrencyException(exception.Message); }
+        catch (DbUpdateException exception) when (runEvent is not null && IsEventCollision(exception))
+        { throw new RuntimeRunConcurrencyException(exception.Message); }
         return new StoredRuntimeRun(versioned, etag, now);
     }
 
@@ -256,8 +274,9 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
             throw new RuntimeRunConcurrencyException("The supplied ETag does not match the current Runtime Run version.");
         context.Events.RemoveRange(await context.Events.Where(value => value.ScopeRef == scopeRef.Value && value.RunId == runId).ToArrayAsync(cancellationToken));
         context.ExecutionStates.RemoveRange(await context.ExecutionStates.Where(value => value.ScopeRef == scopeRef.Value && value.RunId == runId).ToArrayAsync(cancellationToken));
-        if (scopeRef.Kind == ResourceScopeKind.Workspace && scopeRef.TargetId is { } workspaceId)
-            context.WorkerAssignments.RemoveRange(await context.WorkerAssignments.Where(value => value.WorkspaceId == workspaceId && value.TargetRunId == runId).ToArrayAsync(cancellationToken));
+        context.WorkerAssignments.RemoveRange(await context.WorkerAssignments.Where(value =>
+            value.ScopeRef == scopeRef.Value && value.TargetKind == nameof(RuntimeAssignmentTargetKind.RuntimeRun)
+            && value.TargetRunId == runId).ToArrayAsync(cancellationToken));
         context.Runs.Remove(run);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateConcurrencyException exception) { throw new RuntimeRunConcurrencyException(exception.Message); }
@@ -267,21 +286,67 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         if (!await context.Runs.AnyAsync(value => value.ScopeRef == runEvent.ScopeRef.Value && value.RunId == runEvent.RunId, cancellationToken)) throw new RuntimeRunNotFoundException(runEvent.RunId);
-        var sequence = (await context.Events.Where(value => value.ScopeRef == runEvent.ScopeRef.Value && value.RunId == runEvent.RunId).MaxAsync(value => (long?)value.Sequence, cancellationToken) ?? 0) + 1;
-        var sequenced = runEvent with { Sequence = sequence };
-        context.Events.Add(new RuntimeRunEventDocument
-        {
-            ScopeRef = runEvent.ScopeRef.Value,
-            WorkspaceId = runEvent.WorkspaceId.Value,
-            RunId = runEvent.RunId,
-            Sequence = sequence,
-            Payload = JsonSerializer.Serialize(sequenced, JsonOptions),
-            Timestamp = runEvent.Timestamp
-        });
+        var sequenced = await StageEventAsync(context, runEvent, cancellationToken);
         try { await context.SaveChangesAsync(cancellationToken); }
         catch (DbUpdateException exception) { throw new RuntimeRunConcurrencyException(exception.InnerException?.Message ?? exception.Message); }
         return sequenced;
     }
+
+    internal static bool IsEventCollision(DbUpdateException exception) =>
+        exception.InnerException is Microsoft.Data.Sqlite.SqliteException
+        { SqliteExtendedErrorCode: 1555 or 2067 } && exception.Entries.Any(entry =>
+            entry.Entity is RuntimeRunEventDocument or RuntimeExecutionStateDocument);
+
+    // Both the public append path and worker state transitions commit the
+    // cursor, metric observation and uniquely sequenced event in one SaveChanges.
+    internal static async Task<RuntimeRunEvent> StageEventAsync(RuntimeRunDbContext context, RuntimeRunEvent entry,
+        CancellationToken cancellationToken)
+    {
+        var header = await context.ExecutionStates.SingleAsync(state => state.ScopeRef == entry.ScopeRef.Value
+            && state.RunId == entry.RunId && state.RuntimeType == ExecutionMetricCursor.Kind
+            && state.StateId == ExecutionMetricCursor.Header, cancellationToken);
+        var cursor = ExecutionMetricCursor.Parse(header.Payload);
+        var sequenced = entry with { Sequence = checked(++cursor.Sequence) };
+        if (RuntimeRunUsageMetrics.Record(cursor, sequenced) is { } row)
+            context.ExecutionStates.Add(MetricDocument(entry.ScopeRef, entry.RunId, entry.Timestamp, row));
+        header.Payload = cursor.Serialize();
+        context.Events.Add(new RuntimeRunEventDocument
+        {
+            ScopeRef = entry.ScopeRef.Value,
+            WorkspaceId = entry.WorkspaceId.Value,
+            RunId = entry.RunId,
+            Sequence = sequenced.Sequence,
+            Payload = JsonSerializer.Serialize(sequenced, JsonOptions),
+            Timestamp = entry.Timestamp
+        });
+        return sequenced;
+    }
+
+    private static RuntimeExecutionStateDocument MetricDocument(ResourceScopeRef scope, string runId,
+        DateTimeOffset timestamp, ExecutionMetricRow row) => new()
+        {
+            ScopeRef = scope.Value,
+            WorkspaceId = scope.Kind == ResourceScopeKind.Workspace ? scope.TargetId!.Value : Guid.Empty,
+            RunId = runId,
+            RuntimeType = ExecutionMetricCursor.Kind,
+            StateId = row.Key,
+            Payload = row.Payload,
+            CreatedAt = timestamp.UtcTicks
+        };
+
+    public async Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef,
+        string runId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await ReadMetricsAsync(context, scopeRef, runId, cancellationToken);
+    }
+
+    internal static Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsAsync(RuntimeRunDbContext context,
+        ResourceScopeRef scopeRef, string runId, CancellationToken cancellationToken) =>
+        ExecutionMetricCursor.ReadAsync<RuntimeRunEvent>(context.ExecutionStates.AsNoTracking()
+            .Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType == ExecutionMetricCursor.Kind)
+            .OrderBy(state => state.StateId).Select(state => new ExecutionMetricRow(state.StateId, state.Payload)).AsAsyncEnumerable(),
+            entry => entry.ScopeRef == scopeRef && entry.RunId == runId ? entry.Sequence : 0, cancellationToken);
 
     public async Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken)
         => await ListEventsExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), runId, afterSequence, cancellationToken);
@@ -345,6 +410,7 @@ public sealed class SqliteRuntimeExecutionStateStore(
 
     public async Task<bool> TryCreateAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfEqual(state.RuntimeType, ExecutionMetricCursor.Kind);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         context.ExecutionStates.Add(ToDocument(state));
         try { await context.SaveChangesAsync(cancellationToken); return true; }
@@ -355,6 +421,7 @@ public sealed class SqliteRuntimeExecutionStateStore(
 
     public async Task StoreAsync(RuntimeExecutionState state, CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfEqual(state.RuntimeType, ExecutionMetricCursor.Kind);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var existing = await context.ExecutionStates.SingleOrDefaultAsync(value =>
             value.ScopeRef == state.ScopeRef.Value && value.RunId == state.RunId && value.RuntimeType == state.RuntimeType && value.StateId == state.StateId,
@@ -390,7 +457,7 @@ public sealed class SqliteRuntimeExecutionStateStore(
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var value = await context.ExecutionStates.AsNoTracking().SingleOrDefaultAsync(state =>
-            state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType == runtimeType && state.StateId == stateId,
+            state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType != ExecutionMetricCursor.Kind && state.RuntimeType == runtimeType && state.StateId == stateId,
             cancellationToken);
         return value is null ? null : ToState(value);
     }
@@ -401,7 +468,7 @@ public sealed class SqliteRuntimeExecutionStateStore(
     public async Task<IReadOnlyList<RuntimeExecutionState>> ListExactAsync(ResourceScopeRef scopeRef, string runId, string runtimeType, string? parentStateId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var query = context.ExecutionStates.AsNoTracking().Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType == runtimeType);
+        var query = context.ExecutionStates.AsNoTracking().Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId && state.RuntimeType != ExecutionMetricCursor.Kind && state.RuntimeType == runtimeType);
         if (parentStateId is not null) query = query.Where(state => state.ParentStateId == parentStateId);
         var values = await query.OrderBy(state => state.CreatedAt).ToArrayAsync(cancellationToken);
         return values.Select(ToState).ToArray();
@@ -413,7 +480,8 @@ public sealed class SqliteRuntimeExecutionStateStore(
     public async Task DeleteExactAsync(ResourceScopeRef scopeRef, string runId, string? runtimeType, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var query = context.ExecutionStates.Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId);
+        var query = context.ExecutionStates.Where(state => state.ScopeRef == scopeRef.Value && state.RunId == runId
+            && state.RuntimeType != ExecutionMetricCursor.Kind);
         if (runtimeType is not null) query = query.Where(state => state.RuntimeType == runtimeType);
         context.ExecutionStates.RemoveRange(await query.ToArrayAsync(cancellationToken));
         await context.SaveChangesAsync(cancellationToken);

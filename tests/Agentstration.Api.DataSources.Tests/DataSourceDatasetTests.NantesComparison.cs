@@ -13,8 +13,9 @@ using Agentstration.DataSources.Contracts;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
 using Agentstration.Flows.Contracts;
-using Agentstration.Functions.Builtins;
 using Agentstration.Identity.Contracts;
+using Agentstration.Infrastructure;
+using Agentstration.Infrastructure.Bootstrap;
 using Agentstration.Knowledge;
 using Agentstration.Knowledge.Contracts;
 using Agentstration.ModelProviders;
@@ -32,7 +33,7 @@ public sealed partial class DataSourceDatasetTests
 {
     private const string NantesQuestion = "Which Nantes article was published on 2026-11-17 UTC? Give the title, description, UTC date and link.";
     private const string NantesAnswer = "Nantes tram | Line 2 reopens | 2026-11-17T10:30:00Z | https://example.test/tram";
-    private const string NantesUrl = "https://news.google.com/rss/search?q=Nantes%20when%3A1d&hl=fr&gl=FR&ceid=FR%3Afr";
+    private const string NantesUrl = "https://news.google.com/rss/search?ceid=FR%3Afr&gl=FR&hl=fr&q=Nantes%20when%3A1h";
     private const string NantesFeed = """
         <rss version="2.0"><channel>
           <title>Nantes</title><link>https://example.test/</link><description>Frozen fixture v1</description>
@@ -64,16 +65,15 @@ public sealed partial class DataSourceDatasetTests
         });
         await using var worker = await AwpTestWorker.StartAsync(factory);
         var services = factory.Services;
-        var schema = NantesManifest("02-rss-2-0-json.yaml");
-        var rules = NantesManifest("03-rss-2-0-mapping.yaml").Definition.GetProperty("content").GetProperty("rules");
-        var mapped = await new XmlToJsonFunction().ExecuteAsync(JsonSerializer.SerializeToElement(new { value = NantesFeed, rules }), ct);
-        var fixture = await PrepareAsync(services, emptyInput: true, operationResult: mapped, discoverOperation: false,
-            operationOutputSchema: schema.Definition.GetProperty("content"));
-        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(fixture.Context);
+        var bootstrap = await services.GetRequiredService<ILocalEnvironmentBootstrapper>().EnsureInitializedAsync(ct);
+        await services.GetRequiredService<IWorkspacePlatformResourceProvisioner>().EnsureAllAsync(ct);
+        var workspace = await services.GetRequiredService<IOperationalTopologyProvisioner>().GetInstanceOperationsWorkspaceAsync(ct);
+        using var caller = services.GetRequiredService<IRequestContextScopeFactory>().PushInstance(
+            new(bootstrap.PrincipalId, workspace.TenantId, workspace.Id));
         using var client = factory.CreateClient();
         SelectConsoleContext(client, Owner);
         await using var storage = await StructuredStorageFixture.StartAsync(services, client, Owner, postgres: false, legacyCollections: false);
-        var (query, context) = await PublishNantesNewsAsync(services, fixture, storage, schema, ct);
+        var (query, context) = await PublishNantesNewsAsync(services, bootstrap.PrincipalId, storage, ct);
         var directAgent = await NantesAgentAsync(services, "rss-http", ct, http: true);
         var queryAgent = await NantesAgentAsync(services, "rss-query", ct, knowledge: query);
         var contextAgent = await NantesAgentAsync(services, "rss-context", ct, knowledge: context);
@@ -82,11 +82,25 @@ public sealed partial class DataSourceDatasetTests
         var acquisitions = services.GetRequiredService<DataSourceAcquisitionService>();
         var direct = await RunKnowledgeAgentAsync(factory, directAgent, NantesQuestion, Owner);
         Assert.IsEmpty(await AcquisitionsAsync());
+        var textOnly = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion + " [text-only]", Owner);
+        Assert.AreEqual("Je vais consulter nantes_actualites_query.", textOnly.Status.Response);
+        Assert.IsEmpty(textOnly.Status.ToolCalls);
+        Assert.IsEmpty(await AcquisitionsAsync());
+        var plainCall = (await ModelCallsAsync(textOnly)).Single();
+        Assert.IsTrue(plainCall.Succeeded);
+        Assert.IsFalse(plainCall.RequestedTools);
+        Assert.IsEmpty(plainCall.RequestedToolCallIds);
+
         var cold = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner, execution: new()
         {
             PersistToolResponses = true,
             PersistModelInputBeforeReplacement = true
         });
+        var calls = await ModelCallsAsync(cold);
+        Assert.HasCount(2, calls);
+        Assert.IsTrue(calls[0].RequestedTools);
+        Assert.IsTrue(calls[1].ReceivedToolResults);
+        Assert.AreEqual(calls[0].RequestedToolCallIds.Single(), calls[1].ReceivedToolCallIds.Single());
         var acquired = (await AcquisitionsAsync()).Single();
         Assert.AreEqual(DataSourceAcquisitionState.Succeeded, acquired.State, acquired.ErrorCode);
         Assert.AreEqual(acquired.FlowRunId, cold.Status.ToolCalls.Single(call => call.Name == "nantes_actualites_query").AcquisitionFlowRunId);
@@ -102,6 +116,37 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(acquired.DataSourceUid, producer.Configuration.Producer.Uid);
         Assert.AreEqual(TimeSpan.FromHours(1), producer.Configuration.Freshness.MaximumAge);
         Assert.IsTrue(producer.Configuration.Freshness.RefreshOnDemand);
+        // Ollama may finish with "stop" even though the message contains a structured Tool call.
+        var stopped = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion + " [stop]", Owner);
+        AssertSymbolicNantesAnswer(stopped.Status.Response, document: true);
+        Assert.HasCount(1, stopped.Status.ToolCalls.Where(call => call.Name == "nantes_actualites_query").ToArray());
+        var stoppedCalls = await ModelCallsAsync(stopped);
+        Assert.HasCount(2, stoppedCalls);
+        Assert.IsTrue(stoppedCalls[0].RequestedTools);
+        Assert.IsTrue(stoppedCalls[1].ReceivedToolResults);
+
+        // The comparison reads the durable metrics projection, independently of the event stream.
+        var comparison = await CompareNantesAsync(client,
+            [new("AgentRun", Owner.Value, textOnly.Id), new("AgentRun", Owner.Value, stopped.Id)], ct);
+        var plain = comparison.Runs[0];
+        Assert.AreEqual(plainCall.Id, plain.DirectEvidence.ModelCalls.Items.Single().Id);
+        Assert.IsTrue(plain.DirectEvidence.JournalFullyRead);
+        // No request from this model call does not prove a Tool-free Agent execution path.
+        Assert.AreEqual("Unavailable", plain.DirectTools.Coverage);
+        Assert.IsNull(plain.DirectTools.ObservedCalls);
+        Assert.IsNull(plain.DirectTools.ObservedAttempts);
+
+        var structured = comparison.Runs[1];
+        Assert.AreEqual("Complete", structured.DirectTools.Coverage);
+        Assert.IsNull(structured.Deltas!.DirectToolCalls.Absolute);
+        Assert.IsNull(structured.Deltas.DirectToolAttempts.Absolute);
+        // The exposed query and its internal relay count separately. Only the query returns to the model.
+        Assert.AreEqual(2, structured.DirectTools.ObservedCalls);
+        Assert.AreEqual(2, structured.DirectTools.ObservedAttempts);
+        var attempt = structured.DirectTools.Tools.Items.Single(tool => tool.Name == "nantes_actualites_query").Attempts.Items.Single();
+        Assert.AreEqual(stoppedCalls[0].RequestedToolCallIds.Single().ToString("D"), attempt.CallId);
+        Assert.AreEqual(stoppedCalls[1].Id, attempt.FollowingModelCallId);
+
         var warm = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
         var prepared = await RunKnowledgeAgentAsync(factory, contextAgent, NantesQuestion, Owner);
         AssertSymbolicNantesAnswer(direct.Status.Response);
@@ -111,10 +156,10 @@ public sealed partial class DataSourceDatasetTests
         var queryEvents = await runStore.ListEventsExactAsync(cold.ExecutionScopeRef, cold.Id, 0, ct);
         var modelCall = queryEvents.Select(item => item.ModelCall).Single(call => call?.HasToolInput == true)!;
         Assert.AreEqual(4, modelCall.RetainedReplacementCount);
-        var comparison = await client.GetFromJsonAsync<ModelInputComparison>(
+        var modelInputComparison = await client.GetFromJsonAsync<ModelInputComparison>(
             $"/api/tool-governance/runtime/{cold.Id}/model-calls/{modelCall.Id:D}/comparison?scopeRef=/instance", ct);
-        Assert.IsNotNull(comparison);
-        var compared = comparison.Parts.Single();
+        Assert.IsNotNull(modelInputComparison);
+        var compared = modelInputComparison.Parts.Single();
         Assert.IsNotNull(compared.ToolCallId);
         Assert.Contains("https://example.test/tram", compared.Before);
         Assert.DoesNotContain("https://example.test/", compared.Sent);
@@ -138,7 +183,7 @@ public sealed partial class DataSourceDatasetTests
         var events = await runStore.ListEventsExactAsync(direct.ExecutionScopeRef, direct.Id, 0, ct);
         var deltas = string.Concat(events.Where(e => e.Kind == RuntimeRunEventKind.ResponseDelta).Select(e => e.Content));
         Assert.AreEqual(direct.Status.Response, deltas);
-        foreach (var run in new[] { direct, cold, warm, prepared })
+        foreach (var run in new[] { direct, cold, stopped, warm, prepared })
         {
             var presented = await client.GetFromJsonAsync<RuntimeRun>($"/api/runtime/runs/{run.Id}?scopeRef=/instance", ct);
             Assert.AreEqual(NantesAnswer, presented!.Status.Response, run.Properties.Agent.ResourceId);
@@ -147,13 +192,26 @@ public sealed partial class DataSourceDatasetTests
         var httpFlow = await RunFlowAsync("rss-direct", new DirectFlowDefinition(Target(directAgent)), false);
         var queryFlow = await RunFlowAsync("rss-sequence", new OrchestrationFlowDefinition(
             [Target(relay), Target(queryAgent)], new SequentialOrchestrationPattern(IncludeFullHistory: false)), true);
-        Assert.AreEqual(2, feed.Calls);
+        Assert.AreEqual(3, feed.Calls);
         Assert.AreEqual(acquired.Uid, (await AcquisitionsAsync()).Single().Uid);
         var acquisition = (await services.GetRequiredService<FlowRunService>().GetExactAsync(
             cold.ExecutionScopeRef, acquired.FlowRunId, ct))!.Value;
         Assert.AreEqual(Owner, acquisition.Scope.AccessScopeRef);
         Assert.AreEqual(cold.Scope.PrincipalId, acquisition.Scope.PrincipalId);
         await VerifyNantesComparisonsAsync(client, direct, cold, warm, prepared, httpFlow, queryFlow, acquisition, ct);
+
+        async Task<RuntimeModelCall[]> ModelCallsAsync(RuntimeRun run)
+        {
+            var uri = $"/api/runtime/runs/{run.Id}";
+            var scope = Uri.EscapeDataString(run.ExecutionScopeRef.Value);
+            var events = await client.GetFromJsonAsync<RuntimeRunEvent[]>($"{uri}/eventHistory?scopeRef={scope}", ct);
+            Assert.IsNotNull(events);
+            var stream = await client.GetStringAsync($"{uri}/events?scopeRef={scope}", ct);
+            var replay = stream.Split('\n').Where(line => line.StartsWith("data: ", StringComparison.Ordinal))
+                .Select(line => JsonSerializer.Deserialize<RuntimeRunEvent>(line[6..], JsonSerializerOptions.Web)!).ToArray();
+            CollectionAssert.AreEqual(events.Select(item => item.EventId).ToArray(), replay.Select(item => item.EventId).ToArray());
+            return replay.Select(item => item.ModelCall).OfType<RuntimeModelCall>().ToArray();
+        }
 
         async Task<IReadOnlyList<DataSourceAcquisitionResource>> AcquisitionsAsync() =>
             await acquisitions.ListAsync(ResourceNamespace.Default, "rss-2-0-actualites", Owner, ct);
@@ -216,32 +274,29 @@ public sealed partial class DataSourceDatasetTests
     }
 
     private static async Task<(RuntimeKnowledgeRequirement Query, RuntimeKnowledgeRequirement Context)> PublishNantesNewsAsync(
-        IServiceProvider services, Fixture fixture, StructuredStorageFixture storage, BootstrapResourceDocument schema, CancellationToken ct)
+        IServiceProvider services, Guid actor, StructuredStorageFixture storage, CancellationToken ct)
     {
         Assert.AreEqual("1.1.0", NantesManifest("profile.yaml").Definition.GetProperty("version").GetString());
         var handlers = services.GetServices<IBootstrapResourceHandler>().ToDictionary(handler => handler.Kind);
-        var operation = RssTransformationTestData.Operation(Owner) with { ActorPrincipalId = fixture.Context.PrincipalId };
-        await ApplyAsync(schema);
+        var operation = RssTransformationTestData.Operation(Owner) with { ActorPrincipalId = actor };
+        await ApplyAsync(NantesManifest("01-rss-2-0-xml.yaml"));
+        await ApplyAsync(NantesManifest("02-rss-2-0-json.yaml"));
+        await ApplyAsync(NantesManifest("03-rss-2-0-mapping.yaml"));
         await ApplyAsync(NantesManifest("50-materialization.yaml"));
         var store = NantesManifest("60-store.yaml");
         var configuration = JsonNode.Parse(store.Definition.GetRawText())!;
         configuration["storage"]!["name"] = storage.Storage.Name;
         await ApplyAsync(store with { Definition = JsonSerializer.SerializeToElement(configuration) });
 
-        // The sandboxed acquisition Flow returns the already transformed feed. Preserve the published mapping and Store.
-        var source = NantesManifest("90-data-source.yaml");
-        var binding = JsonNode.Parse(source.Definition.GetProperty("materializationBinding").GetRawText())!.AsObject();
-        Assert.IsTrue(binding.Remove("technicalAdaptation"));
-        var desired = Source(source.Metadata.Name, fixture, Empty);
-        await ApplyAsync(source with
+        // Run the same acquisition child and XML adaptation as the profile. Only the HTTP response is frozen.
+        var preparation = services.GetRequiredService<BootstrapResourcePreparation>();
+        var planning = new BootstrapPlanningContext();
+        foreach (var file in new[] { "70-rss-service.yaml", "80-rss-discovery.yaml", "90-data-source.yaml" })
         {
-            Definition = JsonSerializer.SerializeToElement(new
-            {
-                desired.Definition.DisplayName,
-                materializationBinding = binding,
-                dataset = desired.Definition.Dataset! with { Storage = null }
-            }, JsonSerializerOptions.Web)
-        });
+            var (resource, _) = await preparation.PrepareAsync(NantesManifest(file), operation, planning, true, [], [], ct);
+            planning.Register(resource.Kind, resource.Metadata.Name, resource.Metadata.Namespace.Value, resource);
+            await ApplyAsync(resource);
+        }
         await ApplyAsync(NantesManifest("96-query-exposures.yaml"));
         await ApplyAsync(NantesManifest("97-rss-producer.yaml"));
 
@@ -316,9 +371,9 @@ public sealed partial class DataSourceDatasetTests
             new("FlowRun", Owner.Value, httpFlow.Id), new("FlowRun", Owner.Value, queryFlow.Id),
             new("FlowRun", Owner.Value, acquisition.Id)
         ];
-        var agents = await CompareAsync(references[..4]);
-        var flows = await CompareAsync(references[4..6]);
-        var mixed = await CompareAsync(references);
+        var agents = await CompareNantesAsync(client, references[..4], ct);
+        var flows = await CompareNantesAsync(client, references[4..6], ct);
+        var mixed = await CompareNantesAsync(client, references, ct);
         if (TestContext.TestResultsDirectory is { } directory)
         {
             var path = Path.Combine(directory, "nantes-comparison.json");
@@ -360,6 +415,8 @@ public sealed partial class DataSourceDatasetTests
                 Assert.AreEqual("reasoning-default", call.ModelProfile);
                 Assert.IsNotNull(call.AgentRevisionUid);
             }
+            Assert.AreEqual("Complete", row.DirectTools.Coverage, $"Direct Tool coverage for Run {index}");
+            Assert.AreEqual(row.DirectTools.ObservedCalls, row.DirectTools.ObservedAttempts);
             Assert.IsTrue(row.DirectTools.EstimatedResultTokens > 0);
             Assert.AreEqual(index switch { 0 or 4 => 1, 6 => 3, _ => 2 }, row.DirectTools.ObservedCalls);
             Assert.AreEqual(row.DirectTools.ObservedCalls, row.DirectTools.AttemptsWithResultEstimate);
@@ -406,21 +463,29 @@ public sealed partial class DataSourceDatasetTests
             }
         }
         var triggered = mixed.Runs[1];
+        Assert.AreEqual("Complete", triggered.Inclusive.ModelCallCoverage);
         Assert.AreEqual("Complete", triggered.Preparation.EvidenceCoverage);
+        Assert.AreEqual("Complete", triggered.Preparation.Attributed.ProviderTotal.Coverage);
         Assert.IsFalse(triggered.Preparation.ObservedReusedPublication);
         Assert.AreEqual(0L, triggered.Preparation.Attributed.ProviderTotal.Value);
         Assert.Contains(new ExecutionOverlap(1, 6, 2, 0), mixed.Overlaps);
         var orchestration = mixed.Runs[6];
         Assert.AreEqual("data-source-orchestration-builtin", orchestration.Definition.Id);
-        var sandbox = orchestration.Dependencies.Items.Single();
-        Assert.AreEqual("ChildFlow", sandbox.Kind);
-        Assert.AreEqual(0, sandbox.Direct.ObservedModelCalls);
-        Assert.AreEqual(0L, sandbox.Direct.ProviderTotal.Value);
-        Assert.AreEqual("Complete", sandbox.Direct.ProviderTotal.Coverage);
-        Assert.Contains("NoModelCalls", sandbox.Direct.ProviderTotal.Provenance);
+        var child = orchestration.Dependencies.Items.Single();
+        Assert.AreEqual("ChildFlow", child.Kind);
+        var detail = await client.GetFromJsonAsync<FlowRun>($"/api/flowRuns/{child.Child.RunId}", ct);
+        Assert.IsNotNull(detail);
+        Assert.AreEqual("http-operation-acquisition-builtin", detail.FlowId.ToString());
+        var zero = new FlowRunTokenUsageTotal(0, 0, 0, FlowRunTokenUsageCoverage.Complete, 0, 0);
+        Assert.AreEqual(new FlowRunTokenUsage(FlowRunTokenUsageState.Final, zero, zero), detail.TokenUsage);
+        Assert.AreEqual(detail.TokenUsage, acquisition.TokenUsage);
+        Assert.AreEqual(0, child.Direct.ObservedModelCalls);
+        Assert.AreEqual(0L, child.Direct.ProviderTotal.Value);
+        Assert.AreEqual("Complete", child.Direct.ProviderTotal.Coverage);
+        Assert.Contains("NoModelCalls", child.Direct.ProviderTotal.Provenance);
         var edge = triggered.Dependencies.Items.Single(item => item.Kind == "KnowledgePreparation");
         Assert.AreEqual(references[6], edge.Child);
-        Assert.AreEqual(sandbox.Child, triggered.Dependencies.Items.Single(item => item.Kind == "ChildFlow").Child);
+        Assert.AreEqual(child.Child, triggered.Dependencies.Items.Single(item => item.Kind == "ChildFlow").Child);
         Assert.IsEmpty(triggered.Preparation.PriorObservations);
         var reused = mixed.Runs[2].Preparation;
         Assert.IsTrue(reused.ObservedReusedPublication);
@@ -434,16 +499,17 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(0m, agents.Runs[2].Deltas!.Direct.ProviderTotal.Absolute);
         Assert.IsNull(flows.Runs[1].Deltas!.Direct.ProviderTotal.Absolute);
         Assert.AreEqual("partial_coverage", flows.Runs[1].Deltas!.Direct.ProviderTotal.Reason);
+    }
 
-        async Task<ExecutionComparison> CompareAsync(ExecutionComparisonReference[] selected)
-        {
-            using var reply = await client.PostAsJsonAsync("/api/execution-comparisons/query",
-                new ExecutionComparisonRequest(selected, 0), ct);
-            Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode, await reply.Content.ReadAsStringAsync(ct));
-            var comparison = (await reply.Content.ReadFromJsonAsync<ExecutionComparison>(ct))!;
-            CollectionAssert.AreEqual(selected, comparison.Runs.Select(run => run.Reference).ToArray());
-            return comparison;
-        }
+    private static async Task<ExecutionComparison> CompareNantesAsync(HttpClient client,
+        ExecutionComparisonReference[] selected, CancellationToken ct)
+    {
+        using var reply = await client.PostAsJsonAsync("/api/execution-comparisons/query",
+            new ExecutionComparisonRequest(selected, 0), ct);
+        Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode, await reply.Content.ReadAsStringAsync(ct));
+        var comparison = (await reply.Content.ReadFromJsonAsync<ExecutionComparison>(ct))!;
+        CollectionAssert.AreEqual(selected, comparison.Runs.Select(run => run.Reference).ToArray());
+        return comparison;
     }
 
     private sealed class FrozenRssTransport : IHttpMessageHandlerBuilderFilter
@@ -454,7 +520,7 @@ public sealed partial class DataSourceDatasetTests
         public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next) => builder =>
         {
             next(builder);
-            if (builder.Name == "agentstration-tool-http-get") builder.PrimaryHandler = new FeedHandler(this);
+            if (builder.Name is "agentstration-tool-http-get" or "IHttpContentFetcher") builder.PrimaryHandler = new FeedHandler(this);
         };
 
         private sealed class FeedHandler(FrozenRssTransport transport) : HttpMessageHandler
@@ -484,7 +550,8 @@ public sealed partial class DataSourceDatasetTests
             CancellationToken cancellationToken = default)
         {
             var history = messages.ToArray();
-            Assert.Contains(NantesQuestion, history.Last(message => message.Role == ChatRole.User).Text);
+            var question = history.Last(message => message.Role == ChatRole.User).Text;
+            Assert.Contains(NantesQuestion, question);
             var result = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
             var tool = options?.Tools?.OfType<AIFunctionDeclaration>().SingleOrDefault();
             if (tool is null)
@@ -496,10 +563,15 @@ public sealed partial class DataSourceDatasetTests
             if (result is null)
             {
                 Assert.IsTrue(tool.Name is "http.get" or "nantes_actualites_query");
+                if (question.Contains("[text-only]", StringComparison.Ordinal))
+                {
+                    Assert.AreEqual("nantes_actualites_query", tool.Name);
+                    return Answer("Je vais consulter nantes_actualites_query.");
+                }
                 var arguments = new Dictionary<string, object?>();
                 if (tool.Name == "http.get") arguments.Add("url", NantesUrl);
                 return Reply(new(ChatRole.Assistant, [new FunctionCallContent("read-news", tool.Name, arguments)]),
-                    ChatFinishReason.ToolCalls);
+                    question.Contains("[stop]", StringComparison.Ordinal) ? ChatFinishReason.Stop : ChatFinishReason.ToolCalls);
             }
 
             var payload = JsonSerializer.SerializeToElement(result.Result);
