@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Schemas;
 
 namespace Agentstration.Flows;
@@ -6,6 +7,88 @@ namespace Agentstration.Flows;
 /// <summary>Contract inference for an unchanged Agent result. The authority and Worker use the same rules.</summary>
 public static class FlowDataContracts
 {
+    public const int MaximumUpstreamAgentInstructionsLength = 8192;
+
+    public static FlowStepDefinition? UnconditionalSuccessTarget(FlowGraphDefinition? graph, string stepName)
+    {
+        if (graph is null) return null;
+        var edges = graph.Transitions.Where(edge => edge.FromStep == stepName && edge.Event == "success").Take(2).ToArray();
+        return edges is [var edge] && edge.Condition is null
+            ? graph.Steps.FirstOrDefault(step => step.Name == edge.ToStep)
+            : null;
+    }
+
+    // Keep the expression on the step. Only a single possible Agent revision can supply a design-time contract.
+    public static FlowResourceReference? HandoffAgent(FlowGraphDefinition? graph, AgentFlowStepDefinition step)
+    {
+        if (!step.Agent.ResourceId.StartsWith("${", StringComparison.Ordinal)) return step.Agent;
+        var router = graph?.Steps.OfType<RouterFlowStepDefinition>()
+            .FirstOrDefault(candidate => step.Agent.ResourceId == "${steps." + candidate.Name + ".output.selectedAgent}");
+        if (router is null || router.Candidates.Count == 0) return null;
+
+        var target = router.Candidates[0].Agent;
+        bool SameTarget(FlowResourceReference other) =>
+            other.ResourceId == target.ResourceId && other.Namespace == target.Namespace && other.ScopeRef == target.ScopeRef
+            && other.Version == target.Version && other.VersionStrategy == target.VersionStrategy
+            && other.ResourceUid == target.ResourceUid && other.RevisionUid == target.RevisionUid
+            && other.DefinitionHash == target.DefinitionHash;
+
+        return !target.ResourceId.StartsWith("${", StringComparison.Ordinal)
+            && (router.Fallback is null || SameTarget(router.Fallback))
+            && router.Candidates.All(candidate => SameTarget(candidate.Agent)) ? target : null;
+    }
+
+    public static JsonElement? ToolHandoffTarget(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
+        tool.ArgumentsMapping is null ? SingleToolParameter(inputSchema)
+            : IsIdentity(tool.ArgumentsMapping, agentStep) ? inputSchema : null;
+
+    public static JsonElement? ToolHandoffInput(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
+        ToolHandoffTarget(tool, agentStep, inputSchema) is { } input ? AgentArguments(tool, input, null) : null;
+
+    // BindOutputParameter fills a missing top-level argument and checks any explicit value at runtime.
+    // An unmapped handoff already targets the single business parameter, not the argument envelope.
+    private static JsonElement AgentArguments(ToolFlowStepDefinition tool, JsonElement schema, JsonElement? producer)
+    {
+        if (tool.ArgumentsMapping is null || !DeclaresOutputContract(schema)) return schema;
+
+        // Whole-object constraints may still require outputContract. Keep the complete envelope
+        // for inference when removing the property alone could make the schema unsatisfiable.
+        if (schema.EnumerateObject().Any(property => property.Name is "allOf" or "anyOf" or "oneOf" or "enum"))
+            return schema;
+
+        // Resolve references before projecting the schema for a declared producer.
+        try { schema = JsonSchemaSelection.ResolveLocalReferences(schema); }
+        catch (SchemaSelectionException) { return schema; } // Leave invalid definitions to normal contract validation.
+        var business = JsonObject.Create(schema)!;
+        // Inferred responses may include the exact bound value even in a closed object.
+        // Ignore the field for static checks only when the producer does not declare it.
+        if (producer is { } declared && !DeclaresOutputContract(declared))
+            business["properties"]!.AsObject().Remove("outputContract");
+        if (business["required"] is JsonArray required)
+        {
+            for (var index = required.Count - 1; index >= 0; index--)
+                if (required[index] is JsonValue value && value.TryGetValue<string>(out var name) && name == "outputContract")
+                    required.RemoveAt(index);
+            if (required.Count == 0) business.Remove("required");
+        }
+        return JsonSerializer.SerializeToElement(business);
+    }
+
+    private static bool DeclaresOutputContract(JsonElement schema) =>
+        schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty("properties", out var properties)
+        && properties.ValueKind == JsonValueKind.Object && properties.TryGetProperty("outputContract", out _);
+
+    public static bool ToolHandoffIsIncompatible(ToolFlowStepDefinition tool, JsonElement producer, JsonElement input) =>
+        ToolHandoffIsIncompatible(producer, AgentArguments(tool, input, producer));
+
+    public static bool ToolHandoffIsIncompatible(JsonElement producer, JsonElement consumer) =>
+        FlowSchemaCompatibility.IsSupported(producer) && FlowSchemaCompatibility.IsSupported(consumer)
+        && !FlowSchemaCompatibility.IsAssignable(producer, consumer, depth: 0, validateEnumValues: true);
+
+    public static string? UpstreamAgentInstructions(FlowGraphDefinition graph, string agentStep) =>
+        UnconditionalSuccessTarget(graph, agentStep) is ToolFlowStepDefinition tool
+            ? tool.UpstreamAgentInstructionsOverride ?? tool.Tool.UpstreamAgentInstructions : null;
+
     public static ResolvedDataContract? AgentOutput(FlowGraphDefinition? graph, string stepName, string runId,
         string agentOrigin, JsonElement? declaredSchema, DataContractDefinition? declaration, InvocationDataContracts? context, JsonElement? inputSchema = null)
     {
@@ -15,14 +98,11 @@ public static class FlowDataContracts
                 ?? DataContracts.Resolve(declaration, DataContracts.Declared(inputSchema ?? AgentInput(graph, stepName), agentOrigin + "/input") ?? context?.Input, context?.ExpectedOutput, agentOrigin);
             if (declared is not null) return declared;
             if (graph is null) return context is { ArtifactDraft: false, FinalResultMapped: false } ? context.ExpectedOutput : null;
-            var edges = graph.Transitions.Where(edge => edge.FromStep == stepName && edge.Event == "success").ToArray();
-            if (edges.Length != 1 || edges[0].Condition is not null) return null;
-            var next = graph.Steps.First(step => step.Name == edges[0].ToStep);
+            if (UnconditionalSuccessTarget(graph, stepName) is not { } next) return null;
             var schema = next switch
             {
                 AgentFlowStepDefinition agent when IsIdentity(agent.InputMapping, stepName) => agent.Agent.InputSchema,
-                ToolFlowStepDefinition tool when tool.ArgumentsMapping is null => SingleToolParameter(tool.Tool.InputSchema),
-                ToolFlowStepDefinition tool when IsIdentity(tool.ArgumentsMapping, stepName) => tool.Tool.InputSchema,
+                ToolFlowStepDefinition tool => ToolHandoffInput(tool, stepName, tool.Tool.InputSchema),
                 FlowCallStepDefinition flow when IsIdentity(flow.InputMapping, stepName) => flow.Flow.InputSchema,
                 OutputFlowStepDefinition output when IsIdentity(output.OutputMapping, stepName) => graph.ResolveOutputSchema(output, out _),
                 _ => null
@@ -96,7 +176,11 @@ public static class FlowDataContracts
 
     private static JsonElement? SingleToolParameter(JsonElement? inputSchema)
     {
-        if (inputSchema is not { ValueKind: JsonValueKind.Object } schema || !schema.TryGetProperty("properties", out var properties)) return null;
+        if (inputSchema is not { ValueKind: JsonValueKind.Object } schema || !schema.TryGetProperty("properties", out var properties)
+            || properties.ValueKind != JsonValueKind.Object) return null;
+        // References in the parameter are relative to the Tool schema, not the extracted fragment.
+        try { properties = JsonSchemaSelection.ResolveLocalReferences(schema).GetProperty("properties"); }
+        catch (SchemaSelectionException) { return null; }
         var business = properties.EnumerateObject().Where(property => property.Name != "outputContract").ToArray();
         return business.Length == 1 ? business[0].Value : null;
     }

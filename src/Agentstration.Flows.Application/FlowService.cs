@@ -32,6 +32,11 @@ public interface IFlowAgentReferenceResolver
     Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace,
         FlowTargetReference reference, CancellationToken cancellationToken);
 
+    /// <summary>Inspect the declared schema without creating an execution revision.</summary>
+    Task<JsonElement?> PreviewOutputSchemaAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowResourceReference authored, CancellationToken ct) =>
+        Task.FromResult(authored.OutputSchema ?? authored.OutputContract?.Schema);
+
     Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
         Guid sourceRevisionUid, FlowAgentAdoptionOrigin origin, FlowAgentAdoptionRevisionStamps? stamps, CancellationToken cancellationToken) =>
         throw new FlowValidationException("flow_agent_adoption_unsupported", "Exact Agent adoption resolution is unavailable.");
@@ -391,6 +396,18 @@ public sealed partial class FlowService(
         if (graph.Steps.OfType<ToolFlowStepDefinition>().Any(step => step.FunctionBinding is not null
             || step.FunctionParameters is not null || step.FunctionSchemaSnapshots is not null || step.FunctionOutputSchema is not null))
             throw new FlowValidationException("function_binding_reserved", "Compiled function bindings are server-owned; author a Transform step instead.");
+        foreach (var tool in graph.Steps.OfType<ToolFlowStepDefinition>())
+            if (tool.UpstreamAgentInstructionsOverride?.Length > FlowDataContracts.MaximumUpstreamAgentInstructionsLength)
+                throw new FlowValidationException("flow_tool_upstream_instructions_too_long", "Upstream Agent instructions exceed the maximum length.");
+
+        foreach (var agent in graph.Steps.OfType<AgentFlowStepDefinition>())
+            if (FlowDataContracts.HandoffAgent(graph, agent) is { } reference
+                && (reference.OutputSchema ?? reference.OutputContract?.Schema) is { } output
+                && FlowDataContracts.UnconditionalSuccessTarget(graph, agent.Name) is ToolFlowStepDefinition tool
+                && FlowDataContracts.ToolHandoffTarget(tool, agent.Name, tool.Tool.InputSchema) is { } input
+                && FlowGraphValidator.ToolHandoffIssue(agent, tool, output, input) is { } issue)
+                throw new FlowValidationException(issue.Code, issue.Message);
+
         var content = graph.Steps.OfType<TransformFlowStepDefinition>().Any(step => step.Mode == "Content")
             ? await new FlowContentContractService(this, schemaBindingResolver).AnalyzeAsync(new(scopeRef, id.Namespace, graph), cancellationToken)
             : new FlowContentAnalysis(graph, new Dictionary<string, SequenceStepContract>());

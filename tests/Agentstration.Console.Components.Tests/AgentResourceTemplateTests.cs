@@ -6,6 +6,7 @@ using Agentstration.Agents.Contracts;
 using Agentstration.Identity.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Tools;
 using Agentstration.Web.Components;
 using Agentstration.Web.Components.ModelProfiles;
 using Agentstration.Web.Components.Models;
@@ -66,6 +67,45 @@ public sealed class AgentResourceTemplateTests
         Assert.AreEqual(requirement.ToolOfferDigest, handler.PreviewRequest?.Definition.Knowledge.Single().ToolOfferDigest);
         Assert.AreEqual(ResourceScopeRef.Instance, handler.PreviewRequest?.ScopeRef);
         Assert.IsNull(handler.LastRequest);
+    }
+
+    [TestMethod]
+    public async Task ToolSetCatalogUsesContextVisibilityAndKeepsExactPublications()
+    {
+        var tenant = ResourceScopeRef.Tenant(Guid.NewGuid());
+        var inherited = ToolSet(ResourceScopeRef.Instance);
+        var owned = ToolSet(tenant);
+        var unlisted = ToolSet(ResourceScopeRef.Instance);
+        using var handler = new AgentHandler
+        {
+            CatalogToolSets = [inherited, owned],
+            CatalogToolSetVersions = [Version(inherited), Version(owned), Version(unlisted)]
+        };
+        handler.Current = handler.Current with { ScopeRef = tenant };
+        using var http = new HttpClient(handler) { BaseAddress = new("https://agentstration.test/") };
+        using var context = Context(http, tenant);
+        var page = context.Render<AgentEditor>(parameters => parameters.Add(component => component.Name, "welcome"));
+
+        await page.InvokeAsync(() => page.FindComponent<ResourceNavigation>().Instance.NavigateSection("definition/tools"));
+
+        Assert.AreEqual(1, handler.ToolSetVersionReads);
+        CollectionAssert.AreEquivalent(new[] { inherited.Uid, owned.Uid },
+            page.FindComponent<AgentBoundTools>().Instance.Versions.Select(version => version.ToolSetUid).ToArray());
+
+        static ToolSetResource ToolSet(ResourceScopeRef scope) => new()
+        {
+            Uid = Guid.NewGuid(), ScopeRef = scope, ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSet, Metadata = new() { Name = "documentation" },
+            Definition = new() { DisplayName = "Documentation" }
+        };
+
+        static ToolSetVersionResource Version(ToolSetResource toolSet) => new()
+        {
+            Uid = Guid.NewGuid(), ScopeRef = toolSet.ScopeRef, ApiVersion = ResourceApiVersions.CoreV1,
+            Kind = ToolResourceKinds.ToolSetVersion, Metadata = new() { Name = "documentation-v1" },
+            ToolSetUid = toolSet.Uid, ToolSetName = toolSet.Name, ToolSetGeneration = 1,
+            Version = "1.0.0", DefinitionHash = "retained", PublishedAt = DateTimeOffset.UnixEpoch
+        };
     }
 
     [TestMethod]
@@ -833,6 +873,9 @@ public sealed class AgentResourceTemplateTests
         public string? LastEtag { get; private set; }
         public AgentResourceRequest? LastRequest { get; private set; }
         public AgentResourceRequest? PreviewRequest { get; private set; }
+        public IReadOnlyList<ToolSetResource> CatalogToolSets { get; init; } = [];
+        public IReadOnlyList<ToolSetVersionResource> CatalogToolSetVersions { get; init; } = [];
+        public int ToolSetVersionReads { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -885,7 +928,16 @@ public sealed class AgentResourceTemplateTests
                 response.Headers.ETag = new(request.Method == HttpMethod.Put ? "\"updated\"" : "\"initial\"");
                 return response;
             }
-            if (path is "/api/tools" or "/api/toolproviders" or "/api/toolcategories" or "/api/toolsets" or "/api/runtimeprofiles")
+            if (path == "/api/toolsets")
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { value = CatalogToolSets }) };
+            if (path == "/api/toolsets/documentation/versions")
+            {
+                ToolSetVersionReads++;
+                if (request.RequestUri.Query.Contains("scopeRef=", StringComparison.Ordinal))
+                    return new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { title = "Inventory access denied", status = 403 }) };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { value = CatalogToolSetVersions }) };
+            }
+            if (path is "/api/tools" or "/api/toolproviders" or "/api/toolcategories" or "/api/runtimeprofiles")
                 return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { value = Array.Empty<object>() }) };
             return new(HttpStatusCode.NotFound) { Content = JsonContent.Create(new { title = "Not deployed", status = 404 }) };
         }

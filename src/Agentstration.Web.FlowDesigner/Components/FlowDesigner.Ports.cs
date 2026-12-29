@@ -18,21 +18,21 @@ public partial class FlowDesigner
         var schema = step is TransformFlowStepDefinition { Mode: "Content" } transform && ContentContractFor(transform.Name) is { } content
             ? Agentstration.Functions.Contracts.FunctionContentContractView.Schema(port == "input" ? content.Input : content.Output)
             : PortSchema(step, port);
-        var mode = PortMode(step, port, schema);
+        var (label, _) = PortSource(step, port, schema);
         var summary = schema?.GetRawText() ?? T("PortContractUnresolved");
         if (summary.Length > 320) summary = summary[..320] + "…";
-        return T("PortContractSummary", port, T($"DataContractMode.{mode}"), summary);
+        return T("PortContractSummary", port, label, summary);
     }
-    private string PortMode(FlowStepDefinition? step, string port, JsonElement? schema)
+    private (string Label, FlowToolReference? Tool) PortSource(FlowStepDefinition? step, string port, JsonElement? schema)
     {
-        if (port == "input" || port is "error" or "failed") return schema is null ? "Absent" : "Fixed";
-        var definition = step switch
+        if (step is AgentFlowStepDefinition agent && port == "success")
         {
-            ForeachArtifactsFlowStepDefinition artifact when port == "result" => artifact.OutputContract,
-            AgentFlowStepDefinition agent when port == "success" => agent.Agent.OutputContract ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.OutputContract),
-            _ => null
-        };
-        return definition?.Mode.ToString() ?? (schema is null ? "Absent" : "Fixed");
+            var output = AgentOutputPreview(agent);
+            return (output.Mode is { } mode ? T($"DataContractMode.{mode}") : output.Source, output.Tool);
+        }
+        var definition = step is ForeachArtifactsFlowStepDefinition artifact && port == "result" ? artifact.OutputContract : null;
+        var state = definition?.Mode.ToString() ?? (schema is null ? "Absent" : "Fixed");
+        return (T($"DataContractMode.{state}"), null);
     }
     private JsonElement? PortSchema(FlowStepDefinition? step, string port)
     {
@@ -62,7 +62,7 @@ public partial class FlowDesigner
             TransformFlowStepDefinition transform => transform.FunctionInputSchema,
             ForeachArtifactsFlowStepDefinition => ArtifactTransformContracts.Input,
             AgentFlowStepDefinition agent => agent.Agent.InputSchema ?? (ReadOnly ? null : ResolveAgent(agent.Agent)?.InputSchema),
-            ToolFlowStepDefinition tool => tool.Tool.InputSchema ?? (ReadOnly ? null : ResolveTool(tool.Tool)?.InputSchema),
+            ToolFlowStepDefinition tool => EffectiveToolInput(tool).Schema,
             FlowCallStepDefinition call => call.Flow.InputSchema ?? FlowVersion(call)?.InputSchema,
             OutputFlowStepDefinition output => output.Schema,
             _ => null
@@ -90,11 +90,11 @@ public partial class FlowDesigner
             return;
         }
         var artifact = step as ForeachArtifactsFlowStepDefinition;
-        var mode = PortMode(step, port, schema);
-        portInspection = new(name, port, T($"DataContractMode.{mode}"), JsonSerializer.Serialize(new
+        var (label, inheritedTool) = PortSource(step, port, schema);
+        portInspection = new(name, port, label, JsonSerializer.Serialize(new
         {
-            source = ReadOnly ? "published-definition" : "draft-definition",
-            reference = step switch
+            source = Editor.State.PublishedVersion is not null ? "published-definition" : "draft-definition",
+            reference = inheritedTool is not null ? JsonSerializer.SerializeToElement(inheritedTool) : step switch
             {
                 AgentFlowStepDefinition agent => JsonSerializer.SerializeToElement(agent.Agent),
                 ToolFlowStepDefinition tool => JsonSerializer.SerializeToElement(tool.Tool),
@@ -118,7 +118,7 @@ public partial class FlowDesigner
                 OutputFlowStepDefinition output => output.OutputMapping,
                 _ => null
             },
-            origin = step switch
+            origin = inheritedTool?.ResourceId ?? step switch
             {
                 AgentFlowStepDefinition agent => agent.Agent.ResourceId,
                 ToolFlowStepDefinition tool => tool.Tool.ResourceId,

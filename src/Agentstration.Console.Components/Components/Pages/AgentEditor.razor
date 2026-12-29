@@ -806,11 +806,15 @@ else
     private async Task<IReadOnlyList<ToolSetVersionResource>> LoadToolSetVersionsAsync()
     {
         var toolSets = await ToolSetsClient.GetToolSetsAsync(cancellation.Token);
-        var tasks = toolSets.Select(value => value.ScopeRef is { } scope
-            ? ToolSetsClient.GetVersionsAsync(scope, value.Namespace, value.Name, cancellation.Token)
-            : ToolSetsClient.GetVersionsAsync(value.Namespace, value.Name, cancellation.Token)).ToArray();
-        await Task.WhenAll(tasks);
-        return tasks.SelectMany(task => task.Result).ToArray();
+        var visibleToolSetUids = toolSets.Select(toolSet => toolSet.Uid).ToHashSet();
+        // Catalog reads apply inherited resource visibility in the current Console context.
+        var requests = toolSets.Select(toolSet => (toolSet.Namespace, toolSet.Name))
+            .Distinct()
+            .Select(toolSet => ToolSetsClient.GetVersionsAsync(toolSet.Namespace, toolSet.Name, cancellation.Token));
+        var versions = await Task.WhenAll(requests);
+        return versions.SelectMany(batch => batch)
+            .Where(version => visibleToolSetUids.Contains(version.ToolSetUid))
+            .ToArray();
     }
     private void DiscardAsync()
     {

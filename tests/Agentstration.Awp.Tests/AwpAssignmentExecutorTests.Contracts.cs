@@ -8,6 +8,62 @@ namespace Agentstration.Runtime.Tests;
 public sealed partial class AwpAssignmentExecutorTests
 {
     [TestMethod]
+    [DataRow(false, """{"title":"A document"}""", true)]
+    [DataRow(false, """{"title":4}""", false)]
+    [DataRow(false, """{"title":"A document","outputContract":{"schema":{"type":"object"}}}""", true)]
+    [DataRow(true, "A document", true)]
+    public async Task DirectToolHandoffValidatesAgentOutputBeforeInvocation(bool unmapped, string response, bool validResponse)
+    {
+        var schema = unmapped ? JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","$defs":{"Title":{"type":"string"}},"properties":{"title":{"$ref":"#/$defs/Title"}},"required":["title"]}
+            """) : JsonSerializer.SerializeToElement(new
+        {
+            type = "object", additionalProperties = false,
+            required = new[] { "title", "outputContract" },
+            properties = new { title = new { type = "string" }, outputContract = new { type = "object" } }
+        });
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "answer",
+            Steps =
+            [
+                new AgentFlowStepDefinition { Name = "answer", Agent = new("assistant") },
+                new ToolFlowStepDefinition
+                {
+                    Name = "publish",
+                    Tool = new("publish")
+                    {
+                        InputSchema = schema, OutputSchema = JsonSerializer.SerializeToElement(new { type = "object" }),
+                        UpstreamAgentInstructions = "Use sentence case."
+                    },
+                    ArgumentsMapping = unmapped ? null : JsonSerializer.SerializeToElement("${transition.output}")
+                },
+                new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success },
+                new OutputFlowStepDefinition { Name = "failure", Outcome = FlowOutputOutcome.Error }
+            ],
+            Transitions = [new("handoff", "answer", "success", "publish"), new("done", "publish", "success", "done"),
+                new("failure", "answer", "error", "failure")]
+        };
+
+        // Include the same contract instructions as the authority's execution material.
+        var contract = FlowDataContracts.AgentOutput(graph, "answer", "flowrun-root", "agent:assistant", null, null, null);
+        var agent = AgentMaterial() with { ParticipantId = "answer", AgentName = "assistant",
+            Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null) };
+        var (result, handler) = await ExecuteGraphAsync(graph, JsonSerializer.SerializeToElement(new { }),
+            new GraphHandler(TestNow) { ModelOutput = response },
+            agentMaterial: agent);
+
+        Assert.AreEqual(validResponse ? "success" : "error", result.Outcome);
+        if (validResponse)
+            Assert.AreEqual("A document", handler.FlowToolRequests.Single().Arguments.GetProperty("title").GetString());
+        else
+        {
+            Assert.HasCount(0, handler.FlowToolRequests);
+            Assert.AreEqual("data_contract_violation", result.ErrorCode);
+        }
+    }
+
+    [TestMethod]
     public async Task AgentFixedOutputIsInSystemInstructionsAndBecomesStructuredFlowOutput()
     {
         var schema = JsonSerializer.SerializeToElement(new { type = "object", required = new[] { "safe" }, properties = new { safe = new { type = "boolean" } } });

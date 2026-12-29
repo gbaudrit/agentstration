@@ -9,6 +9,8 @@ public sealed class ToolRelayEditorModel
     public string Namespace { get; set; } = "default";
     [Required] public string DisplayName { get; set; } = string.Empty;
     public string? Description { get; set; }
+    [StringLength(ToolDefinitionProperties.MaximumUpstreamAgentInstructionsLength)]
+    public string? UpstreamAgentInstructions { get; set; }
     public string Tags { get; set; } = string.Empty;
     [Required, StringLength(29), RegularExpression(@"^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$")]
     public string Version { get; set; } = "1.0.0";
