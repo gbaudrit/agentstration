@@ -76,14 +76,14 @@
 {
     <section class="step-contract-section">
         <ContractHeading Direction="Input" Source="@T("ContractSource.CalledTool")" />
-        @if (SelectedTool is { } selectedTool)
+        @if ((ReadOnly ? Step.Tool.InputSchema : SelectedTool?.InputSchema) is { } inputSchema)
         {
             <fieldset class="flow-mapping-editor"><legend>@T("ArgumentsMapping")</legend>
                 <label class="flow-checkbox-field"><FormCheckbox data-testid="tool-pass-transition-output" disabled="@ReadOnly" Value="@PassesIncomingTransitionOutput(Step.ArgumentsMapping)" ValueChanged="changed => UpdateToolTransitionPassthroughAsync.InvokeAsync(new ChangeEventArgs { Value = changed })" />@T("PassIncomingTransitionOutput")</label>
                 <small>@T("PassIncomingTransitionOutputHelp")</small>
                 @if (!PassesIncomingTransitionOutput(Step.ArgumentsMapping)
-                && selectedTool.InputSchema.ValueKind == JsonValueKind.Object
-                && selectedTool.InputSchema.TryGetProperty("properties", out var toolProperties)
+                && inputSchema.ValueKind == JsonValueKind.Object
+                && inputSchema.TryGetProperty("properties", out var toolProperties)
                 && toolProperties.ValueKind == JsonValueKind.Object)
                 {
                     @foreach (var property in toolProperties.EnumerateObject())
@@ -93,7 +93,7 @@
                     }
                 }
             </fieldset>
-            <SchemaDocumentEditor Value="selectedTool.InputSchema" ReadOnly="true" />
+            <SchemaDocumentEditor Value="inputSchema" ReadOnly="true" />
         }
         else
         {
@@ -105,7 +105,7 @@
 {
     <section class="step-contract-section">
         <ContractHeading Direction="Output" Source="@T("ContractSource.CalledTool")" />
-        @if (SelectedTool?.OutputSchema is { } toolOutputSchema)
+        @if ((ReadOnly ? Step.Tool.OutputSchema : SelectedTool?.OutputSchema) is { } toolOutputSchema)
         {
             <SchemaDocumentEditor Value="toolOutputSchema" ReadOnly="true" />
         }

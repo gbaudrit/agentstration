@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Agents;
 using Agentstration.Flows;
 using Agentstration.Flows.Application;
@@ -14,7 +15,7 @@ namespace Agentstration.Infrastructure.Flows;
 public sealed class FlowAgentReferenceResolver(
     IResourceReferenceResolver references,
     IResourceAccessPolicyService accessPolicies,
-    AgentManagementService agents,
+    AgentManagementService agents, IAgentResourceQueries queries,
     IRequestContextScopeFactory requestScopes, IToolCatalog toolCatalog) : IFlowAgentReferenceResolver
 {
     public async Task<FlowTargetReference> ResolvePublishedAdoptionAsync(ResourceScopeRef owner, FlowTargetReference target,
@@ -73,21 +74,53 @@ public sealed class FlowAgentReferenceResolver(
     private static FlowValidationException AdoptionReferenceUnavailable() =>
         new("flow_agent_adoption_stale", "The reviewed Agent adoption is unavailable.");
 
+    public async Task<JsonElement?> PreviewOutputSchemaAsync(ResourceScopeRef owner, ResourceNamespace ns,
+        FlowResourceReference authored, CancellationToken ct)
+    {
+        var (agent, revision) = await ReadForPreviewAsync(owner, ns, authored, ct);
+        return revision is null
+            ? agent.Definition.OutputSchema ?? agent.Definition.OutputContract?.Schema
+            : revision.Definition.OutputSchema ?? revision.Definition.OutputContract?.Schema;
+    }
+
+    private async Task<(AgentResource Agent, AgentRevision? Revision)> ReadForPreviewAsync(ResourceScopeRef owner,
+        ResourceNamespace ns, FlowResourceReference authored, CancellationToken ct)
+    {
+        var (agent, scope, generation) = await ResolveAuthorizedAsync(owner, ns, new(FlowTargetKind.Agent,
+            authored.ResourceId, authored.Version?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            authored.Namespace, authored.ScopeRef), ct);
+        AgentRevision? revision;
+        using (requestScopes.PushSystem())
+            revision = (await queries.FindRevisionAsync(agent.Uid, generation, ct))?.Value;
+        if (revision is null && generation != agent.Generation)
+            throw new FlowValidationException("agent_version_not_found", "The requested Agent generation has no immutable revision.");
+        if (revision is not null && (revision.ScopeRef != scope || revision.AgentUid != agent.Uid || revision.AgentVersion != generation)
+            || authored.ResourceUid is { } uid && uid != agent.Uid
+            || authored.RevisionUid is { } revisionUid && revisionUid != revision?.Uid
+            || authored.DefinitionHash is { } hash && hash != revision?.DefinitionHash)
+            throw new FlowValidationException("agent_constraint_revision_required", "The pinned Agent revision could not be verified.");
+        return (agent, revision);
+    }
+
     public async Task<IReadOnlyList<FlowAgentConstraintTool>> GetConstraintToolsAsync(ResourceScopeRef owner, ResourceNamespace ns,
         FlowResourceReference authored, CancellationToken ct)
     {
         if (authored.ResourceId.StartsWith("${", StringComparison.Ordinal)) return [];
-        var pinned = await ResolveAsync(owner, ns, new(FlowTargetKind.Agent, authored.ResourceId,
-            authored.Version?.ToString(System.Globalization.CultureInfo.InvariantCulture), authored.Namespace, authored.ScopeRef), ct);
-        if (authored.RevisionUid is { } revision && revision != pinned.RevisionUid)
-            throw new FlowValidationException("agent_constraint_revision_required", "The pinned Agent revision could not be verified.");
-        return await ConstraintToolsAsync(authored with
+        var (agent, revision) = await ReadForPreviewAsync(owner, ns, authored, ct);
+        if (revision is not null)
+            return await ConstraintToolsAsync(revision.Definition.ToolPins, revision.Definition.EffectiveToolNames, ct);
+
+        IReadOnlyCollection<ResolvedResourceDependency> pins;
+        try
         {
-            Version = long.Parse(pinned.Version!, System.Globalization.CultureInfo.InvariantCulture),
-            Namespace = pinned.Namespace,
-            ScopeRef = pinned.ScopeRef,
-            RevisionUid = pinned.RevisionUid
-        }, ct);
+            using var system = requestScopes.PushSystem();
+            pins = await agents.PreviewToolPinsAsync(agent, agent.ScopeRef!.Value, ct);
+        }
+        catch (AgentDefinitionValidationException error)
+        {
+            throw new FlowValidationException(error.Code, error.Message);
+        }
+        return await ConstraintToolsAsync(pins, [], ct);
     }
 
     public async Task<IReadOnlyList<FlowAgentConstraint>> PinConstraintsAsync(FlowResourceReference agent,
@@ -114,14 +147,19 @@ public sealed class FlowAgentReferenceResolver(
             revision = await agents.EnsureExecutionRevisionAsync(agent.Namespace ?? default, agent.ResourceId, scope, generation, ct);
         if (revision.Value.Uid != agent.RevisionUid)
             throw new FlowValidationException("agent_constraint_revision_required", "The pinned Agent revision could not be verified.");
-        var definition = revision.Value.Definition;
+        return await ConstraintToolsAsync(revision.Value.Definition.ToolPins, revision.Value.Definition.EffectiveToolNames, ct);
+    }
+
+    private async Task<IReadOnlyList<FlowAgentConstraintTool>> ConstraintToolsAsync(
+        IReadOnlyCollection<ResolvedResourceDependency> pins, IReadOnlyCollection<string> toolNames, CancellationToken ct)
+    {
         IReadOnlyCollection<IAgentTool> exposures;
         try
         {
-            exposures = definition.ToolPins.Count > 0
-                ? await toolCatalog.ResolveAsync(definition.ToolPins.Select(pin => new RuntimeToolReference(
+            exposures = pins.Count > 0
+                ? await toolCatalog.ResolveAsync(pins.Select(pin => new RuntimeToolReference(
                     ToolResourceIdentity.CatalogId(pin.Namespace, pin.Name), pin.Namespace, pin.ScopeRef, pin.Uid, pin.Generation)), ct)
-                : await toolCatalog.ResolveAsync(definition.EffectiveToolNames, ct);
+                : await toolCatalog.ResolveAsync(toolNames, ct);
         }
         catch (ToolResolutionException)
         {
@@ -134,6 +172,28 @@ public sealed class FlowAgentReferenceResolver(
 
     public async Task<FlowTargetReference> ResolveAsync(ResourceScopeRef ownerScopeRef,
         ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken)
+    {
+        var (agent, agentScopeRef, generation) = await ResolveAuthorizedAsync(ownerScopeRef, ownerNamespace, reference, cancellationToken);
+        StoredResource<AgentRevision> revision;
+        using (requestScopes.PushSystem())
+            revision = await agents.EnsureExecutionRevisionAsync(agent.Namespace, agent.Name,
+                agentScopeRef, generation, cancellationToken);
+        return reference with
+        {
+            Namespace = agent.Namespace,
+            ScopeRef = agentScopeRef,
+            Version = generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ResourceUid = agent.Uid,
+            RevisionUid = revision.Value.Uid,
+            DefinitionHash = revision.Value.DefinitionHash,
+            InputSchema = revision.Value.Definition.InputSchema,
+            OutputSchema = revision.Value.Definition.OutputSchema,
+            OutputContract = revision.Value.Definition.OutputContract
+        };
+    }
+
+    private async Task<(AgentResource Agent, ResourceScopeRef Scope, long Generation)> ResolveAuthorizedAsync(
+        ResourceScopeRef ownerScopeRef, ResourceNamespace ownerNamespace, FlowTargetReference reference, CancellationToken cancellationToken)
     {
         var resourceReference = new ResourceReference(reference.Id, reference.ScopeRef, reference.Namespace);
         StoredResource<AgentResource>? stored;
@@ -168,21 +228,6 @@ public sealed class FlowAgentReferenceResolver(
             && (!long.TryParse(reference.Version, out generation) || generation < 1))
             throw new FlowValidationException("agent_version_invalid",
                 $"Agent version '{reference.Version}' is not a positive generation number.");
-        StoredResource<AgentRevision> revision;
-        using (requestScopes.PushSystem())
-            revision = await agents.EnsureExecutionRevisionAsync(stored.Value.Namespace, stored.Value.Name,
-                agentScopeRef, generation, cancellationToken);
-        return reference with
-        {
-            Namespace = stored.Value.Namespace,
-            ScopeRef = agentScopeRef,
-            Version = generation.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            ResourceUid = stored.Value.Uid,
-            RevisionUid = revision.Value.Uid,
-            DefinitionHash = revision.Value.DefinitionHash,
-            InputSchema = revision.Value.Definition.InputSchema,
-            OutputSchema = revision.Value.Definition.OutputSchema,
-            OutputContract = revision.Value.Definition.OutputContract
-        };
+        return (stored.Value, agentScopeRef, generation);
     }
 }

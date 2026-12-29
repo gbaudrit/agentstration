@@ -187,7 +187,9 @@ public sealed class RuntimeWorkerOperationGatewayTests
     }
 
     [TestMethod]
-    public async Task RoutedAgentReceivesOnlyTheExecutingStepsToolContractAndGuidance()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RoutedAgentReceivesOnlyTheExecutingStepsToolContractAndGuidance(bool secondIsStatic)
     {
         var scope = new FlowRunScope(Guid.NewGuid(), new WorkspaceId(Guid.NewGuid()), Guid.NewGuid());
         var scopes = new RecordingRequestContextScopes();
@@ -207,13 +209,13 @@ public sealed class RuntimeWorkerOperationGatewayTests
                 new AgentFlowStepDefinition { Name = "dynamic-agent", Agent = selected },
                 new ToolFlowStepDefinition { Name = "publish", ArgumentsMapping = mapping,
                     Tool = new("publish") { InputSchema = first, UpstreamAgentInstructions = "Prepare the title." } },
-                new AgentFlowStepDefinition { Name = "same-agent", Agent = selected },
+                new AgentFlowStepDefinition { Name = "same-agent", Agent = secondIsStatic ? new("sql-expert") : selected },
                 new ToolFlowStepDefinition { Name = "report", ArgumentsMapping = mapping,
                     Tool = new("report") { InputSchema = second, UpstreamAgentInstructions = "Report the count." } }
             ],
             Transitions =
             [
-                new("route", "router", "sql", "dynamic-agent"),
+                new("route", "router", "selected", "dynamic-agent"),
                 new("first", "dynamic-agent", "success", "publish"),
                 new("next", "publish", "success", "same-agent"),
                 new("second", "same-agent", "success", "report")
@@ -228,19 +230,23 @@ public sealed class RuntimeWorkerOperationGatewayTests
             Steps = [new() { StepName = "router", StepType = "router", Status = FlowStepRunStatus.Succeeded,
                 Output = JsonSerializer.SerializeToElement(new { selectedRoute = "sql", selectedAgent = "sql-expert" }) }]
         };
-        var reference = RuntimeExecutionMaterialResolver.ExecutionAgentReferences(run.DefinitionSnapshot).Single();
-        var agent = Agent() with { AgentName = reference.Target.Id, ParticipantId = reference.ParticipantId };
-        var participants = RuntimeExecutionMaterialResolver.ContextParticipants(run, [agent]);
-        var material = RuntimeExecutionMaterialResolver.WithFlowInstructions(run, agent, participants);
+        var agent = Agent() with { AgentName = "sql-expert" };
+        var agents = RuntimeExecutionMaterialResolver.ExecutionAgentReferences(run.DefinitionSnapshot)
+            .Select(reference => agent with { ParticipantId = reference.ParticipantId }).ToArray();
+        var participants = RuntimeExecutionMaterialResolver.ContextParticipants(run, agents);
         var guidance = RuntimeExecutionMaterialResolver.UpstreamAgentInstructions(graph);
-        Assert.AreEqual("Agent:sql-expert", material.ParticipantId);
         foreach (var (step, expected, other, instructions, excluded) in new[]
         {
             ("dynamic-agent", first, second, "Prepare the title.", "Report the count."),
             ("same-agent", second, first, "Report the count.", "Prepare the title.")
         })
         {
-            Assert.AreEqual(material.ParticipantId, participants[step].Single());
+            var participant = secondIsStatic && step == "same-agent" ? step : "Agent:sql-expert";
+            Assert.IsTrue(participants.ContainsKey(step), $"Missing participant for {step}");
+            Assert.AreEqual(participant, participants[step].Single());
+            var material = RuntimeExecutionMaterialResolver.WithFlowInstructions(run,
+                agents.Single(value => value.ParticipantId == participant), participants);
+            Assert.AreEqual(participant, material.ParticipantId);
             var request = new RuntimeGovernedModelRequest(material,
                 [new(RuntimeMessageRole.User, [new RuntimeGovernedModelText("Hello")])], [],
                 new RuntimeExecutionOptions(), scope.TenantId, scope.WorkspaceId, scope.PrincipalId)

@@ -501,18 +501,24 @@ public sealed partial class AgentManagementService(
         await modelProfiles.ValidateAsync(resource.Definition.ModelProfile, resource.Namespace, scopeRef, cancellationToken);
         _ = await ResolveDependencyAsync(resource.Definition.RuntimeProfile, resource.Namespace,
             RuntimeProfileResourceKinds.RuntimeProfile, scopeRef, cancellationToken);
-        var direct = await ResolveToolPinsAsync(resource, scopeRef, cancellationToken);
-        var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scopeRef }, cancellationToken);
-        _ = await PreviewKnowledgeAsync(resource, scopeRef, await CallableNamesAsync(direct.Concat(set.ToolPins), cancellationToken), cancellationToken);
+        var pins = await PreviewToolPinsAsync(resource, scopeRef, cancellationToken);
+        _ = await PreviewKnowledgeAsync(resource, scopeRef, await CallableNamesAsync(pins, cancellationToken), cancellationToken);
+    }
+
+    public async Task<IReadOnlyCollection<ResolvedResourceDependency>> PreviewToolPinsAsync(
+        AgentResource resource, ResourceScopeRef scope, CancellationToken ct)
+    {
+        var direct = await ResolveToolPinsAsync(resource, scope, ct);
+        var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scope }, ct);
+        return [.. direct, .. set.ToolPins];
     }
 
     public async Task<AgentKnowledgePreview> PreviewKnowledgeAsync(AgentResource resource, ResourceScopeRef scope, CancellationToken ct)
     {
-        var direct = await ResolveToolPinsAsync(resource, scope, ct);
-        var set = await ResolveToolSetAssignmentsAsync(resource with { ScopeRef = scope }, ct);
+        var pins = await PreviewToolPinsAsync(resource, scope, ct);
         var existing = await store.GetExactAsync<AgentResource>(new(scope, resource.Namespace, AgentResourceKinds.Agent, resource.Name), ct);
         return await PreviewKnowledgeAsync(resource with { Uid = existing?.Value.Uid ?? Guid.Empty }, scope,
-            await CallableNamesAsync(direct.Concat(set.ToolPins), ct), ct);
+            await CallableNamesAsync(pins, ct), ct);
     }
 
     private async Task<string[]> CallableNamesAsync(IEnumerable<ResolvedResourceDependency> pins, CancellationToken ct)

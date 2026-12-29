@@ -15,8 +15,8 @@ public sealed partial class AwpAssignmentExecutorTests
         var schema = JsonSerializer.SerializeToElement(new
         {
             type = "object",
-            required = new[] { "title" },
-            properties = new { title = new { type = "string" } }
+            required = new[] { "title", "outputContract" },
+            properties = new { title = new { type = "string" }, outputContract = new { type = "object" } }
         });
         var graph = new FlowGraphDefinition
         {
@@ -27,7 +27,11 @@ public sealed partial class AwpAssignmentExecutorTests
                 new ToolFlowStepDefinition
                 {
                     Name = "publish",
-                    Tool = new("publish") { InputSchema = schema, UpstreamAgentInstructions = "Use sentence case." },
+                    Tool = new("publish")
+                    {
+                        InputSchema = schema, OutputSchema = JsonSerializer.SerializeToElement(new { type = "object" }),
+                        UpstreamAgentInstructions = "Use sentence case."
+                    },
                     ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}")
                 },
                 new OutputFlowStepDefinition { Name = "done", Outcome = FlowOutputOutcome.Success },
@@ -39,6 +43,8 @@ public sealed partial class AwpAssignmentExecutorTests
 
         // Include the same contract instructions as the authority's execution material.
         var contract = FlowDataContracts.AgentOutput(graph, "answer", "flowrun-root", "agent:assistant", null, null, null);
+        Assert.IsNotNull(contract?.Schema);
+        Assert.DoesNotContain("outputContract", contract.Schema.Value.GetRawText());
         var agent = AgentMaterial() with { ParticipantId = "answer", AgentName = "assistant",
             Instructions = FlowDataContracts.AgentInstructions("Prepare a title.", null, contract, null) };
         var (result, handler) = await ExecuteGraphAsync(graph, JsonSerializer.SerializeToElement(new { }),
