@@ -15,9 +15,10 @@ public interface IRuntimeFlowReferenceReadAuthorization
 public interface IRuntimeReferenceReadTransport
 {
     bool IsConfigured { get; }
+    int MaximumBatchSize { get; }
 
-    Task<string?> ResolveAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
-        Guid recipient, string handle, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string?>> ResolveAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
+        Guid recipient, IReadOnlyList<string> handles, CancellationToken cancellationToken);
 }
 
 /// <summary>Renders ordinary references into a recipient-specific response copy.</summary>
@@ -43,7 +44,8 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
             if (transport?.IsConfigured == true)
             {
                 var handle = document ? $"[[d:{alias}]]" : $"[[v:{alias}]]";
-                return await transport.ResolveAsync(scope, targetKind, rootRunId, recipient, handle, cancellationToken);
+                var response = await transport.ResolveAsync(scope, targetKind, rootRunId, recipient, [handle], cancellationToken);
+                return response is [var value] ? value : null;
             }
             var stored = await assignments.GetByTargetExactAsync(scope, targetKind, rootRunId, cancellationToken);
             if (stored is null) return null;
@@ -87,12 +89,35 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         Func<CancellationToken, ValueTask> authorizeRead, bool requireResolution, CancellationToken cancellationToken)
     {
         if (!MayContainMarker(input.GetRawText())) return input;
+        // Only a complete JSON copy may look ahead. Keep at most one HTTP response in memory and
+        // preserve each position, including repeated handles whose grants may change during the read.
+        using var batches = issuer == recipient && transport?.IsConfigured == true
+            ? Handles(input, cancellationToken).Chunk(transport.MaximumBatchSize).GetEnumerator() : null;
+        IReadOnlyList<string?> values = [];
+        var index = 0;
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
         await WriteAsync(input);
         writer.Flush();
         using var document = JsonDocument.Parse(buffer.WrittenMemory);
         return document.RootElement.Clone();
+
+        async Task<string?> NextAsync(string handle, CancellationToken ct)
+        {
+            await authorizeRead(ct);
+            if (index == values.Count)
+            {
+                if (!batches!.MoveNext()) throw Unavailable();
+                values = await transport!.ResolveAsync(scope, targetKind, rootRunId, recipient, batches.Current, ct);
+                if (values.Count != batches.Current.Length) throw Unavailable();
+                index = 0;
+            }
+            if (batches!.Current[index] != handle) throw Unavailable();
+            return values[index++];
+        }
+
+        static RuntimeGovernedOperationException Unavailable() =>
+            new("reference_output_unavailable", "A result reference cannot be delivered.");
 
         async Task WriteAsync(JsonElement value)
         {
@@ -116,13 +141,40 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
                     break;
                 case JsonValueKind.String:
                     var text = value.GetString()!;
-                    var reader = Open(scope, targetKind, rootRunId, issuer, recipient, authorizeRead, requireResolution);
+                    var reader = batches is null ? Open(scope, targetKind, rootRunId, issuer, recipient, authorizeRead, requireResolution)
+                        : new RuntimeReferenceOutputReader((alias, ct) => NextAsync($"[[v:{alias}]]", ct),
+                            strictSyntax: requireResolution, requireResolution: requireResolution,
+                            resolveDocument: (alias, ct) => NextAsync($"[[d:{alias}]]", ct));
                     writer.WriteStringValue(await reader.ReadAsync(text, final: true, cancellationToken));
                     break;
                 default:
                     value.WriteTo(writer);
                     break;
             }
+        }
+    }
+
+    private static IEnumerable<string> Handles(JsonElement value, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            IReadOnlyList<RuntimeReferenceFragment> fragments;
+            try { fragments = new RuntimeReferenceStream().Read(value.GetString()!, final: true); }
+            // The output reader masks or rejects the whole malformed leaf without resolving its prefix.
+            catch (RuntimeGovernedOperationException error) when (error.Code == "invalid_reference_marker") { yield break; }
+            foreach (var fragment in fragments)
+            {
+                if (fragment.Kind == RuntimeReferenceKind.Value) yield return $"[[v:{fragment.Text}]]";
+                if (fragment.Kind == RuntimeReferenceKind.Document) yield return $"[[d:{fragment.Text}]]";
+            }
+        }
+        else if (value.ValueKind is JsonValueKind.Array or JsonValueKind.Object)
+        {
+            var children = value.ValueKind == JsonValueKind.Array
+                ? value.EnumerateArray() : value.EnumerateObject().Select(property => property.Value);
+            foreach (var child in children)
+                foreach (var handle in Handles(child, ct)) yield return handle;
         }
     }
 }

@@ -43,11 +43,15 @@ internal sealed class RuntimeReferenceResolutionTransport(RuntimeReferenceHttpCl
     : IRuntimeReferenceReadTransport
 {
     public bool IsConfigured => options.CurrentValue.ParseOrigin() is not null;
+    public int MaximumBatchSize => RuntimeReferenceTransport.MaximumBatchSize;
 
-    public async Task<string?> ResolveAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
-        Guid recipient, string handle, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string?>> ResolveAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind,
+        string rootRunId, Guid recipient, IReadOnlyList<string> handles, CancellationToken cancellationToken)
     {
-        var request = new RuntimeReferenceResolutionRequest(scope, rootRunId, recipient, [new(handle, "")])
+        if (handles.Count is < 1 or > RuntimeReferenceTransport.MaximumBatchSize)
+            throw new ArgumentOutOfRangeException(nameof(handles));
+        var request = new RuntimeReferenceResolutionRequest(scope, rootRunId, recipient,
+            handles.Select(handle => new RuntimeReferenceResolutionItem(handle, "")).ToArray())
         { TargetKind = targetKind };
         try
         {
@@ -57,11 +61,13 @@ internal sealed class RuntimeReferenceResolutionTransport(RuntimeReferenceHttpCl
                 http.Headers.Add(RuntimeReferenceResolutionProof.HeaderName, proofs.Issue(request));
                 return ValueTask.CompletedTask;
             }, cancellationToken);
-            return response.Results is [{ ErrorCode: null } result] ? result.Value : null;
+            if (response.Results?.Count != handles.Count)
+                throw new RuntimeReferenceHttpException("reference_response_invalid", HttpStatusCode.BadGateway);
+            return response.Results.Select(result => result is { ErrorCode: null } ? result.Value : null).ToArray();
         }
         catch (RuntimeReferenceHttpException exception) when (exception.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
         {
-            return null;
+            return new string?[handles.Count];
         }
     }
 }

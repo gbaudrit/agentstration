@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
 
@@ -63,5 +65,51 @@ public sealed class RuntimeReferenceStreamTests
         Assert.AreEqual("safe ", reader.Read("safe [[v:").Single().Text);
         var rejected = Assert.ThrowsExactly<RuntimeGovernedOperationException>(() => reader.Read(new string('a', 600)));
         Assert.AreEqual("invalid_reference_marker", rejected.Code);
+    }
+
+    [TestMethod]
+    public async Task StructuredDeliveryKeepsEveryOccurrenceAcrossBatchBoundariesAndWithholdsPartialContracts()
+    {
+        var recipient = Guid.NewGuid();
+        var transport = new PositionalTransport();
+        var delivery = new RuntimeReferenceDelivery(null!, null!, transport);
+        const string handle = "[[d:article/url]]";
+        var input = JsonSerializer.SerializeToElement(new
+        {
+            rows = Enumerable.Repeat("[[v:one]]", 63).ToArray(),
+            tail = new { link = handle + " " + handle, literal = "\\" + handle, last = "[[v:one]]" }
+        });
+        Task<JsonElement?> RenderAsync(Guid reader) => delivery.RenderContractAsync(input, ResourceScopeRef.Instance,
+            RuntimeAssignmentTargetKind.FlowRun, "flow", recipient, reader, _ => ValueTask.CompletedTask, default);
+        Assert.IsNull(await RenderAsync(Guid.NewGuid()));
+        Assert.IsEmpty(transport.Batches);
+        var copy = await RenderAsync(recipient);
+        Assert.HasCount(2, transport.Batches);
+        Assert.HasCount(64, transport.Batches[0]);
+        Assert.AreEqual(handle, transport.Batches[0][63]);
+        CollectionAssert.AreEqual(new[] { handle, "[[v:one]]" }, transport.Batches[1]);
+        var tail = copy!.Value.GetProperty("tail");
+        Assert.AreEqual("64/63 2/0", tail.GetProperty("link").GetString());
+        Assert.AreEqual(handle, tail.GetProperty("literal").GetString());
+        Assert.AreEqual("2/1", tail.GetProperty("last").GetString());
+        transport.DenyLast = true;
+        Assert.IsNull(await RenderAsync(recipient));
+        Assert.AreEqual(handle + " " + handle, input.GetProperty("tail").GetProperty("link").GetString());
+    }
+
+    private sealed class PositionalTransport : IRuntimeReferenceReadTransport
+    {
+        public bool IsConfigured => true;
+        public int MaximumBatchSize => 64;
+        public List<string[]> Batches { get; } = [];
+        public bool DenyLast { get; set; }
+
+        public Task<IReadOnlyList<string?>> ResolveAsync(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind,
+            string rootRunId, Guid recipient, IReadOnlyList<string> handles, CancellationToken cancellationToken)
+        {
+            Batches.Add(handles.ToArray());
+            return Task.FromResult<IReadOnlyList<string?>>(handles.Select((_, index) =>
+                DenyLast && handles.Count == 2 && index == 1 ? null : $"{handles.Count}/{index}").ToArray());
+        }
     }
 }

@@ -455,6 +455,7 @@ public sealed class RuntimeRunTests
     public async Task RuntimeReferenceHttpRegistrationFencesWorkersAndReplaysOrderedHandles()
     {
         HttpMessageInvoker? localAuthority = null;
+        var batches = new List<string[]>();
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -466,7 +467,7 @@ public sealed class RuntimeRunTests
                 services.AddSingleton<IStartupFilter, RuntimeReferenceTestListener>();
                 services.Replace(ServiceDescriptor.Singleton<IRuntimeDocumentDisclosure, RecipientDocumentDisclosure>());
                 services.AddHttpClient<RuntimeReferenceHttpClient>()
-                    .ConfigurePrimaryHttpMessageHandler(() => new ReferenceTestLoopback(() => localAuthority!));
+                    .ConfigurePrimaryHttpMessageHandler(() => new ReferenceTestLoopback(() => localAuthority!, batches));
             });
             AwpTestWorker.Configure(builder);
         });
@@ -573,6 +574,32 @@ public sealed class RuntimeRunTests
             bag.PrincipalId, bag.PrincipalId, _ => ValueTask.CompletedTask);
         Assert.AreEqual(RecipientDocumentDisclosure.Value, await reader.ReadAsync(documentHandle, final: true, default));
         Assert.AreEqual(3, disclosure.Reads);
+        Assert.HasCount(1, batches);
+        CollectionAssert.AreEqual(new[] { documentHandle }, batches[0]);
+
+        // Each document occurrence must be authorized even when two fields share a single HTTP request.
+        var ordinary = registered[0].Handles[0];
+        var other = registered[0].Handles[1];
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            lead = $"{ordinary} then {documentHandle}",
+            nested = new[] { "\\" + documentHandle, other, documentHandle, "[[s:private]]" },
+            count = 2
+        });
+        disclosure.AvailableReads = 4;
+        var visible = await delivery.RenderJsonAsync(payload, bag.Scope, RuntimeAssignmentTargetKind.RuntimeRun,
+            bag.RootRunId, bag.PrincipalId, bag.PrincipalId, _ => ValueTask.CompletedTask, default);
+        Assert.HasCount(2, batches);
+        CollectionAssert.AreEqual(new[] { ordinary, documentHandle, other, documentHandle }, batches[1]);
+        Assert.AreEqual(5, disclosure.Reads);
+        Assert.AreEqual($"{first.Value} then {RecipientDocumentDisclosure.Value}", visible.GetProperty("lead").GetString());
+        var nested = visible.GetProperty("nested");
+        Assert.AreEqual(documentHandle, nested[0].GetString());
+        Assert.AreEqual(second.Value, nested[1].GetString());
+        Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, nested[2].GetString());
+        Assert.AreEqual(RuntimeReferenceDelivery.UnavailableValue, nested[3].GetString());
+        Assert.AreEqual(2, visible.GetProperty("count").GetInt32());
+        Assert.DoesNotContain(first.Value, payload.GetRawText());
 
         RuntimeReferenceHttpAuthentication SignResolution(RuntimeReferenceResolutionRequest value) => (message, _, token) =>
         {
@@ -604,10 +631,18 @@ public sealed class RuntimeRunTests
         };
     }
 
-    private sealed class ReferenceTestLoopback(Func<HttpMessageInvoker> target) : HttpMessageHandler
+    private sealed class ReferenceTestLoopback(Func<HttpMessageInvoker> target, List<string[]> batches) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            target().SendAsync(request, cancellationToken);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri?.AbsolutePath == RuntimeReferenceTransport.ResolvePath)
+            {
+                var bytes = await request.Content!.ReadAsByteArrayAsync(cancellationToken);
+                var body = JsonSerializer.Deserialize<RuntimeReferenceResolutionRequest>(bytes, JsonOptions)!;
+                batches.Add(body.References.Select(item => item.Handle).ToArray());
+            }
+            return await target().SendAsync(request, cancellationToken);
+        }
     }
 
     private sealed class RecipientDocumentDisclosure(ICurrentRequestContext current) : IRuntimeDocumentDisclosure
