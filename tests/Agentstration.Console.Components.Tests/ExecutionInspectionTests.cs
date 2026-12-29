@@ -210,6 +210,42 @@ public sealed class ExecutionInspectionTests
     }
 
     [TestMethod]
+    [DataRow(true, "Appel au modèle · demande d’outil")]
+    [DataRow(false, "Appel au modèle")]
+    public void FrenchTimelineDistinguishesToolRequestsFromPlainResponsesWithoutTokenCounts(bool requested, string label)
+    {
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("fr-FR");
+            using var context = new BunitContext();
+            context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+            var run = InspectionRun();
+            var entry = Entry(run, 1, RuntimeRunEventKind.ModelCallCompleted) with
+            {
+                ModelCall = new(Guid.NewGuid(), "nantes-veille-memoire", null, DateTimeOffset.UnixEpoch,
+                    true, requested, false, new(), "ollama", "qwen3.5:9b")
+            };
+            var rows = ExecutionInspectionProjection.RuntimeRows(run, [entry], []);
+            var rendered = context.Render<ExecutionTokenDetails>(parameters => parameters
+                .Add(value => value.Rows, rows)
+                .Add(value => value.Totals, new InspectionTokens())
+                .Add(value => value.Owner, ToolExecutionOwnerKind.RuntimeRun)
+                .Add(value => value.Scope, run.ExecutionScopeRef)
+                .Add(value => value.RunId, run.Id));
+
+            var model = rendered.Find(".token-call-row");
+            StringAssert.Contains(model.TextContent, label);
+            Assert.AreEqual(requested, model.TextContent.Contains("demande d’outil", StringComparison.Ordinal));
+            StringAssert.Contains(model.TextContent, "qwen3.5:9b");
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previousCulture;
+        }
+    }
+
+    [TestMethod]
     public void RuntimeTimelineShowsBothModelCallsAndKeepsToolEstimatesOutOfTheCumulativeTotal()
     {
         using var context = new BunitContext();

@@ -82,7 +82,21 @@ public sealed partial class DataSourceDatasetTests
         var acquisitions = services.GetRequiredService<DataSourceAcquisitionService>();
         var direct = await RunKnowledgeAgentAsync(factory, directAgent, NantesQuestion, Owner);
         Assert.IsEmpty(await AcquisitionsAsync());
+        var textOnly = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion + " [text-only]", Owner);
+        Assert.AreEqual("Je vais consulter nantes_actualites_query.", textOnly.Status.Response);
+        Assert.IsEmpty(textOnly.Status.ToolCalls);
+        Assert.IsEmpty(await AcquisitionsAsync());
+        var plainCall = (await ModelCallsAsync(textOnly)).Single();
+        Assert.IsTrue(plainCall.Succeeded);
+        Assert.IsFalse(plainCall.RequestedTools);
+        Assert.IsEmpty(plainCall.RequestedToolCallIds);
+
         var cold = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
+        var calls = await ModelCallsAsync(cold);
+        Assert.HasCount(2, calls);
+        Assert.IsTrue(calls[0].RequestedTools);
+        Assert.IsTrue(calls[1].ReceivedToolResults);
+        Assert.AreEqual(calls[0].RequestedToolCallIds.Single(), calls[1].ReceivedToolCallIds.Single());
         var acquired = (await AcquisitionsAsync()).Single();
         Assert.AreEqual(DataSourceAcquisitionState.Succeeded, acquired.State, acquired.ErrorCode);
         Assert.AreEqual(acquired.FlowRunId, cold.Status.ToolCalls.Single(call => call.Name == "nantes_actualites_query").AcquisitionFlowRunId);
@@ -98,6 +112,14 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(acquired.DataSourceUid, producer.Configuration.Producer.Uid);
         Assert.AreEqual(TimeSpan.FromHours(1), producer.Configuration.Freshness.MaximumAge);
         Assert.IsTrue(producer.Configuration.Freshness.RefreshOnDemand);
+        // Ollama may finish with "stop" even though the message contains a structured Tool call.
+        var stopped = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion + " [stop]", Owner);
+        Assert.AreEqual(NantesAnswer, stopped.Status.Response);
+        Assert.HasCount(1, stopped.Status.ToolCalls.Where(call => call.Name == "nantes_actualites_query").ToArray());
+        var stoppedCalls = await ModelCallsAsync(stopped);
+        Assert.HasCount(2, stoppedCalls);
+        Assert.IsTrue(stoppedCalls[0].RequestedTools);
+        Assert.IsTrue(stoppedCalls[1].ReceivedToolResults);
         var warm = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
         var prepared = await RunKnowledgeAgentAsync(factory, contextAgent, NantesQuestion, Owner);
         foreach (var run in new[] { direct, cold, warm, prepared })
@@ -113,6 +135,19 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(Owner, acquisition.Scope.AccessScopeRef);
         Assert.AreEqual(cold.Scope.PrincipalId, acquisition.Scope.PrincipalId);
         await VerifyNantesComparisonsAsync(client, direct, cold, warm, prepared, httpFlow, queryFlow, acquisition, ct);
+
+        async Task<RuntimeModelCall[]> ModelCallsAsync(RuntimeRun run)
+        {
+            var uri = $"/api/runtime/runs/{run.Id}";
+            var scope = Uri.EscapeDataString(run.ExecutionScopeRef.Value);
+            var events = await client.GetFromJsonAsync<RuntimeRunEvent[]>($"{uri}/eventHistory?scopeRef={scope}", ct);
+            Assert.IsNotNull(events);
+            var stream = await client.GetStringAsync($"{uri}/events?scopeRef={scope}", ct);
+            var replay = stream.Split('\n').Where(line => line.StartsWith("data: ", StringComparison.Ordinal))
+                .Select(line => JsonSerializer.Deserialize<RuntimeRunEvent>(line[6..], JsonSerializerOptions.Web)!).ToArray();
+            CollectionAssert.AreEqual(events.Select(item => item.EventId).ToArray(), replay.Select(item => item.EventId).ToArray());
+            return replay.Select(item => item.ModelCall).OfType<RuntimeModelCall>().ToArray();
+        }
 
         async Task<IReadOnlyList<DataSourceAcquisitionResource>> AcquisitionsAsync() =>
             await acquisitions.ListAsync(ResourceNamespace.Default, "rss-2-0-actualites", Owner, ct);
@@ -417,7 +452,8 @@ public sealed partial class DataSourceDatasetTests
             CancellationToken cancellationToken = default)
         {
             var history = messages.ToArray();
-            Assert.Contains(NantesQuestion, history.Last(message => message.Role == ChatRole.User).Text);
+            var question = history.Last(message => message.Role == ChatRole.User).Text;
+            Assert.Contains(NantesQuestion, question);
             var result = history.SelectMany(message => message.Contents).OfType<FunctionResultContent>().SingleOrDefault();
             var tool = options?.Tools?.OfType<AIFunctionDeclaration>().SingleOrDefault();
             if (tool is null)
@@ -429,10 +465,15 @@ public sealed partial class DataSourceDatasetTests
             if (result is null)
             {
                 Assert.IsTrue(tool.Name is "http.get" or "nantes_actualites_query");
+                if (question.Contains("[text-only]", StringComparison.Ordinal))
+                {
+                    Assert.AreEqual("nantes_actualites_query", tool.Name);
+                    return Answer("Je vais consulter nantes_actualites_query.");
+                }
                 var arguments = new Dictionary<string, object?>();
                 if (tool.Name == "http.get") arguments.Add("url", NantesUrl);
                 return Reply(new(ChatRole.Assistant, [new FunctionCallContent("read-news", tool.Name, arguments)]),
-                    ChatFinishReason.ToolCalls);
+                    question.Contains("[stop]", StringComparison.Ordinal) ? ChatFinishReason.Stop : ChatFinishReason.ToolCalls);
             }
 
             var payload = JsonSerializer.SerializeToElement(result.Result);

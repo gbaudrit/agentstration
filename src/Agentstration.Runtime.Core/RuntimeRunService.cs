@@ -250,18 +250,23 @@ public sealed class RuntimeRunService(
         long afterSequence,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        _ = await GetRequiredAsync(scopeRef, runId, cancellationToken);
         var cursor = afterSequence;
         while (!cancellationToken.IsCancellationRequested)
         {
+            // Only an empty page read after observing completion can finish the stream.
+            // A model or Tool event may be committed between two store reads.
+            var current = await GetRequiredAsync(scopeRef, runId, cancellationToken);
             var events = await runs.ListEventsExactAsync(scopeRef, runId, cursor, cancellationToken);
             foreach (var runEvent in events)
             {
                 cursor = runEvent.Sequence;
                 yield return runEvent;
             }
-            var current = await GetRequiredAsync(scopeRef, runId, cancellationToken);
-            if (current.Value.Status.State.IsTerminal() && events.Count == 0) yield break;
+            if (current.Value.Status.State.IsTerminal())
+            {
+                if (events.Count == 0) yield break;
+                continue;
+            }
             await Task.Delay(TimeSpan.FromMilliseconds(200), timeProvider, cancellationToken);
         }
     }

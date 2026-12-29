@@ -2,6 +2,7 @@ using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Runtime.Core;
+using Moq;
 
 namespace Agentstration.Runtime.Tests;
 
@@ -34,6 +35,61 @@ public sealed class RuntimeTerminalTransitionTests
         Assert.AreEqual(RuntimeRunState.Cancelled, store.Current.Value.Status.State);
         Assert.AreEqual(1, store.UpdateAttempts);
         Assert.HasCount(0, store.Events);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    public async Task ObservationDrainsModelAndToolEventsCommittedWhileAnEmptyPollCompletes()
+    {
+        var run = new RuntimeRun
+        {
+            WorkspaceId = TestScope.WorkspaceId,
+            Scope = TestScope,
+            Id = "observation",
+            Name = "observation",
+            Properties = new() { Agent = new("collector", 1), Input = Input("test"), Execution = new() },
+            Status = new() { State = RuntimeRunState.Running, CreatedAt = DateTimeOffset.UnixEpoch }
+        };
+        var model = new RuntimeRunEvent
+        {
+            ScopeRef = run.ExecutionScopeRef, RunId = run.Id, EventId = Guid.NewGuid(), Sequence = 2,
+            Kind = RuntimeRunEventKind.ModelCallCompleted, Timestamp = DateTimeOffset.UnixEpoch,
+            ModelCall = new(Guid.NewGuid(), "collector", null, DateTimeOffset.UnixEpoch, true, true, false, new())
+        };
+        var tool = model with
+        {
+            EventId = Guid.NewGuid(), Sequence = 3, Kind = RuntimeRunEventKind.ToolCallStarted, ModelCall = null,
+            ToolCall = new() { Id = "lookup", Name = "lookup", ToolId = "lookup", InvocationId = "one",
+                State = RuntimeRunState.Running, StartedAt = DateTimeOffset.UnixEpoch }
+        };
+        var end = model with
+        {
+            EventId = Guid.NewGuid(), Sequence = 4, Kind = RuntimeRunEventKind.RunCompleted,
+            State = RuntimeRunState.Succeeded, ModelCall = null
+        };
+        var store = new Mock<IRuntimeRunStore>(MockBehavior.Strict);
+        var current = new StoredRuntimeRun(run, "running", DateTimeOffset.UnixEpoch);
+        store.Setup(s => s.GetExactAsync(run.ExecutionScopeRef, run.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => current);
+        store.SetupSequence(s => s.ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                // A concurrent completion commits after the empty journal snapshot, before the next status read.
+                current = new(run with { Status = run.Status with { State = RuntimeRunState.Succeeded } },
+                    "completed", DateTimeOffset.UnixEpoch);
+                return Array.Empty<RuntimeRunEvent>();
+            })
+            .ReturnsAsync([model, tool, end]);
+        store.Setup(s => s.ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 4, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        var service = new RuntimeRunService(store.Object, null!, null!, null!, null!, null!,
+            new RuntimeRunStateManager(store.Object, TimeProvider.System), TimeProvider.System);
+        var observed = new List<RuntimeRunEvent>();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await foreach (var item in service.ObserveExactAsync(run.ExecutionScopeRef, run.Id, 1, limit.Token))
+            observed.Add(item);
+
+        CollectionAssert.AreEqual(new[] { model, tool, end }, observed);
     }
 
     private static RuntimeRunInput Input(string prompt, string? context = null) => new()
