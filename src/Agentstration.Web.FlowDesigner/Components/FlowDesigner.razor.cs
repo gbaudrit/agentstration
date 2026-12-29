@@ -638,7 +638,9 @@ public partial class FlowDesigner
         if (FlowDataContracts.HandoffAgent(graph, agent) is not { } target)
             return new(null, null, T("ContractSource.RoutedAgent"));
 
-        var selected = Editor.State.PublishedVersion is null ? ResolveAgent(target) : null;
+        // A draft copied from a publication still refers to its pinned Agent revision,
+        // including an absent output contract that permits inheritance from the current Tool.
+        var selected = Editor.State.PublishedVersion is null && target.RevisionUid is null ? ResolveAgent(target) : null;
         var schema = target.OutputSchema ?? target.OutputContract?.Schema ?? selected?.OutputSchema ?? selected?.OutputContract?.Schema;
         var mode = schema is not null ? DataContractMode.Fixed
             : target.OutputContract is { Mode: not DataContractMode.Absent } declaration ? declaration.Mode

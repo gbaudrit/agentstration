@@ -181,7 +181,10 @@ public sealed class FlowToolStepTests
 
         var inferred = FlowDataContracts.AgentOutput(graph, "writer", "run", "agent:writer", null, null, null);
         Assert.IsNotNull(inferred?.Schema);
-        Assert.DoesNotContain("outputContract", inferred.Schema.Value.GetRawText());
+        if (passThrough)
+            Assert.DoesNotContain("outputContract", inferred.Schema.Value.GetProperty("required").EnumerateArray().Select(field => field.GetString()));
+        else
+            Assert.IsTrue(JsonElement.DeepEquals(output, inferred.Schema.Value));
         var payload = DataContracts.ReadText(inferred, passThrough ? """{"title":"Test"}""" : "Test", "agent-output");
         var arguments = passThrough ? payload : JsonSerializer.SerializeToElement(new { title = payload });
         var contract = DataContracts.Declared(output, "tool-output");
@@ -242,6 +245,94 @@ public sealed class FlowToolStepTests
         DataContracts.ReadText(inferred, """{"metadata":{}}""", "agent-output");
         Assert.ThrowsExactly<DataContractException>(() => DataContracts.ReadText(inferred, """{"metadata":42}""", "agent-output"));
     }
+
+    [TestMethod]
+    public async Task SingleToolParameterResolvesReferencesInTheOriginalDocument()
+    {
+        var input = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","$defs":{"Title":{"type":"string","minLength":1}},
+             "properties":{"title":{"$ref":"#/$defs/Title"}},"required":["title"],"additionalProperties":false}
+            """);
+        var graph = HandoffGraph(input, null, null);
+        var validation = await new FlowGraphValidator(new ToolResolver(input)).ValidateAsync(graph, new(true, Workspace, new FlowId("test")), default);
+        Assert.IsTrue(validation.IsValid, string.Join(", ", validation.Issues.Select(issue => issue.Code)));
+        var inferred = FlowDataContracts.AgentOutput(graph, "writer", "run", "agent:author", null, null, null);
+        Assert.IsNotNull(inferred);
+        var title = DataContracts.ReadText(inferred, "Test", "agent-output");
+        DataContracts.Validate(DataContracts.Declared(input, "tool-input"), JsonSerializer.SerializeToElement(new { title }), "tool-input");
+        Assert.ThrowsExactly<DataContractException>(() => DataContracts.ReadText(inferred, "", "agent-output"));
+
+        var wrongType = JsonSerializer.SerializeToElement(new { type = "integer" });
+        var incompatible = await new FlowGraphValidator(new ToolResolver(input)).ValidateAsync(
+            HandoffGraph(input, wrongType, null), new(true, Workspace, new FlowId("test")), default);
+        Assert.AreEqual("flow_agent_tool_contract_incompatible", incompatible.Issues.Single().Code);
+    }
+
+    [TestMethod]
+    [DataRow("${transition.output}")]
+    [DataRow("${steps.writer.output}")]
+    public void InferredClosedArgumentsAcceptAnExactExplicitContractAndRejectConflicts(string mapping)
+    {
+        var input = JsonSerializer.SerializeToElement(new
+        {
+            type = "object", properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
+            required = new[] { "title", "outputContract" }, additionalProperties = false
+        });
+        var graph = HandoffGraph(input, null, JsonSerializer.SerializeToElement(mapping));
+        var inferred = FlowDataContracts.AgentOutput(graph, "writer", "run", "agent:author", null, null, null);
+        Assert.IsNotNull(inferred);
+        var output = DataContracts.Declared(graph.Steps.OfType<ToolFlowStepDefinition>().Single().Tool.OutputSchema, "tool-output");
+        var arguments = DataContracts.ReadText(inferred, """{"title":"Test","outputContract":{"schema":{"type":"string"}}}""", "agent-output");
+        var bound = DataContracts.BindOutputParameter(arguments, input, output, "tool-input");
+        Assert.IsTrue(JsonElement.DeepEquals(arguments, bound));
+        DataContracts.Validate(DataContracts.Declared(input, "tool-input"), bound, "tool-input");
+        var conflict = DataContracts.ReadText(inferred, """{"title":"Test","outputContract":{"schema":{"type":"integer"}}}""", "agent-output");
+        Assert.AreEqual("data_contract_conflict", Assert.ThrowsExactly<DataContractException>(() =>
+            DataContracts.BindOutputParameter(conflict, input, output, "tool-input")).Code);
+        Assert.ThrowsExactly<DataContractException>(() => DataContracts.ReadText(inferred, """{"title":"Test","extra":1}""", "agent-output"));
+        Assert.ThrowsExactly<DataContractException>(() => DataContracts.ReadText(inferred, """{"outputContract":{}}""", "agent-output"));
+    }
+
+    [TestMethod]
+    [DataRow("no", false, true)]
+    [DataRow("", false, false)]
+    [DataRow("", true, true)]
+    public async Task DraftChecksEveryAllowedTitleAgainstTheToolConstraint(string second, bool excludeEmpty, bool compatible)
+    {
+        var input = JsonSerializer.SerializeToElement(new
+        {
+            type = "object", properties = new { title = new { type = "string", minLength = 1 } },
+            required = new[] { "title" }, additionalProperties = false
+        });
+        var values = new[] { "yes", second };
+        var title = excludeEmpty
+            ? JsonSerializer.SerializeToElement(new { type = "string", @enum = values, minLength = 1 })
+            : JsonSerializer.SerializeToElement(new { type = "string", @enum = values });
+        var producer = JsonSerializer.SerializeToElement(new
+        {
+            type = "object", properties = new { title },
+            required = new[] { "title" }, additionalProperties = false
+        });
+        var graph = HandoffGraph(input, producer, JsonSerializer.SerializeToElement("${transition.output}"));
+        var result = await new FlowGraphValidator(new ToolResolver(input)).ValidateAsync(graph, new(true, Workspace, new FlowId("test")), default);
+        Assert.AreEqual(compatible, result.IsValid, string.Join(", ", result.Issues.Select(issue => issue.Code)));
+        if (!compatible) Assert.AreEqual("flow_agent_tool_contract_incompatible", result.Issues.Single().Code);
+    }
+
+    private static FlowGraphDefinition HandoffGraph(JsonElement input, JsonElement? producer, JsonElement? mapping) => new()
+    {
+        EntryStep = "input",
+        Steps =
+        [
+            new InputFlowStepDefinition { Name = "input" },
+            new AgentFlowStepDefinition { Name = "writer", Agent = new("author") { OutputSchema = producer } },
+            new ToolFlowStepDefinition { Name = "send", ArgumentsMapping = mapping,
+                Tool = new("send") { InputSchema = input, OutputSchema = JsonSerializer.SerializeToElement(new { type = "string" }) } },
+            new OutputFlowStepDefinition { Name = "done", Schema = JsonSerializer.SerializeToElement(new { type = "string" }) }
+        ],
+        Transitions = [new("start", "input", "completed", "writer"), new("next", "writer", "success", "send"),
+            new("finish", "send", "success", "done"), new("error", "send", "error", "done"), new("failure", "writer", "error", "done")]
+    };
 
     [TestMethod]
     [DataRow("pass-through", "integer", false)]

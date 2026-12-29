@@ -13,31 +13,35 @@ namespace Agentstration.Flows.Tests;
 public sealed class FlowDraftPublicationTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task PublicationAcceptsImplicitOrMatchingExplicitOutputContractAndPinsFullToolInput(bool explicitContract)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task PublicationAcceptsImplicitOrMatchingExplicitOutputContractAndPinsFullToolInput(bool explicitContract, bool enumeratedTitle)
     {
         var owner = ResourceScopeRef.Workspace(Guid.NewGuid());
         var id = new FlowId("handoff");
         var old = JsonSerializer.SerializeToElement(new { type = "object", properties = new { old = new { type = "integer" } } });
         var current = JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
+            type = "object", properties = new { title = new { type = "string", minLength = 1 }, outputContract = new { type = "object" } },
             required = new[] { "title", "outputContract" }, additionalProperties = false
         });
         var output = JsonSerializer.SerializeToElement(new { type = "string" });
+        var title = enumeratedTitle
+            ? JsonSerializer.SerializeToElement(new { type = "string", @enum = new[] { "Doc", "Test" } })
+            : JsonSerializer.SerializeToElement(new { type = "string", minLength = 1 });
         var producer = explicitContract ? JsonSerializer.SerializeToElement(new
         {
             type = "object",
             properties = new
             {
-                title = new { type = "string" },
+                title,
                 outputContract = new { type = "object", @enum = new[] { new { schema = output } } }
             },
             required = new[] { "title", "outputContract" }, additionalProperties = false
         }) : JsonSerializer.SerializeToElement(new
         {
-            type = "object", properties = new { title = new { type = "string" } },
+            type = "object", properties = new { title },
             required = new[] { "title" }, additionalProperties = false
         });
         var previous = new FlowToolReference("send") { InputSchema = old };

@@ -56,11 +56,13 @@ public static class FlowDataContracts
         if (schema.EnumerateObject().Any(property => property.Name is "allOf" or "anyOf" or "oneOf" or "enum"))
             return schema;
 
-        // A business field can reference the property that is about to be removed.
+        // Resolve references before projecting the schema for a declared producer.
         try { schema = JsonSchemaSelection.ResolveLocalReferences(schema); }
         catch (SchemaSelectionException) { return schema; } // Leave invalid definitions to normal contract validation.
         var business = JsonObject.Create(schema)!;
-        if (producer is null || !DeclaresOutputContract(producer.Value))
+        // Inferred responses may include the exact bound value even in a closed object.
+        // Ignore the field for static checks only when the producer does not declare it.
+        if (producer is { } declared && !DeclaresOutputContract(declared))
             business["properties"]!.AsObject().Remove("outputContract");
         if (business["required"] is JsonArray required)
         {
@@ -81,7 +83,7 @@ public static class FlowDataContracts
 
     public static bool ToolHandoffIsIncompatible(JsonElement producer, JsonElement consumer) =>
         FlowSchemaCompatibility.IsSupported(producer) && FlowSchemaCompatibility.IsSupported(consumer)
-        && !FlowSchemaCompatibility.IsAssignable(producer, consumer);
+        && !FlowSchemaCompatibility.IsAssignable(producer, consumer, depth: 0, validateEnumValues: true);
 
     public static string? UpstreamAgentInstructions(FlowGraphDefinition graph, string agentStep) =>
         UnconditionalSuccessTarget(graph, agentStep) is ToolFlowStepDefinition tool
@@ -176,6 +178,9 @@ public static class FlowDataContracts
     {
         if (inputSchema is not { ValueKind: JsonValueKind.Object } schema || !schema.TryGetProperty("properties", out var properties)
             || properties.ValueKind != JsonValueKind.Object) return null;
+        // References in the parameter are relative to the Tool schema, not the extracted fragment.
+        try { properties = JsonSchemaSelection.ResolveLocalReferences(schema).GetProperty("properties"); }
+        catch (SchemaSelectionException) { return null; }
         var business = properties.EnumerateObject().Where(property => property.Name != "outputContract").ToArray();
         return business.Length == 1 ? business[0].Value : null;
     }

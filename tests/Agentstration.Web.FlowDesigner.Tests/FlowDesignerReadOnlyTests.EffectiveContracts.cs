@@ -77,6 +77,54 @@ public sealed partial class FlowDesignerReadOnlyTests
     }
 
     [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    public async Task DraftHandoffChecksThePinnedAgentAgainstTheCurrentTool(bool viewer, bool pinned)
+    {
+        using var culture = new CultureScope("en-US");
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Blazor.Diagrams.Core.Geometry.Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new(0, 0, 1024, 768));
+        var input = JsonSerializer.SerializeToElement(new { type = "object", properties = new { title = new { type = "string" } } });
+        var current = JsonSerializer.SerializeToElement(new { type = "integer" });
+        var author = pinned
+            ? new FlowResourceReference("author", Version: 1, ScopeRef: TestScope, ResourceUid: Guid.NewGuid(),
+                RevisionUid: Guid.NewGuid(), DefinitionHash: "v1") { OutputContract = new() { Mode = DataContractMode.Absent } }
+            : new FlowResourceReference("author");
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition { Name = "writer", Agent = author },
+                new ToolFlowStepDefinition { Name = "send", Tool = new("send") }
+            ],
+            Transitions = [new("start", "input", "completed", "writer"), new("next", "writer", "success", "send")]
+        };
+        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(false, graph));
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub
+        {
+            Agents = [new("author", "Author", TestScope) { OutputSchema = current }],
+            Tools = [new("send", "Send", Agentstration.Resources.ResourceNamespace.Default, input, null, true, true, false, TestScope)]
+        });
+        context.Services.AddSingleton<FlowEditorStore>();
+        var designer = context.Render<Agentstration.Web.FlowDesigner.Components.FlowDesigner>(parameters => parameters
+            .Add(value => value.ResourceId, "parent").Add(value => value.IsReadOnly, viewer));
+        Assert.HasCount(pinned ? 0 : 1, designer.FindAll("[data-testid='flow-connection-contract-warning']"));
+        var canvas = designer.FindComponent<FlowCanvas>().Instance;
+        await designer.InvokeAsync(() => canvas.StepSettingsRequested.InvokeAsync("writer"));
+        designer.Find("[data-testid='step-settings-tab-output']").Click();
+        var inspector = designer.FindComponent<FlowAgentInspector>();
+        var expected = pinned ? "string" : "integer";
+        Assert.AreEqual(expected, inspector.FindComponent<SchemaDocumentEditor>().Instance.Value.GetProperty("type").GetString());
+        StringAssert.Contains(canvas.DescribePort!("writer", "success"), expected);
+        if (pinned) StringAssert.Contains(inspector.Markup, "Inherited from the input of Send");
+    }
+
+    [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
     [DataRow(false, true)]
