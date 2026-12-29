@@ -115,7 +115,7 @@ public sealed partial class FlowTests
         var repository = factory.Services.GetRequiredService<IFlowRepository>();
         var reader = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
         var consolidator = factory.Services.GetRequiredService<FlowRunTokenUsageConsolidator>();
-        foreach (var scenario in new[] { "instance", "workspace", "foreign", "namespace", "missingRetry", "wrongFirst", "opaque", "relay" })
+        foreach (var scenario in new[] { "instance", "workspace", "foreign", "namespace", "missingRetry", "wrongFirst", "opaque", "relay", "missingNamespace" })
         {
             var owner = scenario == "workspace" ? scope : ResourceScopeRef.Instance;
             var target = scenario == "opaque" ? "custom.tool" : operation;
@@ -149,7 +149,12 @@ public sealed partial class FlowTests
                 {
                     ToolId = tool,
                     ToolCallId = direct + suffix,
-                    ToolNamespace = scenario == "namespace" ? "foreign" : ResourceNamespace.DefaultValue,
+                    ToolNamespace = scenario switch
+                    {
+                        "missingNamespace" => null,
+                        "namespace" => "foreign",
+                        _ => ResourceNamespace.DefaultValue
+                    },
                     InvocationId = scenario == "foreign" ? $"awp-deferred:{Guid.NewGuid():D}" : $"{direct}:attempt:{number}{suffix}"
                 });
                 foreach (var type in new[] { FlowRunEventType.ToolCallStarted, FlowRunEventType.ToolCallCompleted })
@@ -191,6 +196,21 @@ public sealed partial class FlowTests
         Assert.AreEqual(FlowRunTokenUsageCoverage.Complete, summary.Direct.Coverage);
         Assert.IsNull(summary.Inclusive.TotalTokens);
         Assert.AreEqual(FlowRunTokenUsageCoverage.Unavailable, summary.Inclusive.Coverage);
+        foreach (var total in new[] { 0, 15 })
+        {
+            var known = new FlowRunTokenUsageTotal(total, 0, total, FlowRunTokenUsageCoverage.Complete, 1, 1);
+            var measured = child with
+            {
+                Id = $"measured-{total}",
+                Steps = [AgentStep("agent", FlowStepRunStatus.Succeeded, new(total, 0, total))],
+                TokenUsage = new(FlowRunTokenUsageState.Final, known, known)
+            };
+            await fixture.Repository.CreateRunAsync(measured, default);
+            var mixed = parent with { Steps = [parent.Steps.Single() with { ChildFlowRunIds = [child.Id, measured.Id] }] };
+            var inclusive = (await consolidator.FinalizeAsync(mixed, default)).Inclusive;
+            Assert.AreEqual(known with { Coverage = FlowRunTokenUsageCoverage.Partial }, inclusive);
+        }
+
         var damaged = FlowRunUsageMetrics.Project(parent with { TokenUsage = summary }, [], [], journalFullyRead: false);
         Assert.IsNull(damaged.Total.Value);
         Assert.AreEqual(ExecutionMetricCoverage.Unavailable, damaged.ModelCallCoverage);

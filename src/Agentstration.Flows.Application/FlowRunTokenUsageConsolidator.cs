@@ -74,7 +74,10 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository, IF
         var parts = childTotals.Prepend(direct).Where(part => part != FlowRunTokenUsageTotal.NoModelCalls).ToArray();
         var inclusive = parts.Length == 0 && state == FlowRunTokenUsageState.Final
             ? FlowRunTokenUsageTotal.NoModelCalls : Combine(parts);
-        if (state == FlowRunTokenUsageState.Collecting && inclusive.Coverage == FlowRunTokenUsageCoverage.Complete)
+        // Combine counts reported agent invocations. A Run with no known
+        // invocations can still leave the inclusive measurement incomplete.
+        if (inclusive.Coverage == FlowRunTokenUsageCoverage.Complete && (state == FlowRunTokenUsageState.Collecting
+            || parts.Any(part => part.Coverage != FlowRunTokenUsageCoverage.Complete)))
             inclusive = inclusive with { Coverage = FlowRunTokenUsageCoverage.Partial };
         return new(state, direct, inclusive);
     }

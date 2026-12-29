@@ -288,7 +288,8 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                     or "agentstration.data-source.publication.seal" or "agentstration.data-source.publication.register"
                     or "agentstration.connected-service.operations.acquire"
                 && attempts[step.Name].LastOrDefault()?.Outcome == "succeeded"
-                && attempts[step.Name].All(tool => tool.CallId == $"flow:{run.Id}:step:{step.Name}" && tool.ToolId == step.Tool.ResourceId))
+                && attempts[step.Name].All(tool => tool.CallId == $"flow:{run.Id}:step:{step.Name}"
+                    && tool.ToolId == step.Tool.ResourceId && tool.ToolNamespace == ResourceNamespace.DefaultValue))
             .Select(step => step.Name).ToHashSet(StringComparer.Ordinal);
     }
 
