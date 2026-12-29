@@ -6,15 +6,15 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
 {
     public async Task<FlowRunTokenUsage> FinalizeAsync(FlowRun run, CancellationToken cancellationToken)
     {
-        var events = await repository.ListRunEventsExactAsync(run.ExecutionScopeRef, run.Id, 0, cancellationToken);
-        var observations = FlowRunUsageMetrics.ReadModelCalls(events);
+        var (events, complete) = await repository.ReadMetricsExactAsync(run.ExecutionScopeRef, run.Id, cancellationToken);
+        var observations = FlowRunUsageMetrics.ReadModelCalls(events, out var consistent);
         var callsByStep = observations.GroupBy(item => item.StepName ?? string.Empty, StringComparer.Ordinal).ToArray();
         var recordedSteps = callsByStep.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
         // Keep the existing logical step counters for callers of the legacy summary.
         var legacy = Combine([
             AggregateSteps(run.Steps.Where(step => !recordedSteps.Contains(step.StepName)).ToArray()),
             .. callsByStep.Select(group => AggregateCalls(group.Select(item => item.Call.Usage).ToArray()))]);
-        var normalized = FlowRunUsageMetrics.Project(run, events, observations);
+        var normalized = FlowRunUsageMetrics.Project(run, events, observations, complete && consistent);
         var direct = normalized.ModelCallCoverage == Agentstration.Resources.ExecutionMetricCoverage.Complete
             && normalized.ObservedModelCalls == 0 ? legacy : legacy with
             {
@@ -22,6 +22,8 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
                 OutputTokens = normalized.Output.Value,
                 TotalTokens = normalized.Total.Value
             };
+        if ((!complete || !consistent) && direct.Coverage == FlowRunTokenUsageCoverage.Complete)
+            direct = direct with { Coverage = FlowRunTokenUsageCoverage.Partial };
         var childTotals = new List<FlowRunTokenUsageTotal>();
         var state = FlowRunTokenUsageState.Final;
         var visited = new HashSet<string>(StringComparer.Ordinal);

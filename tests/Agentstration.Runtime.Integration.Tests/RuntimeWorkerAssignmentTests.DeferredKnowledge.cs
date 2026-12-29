@@ -121,6 +121,13 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(expectedRunState, run.Status.State);
         Assert.AreEqual(command.Response, run.Status.Response);
         var events = await restarted.Runs.ListEventsAsync(Workspace, runId, 0, default);
+        var metrics = await restarted.Runs.ReadMetricsExactAsync(run.ExecutionScopeRef, runId, default);
+        Assert.IsTrue(metrics.IsComplete);
+        Assert.HasCount(3, metrics.Observations); // Suspension, publication and resumption.
+        Assert.AreEqual(work.Id, metrics.Observations.Single(entry => entry.DeferredTool?.CallNumber == 1).EventId);
+        CollectionAssert.AreEqual(events.Where(entry => entry.DeferredTool is not null).Select(entry => entry.DeferredTool).ToArray(),
+            metrics.Observations.Select(entry => entry.DeferredTool).ToArray());
+        Assert.DoesNotContain("protected-", JsonSerializer.Serialize(metrics));
         Assert.IsTrue(events.Any(value => value.EventId == command.EventId && value.Kind == RuntimeRunEventKind.RunCompleted));
     }
 

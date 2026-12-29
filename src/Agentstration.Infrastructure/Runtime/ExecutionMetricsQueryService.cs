@@ -15,9 +15,6 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
     IRuntimeWorkerAssignmentStore assignments, IRuntimeRunExecutionScope runtimeScopes, IFlowRunExecutionScope flowScopes,
     ICurrentRequestContext requestContext)
 {
-    private const int JournalPageSize = 1000;
-    private const int MaxJournalPages = 4;
-
     public async Task<ExecutionDirectMetrics?> GetAsync(ExecutionRunReference reference, CancellationToken cancellationToken) =>
         (await ReadAsync(reference, cancellationToken))?.Direct;
 
@@ -65,14 +62,13 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         if (stored is null || stored.Value.Scope.AccessScopeRef != scope) return null;
         var run = stored.Value;
         var assignment = await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.RuntimeRun, reference.RunId, token);
-        var (events, fullyRead) = await ReadJournalAsync((cursor, ct) => runtime.ListEventsExactAsync(reference.Scope, reference.RunId, cursor, ct),
-            entry => entry.Sequence, token);
+        var (events, fullyRead) = await runtime.ReadMetricsExactAsync(reference.Scope, reference.RunId, token);
         var latest = await runtime.GetExactAsync(reference.Scope, reference.RunId, token);
         if (latest is null) return null;
         var stable = latest.ETag == stored.ETag;
-        var calls = events.Where(entry => entry.Kind == RuntimeRunEventKind.ModelCallCompleted && entry.ModelCall is not null)
-            .DistinctBy(entry => entry.ModelCall!.Id).ToArray();
-        var direct = RuntimeRunUsageMetrics.Project(calls.Select(entry => entry.ModelCall!), assignment?.Value, run.Status, fullyRead && stable);
+        var calls = RuntimeRunUsageMetrics.ReadModelCalls(events, out var consistent);
+        var direct = RuntimeRunUsageMetrics.Project(calls.Select(entry => entry.ModelCall!), assignment?.Value, run.Status,
+            fullyRead && stable && consistent);
         var observations = calls.Select(entry =>
         {
             var call = entry.ModelCall!;
@@ -96,8 +92,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations,
             ExecutionToolEvidence.Project(tools, observations, assignment?.Value, run.Id,
                 fullyRead && stable && run.Status.State.IsTerminal() && toolEvents.All(entry => entry.ToolCall is not null)
-                && ConsistentDeferredResults(events, assignment?.Value, tools)
-                && Contiguous(events.Select(entry => entry.Sequence)), flow: null, facts));
+                && ConsistentDeferredResults(events, assignment?.Value, tools), flow: null, facts));
         var legacyAcquisitions = events.Where(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted)
             .Select(entry => entry.ToolCall?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
@@ -111,12 +106,11 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var stored = await flows.GetRunExactAsync(reference.Scope, reference.RunId, token);
         if (stored is null || stored.Value.Scope.AccessScopeRef != scope) return null;
         var run = stored.Value;
-        var (events, fullyRead) = await ReadJournalAsync((cursor, ct) => flows.ReadRunEventPageAsync(reference.Scope, reference.RunId, cursor, JournalPageSize, ct),
-            entry => entry.Sequence, token);
+        var (events, fullyRead) = await flows.ReadMetricsExactAsync(reference.Scope, reference.RunId, token);
         var latest = await flows.GetRunExactAsync(reference.Scope, reference.RunId, token);
         if (latest is null) return null;
         var stable = latest.ETag == stored.ETag;
-        var calls = FlowRunUsageMetrics.ReadModelCalls(events);
+        var calls = FlowRunUsageMetrics.ReadModelCalls(events, out var consistent);
         var observations = calls.Select(item =>
         {
             var call = item.Call;
@@ -128,7 +122,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var toolEvents = events.Where(entry => entry.Type is FlowRunEventType.ToolCallStarted or FlowRunEventType.ToolCallCompleted
             or FlowRunEventType.ToolCallFailed or FlowRunEventType.ToolCallGovernanceEvaluated or FlowRunEventType.ToolCallAcquisitionStarted).ToArray();
         var tools = toolEvents.Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
-        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable,
+        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent,
             calls.Length == 0 ? VerifiedPublicationSteps(run, tools) : null);
         var assignment = await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
             run.RootFlowRunId ?? run.Id, token);
@@ -140,7 +134,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations,
             ExecutionToolEvidence.Project(tools, observations, assignment?.Value, run.Id,
                 fullyRead && stable && run.Status.IsTerminal() && tools.Length == toolEvents.Length
-                && Contiguous(events.Select(entry => entry.Sequence)) && ConsistentStepJournal(run, events), run, facts));
+                && ConsistentStepJournal(run, events), run, facts));
         var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
             .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
@@ -246,26 +240,6 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             created, started, completed, started is { } start && completed is { } end && end >= start ? end - start : null,
             fullyRead, direct, models, calls, tools);
     }
-
-    private static async Task<(IReadOnlyList<T> Events, bool FullyRead)> ReadJournalAsync<T>(
-        Func<long, CancellationToken, Task<IReadOnlyList<T>>> read, Func<T, long> sequence, CancellationToken token)
-    {
-        var events = new List<T>();
-        long cursor = 0;
-        for (var page = 0; page < MaxJournalPages; page++)
-        {
-            var entries = await read(cursor, token);
-            events.AddRange(entries);
-            if (entries.Count < JournalPageSize) return (events, true);
-            cursor = sequence(entries[^1]);
-        }
-        return (events, false);
-    }
-
-    // Both stores allocate one-based, consecutive sequences per scoped Run. Reaching
-    // the last page does not exclude holes in a historical journal.
-    private static bool Contiguous(IEnumerable<long> sequences) =>
-        !sequences.Where((sequence, index) => sequence != index + 1L).Any();
 
     private static ExecutionToolAttempt ReadRuntimeTool(RuntimeToolCall call, long sequence, RuntimeRunEventKind? kind = null) =>
         new(call.ToolId, null, call.Name, call.Id, call.InvocationId, null, call.CompletedAt ?? call.StartedAt,

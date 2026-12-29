@@ -48,6 +48,10 @@ public sealed class PostgreSqlFlowRecoveryTests
         Assert.AreEqual(first, (await repository.ReadRunEventPageAsync(scope, id, 0, 1, default)).Single());
         var observed = (await repository.ReadRunEventPageAsync(scope, id, first.Sequence, 1, default)).Single();
         Assert.AreEqual(second, observed);
+        var metrics = await repository.ReadMetricsExactAsync(scope, id, default);
+        Assert.IsTrue(metrics.IsComplete);
+        Assert.AreEqual(second, metrics.Observations.Single());
+        Assert.IsEmpty((await repository.ReadMetricsExactAsync(other, id, default)).Observations);
         Assert.DoesNotContain("attributed-flow", JsonSerializer.Serialize(observed), StringComparison.Ordinal);
         Assert.IsEmpty(await repository.ReadRunEventPageAsync(other, id, first.Sequence, 1, default));
     });

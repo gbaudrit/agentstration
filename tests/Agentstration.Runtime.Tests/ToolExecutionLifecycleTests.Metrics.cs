@@ -88,8 +88,7 @@ public sealed partial class ToolExecutionLifecycleTests
                 events.RemoveAt(1);
                 break;
             case "truncated":
-                while (events.Count < 4001)
-                    await store.AppendEventAsync(events[0] with { Kind = RuntimeRunEventKind.Metrics, ToolCall = null }, default);
+                events.RemoveAt(events.Count - 1);
                 break;
             case "conflict":
                 await store.AppendEventAsync(events[^1] with
@@ -149,10 +148,10 @@ public sealed partial class ToolExecutionLifecycleTests
         var runtime = new Mock<IRuntimeRunStore>();
         runtime.SetupSequence(value => value.GetExactAsync(scope, run.Id, default))
             .ReturnsAsync(snapshot).ReturnsAsync(scenario == "unstable" ? snapshot with { ETag = "changed" } : snapshot);
-        runtime.Setup(value => value.ListEventsExactAsync(scope, run.Id, It.IsAny<long>(), default))
-            .ReturnsAsync((ResourceScopeRef _, string _, long cursor, CancellationToken _) =>
-                events.Where(entry => entry.Sequence > cursor).Take(1000).ToArray());
+        runtime.Setup(value => value.ReadMetricsExactAsync(scope, run.Id, default))
+            .ReturnsAsync(new ExecutionMetricProjection<RuntimeRunEvent>(events, scenario is not ("hole" or "truncated")));
         var metrics = await Reader(runtime.Object, run.Scope).GetAsync(new(ExecutionRunKind.AgentRun, scope, run.Id), default);
+        runtime.Verify(store => store.ListEventsExactAsync(scope, run.Id, It.IsAny<long>(), default), Times.Never);
         Assert.IsNotNull(metrics);
         Assert.AreEqual(expected, metrics.Tools.Coverage);
         Assert.AreEqual(1, metrics.Tools.ObservedCalls);
@@ -411,9 +410,11 @@ public sealed partial class ToolExecutionLifecycleTests
     {
         var flows = new Mock<IFlowRepository>();
         flows.Setup(value => value.GetRunExactAsync(scope.ScopeRef, flow.Id, default)).ReturnsAsync(new StoredFlowRun(flow, "v1", flow.CreatedAt));
-        flows.Setup(value => value.ReadRunEventPageAsync(scope.ScopeRef, flow.Id, 0, 1000, default)).ReturnsAsync(events);
+        flows.Setup(value => value.ReadMetricsExactAsync(scope.ScopeRef, flow.Id, default))
+            .ReturnsAsync(new ExecutionMetricProjection<FlowRunEvent>(events, true));
         var metrics = await Reader(Mock.Of<IRuntimeRunStore>(), scope, flows.Object, assignments)
             .GetAsync(new(ExecutionRunKind.FlowRun, scope.ScopeRef, flow.Id), default);
+        flows.Verify(store => store.ReadRunEventPageAsync(scope.ScopeRef, flow.Id, It.IsAny<long>(), It.IsAny<int>(), default), Times.Never);
         return metrics!.Tools;
     }
 

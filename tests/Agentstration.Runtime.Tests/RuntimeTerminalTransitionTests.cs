@@ -70,6 +70,9 @@ public sealed class RuntimeTerminalTransitionTests
             return Task.FromResult(runEvent);
         }
 
+        public Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef, string runId,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
         public Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(Agentstration.Resources.WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RuntimeRunEvent>>(Events);
     }

@@ -179,7 +179,8 @@ public sealed partial class FlowTests
         await pipeline.ExecuteAsync(attempt with { InvocationId = "retry" });
         var flowAttempt = attempt with { OwnerKind = ToolExecutionOwnerKind.FlowRun, RunId = flow.Id, FlowStepName = "collect" };
         await pipeline.ExecuteAsync(flowAttempt with { InvocationId = "first" });
-        await pipeline.ExecuteAsync(flowAttempt with { FlowStepName = "check", InvocationId = "second" });
+        // Both the logical and physical identifiers can recur in an unrelated step.
+        await pipeline.ExecuteAsync(flowAttempt with { FlowStepName = "check", InvocationId = "first" });
         var journal = await flows.ListRunEventsExactAsync(scope, flow.Id, 0, default);
         foreach (var entry in journal) await flows.AppendRunEventAsync(entry, default);
 

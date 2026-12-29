@@ -937,13 +937,10 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
     private static async Task<RuntimeModelCall[]> ReadModelCallsAsync(RuntimeRunDbContext context,
         RuntimeWorkerAssignment assignment, CancellationToken cancellationToken)
     {
-        var documents = await context.Events.FromSql($"""
-            SELECT * FROM runtime."RuntimeRunEvents"
-            WHERE "ScopeRef" = {assignment.ExecutionScopeRef.Value} AND "RunId" = {assignment.TargetRunId}
-                AND "Payload"::jsonb ->> 'kind' = 'ModelCallCompleted'
-            """).AsNoTracking().OrderBy(entry => entry.Sequence).Select(entry => entry.Payload).ToArrayAsync(cancellationToken);
-        return documents.Select(payload => JsonSerializer.Deserialize<RuntimeRunEvent>(payload, JsonOptions)?.ModelCall)
-            .OfType<RuntimeModelCall>().ToArray();
+        var projection = await PostgreSqlRuntimeRunStore.ReadMetricsAsync(context, assignment.ExecutionScopeRef,
+            assignment.TargetRunId, cancellationToken);
+        return projection.Observations.Where(entry => entry.Kind == RuntimeRunEventKind.ModelCallCompleted)
+            .Select(entry => entry.ModelCall).OfType<RuntimeModelCall>().ToArray();
     }
 
     private static async Task AppendRunStateEventAsync(
@@ -956,12 +953,9 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         CancellationToken cancellationToken,
         RuntimeDeferredToolObservation? deferredTool = null)
     {
-        var sequence = (await context.Events.Where(value => value.ScopeRef == assignment.ExecutionScopeRef.Value
-            && value.RunId == assignment.TargetRunId).MaxAsync(value => (long?)value.Sequence, cancellationToken) ?? 0) + 1;
         var runEvent = new RuntimeRunEvent
         {
             ScopeRef = assignment.ExecutionScopeRef,
-            Sequence = sequence,
             EventId = eventId,
             RunId = assignment.TargetRunId,
             Kind = state is { } current && current.IsTerminal() ? RuntimeRunEventKind.RunCompleted : RuntimeRunEventKind.StatusChanged,
@@ -970,15 +964,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             Message = message,
             State = state
         };
-        context.Events.Add(new RuntimeRunEventDocument
-        {
-            ScopeRef = assignment.ExecutionScopeRef.Value,
-            WorkspaceId = assignment.WorkspaceId.Value,
-            RunId = assignment.TargetRunId,
-            Sequence = sequence,
-            Payload = JsonSerializer.Serialize(runEvent, JsonOptions),
-            Timestamp = timestamp
-        });
+        await PostgreSqlRuntimeRunStore.StageEventAsync(context, runEvent, cancellationToken);
     }
 
     private RuntimeWorkerAssignment Apply(RuntimeWorkerAssignmentDocument document, RuntimeWorkerAssignment assignment, string? digest,

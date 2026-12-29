@@ -746,6 +746,9 @@ public sealed partial class ToolExecutionLifecycleTests
             Events.Add(stored);
             return Task.FromResult(stored);
         }
+        public Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef, string runId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new ExecutionMetricProjection<RuntimeRunEvent>(Events.ToArray(), true));
         public Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RuntimeRunEvent>>(Events.Where(runEvent => runEvent.Sequence > afterSequence).ToArray());
     }

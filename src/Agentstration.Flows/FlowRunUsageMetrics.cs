@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Agentstration.Resources;
 
 namespace Agentstration.Flows;
@@ -9,10 +10,91 @@ public sealed record FlowModelObservation(string? StepName, FlowModelCall Call, 
 
 public static class FlowRunUsageMetrics
 {
-    public static FlowModelObservation[] ReadModelCalls(IEnumerable<FlowRunEvent> events) => events
-        .Select(entry => (entry.StepId, Call: FlowModelCall.Read(entry), entry.Timestamp, entry.Sequence))
-        .Where(entry => entry.Call is not null).DistinctBy(entry => entry.Call!.Id)
-        .Select(entry => new FlowModelObservation(entry.StepId, entry.Call!, entry.Timestamp) { Sequence = entry.Sequence }).ToArray();
+    public static ExecutionMetricRow? Record(ExecutionMetricCursor cursor, FlowRunEvent entry)
+    {
+        JsonElement? payload = null;
+        switch (entry.Type)
+        {
+            case FlowRunEventType.ModelCallCompleted:
+                try
+                {
+                    if (FlowModelCall.Read(entry) is { } call)
+                        payload = JsonSerializer.SerializeToElement(call, JsonSerializerOptions.Web);
+                }
+                catch (JsonException)
+                {
+                    // Preserve the occurrence with no payload so the reader flags missing evidence.
+                }
+                break;
+            case FlowRunEventType.ToolCallStarted:
+            case FlowRunEventType.ToolCallGovernanceEvaluated:
+            case FlowRunEventType.ToolCallAcquisitionStarted:
+            case FlowRunEventType.ToolCallCompleted:
+            case FlowRunEventType.ToolCallFailed:
+                if (entry.Payload is { ValueKind: JsonValueKind.Object } tool)
+                {
+                    string? Text(string name) => tool.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+                        ? value.GetString() : null;
+                    payload = JsonSerializer.SerializeToElement(new
+                    {
+                        ToolCallId = Text("ToolCallId"),
+                        InvocationId = Text("InvocationId"),
+                        ToolId = Text("ToolId"),
+                        ToolNamespace = Text("ToolNamespace"),
+                        ToolName = Text("ToolName"),
+                        FlowStepId = Text("FlowStepId"),
+                        Outcome = Text("Outcome"),
+                        EstimatedResultTokens = tool.TryGetProperty("EstimatedResultTokens", out var estimate)
+                            && estimate.ValueKind == JsonValueKind.Number && estimate.TryGetInt32(out var count) ? count : (int?)null
+                    });
+                }
+                break;
+            case FlowRunEventType.StepRunCompleted:
+            case FlowRunEventType.StepRunFailed:
+                if (FlowStepRunUsage.ReadFromStepPayload(entry.Payload) is { } usage)
+                    payload = JsonSerializer.SerializeToElement(new { usage }, JsonSerializerOptions.Web);
+                break;
+            case FlowRunEventType.StepProgressChanged:
+            case FlowRunEventType.StepOutputDelta:
+            case FlowRunEventType.ParticipantTurnStarted:
+            case FlowRunEventType.ParticipantTurnCompleted:
+                // Only the fact that the step was reached matters for Tool-free proofs.
+                if (!cursor.ActiveSteps.Add(entry.StepId)) return null;
+                break;
+            case FlowRunEventType.StepRunStarted:
+            case FlowRunEventType.ExecutionDependencyObserved:
+                break;
+            default:
+                return null;
+        }
+
+        return cursor.Add(new FlowRunEvent(entry.ScopeRef, entry.RunId, entry.Sequence, entry.Type, entry.StepId, payload, entry.Timestamp)
+        {
+            StepExecutionId = entry.StepExecutionId,
+            CausalEvidence = entry.CausalEvidence
+        });
+    }
+
+    public static FlowModelObservation[] ReadModelCalls(IEnumerable<FlowRunEvent> events) => ReadModelCalls(events, out _);
+
+    public static FlowModelObservation[] ReadModelCalls(IEnumerable<FlowRunEvent> events, out bool consistent)
+    {
+        consistent = true;
+        var calls = new Dictionary<Guid, FlowModelObservation>();
+        foreach (var entry in events.Where(entry => entry.Type == FlowRunEventType.ModelCallCompleted))
+        {
+            if (FlowModelCall.Read(entry) is not { Usage: not null, ReceivedToolCallIds: not null } call || call.Id == Guid.Empty)
+            {
+                consistent = false;
+                continue;
+            }
+            if (calls.TryAdd(call.Id, new(entry.StepId, call, entry.Timestamp) { Sequence = entry.Sequence })) continue;
+            var first = calls[call.Id];
+            consistent &= first.StepName == entry.StepId && first.Call.ReceivedToolCallIds.SequenceEqual(call.ReceivedToolCallIds)
+                && first.Call == call with { ReceivedToolCallIds = first.Call.ReceivedToolCallIds };
+        }
+        return calls.Values.ToArray();
+    }
 
     public static ExecutionTokenMetrics Project(FlowRun run, IReadOnlyList<FlowRunEvent> events,
         IReadOnlyList<FlowModelObservation> observations, bool journalFullyRead = true) =>

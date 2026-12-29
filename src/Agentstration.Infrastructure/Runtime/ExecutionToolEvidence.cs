@@ -17,7 +17,10 @@ internal static class ExecutionToolEvidence
         // Relays can carry the physical step ID in place of its name. Resolve it
         // within this Run before counting logical calls across step retries.
         var steps = flow is null ? null : assignment?.StepExecutions.Where(step => step.FlowRunId == flow.Id).ToLookup(step => step.Id);
-        var groups = events.GroupBy(entry => (entry.CallId, entry.InvocationId)).ToArray();
+        // Retain the original sequence for replayed results. A replay after the
+        // consuming model call must not move its result past that call.
+        var groups = events.DistinctBy(entry => entry with { Sequence = 0 })
+            .GroupBy(entry => (entry.StepName, entry.CallId, entry.InvocationId)).ToArray();
         // Keep historical result estimates independent of whether the identity
         // is usable for call counting.
         var results = groups
@@ -37,7 +40,7 @@ internal static class ExecutionToolEvidence
                     deferredCallIds[(attempt.CallId, attempt.InvocationId)].FirstOrDefault()?.CallId ?? attempt.CallId)
             }).ToArray();
         var completed = attempts.Where(attempt => attempt.Terminal).ToLookup(attempt => attempt.ModelToolCallId);
-        var following = new Dictionary<(string CallId, string InvocationId), ExecutionModelObservation>();
+        var following = new Dictionary<ExecutionToolAttempt, ExecutionModelObservation>();
         foreach (var model in models.OrderBy(call => call.StartedAt).ThenBy(call => call.Sequence).ThenBy(call => call.Id))
         {
             foreach (var callId in model.ReceivedToolCallIds)
@@ -48,7 +51,7 @@ internal static class ExecutionToolEvidence
                     .Where(attempt => SameStep(attempt, model) && attempt.ObservedAt <= model.StartedAt
                         && (attempt.Sequence == 0 || model.Sequence == 0 || attempt.Sequence < model.Sequence))
                     .MaxBy(attempt => (attempt.ObservedAt, attempt.Sequence));
-                if (attempt is not null) following.TryAdd((attempt.CallId, attempt.InvocationId), model);
+                if (attempt is not null) following.TryAdd(attempt, model);
             }
         }
 
@@ -57,8 +60,8 @@ internal static class ExecutionToolEvidence
         var invocations = attempts.ToLookup(attempt => attempt.InvocationId, StringComparer.Ordinal);
         var complete = finalJournal && attempts.Length == groups.Length && groups.All(Reconciled)
             && calls.All(call => call.Select(entry => (entry.ToolId, entry.ToolNamespace)).Distinct().Count() == 1)
-            && invocations.Count == attempts.Length
-            && dependencies.All(fact => invocations.Contains(fact.OperationId))
+            && attempts.DistinctBy(attempt => (attempt.LogicalStepName, attempt.InvocationId)).Count() == attempts.Length
+            && dependencies.All(fact => invocations[fact.OperationId].Count() == 1)
             && DispatchesAccountedFor(assignment, runId, deferred, invocations)
             && (flow is null ? MatchesStatus(events, calls) : MatchesFlow(flow, attempts, models));
         var coverage = complete ? ExecutionMetricCoverage.Complete
@@ -68,7 +71,7 @@ internal static class ExecutionToolEvidence
             estimates.Length == 0 ? null : estimates.Sum(value => (long)value), estimates.Length)
         {
             Attempts = attempts.Select(attempt => attempt with
-            { FollowingModelCall = following.GetValueOrDefault((attempt.CallId, attempt.InvocationId)) }).ToArray()
+            { FollowingModelCall = following.GetValueOrDefault(attempt) }).ToArray()
         };
     }
 
@@ -76,8 +79,7 @@ internal static class ExecutionToolEvidence
     // can still fail, and a snapshot or a governance trace cannot replace either fact.
     private static bool Reconciled(IEnumerable<ExecutionToolAttempt> group)
     {
-        var facts = group.Where(entry => entry.Fact != ToolFact.Snapshot)
-            .DistinctBy(entry => entry with { Sequence = 0 }).ToArray();
+        var facts = group.Where(entry => entry.Fact != ToolFact.Snapshot).ToArray();
         if (facts.Length < 2 || facts[0].Fact != ToolFact.Started || facts[^1].Fact != ToolFact.Finished
             || !facts[^1].Terminal || facts[^1].ObservedAt < facts[0].ObservedAt
             || facts.Skip(1).SkipLast(1).Any(entry => entry.Fact != ToolFact.Intermediate))
