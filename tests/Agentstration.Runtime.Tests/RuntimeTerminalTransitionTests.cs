@@ -41,31 +41,40 @@ public sealed class RuntimeTerminalTransitionTests
     [TestCategory("Component")]
     public async Task ObservationDrainsModelAndToolEventsCommittedWhileAnEmptyPollCompletes()
     {
-        var run = new RuntimeRun
-        {
-            WorkspaceId = TestScope.WorkspaceId,
-            Scope = TestScope,
-            Id = "observation",
-            Name = "observation",
-            Properties = new() { Agent = new("collector", 1), Input = Input("test"), Execution = new() },
-            Status = new() { State = RuntimeRunState.Running, CreatedAt = DateTimeOffset.UnixEpoch }
-        };
+        var run = ObservationRun(RuntimeRunState.Running);
         var model = new RuntimeRunEvent
         {
-            ScopeRef = run.ExecutionScopeRef, RunId = run.Id, EventId = Guid.NewGuid(), Sequence = 2,
-            Kind = RuntimeRunEventKind.ModelCallCompleted, Timestamp = DateTimeOffset.UnixEpoch,
+            ScopeRef = run.ExecutionScopeRef,
+            RunId = run.Id,
+            EventId = Guid.NewGuid(),
+            Sequence = 2,
+            Kind = RuntimeRunEventKind.ModelCallCompleted,
+            Timestamp = DateTimeOffset.UnixEpoch,
             ModelCall = new(Guid.NewGuid(), "collector", null, DateTimeOffset.UnixEpoch, true, true, false, new())
         };
         var tool = model with
         {
-            EventId = Guid.NewGuid(), Sequence = 3, Kind = RuntimeRunEventKind.ToolCallStarted, ModelCall = null,
-            ToolCall = new() { Id = "lookup", Name = "lookup", ToolId = "lookup", InvocationId = "one",
-                State = RuntimeRunState.Running, StartedAt = DateTimeOffset.UnixEpoch }
+            EventId = Guid.NewGuid(),
+            Sequence = 3,
+            Kind = RuntimeRunEventKind.ToolCallStarted,
+            ModelCall = null,
+            ToolCall = new()
+            {
+                Id = "lookup",
+                Name = "lookup",
+                ToolId = "lookup",
+                InvocationId = "one",
+                State = RuntimeRunState.Running,
+                StartedAt = DateTimeOffset.UnixEpoch
+            }
         };
         var end = model with
         {
-            EventId = Guid.NewGuid(), Sequence = 4, Kind = RuntimeRunEventKind.RunCompleted,
-            State = RuntimeRunState.Succeeded, ModelCall = null
+            EventId = Guid.NewGuid(),
+            Sequence = 4,
+            Kind = RuntimeRunEventKind.RunCompleted,
+            State = RuntimeRunState.Succeeded,
+            ModelCall = null
         };
         var store = new Mock<IRuntimeRunStore>(MockBehavior.Strict);
         var current = new StoredRuntimeRun(run, "running", DateTimeOffset.UnixEpoch);
@@ -91,6 +100,72 @@ public sealed class RuntimeTerminalTransitionTests
 
         CollectionAssert.AreEqual(new[] { model, tool, end }, observed);
     }
+
+    [TestMethod]
+    [DataRow(RuntimeRunState.Cancelled, RuntimeRunEventKind.StatusChanged)]
+    [DataRow(RuntimeRunState.Failed, RuntimeRunEventKind.Error)]
+    [DataRow(RuntimeRunState.TimedOut, RuntimeRunEventKind.Error)]
+    public async Task ObservationWaitsForSeparatelyCommittedTerminalEvents(RuntimeRunState state, RuntimeRunEventKind firstKind)
+    {
+        var run = ObservationRun(state);
+        var first = new RuntimeRunEvent
+        {
+            ScopeRef = run.ExecutionScopeRef,
+            RunId = run.Id,
+            EventId = Guid.NewGuid(),
+            Sequence = 2,
+            Kind = firstKind,
+            State = state,
+            Timestamp = DateTimeOffset.UnixEpoch
+        };
+        var end = first with { Sequence = 3, EventId = Guid.NewGuid(), Kind = RuntimeRunEventKind.RunCompleted };
+        var store = new Mock<IRuntimeRunStore>(MockBehavior.Strict);
+        store.SetupSequence(s => s.ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([])
+            .ReturnsAsync([first]);
+        store.SetupSequence(s => s.ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 2, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([])
+            .ReturnsAsync([end]);
+        store.Setup(s => s.ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 3, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        CollectionAssert.AreEqual(new[] { first, end }, await ObserveAsync(run, store));
+    }
+
+    [TestMethod]
+    public async Task ObservationTerminatesWithCursorAlreadyPastCompletion()
+    {
+        var run = ObservationRun(RuntimeRunState.Cancelled);
+        var store = new Mock<IRuntimeRunStore>(MockBehavior.Strict);
+        store.Setup(s => s.ListEventsExactAsync(run.ExecutionScopeRef, run.Id, 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        Assert.IsEmpty(await ObserveAsync(run, store));
+    }
+
+    private static async Task<List<RuntimeRunEvent>> ObserveAsync(RuntimeRun run, Mock<IRuntimeRunStore> store)
+    {
+        store.Setup(s => s.GetExactAsync(run.ExecutionScopeRef, run.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoredRuntimeRun(run, "terminal", DateTimeOffset.UnixEpoch));
+        var service = new RuntimeRunService(store.Object, null!, null!, null!, null!, null!,
+            new RuntimeRunStateManager(store.Object, TimeProvider.System), TimeProvider.System);
+        var observed = new List<RuntimeRunEvent>();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await foreach (var item in service.ObserveExactAsync(run.ExecutionScopeRef, run.Id, 1, limit.Token))
+            observed.Add(item);
+        limit.Token.ThrowIfCancellationRequested();
+        return observed;
+    }
+
+    private static RuntimeRun ObservationRun(RuntimeRunState state) => new()
+    {
+        WorkspaceId = TestScope.WorkspaceId,
+        Scope = TestScope,
+        Id = "observation",
+        Name = "observation",
+        Properties = new() { Agent = new("collector", 1), Input = Input("test"), Execution = new() },
+        Status = new() { State = state, CreatedAt = DateTimeOffset.UnixEpoch }
+    };
 
     private static RuntimeRunInput Input(string prompt, string? context = null) => new()
     {

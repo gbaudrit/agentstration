@@ -251,6 +251,11 @@ public sealed class RuntimeRunService(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var cursor = afterSequence;
+        var sawCompletion = false;
+        // Cancellation and failure publish the status before the final journal entries.
+        // Bound retries for old runs and for cursors already past RunCompleted.
+        const int maxEmptyRetries = 5;
+        var emptyRetries = 0;
         while (!cancellationToken.IsCancellationRequested)
         {
             // Only an empty page read after observing completion can finish the stream.
@@ -260,12 +265,15 @@ public sealed class RuntimeRunService(
             foreach (var runEvent in events)
             {
                 cursor = runEvent.Sequence;
+                sawCompletion |= runEvent.Kind == RuntimeRunEventKind.RunCompleted;
                 yield return runEvent;
             }
             if (current.Value.Status.State.IsTerminal())
             {
-                if (events.Count == 0) yield break;
-                continue;
+                if (events.Count > 0) continue;
+                if (sawCompletion || current.Value.Status.State == RuntimeRunState.Succeeded || emptyRetries >= maxEmptyRetries)
+                    yield break;
+                emptyRetries++;
             }
             await Task.Delay(TimeSpan.FromMilliseconds(200), timeProvider, cancellationToken);
         }
