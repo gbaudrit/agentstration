@@ -1,19 +1,27 @@
 using System.Text.Json;
+using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 using Agentstration.Schemas;
 
 namespace Agentstration.Runtime.Core;
 
+public interface IRuntimeFlowReferenceOutputContracts
+{
+    Task<ResolvedDataContract?> ResolveAsync(ResourceScopeRef scope, string runId, string? outputName,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>Checks an accepted candidate before the assignment can publish terminal success.</summary>
 public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExecutionMaterialResolver materials,
-    RuntimeReferenceRegistry registry, TimeProvider clock)
+    RuntimeReferenceRegistry registry, TimeProvider clock, IRuntimeFlowReferenceOutputContracts? flowContracts = null)
 {
     public async Task<bool> RequiresValidationAsync(RuntimeWorkerAssignment assignment, RuntimeAssignmentTerminalCommand command,
         CancellationToken cancellationToken)
     {
         if (Candidate(assignment, command)?.GetRawText() is { } raw && RuntimeReferenceDelivery.MayContainMarker(raw))
             return true;
-        if (assignment.TargetKind != RuntimeAssignmentTargetKind.RuntimeRun) return false;
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun)
+            return await FlowContractAsync(assignment, cancellationToken) is not null;
         var stored = await runs.GetExactAsync(assignment.ExecutionScopeRef, assignment.TargetRunId, cancellationToken);
         return stored?.Value.Properties.BufferReferenceResponse == true;
     }
@@ -32,8 +40,12 @@ public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExe
             var material = await materials.ResolveAsync(assignment, token);
             var run = RuntimeReferenceRun.Authorized(assignment, material);
             var candidate = Candidate(assignment, command);
-            var schema = (material as RuntimeDirectAgentExecutionMaterial)?.Agent.OutputSchema;
-            var validateContract = ReferencePresentationSchema.HasReferenceFields(schema, includePresentation: true);
+            var direct = material as RuntimeDirectAgentExecutionMaterial;
+            var outputContract = direct is not null
+                ? DataContracts.Declared(direct.Agent.OutputSchema, "agent/output")
+                : await FlowContractAsync(assignment, token);
+            var schema = outputContract?.Schema;
+            var validateContract = outputContract is not null;
             if (candidate is null)
                 return validateContract ? Rejected(command, "reference_output_required") : command;
             if (candidate.Value.GetRawText().Length > 2 * 1024 * 1024)
@@ -60,11 +72,11 @@ public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExe
                 return Rejected(command, "reference_output_limit");
             if (validateContract)
             {
-                var contract = DataContracts.Declared(schema, "agent/output");
-                DataContracts.Validate(contract, rendered, "agent-output", assignment.TargetRunId);
+                var boundary = direct is not null ? "agent-output" : "flow-output";
+                DataContracts.Validate(outputContract, rendered, boundary, assignment.TargetRunId);
                 // Current permission may be lost after acceptance. The fallback must also satisfy the contract.
                 if (containsDocuments)
-                    DataContracts.Validate(contract, await RenderAsync(maskDocuments: true), "agent-output", assignment.TargetRunId);
+                    DataContracts.Validate(outputContract, await RenderAsync(maskDocuments: true), boundary, assignment.TargetRunId);
             }
             token.ThrowIfCancellationRequested();
             return command;
@@ -85,13 +97,27 @@ public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExe
 
     private static JsonElement? Candidate(RuntimeWorkerAssignment assignment, RuntimeAssignmentTerminalCommand command)
     {
+        if (assignment.TargetKind == RuntimeAssignmentTargetKind.FlowRun)
+            return RuntimeReferenceJson.Property(FlowTerminal(assignment), "output");
         if (command.Candidate is { } candidate) return candidate;
-        if (command.Response is { } text) return JsonSerializer.SerializeToElement(text);
-        if (assignment.TargetKind != RuntimeAssignmentTargetKind.FlowRun) return null;
-        var payload = assignment.ExecutionEvents.LastOrDefault(item =>
-            item.RunId == assignment.TargetRunId && item.Kind == "RunCompleted")?.Payload;
-        return RuntimeReferenceJson.Property(payload, "output");
+        return command.Response is { } text ? JsonSerializer.SerializeToElement(text) : null;
     }
+
+    private async Task<ResolvedDataContract?> FlowContractAsync(RuntimeWorkerAssignment assignment,
+        CancellationToken cancellationToken)
+    {
+        var terminal = FlowTerminal(assignment);
+        if (flowContracts is null
+            || string.Equals(RuntimeReferenceJson.ReadString(terminal, "outcome"), "error", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(RuntimeReferenceJson.ReadString(terminal, "status"), "failed", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return await flowContracts.ResolveAsync(assignment.ExecutionScopeRef, assignment.TargetRunId,
+            RuntimeReferenceJson.ReadString(terminal, "outputName"), cancellationToken);
+    }
+
+    private static JsonElement? FlowTerminal(RuntimeWorkerAssignment assignment) =>
+        assignment.ExecutionEvents.LastOrDefault(item => item.RunId == assignment.TargetRunId
+            && item.Kind == "RunCompleted")?.Payload;
 
     private static RuntimeAssignmentTerminalCommand Rejected(RuntimeAssignmentTerminalCommand command, string code) =>
         new(RuntimeAssignmentTerminalOutcome.Failed, command.EventId, Error: "The result could not be delivered under its output contract.", ErrorCode: code);

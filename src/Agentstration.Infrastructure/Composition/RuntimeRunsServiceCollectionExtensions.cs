@@ -42,6 +42,7 @@ internal static class RuntimeRunsServiceCollectionExtensions
         services.AddSingleton<IRuntimeModelInputProcessor, RuntimeReferenceInputProcessor>();
         services.AddSingleton<RuntimeReferenceDelivery>();
         services.AddSingleton<RuntimeReferenceFinalizer>();
+        services.AddSingleton<IRuntimeFlowReferenceOutputContracts, RuntimeFlowReferenceOutputContracts>();
         services.AddSingleton<IFlowRunOutputPresentation, FlowRunReferencePresentation>();
         services.AddSingleton<IRuntimeFlowReferenceReadAuthorization, RuntimeFlowReferenceReadAuthorization>();
         services.AddSingleton<RuntimeWorkerExecutionService>();

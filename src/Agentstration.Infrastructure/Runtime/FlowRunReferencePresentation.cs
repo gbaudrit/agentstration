@@ -34,13 +34,28 @@ internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery deli
         IReadOnlyList<FlowRunEvent> events, long afterSequence, CancellationToken cancellationToken)
     {
         var root = run.RootFlowRunId ?? run.Id;
+        var fullResponse = RuntimeFlowReferenceOutputContracts.RequiresBuffering(run);
         var active = new Dictionary<(Guid? Step, Guid Attempt), RuntimeReferenceOutputReader>();
         var output = new List<FlowRunEvent>();
         foreach (var item in events)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var presented = item;
-            if (item.ResponseTurnAttemptId is { } attempt)
+            if (fullResponse && item.RequiresResponsePresentation && item.Type == FlowRunEventType.StepOutputDelta)
+            {
+                presented = item with { Payload = null };
+            }
+            else if (fullResponse && item.Type == FlowRunEventType.FlowRunCompleted && item.Payload is { } final
+                && item.Sequence > afterSequence)
+            {
+                presented = item with
+                {
+                    Payload = await delivery.RenderJsonAsync(final, run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun,
+                        root, run.Scope.PrincipalId, reader.PrincipalId, token => executionScopes.ValidateReadAsync(reader, token),
+                        cancellationToken)
+                };
+            }
+            else if (item.ResponseTurnAttemptId is { } attempt)
             {
                 var key = (item.StepExecutionId, attempt);
                 if (item.Type == FlowRunEventType.StepOutputDelta)
