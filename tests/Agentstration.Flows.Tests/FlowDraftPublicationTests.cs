@@ -13,6 +13,53 @@ namespace Agentstration.Flows.Tests;
 public sealed class FlowDraftPublicationTests
 {
     [TestMethod]
+    public async Task PublicationAcceptsRuntimeSuppliedOutputContractAndPinsTheFullToolInput()
+    {
+        var owner = ResourceScopeRef.Workspace(Guid.NewGuid());
+        var id = new FlowId("handoff");
+        var old = JsonSerializer.SerializeToElement(new { type = "object", properties = new { old = new { type = "integer" } } });
+        var current = JsonSerializer.SerializeToElement(new
+        {
+            type = "object", properties = new { title = new { type = "string" }, outputContract = new { type = "object" } },
+            required = new[] { "title", "outputContract" }, additionalProperties = false
+        });
+        var producer = JsonSerializer.SerializeToElement(new
+        {
+            type = "object", properties = new { title = new { type = "string" } },
+            required = new[] { "title" }, additionalProperties = false
+        });
+        var previous = new FlowToolReference("send") { InputSchema = old };
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition { Name = "writer", Agent = new("writer") { OutputSchema = producer } },
+                new ToolFlowStepDefinition { Name = "send", Tool = previous,
+                    ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}") },
+                new OutputFlowStepDefinition { Name = "done" }
+            ],
+            Transitions = [new("start", "input", "completed", "writer"), new("next", "writer", "success", "send"),
+                new("finish", "send", "success", "done"), new("error", "send", "error", "done"), new("failure", "writer", "error", "done")]
+        };
+        var flow = new FlowResource(owner, id, id.Value, null, "2.0.0", true, null,
+            new DirectFlowDefinition(new(FlowTargetKind.Agent, "writer")), new Dictionary<string, string>(),
+            DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, Graph: graph);
+        var repository = new Mock<IFlowRepository>();
+        repository.Setup(r => r.GetExactAsync(owner, id, default)).ReturnsAsync(new StoredFlow(flow, "etag", flow.UpdatedAt));
+        repository.Setup(r => r.CreateVersionAsync(It.IsAny<FlowVersion>(), default))
+            .ReturnsAsync((FlowVersion version, CancellationToken _) => new StoredFlowVersion(version, "etag", version.PublishedAt));
+        var tools = new Mock<IFlowToolContractResolver>(MockBehavior.Strict);
+        tools.Setup(t => t.ResolveAsync(owner, id.Namespace, previous, default))
+            .ReturnsAsync(previous with { InputSchema = current });
+        var service = new FlowService(repository.Object, TimeProvider.System, [], Mock.Of<ISchemaBindingResolver>(), toolContracts: tools.Object);
+        var published = (await service.PublishVersionExactAsync(owner, id, "2.0.0", false, default)).Value.Graph!;
+        var step = published.Steps.OfType<ToolFlowStepDefinition>().Single();
+        Assert.IsTrue(JsonElement.DeepEquals(current, step.Tool.InputSchema!.Value));
+    }
+
+    [TestMethod]
     public async Task PublishingRoutingFlowStoresThePinnedGraphAndItsHash()
     {
         var owner = ResourceScopeRef.Workspace(Guid.Parse("9d2ac4ab-365f-4def-b700-fe7ff0c46b68"));

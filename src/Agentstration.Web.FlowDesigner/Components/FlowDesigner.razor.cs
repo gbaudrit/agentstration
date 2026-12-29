@@ -628,8 +628,8 @@ public partial class FlowDesigner
             || FlowDataContracts.UnconditionalSuccessTarget(Editor.State.Resource?.Definition, agent.Name) is not ToolFlowStepDefinition tool)
             return null;
 
-        var resource = ReadOnly ? null : tools.FirstOrDefault(candidate => ToolKey(candidate) == ToolKey(tool.Tool));
-        var input = tool.Tool.InputSchema ?? resource?.InputSchema;
+        var resource = ReadOnly ? null : ResolveTool(tool.Tool);
+        var input = ReadOnly ? tool.Tool.InputSchema : resource?.InputSchema;
         return FlowDataContracts.ToolHandoffInput(tool, agent.Name, input) is { } schema
             ? (schema, tool.DisplayName ?? resource?.DisplayName ?? tool.Tool.ResourceId)
             : null;

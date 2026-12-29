@@ -12,6 +12,50 @@ namespace Agentstration.Web.FlowDesigner.Tests;
 public sealed partial class FlowDesignerReadOnlyTests
 {
     [TestMethod]
+    [DataRow(false, "current")]
+    [DataRow(true, "pinned")]
+    public async Task AgentHandoffInspectorUsesTheDraftCatalogOrPublishedSnapshot(bool readOnly, string field)
+    {
+        using var culture = new CultureScope("en-US");
+        using var context = CreateContext();
+        context.Services.AddLocalization(options => options.ResourcesPath = "Resources");
+        context.JSInterop.Mode = JSRuntimeMode.Loose;
+        context.JSInterop.Setup<Blazor.Diagrams.Core.Geometry.Rectangle>("ZBlazorDiagrams.getBoundingClientRect", _ => true).SetResult(new(0, 0, 1024, 768));
+        var pinned = JsonSerializer.SerializeToElement(new { type = "object", properties = new { pinned = new { type = "string" } } });
+        var current = JsonSerializer.SerializeToElement(new { type = "object", properties = new { current = new { type = "integer" } } });
+        var graph = new FlowGraphDefinition
+        {
+            EntryStep = "input",
+            Steps =
+            [
+                new InputFlowStepDefinition { Name = "input" },
+                new AgentFlowStepDefinition { Name = "writer", Agent = new("author") },
+                new ToolFlowStepDefinition
+                {
+                    Name = "send", DisplayName = "Send notification",
+                    Tool = new("notification.send") { InputSchema = pinned },
+                    ArgumentsMapping = JsonSerializer.SerializeToElement("${transition.output}")
+                }
+            ],
+            Transitions = [new("start", "input", "completed", "writer"), new("next", "writer", "success", "send")]
+        };
+        context.Services.AddSingleton<IFlowDesignerBackend>(new BackendStub(readOnly, graph));
+        context.Services.AddSingleton<IFlowDesignerResourceProvider>(new ResourceProviderStub
+        {
+            Agents = [new("author", "Author", TestScope)],
+            Tools = [new("notification.send", "Send notification", Agentstration.Resources.ResourceNamespace.Default,
+                current, null, true, true, false, TestScope)]
+        });
+        context.Services.AddSingleton<FlowEditorStore>();
+        var designer = context.Render<Agentstration.Web.FlowDesigner.Components.FlowDesigner>(parameters => parameters.Add(value => value.ResourceId, "parent"));
+        var canvas = designer.FindComponent<FlowCanvas>().Instance;
+        await designer.InvokeAsync(() => canvas.StepSettingsRequested.InvokeAsync("writer"));
+        designer.Find("[data-testid='step-settings-tab-output']").Click();
+        StringAssert.Contains(designer.FindComponent<FlowAgentInspector>().Markup, "Inherited from the input of Send notification");
+        Assert.IsTrue(designer.FindComponent<SchemaDocumentEditor>().Instance.Value.GetProperty("properties").TryGetProperty(field, out _));
+    }
+
+    [TestMethod]
     public void AgentInspectorShowsTheEffectiveContractAndPinnedVersionWinsInReadOnlyMode()
     {
         using var context = CreateContext();

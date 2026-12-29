@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Schemas;
 
 namespace Agentstration.Flows;
@@ -19,7 +20,27 @@ public static class FlowDataContracts
 
     public static JsonElement? ToolHandoffInput(ToolFlowStepDefinition tool, string agentStep, JsonElement? inputSchema) =>
         tool.ArgumentsMapping is null ? SingleToolParameter(inputSchema)
-            : IsIdentity(tool.ArgumentsMapping, agentStep) ? inputSchema : null;
+            : IsIdentity(tool.ArgumentsMapping, agentStep) ? BusinessArguments(inputSchema) : null;
+
+    // BindOutputParameter supplies this top-level argument just before Tool input validation.
+    // Keep the published schema intact so explicit conflicting values still fail at that boundary.
+    private static JsonElement? BusinessArguments(JsonElement? inputSchema)
+    {
+        if (inputSchema is not { ValueKind: JsonValueKind.Object } schema
+            || !schema.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object
+            || !properties.TryGetProperty("outputContract", out _)) return inputSchema;
+
+        var business = JsonObject.Create(schema)!;
+        business["properties"]!.AsObject().Remove("outputContract");
+        if (business["required"] is JsonArray required)
+        {
+            for (var index = required.Count - 1; index >= 0; index--)
+                if (required[index] is JsonValue value && value.TryGetValue<string>(out var name) && name == "outputContract")
+                    required.RemoveAt(index);
+            if (required.Count == 0) business.Remove("required");
+        }
+        return JsonSerializer.SerializeToElement(business);
+    }
 
     public static bool ToolHandoffIsIncompatible(JsonElement producer, JsonElement consumer) =>
         FlowSchemaCompatibility.IsSupported(producer) && FlowSchemaCompatibility.IsSupported(consumer)
