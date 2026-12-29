@@ -29,6 +29,7 @@ internal sealed class RuntimeWorkerAssignmentDocument
     public Guid? ActiveWorkerSessionId { get; set; }
     public string? OwnershipTokenDigest { get; set; }
     public required string Payload { get; set; }
+    public required string MetricsPayload { get; set; }
     public required string ETag { get; set; }
     public long CreatedAt { get; set; }
     public long UpdatedAt { get; set; }
@@ -110,6 +111,18 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         WorkspaceId workspaceId, RuntimeAssignmentTargetKind targetKind, string targetRunId,
         CancellationToken cancellationToken) =>
         await GetByTargetExactAsync(ResourceScopeRef.Workspace(workspaceId.Value), targetKind, targetRunId, cancellationToken);
+
+    public async Task<RuntimeAssignmentMetrics?> ReadAssignmentMetricsExactAsync(ResourceScopeRef scopeRef,
+        RuntimeAssignmentTargetKind targetKind, string targetRunId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var kind = targetKind.ToString();
+        var payload = await context.WorkerAssignments.AsNoTracking().Where(value =>
+            value.ScopeRef == scopeRef.Value && value.TargetKind == kind && value.TargetRunId == targetRunId)
+            .Select(value => value.MetricsPayload).SingleOrDefaultAsync(cancellationToken);
+        return payload is null ? null : JsonSerializer.Deserialize<RuntimeAssignmentMetrics>(payload, JsonOptions)
+            ?? throw new InvalidOperationException("Missing assignment metrics.");
+    }
 
     public async Task<StoredRuntimeWorkerAssignment?> GetByTargetExactAsync(
         ResourceScopeRef scopeRef, RuntimeAssignmentTargetKind targetKind, string targetRunId,
@@ -483,9 +496,18 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
             {
                 var position = batch.Calls.Count(call => call.ProtectedResult is not null) + 1;
                 await AppendRunStateEventAsync(context, assignment, work.Id, null, now, null, cancellationToken,
-                    new(batch.Id, assignment.Attempts.Count, batch.Calls.Count, position, work.ToolId, work.OutcomeCode));
+                    new(batch.Id, assignment.Attempts.Count, batch.Calls.Count, position, work.ToolId, work.OutcomeCode)
+                    {
+                        ExecutionId = work.ExecutionId,
+                        ModelToolCallId = RuntimeToolCallIdentity.FromModelCallId(work.CallId)
+                    });
             }
             try { await SaveAsync(context, cancellationToken); }
+            // The public event writer can win the journal sequence between staging and
+            // SaveChanges. The transaction rolled back, so retry publication with a fresh cursor.
+            catch (DbUpdateException exception) when (publishingResult && exception.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, TableName: "RuntimeRunEvents" or "RuntimeExecutionStates" })
+            { continue; }
             catch (RuntimeRunConcurrencyException) when (publishingResult) { continue; }
             catch (RuntimeRunConcurrencyException) { return false; }
             return true;
@@ -979,6 +1001,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         document.ActiveWorkerId = activeAttempt?.WorkerId.Value;
         document.ActiveWorkerSessionId = activeAttempt?.WorkerSessionId.Value;
         document.OwnershipTokenDigest = digest;
+        document.MetricsPayload = JsonSerializer.Serialize(RuntimeAssignmentMetrics.From(assignment), JsonOptions);
         document.Payload = JsonSerializer.Serialize(payloads?.Store(assignment) ?? assignment, JsonOptions);
         document.ETag = etag;
         document.UpdatedAt = assignment.UpdatedAt.UtcTicks;
@@ -1003,6 +1026,7 @@ public sealed class PostgreSqlRuntimeWorkerAssignmentStore(
         ActiveWorkerId = assignment.State == RuntimeAssignmentState.Assigned ? assignment.CurrentAttempt?.WorkerId.Value : null,
         ActiveWorkerSessionId = assignment.State == RuntimeAssignmentState.Assigned ? assignment.CurrentAttempt?.WorkerSessionId.Value : null,
         OwnershipTokenDigest = digest,
+        MetricsPayload = JsonSerializer.Serialize(RuntimeAssignmentMetrics.From(assignment), JsonOptions),
         Payload = JsonSerializer.Serialize(payloads?.Store(assignment) ?? assignment, JsonOptions),
         ETag = etag,
         CreatedAt = assignment.CreatedAt.UtcTicks,

@@ -7,7 +7,7 @@ namespace Agentstration.Infrastructure.Runtime;
 internal static class ExecutionToolEvidence
 {
     internal static ExecutionToolMetrics Project(IReadOnlyList<ExecutionToolAttempt> events,
-        IReadOnlyList<ExecutionModelObservation> models, RuntimeWorkerAssignment? assignment, string runId,
+        IReadOnlyList<ExecutionModelObservation> models, RuntimeAssignmentMetrics? assignment, string runId,
         bool finalJournal, FlowRun? flow, IEnumerable<ExecutionCausalEvidence> dependencies)
     {
         var turns = assignment?.Turns.Where(turn => turn.RunId == runId).Select(turn => turn.Id).ToHashSet() ?? [];
@@ -36,8 +36,9 @@ internal static class ExecutionToolEvidence
             {
                 LogicalStepName = flow is not null && attempt.StepExecutionId is { } id && attempt.StepName == id.ToString("D")
                     ? steps?[id].FirstOrDefault()?.StepDefinitionId : attempt.StepName,
-                ModelToolCallId = RuntimeToolCallIdentity.FromModelCallId(
-                    deferredCallIds[(attempt.CallId, attempt.InvocationId)].FirstOrDefault()?.CallId ?? attempt.CallId)
+                ModelToolCallId = attempt.ModelToolCallId
+                    ?? deferredCallIds[(attempt.CallId, attempt.InvocationId)].FirstOrDefault()?.ModelToolCallId
+                    ?? RuntimeToolCallIdentity.FromModelCallId(attempt.CallId)
             }).ToArray();
         var completed = attempts.Where(attempt => attempt.Terminal).ToLookup(attempt => attempt.ModelToolCallId);
         var following = new Dictionary<ExecutionToolAttempt, ExecutionModelObservation>();
@@ -57,7 +58,8 @@ internal static class ExecutionToolEvidence
 
         var estimates = results.Select(attempt => attempt.EstimatedResultTokens).OfType<int>().Where(estimate => estimate >= 0).ToArray();
         var calls = attempts.ToLookup(attempt => attempt.LogicalCall);
-        var invocations = attempts.ToLookup(attempt => attempt.InvocationId, StringComparer.Ordinal);
+        // Validate dispatches against recorded identities before display fallbacks.
+        var invocations = results.ToLookup(attempt => attempt.InvocationId, StringComparer.Ordinal);
         var complete = finalJournal && attempts.Length == groups.Length && groups.All(Reconciled)
             && calls.All(call => call.Select(entry => (entry.ToolId, entry.ToolNamespace)).Distinct().Count() == 1)
             && attempts.DistinctBy(attempt => (attempt.LogicalStepName, attempt.InvocationId)).Count() == attempts.Length
@@ -89,6 +91,7 @@ internal static class ExecutionToolEvidence
         return !string.IsNullOrWhiteSpace(start.ToolId) && facts.All(entry =>
             entry.ToolId == start.ToolId && entry.ToolNamespace == start.ToolNamespace
             && entry.StepName == start.StepName && entry.StepExecutionId == start.StepExecutionId
+            && entry.ModelToolCallId == start.ModelToolCallId
             && entry.AttemptNumber == start.AttemptNumber && entry.StartedAt == start.StartedAt);
     }
 
@@ -168,16 +171,16 @@ internal static class ExecutionToolEvidence
             && (step.Status != FlowStepRunStatus.Succeeded || direct[^1].Outcome == "succeeded");
     }
 
-    private static bool DispatchesAccountedFor(RuntimeWorkerAssignment? assignment, string runId,
-        RuntimeDeferredToolWork[] deferred, ILookup<string, ExecutionToolAttempt> invocations)
+    private static bool DispatchesAccountedFor(RuntimeAssignmentMetrics? assignment, string runId,
+        RuntimeAssignmentMetrics.Dispatch[] deferred, ILookup<string, ExecutionToolAttempt> invocations)
     {
-        if (assignment?.TargetRunId == runId && (assignment.CurrentAttempt?.State == RuntimeAssignmentAttemptState.Active
+        if (assignment?.TargetRunId == runId && (assignment.ActiveAttempt
             || assignment.State is RuntimeAssignmentState.Assigned or RuntimeAssignmentState.Pending or RuntimeAssignmentState.WaitingForTool))
             return false;
         // A Flow has no batch result journal. Each suspension replaces the
         // previous batch, so only one suspension can be reconciled here.
         if (assignment is { TargetKind: RuntimeAssignmentTargetKind.FlowRun }
-            && assignment.Attempts.Count(attempt => attempt.State == RuntimeAssignmentAttemptState.Suspended)
+            && assignment.Suspensions
                 > (assignment.DeferredBatch is null ? 0 : 1))
             return false;
 
@@ -188,24 +191,29 @@ internal static class ExecutionToolEvidence
             && invocations[$"awp-deferred:{call.ExecutionId:D}"].Any(entry => MatchesDispatch(call, entry)));
     }
 
-    private static bool MatchesDispatch(RuntimeDeferredToolWork work, ExecutionToolAttempt entry)
+    private static bool MatchesDispatch(RuntimeAssignmentMetrics.Dispatch work, ExecutionToolAttempt entry)
     {
         if (work.StepExecutionId is { } step && step != entry.StepExecutionId) return false;
-        // Bound exposures carry an admission ID on the work and the canonical
-        // Tool on the event. Knowledge queries also retain the model call ID.
+        return MatchesIdentity(work.Id, work.ToolId, work.ModelToolCallId, entry);
+    }
+
+    internal static bool MatchesIdentity(Guid workId, string toolId, Guid? modelToolCallId, ExecutionToolAttempt entry)
+    {
+        if (entry.ModelToolCallId is { } recorded && recorded != modelToolCallId) return false;
+        // Bound exposures carry the admission ID on the work and the canonical Tool on the event.
         const string prefix = "exposure-";
-        var exposure = work.ToolId.Length == prefix.Length + 64 && work.ToolId.StartsWith(prefix, StringComparison.Ordinal)
-            && work.ToolId.Skip(prefix.Length).All(char.IsAsciiHexDigitLower);
-        return (exposure || work.ToolId == entry.ToolId)
-            && (entry.CallId == work.Id.ToString("D")
-                || exposure && entry.CallId == RuntimeToolCallIdentity.FromModelCallId(work.CallId).ToString("D"));
+        var exposure = toolId.Length == prefix.Length + 64 && toolId.StartsWith(prefix, StringComparison.Ordinal)
+            && toolId.Skip(prefix.Length).All(char.IsAsciiHexDigitLower);
+        return (exposure || toolId == entry.ToolId)
+            && (entry.CallId == workId.ToString("D")
+                || modelToolCallId is { } id && (exposure || entry.ModelToolCallId == id) && entry.CallId == id.ToString("D"));
     }
 
     private static bool SameStep(ExecutionToolAttempt attempt, ExecutionModelObservation model) =>
         attempt.StepExecutionId is { } toolStep && model.StepExecutionId is { } modelStep
             ? toolStep == modelStep : attempt.StepName == model.StepName;
 
-    private static RuntimeDeferredToolWork[] DeferredCalls(RuntimeWorkerAssignment? assignment, string runId, HashSet<Guid> turns)
+    private static RuntimeAssignmentMetrics.Dispatch[] DeferredCalls(RuntimeAssignmentMetrics? assignment, string runId, HashSet<Guid> turns)
     {
         if (assignment?.DeferredBatch is not { } batch) return [];
         var directAgent = assignment.TargetKind == RuntimeAssignmentTargetKind.RuntimeRun && assignment.TargetRunId == runId;

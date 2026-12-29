@@ -121,6 +121,7 @@ public sealed class SqliteRuntimeRunStore(IDbContextFactory<RuntimeRunDbContext>
                 LeaseExpiresAt INTEGER NULL,
                 OwnershipTokenDigest TEXT NULL,
                 Payload TEXT NOT NULL,
+                MetricsPayload TEXT NOT NULL,
                 ETag TEXT NOT NULL,
                 CreatedAt INTEGER NOT NULL,
                 UpdatedAt INTEGER NOT NULL,

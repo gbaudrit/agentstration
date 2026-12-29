@@ -38,6 +38,7 @@ public static class FlowRunUsageMetrics
                     payload = JsonSerializer.SerializeToElement(new
                     {
                         ToolCallId = Text("ToolCallId"),
+                        ModelToolCallId = Text("ModelToolCallId"),
                         InvocationId = Text("InvocationId"),
                         ToolId = Text("ToolId"),
                         ToolNamespace = Text("ToolNamespace"),
@@ -96,6 +97,18 @@ public static class FlowRunUsageMetrics
         return calls.Values.ToArray();
     }
 
+    public static bool ConsistentStepJournal(FlowRun run, IReadOnlyList<FlowRunEvent> events)
+    {
+        if (run.Steps.Any(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
+            && (step.StartedAt is not null || step.Attempt > 0 || step.Usage is not null))) return false;
+        var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped))
+            .Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
+        return events.Where(entry => entry.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted
+            or FlowRunEventType.StepRunFailed or FlowRunEventType.StepProgressChanged or FlowRunEventType.StepOutputDelta
+            or FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted
+            or FlowRunEventType.ModelCallCompleted).All(entry => entry.StepId is not null && reached.Contains(entry.StepId));
+    }
+
     public static ExecutionTokenMetrics Project(FlowRun run, IReadOnlyList<FlowRunEvent> events,
         IReadOnlyList<FlowModelObservation> observations, bool journalFullyRead = true) =>
         Project(run, events, observations, journalFullyRead, verifiedNonModelToolSteps: null);
@@ -103,12 +116,15 @@ public static class FlowRunUsageMetrics
     public static ExecutionTokenMetrics Project(FlowRun run, IReadOnlyList<FlowRunEvent> events,
         IReadOnlyList<FlowModelObservation> observations, bool journalFullyRead, IReadOnlySet<string>? verifiedNonModelToolSteps)
     {
+        // An inactive snapshot cannot prove zero when execution evidence contradicts it.
+        journalFullyRead &= ConsistentStepJournal(run, events);
         var callsByStep = observations.ToLookup(item => item.StepName);
         var evidenceByStep = events.Where(entry => entry.StepExecutionId is not null
                 && entry.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted or FlowRunEventType.StepRunFailed)
             .ToLookup(entry => entry.StepId);
         var reachedAgentSteps = run.Steps.Where(step => string.Equals(step.StepType, "agent", StringComparison.OrdinalIgnoreCase)
-                && (step.StartedAt is not null || step.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled))
+                && (step.StartedAt is not null || step.Usage is not null || evidenceByStep.Contains(step.StepName)
+                    || step.Status is FlowStepRunStatus.Succeeded or FlowStepRunStatus.Failed or FlowStepRunStatus.Cancelled))
             .ToDictionary(step => step.StepName, StringComparer.Ordinal);
         var stepNames = reachedAgentSteps.Keys.Cast<string?>().Concat(callsByStep.Select(group => group.Key)).Distinct();
         var units = new List<ExecutionTokenUnit>();

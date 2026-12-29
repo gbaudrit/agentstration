@@ -209,8 +209,11 @@ public sealed partial class SqliteFlowRepository(IDbContextFactory<FlowDbContext
         document.PrincipalId = run.Scope.PrincipalId;
         document.Status = run.Status;
         context.Documents.Add(document);
-        context.Documents.Add(MetricDocument(run.ExecutionScopeRef, run.Id, now,
-            new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize())));
+        // An event may have arrived before its Run. Preserve its sequence and observations.
+        var headerKey = MetricKey(run.ExecutionScopeRef, run.Id, ExecutionMetricCursor.Header);
+        if (!await context.Documents.AnyAsync(value => value.Key == headerKey, cancellationToken))
+            context.Documents.Add(MetricDocument(run.ExecutionScopeRef, run.Id, now,
+                new(ExecutionMetricCursor.Header, new ExecutionMetricCursor().Serialize())));
         await SaveCreateAsync(context, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new StoredFlowRun(run, document.ETag, now);

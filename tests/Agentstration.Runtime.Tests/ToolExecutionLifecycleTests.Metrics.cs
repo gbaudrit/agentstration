@@ -302,6 +302,35 @@ public sealed partial class ToolExecutionLifecycleTests
 
     [TestMethod]
     [TestCategory("Component")]
+    [DataRow(FlowStepRunStatus.Skipped)]
+    [DataRow(FlowStepRunStatus.NotStarted)]
+    public async Task InactiveAgentStepCannotHideReportedModelUsage(FlowStepRunStatus status)
+    {
+        var scope = Run().Scope;
+        var flow = ToolFlow(scope, new() { StepName = "collect", StepType = "agent", Status = status });
+        var completed = new FlowRunEvent(scope.ScopeRef, flow.Id, 1, FlowRunEventType.StepRunCompleted, "collect",
+            JsonSerializer.SerializeToElement(new { usage = new { totalTokens = 15 } }), flow.CreatedAt)
+        { StepExecutionId = Guid.NewGuid() };
+        var flows = new Mock<IFlowRepository>();
+        flows.Setup(value => value.GetRunExactAsync(scope.ScopeRef, flow.Id, default)).ReturnsAsync(new StoredFlowRun(flow, "v1", flow.CreatedAt));
+        flows.Setup(value => value.ReadMetricsExactAsync(scope.ScopeRef, flow.Id, default))
+            .ReturnsAsync(new ExecutionMetricProjection<FlowRunEvent>([completed], true));
+        var result = await Reader(Mock.Of<IRuntimeRunStore>(), scope, flows.Object)
+            .GetAsync(new(ExecutionRunKind.FlowRun, scope.ScopeRef, flow.Id), default);
+        Assert.IsNotNull(result);
+        Assert.AreEqual(15L, result.Tokens.Total.Value);
+        Assert.AreEqual(ExecutionMetricCoverage.Partial, result.Tokens.Total.Coverage);
+        Assert.AreEqual(ExecutionMetricCoverage.Unavailable, result.Tokens.ModelCallCoverage);
+        Assert.AreEqual(ExecutionMetricCoverage.Unavailable, result.Tools.Coverage);
+        var finalized = await new FlowRunTokenUsageConsolidator(flows.Object).FinalizeAsync(flow, default);
+        Assert.AreEqual(15L, finalized.Direct.TotalTokens);
+        Assert.AreEqual(FlowRunTokenUsageCoverage.Partial, finalized.Direct.Coverage);
+        Assert.AreEqual(15L, finalized.Inclusive.TotalTokens);
+        Assert.AreEqual(FlowRunTokenUsageCoverage.Partial, finalized.Inclusive.Coverage);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
     public async Task AnAttemptOnASkippedStepCannotProveZeroEvenWithoutEvents()
     {
         var scope = Run().Scope;
@@ -367,8 +396,8 @@ public sealed partial class ToolExecutionLifecycleTests
             DeferredBatch = new(Guid.NewGuid(), "ctx", [first, second]) { PreparationKey = "ctx" }
         };
         var assignments = new Mock<IRuntimeWorkerAssignmentStore>();
-        assignments.Setup(value => value.GetByTargetExactAsync(scope.ScopeRef, assignment.TargetKind, flow.Id, default))
-            .ReturnsAsync(new StoredRuntimeWorkerAssignment(assignment, "snapshot"));
+        assignments.Setup(value => value.ReadAssignmentMetricsExactAsync(scope.ScopeRef, assignment.TargetKind, flow.Id, default))
+            .ReturnsAsync(RuntimeAssignmentMetrics.From(assignment));
         var payload = JsonSerializer.SerializeToElement(new
         {
             ToolCallId = (scenario == "wrongWork" ? Guid.NewGuid() : first.Id).ToString("D"),

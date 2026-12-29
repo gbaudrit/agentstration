@@ -61,13 +61,13 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var stored = await runtime.GetExactAsync(reference.Scope, reference.RunId, token);
         if (stored is null || stored.Value.Scope.AccessScopeRef != scope) return null;
         var run = stored.Value;
-        var assignment = await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.RuntimeRun, reference.RunId, token);
+        var assignment = await assignments.ReadAssignmentMetricsExactAsync(reference.Scope, RuntimeAssignmentTargetKind.RuntimeRun, reference.RunId, token);
         var (events, fullyRead) = await runtime.ReadMetricsExactAsync(reference.Scope, reference.RunId, token);
         var latest = await runtime.GetExactAsync(reference.Scope, reference.RunId, token);
         if (latest is null) return null;
         var stable = latest.ETag == stored.ETag;
         var calls = RuntimeRunUsageMetrics.ReadModelCalls(events, out var consistent);
-        var direct = RuntimeRunUsageMetrics.Project(calls.Select(entry => entry.ModelCall!), assignment?.Value, run.Status,
+        var direct = RuntimeRunUsageMetrics.ProjectMetrics(calls.Select(entry => entry.ModelCall!), assignment, run.Status,
             fullyRead && stable && consistent);
         var observations = calls.Select(entry =>
         {
@@ -90,14 +90,14 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>().ToArray();
         var metrics = Build(reference, scope, definition, run.Status.State.ToString(), stable && run.Status.State.IsTerminal(), run.Status.CreatedAt,
             run.Status.StartedAt, run.Status.CompletedAt, fullyRead && stable, direct, observations,
-            ExecutionToolEvidence.Project(tools, observations, assignment?.Value, run.Id,
+            ExecutionToolEvidence.Project(tools, observations, assignment, run.Id,
                 fullyRead && stable && run.Status.State.IsTerminal() && toolEvents.All(entry => entry.ToolCall is not null)
-                && ConsistentDeferredResults(events, assignment?.Value, tools), flow: null, facts));
+                && ConsistentDeferredResults(events, assignment, tools), flow: null, facts));
         var legacyAcquisitions = events.Where(entry => entry.Kind == RuntimeRunEventKind.ToolCallAcquisitionStarted)
             .Select(entry => entry.ToolCall?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
             null, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
-        { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
+        { DeferredToolRuns = DeferredToolRuns(assignment, run.Id) };
     }
 
     private async Task<ExecutionUsageNode?> ReadFlowAsync(ExecutionRunReference reference, ResourceScopeRef scope,
@@ -124,7 +124,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var tools = toolEvents.Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
         var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent,
             calls.Length == 0 ? VerifiedPublicationSteps(run, tools) : null);
-        var assignment = await assignments.GetByTargetExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
+        var assignment = await assignments.ReadAssignmentMetricsExactAsync(reference.Scope, RuntimeAssignmentTargetKind.FlowRun,
             run.RootFlowRunId ?? run.Id, token);
         var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
             run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
@@ -132,17 +132,17 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>().ToArray();
         var metrics = Build(reference, scope, definition, run.Status.ToString(), stable && run.Status.IsTerminal(), run.CreatedAt,
             run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations,
-            ExecutionToolEvidence.Project(tools, observations, assignment?.Value, run.Id,
+            ExecutionToolEvidence.Project(tools, observations, assignment, run.Id,
                 fullyRead && stable && run.Status.IsTerminal() && tools.Length == toolEvents.Length
-                && ConsistentStepJournal(run, events), run, facts));
+                && FlowRunUsageMetrics.ConsistentStepJournal(run, events), run, facts));
         var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
             .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
             run, facts, legacyAcquisitions, tools.Select(tool => tool.InvocationId)) with
-        { DeferredToolRuns = DeferredToolRuns(assignment?.Value, run.Id) };
+        { DeferredToolRuns = DeferredToolRuns(assignment, run.Id) };
     }
 
-    private static bool ConsistentDeferredResults(IReadOnlyList<RuntimeRunEvent> events, RuntimeWorkerAssignment? assignment,
+    private static bool ConsistentDeferredResults(IReadOnlyList<RuntimeRunEvent> events, RuntimeAssignmentMetrics? assignment,
         IReadOnlyList<ExecutionToolAttempt> tools)
     {
         // The Agent journal retains the work ID as the result EventId even after
@@ -150,7 +150,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var current = assignment?.DeferredBatch;
         var recorded = tools.Where(tool => tool.Fact == ToolFact.Started
                 && tool.InvocationId?.StartsWith("awp-deferred:", StringComparison.Ordinal) == true)
-            .Select(tool => (tool.CallId, tool.ToolId)).ToHashSet();
+            .ToLookup(tool => tool.InvocationId, StringComparer.Ordinal);
         var batches = events.Where(entry => entry.DeferredTool is not null)
             .Select(entry => (entry.EventId, Result: entry.DeferredTool!)).Distinct().ToLookup(entry => entry.Result.BatchId);
         foreach (var batch in batches)
@@ -169,26 +169,21 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
                 if (work is not null && (work.Id != workId || work.ToolId != result.ToolId)) return false;
                 if (result.ErrorCode is "deferred_tool_approval_denied" or "deferred_tool_approval_expired"
                     or "deferred_tool_run_timeout" or "deferred_tool_total_timeout") continue;
-                if (work?.ExecutionId is null && (result.ToolId is null || !recorded.Contains((workId.ToString("D"), result.ToolId))))
+                if (work?.ExecutionId is not null) continue;
+                if (result.ToolId is null) return false;
+                if (result.ExecutionId is { } execution)
+                {
+                    if (!recorded[$"awp-deferred:{execution:D}"].Any(entry =>
+                        ExecutionToolEvidence.MatchesIdentity(workId, result.ToolId, result.ModelToolCallId, entry))) return false;
+                }
+                else if (!recorded.SelectMany(group => group).Any(entry => entry.CallId == workId.ToString("D") && entry.ToolId == result.ToolId))
                     return false;
             }
             // Only a retained batch can still distinguish undispatched work from missing results.
             if (retained is null && positions.Count != expected) return false;
         }
         var known = batches.Count + (current is not null && !batches.Contains(current.Id) ? 1 : 0);
-        return assignment is null || assignment.Attempts.Count(attempt => attempt.State == RuntimeAssignmentAttemptState.Suspended) <= known;
-    }
-
-    private static bool ConsistentStepJournal(FlowRun run, IReadOnlyList<FlowRunEvent> events)
-    {
-        if (run.Steps.Any(step => step.Status is FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped
-            && (step.StartedAt is not null || step.Attempt > 0))) return false;
-        var reached = run.Steps.Where(step => step.Status is not (FlowStepRunStatus.NotStarted or FlowStepRunStatus.Skipped))
-            .Select(step => step.StepName).ToHashSet(StringComparer.Ordinal);
-        return events.Where(entry => entry.Type is FlowRunEventType.StepRunStarted or FlowRunEventType.StepRunCompleted
-            or FlowRunEventType.StepRunFailed or FlowRunEventType.StepProgressChanged or FlowRunEventType.StepOutputDelta
-            or FlowRunEventType.ParticipantTurnStarted or FlowRunEventType.ParticipantTurnCompleted
-            or FlowRunEventType.ModelCallCompleted).All(entry => entry.StepId is not null && reached.Contains(entry.StepId));
+        return assignment is null || assignment.Suspensions <= known;
     }
 
     private static HashSet<string>? VerifiedPublicationSteps(FlowRun run, IReadOnlyList<ExecutionToolAttempt> tools)
@@ -207,7 +202,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
             .Select(step => step.Name).ToHashSet(StringComparer.Ordinal);
     }
 
-    private static DeferredToolRunCandidate[] DeferredToolRuns(RuntimeWorkerAssignment? assignment, string runId)
+    private static DeferredToolRunCandidate[] DeferredToolRuns(RuntimeAssignmentMetrics? assignment, string runId)
     {
         if (assignment?.DeferredBatch is not { } batch) return [];
         var turns = assignment.Turns.Where(turn => turn.RunId == runId).Select(turn => turn.Id).ToHashSet();
@@ -245,6 +240,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         new(call.ToolId, null, call.Name, call.Id, call.InvocationId, null, call.CompletedAt ?? call.StartedAt,
             call.State.IsTerminal() && call.CompletedAt is not null, sequence, call.State.ToString().ToLowerInvariant(), call.EstimatedResultTokens)
         {
+            ModelToolCallId = call.ModelToolCallId,
             AttemptNumber = call.Attempt,
             StartedAt = call.StartedAt,
             Fact = kind switch
@@ -274,6 +270,7 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         return new(Text("ToolId") ?? "", Text("ToolNamespace"), Text("ToolName") ?? "", call, invocation, entry.StepId,
             entry.Timestamp, terminal, entry.Sequence, outcome, estimate)
         {
+            ModelToolCallId = Guid.TryParse(Text("ModelToolCallId"), out var modelCall) ? modelCall : null,
             StepExecutionId = entry.StepExecutionId ?? (Guid.TryParse(Text("FlowStepId"), out var step) ? step : null),
             Fact = entry.Type switch
             {

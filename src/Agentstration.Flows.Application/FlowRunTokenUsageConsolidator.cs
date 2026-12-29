@@ -22,7 +22,8 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
                 OutputTokens = normalized.Output.Value,
                 TotalTokens = normalized.Total.Value
             };
-        if ((!complete || !consistent) && direct.Coverage == FlowRunTokenUsageCoverage.Complete)
+        if ((!complete || !consistent || !FlowRunUsageMetrics.ConsistentStepJournal(run, events))
+            && direct is { InputTokens: not null } or { OutputTokens: not null } or { TotalTokens: not null })
             direct = direct with { Coverage = FlowRunTokenUsageCoverage.Partial };
         var childTotals = new List<FlowRunTokenUsageTotal>();
         var state = FlowRunTokenUsageState.Final;
@@ -93,7 +94,9 @@ public sealed class FlowRunTokenUsageConsolidator(IFlowRepository repository)
             Sum(totals.Select(total => total.InputTokens)),
             Sum(totals.Select(total => total.OutputTokens)),
             Sum(totals.Select(total => total.TotalTokens)),
-            Coverage(invocationCount, reported, complete),
+            totals.Any(total => total.Coverage == FlowRunTokenUsageCoverage.Partial)
+                ? FlowRunTokenUsageCoverage.Partial
+                : Coverage(invocationCount, reported, complete),
             reported,
             invocationCount);
     }

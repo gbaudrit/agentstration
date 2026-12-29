@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
 
 namespace Agentstration.Runtime.Tests;
@@ -65,7 +66,8 @@ public sealed partial class RuntimeWorkerAssignmentTests
             Assert.IsNull(await first.ClaimAsync(initial.Ownership.WorkerId.Value, initial.Ownership.WorkerSessionId.Value));
         }
 
-        await using var restarted = await database.OpenAsync();
+        var collision = new ConcurrentEventWriter();
+        await using var restarted = await database.OpenAsync(collision);
         var stored = (await restarted.Assignments.GetAsync(Workspace, initial.Assignment.Id, default))!;
         Assert.AreEqual(work.CallId, stored.Value.DeferredBatch!.Calls.Single().CallId);
         Assert.IsTrue(stored.Value.Checkpoints.Any(value => value.CheckpointId == work.CheckpointId));
@@ -77,6 +79,20 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var completed = claimed with { ProtectedResult = "protected-result", LeaseExpiresAt = null };
         Assert.IsFalse(await restarted.Assignments.TryUpdateDeferredToolAsync(locked, completed with { ExecutionId = Guid.NewGuid() },
             RuntimeAssignmentState.Pending, now, default));
+        // Win the same journal sequence between staging the deferred result and committing it.
+        // Test a conflict on both the journal and the sparse measurement key.
+        var competingId = Guid.NewGuid();
+        collision.Append = () => restarted.Runs.AppendEventAsync(new()
+        {
+            RunId = runId,
+            ScopeRef = initial.Assignment.ExecutionScopeRef,
+            EventId = competingId,
+            Timestamp = now,
+            Kind = outcome == RuntimeAssignmentTerminalOutcome.Succeeded
+                ? RuntimeRunEventKind.ResponseDelta : RuntimeRunEventKind.ModelCallCompleted,
+            ModelCall = outcome == RuntimeAssignmentTerminalOutcome.Succeeded ? null
+                : new(competingId, "agent", null, now, true, false, false, new(1, 2, 3))
+        }, default);
         Assert.IsTrue(await restarted.Assignments.TryUpdateDeferredToolAsync(locked, completed, RuntimeAssignmentState.Pending, now, default));
         Assert.IsFalse(await restarted.Assignments.TryUpdateDeferredToolAsync(locked, completed, RuntimeAssignmentState.Pending, now, default));
         var resumed = await restarted.ClaimRequiredAsync();
@@ -123,10 +139,22 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var events = await restarted.Runs.ListEventsAsync(Workspace, runId, 0, default);
         var metrics = await restarted.Runs.ReadMetricsExactAsync(run.ExecutionScopeRef, runId, default);
         Assert.IsTrue(metrics.IsComplete);
-        Assert.HasCount(3, metrics.Observations); // Suspension, publication and resumption.
-        Assert.AreEqual(work.Id, metrics.Observations.Single(entry => entry.DeferredTool?.CallNumber == 1).EventId);
+        var competing = events.Single(entry => entry.EventId == competingId);
+        var publication = metrics.Observations.Single(entry => entry.DeferredTool?.CallNumber == 1);
+        Assert.AreEqual(competing.Sequence + 1, publication.Sequence);
+        Assert.AreEqual(work.Id, publication.EventId);
+        Assert.AreEqual(claimed.ExecutionId, publication.DeferredTool!.ExecutionId);
+        Assert.AreEqual(RuntimeToolCallIdentity.FromModelCallId(work.CallId), publication.DeferredTool.ModelToolCallId);
+        var summary = await restarted.Assignments.ReadAssignmentMetricsExactAsync(run.ExecutionScopeRef,
+            RuntimeAssignmentTargetKind.RuntimeRun, runId, default);
+        Assert.IsNotNull(summary);
+        Assert.AreEqual(1, summary.Suspensions);
+        Assert.AreEqual(claimed.ExecutionId, summary.DeferredBatch!.Calls.Single().ExecutionId);
+        Assert.DoesNotContain("protected-", JsonSerializer.Serialize(summary));
+        var deferred = metrics.Observations.Where(entry => entry.DeferredTool is not null).ToArray();
+        Assert.HasCount(3, deferred); // Suspension, publication and resumption.
         CollectionAssert.AreEqual(events.Where(entry => entry.DeferredTool is not null).Select(entry => entry.DeferredTool).ToArray(),
-            metrics.Observations.Select(entry => entry.DeferredTool).ToArray());
+            deferred.Select(entry => entry.DeferredTool).ToArray());
         Assert.DoesNotContain("protected-", JsonSerializer.Serialize(metrics));
         Assert.IsTrue(events.Any(value => value.EventId == command.EventId && value.Kind == RuntimeRunEventKind.RunCompleted));
     }
@@ -495,6 +523,23 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.AreEqual(RuntimeRunState.Cancelled, cancelled.RunState);
     }
 
+    private sealed class ConcurrentEventWriter : SaveChangesInterceptor
+    {
+        public Func<Task>? Append { get; set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Append is { } append)
+            {
+                Append = null;
+                await append();
+            }
+
+            return result;
+        }
+    }
+
     private sealed class DeferredTestDatabase(string address, string? server = null) : IAsyncDisposable
     {
         public static async Task<DeferredTestDatabase> CreateAsync(bool postgres)
@@ -512,10 +557,10 @@ public sealed partial class RuntimeWorkerAssignmentTests
             return new(databaseName, connectionString);
         }
 
-        public Task<AssignmentFixture> OpenAsync() => server is null
-            ? AssignmentFixture.CreateAsync(address)
+        public Task<AssignmentFixture> OpenAsync(IInterceptor? interceptor = null) => server is null
+            ? AssignmentFixture.CreateAsync(address, interceptor: interceptor)
             : AssignmentFixture.CreateAsync(postgresConnectionString: new NpgsqlConnectionStringBuilder(server)
-            { Database = address, Pooling = false }.ConnectionString);
+            { Database = address, Pooling = false }.ConnectionString, interceptor: interceptor);
 
         public async ValueTask DisposeAsync()
         {

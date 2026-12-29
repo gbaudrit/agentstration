@@ -177,7 +177,11 @@ public sealed record RuntimeRun
 }
 
 public sealed record RuntimeDeferredToolObservation(Guid BatchId, int AssignmentAttempt, int CallCount,
-    int? CallNumber = null, string? ToolId = null, string? ErrorCode = null);
+    int? CallNumber = null, string? ToolId = null, string? ErrorCode = null)
+{
+    public Guid? ExecutionId { get; init; }
+    public Guid? ModelToolCallId { get; init; }
+}
 
 public sealed record RuntimeRunEvent : IExecutionCausalEvidenceRecord
 {

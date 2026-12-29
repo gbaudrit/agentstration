@@ -100,6 +100,13 @@ public sealed partial class FlowTests
             stored.Select(value => value.Sequence).ToArray());
         CollectionAssert.AreEquivalent(Enumerable.Range(0, count).ToArray(),
             stored.Select(value => value.Payload!.Value.GetInt32()).ToArray());
+
+        var run = CreateStoredRun(runId, new FlowId("catalog"), FlowRunStatus.Pending);
+        await fixture.Repository.CreateRunAsync(run, default);
+        var next = await fixture.Repository.AppendRunEventAsync(stored[0], default);
+        Assert.AreEqual(count + 1L, next.Sequence);
+        Assert.IsTrue((await fixture.Repository.ReadMetricsExactAsync(scope, runId, default)).IsComplete);
+        await Assert.ThrowsExactlyAsync<FlowConcurrencyException>(() => fixture.Repository.CreateRunAsync(run, default));
     }
 
     [TestMethod]
