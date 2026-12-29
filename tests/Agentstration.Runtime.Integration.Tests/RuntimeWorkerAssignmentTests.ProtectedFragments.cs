@@ -165,8 +165,9 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var accepted = await FinalizeAsync(100);
         Assert.AreEqual(RuntimeAssignmentTerminalOutcome.Succeeded, accepted.Outcome);
         Assert.DoesNotContain("Alice", accepted.Candidate!.Value.GetRawText());
-        Assert.AreEqual(RuntimeAssignmentTerminalOutcome.Failed, (await FinalizeAsync(5)).Outcome);
-        Assert.AreEqual(2, authority.Revalidations);
+        Assert.AreEqual(RuntimeAssignmentTerminalOutcome.Succeeded, (await FinalizeAsync(5)).Outcome);
+        Assert.AreEqual(RuntimeAssignmentTerminalOutcome.Failed, (await FinalizeAsync(4)).Outcome);
+        Assert.AreEqual(3, authority.Revalidations);
         var stream = Open();
         Assert.AreEqual("Alice then ", await stream.ReadAsync($"[[d:{marker[0].Text}]] then [[d:{marker[1].Text[..8]}", false, default));
         dictionary.Enabled = false;

@@ -14,23 +14,26 @@ internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery deli
 
     public async Task<FlowRun> PresentAsync(FlowRun run, FlowRunScope reader, CancellationToken cancellationToken)
     {
-        var root = run.RootFlowRunId ?? run.Id;
-        var output = await RenderAsync(run.Output);
+        var output = await RenderAsync(run, reader, run.Output, cancellationToken);
         var steps = run.Steps.ToArray();
         for (var index = 0; index < steps.Length; index++)
         {
             var step = steps[index];
-            steps[index] = step with { Output = await RenderAsync(step.Output) };
+            steps[index] = step with { Output = await RenderAsync(run, reader, step.Output, cancellationToken) };
         }
         return run with { Output = output, Steps = steps };
+    }
 
-        async Task<JsonElement?> RenderAsync(JsonElement? value)
-        {
-            if (value is not { } payload) return null;
-            return await delivery.RenderJsonAsync(payload, run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun,
-                root, run.Scope.PrincipalId, reader.PrincipalId,
-                token => executionScopes.ValidateReadAsync(reader, token), cancellationToken);
-        }
+    private async Task<JsonElement?> RenderAsync(FlowRun run, FlowRunScope reader, JsonElement? value, CancellationToken ct)
+    {
+        if (value is not { } payload) return null;
+        var root = run.RootFlowRunId ?? run.Id;
+        ValueTask AuthorizeAsync(CancellationToken token) => executionScopes.ValidateReadAsync(reader, token);
+        return RuntimeFlowReferenceOutputContracts.HasOutputContract(run)
+            ? await delivery.RenderContractAsync(payload, run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun,
+                root, run.Scope.PrincipalId, reader.PrincipalId, AuthorizeAsync, ct)
+            : await delivery.RenderJsonAsync(payload, run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun,
+                root, run.Scope.PrincipalId, reader.PrincipalId, AuthorizeAsync, ct);
     }
 
     public async Task<IReadOnlyList<FlowRunEvent>> PresentEventsAsync(FlowRun run, FlowRunScope reader,
@@ -53,9 +56,7 @@ internal sealed class FlowRunReferencePresentation(RuntimeReferenceDelivery deli
             {
                 presented = item with
                 {
-                    Payload = await delivery.RenderJsonAsync(final, run.ExecutionScopeRef, RuntimeAssignmentTargetKind.FlowRun,
-                        root, run.Scope.PrincipalId, reader.PrincipalId, token => executionScopes.ValidateReadAsync(reader, token),
-                        cancellationToken)
+                    Payload = await RenderAsync(run, reader, final, cancellationToken)
                 };
             }
             else if (item.ResponseTurnAttemptId is { } attempt)

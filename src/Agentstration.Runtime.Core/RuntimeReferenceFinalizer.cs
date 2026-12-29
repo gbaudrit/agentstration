@@ -67,8 +67,7 @@ public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExe
                 };
             }
 
-            var containsDocuments = false;
-            Task<JsonElement> RenderAsync(bool maskDocuments) => RuntimeReferenceJson.MapStringsAsync(candidate.Value, schema,
+            var rendered = await RuntimeReferenceJson.MapStringsAsync(candidate.Value, schema,
                 async (text, field, _, ct) =>
                 {
                     if (!text.Contains("[[", StringComparison.Ordinal)) return text;
@@ -76,23 +75,15 @@ public sealed class RuntimeReferenceFinalizer(IRuntimeRunStore runs, IRuntimeExe
                         strictSyntax: true, requireResolution: validateContract, acceptReferences: !validateContract
                             || ReferencePresentationSchema.AcceptsReference(field, includePresentation: true),
                         resolveDocument: (alias, resolveToken) =>
-                        {
-                            containsDocuments = true;
-                            return maskDocuments ? Task.FromResult<string?>(RuntimeReferenceDelivery.UnavailableValue)
-                                : registry.ResolveDocumentAsync(run, alias, run.PrincipalId, null, resolveToken);
-                        });
+                            registry.ResolveDocumentAsync(run, alias, run.PrincipalId, null, resolveToken));
                     return await output.ReadAsync(text, final: true, ct);
                 }, token);
-            var rendered = await RenderAsync(maskDocuments: false);
             if (rendered.GetRawText().Length > RuntimeOutputPipeline.MaximumOutputLength)
                 return Rejected(command, "reference_output_limit");
             if (validateContract)
             {
                 var boundary = direct is not null ? "agent-output" : "flow-output";
                 DataContracts.Validate(outputContract, rendered, boundary, assignment.TargetRunId);
-                // Current permission may be lost after acceptance. The fallback must also satisfy the contract.
-                if (containsDocuments)
-                    DataContracts.Validate(outputContract, await RenderAsync(maskDocuments: true), boundary, assignment.TargetRunId);
             }
             token.ThrowIfCancellationRequested();
             return command;

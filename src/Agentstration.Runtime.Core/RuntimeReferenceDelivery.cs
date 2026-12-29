@@ -30,9 +30,10 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         || serialized.Contains("\\u005B", StringComparison.OrdinalIgnoreCase);
 
     public RuntimeReferenceOutputReader Open(ResourceScopeRef scope, RuntimeAssignmentTargetKind targetKind, string rootRunId,
-        Guid issuer, Guid recipient, Func<CancellationToken, ValueTask> authorizeRead)
+        Guid issuer, Guid recipient, Func<CancellationToken, ValueTask> authorizeRead, bool requireResolution = false)
     {
         return new RuntimeReferenceOutputReader((alias, token) => ResolveAsync(alias, false, token),
+            strictSyntax: requireResolution, requireResolution: requireResolution,
             resolveDocument: (alias, token) => ResolveAsync(alias, true, token));
 
         async Task<string?> ResolveAsync(string alias, bool document, CancellationToken cancellationToken)
@@ -60,9 +61,30 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
         }
     }
 
-    public async Task<JsonElement> RenderJsonAsync(JsonElement input, ResourceScopeRef scope,
+    public Task<JsonElement> RenderJsonAsync(JsonElement input, ResourceScopeRef scope,
+        RuntimeAssignmentTargetKind targetKind, string rootRunId, Guid issuer, Guid recipient,
+        Func<CancellationToken, ValueTask> authorizeRead, CancellationToken cancellationToken) =>
+        RenderAsync(input, scope, targetKind, rootRunId, issuer, recipient, authorizeRead, false, cancellationToken);
+
+    // The finalizer checked the fully resolved value against the authored contract. A mask is a different
+    // value and may violate it. Withhold the entire copy if even one reference is no longer available.
+    public async Task<JsonElement?> RenderContractAsync(JsonElement input, ResourceScopeRef scope,
         RuntimeAssignmentTargetKind targetKind, string rootRunId, Guid issuer, Guid recipient,
         Func<CancellationToken, ValueTask> authorizeRead, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await RenderAsync(input, scope, targetKind, rootRunId, issuer, recipient, authorizeRead, true, cancellationToken);
+        }
+        catch (RuntimeGovernedOperationException failure) when (failure.Code is "reference_output_unavailable" or "invalid_reference_marker")
+        {
+            return null;
+        }
+    }
+
+    private async Task<JsonElement> RenderAsync(JsonElement input, ResourceScopeRef scope,
+        RuntimeAssignmentTargetKind targetKind, string rootRunId, Guid issuer, Guid recipient,
+        Func<CancellationToken, ValueTask> authorizeRead, bool requireResolution, CancellationToken cancellationToken)
     {
         if (!MayContainMarker(input.GetRawText())) return input;
         var buffer = new ArrayBufferWriter<byte>();
@@ -94,7 +116,7 @@ public sealed class RuntimeReferenceDelivery(RuntimeReferenceRegistry registry, 
                     break;
                 case JsonValueKind.String:
                     var text = value.GetString()!;
-                    var reader = Open(scope, targetKind, rootRunId, issuer, recipient, authorizeRead);
+                    var reader = Open(scope, targetKind, rootRunId, issuer, recipient, authorizeRead, requireResolution);
                     writer.WriteStringValue(await reader.ReadAsync(text, final: true, cancellationToken));
                     break;
                 default:

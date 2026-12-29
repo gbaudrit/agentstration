@@ -52,13 +52,14 @@ public sealed class RuntimeRunService(
             return stored;
         if (run.Properties.BufferReferenceResponse && run.Scope.PrincipalId != reader.PrincipalId)
             return stored with { Value = run with { Status = run.Status with { Response = null } } };
-        string visible;
-        if (run.Properties.BufferReferenceResponse && ReadStructuredResponse(response) is { } candidate)
+        string? visible;
+        if (run.Properties.BufferReferenceResponse)
         {
-            var json = await referenceDelivery.RenderJsonAsync(candidate, run.ExecutionScopeRef,
+            var candidate = ReadStructuredResponse(response) ?? JsonSerializer.SerializeToElement(response);
+            var json = await referenceDelivery.RenderContractAsync(candidate, run.ExecutionScopeRef,
                 RuntimeAssignmentTargetKind.RuntimeRun, run.Id, run.Scope.PrincipalId, reader.PrincipalId,
                 token => AuthorizeReadAsync(reader, token), cancellationToken);
-            visible = json.GetRawText();
+            visible = json is { ValueKind: JsonValueKind.String } scalar ? scalar.GetString() : json?.GetRawText();
         }
         else
         {
