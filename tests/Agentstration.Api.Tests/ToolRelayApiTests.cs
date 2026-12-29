@@ -545,7 +545,8 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             default, "selectable-relay.v1.0.0", "first", null,
             Json("""{"count":"[[p:standard]]","accessCode":"[[s:approved]]","query":"approved"}"""), ToolDefinitionCallerKind.Console);
         var first = await executor.ExecuteAsync(invocation, default);
-        Assert.AreEqual(5, first.Output!.Value.GetProperty("count").GetInt32());
+        Assert.AreEqual(5, handler.LastCount);
+        Assert.AreEqual("[REDACTED]", first.Output!.Value.GetProperty("count").GetString());
         Assert.AreEqual("synthetic-original-value", handler.LastSecret);
         Assert.DoesNotContain("synthetic-original-value", first.Output.Value.GetRawText(), StringComparison.Ordinal);
 
@@ -558,7 +559,8 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             CallId = "second",
             Arguments = Json("""{"count":"[[p:extended]]","accessCode":"[[s:approved]]","query":"approved"}""")
         }, default);
-        Assert.AreEqual(9, second.Output!.Value.GetProperty("count").GetInt32());
+        Assert.AreEqual(9, handler.LastCount);
+        Assert.AreEqual("[REDACTED]", second.Output!.Value.GetProperty("count").GetString());
         Assert.AreEqual("synthetic-rotated-value", handler.LastSecret);
         Assert.DoesNotContain("synthetic-rotated-value", second.Output.Value.GetRawText(), StringComparison.Ordinal);
 
@@ -576,6 +578,19 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             executor.ExecuteAsync(invocation with { CallId = "revoked" }, default));
         Assert.AreEqual("tool_definition_binding_unavailable", revoked.Code);
         Assert.AreEqual(2, handler.Calls);
+
+        var parameterOnly = await executor.ExecuteAsync(invocation with
+        {
+            CallId = "parameter-only",
+            Arguments = Json("""{"count":"[[p:standard]]","query":"approved"}""")
+        }, default);
+        Assert.AreEqual(3, handler.Calls);
+        Assert.AreEqual(5, handler.LastCount);
+        Assert.IsNull(handler.LastSecret);
+        var safeEcho = parameterOnly.Output!.Value;
+        Assert.AreEqual("[REDACTED]", safeEcho.GetProperty("count").GetString());
+        Assert.AreEqual("Selected [REDACTED]", safeEcho.GetProperty("message").GetString());
+        Assert.AreEqual("complete", safeEcho.GetProperty("status").GetString());
 
         async Task<ParameterReference> ParameterAsync(string name, int count)
         {
@@ -905,6 +920,7 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
         public int Calls { get; private set; }
         public string? LastSecret { get; private set; }
         public bool EchoSelectedValues { get; init; }
+        public int? LastCount { get; private set; }
         public InternalMcpToolDefinition Definition { get; } = new("relay-test.source", "Test source", null,
             Json("""{"type":"object","properties":{"store":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false},"query":{"type":"string"},"accessCode":{"type":"string","minLength":1},"count":{"type":"integer","minimum":1,"maximum":10},"opaque":{"type":"object"}},"required":["store","query"],"additionalProperties":false}"""), Json("""{"type":"object"}"""));
         public Task<JsonElement?> ExecuteAsync(InternalMcpToolInvocation invocation, CancellationToken cancellationToken)
@@ -921,11 +937,16 @@ public sealed class ToolRelayApiTests : ModelManagementApiTestBase
             };
             LastSecret = invocation.Arguments.TryGetProperty("accessCode", out var secret) ? secret.GetString() : null;
             if (EchoSelectedValues)
+            {
+                LastCount = invocation.Arguments.GetProperty("count").GetInt32();
                 return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
                 {
                     count = invocation.Arguments.GetProperty("count"),
+                    message = $"Selected {LastCount}",
+                    status = "complete",
                     secret = LastSecret
                 }));
+            }
             return Task.FromResult<JsonElement?>(JsonSerializer.SerializeToElement(new
             { store = invocation.Arguments.GetProperty("store"), query = invocation.Arguments.GetProperty("query") }));
         }

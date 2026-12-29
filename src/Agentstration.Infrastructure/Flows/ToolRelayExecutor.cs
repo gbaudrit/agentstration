@@ -38,8 +38,7 @@ public sealed class ToolRelayExecutor(
         timeout?.CancelAfter(relay.Execution.AttemptTimeout);
         var token = timeout?.Token ?? cancellationToken;
         var sensitive = invocation.ExecutionContext?.HasSensitiveArguments == true || relay.Bindings.Any(binding =>
-            binding is SecretToolArgumentBinding || binding is SelectableToolArgumentBinding selection
-                && selection.Choices.Any(choice => choice.Secret is not null));
+            binding is SecretToolArgumentBinding or SelectableToolArgumentBinding);
         try
         {
             ToolRelayArguments.ValidateCaller(invocation.Arguments, relay.Bindings, relay.InputEnvelope);
@@ -53,6 +52,7 @@ public sealed class ToolRelayExecutor(
                 throw Error("tool_definition_target_stale", "The source provider no longer matches its published revision.");
             var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             var protectedPaths = new HashSet<string>(StringComparer.Ordinal);
+            var selectedParameters = new List<JsonElement>();
             var inherited = invocation.ExecutionContext?.SecretInputs ?? [];
             var references = inherited.ToList();
             foreach (var declared in relay.Bindings)
@@ -75,6 +75,7 @@ public sealed class ToolRelayExecutor(
                             new(definition.ScopeRef.Value, definition.Address), token)
                             ?? throw Error("tool_definition_binding_unavailable", "A bound Parameter is unavailable.");
                         values[binding.Path] = resolved.Value.Clone();
+                        if (choice is not null) selectedParameters.Add(values[binding.Path]);
                         break;
                     case SecretToolArgumentBinding secret:
                         if (secret.Secret.ScopeRef is not { } secretScope)
@@ -155,7 +156,8 @@ public sealed class ToolRelayExecutor(
             string? workItemId = null, flowRunId = null;
             result.Receipt?.TryGetValue("workItemId", out workItemId);
             result.Receipt?.TryGetValue("flowRunId", out flowRunId);
-            return new(result.Output, new(workItemId, flowRunId, null, definition.Namespace, null,
+            var output = ProtectParameterEchoes(result.Output, selectedParameters, token);
+            return new(output, new(workItemId, flowRunId, null, definition.Namespace, null,
                 invocation.CorrelationId ?? invocation.CallId, false, Relay: new(publication.Value.Uid, relay.Version,
                     pinned.Tool.Name, pinned.Tool.ScopeRef!.Value, pinned.Tool.Uid, pinned.Tool.Generation, pinned.Tool.Definition.Version)));
 
@@ -185,6 +187,46 @@ public sealed class ToolRelayExecutor(
                 _ => "tool_definition_execution_failed"
             };
             throw Error(code, "The Tool invocation with protected inputs could not be completed.");
+        }
+    }
+
+    private static JsonElement? ProtectParameterEchoes(JsonElement? output, IReadOnlyList<JsonElement> selected,
+        CancellationToken token)
+    {
+        if (output is not { } value || selected.Count == 0) return output;
+        const string replacement = "[REDACTED]";
+        var protectedValues = selected.SelectMany(Contents).ToArray();
+        var fragments = protectedValues
+            .Select(item => item.ValueKind switch
+            {
+                JsonValueKind.String => item.GetString(),
+                JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => item.GetRawText(),
+                _ => null
+            })
+            .OfType<string>().Where(text => text.Length > 0).Distinct(StringComparer.Ordinal)
+            .OrderByDescending(text => text.Length).ToArray();
+        var mask = JsonSerializer.SerializeToElement(replacement);
+        return SecretInputs.Rewrite(value, item =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (protectedValues.Any(candidate => JsonElement.DeepEquals(candidate, item))) return mask;
+            if (item.ValueKind == JsonValueKind.Object
+                && item.EnumerateObject().Any(property => fragments.Any(fragment => property.Name.Contains(fragment, StringComparison.Ordinal))))
+                return mask;
+            if (item.ValueKind != JsonValueKind.String) return null;
+            var text = item.GetString()!;
+            foreach (var fragment in fragments)
+                text = text.Replace(fragment, replacement, StringComparison.Ordinal);
+            return JsonSerializer.SerializeToElement(text);
+        });
+
+        static IEnumerable<JsonElement> Contents(JsonElement item)
+        {
+            yield return item;
+            if (item.ValueKind == JsonValueKind.Array)
+                foreach (var child in item.EnumerateArray().SelectMany(Contents)) yield return child;
+            if (item.ValueKind == JsonValueKind.Object)
+                foreach (var child in item.EnumerateObject().SelectMany(property => Contents(property.Value))) yield return child;
         }
     }
 
