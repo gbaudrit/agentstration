@@ -26,7 +26,8 @@ public sealed record RuntimeReferenceValue(string Origin, string Location, strin
 /// <summary>Stores ordinary values in the exact Run and owner that supplied them.</summary>
 public sealed partial class RuntimeReferenceRegistry(
     IRuntimeExecutionStateStore states, IRuntimeDeferredPayloadProtector protector, TimeProvider timeProvider,
-    IRuntimeDocumentDisclosure? documents = null, IRuntimeRunExecutionScope? executionScopes = null)
+    IRuntimeDocumentDisclosure? documents = null, IRuntimeRunExecutionScope? executionScopes = null,
+    IRuntimeDirectQueryAuthority? queryAuthority = null)
 {
     private const string StateType = "runtime-references";
     private const string StateId = "values";

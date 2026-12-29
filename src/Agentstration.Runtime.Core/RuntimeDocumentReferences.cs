@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
 
@@ -26,7 +27,7 @@ public sealed class RuntimeDocumentReadCapture : IDisposable
 {
     private static readonly AsyncLocal<RuntimeDocumentReadCapture?> Active = new();
     private readonly RuntimeDocumentReadCapture? previous = Active.Value;
-    private readonly List<(JsonElement Result, RuntimeDocumentRead[] Reads)> observations = [];
+    private readonly List<(JsonElement Result, RuntimeDocumentRead[] Reads, RuntimeDirectQueryRead? Query)> observations = [];
 
     private RuntimeDocumentReadCapture() => Active.Value = this;
     public static RuntimeDocumentReadCapture Begin() => new();
@@ -35,7 +36,13 @@ public sealed class RuntimeDocumentReadCapture : IDisposable
     public static void Observe(JsonElement result, RuntimeDocumentRead[] reads)
     {
         if (Active.Value is not { } target || reads.Length == 0) return;
-        lock (target.observations) target.observations.Add((result, reads));
+        lock (target.observations) target.observations.Add((result, reads, null));
+    }
+
+    public static void ObserveDirectQuery(JsonElement result, RuntimeDirectQueryRead query)
+    {
+        if (Active.Value is not { } target) return;
+        lock (target.observations) target.observations.Add((result, [], query));
     }
 
     public async Task CompleteAsync(RuntimeReferenceRegistry? registry, RuntimeReferenceRun run,
@@ -44,12 +51,28 @@ public sealed class RuntimeDocumentReadCapture : IDisposable
     {
         if (registry is null || output is not { } result) return;
         RuntimeDocumentRead[] reads;
+        RuntimeDirectQueryRead? query;
         lock (observations)
         {
-            if (observations.Count != 1 || !JsonElement.DeepEquals(result, observations[0].Result)) return;
+            if (observations.Count != 1) return;
+            var expected = observations[0].Result;
+            // The server can shorten precisely the continuation handle before handing the result to AWP.
+            if (observations[0].Query is not null && tool.UsesDataSourceQueryCursor &&
+                RuntimeReferenceJson.ReadString(expected, "nextCursor") is not null &&
+                RuntimeReferenceJson.ReadString(result, "nextCursor") is { Length: 24 } handle &&
+                handle.StartsWith("p_", StringComparison.Ordinal))
+            {
+                var presented = JsonNode.Parse(expected.GetRawText())!.AsObject();
+                presented["nextCursor"] = handle;
+                expected = JsonSerializer.SerializeToElement(presented);
+            }
+            if (!JsonElement.DeepEquals(result, expected)) return;
             reads = observations[0].Reads;
+            query = observations[0].Query;
         }
-        await registry.ObserveAsync(run, Location(agent, tool, stepId, callId, result), reads, ct);
+        var location = Location(agent, tool, stepId, callId, result);
+        if (query is not null) await registry.ObserveQueryAsync(run, location, tool, query, ct);
+        else await registry.ObserveAsync(run, location, reads, ct);
     }
 
     internal static string Location(RuntimeExecutionAgentMaterial agent, RuntimeExecutionToolMaterial tool,
@@ -126,11 +149,13 @@ public sealed partial class RuntimeReferenceRegistry
     public async Task<string?> ResolveDocumentAsync(RuntimeReferenceRun run, string reference, Guid recipient,
         Guid? destinationTool, CancellationToken ct)
     {
-        if (documents is null || reference.Length is < 34 or > 97 || reference[32] != '/' ||
+        if (reference.Length is < 34 or > 97 || reference[32] != '/' ||
             !Guid.TryParseExact(reference.AsSpan(0, 32), "N", out _) || recipient != run.PrincipalId) return null;
         var bag = await ReadBagAsync(run, ct);
-        var value = bag?.Entries.SingleOrDefault(e => e.Alias == reference[..32] && e.Value.Origin == Document)?.Value;
-        if (value is null) return null;
+        var value = bag?.Entries.SingleOrDefault(e => e.Alias == reference[..32])?.Value;
+        if (value?.Origin == QueryDocument && bag is not null)
+            return await ResolveQueryDocumentAsync(run, bag, value, reference[33..], ct);
+        if (documents is null || value?.Origin != Document) return null;
         var read = JsonSerializer.Deserialize<RuntimeDocumentRead>(value.Value);
         var fragment = reference[33..];
         if (read is not { CanDisclose: true } || read.Principal != run.PrincipalId ||

@@ -66,6 +66,13 @@ public sealed partial class RuntimeReferenceInputProcessor(RuntimeReferenceRegis
                 }
                 else if (message.Role == RuntimeMessageRole.Tool)
                 {
+                    if (content is RuntimeGovernedModelToolResult direct && calls.GetValueOrDefault(direct.CallId) is { } directSource &&
+                        await registry.TryQualifyQueryAsync(context, directSource, direct, cancellationToken) is { } transformed)
+                    {
+                        observation?.Exclude(messageIndex, contentIndex);
+                        contents[contentIndex] = direct with { Result = transformed };
+                        continue;
+                    }
                     if (content is RuntimeGovernedModelToolResult native && calls.GetValueOrDefault(native.CallId) is { } source &&
                         await registry.TryQualifyAsync(context, source, native, cancellationToken) is { } qualified)
                     {

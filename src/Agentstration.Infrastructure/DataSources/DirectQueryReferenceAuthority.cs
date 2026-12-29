@@ -1,0 +1,66 @@
+using System.Text.Json;
+using Agentstration.DataSources;
+using Agentstration.DataSources.Contracts;
+using Agentstration.Identity.Contracts;
+using Agentstration.ResourceManagement;
+using Agentstration.ResourceManagement.Contracts;
+using Agentstration.Resources;
+using Agentstration.Runtime.Core;
+using Agentstration.Tools;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Agentstration.Infrastructure.DataSources;
+
+/// <summary>Reopens only the accepted, principal-bound page. A missing cursor never starts a fresh acquisition.</summary>
+internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory services) : IRuntimeDirectQueryAuthority
+{
+    public async Task<RuntimeAuthorizedQueryPage?> ReadAsync(
+        RuntimeDirectQueryRead evidence, RuntimeQuerySourceTool tool, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(evidence.ProtectedPage) || evidence.AcquisitionUid == Guid.Empty ||
+            evidence.Publication != evidence.Acquisition) return null;
+        using var lifetime = services.CreateScope();
+        var provider = lifetime.ServiceProvider;
+        var current = provider.GetRequiredService<ICurrentRequestContext>();
+        if (!current.IsInitialized ||
+            current.Current.PrincipalId != evidence.Principal || current.Current.WorkspaceId != evidence.Workspace ||
+            current.Current.TenantId != evidence.Tenant) return null;
+        var consumer = evidence.Consumer;
+        if (consumer.Kind switch
+        {
+            ResourceScopeKind.Workspace => current.AccessMode != ControlPlaneAccessMode.Workspace || consumer.TargetId != evidence.Workspace,
+            ResourceScopeKind.Tenant => current.AccessMode != ControlPlaneAccessMode.TenantAdministration || consumer.TargetId != evidence.Tenant,
+            ResourceScopeKind.Instance => current.AccessMode != ControlPlaneAccessMode.Instance,
+            _ => true
+        }) return null;
+        var stored = await provider.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+            new(tool.Scope, tool.Namespace, ToolResourceKinds.Tool, tool.Name), ct);
+        if (stored is null || stored.Value.Uid != tool.Uid || stored.Value.Generation != tool.Generation ||
+            !stored.Value.Definition.Enabled) return null;
+        if (tool.Scope != consumer && !(await provider.GetRequiredService<IResourceAccessPolicyService>().EvaluateAsync(
+            new(tool.Uid, tool.Scope, tool.Namespace, stored.Value.Kind, tool.Generation), consumer, ResourceAccessAction.Use, ct)).Allowed)
+            return null;
+
+        var query = JsonSerializer.Deserialize<DataSourceQueryReference>(evidence.QueryReference, JsonSerializerOptions.Web);
+        if (query?.Version is null) return null;
+        var version = await provider.GetRequiredService<DataSourceQueryService>().ResolveAsync(query, ct);
+        if (version.Uid != evidence.VersionUid || version.DefinitionDigest != evidence.DefinitionDigest ||
+            version.ContractDigest != evidence.ContractDigest || !version.Definition.Enabled ||
+            version.Definition.Selection is not { Direct: true, StorePublication: null } selection ||
+            version.Definition.Snapshot is not null) return null;
+        var relays = provider.GetRequiredService<DataSourceQueryToolService>();
+        if (!await relays.IsPublicationOwnerEnabledAsync(stored.Value, ct)) return null;
+        if (selection.Source.ScopeRef is not { } owner || selection.Source.Namespace is not { } ns) return null;
+        var source = await provider.GetRequiredService<DataSourceManagementService>()
+            .ResolveForUseAsync(ns, selection.Source.Name, owner, consumer, ct);
+        if (!source.Value.Definition.Enabled || source.Value.Uid != selection.SourceUid) return null;
+        await relays.ValidateRetainedUseAsync(stored.Value, source.Value, ct);
+        // The native direct continuation verifies source Use, caller and exact acquisition UID before
+        // reading the unexpired retained payload and checking its receipt. No new Tool effect is requested.
+        var result = await provider.GetRequiredService<DataSourceDocumentAccessService>().QueryAsync(selection,
+            new() { Cursor = evidence.ProtectedPage }, ct);
+        if (result.AcquisitionId != evidence.Acquisition || result.AcquisitionUid != evidence.AcquisitionUid ||
+            result.PublicationId != evidence.Publication || result.Contract != selection.Contract) return null;
+        return new(JsonSerializer.SerializeToElement(result.Page.Documents, JsonSerializerOptions.Web), version.Shape?.RowSchema);
+    }
+}

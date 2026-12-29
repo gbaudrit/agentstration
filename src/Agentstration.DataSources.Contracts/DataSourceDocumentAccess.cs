@@ -57,6 +57,8 @@ public sealed record DataSourceDocumentQueryResult(string AcquisitionId, Guid Ac
     string PublicationId, DataSourceDocumentContractPin Contract, StorageDocumentPage Page,
     string? NextCursor = null, DateTimeOffset? CursorExpiresAt = null)
 {
+    // A native read receipt for this page only. Never publish it in a Tool result or API payload.
+    [JsonIgnore] public string? DirectPageEvidence { get; init; }
     public string? ArtifactId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? StoreUid { get; init; }

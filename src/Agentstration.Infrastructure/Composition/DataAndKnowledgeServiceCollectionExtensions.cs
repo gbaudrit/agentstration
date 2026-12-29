@@ -37,6 +37,7 @@ internal static class DataAndKnowledgeServiceCollectionExtensions
         services.AddSingleton<DataSourceDocumentAccessService>();
         services.AddSingleton<IDataSourceQueryProfile, ODataDataSourceQueryProfile>();
         services.AddSingleton<DataSourceQueryService>();
+        services.AddSingleton<Agentstration.Runtime.Core.IRuntimeDirectQueryAuthority, DirectQueryReferenceAuthority>();
         services.AddSingleton<DataSourceQueryToolService>();
         services.AddSingleton<IDataSourceQueryToolResolver, DataSourceQueryToolResolver>();
         services.AddSingleton<Agentstration.Tools.IToolRelayContract, DataSourceQueryRelayContract>();

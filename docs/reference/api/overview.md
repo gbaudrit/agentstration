@@ -37,6 +37,14 @@ hint defaults to automatic detection. A direct Data Source Query can set
 and `sort`. Duplicate a generated Query to edit it. A Projection is optional.
 Edit inherited Tool contracts at the source that owns the output schema.
 
+For a direct acquisition through a published Query Tool, the Runtime can
+replace strings inside `/result/page/documents/*/value`. It keeps document IDs,
+revisions, continuation handles and page metadata intact. A model-facing
+document reference identifies an exact result from the authorized page.
+Delivery checks the Tool publication, Query, source and acquisition again.
+If the acquisition has expired, the reference is unavailable. Resolution
+never starts another acquisition.
+
 For a specific Agent, set `definition.toolPresentations` on its revision source.
 Paths use JSON Pointer escaping and a wildcard at each array index.
 

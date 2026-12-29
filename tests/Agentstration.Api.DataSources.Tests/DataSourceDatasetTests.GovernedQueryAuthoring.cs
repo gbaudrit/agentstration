@@ -14,6 +14,7 @@ using Agentstration.ResourceManagement;
 using Agentstration.ResourceManagement.Contracts;
 using Agentstration.Resources;
 using Agentstration.Runtime.Abstractions;
+using Agentstration.Runtime.Core;
 using Agentstration.SystemGraph.Contracts;
 using Agentstration.Tools;
 using Agentstration.Tools.Contracts;
@@ -335,6 +336,21 @@ public sealed partial class DataSourceDatasetTests
         var tool = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
             new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, exposure.Tool.Name), default))!.Value;
         Assert.AreEqual(tool.Definition.DisplayName, exposure.ToolDisplayName);
+        Assert.IsNotNull(first.Result.DirectPageEvidence);
+        Assert.DoesNotContain(first.Result.DirectPageEvidence, JsonSerializer.Serialize(first));
+        var authority = factory.Services.GetRequiredService<IRuntimeDirectQueryAuthority>();
+        var sourceTool = new RuntimeQuerySourceTool(Owner, tool.Namespace, tool.Name, tool.Uid, tool.Generation);
+        var evidence = new RuntimeDirectQueryRead(fixture.Context.TenantId, fixture.Context.WorkspaceId,
+            fixture.Context.PrincipalId, Owner, JsonSerializer.Serialize(first.Query, JsonSerializerOptions.Web),
+            first.QueryVersionUid, first.DefinitionDigest, first.ContractDigest, first.Result.AcquisitionId,
+            first.Result.AcquisitionUid, first.Result.PublicationId, first.Result.DirectPageEvidence);
+        var authorized = await authority.ReadAsync(evidence, sourceTool, default);
+        Assert.IsNotNull(authorized);
+        Assert.AreEqual("Second", authorized.Documents[0].GetProperty("value").GetProperty("title").GetString());
+        Assert.IsFalse(authorized.Documents[0].GetProperty("value").TryGetProperty("privateNote", out _));
+        Assert.IsNull(await authority.ReadAsync(evidence with { AcquisitionUid = Guid.NewGuid() }, sourceTool, default));
+        Assert.IsNull(await authority.ReadAsync(evidence with { Principal = Guid.NewGuid() }, sourceTool, default));
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool with { Uid = Guid.NewGuid() }, default));
         var policies = factory.Services.GetRequiredService<IResourceAccessPolicyService>();
         var descendant = ResourceScopeRef.Workspace(fixture.Context.WorkspaceId);
         var toolIdentity = new ResourceAccessIdentity(tool.Uid, Owner, tool.Namespace, tool.Kind);
@@ -356,6 +372,7 @@ public sealed partial class DataSourceDatasetTests
 
         var disabled = await tools.SetExposureAsync(draft.Value, false, null, default);
         Assert.IsFalse(disabled.Enabled);
+        Assert.IsNull(await authority.ReadAsync(evidence, sourceTool, default));
         using var rejected = await client.PostAsJsonAsync($"/api/tools/{exposure.Tool.Name}/run?scopeRef=/instance",
             new RunToolRequest(Empty, ToolRunMode.Execute));
         Assert.IsFalse(rejected.IsSuccessStatusCode);

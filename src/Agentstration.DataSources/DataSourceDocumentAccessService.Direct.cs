@@ -150,6 +150,10 @@ public sealed partial class DataSourceDocumentAccessService
         var next = page.Cursor is { } position && int.TryParse(position, out var offset)
             ? protector.Protect(JsonSerializer.Serialize(cursor with { Offset = offset }, Json)) : null;
         return new(acquisition.Name, acquisition.Uid, acquisition.Name, selection.Contract,
-            page with { Cursor = null }, next, next is null ? null : cursor.ExpiresAt);
+            page with { Cursor = null }, next, next is null ? null : cursor.ExpiresAt)
+        {
+            // Pin this exact page (including the first) without starting another acquisition during delivery.
+            DirectPageEvidence = request.Cursor ?? protector.Protect(JsonSerializer.Serialize(cursor, Json))
+        };
     }
 }
