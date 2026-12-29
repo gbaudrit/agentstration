@@ -54,7 +54,8 @@ internal sealed class DirectQueryReferenceAuthority(IServiceScopeFactory service
         var source = await provider.GetRequiredService<DataSourceManagementService>()
             .ResolveForUseAsync(ns, selection.Source.Name, owner, consumer, ct);
         if (!source.Value.Definition.Enabled || source.Value.Uid != selection.SourceUid) return null;
-        await relays.ValidateRetainedUseAsync(stored.Value, source.Value, ct);
+        try { await relays.ValidateRetainedUseAsync(stored.Value, source.Value, version, ct); }
+        catch (DataSourceValidationException) { return null; }
         // The native direct continuation verifies source Use, caller and exact acquisition UID before
         // reading the unexpired retained payload and checking its receipt. No new Tool effect is requested.
         var result = await provider.GetRequiredService<DataSourceDocumentAccessService>().QueryAsync(selection,

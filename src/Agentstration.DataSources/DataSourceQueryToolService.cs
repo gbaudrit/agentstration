@@ -64,7 +64,11 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
     }
     public static string ManagedName(Guid queryUid) => $"query-{queryUid:N}";
 
-    public async Task ValidateRetainedUseAsync(ToolResource tool, DataSourceResource source, CancellationToken ct)
+    public Task ValidateRetainedUseAsync(ToolResource tool, DataSourceResource source, CancellationToken ct) =>
+        ValidateRetainedUseAsync(tool, source, null, ct);
+
+    public async Task ValidateRetainedUseAsync(ToolResource tool, DataSourceResource source,
+        DataSourceQueryVersionResource? expectedPublication, CancellationToken ct)
     {
         ToolDefinitionVersionResource publication;
         // The authorized Tool identifies a Core-owned publication. Check Query authority in the caller's scope below.
@@ -82,6 +86,11 @@ public sealed partial class DataSourceQueryToolService(DataSourceQueryService qu
             throw DataSourceQueryService.Error("data_source_query_unavailable");
 
         var selected = await queries.ResolveAsync(reference, contract, ct);
+        // Dynamic relays can follow a compatible publication, never another Query on the same source.
+        if (expectedPublication is not null && (selected.QueryUid != expectedPublication.QueryUid ||
+            selected.ContractDigest != expectedPublication.ContractDigest ||
+            reference.Version is not null && selected.Uid != expectedPublication.Uid))
+            throw DataSourceQueryService.Error("data_source_query_unavailable");
         var input = selected.Definition.Selection;
         if (selected.ContractDigest != contract || input.SourceUid != source.Uid || input.Source.Name != source.Name
             || input.Source.ScopeRef != source.ScopeRef || input.Source.Namespace != source.Namespace)

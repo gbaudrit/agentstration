@@ -433,6 +433,9 @@ public sealed partial class DataSourceDatasetTests
         planning.Register("DataSourceQueryExposure", source.Name, source.Namespace.Value);
         Assert.AreEqual(BootstrapResourceDisposition.Create, (await bindingHandler.PlanAsync(binding, operation, planning, default)).Disposition);
         var defaultTool = await tools.SetExposureAsync(defaultQuery, true, null, default);
+        var other = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<ToolResource>(
+            new(Owner, draft.Value.Namespace, ToolResourceKinds.Tool, defaultTool.Tool!.Name), default))!.Value;
+        Assert.IsNull(await authority.ReadAsync(evidence, new(Owner, other.Namespace, other.Name, other.Uid, other.Generation), default));
         Assert.AreEqual(BootstrapResourceApplyResult.Created, await bindingHandler.ApplyAsync(binding, operation, default));
         var bound = (await factory.Services.GetRequiredService<IResourceStore>().GetExactAsync<KnowledgeBindingResource>(
             new(Owner, ResourceNamespace.Default, KnowledgeKinds.Binding, binding.Metadata.Name), default))!.Value;
