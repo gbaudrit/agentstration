@@ -75,8 +75,12 @@ public sealed partial class FlowTests
         })));
 
         Assert.AreEqual(1, outcomes.Count(created => created));
-        Assert.AreEqual(1, commands.CommandTexts.Count(sql => sql.StartsWith("INSERT INTO \"FlowResources\"", StringComparison.Ordinal)));
+        // The winning transaction inserts exactly one Run and its empty projection cursor.
+        Assert.AreEqual(2, commands.CommandTexts.Count(sql => sql.StartsWith("INSERT INTO \"FlowResources\"", StringComparison.Ordinal)));
         Assert.IsNotNull(await fixture.Repository.GetRunExactAsync(run.Scope.ScopeRef, run.Id, default));
+        var metrics = await fixture.Repository.ReadMetricsExactAsync(run.Scope.ScopeRef, run.Id, default);
+        Assert.IsTrue(metrics.IsComplete);
+        Assert.IsEmpty(metrics.Observations);
     }
 
     [TestMethod]
@@ -96,6 +100,13 @@ public sealed partial class FlowTests
             stored.Select(value => value.Sequence).ToArray());
         CollectionAssert.AreEquivalent(Enumerable.Range(0, count).ToArray(),
             stored.Select(value => value.Payload!.Value.GetInt32()).ToArray());
+
+        var run = CreateStoredRun(runId, new FlowId("catalog"), FlowRunStatus.Pending);
+        await fixture.Repository.CreateRunAsync(run, default);
+        var next = await fixture.Repository.AppendRunEventAsync(stored[0], default);
+        Assert.AreEqual(count + 1L, next.Sequence);
+        Assert.IsTrue((await fixture.Repository.ReadMetricsExactAsync(scope, runId, default)).IsComplete);
+        await Assert.ThrowsExactlyAsync<FlowConcurrencyException>(() => fixture.Repository.CreateRunAsync(run, default));
     }
 
     [TestMethod]

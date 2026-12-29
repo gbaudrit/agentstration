@@ -64,12 +64,17 @@ public sealed class RuntimeTerminalTransitionTests
             throw new RuntimeRunConcurrencyException("Concurrent terminal transition won.");
         }
 
+        public Task UpdateWithEventAsync(RuntimeRun value, string expectedETag, RuntimeRunEvent runEvent, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
         public Task<RuntimeRunEvent> AppendEventAsync(RuntimeRunEvent runEvent, CancellationToken cancellationToken)
         {
             Events.Add(runEvent);
             return Task.FromResult(runEvent);
         }
 
+        public Task<ExecutionMetricProjection<RuntimeRunEvent>> ReadMetricsExactAsync(ResourceScopeRef scopeRef, string runId,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
         public Task<IReadOnlyList<RuntimeRunEvent>> ListEventsAsync(Agentstration.Resources.WorkspaceId workspaceId, string runId, long afterSequence, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<RuntimeRunEvent>>(Events);
     }

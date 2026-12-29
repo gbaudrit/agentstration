@@ -827,7 +827,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
         public RuntimeAssignmentId AssignmentId { get; private set; }
 
         public static async Task<AssignmentFixture> CreateAsync(string? databasePath = null, IRuntimeAssignmentAdmission? admission = null,
-            string? postgresConnectionString = null)
+            string? postgresConnectionString = null, Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor? interceptor = null)
         {
             var ownsDatabase = databasePath is null;
             databasePath ??= Path.Combine(Path.GetTempPath(), $"agentstration-runtime-assignment-{Guid.NewGuid():N}.db");
@@ -850,6 +850,15 @@ public sealed partial class RuntimeWorkerAssignmentTests
                 services.AddSqliteRuntimeRuns($"Data Source={databasePath};Pooling=False");
             else
                 services.AddPostgreSqlRuntimeRuns(postgresConnectionString);
+            if (interceptor is not null)
+            {
+                if (postgresConnectionString is null)
+                    services.ConfigureDbContext<Agentstration.Runtime.Storage.Sqlite.RuntimeRunDbContext>(
+                        options => options.AddInterceptors(interceptor), ServiceLifetime.Singleton);
+                else
+                    services.ConfigureDbContext<Agentstration.Runtime.Storage.PostgreSql.RuntimeRunDbContext>(
+                        options => options.AddInterceptors(interceptor), ServiceLifetime.Singleton);
+            }
             var provider = services.BuildServiceProvider();
             if (postgresConnectionString is not null)
             {
