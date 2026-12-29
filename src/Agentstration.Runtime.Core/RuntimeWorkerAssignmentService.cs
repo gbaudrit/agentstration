@@ -33,8 +33,7 @@ public sealed partial class RuntimeWorkerAssignmentService(
     RuntimeAssignmentAvailabilitySignal availability,
     RuntimeAssignmentLeaseGuardRegistry leaseGuards,
     IRuntimeAssignmentProjection? configuredProjection = null,
-    IRuntimeAssignmentAdmission? admission = null,
-    RuntimeReferenceFinalizer? referenceFinalizer = null)
+    IRuntimeAssignmentAdmission? admission = null)
 {
     private const int MaximumEventPayloadLength = 2 * 1024 * 1024;
 
@@ -415,7 +414,8 @@ public sealed partial class RuntimeWorkerAssignmentService(
     public async Task<RuntimeAssignmentTerminalResult> CompleteAsync(
         RuntimeAssignmentOwnershipProof proof,
         RuntimeAssignmentTerminalCommand command,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RuntimeReferenceFinalizer? referenceFinalizer = null)
     {
         EnsureAdmitted(proof);
         if (referenceFinalizer is not null && command.Outcome == RuntimeAssignmentTerminalOutcome.Succeeded
@@ -424,8 +424,20 @@ public sealed partial class RuntimeWorkerAssignmentService(
             && pending.State == RuntimeAssignmentState.Assigned
             && await referenceFinalizer.RequiresValidationAsync(pending, command, cancellationToken))
         {
-            var authorized = await AuthorizeAsync(proof, cancellationToken);
-            command = await referenceFinalizer.ValidateAsync(authorized.Assignment, command, cancellationToken);
+            RuntimeAssignmentAuthorization? authorized;
+            try
+            {
+                authorized = await AuthorizeAsync(proof, cancellationToken);
+            }
+            catch (RuntimeAssignmentException)
+            {
+                var current = await assignments.GetExactAsync(proof.ExecutionScopeRef, proof.AssignmentId, cancellationToken);
+                if (current?.Value.CurrentAttempt?.TerminalEventId != command.EventId) throw;
+                authorized = null; // The store rechecks the replay proof below.
+            }
+
+            if (authorized is not null)
+                command = await referenceFinalizer.ValidateAsync(authorized.Assignment, command, cancellationToken);
         }
         var result = await RetryAssignmentMutationAsync(() => assignments.CompleteAsync(proof, Digest(proof.OwnershipToken), command, timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
         leaseGuards.Revoke(proof.WorkspaceId, proof.AssignmentId);
