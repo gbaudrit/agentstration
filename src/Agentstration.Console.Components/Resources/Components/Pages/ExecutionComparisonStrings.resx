@@ -49,7 +49,8 @@
   <data name="Seconds"><value>{0} s</value></data>
   <data name="OptionLabel"><value>{0} · v. {1} · {2} · {3}</value></data>
   <data name="DeltaWithPercent"><value>{0} ({1})</value></data>
-  <data name="ModelWarning"><value>The recorded model or provider basis differs or is incomplete. Token percentages are shown when the recorded bases match.</value></data>
+  <data name="PartialExplanation"><value>“Partial” means that some measurements may be missing. If either value is partial, the difference and percentage use only the recorded counts.</value></data>
+  <data name="ModelWarning"><value>Models or providers differ or are not fully identified. Observed token differences may reflect different counting methods.</value></data>
   <data name="OverlapWarning"><value>Some selected executions share runs or model calls. Each column counts its own verified usage.</value></data>
   <data name="CoverageWarning"><value>Some dependencies could not be fully measured. Check the coverage shown with each value.</value></data>
   <data name="CompareRun"><value>Add to comparison</value></data>

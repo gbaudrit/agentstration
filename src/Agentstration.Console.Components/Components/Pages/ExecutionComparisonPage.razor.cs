@@ -397,13 +397,24 @@ public partial class ExecutionComparisonPage
     private string DetailsHref(ExecutionComparisonReference reference) => NavigationContext.AddToUri(
         $"/{(reference.Kind == "AgentRun" ? "runs" : "flow-runs")}/{Uri.EscapeDataString(reference.RunId)}?scopeRef={Uri.EscapeDataString(reference.ScopeRef)}");
 
+    // The API leaves exact deltas empty for partial measurements. Only compare the displayed counts here.
+    private static ExecutionMetricDelta ObservedDelta(long value, long baseline)
+    {
+        var amount = (decimal)value - baseline;
+        return baseline == 0
+            ? new(amount, null, "zero_baseline")
+            : new(amount, amount * 100m / baseline, "partial_coverage");
+    }
+
+    private static string FormatPercent(decimal ratio) => ratio.ToString("+0.#%;-0.#%;0%", CultureInfo.CurrentCulture);
+
     private string FormatDelta(ExecutionMetricDelta delta, bool duration = false, bool compact = false)
     {
         if (delta.Absolute is not { } amount) return T("Unavailable");
         var format = duration && compact && Math.Abs(amount) >= 10 ? "+#,0.##;-#,0.##;0" : "+#,0.#######;-#,0.#######;0";
         var absolute = (duration ? amount / 1000 : amount).ToString(format, CultureInfo.CurrentCulture);
         var value = duration ? T("Seconds", absolute) : absolute;
-        return delta.RelativePercent is { } percent ? T("DeltaWithPercent", value, (percent / 100).ToString("+0.#%;-0.#%;0%", CultureInfo.CurrentCulture)) : value;
+        return delta.RelativePercent is { } percent ? T("DeltaWithPercent", value, FormatPercent(percent / 100)) : value;
     }
 
     private static string ErrorKey(Exception exception) => ((exception as AgentstrationApiException)?.StatusCode

@@ -9,7 +9,7 @@
                     aria-expanded="@(Expanded ? "true" : "false")" @onclick="Toggle">
                 <UiIcon Name="@(Expanded ? "chevron-down" : "chevron-right")" />
             </button>
-            <span class="series-letter">@((char)('A' + Index))</span>
+            <span class="comparison-marker">@((char)('A' + Index))</span>
             <a class="resource-name-link" href="@DetailsHref(Run.Reference)" aria-label="@T("Inspect", SeriesLabel)">@Label</a>
             @if (IsBaseline) { <span class="reference">@T("Baseline")</span> }
             @if (Usage.ProviderTotal.Coverage == "Partial" || Usage.ModelCallCoverage == "Partial")
@@ -48,15 +48,11 @@
                 @if (Usage.ComponentsMatchTotal == false) { <p class="mismatch">@T("Mismatch")</p> }
                 @if (Usage.ProviderTotal.Provenance.Contains("RecordedAggregate")) { <p>@T("Aggregate")</p> }
             </figure>
-            <figure>
-                <figcaption>@T("Cumulative")</figcaption>
-                @if (Calls.Items.Count == 0)
-                {
-                    <p>@T(Usage.ModelCallCoverage == "Complete" && Usage.ObservedModelCalls == 0 ? "NoModels" : "NoModelsRecorded")</p>
-                }
-                else
-                {
-                    var single = Calls.Items.Count == 1;
+            @if (Calls.Items.Count > 0)
+            {
+                var single = Calls.Items.Count == 1;
+                <figure>
+                    <figcaption>@T("Cumulative")</figcaption>
                     <div class="chart-track">
                     <div class="call-chart @(single ? "single" : null)" role="img" aria-label="@T("SeriesLabel", Label, Calls.Items.Count)">
                         @for (var index = 0; index < Calls.Items.Count; index++)
@@ -83,8 +79,8 @@
                     @Axis(single ? Scale : Calls.Items.Count)
                     <p>@T("Point", Calls.Items.Count, Cumulative(Calls.Items[^1]))</p>
                     @Truncation(Calls)
-                }
-            </figure>
+                </figure>
+            }
         </div>
 
         @if (Run.InclusiveState == "Collecting" || Run.HasUnknownToolConsumption || Run.DependencyReadLimitReached || !Run.DirectEvidence.JournalFullyRead)
@@ -145,15 +141,12 @@
                 @Truncation(Calls)
             </details>
         }
-        <details class="direct-breakdown">
-            <summary><UiIcon Name="chevron-right" />@T("Breakdown")</summary>
-            @if (Run.DirectEvidence.Models.Items.Count + Run.DirectEvidence.Agents.Items.Count + Run.DirectEvidence.Steps.Items.Count == 0)
-            {
-                <p>@T("NoBreakdown")</p>
-            }
-            else
-            {
-                <DataGrid TItem="BreakdownRow" Items="@Breakdown()" ScrollLabel="@T("Breakdown")">
+        @{ var breakdown = Breakdown(); }
+        @if (breakdown.Length > 0)
+        {
+            <details class="direct-breakdown">
+                <summary><UiIcon Name="chevron-right" />@T("Breakdown")</summary>
+                <DataGrid TItem="BreakdownRow" Items="@breakdown" ScrollLabel="@T("Breakdown")">
                     <Header>
                         <tr>
                             <th scope="col">@T("Group")</th><th scope="col">@T("ModelCalls")</th>
@@ -171,44 +164,60 @@
                 @Truncation(Run.DirectEvidence.Models)
                 @Truncation(Run.DirectEvidence.Agents)
                 @Truncation(Run.DirectEvidence.Steps)
-            }
-        </details>
-        <section class="causal-path">
-            <button type="button" class="path-toggle panel-disclosure" aria-expanded="@(linksOpen ? "true" : "false")"
-                    aria-controls="@linksId" @onclick="() => linksOpen = !linksOpen">
-                <UiIcon Name="@(linksOpen ? "chevron-down" : "chevron-right")" /> @T("Path")
-            </button>
-            <div id="@linksId" hidden="@(!linksOpen)">
-                @if (linksOpen)
+            </details>
+        }
+        @if (HasLinkedExecutionDetails || HasPreparationDetails || Run.Preparation.Attributed.ProviderTotal.Value > 0)
+        {
+            <section class="causal-path">
+                @if (HasLinkedExecutionDetails)
                 {
-                    <div class="run-identity">
-                        <span>@T("LinkParent")</span>
-                        <strong>@RunLink(Run.Reference)</strong>
-                        <span>@Run.Definition.Namespace · @T("Version", Run.Definition.Version ?? T("Unknown"))</span>
-                        <ResourceScopeBadge ScopeRef="ResourceScopeRef.Parse(Run.Reference.ScopeRef)" JoinedName Compact />
-                        @if (Run.Definition.RevisionUid is { } revision) { <span>@T("Revision", revision)</span> }
-                        @if (Run.Definition.SnapshotId is { } snapshot)
+                    <button type="button" class="path-toggle panel-disclosure" aria-expanded="@(linksOpen ? "true" : "false")"
+                            aria-controls="@linksId" @onclick="() => linksOpen = !linksOpen">
+                        <UiIcon Name="@(linksOpen ? "chevron-down" : "chevron-right")" /> @T("Path")
+                    </button>
+                    <div id="@linksId" hidden="@(!linksOpen)">
+                        @if (linksOpen)
                         {
-                            <details class="snapshot">
-                                <summary>@T("ViewSnapshot")</summary>
-                                <CopyableValue Value="@snapshot" />
-                            </details>
+                            <div class="run-identity">
+                                <span>@T("LinkParent")</span>
+                                <strong>@RunLink(Run.Reference)</strong>
+                                <span>@Run.Definition.Namespace · @T("Version", Run.Definition.Version ?? T("Unknown"))</span>
+                                <ResourceScopeBadge ScopeRef="ResourceScopeRef.Parse(Run.Reference.ScopeRef)" JoinedName Compact />
+                                @if (Run.Definition.RevisionUid is { } revision) { <span>@T("Revision", revision)</span> }
+                                @if (Run.Definition.SnapshotId is { } snapshot)
+                                {
+                                    <details class="snapshot">
+                                        <summary>@T("ViewSnapshot")</summary>
+                                        <CopyableValue Value="@snapshot" />
+                                    </details>
+                                }
+                            </div>
+                            @if (HasLinksOrIncompleteEvidence)
+                            {
+                                <ExecutionComparisonLinks Run="Run.Reference" DetailsHref="DetailsHref" />
+                            }
                         }
                     </div>
-                    <ExecutionComparisonLinks Run="Run.Reference" DetailsHref="DetailsHref" />
                 }
-            </div>
-            <details class="preparation">
-                <summary><UiIcon Name="chevron-right" />@T("View.Preparation") <span class="reference">@T("Total") · @Metric(Run.Preparation.Attributed.ProviderTotal)</span></summary>
-                @if (Run.Preparation.ObservedReusedPublication) { <p>@T("Reused")</p> }
-                @if (Run.Preparation.ObservedSharedPreparation) { <p>@T("Shared")</p> }
-                @if (Run.Preparation.HasUnknownAttribution || Run.Preparation.EvidenceCoverage != "Complete") { <p>@T("UnknownPreparation")</p> }
-                @foreach (var prior in Run.Preparation.PriorObservations)
+                @if (HasPreparationDetails)
                 {
-                    <p>@T($"Prior.{prior.Kind}") · @RunLink(prior.Reference) · @T("Total") @Metric(prior.ObservedDirect.ProviderTotal)</p>
+                    <details class="preparation">
+                        <summary><UiIcon Name="chevron-right" />@T("View.Preparation") <span class="reference">@T("Total") · @Metric(Run.Preparation.Attributed.ProviderTotal)</span></summary>
+                        @if (Run.Preparation.ObservedReusedPublication) { <p>@T("Reused")</p> }
+                        @if (Run.Preparation.ObservedSharedPreparation) { <p>@T("Shared")</p> }
+                        @if (PreparationIncomplete) { <p>@T("UnknownPreparation")</p> }
+                        @foreach (var prior in Run.Preparation.PriorObservations)
+                        {
+                            <p>@T($"Prior.{prior.Kind}") · @RunLink(prior.Reference) · @T("Total") @Metric(prior.ObservedDirect.ProviderTotal)</p>
+                        }
+                    </details>
                 }
-            </details>
-        </section>
+                else if (Run.Preparation.Attributed.ProviderTotal.Value > 0)
+                {
+                    <p class="preparation">@T("View.Preparation") · @T("Total") @Metric(Run.Preparation.Attributed.ProviderTotal)</p>
+                }
+            </section>
+        }
     </div>
 </article>
 
@@ -216,6 +225,13 @@
     private readonly string bodyId = $"series-{Guid.NewGuid():N}";
     private readonly string linksId = $"links-{Guid.NewGuid():N}";
     private bool linksOpen;
+    private bool HasLinksOrIncompleteEvidence => Run.Dependencies.ObservedCount > 0 || Run.HasIncompleteCausalEvidence
+        || Run.DependencyReadLimitReached;
+    private bool HasLinkedExecutionDetails => HasLinksOrIncompleteEvidence || Run.Definition.RevisionUid.HasValue
+        || !string.IsNullOrWhiteSpace(Run.Definition.SnapshotId);
+    private bool PreparationIncomplete => Run.Preparation.HasUnknownAttribution || Run.Preparation.EvidenceCoverage != "Complete";
+    private bool HasPreparationDetails => Run.Preparation.ObservedReusedPublication || Run.Preparation.ObservedSharedPreparation
+        || PreparationIncomplete || Run.Preparation.PriorObservations.Count > 0;
     private string SeriesLabel => $"{(char)('A' + Index)} · {Label}";
     [Parameter, EditorRequired] public int Index { get; set; }
     [Parameter, EditorRequired] public bool Expanded { get; set; }

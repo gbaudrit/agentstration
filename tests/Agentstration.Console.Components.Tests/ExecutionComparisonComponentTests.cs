@@ -55,7 +55,7 @@ public sealed partial class ExecutionComparisonComponentTests
         using var culture = new CultureScope("en-US");
         using var context = new BunitContext();
         var provider = new ComparisonContext();
-        var client = new ComparisonClient();
+        var client = new ComparisonClient { IncompleteLinks = true };
         var selection = Configure(context, provider, client);
         var scope = provider.Snapshot.SelectedScopeRef;
         selection.Add(Option("FlowRun", scope, "one"));
@@ -80,6 +80,43 @@ public sealed partial class ExecutionComparisonComponentTests
     }
 
     [TestMethod]
+    [DataRow("en-US", "Verified links", "1 result")]
+    [DataRow("fr-FR", "Liens vérifiés", "1 résultat")]
+    public void ShowsLinkCountAndResetOnlyWhenFilteringShortLists(string locale, string label, string count)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = new BunitContext();
+        var provider = new ComparisonContext();
+        var client = new ComparisonClient { DetailedFlows = true };
+        var selection = Configure(context, provider, client);
+        var scope = provider.Snapshot.SelectedScopeRef;
+        selection.Add(Option("FlowRun", scope, "single"));
+        selection.Add(Option("FlowRun", scope, "parallel"));
+        client.LinkHandler = (query, _) =>
+        {
+            var child = query.Run with { RunId = "child" };
+            var metric = new ComparedTokenMetric(0, "Complete", [], 0);
+            var first = new ComparedDependency(query.Run, child, "ChildFlow", new(metric, metric, metric, 0, "Complete"));
+            var second = first with { Parent = child, Child = child with { RunId = "nested" }, Kind = "ToolFlow" };
+            var filtered = query.Kind is not null;
+            return Task.FromResult(new ExecutionLinkPage("agentstration.io/v1", query.Page, query.PageSize, false, false,
+                2, filtered ? 1 : 2, [], filtered ? [first] : [first, second]));
+        };
+
+        var cut = context.Render<ExecutionComparisonPage>();
+        cut.WaitForAssertion(() => Assert.HasCount(1, cut.FindAll(".path-toggle")));
+        cut.Find(".expand-all").Click();
+        cut.Find(".path-toggle").Click();
+        Assert.AreEqual(label, cut.Find(".link-filters[role=group]").GetAttribute("aria-label"));
+        Assert.IsEmpty(cut.FindAll(".execution-links h4, .link-filter-actions, .collection-pager"));
+        cut.FindAll(".link-filters select")[1].Change("ChildFlow");
+        Assert.AreEqual(count, cut.Find(".link-filter-actions [role=status]").TextContent);
+        cut.Find(".reset-links").Click();
+        Assert.IsEmpty(cut.FindAll(".link-filter-actions"));
+        Assert.HasCount(2, cut.FindAll(".link-group tbody tr"));
+    }
+
+    [TestMethod]
     [DataRow("en-US", "Parent Flow step")]
     [DataRow("fr-FR", "Étape du Flow parent")]
     public void ExpandsRunsIndependentlyAndPagesOnlyTheSelectedVerifiedLinks(string locale, string stepTitle)
@@ -87,7 +124,7 @@ public sealed partial class ExecutionComparisonComponentTests
         using var culture = new CultureScope(locale);
         using var context = new BunitContext();
         var provider = new ComparisonContext();
-        var client = new ComparisonClient();
+        var client = new ComparisonClient { IncompleteLinks = true };
         var selection = Configure(context, provider, client);
         var scope = provider.Snapshot.SelectedScopeRef;
         foreach (var id in new[] { "one", "two", "three" })
@@ -134,6 +171,8 @@ public sealed partial class ExecutionComparisonComponentTests
         cut.Find(".link-filters select").Change("read-alertes");
         Assert.AreEqual(1, client.LinkQueries[^1].Page);
         Assert.HasCount(4, cut.FindAll(".link-group thead th"));
+        Assert.IsEmpty(cut.FindAll(".link-filter-actions [role=status]"));
+        Assert.HasCount(1, cut.FindAll(".collection-pager [role=status]"));
         StringAssert.Contains(cut.Find(".link-group tbody").TextContent, "child-read-alertes-1");
         cut.FindAll(".link-filters select")[1].Change("ToolFlow");
         Assert.IsEmpty(cut.FindAll(".link-group"));
@@ -181,12 +220,15 @@ public sealed partial class ExecutionComparisonComponentTests
             StringAssert.Contains(cut.Find(".comparison-guidance summary").TextContent, guideTitle);
             StringAssert.Contains(cut.Find(".comparison-guidance summary span").TextContent, "A.");
             Assert.HasCount(1, cut.FindAll(".comparison-guidance .comparison-legend"));
-            Assert.HasCount(3, cut.FindAll(".comparison-series .series-letter"));
+            CollectionAssert.AreEqual(new[] { "A", "B", "C" },
+                cut.FindAll(".comparison-series .comparison-marker").Select(marker => marker.TextContent).ToArray());
             Assert.AreEqual("/runs/agent-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[0].GetAttribute("href"));
             Assert.AreEqual("/flow-runs/flow-one?scopeRef=" + Uri.EscapeDataString(scope), cut.FindAll("thead th a")[1].GetAttribute("href"));
             StringAssert.Contains(cut.Find("tbody").TextContent, partial);
             Assert.AreEqual(unavailable, cut.Find("tbody tr:nth-child(2) td").TextContent.Trim());
-            Assert.IsEmpty(cut.FindAll(".call-chart, .call-table"));
+            Assert.IsEmpty(cut.FindAll(".call-chart, .call-table, .direct-breakdown, details.preparation"));
+            Assert.HasCount(3, cut.FindAll(".charts figure"));
+            Assert.HasCount(3, cut.FindAll("p.preparation"));
             Assert.HasCount(3, cut.FindAll(".comparison-series"));
             Assert.IsTrue(cut.FindAll("tbody").Any(body => body.TextContent.Contains(failed, StringComparison.Ordinal)));
             Assert.HasCount(3, cut.FindAll("thead .comparison-remove"));
@@ -257,7 +299,7 @@ public sealed partial class ExecutionComparisonComponentTests
         var query = client.Last;
 
         Assert.AreEqual("agent-one", cut.Find(".comparison-heading-title").TextContent);
-        CollectionAssert.AreEqual(new[] { "A", "B" }, cut.FindAll(".comparison-marker").Select(marker => marker.TextContent).ToArray());
+        CollectionAssert.AreEqual(new[] { "A", "B" }, cut.FindAll("thead .comparison-marker").Select(marker => marker.TextContent).ToArray());
         var edit = cut.Find(".comparison-label-action");
         Assert.AreEqual("Ajouter un libellé", edit.GetAttribute("aria-label"));
         Assert.AreEqual("", edit.TextContent.Trim());
@@ -305,6 +347,40 @@ public sealed partial class ExecutionComparisonComponentTests
                 Assert.DoesNotContain(shortIds[index], headers[index].TextContent);
             }
         }
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "+244.4%", "-1.25 s (-25%)", "Zero reference")]
+    [DataRow("fr-FR", "+244,4%", "-1,25 s (-25%)", "Référence nulle")]
+    public void ComparesObservedCountsWhenEitherSideIsPartial(string locale, string increase, string duration, string zero)
+    {
+        using var culture = new CultureScope(locale);
+        using var context = new BunitContext();
+        var provider = new ComparisonContext();
+        var selection = Configure(context, provider, new ComparisonClient { PartialReference = true });
+        var scope = provider.Snapshot.SelectedScopeRef;
+        selection.Add(Option("AgentRun", scope, "memory"));
+        selection.Add(Option("AgentRun", scope, "news"));
+
+        var cut = context.Render<ExecutionComparisonPage>();
+        cut.WaitForAssertion(() => Assert.AreEqual($"+{14549:N0} ({increase})", cut.Find(".comparison-total .comparison-delta.increase").TextContent));
+        Assert.IsNotNull(cut.Find(".comparison-total td:first-of-type .partial"));
+        Assert.IsNull(cut.Find(".comparison-series").QuerySelector(".preparation"));
+        Assert.IsNotNull(cut.FindAll(".comparison-series")[1].QuerySelector("details.preparation p"));
+        Assert.IsEmpty(cut.FindAll(".comparison-table td:first-of-type .comparison-delta"));
+        Assert.IsEmpty(cut.FindAll(".comparison-table tbody tr:nth-child(2) .comparison-delta"));
+        Assert.AreEqual("+12", cut.Find(".comparison-table tbody tr:first-child .comparison-delta.increase").TextContent);
+        StringAssert.Contains(cut.Find(".comparison-table tbody tr:first-child td:last-child").TextContent, zero);
+        Assert.AreEqual("0 (0%)", cut.Find(".comparison-table tbody tr:nth-child(4) .comparison-delta.unchanged").TextContent);
+        Assert.AreEqual("-1 (-50%)", cut.Find(".comparison-table tbody tr:nth-child(5) .comparison-delta.decrease").TextContent);
+        Assert.AreEqual(duration, cut.Find(".comparison-table tbody tr:nth-child(6) .comparison-delta.decrease").TextContent);
+        StringAssert.Contains(cut.Find(".comparison-guidance").TextContent, cut.Find(".comparison-total .comparison-delta").GetAttribute("title")!);
+
+        cut.FindAll("[data-testid=execution-comparison-set-baseline]")[1].Click();
+        cut.WaitForAssertion(() => Assert.AreEqual($"-{14549:N0} (-71%)", cut.Find(".comparison-total td:first-of-type .comparison-delta.decrease").TextContent));
+        Assert.IsEmpty(cut.FindAll(".comparison-table td:last-child .comparison-delta"));
+        Assert.AreEqual("-12 (-100%)", cut.Find(".comparison-table tbody tr:first-child .comparison-delta.decrease").TextContent);
+        Assert.AreEqual("+1 (+100%)", cut.Find(".comparison-table tbody tr:nth-child(5) .comparison-delta.increase").TextContent);
     }
 
     [TestMethod]
@@ -416,7 +492,7 @@ public sealed partial class ExecutionComparisonComponentTests
         var cut = context.Render<ExecutionComparisonPage>();
         cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindAll(".run-toggle[aria-expanded=false]")));
         cut.Find(".expand-all").Click();
-        cut.FindAll(".path-toggle")[1].Click();
+        cut.Find(".path-toggle").Click();
         cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindAll(".call-chart")));
         var series = cut.FindAll(".comparison-series");
         Assert.HasCount(1, series[0].QuerySelectorAll(".call-point"));
@@ -473,8 +549,11 @@ public sealed partial class ExecutionComparisonComponentTests
         CollectionAssert.AreEqual(new[] { "30", "30", "45" },
             cut.FindAll(".comparison-total .comparison-number").Select(number => number.TextContent.Trim()).ToArray());
         cut.Find(".expand-all").Click();
-        cut.FindAll(".path-toggle")[1].Click();
+        cut.Find(".path-toggle").Click();
         var series = cut.FindAll(".comparison-series");
+        Assert.IsNull(series[0].QuerySelector(".causal-path"));
+        Assert.IsNull(series[1].QuerySelector(".preparation"));
+        Assert.IsNotNull(series[2].QuerySelector("details.preparation p"));
         CollectionAssert.AreEqual(new[] { 2, 2, 3 }, series.Select(row => row.QuerySelectorAll(".call-point").Length).ToArray());
         StringAssert.Contains(series[1].QuerySelector(".causal-path")!.TextContent, "preparation-flow");
         StringAssert.Contains(series[2].QuerySelector(".causal-path")!.TextContent, "Earlier preparation");
@@ -661,6 +740,8 @@ public sealed partial class ExecutionComparisonComponentTests
         public ExecutionComparisonRequest? Last { get; private set; }
         public bool Denied { get; set; }
         public bool ZeroBaseline { get; set; }
+        public bool IncompleteLinks { get; init; }
+        public bool PartialReference { get; init; }
         public bool DetailedFlows { get; init; }
         public bool Nantes { get; init; }
 
@@ -672,6 +753,8 @@ public sealed partial class ExecutionComparisonComponentTests
                 request.Runs.Select((reference, index) =>
                 {
                     var row = Row(reference!, ZeroBaseline, index == request.BaselineIndex);
+                    if (IncompleteLinks) return row with { HasIncompleteCausalEvidence = true };
+                    if (PartialReference) return PartialEvidence(row, index == request.BaselineIndex);
                     return DetailedFlows ? FlowEvidence(row) : Nantes ? NantesEvidence(row) : row;
                 }).ToArray(), []));
         }
@@ -693,6 +776,32 @@ public sealed partial class ExecutionComparisonComponentTests
                 CumulativeCoverage = coverage,
                 ReceivedToolCallIds = [$"request-{ordinal}"]
             };
+
+        private static ComparedExecution PartialEvidence(ComparedExecution row, bool baseline)
+        {
+            var memory = row.Reference.RunId == "memory";
+            var usage = Usage(memory ? 0 : 12, memory ? null : 8, memory ? 5954 : 20503, 2, null);
+            if (memory)
+                usage = usage with
+                {
+                    Input = usage.Input with { Coverage = "Partial" },
+                    ProviderTotal = usage.ProviderTotal with { Coverage = "Partial" },
+                    ModelCallCoverage = "Partial"
+                };
+            var partial = new ExecutionMetricDelta(null, null, "partial_coverage");
+            var unavailable = new ExecutionMetricDelta(null, null, "unavailable");
+            var deltas = new ComparedUsageDeltas(partial, unavailable, partial, partial, "different_observed", "unverified");
+            var duration = memory ? new ExecutionMetricDelta(1250, 100m / 3, null) : new ExecutionMetricDelta(-1250, -25, null);
+            return row with
+            {
+                Inclusive = usage,
+                Preparation = new(Usage(0, 0, 0, 0) with { ProviderTotal = new(0, "Partial", [], 0) },
+                    memory ? "Complete" : "Partial", false, false, false, []),
+                DurationMilliseconds = memory ? 5000 : 3750,
+                DirectTools = row.DirectTools with { ObservedCalls = memory ? 2 : 1, ObservedAttempts = memory ? 2 : 1 },
+                Deltas = baseline ? null : new(deltas, deltas, deltas, partial, partial, duration)
+            };
+        }
 
         private static ComparedExecution FlowEvidence(ComparedExecution row)
         {

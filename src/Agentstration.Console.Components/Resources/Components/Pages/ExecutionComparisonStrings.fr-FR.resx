@@ -49,7 +49,8 @@
   <data name="Seconds"><value>{0} s</value></data>
   <data name="OptionLabel"><value>{0} · v. {1} · {2} · {3}</value></data>
   <data name="DeltaWithPercent"><value>{0} ({1})</value></data>
-  <data name="ModelWarning"><value>Les modèles ou fournisseurs diffèrent, ou leur identification est incomplète. Les pourcentages de tokens sont affichés quand les bases enregistrées correspondent.</value></data>
+  <data name="PartialExplanation"><value>« Partiel » indique que certaines mesures peuvent manquer. Si l’une des deux valeurs est partielle, l’écart et le pourcentage reposent uniquement sur les données enregistrées.</value></data>
+  <data name="ModelWarning"><value>Les modèles ou fournisseurs diffèrent ou sont mal identifiés. Les écarts de tokens observés peuvent refléter des méthodes de comptage différentes.</value></data>
   <data name="OverlapWarning"><value>Certaines exécutions partagent des Runs ou des appels au modèle. Chaque colonne présente sa consommation vérifiée.</value></data>
   <data name="CoverageWarning"><value>Certaines dépendances n’ont pas pu être mesurées complètement. La couverture est indiquée avec chaque valeur.</value></data>
   <data name="CompareRun"><value>Ajouter à la comparaison</value></data>

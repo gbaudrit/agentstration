@@ -58,6 +58,8 @@ Each evidence page contains at most 50 items. Compare `observedCount` with the n
 
 Deltas are the row value minus its baseline, with the percent relative to the baseline when supported. Partial or unavailable measurements carry a reason in place of exact deltas. A zero baseline yields an absolute delta. Token percentages also require the same recorded model and provider basis. Profiles are compared when recorded. Historical tokenizer identity is unverified for model-backed usage. Treat provider counts as consumption evidence and consult `modelBasis` and `tokenizerBasis` before using them to compare executions.
 
+When either count is partial, the Console displays the difference between the recorded counts, even across different models. A positive reference also allows a percentage in parentheses, calculated as `(value − reference) / reference × 100`. The API’s exact deltas remain unchanged. A partial badge means that coverage is uncertain, even for a successful Run. Direct Tool counts are marked partial whenever an attempt is recorded. Token coverage depends on the available counters, the completeness of the journal and, for inclusive usage, the linked executions.
+
 ### Verified execution links
 
 `POST /api/execution-comparisons/links/query` reads one scoped terminal Run. It accepts the same API version, authorization, body limit and error responses as the comparison query. Supply `run` as a comparison reference, a one-based `page` (1–256, default 1) and `pageSize` (1–50, default 20). Optional filters combine before paging.

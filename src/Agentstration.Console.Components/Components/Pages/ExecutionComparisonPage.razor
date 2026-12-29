@@ -136,6 +136,7 @@
                             {
                                 <li>@T("CoverageWarning")</li>
                             }
+                            <li>@T("PartialExplanation")</li>
                             <li>@T("ChartHelp")</li>
                         </ul>
                         <div class="comparison-legend">
@@ -204,13 +205,18 @@
                         </tr>
                     </Header>
                     <Row Context="comparison">
+                            @{
+                                var baseline = comparison.Runs[comparison.BaselineIndex];
+                                var baselineUsage = Usage(baseline);
+                            }
                             @TokenRow("Input", data => data.Input, deltas => deltas.Input)
                             @TokenRow("Output", data => data.Output, deltas => deltas.Output)
                             @TokenRow("Total", data => data.ProviderTotal, deltas => deltas.ProviderTotal, highlight: true)
                             <tr><th scope="row">@T("ModelCalls")</th>
                                 @foreach (var row in comparison.Runs)
                                 {
-                                    <td>@Number(Usage(row).ObservedModelCalls, Usage(row).ModelCallCoverage, UsageDeltas(row)?.ModelCalls)</td>
+                                    <td>@Number(Usage(row).ObservedModelCalls, Usage(row).ModelCallCoverage, UsageDeltas(row)?.ModelCalls,
+                                            baselineUsage.ObservedModelCalls, baselineUsage.ModelCallCoverage)</td>
                                 }
                             </tr>
                             <tr>
@@ -222,7 +228,8 @@
                                 </th>
                                 @foreach (var row in comparison.Runs)
                                 {
-                                    <td>@Number(row.DirectTools.ObservedCalls, row.DirectTools.Coverage, row.Deltas?.DirectToolCalls)</td>
+                                    <td>@Number(row.DirectTools.ObservedCalls, row.DirectTools.Coverage, row.Deltas?.DirectToolCalls,
+                                            baseline.DirectTools.ObservedCalls, baseline.DirectTools.Coverage)</td>
                                 }
                             </tr>
                             @if (toolsExpanded)
@@ -231,7 +238,8 @@
                                     <th scope="row">@T("ToolAttempts")</th>
                                     @foreach (var row in comparison.Runs)
                                     {
-                                        <td>@Number(row.DirectTools.ObservedAttempts, row.DirectTools.Coverage, row.Deltas?.DirectToolAttempts)</td>
+                                        <td>@Number(row.DirectTools.ObservedAttempts, row.DirectTools.Coverage, row.Deltas?.DirectToolAttempts,
+                                                baseline.DirectTools.ObservedAttempts, baseline.DirectTools.Coverage)</td>
                                     }
                                 </tr>
                                 var toolRows = ToolRows(comparison).ToArray();
@@ -435,14 +443,17 @@
     private RenderFragment TokenRow(string label, Func<ExecutionComparisonTokens, ComparedTokenMetric> select,
         Func<ComparedUsageDeltas, ExecutionMetricDelta> selectDelta, bool highlight = false) => @<tr class="@(highlight ? "comparison-total" : null)">
         <th scope="row">@T(label)</th>
-        @foreach (var row in result!.Runs)
+        @{ var baseline = select(Usage(result!.Runs[result.BaselineIndex])); }
+        @foreach (var row in result.Runs)
         {
             var metric = select(Usage(row));
-            <td>@Number(metric.Value, metric.Coverage, UsageDeltas(row) is { } deltas ? selectDelta(deltas) : null)</td>
+            <td>@Number(metric.Value, metric.Coverage, UsageDeltas(row) is { } deltas ? selectDelta(deltas) : null,
+                        baseline.Value, baseline.Coverage)</td>
         }
     </tr>;
 
-    private RenderFragment Number(long? value, string coverage, ExecutionMetricDelta? delta) => @<text>
+    private RenderFragment Number(long? value, string coverage, ExecutionMetricDelta? delta,
+        long? baseline, string baselineCoverage) => @<text>
         @if (value is null || coverage == "Unavailable")
         {
             <span class="comparison-quality">@T("Unmeasured")</span>
@@ -452,16 +463,31 @@
             <span class="comparison-number">@value.Value.ToString("N0")</span>
             @if (coverage == "Partial")
             {
-                <small class="comparison-quality partial">@T("Partial")</small>
+                <small class="comparison-quality partial" title="@T("PartialExplanation")">@T("Partial")</small>
             }
-            @if (coverage == "Complete") { @Delta(delta) }
+            @if (delta?.Reason == "partial_coverage" && baseline is not null && baselineCoverage != "Unavailable"
+                && (coverage == "Partial" || baselineCoverage == "Partial"))
+            {
+                @Delta(ObservedDelta(value.Value, baseline.Value))
+            }
+            else if (coverage == "Complete")
+            {
+                @Delta(delta)
+            }
         }
     </text>;
 
     private RenderFragment Delta(ExecutionMetricDelta? delta, bool duration = false) => @<text>
-        @if (delta?.Absolute is not null)
+        @if (delta?.Absolute is { } amount)
         {
-            <small class="comparison-delta" title="@(delta.Reason == "zero_baseline" ? T("ZeroBaselineExplanation") : duration ? FormatDelta(delta, duration) : null)">@FormatDelta(delta, duration, compact: true)</small>
+            var direction = amount switch { > 0 => "increase", < 0 => "decrease", _ => "unchanged" };
+            var hint = delta.Reason switch
+            {
+                "zero_baseline" => T("ZeroBaselineExplanation"),
+                "partial_coverage" => T("PartialExplanation"),
+                _ => duration ? FormatDelta(delta, duration) : null
+            };
+            <small class="comparison-delta @direction" title="@hint">@FormatDelta(delta, duration, compact: true)</small>
             @if (delta.Reason == "zero_baseline")
             {
                 <small class="comparison-quality">&#32;@T("ZeroBaseline")</small>

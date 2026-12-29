@@ -6,15 +6,7 @@
 <div class="execution-links">
     @if (showFilters || Filtered)
     {
-        <div class="link-title">
-            <h4>@T("VerifiedLinks")</h4>
-            @if (result?.FilteredTotal is { } matches)
-            {
-                <span class="relationship">@T(matches == 1 ? "OneMatch" : "MatchCount", matches)</span>
-            }
-            <button type="button" class="reset-links" disabled="@(!Filtered)" @onclick="ResetAsync">@T("ResetFilters")</button>
-        </div>
-        <div class="link-filters">
+        <div class="link-filters" role="group" aria-label="@T("VerifiedLinks")">
             <FormField Label="@T("LinkSearch")">
                 <ClearableText Type="search" placeholder="@T("SearchId")" maxlength="64" @bind-Value="identifier" @bind-Value:after="SearchAsync" />
             </FormField>
@@ -31,6 +23,16 @@
                 </ClearableSelect>
             </FormField>
         </div>
+        @if (Filtered)
+        {
+            <div class="link-filter-actions">
+                @if (result?.FilteredTotal is { } matches && !ShowPager(result))
+                {
+                    <span role="status">@T(matches == 1 ? "OneMatch" : "MatchCount", matches)</span>
+                }
+                <button type="button" class="reset-links" @onclick="ResetAsync">@T("ResetFilters")</button>
+            </div>
+        }
     }
     @if (error)
     {
@@ -97,7 +99,7 @@
                     </DataGrid>
                 </section>
             }
-            @if (page.HasMore || page.Page > 1 || page.ObservedCount > 5)
+            @if (ShowPager(page))
             {
                 <CollectionPager Page="@(page.Page)" PageSize="@(page.PageSize)" HasMore="@(page.HasMore)" Total="@(page.FilteredTotal)"
                                  SupportsDirectNavigation PageSizes="@Sizes" PageChanged="ChangePageAsync" PageSizeChanged="ChangeSizeAsync" />
@@ -127,6 +129,7 @@
     private string? identifier;
     private string parentStep = "";
     private string kind = "";
+    private static bool ShowPager(ExecutionLinkPage page) => page.HasMore || page.Page > 1 || page.ObservedCount > 5;
     private bool Filtered => !string.IsNullOrEmpty(identifier) || !string.IsNullOrEmpty(kind) || !string.IsNullOrEmpty(parentStep);
     private string T(string key, params object[] arguments) => Localizer[key, arguments].Value;
     private string Tokens(ComparedTokenMetric metric) => metric.Value is null || metric.Coverage == "Unavailable" ? T("Unmeasured")
