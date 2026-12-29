@@ -153,24 +153,36 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
     {
         // The Agent journal retains the work ID as the result EventId even after
         // the assignment replaces its batch. The current batch is checked by dispatch.
-        var retained = assignment?.DeferredBatch?.Calls.Where(call => call.ExecutionId is not null)
-            .Select(call => (call.Id, call.ToolId)).ToHashSet();
+        var current = assignment?.DeferredBatch;
         var recorded = tools.Where(tool => tool.Fact == ToolFact.Started
                 && tool.InvocationId?.StartsWith("awp-deferred:", StringComparison.Ordinal) == true)
             .Select(tool => (tool.CallId, tool.ToolId)).ToHashSet();
-        var batches = new HashSet<Guid>();
-        if (assignment?.DeferredBatch is { } current) batches.Add(current.Id);
-        foreach (var entry in events)
+        var batches = events.Where(entry => entry.DeferredTool is not null)
+            .Select(entry => (entry.EventId, Result: entry.DeferredTool!)).Distinct().ToLookup(entry => entry.Result.BatchId);
+        foreach (var batch in batches)
         {
-            if (entry.DeferredTool is not { } result) continue;
-            batches.Add(result.BatchId);
-            if (result.ErrorCode == "deferred_tool_outcome_uncertain") return false;
-            if (result.CallNumber is null || result.ErrorCode is "deferred_tool_approval_denied"
-                or "deferred_tool_approval_expired" or "deferred_tool_run_timeout" or "deferred_tool_total_timeout") continue;
-            if (result.ToolId is null || retained?.Contains((entry.EventId, result.ToolId)) != true
-                && !recorded.Contains((entry.EventId.ToString("D"), result.ToolId))) return false;
+            var retained = current?.Id == batch.Key ? current : null;
+            var expected = retained?.Calls.Count ?? batch.First().Result.CallCount;
+            if (expected is < 1 or > RuntimeDeferredToolProtocol.MaximumCalls) return false;
+            var positions = new HashSet<int>();
+            var workIds = new HashSet<Guid>();
+            foreach (var (workId, result) in batch)
+            {
+                if (result.CallCount != expected || result.ErrorCode == "deferred_tool_outcome_uncertain") return false;
+                if (result.CallNumber is not { } position) continue;
+                if (position < 1 || position > expected || !positions.Add(position) || !workIds.Add(workId)) return false;
+                var work = retained?.Calls[position - 1];
+                if (work is not null && (work.Id != workId || work.ToolId != result.ToolId)) return false;
+                if (result.ErrorCode is "deferred_tool_approval_denied" or "deferred_tool_approval_expired"
+                    or "deferred_tool_run_timeout" or "deferred_tool_total_timeout") continue;
+                if (work?.ExecutionId is null && (result.ToolId is null || !recorded.Contains((workId.ToString("D"), result.ToolId))))
+                    return false;
+            }
+            // Only a retained batch can still distinguish undispatched work from missing results.
+            if (retained is null && positions.Count != expected) return false;
         }
-        return assignment is null || assignment.Attempts.Count(attempt => attempt.State == RuntimeAssignmentAttemptState.Suspended) <= batches.Count;
+        var known = batches.Count + (current is not null && !batches.Contains(current.Id) ? 1 : 0);
+        return assignment is null || assignment.Attempts.Count(attempt => attempt.State == RuntimeAssignmentAttemptState.Suspended) <= known;
     }
 
     private static bool ConsistentStepJournal(FlowRun run, IReadOnlyList<FlowRunEvent> events)

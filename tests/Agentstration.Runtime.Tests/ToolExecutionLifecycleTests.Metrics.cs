@@ -59,6 +59,9 @@ public sealed partial class ToolExecutionLifecycleTests
     [DataRow("truncated", ExecutionMetricCoverage.Partial)]
     [DataRow("unstable", ExecutionMetricCoverage.Partial)]
     [DataRow("conflict", ExecutionMetricCoverage.Partial)]
+    [DataRow("missingPosition", ExecutionMetricCoverage.Partial)]
+    [DataRow("duplicatePosition", ExecutionMetricCoverage.Partial)]
+    [DataRow("completePositions", ExecutionMetricCoverage.Complete)]
     [DataRow("missingPastSuccess", ExecutionMetricCoverage.Partial)]
     [DataRow("lostBatch", ExecutionMetricCoverage.Partial)]
     [DataRow("deniedBatch", ExecutionMetricCoverage.Complete)]
@@ -95,21 +98,41 @@ public sealed partial class ToolExecutionLifecycleTests
                     ToolCall = call with { State = RuntimeRunState.Failed }
                 }, default);
                 break;
+            case "missingPosition":
+            case "duplicatePosition":
+            case "completePositions":
             case "missingPastSuccess":
             case "lostBatch":
             case "deniedBatch":
+                var count = scenario is "missingPosition" or "duplicatePosition" or "completePositions" ? 2 : 1;
+                var batch = Guid.NewGuid();
                 await store.AppendEventAsync(events[0] with
                 {
                     Kind = RuntimeRunEventKind.StatusChanged,
                     ToolCall = null,
+                    EventId = batch,
+                    DeferredTool = new(batch, 1, count)
+                }, default);
+                await store.AppendEventAsync(events[^1] with
+                {
                     EventId = Guid.NewGuid(),
-                    DeferredTool = new(Guid.NewGuid(), 1, 1, 1, "other", scenario switch
+                    DeferredTool = new(batch, 1, count, 1, "other", scenario switch
                     {
                         "lostBatch" => "deferred_tool_outcome_uncertain",
-                        "deniedBatch" => "deferred_tool_approval_denied",
-                        _ => null
+                        "missingPastSuccess" => null,
+                        _ => "deferred_tool_approval_denied"
                     })
                 }, default);
+                if (scenario == "duplicatePosition") await store.AppendEventAsync(events[^1], default);
+                if (scenario == "completePositions")
+                {
+                    await store.AppendEventAsync(events[^1] with
+                    {
+                        EventId = Guid.NewGuid(),
+                        DeferredTool = new(batch, 1, count, 2, "third", "deferred_tool_approval_expired")
+                    }, default);
+                    await store.AppendEventAsync(events[^1], default);
+                }
                 await store.AppendEventAsync(events[^1] with
                 {
                     EventId = workId,
