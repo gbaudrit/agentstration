@@ -5,9 +5,16 @@
 @inject Microsoft.Extensions.Localization.IStringLocalizer<SchemaDocumentEditorStrings> Localizer
 
 <div class="schema-source-monaco" data-testid="schema-source-editor">
-    @if (monacoReady)
+    @if (monacoReady == true)
     {
         <StandaloneCodeEditor @ref="editor" Id="@editorId" OnDidInit="EditorInitialized" ConstructionOptions="Options" OnDidChangeModelContent="Changed" />
+    }
+    else if (monacoReady == false)
+    {
+        <p class="schema-source-fallback-notice" role="status">@Localizer["PlainSourceEditor"]</p>
+        <ClearableText Multiline AllowClear="false" class="schema-source-fallback" ReadOnly="ReadOnly"
+                       aria-label="@Localizer[Language == "json" ? "DefinitionSource" : "NativeDefinitionSource"]"
+                       spellcheck="false" Value="@Value" ValueChanged="ChangeSourceAsync" />
     }
     else
     {
@@ -26,7 +33,7 @@
     private string editorValue = string.Empty;
     private bool disposed, initialized;
     private string? appliedTheme;
-    private bool monacoReady;
+    private bool? monacoReady;
     private string Theme => preferences?.IsDarkTheme == true ? "vs-dark" : "vs";
 
     protected override void OnInitialized()
@@ -47,11 +54,11 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!monacoReady)
+        if (monacoReady is null)
         {
-            await JSRuntime.InvokeVoidAsync("agentstrationMonaco.ready");
+            var ready = await JSRuntime.InvokeAsync<bool?>("agentstrationMonaco.ready");
             if (disposed) return;
-            monacoReady = true;
+            monacoReady = ready == true;
             StateHasChanged();
             return;
         }
@@ -81,8 +88,10 @@
     {
         if (disposed || ReadOnly || editor is null) return;
         editorValue = await editor.GetValue();
-        if (!disposed && !ReadOnly) await ValueChanged.InvokeAsync(editorValue);
+        await ChangeSourceAsync(editorValue);
     }
+
+    private Task ChangeSourceAsync(string? value) => disposed || ReadOnly ? Task.CompletedTask : ValueChanged.InvokeAsync(value ?? string.Empty);
 
     private void PreferencesChanged() => _ = InvokeAsync(StateHasChanged);
     public void Dispose()

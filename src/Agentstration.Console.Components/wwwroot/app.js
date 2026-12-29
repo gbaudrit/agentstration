@@ -127,12 +127,35 @@ window.agentstrationDataSources.bindTransformationCreator = function (element) {
     });
 };
 
-// Native schema editors can be present on the first render of a deep link.
+// Monaco's AMD bundle requests its stylesheet without waiting for it to be applied.
 window.agentstrationMonaco = {
-    ready: function () {
-        if (window.monaco?.editor) return Promise.resolve();
-        return new Promise((resolve, reject) => {
-            window.require(['vs/editor/editor.main'], () => resolve(), reject);
-        });
+    ready: async function () {
+        try {
+            if (!window.monaco?.editor) {
+                await new Promise((resolve, reject) => window.require(['vs/editor/editor.main'], resolve, reject));
+            }
+
+            const href = new URL('_content/BlazorMonaco/lib/monaco-editor/min/vs/editor/editor.main.css', document.baseURI).href;
+            const hasStyles = () => [...document.styleSheets].some(sheet => sheet.href === href && sheet.cssRules.length > 0);
+            if (hasStyles()) return true;
+
+            const stylesheet = document.createElement('link');
+            stylesheet.rel = 'stylesheet';
+            stylesheet.href = href;
+            try {
+                await new Promise((resolve, reject) => {
+                    stylesheet.onload = resolve;
+                    stylesheet.onerror = reject;
+                    document.head.append(stylesheet);
+                });
+                if (hasStyles()) return true;
+            } catch {
+                // The plain-text editor is available when the stylesheet cannot be loaded.
+            }
+            stylesheet.remove();
+        } catch {
+            // The editor script or stylesheet may be unavailable.
+        }
+        return false;
     }
 };
