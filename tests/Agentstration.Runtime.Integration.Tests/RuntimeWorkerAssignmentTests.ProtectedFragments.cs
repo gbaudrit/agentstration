@@ -96,7 +96,7 @@ public sealed partial class RuntimeWorkerAssignmentTests
             JsonSerializer.SerializeToElement(new { }), null, false, null, null, null) { Uid = Guid.NewGuid() };
         var agent = new RuntimeExecutionAgentMaterial("id", "participant", Guid.NewGuid(), "agent", 1, "revision", "digest",
             "handler", "display", "description", "instructions", "profile", ResourceNamespace.Default, [tool]);
-        var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, new ReferenceTestProtector(), fixture.Clock, protection);
+        var registry = new RuntimeReferenceRegistry(fixture.ExecutionStates, new ReferenceTestProtector(), fixture.Clock, protection, authority);
         var result = JsonSerializer.SerializeToElement(native, JsonSerializerOptions.Web);
         Assert.DoesNotContain("protectedSnapshot", result.GetRawText());
         var input = new RuntimeModelInput([
@@ -146,6 +146,27 @@ public sealed partial class RuntimeWorkerAssignmentTests
         var exactOutput = await Open().ReadAsync(qualified, true, default);
         Assert.Contains("Alice", exactOutput);
         Assert.Contains("alice@example.test", exactOutput);
+        var assignment = (await fixture.ClaimRequiredAsync()).Assignment;
+        async Task<RuntimeAssignmentTerminalCommand> FinalizeAsync(int maximum)
+        {
+            var schema = JsonSerializer.Deserialize<JsonElement>($$$"""
+                {"type":"object","properties":{"name":{"type":"string","maxLength":{{{maximum}}},
+                "x-agentstration.presentation":"reference"}},"required":["name"]}
+                """);
+            var material = new RuntimeDirectAgentExecutionMaterial(assignment.ExecutionMaterialId, assignment.ExecutionMaterialVersion,
+                assignment.ExecutionMaterialDigest, assignment.WorkspaceId, context.TenantId, run.PrincipalId, fixture.RunId,
+                new() { Messages = [new(RuntimeMessageRole.User, "customer")] }, new(), agent with { OutputSchema = schema });
+            var finalizer = new RuntimeReferenceFinalizer(fixture.Runs, new ControlledSuspensionMaterials(material, null),
+                registry, fixture.Clock);
+            var command = new RuntimeAssignmentTerminalCommand(RuntimeAssignmentTerminalOutcome.Succeeded, Guid.NewGuid())
+            { Candidate = JsonSerializer.SerializeToElement(new { name = $"[[d:{marker[0].Text}]]" }) };
+            return await finalizer.ValidateAsync(assignment, command, default);
+        }
+        var accepted = await FinalizeAsync(100);
+        Assert.AreEqual(RuntimeAssignmentTerminalOutcome.Succeeded, accepted.Outcome);
+        Assert.DoesNotContain("Alice", accepted.Candidate!.Value.GetRawText());
+        Assert.AreEqual(RuntimeAssignmentTerminalOutcome.Failed, (await FinalizeAsync(5)).Outcome);
+        Assert.AreEqual(2, authority.Revalidations);
         var stream = Open();
         Assert.AreEqual("Alice then ", await stream.ReadAsync($"[[d:{marker[0].Text}]] then [[d:{marker[1].Text[..8]}", false, default));
         dictionary.Enabled = false;
@@ -161,8 +182,23 @@ public sealed partial class RuntimeWorkerAssignmentTests
         Assert.IsNull(await registry.ResolveDocumentAsync(run, marker[0].Text, run.PrincipalId, null, default));
     }
 
-    private sealed class NativeAuthority : IKnowledgeFragmentAuthority
+    private sealed class NativeAuthority : IKnowledgeFragmentAuthority, IRuntimeRunExecutionScope
     {
+        public int Revalidations { get; private set; }
+
+        public ValueTask ValidateAsync(RuntimeRunScope scope, CancellationToken cancellationToken)
+        {
+            Assert.AreEqual(ResourceScopeRef.Workspace(Workspace.Value), scope.ScopeRef);
+            Revalidations++;
+            return ValueTask.CompletedTask;
+        }
+
+        public IDisposable Enter(RuntimeRunScope scope)
+        {
+            Assert.IsGreaterThan(0, Revalidations);
+            return new CancellationTokenSource();
+        }
+
         public AuthorizedFragmentDocument? Pinned { get; set; }
         public Task<AuthorizedFragmentDocument?> AuthorizeAsync(RuntimeDocumentRead read, Guid recipient, CancellationToken ct) =>
             Task.FromResult(Pinned);
