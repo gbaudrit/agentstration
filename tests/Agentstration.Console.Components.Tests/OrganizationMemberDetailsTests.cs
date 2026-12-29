@@ -74,6 +74,7 @@ public sealed partial class OrganizationMemberDetailsTests
         Assert.AreEqual(administrator ? 1 : 0, handler.AdministratorReads);
         Section(context, "membership");
         Assert.IsTrue(rendered.Find("select").HasAttribute("disabled"));
+        Assert.IsNull(rendered.Find("select").Closest(".clearable-field")!.QuerySelector(".field-clear"));
         Assert.IsTrue(rendered.FindAll(".resource-details-content button.button-primary").First().HasAttribute("disabled"));
         Assert.IsNull(handler.WritePath);
     }

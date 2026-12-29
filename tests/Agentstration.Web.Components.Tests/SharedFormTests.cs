@@ -96,9 +96,34 @@ public sealed class SharedFormTests
             .Add(input => input.ValueExpression, () => value)
             .AddChildContent("<option value=''>Choose</option><option value='first'>First</option><option value='second'>Second</option>"));
 
+        Assert.AreEqual("Choose", cut.FindAll("option[value='']").Single().TextContent);
         await cut.Find("button").ClickAsync(new());
 
         Assert.AreEqual(string.Empty, value);
+    }
+
+    [TestMethod]
+    [DataRow("en-US", "Select a value", "No secret")]
+    [DataRow("fr-FR", "Sélectionner une valeur", "Aucun secret")]
+    public void SecretSelectionOffersOneLocalizedEmptyChoiceAndPreservesAbsence(string culture, string prompt, string optional)
+    {
+        using var language = new TestCultureScope(culture);
+        using var context = Context();
+        var changes = new List<string?>();
+        var cut = context.Render<SecretReferencePicker>(parameters => parameters
+            .Add(input => input.Required, true)
+            .Add(input => input.Items, new[] { new SecretPickerItem("current", "default", "Current", "local", "Available") })
+            .Add(input => input.Value, "default:current")
+            .Add(input => input.ValueChanged, (string? value) => changes.Add(value)));
+
+        Assert.AreEqual(prompt, cut.FindAll("option[value='']").Single().TextContent);
+        Assert.AreEqual("-1", cut.Find(".field-clear").GetAttribute("tabindex"));
+        cut.Find("select").Change(string.Empty);
+        Assert.HasCount(1, changes);
+        Assert.IsNull(changes.Single());
+
+        cut.Render(parameters => parameters.Add(input => input.Required, false));
+        Assert.AreEqual(optional, cut.FindAll("option[value='']").Single().TextContent);
     }
 
     [TestMethod]

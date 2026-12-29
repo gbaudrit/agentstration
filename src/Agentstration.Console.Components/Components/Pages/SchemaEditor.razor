@@ -300,14 +300,14 @@ else
     private RenderFragment ConfigurationContent { get { var observed = model; var request = revision; return @<FormSection Title="@T("Configuration")"><FormGrid>
         <FormField Label="@T("Format")" Required="true">
             <ChildContent>
-                <ClearableSelect TValue="string" Value="@model.Format" ValueExpression="@(() => model.Format)" ValueChanged="ChangeFormat" disabled="@(!IsNew || busy)">
+                <ClearableSelect IncludeEmptyOption="@IsNew" TValue="string" Value="@model.Format" ValueExpression="@(() => model.Format)" ValueChanged="ChangeFormat" disabled="@(!IsNew || busy)">
                     @foreach (var available in AvailableFormats) { <option value="@available.Format">@FormatLabel(available) (@available.Format)</option> }
-                    @if (!FormatAvailable) { <option value="@model.Format">@model.Format</option> }
+                    @if (!FormatAvailable && !string.IsNullOrEmpty(model.Format)) { <option value="@model.Format">@model.Format</option> }
                 </ClearableSelect>
             </ChildContent>
             <Validation><ValidationMessage For="@(() => model.Format)" /></Validation>
         </FormField>
-        <FormField Label="@T("Dialect")"><ClearableSelect TValue="string" @bind-Value="model.Dialect" disabled="@(!IsNew || busy)">@foreach (var value in SelectedFormatDescriptor?.Dialects ?? []) { <option value="@value">@value</option> }@if (!FormatAvailable) { <option value="@model.Dialect">@model.Dialect</option> }</ClearableSelect></FormField>
+        <FormField Label="@T("Dialect")"><ClearableSelect IncludeEmptyOption="@IsNew" TValue="string" @bind-Value="model.Dialect" disabled="@(!IsNew || busy)">@foreach (var value in SelectedFormatDescriptor?.Dialects ?? []) { <option value="@value">@value</option> }@if (!FormatAvailable && !string.IsNullOrEmpty(model.Dialect)) { <option value="@model.Dialect">@model.Dialect</option> }</ClearableSelect></FormField>
     </FormGrid><section class="panel schema-designer-panel" data-testid="schema-designer" tabindex="-1" aria-invalid="@(IsNew && sourceDirty ? "true" : null)">
         <SchemaDocumentEditor Format="@model.Format" Dialect="@model.NormalizedDialect" Descriptor="SelectedFormatDescriptor" Value="model.Content" ValueChanged="value => ChangeContent(observed, request, value)" DraftChanged="value => SourceDraftChanged(observed, request, value)" Disabled="busy" ReadOnly="@(!CanEdit)" DefinitionValidator="ValidateDefinitionAsync" InstanceValidator="ValidateInstanceAsync" />
         <ValidationMessage For="@(() => model.Content)" />
