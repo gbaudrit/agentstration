@@ -119,6 +119,15 @@ public sealed partial class BuiltinJsonSchemaFormatHandler : ISchemaFormatHandle
                     $"Keyword '{property.Name}' is not supported by the built-in JSON Schema handler.");
 
         _ = ReadType(schema, path, issues);
+        if (schema.TryGetProperty(StringPresentation.Keyword, out var choice)
+            && (!StringPresentation.Eligible(schema) || choice.ValueKind != JsonValueKind.String
+                || !StringPresentation.IsChoice(choice.GetString())))
+            Add(issues, PropertyPath(path, StringPresentation.Keyword), "json_schema_presentation_invalid",
+                "Only string fields can request auto, reference or value presentation.");
+        if (schema.TryGetProperty(StringPresentation.AcceptReference, out var acceptance)
+            && (!StringPresentation.Eligible(schema) || acceptance.ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
+            Add(issues, PropertyPath(path, StringPresentation.AcceptReference), "json_schema_reference_acceptance_invalid",
+                "Only string fields can declare Boolean reference acceptance.");
         foreach (var keyword in new[] { "anyOf", "oneOf", "allOf" })
             if (schema.TryGetProperty(keyword, out var alternatives))
             {
