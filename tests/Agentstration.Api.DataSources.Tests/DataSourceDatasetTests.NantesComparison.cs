@@ -120,6 +120,29 @@ public sealed partial class DataSourceDatasetTests
         Assert.HasCount(2, stoppedCalls);
         Assert.IsTrue(stoppedCalls[0].RequestedTools);
         Assert.IsTrue(stoppedCalls[1].ReceivedToolResults);
+
+        // The comparison reads the durable metrics projection, independently of the event stream.
+        var comparison = await CompareNantesAsync(client,
+            [new("AgentRun", Owner.Value, textOnly.Id), new("AgentRun", Owner.Value, stopped.Id)], ct);
+        var plain = comparison.Runs[0];
+        Assert.AreEqual(plainCall.Id, plain.DirectEvidence.ModelCalls.Items.Single().Id);
+        Assert.IsTrue(plain.DirectEvidence.JournalFullyRead);
+        // No request from this model call does not prove a Tool-free Agent execution path.
+        Assert.AreEqual("Unavailable", plain.DirectTools.Coverage);
+        Assert.IsNull(plain.DirectTools.ObservedCalls);
+        Assert.IsNull(plain.DirectTools.ObservedAttempts);
+
+        var structured = comparison.Runs[1];
+        Assert.AreEqual("Complete", structured.DirectTools.Coverage);
+        Assert.IsNull(structured.Deltas!.DirectToolCalls.Absolute);
+        Assert.IsNull(structured.Deltas.DirectToolAttempts.Absolute);
+        // The exposed query and its internal relay count separately. Only the query returns to the model.
+        Assert.AreEqual(2, structured.DirectTools.ObservedCalls);
+        Assert.AreEqual(2, structured.DirectTools.ObservedAttempts);
+        var attempt = structured.DirectTools.Tools.Items.Single(tool => tool.Name == "nantes_actualites_query").Attempts.Items.Single();
+        Assert.AreEqual(stoppedCalls[0].RequestedToolCallIds.Single().ToString("D"), attempt.CallId);
+        Assert.AreEqual(stoppedCalls[1].Id, attempt.FollowingModelCallId);
+
         var warm = await RunKnowledgeAgentAsync(factory, queryAgent, NantesQuestion, Owner);
         var prepared = await RunKnowledgeAgentAsync(factory, contextAgent, NantesQuestion, Owner);
         foreach (var run in new[] { direct, cold, warm, prepared })
@@ -282,9 +305,9 @@ public sealed partial class DataSourceDatasetTests
             new("FlowRun", Owner.Value, httpFlow.Id), new("FlowRun", Owner.Value, queryFlow.Id),
             new("FlowRun", Owner.Value, acquisition.Id)
         ];
-        var agents = await CompareAsync(references[..4]);
-        var flows = await CompareAsync(references[4..6]);
-        var mixed = await CompareAsync(references);
+        var agents = await CompareNantesAsync(client, references[..4], ct);
+        var flows = await CompareNantesAsync(client, references[4..6], ct);
+        var mixed = await CompareNantesAsync(client, references, ct);
         if (TestContext.TestResultsDirectory is { } directory)
         {
             var path = Path.Combine(directory, "nantes-comparison.json");
@@ -409,16 +432,17 @@ public sealed partial class DataSourceDatasetTests
         Assert.AreEqual(0m, agents.Runs[2].Deltas!.Direct.ProviderTotal.Absolute);
         Assert.IsNull(flows.Runs[1].Deltas!.Direct.ProviderTotal.Absolute);
         Assert.AreEqual("partial_coverage", flows.Runs[1].Deltas!.Direct.ProviderTotal.Reason);
+    }
 
-        async Task<ExecutionComparison> CompareAsync(ExecutionComparisonReference[] selected)
-        {
-            using var reply = await client.PostAsJsonAsync("/api/execution-comparisons/query",
-                new ExecutionComparisonRequest(selected, 0), ct);
-            Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode, await reply.Content.ReadAsStringAsync(ct));
-            var comparison = (await reply.Content.ReadFromJsonAsync<ExecutionComparison>(ct))!;
-            CollectionAssert.AreEqual(selected, comparison.Runs.Select(run => run.Reference).ToArray());
-            return comparison;
-        }
+    private static async Task<ExecutionComparison> CompareNantesAsync(HttpClient client,
+        ExecutionComparisonReference[] selected, CancellationToken ct)
+    {
+        using var reply = await client.PostAsJsonAsync("/api/execution-comparisons/query",
+            new ExecutionComparisonRequest(selected, 0), ct);
+        Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode, await reply.Content.ReadAsStringAsync(ct));
+        var comparison = (await reply.Content.ReadFromJsonAsync<ExecutionComparison>(ct))!;
+        CollectionAssert.AreEqual(selected, comparison.Runs.Select(run => run.Reference).ToArray());
+        return comparison;
     }
 
     private sealed class FrozenRssTransport : IHttpMessageHandlerBuilderFilter
