@@ -357,6 +357,10 @@
 .clearable-multiline .field-clear { top: var(--space-1); transform: none; }
 .clearable-field > :is(select,input[type="number"],input[type="date"],input[type="datetime-local"]) { padding-right: calc(var(--form-action-size) + var(--space-8)); }
 .clearable-field > :is(select,input[type="number"],input[type="date"],input[type="datetime-local"]) + .field-clear { right: var(--space-6); }
+.clearable-field > select { text-overflow: ellipsis; }
+/* Native selects already reserve their arrow. Only the visible clear action needs extra space. */
+.clearable-field > select:only-child,
+fieldset:disabled .clearable-field > select { padding-right: var(--space-2); }
 .field-clear:hover { color: var(--text); background: var(--surface); }
 .field-clear:focus-visible { outline: 2px solid var(--form-focus-color); outline-offset: -2px; }
 fieldset:disabled .field-clear { display: none; }
