@@ -306,6 +306,8 @@ public sealed partial class ToolExecutionLifecycleTests
     [DataRow("wrongTool", ExecutionMetricCoverage.Partial)]
     [DataRow("wrongNamespace", ExecutionMetricCoverage.Partial)]
     [DataRow("wrongAttempt", ExecutionMetricCoverage.Partial)]
+    [DataRow("orphanRelay", ExecutionMetricCoverage.Partial)]
+    [DataRow("wrongSuffix", ExecutionMetricCoverage.Partial)]
     public async Task OnlyThePinnedDirectToolCanProveAFlowStepRetry(string scenario, ExecutionMetricCoverage expected)
     {
         var scope = Run().Scope;
@@ -322,7 +324,7 @@ public sealed partial class ToolExecutionLifecycleTests
         var direct = $"flow:{flow.Id}:step:{step.StepName}";
         var tool = scenario == "wrongTool" ? "unrelated" : "search";
         Add(1, tool, false);
-        Add(1, "target", step.Attempt == 1, ":relay:abc");
+        Add(scenario == "orphanRelay" ? 3 : 1, "target", step.Attempt == 1, ":relay:abc");
         if (step.Attempt == 2)
         {
             if (scenario != "missingDirectRetry") Add(scenario == "wrongAttempt" ? 3 : 2, tool, true);
@@ -338,10 +340,11 @@ public sealed partial class ToolExecutionLifecycleTests
 
         void Add(int number, string toolId, bool succeeded, string suffix = "")
         {
+            var invocationSuffix = scenario == "wrongSuffix" && suffix.Length > 0 ? ":relay:other" : suffix;
             var payload = JsonSerializer.SerializeToElement(new
             {
                 ToolCallId = direct + suffix,
-                InvocationId = $"{direct}:attempt:{number}{suffix}",
+                InvocationId = $"{direct}:attempt:{number}{invocationSuffix}",
                 ToolId = toolId,
                 ToolNamespace = scenario == "wrongNamespace" ? "foreign" : ResourceNamespace.DefaultValue
             });
@@ -420,10 +423,13 @@ public sealed partial class ToolExecutionLifecycleTests
             ToolId = "search",
             FlowStepId = id
         });
+        var parent = JsonSerializer.SerializeToElement(new { ToolCallId = "call", InvocationId = "inv", ToolId = "parent", FlowStepId = id });
         FlowRunEvent[] events =
         [
-            new(scope.ScopeRef, flow.Id, 1, FlowRunEventType.ToolCallStarted, id.ToString("D"), payload, flow.CreatedAt),
-            new(scope.ScopeRef, flow.Id, 2, FlowRunEventType.ToolCallCompleted, id.ToString("D"), payload, flow.CreatedAt)
+            new(scope.ScopeRef, flow.Id, 1, FlowRunEventType.ToolCallStarted, agent.StepName, parent, flow.CreatedAt),
+            new(scope.ScopeRef, flow.Id, 2, FlowRunEventType.ToolCallStarted, id.ToString("D"), payload, flow.CreatedAt),
+            new(scope.ScopeRef, flow.Id, 3, FlowRunEventType.ToolCallCompleted, id.ToString("D"), payload, flow.CreatedAt),
+            new(scope.ScopeRef, flow.Id, 4, FlowRunEventType.ToolCallCompleted, agent.StepName, parent, flow.CreatedAt)
         ];
         var flows = new Mock<IFlowRepository>();
         flows.Setup(value => value.GetRunExactAsync(scope.ScopeRef, flow.Id, default)).ReturnsAsync(new StoredFlowRun(flow, "v1", flow.CreatedAt));
@@ -666,6 +672,10 @@ public sealed partial class ToolExecutionLifecycleTests
     [DataRow("deniedSibling", ExecutionMetricCoverage.Complete)]
     [DataRow("relay", ExecutionMetricCoverage.Complete)]
     [DataRow("orphanRelay", ExecutionMetricCoverage.Partial)]
+    [DataRow("deniedRelay", ExecutionMetricCoverage.Partial)]
+    [DataRow("foreignRelay", ExecutionMetricCoverage.Partial)]
+    [DataRow("siblingStep", ExecutionMetricCoverage.Partial)]
+    [DataRow("missingStep", ExecutionMetricCoverage.Partial)]
     public async Task FlowDeferredLifecycleMustMatchItsDispatch(string scenario, ExecutionMetricCoverage expected)
     {
         var scope = Run().Scope;
@@ -678,16 +688,21 @@ public sealed partial class ToolExecutionLifecycleTests
         var dispatched = scenario is not ("denied" or "unclaimed");
         var call = new RuntimeAssignmentMetrics.Dispatch(work, turn, dispatched ? execution : null, step, null, "search",
             model, dispatched ? 1 : 0, false, scenario is "denied" or "deniedWithExecution" ? "deferred_tool_approval_denied" : null);
+        var sibling = Guid.NewGuid();
+        var deniedWork = Guid.NewGuid();
+        if (scenario == "siblingStep") call = call with { StepExecutionId = sibling };
+        if (scenario == "missingStep") call = call with { StepExecutionId = null };
         List<RuntimeAssignmentMetrics.Dispatch> batch = [call];
-        if (scenario == "deniedSibling")
-            batch.Add(call with { Id = Guid.NewGuid(), ExecutionId = null, AttemptNumber = 0, OutcomeCode = "deferred_tool_approval_denied" });
+        if (scenario is "deniedSibling" or "deniedRelay")
+            batch.Add(call with { Id = deniedWork, ExecutionId = null, AttemptNumber = 0, OutcomeCode = "deferred_tool_approval_denied" });
         var assignments = FlowAssignment(scope, flow, [new(turn, flow.Id, step)],
-            [new(step, flow.Id, scenario == "wrongStep" ? "other" : "collect")], new(Guid.NewGuid(), batch));
+            [new(step, flow.Id, scenario == "wrongStep" ? "other" : "collect"), new(sibling, "child", "collect")],
+            new(Guid.NewGuid(), batch));
         var events = new List<FlowRunEvent>();
         Add(execution);
         if (scenario == "extraExecution") Add(Guid.NewGuid());
-        var relay = scenario is "relay" or "orphanRelay";
-        if (relay) Add(scenario == "relay" ? execution : Guid.NewGuid(), ":relay:abc");
+        var relay = scenario is "relay" or "orphanRelay" or "deniedRelay" or "foreignRelay";
+        if (relay) Add(scenario == "orphanRelay" ? Guid.NewGuid() : execution, ":relay:abc");
         var tools = await ReadFlowTools(scope, flow, events, assignments);
         Assert.AreEqual(expected, tools.Coverage);
         Assert.AreEqual(relay ? 2 : 1, tools.ObservedCalls);
@@ -697,11 +712,11 @@ public sealed partial class ToolExecutionLifecycleTests
         {
             var payload = JsonSerializer.SerializeToElement(new
             {
-                ToolCallId = $"{work:D}{suffix}",
+                ToolCallId = $"{(suffix.Length > 0 && scenario == "deniedRelay" ? deniedWork : work):D}{suffix}",
                 ModelToolCallId = model,
                 InvocationId = $"awp-deferred:{attempt:D}{suffix}",
                 ToolId = "search",
-                FlowStepId = step
+                FlowStepId = scenario == "siblingStep" || suffix.Length > 0 && scenario == "foreignRelay" ? sibling : step
             });
             foreach (var type in new[] { FlowRunEventType.ToolCallStarted, FlowRunEventType.ToolCallCompleted })
                 events.Add(new(scope.ScopeRef, flow.Id, events.Count + 1, type, "collect", payload, flow.CreatedAt));
@@ -716,6 +731,7 @@ public sealed partial class ToolExecutionLifecycleTests
     [DataRow("dispatch", FlowStepRunStatus.Skipped)]
     [DataRow("otherRun", FlowStepRunStatus.Skipped)]
     [DataRow("unknownStep", FlowStepRunStatus.Skipped)]
+    [DataRow("preparation", FlowStepRunStatus.Skipped)]
     public async Task WorkerActivityCannotProveAnInactiveFlowStepWasIdle(string scenario, FlowStepRunStatus status)
     {
         var scope = Run().Scope;
@@ -727,6 +743,9 @@ public sealed partial class ToolExecutionLifecycleTests
             scenario == "unknownStep" ? [] : [new(step, owner, "collect")],
             scenario == "dispatch" ? new(Guid.NewGuid(), [new(Guid.NewGuid(), turn, Guid.NewGuid(), step, null,
                 "search", Guid.NewGuid(), 1, false, null)]) : null);
+        if (scenario == "preparation")
+            assignments = FlowAssignment(scope, flow, [], [], new(Guid.NewGuid(), [new(Guid.NewGuid(), Guid.Empty,
+                Guid.NewGuid(), step, flow.Id, "search", Guid.NewGuid(), 1, false, null)]));
         var metrics = await ReadFlowMetrics(scope, flow, [], assignments);
         var idle = scenario == "otherRun";
         var expected = idle ? ExecutionMetricCoverage.Complete : ExecutionMetricCoverage.Unavailable;
@@ -766,6 +785,44 @@ public sealed partial class ToolExecutionLifecycleTests
         Assert.AreEqual(expected, metrics.Coverage);
         Assert.AreEqual(1, metrics.ObservedCalls);
         Assert.AreEqual(1, metrics.ObservedAttempts);
+    }
+
+    [TestMethod]
+    [TestCategory("Component")]
+    [DataRow("matched", ExecutionMetricCoverage.Complete)]
+    [DataRow("swapped", ExecutionMetricCoverage.Partial)]
+    [DataRow("sibling", ExecutionMetricCoverage.Partial)]
+    public async Task FlowModelCallsMustAgreeWithTheirTurnCoordinates(string scenario, ExecutionMetricCoverage expected)
+    {
+        var scope = Run().Scope;
+        var usage = new FlowStepRunUsage(1, 14, 15);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var turn = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var step = new FlowStepRun
+        {
+            StepName = "collect",
+            StepType = "agent",
+            Status = FlowStepRunStatus.Succeeded,
+            UsageStepExecutionId = first,
+            Usage = usage
+        };
+        var flow = ToolFlow(scope, step) with { Steps = [step, step with { StepName = "check", UsageStepExecutionId = second }] };
+        var assignments = FlowAssignment(scope, flow,
+            [new(turn, flow.Id, scenario == "swapped" ? second : first), new(other, flow.Id, scenario == "swapped" ? first : second)],
+            [new(first, flow.Id, "collect"), new(second, scenario == "sibling" ? "child" : flow.Id, "check")]);
+        FlowRunEvent Model(int sequence, Guid id, string name, Guid turnId)
+        {
+            var call = new FlowModelCall(Guid.NewGuid(), "agent", turnId, flow.CreatedAt, true, true, false, usage) { StepExecutionId = id };
+            return new(scope.ScopeRef, flow.Id, sequence, FlowRunEventType.ModelCallCompleted, name,
+                JsonSerializer.SerializeToElement(call, JsonSerializerOptions.Web), flow.CreatedAt);
+        }
+        var metrics = await ReadFlowMetrics(scope, flow, [Model(1, first, "collect", turn), Model(2, second, "check", other)], assignments);
+        Assert.AreEqual(expected, metrics.Tokens.ModelCallCoverage);
+        Assert.AreEqual(expected, metrics.Tokens.Total.Coverage);
+        Assert.AreEqual(2, metrics.Tokens.ObservedModelCalls);
+        Assert.AreEqual(30L, metrics.Tokens.Total.Value);
     }
 
     private static IRuntimeWorkerAssignmentStore FlowAssignment(RuntimeRunScope scope, FlowRun flow,

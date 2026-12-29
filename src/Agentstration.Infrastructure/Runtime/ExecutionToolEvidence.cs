@@ -60,7 +60,7 @@ internal static class ExecutionToolEvidence
             && attempts.DistinctBy(attempt => (attempt.StepName, attempt.InvocationId)).Count() == attempts.Length
             && dependencies.All(fact => invocations[fact.OperationId].Count() == 1)
             && DispatchesAccountedFor(assignment, runId, deferred, invocations, flow is not null)
-            && (flow is null ? MatchesStatus(events, calls) : MatchesFlow(flow, attempts, models));
+            && (flow is null ? MatchesStatus(events, calls) : RelaysHaveParents(attempts) && MatchesFlow(flow, attempts, models));
         var coverage = complete ? ExecutionMetricCoverage.Complete
             : attempts.Length > 0 ? ExecutionMetricCoverage.Partial : ExecutionMetricCoverage.Unavailable;
         var measured = coverage != ExecutionMetricCoverage.Unavailable;
@@ -107,6 +107,25 @@ internal static class ExecutionToolEvidence
             if (!snapshot.Terminal || snapshot.AttemptNumber != history.Length || snapshot.InvocationId != latest.InvocationId
                 || snapshot.ToolId != latest.ToolId || snapshot.Outcome != latest.Outcome
                 || snapshot.StartedAt != latest.StartedAt || snapshot.ObservedAt != latest.ObservedAt)
+                return false;
+        }
+        return true;
+    }
+
+    // ToolRelayExecutor extends both parent identities with the same suffix.
+    // The logical call alone cannot identify which physical retry owned a relay.
+    private static bool RelaysHaveParents(ExecutionToolAttempt[] attempts)
+    {
+        const string marker = ":relay:";
+        var keys = attempts.Select(item => (item.StepName, item.StepExecutionId, item.CallId, item.InvocationId)).ToHashSet();
+        foreach (var item in attempts)
+        {
+            var call = item.CallId.LastIndexOf(marker, StringComparison.Ordinal);
+            var invocation = item.InvocationId.LastIndexOf(marker, StringComparison.Ordinal);
+            if (call < 0 && invocation < 0) continue;
+            if (call <= 0 || invocation <= 0 || call + marker.Length == item.CallId.Length
+                || !item.CallId.AsSpan(call).SequenceEqual(item.InvocationId.AsSpan(invocation))
+                || !keys.Contains((item.StepName, item.StepExecutionId, item.CallId[..call], item.InvocationId[..invocation])))
                 return false;
         }
         return true;
@@ -184,10 +203,9 @@ internal static class ExecutionToolEvidence
             var dispatched = deferred.ToLookup(call => $"awp-deferred:{call.ExecutionId:D}", StringComparer.Ordinal);
             foreach (var group in invocations)
             {
-                if (!group.Key.StartsWith("awp-deferred:", StringComparison.Ordinal)) continue;
-                var relay = group.Key.IndexOf(":relay:", StringComparison.Ordinal);
-                var parent = relay < 0 ? group.Key : group.Key[..relay];
-                if (group.Count() != 1 || dispatched[parent].Count() != 1) return false;
+                if (!group.Key.StartsWith("awp-deferred:", StringComparison.Ordinal)
+                    || group.Key.Contains(":relay:", StringComparison.Ordinal)) continue;
+                if (group.Count() != 1 || dispatched[group.Key].Count() != 1) return false;
             }
         }
 

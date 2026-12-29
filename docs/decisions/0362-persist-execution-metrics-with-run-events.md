@@ -65,13 +65,17 @@ still requires its own evidence of completeness.
   A refusal without a dispatch cannot explain an observed call. A direct Tool
   step requires its own Flow and step identity and numbered attempts. A relay
   or a deferred call to the same Tool cannot substitute for the direct call.
+  Match both relay IDs to one parent attempt on the same physical step.
+  A publication step can prove zero model calls only when its Tool evidence
+  reconciles with the pinned operation, including its namespace and retries.
 - When a skipped or unstarted step has recorded activity, keep measured usage
   with partial coverage. Neither the step status nor the journal cursor proves
   that the number of calls was zero. Keep a step aggregate without an execution
   ID as partial evidence only for fields without identified measurements.
   Resolve relay step IDs within their own Flow before checking activity.
   Reconcile the worker's step executions and Turns for that Run with its
-  reached steps before reporting zero. A sibling's activity is independent.
+  reached steps before reporting zero. Model observations and deferred work
+  must agree with the physical step of their Turn. A sibling's activity is independent.
   Count identical completions once. Conflicting completions for one execution
   retain the first reported counters with partial coverage.
 - Count a physical model call once by its durable ID. Conflicting observations

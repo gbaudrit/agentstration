@@ -113,16 +113,18 @@ public sealed partial class FlowTests
         var repository = factory.Services.GetRequiredService<IFlowRepository>();
         var reader = factory.Services.GetRequiredService<ExecutionMetricsQueryService>();
         const string operation = "agentstration.data-source.publication.seal";
-        foreach (var (owner, foreign) in new[] { (ResourceScopeRef.Instance, false), (scope, false), (ResourceScopeRef.Instance, true) })
+        foreach (var scenario in new[] { "instance", "workspace", "foreign", "namespace", "missingRetry", "wrongFirst" })
         {
+            var owner = scenario == "workspace" ? scope : ResourceScopeRef.Instance;
             var graph = new FlowGraphDefinition
             {
                 EntryStep = "seal",
                 Steps = [new ToolFlowStepDefinition { Name = "seal", Tool = new(operation, ScopeRef: owner) }]
             };
-            var saved = UsageRun($"publication-{owner.Kind}-{foreign}", [new()
+            var saved = UsageRun($"publication-{scenario}", [new()
             {
-                StepName = "seal", StepType = "tool", Status = FlowStepRunStatus.Succeeded
+                StepName = "seal", StepType = "tool", Status = FlowStepRunStatus.Succeeded,
+                Attempt = scenario is "missingRetry" or "wrongFirst" ? 2 : 1
             }]);
             var run = saved with
             {
@@ -138,13 +140,24 @@ public sealed partial class FlowTests
             Assert.AreEqual(ExecutionMetricCoverage.Unavailable, missing.Tools.Coverage);
 
             var direct = $"flow:{run.Id}:step:seal";
-            var invocation = foreign ? $"awp-deferred:{Guid.NewGuid():D}" : $"{direct}:attempt:1";
-            await repository.AppendRunEventAsync(new(scope, run.Id, 0, FlowRunEventType.ToolCallCompleted, "seal",
-                JsonSerializer.SerializeToElement(new { ToolId = operation, ToolCallId = direct, InvocationId = invocation }), Now), default);
+            async Task RecordAsync(int number, string tool)
+            {
+                var payload = JsonSerializer.SerializeToElement(new
+                {
+                    ToolId = tool,
+                    ToolCallId = direct,
+                    ToolNamespace = scenario == "namespace" ? "foreign" : ResourceNamespace.DefaultValue,
+                    InvocationId = scenario == "foreign" ? $"awp-deferred:{Guid.NewGuid():D}" : $"{direct}:attempt:{number}"
+                });
+                foreach (var type in new[] { FlowRunEventType.ToolCallStarted, FlowRunEventType.ToolCallCompleted })
+                    await repository.AppendRunEventAsync(new(scope, run.Id, 0, type, "seal", payload, Now), default);
+            }
+            if (scenario == "wrongFirst") await RecordAsync(1, "other");
+            await RecordAsync(saved.Steps[0].Attempt, operation);
             var observed = await reader.GetAsync(reference, default);
             Assert.IsNotNull(observed);
-            Assert.AreEqual(1, observed.Tools.ObservedAttempts);
-            if (owner == scope || foreign) Assert.IsNull(observed.Tokens.Total.Value);
+            Assert.AreEqual(scenario == "wrongFirst" ? 2 : 1, observed.Tools.ObservedAttempts);
+            if (scenario != "instance") Assert.IsNull(observed.Tokens.Total.Value);
             else Assert.AreEqual(new ExecutionTokenMetric(0, ExecutionMetricCoverage.Complete, ExecutionTokenEvidence.NoModelCalls, 0),
                 observed.Tokens.Total);
         }

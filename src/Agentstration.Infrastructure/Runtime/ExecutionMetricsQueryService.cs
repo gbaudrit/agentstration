@@ -126,17 +126,17 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         var toolEvents = events.Where(entry => FlowRunUsageMetrics.IsToolActivity(entry.Type)).ToArray();
         var tools = toolEvents.Select(ReadFlowTool).OfType<ExecutionToolAttempt>().ToArray();
         var workerConsistent = ConsistentFlowActivity(run, assignment, steps, tools, observations);
-        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent && workerConsistent,
-            calls.Length == 0 ? VerifiedPublicationSteps(run, tools) : null);
         var definition = new ExecutedDefinition(run.FlowId.ToString(), run.FlowVersion, run.FlowId.Namespace.Value, null,
             run.DefinitionHash, run.DefinitionSnapshotId, run.DraftRevision);
         var facts = events.Where(entry => entry.Type == FlowRunEventType.ExecutionDependencyObserved)
             .Select(entry => entry.CausalEvidence).OfType<ExecutionCausalEvidence>().ToArray();
+        var toolMetrics = ExecutionToolEvidence.Project(tools, observations, assignment, run.Id,
+            fullyRead && stable && run.Status.IsTerminal() && tools.Length == toolEvents.Length
+            && workerConsistent && FlowRunUsageMetrics.ConsistentStepJournal(run, events), run, facts);
+        var direct = FlowRunUsageMetrics.Project(run, events, calls, fullyRead && stable && consistent && workerConsistent,
+            calls.Length == 0 ? VerifiedPublicationSteps(run, toolMetrics) : null);
         var metrics = Build(reference, scope, definition, run.Status.ToString(), stable && run.Status.IsTerminal(), run.CreatedAt,
-            run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations,
-            ExecutionToolEvidence.Project(tools, observations, assignment, run.Id,
-                fullyRead && stable && run.Status.IsTerminal() && tools.Length == toolEvents.Length
-                && workerConsistent && FlowRunUsageMetrics.ConsistentStepJournal(run, events), run, facts));
+            run.StartedAt, run.CompletedAt, fullyRead && stable, direct, observations, toolMetrics);
         var legacyAcquisitions = events.Where(entry => entry.Type == FlowRunEventType.ToolCallAcquisitionStarted)
             .Select(entry => ReadFlowTool(entry)?.InvocationId).OfType<string>();
         return UsageNode(metrics, RecordedScope(run.ExecutionScopeRef, run.Scope.PrincipalId, run.Scope.TenantId, run.Scope.WorkspaceId),
@@ -156,14 +156,31 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         foreach (var step in steps)
             if (!reached.Contains(step.StepDefinitionId) || !names.TryAdd(step.Id, step.StepDefinitionId)) return false;
 
+        var turns = new Dictionary<Guid, Guid?>();
         var observedTurns = models.Select(model => model.TurnId).ToHashSet();
         foreach (var turn in assignment.Turns.Where(turn => turn.RunId == run.Id))
+        {
+            if (!turns.TryAdd(turn.Id, turn.StepExecutionId)) return false;
             if (turn.StepExecutionId is { } id ? !names.ContainsKey(id) : !observedTurns.Contains(turn.Id)) return false;
+        }
 
-        bool MatchesStep(Guid? id, string? name) =>
-            id is null || !names.TryGetValue(id.Value, out var assigned) || assigned == name;
+        // Context preparation belongs to its Run before any Turn is opened.
+        // Ordinary work inherits the exact step of the Turn which suspended.
+        foreach (var work in assignment.DeferredBatch?.Calls ?? [])
+        {
+            if (work.PreparationRunId is { } owner)
+            {
+                if (owner == run.Id && (work.StepExecutionId is { } id ? !names.ContainsKey(id) : reached.Count == 0)) return false;
+            }
+            else if (turns.TryGetValue(work.TurnId, out var step) && step != work.StepExecutionId) return false;
+        }
+
+        var foreignSteps = assignment.StepExecutions.Where(step => step.FlowRunId != run.Id).Select(step => step.Id).ToHashSet();
+        bool MatchesStep(Guid? id, string? name) => id is null
+            || (!foreignSteps.Contains(id.Value) && (!names.TryGetValue(id.Value, out var assigned) || assigned == name));
         return tools.All(tool => MatchesStep(tool.StepExecutionId, tool.StepName))
-            && models.All(model => MatchesStep(model.StepExecutionId, model.StepName));
+            && models.All(model => MatchesStep(model.StepExecutionId, model.StepName)
+                && (model.TurnId is not { } turn || !turns.TryGetValue(turn, out var step) || step is null || step == model.StepExecutionId));
     }
 
     private static bool ConsistentDeferredResults(IReadOnlyList<RuntimeRunEvent> events, RuntimeAssignmentMetrics? assignment,
@@ -231,16 +248,13 @@ public sealed class ExecutionMetricsQueryService(IRuntimeRunStore runtime, IFlow
         return assignment is null || assignment.Suspensions <= known;
     }
 
-    private static HashSet<string>? VerifiedPublicationSteps(FlowRun run, IReadOnlyList<ExecutionToolAttempt> tools)
+    private static HashSet<string>? VerifiedPublicationSteps(FlowRun run, ExecutionToolMetrics tools)
     {
-        if (run.DefinitionSnapshot.Graph is not { } graph || tools.Count == 0) return null;
-        // Only the pinned built-in publication operations are known here. An arbitrary
-        // Tool, an unresolved route or an absent journal entry supplies no such proof.
-        var attempts = run.Steps.Where(step => step.StepType == "tool")
-            .ToDictionary(step => step.StepName, step => Math.Max(1, step.Attempt), StringComparer.Ordinal);
-        var completed = tools.Where(tool => tool.Terminal && tool.Outcome == "succeeded"
-                && tool.StepName is { } name && attempts.TryGetValue(name, out var number)
-                && tool.CallId == $"flow:{run.Id}:step:{name}" && tool.InvocationId == $"{tool.CallId}:attempt:{number}")
+        // Reuse the reconciled direct attempts. A successful last event alone
+        // does not establish the namespace, earlier retries or relay ownership.
+        if (run.DefinitionSnapshot.Graph is not { } graph || tools.Coverage != ExecutionMetricCoverage.Complete) return null;
+        var completed = tools.Attempts.Where(tool => tool.Outcome == "succeeded"
+                && tool.CallId == $"flow:{run.Id}:step:{tool.StepName}")
             .Select(tool => (tool.StepName, tool.ToolId)).ToHashSet();
         return graph.Steps.OfType<ToolFlowStepDefinition>()
             .Where(step => step.Tool.ScopeRef == ResourceScopeRef.Instance
