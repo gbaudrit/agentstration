@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { TestIds } from '../contracts/test-ids.js';
-import { SharedFormTextByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
+import { BuiltInRoleTextByLocale, SharedFormTextByLocale, type SupportedTestLocale } from '../locales/expected-text.js';
 import { SharedFormsPage } from './shared-forms.page.js';
 
 export class FormAdaptersPage {
@@ -40,6 +40,10 @@ export class FormAdaptersPage {
     await this.page.goto(`${base}/settings/organization/members${scope ? `?context=${encodeURIComponent(scope)}` : ''}`);
     await expect(this.page.getByTestId(TestIds.console.shell)).toHaveAttribute('data-preferences-ready', 'true');
     const section = this.page.locator('#organization-local-accounts');
+    const role = section.getByTestId(TestIds.organizationMember.accountRole);
+    await expect(role).toHaveValue('Member');
+    await expect(role.locator('option[value=""]')).toHaveText(SharedFormTextByLocale[locale].emptyOption);
+    await expect(role.locator('option:not([value=""])')).toHaveText([...BuiltInRoleTextByLocale[locale]]);
     await expect(section.locator('.form-field input').first()).toBeVisible();
     await this.fields.assertAssociations();
     const before = await this.count(base, '/api/identity/accounts/');
